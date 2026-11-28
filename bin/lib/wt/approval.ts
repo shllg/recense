@@ -25,7 +25,7 @@ function worktreeRoots(repo: Repo): string[] {
   }
 }
 
-function inside(roots: string[], path: string): boolean {
+export function inside(roots: string[], path: string): boolean {
   return roots.some((root) => {
     const rel = relative(root, path);
     return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);

@@ -9,6 +9,11 @@ pnpm install
 pnpm install:local
 ```
 
+In a maintainer checkout, `bin/wt sync-main` and `bin/wt land` print the rebuild command on success
+if `recense` resolves directly to an older `main` build stamped by `pnpm install:local` from this
+repository. You run the command yourself because the build restarts the service. Builds made before
+the repository stamp existed get no note until you rebuild them once.
+
 If you linked `apps/recense/bin/recense` into a folder on your `PATH` before (the earlier development
 steps and `install.sh` did), remove that link, and stop every recense server that runs from a
 checkout: `pgrep -af '[r]ecense.mjs serve'` lists them with their paths (`pgrep -lf` on macOS).

@@ -114,6 +114,14 @@ export async function installLocal(args: string[], options: InstallOptions = {})
   signals.on("SIGTERM", onTerminate);
   try {
     const commit = (await command("read HEAD", "git", ["rev-parse", "--verify", "HEAD"], root, true)).trim();
+    const commonDir = await command(
+      "read git directory",
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      root,
+      true,
+    );
+    const repository = realpathSync(commonDir.trim());
     const dirty = await command("git status", "git", ["status", "--porcelain", "--untracked-files=all"], root, true);
     if (dirty.trim()) stdout(`install:local: uncommitted changes are not included; installing ${commit}.`);
 
@@ -139,7 +147,8 @@ export async function installLocal(args: string[], options: InstallOptions = {})
     step = "stamp local build";
     const manifestPath = join(source, "apps/recense/package.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    writeFileSync(manifestPath, `${JSON.stringify({ ...manifest, recenseLocalBuild: commit }, null, 2)}\n`);
+    const stamped = { ...manifest, recenseLocalBuild: commit, recenseLocalRepository: repository };
+    writeFileSync(manifestPath, `${JSON.stringify(stamped, null, 2)}\n`);
     await command("pnpm install", "pnpm", ["install", "--frozen-lockfile"], source);
     await command("pnpm build", "pnpm", ["build"], source);
     const pkg = join(source, "apps/recense");

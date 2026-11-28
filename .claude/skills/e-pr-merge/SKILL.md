@@ -320,6 +320,7 @@ For an owner-run command, keep the worktree unless its visible output shows exit
    `refused: <reason>`. A refusal is expected when the main checkout has overlapping work: report the
    reason. After a non-zero merge exit with a `MERGED` line, keep the blocked status and skip cleanup
    regardless of the sync result; otherwise continue only to cleanup permitted by step 7.
+   If a `note:` on stderr names the command to rebuild a stale local recense, leave it for the owner to run.
 2. For a fixer branch, report the findings named in the merge's `FIXED <id>` lines.
    The merge recorded those findings as fixed.
 3. Report: the PR URL, the issue when there is one (the merge closes it), and either `main` at the
@@ -327,6 +328,7 @@ For an owner-run command, keep the worktree unless its visible output shows exit
    current or main worktree and its disclosure in the PR body's Evidence; confirm that the
    committed gate ran. If there was a post-merge closing warning, include it and all named issue
    numbers, ask the owner to check and reopen foreign issues, and state that cleanup was skipped.
+   Include the `note:` line from sync-main if present.
 4. Only when step 7 permits cleanup and this session runs in the PR's own worktree (the
    top level is under `<main>/.claude/worktrees/` and the branch is the PR's head branch), run
    `<main>/bin/wt cleanup --close-workspace <headRefName>` as the very last call. It checks that the

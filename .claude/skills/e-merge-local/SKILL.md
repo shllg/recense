@@ -107,14 +107,16 @@ restate them here.
    `<main>/bin/wt land --match-head <new head> --approved-head <approved head> --subject-file <top>/.wt/land-subject.txt --body-file <top>/.wt/land-body.md`.
    bin/wt checks HEAD, the recense approval and, for the rebased head, both change digests. It makes one
    signed commit on `main` with the branch's tree, prints `backup:` lines, and prints `landed <sha>`
-   last. It never pushes. `land` signs through git's configured signer with piped stdio, so a signer that
+   last on stdout. It never pushes. If a `note:` line on stderr names the command to rebuild a stale
+   local recense, never run it. `land` signs through git's configured signer with piped stdio, so a signer that
    needs a tty pinentry fails. If it refuses, or says "git did not make the commit", report the
    reason, run `<main>/bin/wt notify blocked` and stop.
 
 ## 5. Clean up and report
 
 Report that `main` now holds one unpushed commit, give the `<sha>` from the `landed` line, and say the
-owner pushes `main`. Tell the owner to run `node '<main>/scripts/check-public.ts' --push main` in the
+owner pushes `main`. Include the `note:` line if present.
+Tell the owner to run `node '<main>/scripts/check-public.ts' --push main` in the
 main checkout first: it checks the history of `main` that `origin` does not have yet, not tags or
 other branches. Then, as the very last call, run
 `<main>/bin/wt cleanup --close-workspace <branch>`. It removes the worktree and closes the workspace,
