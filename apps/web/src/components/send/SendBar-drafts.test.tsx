@@ -48,6 +48,7 @@ function bar(reviewId = id, unsentCount = 0, phone = false) {
   return (
     <SendBar
       key={reviewId}
+      noticeContainer={document.body}
       reviewId={reviewId}
       revision={1}
       newestRevision={1}
@@ -421,7 +422,7 @@ test("drafts and saves belong to their review; instructions survive navigation a
   expect(instructions().value).toBe("Review A instructions");
   expect(localStorage.getItem(instructionKey(id))).toBe("Review A instructions");
   fireEvent.click(button("Send"));
-  fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(instructions().value).toBe(""));
   expect(localStorage.getItem(instructionKey(id))).toBeNull();
   view.rerender(bar(other));
@@ -458,7 +459,7 @@ test("instructions survive remount with blocked browser storage", async () => {
   mount(bar());
   expect(instructions().value).toBe("Keep in memory");
   fireEvent.click(button("Send"));
-  fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(instructions().value).toBe(""));
 });
 

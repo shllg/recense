@@ -1,6 +1,7 @@
 import { DEFAULT_MODE, type GoMode, LIMITS } from "@recense/contract";
 import { Check, Pencil, Send } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
 import { plural } from "../../lib/count.ts";
 import {
@@ -41,6 +42,7 @@ export function SendBar({
   lifecycle,
   agent,
   phone = false,
+  noticeContainer,
 }: {
   reviewId: string;
   revision: number | undefined;
@@ -53,6 +55,7 @@ export function SendBar({
   /** Whether an agent waits, and when one last picked up or was released. Without it the bar says nothing about the agent. */
   agent?: SendAgent;
   phone?: boolean;
+  noticeContainer?: HTMLElement | null;
 }) {
   const readOnly = useReadOnlyReview();
   const [mode, setMode] = useState<GoMode>(DEFAULT_MODE);
@@ -62,7 +65,9 @@ export function SendBar({
   const commentSaving = useSyncExternalStore(subscribeDrafts, () => isReviewDraftSaving(reviewId));
   const reviewSending = useSyncExternalStore(subscribeDrafts, () => isReviewSending(reviewId));
   const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵";
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // The Sent dialog takes focus after the phone sheet releases it, including its exit animation.
+  const [sheetState, setSheetState] = useState<"open" | "closing" | "closed">("closed");
+  const sheetOpen = sheetState === "open";
   const [resumeOpen, setResumeOpen] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -107,13 +112,13 @@ export function SendBar({
       focusDesktop.current = false;
       return;
     }
-    if (sheetOpen) setSheetOpen(false);
+    if (sheetState !== "closed") setSheetState("closed");
     const field = desktopInstructions.current;
     if (focusDesktop.current && field && !sending) {
       focusDesktop.current = false;
       if (document.activeElement === document.body) field.focus();
     }
-  }, [phone, sheetOpen, sending]);
+  }, [phone, sheetState, sending]);
   const toast = useToast();
   const formId = useId();
   const blocked = useId();
@@ -242,7 +247,7 @@ export function SendBar({
       }
       if (!mounted.current) return;
       if (kind === "go") {
-        setSheetOpen(false);
+        setSheetState((state) => (state === "open" ? "closing" : state));
       } else {
         setApprovedHere(true);
         setConfirmApprove(false);
@@ -377,18 +382,22 @@ export function SendBar({
   );
   return (
     <section aria-label="Send and approve" className="shrink-0 border-t border-line-1 bg-surface">
-      {notice && (
-        <SentNotice
-          key={notice.id}
-          reviewId={reviewId}
-          entry={notice}
-          agent={
-            agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision: 0 }
-          }
-          phone={phone}
-          returnFocus={noticeReturnFocus}
-        />
-      )}
+      {notice &&
+        noticeContainer &&
+        (!phone || sheetState === "closed") &&
+        createPortal(
+          <SentNotice
+            key={notice.id}
+            reviewId={reviewId}
+            entry={notice}
+            agent={
+              agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision: 0 }
+            }
+            phone={phone}
+            returnFocus={noticeReturnFocus}
+          />,
+          noticeContainer,
+        )}
       {readOnly && <p className="px-4 pt-2 text-13 text-fg-3">This is a sample. Nothing is sent.</p>}
       {phone ? (
         <div className="flex min-h-13 flex-nowrap items-center gap-[0.625rem] py-1.5 pr-[0.625rem] pl-[0.875rem]">
@@ -403,8 +412,9 @@ export function SendBar({
               open={sheetOpen}
               onOpenChange={(open) => {
                 if (open && !submitting.current) mutation.reset();
-                setSheetOpen(open);
+                setSheetState(open ? "open" : "closing");
               }}
+              onClosed={() => setSheetState((state) => (state === "closing" ? "closed" : state))}
               trigger={
                 <Button
                   ref={sendTrigger}

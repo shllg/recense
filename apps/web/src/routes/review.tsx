@@ -60,6 +60,7 @@ import { docKey, docView, findDoc } from "../lib/doc-view.ts";
 import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib/download.ts";
 import { draftKey, hasDraft, type SavedDraft, saveDraft, subscribeDrafts } from "../lib/drafts.ts";
 import { usePublishedRevision } from "../lib/events.tsx";
+import { useHandoffNotice } from "../lib/handoff-notices.ts";
 import { useInboxCollapsed, useLayout, usePaneMode } from "../lib/layout.ts";
 import { openingView } from "../lib/opening-view.ts";
 import { focusReadingTarget } from "../lib/reading-focus.ts";
@@ -401,6 +402,8 @@ function LoadedReview({
   const codePane = useRef<HTMLDivElement>(null);
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
   const [depthSlot, setDepthSlot] = useState<HTMLElement | null>(null);
+  const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
+  const notice = useHandoffNotice(review.id);
   const diffChrome = useMemo(() => ({ toolbarSlot }), [toolbarSlot]);
   const codeMode =
     hasDiff && tab === "writeup" && readingTab === "writeup"
@@ -936,6 +939,8 @@ function LoadedReview({
           </Sheet>
         )}
         <Panes
+          noticeSlot={setNoticeSlot}
+          blocked={!!notice}
           tab={tab}
           hasDiff={hasDiff}
           pending={!revision}
@@ -954,6 +959,7 @@ function LoadedReview({
           sendBar={
             <SendBar
               key={review.id}
+              noticeContainer={noticeSlot}
               reviewId={review.id}
               revision={revision?.seq}
               newestRevision={ready}

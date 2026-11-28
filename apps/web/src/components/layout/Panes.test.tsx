@@ -70,6 +70,38 @@ test("only the reading pane uses the reading background", () => {
   expect(screen.getByTestId("diff-pane").classList.contains("bg-reading")).toBe(false);
 });
 
+test("blocking a review makes every child of main except its notice slot inert", () => {
+  const noticeSlot = vi.fn();
+  const panes = (blocked?: boolean) => (
+    <Panes
+      header={<h1>Review</h1>}
+      tabs={<div>Tabs</div>}
+      reading="Writeup"
+      diff="Code"
+      tab="writeup"
+      phoneTabs={null}
+      sendBar={<button type="button">Send</button>}
+      hasDiff
+      noticeSlot={noticeSlot}
+      blocked={blocked}
+    />
+  );
+  const { rerender } = render(panes());
+  const main = screen.getByRole("main");
+  const slot = main.lastElementChild;
+  expect(noticeSlot).toHaveBeenCalledWith(slot);
+  expect(main.querySelector("[inert]")).toBeNull();
+  rerender(panes(true));
+  for (const child of main.children) {
+    expect(child.hasAttribute("inert")).toBe(child !== slot);
+  }
+  for (const label of ["Review", "Tabs", "Writeup", "Code", "Send"]) {
+    expect(screen.getByText(label).closest("[inert]")).not.toBeNull();
+  }
+  rerender(panes(false));
+  expect(main.querySelector("[inert]")).toBeNull();
+});
+
 test("doc headers follow the tab row height only in Split mode", () => {
   let tabsHeight = 57;
   vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {

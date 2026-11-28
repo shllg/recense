@@ -69,7 +69,14 @@ function tree(props: Partial<ComponentProps<typeof SendBar>>): ReactNode {
   return (
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} {...props} />
+        <SendBar
+          reviewId={reviewId}
+          revision={3}
+          newestRevision={3}
+          unsentCount={1}
+          noticeContainer={document.body}
+          {...props}
+        />
       </ToastProvider>
     </QueryClientProvider>
   );
@@ -254,7 +261,7 @@ test.each([
     act(() => close.focus());
     fireEvent.click(close);
     await settle();
-    expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Instructions" }));
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "How to resume" }).disabled).toBe(false);
     if (lifecycle) {
@@ -346,7 +353,7 @@ test("the phone puts the longer text in the Send sheet, not in the bar", () => {
   expect(screen.getByText(command)).toBeTruthy();
 });
 
-const sentNotice = () => screen.getByRole("region", { name: "Sent" });
+const sentNotice = () => screen.getByRole("dialog", { name: "Sent" });
 
 test("the status line starts empty, then receives its text so a screen reader announces it", async () => {
   mount({ agent: idle });
@@ -371,28 +378,6 @@ test("a pick-up that removes the focused resume command moves focus to Close", a
   expect(document.activeElement).toBe(within(sentNotice()).getByRole("button", { name: "Close" }));
 });
 
-test.each([
-  ["the instructions field", () => screen.getByRole("textbox", { name: "Instructions" })],
-  ["the page body", () => document.body],
-  ["the Send button", () => screen.getByRole("button", { name: "Send" })],
-] as const)("a pick-up leaves focus on %s after the reader leaves Copy", async (_name, destination) => {
-  const { update } = mount({ agent: idle });
-  await send();
-  const copy = within(sentNotice()).getByRole("button", { name: "Copy" });
-  act(() => copy.focus());
-  expect(document.activeElement).toBe(copy);
-  const target = destination();
-  act(() => {
-    // Leaving Copy can blur it without a related target before the reader focuses anything else.
-    copy.blur();
-    if (target !== document.body) target.focus();
-  });
-  expect(document.activeElement).toBe(target);
-  update({ agent: { ...idle, pickedUpAt: pickedAt } });
-  expect(within(sentNotice()).queryByRole("button", { name: "Copy" })).toBeNull();
-  expect(document.activeElement).toBe(target);
-});
-
 test("with an agent waiting, the notice waits, then confirms the pick-up and closes by itself", async () => {
   const { update } = mount({ agent: waiting });
   await send();
@@ -403,9 +388,9 @@ test("with an agent waiting, the notice waits, then confirms the pick-up and clo
   update({ agent: { ...waiting, pickedUpAt: "2026-03-05T12:00:00.000Z" } });
   expect(screen.getByText("The agent picked up your feedback.")).toBeTruthy();
   await settle(HANDOFF_CLOSE_MS - 1);
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeTruthy();
   await settle(1);
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
   expect(fetchMock).toHaveBeenCalledOnce();
 });
 
@@ -449,7 +434,7 @@ test("a late pick-up switches the open notice and then closes it", async () => {
   expect(screen.getByText("The agent picked up your feedback.")).toBeTruthy();
   expect(within(sentNotice()).queryByText(command)).toBeNull();
   await settle(HANDOFF_CLOSE_MS);
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
 test("a pickedUpAt from an earlier Send never counts as a pick-up", async () => {
@@ -476,7 +461,7 @@ test("Approve opens no Sent notice", async () => {
   await settle();
   expect(screen.getByText("Approved revision 3")).toBeTruthy();
   expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
   expect(screen.queryByText(/pick this up/)).toBeNull();
 });
 
@@ -486,30 +471,12 @@ test("closing the notice does not cancel the Send", async () => {
   const review = reviewRefetches();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await settle(HANDOFF_WAIT_MS * 2);
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
   expect(fetchMock).toHaveBeenCalledOnce();
   expect(reviewRefetches()).toBe(review);
   view.unmount();
   mount({ agent: waiting });
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
-});
-
-test.each([
-  { layout: "desktop", phone: false },
-  { layout: "phone", phone: true },
-])("the $layout Sent notice occupies the first row of the Send bar", async ({ phone }) => {
-  mount({ agent: idle, phone });
-  await send(phone);
-  await settle(HANDOFF_ANNOUNCE_MS);
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
-  const bar = screen.getByRole("region", { name: "Send and approve" });
-  const notice = sentNotice();
-  expect(bar.firstElementChild).toBe(notice);
-  expect(notice.classList.contains("absolute")).toBe(false);
-  expect(notice.classList.contains("fixed")).toBe(false);
-  expect(notice.textContent).toContain(pickedUp);
-  expect(notice.textContent).toContain(command);
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
 test("Copy writes the command, reads Copied for 2 seconds and announces it", async () => {
@@ -654,12 +621,19 @@ async function pickedNotice() {
 test("auto-close runs 3 seconds after a pick-up when the reader has not touched the notice", async () => {
   await pickedNotice();
   await settle(HANDOFF_CLOSE_MS);
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
 test.each([
   ["a pointer event", () => fireEvent.pointerDown(sentNotice())],
-  ["focus", () => within(sentNotice()).getByRole("button", { name: "Close" }).focus()],
+  [
+    "focus",
+    () => {
+      const close = within(sentNotice()).getByRole("button", { name: "Close" });
+      close.blur();
+      close.focus();
+    },
+  ],
   ["a key event", () => fireEvent.keyDown(sentNotice(), { key: "Tab" })],
   [
     "a text selection",
@@ -682,7 +656,7 @@ test.each([
   expect(sentNotice()).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   await settle();
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
 test("unmounting during the 15 second wait leaves no timer and no refetch", async () => {
@@ -758,10 +732,10 @@ test("a pick-up while away shows on return for three seconds, then stays closed"
   expect(within(sentNotice()).getByText(pickedText)).toBeTruthy();
   expect(reconnectReviewEvents).not.toHaveBeenCalled();
   await settle(1);
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
   returned.unmount();
   mount({ agent });
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
 test("a held notice keeps its pick-up across visits until the reader closes it", async () => {
@@ -777,16 +751,17 @@ test("a held notice keeps its pick-up across visits until the reader closes it",
   await settle(HANDOFF_CLOSE_MS);
   expect(within(sentNotice()).getByText(pickedText)).toBeTruthy();
   fireEvent.click(within(sentNotice()).getByRole("button", { name: "Close" }));
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
-test("a second Send replaces the picked-up notice and starts a fresh wait", async () => {
+test("a second Send after Close starts a fresh wait", async () => {
   const view = mount({ agent: waiting });
   await send();
   await settle(HANDOFF_WAIT_MS - 1);
   view.update({ agent: { ...waiting, pickedUpAt: pickedAt } });
   const first = sentNotice();
   expect(within(first).getByText(pickedText)).toBeTruthy();
+  fireEvent.click(within(first).getByRole("button", { name: "Close" }));
   await send();
   expect(sentNotice()).not.toBe(first);
   await settle(HANDOFF_WAIT_MS - 1);
@@ -801,32 +776,41 @@ test("unmounting during the 3 second auto-close leaves no timer", async () => {
   view.unmount();
   await settle(HANDOFF_CLOSE_MS * 2);
   expect(errors).not.toHaveBeenCalled();
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
-test.each(["Close", "Escape"])("on desktop, %s inside Sent returns focus to the instructions field", async (key) => {
-  mount({ agent: waiting });
-  await send();
-  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Instructions" }));
-  const close = within(sentNotice()).getByRole("button", { name: "Close" });
-  act(() => close.focus());
-  if (key === "Escape") fireEvent.keyDown(close, { key });
-  else fireEvent.click(close);
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Instructions" }));
+test.each([false, true])("Sent takes focus and restores it after each dismissal (phone %s)", async (phone) => {
+  mount({ agent: waiting, phone });
+  for (const action of ["Close", "Escape", "backdrop"]) {
+    await send(phone);
+    await settle();
+    const dialog = sentNotice();
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    expect(document.activeElement).toBe(close);
+    if (action === "Escape") fireEvent.keyDown(close, { key: "Escape" });
+    else if (action === "backdrop") fireEvent.click(dialog.previousElementSibling as HTMLElement);
+    else fireEvent.click(close);
+    expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+    expect(document.activeElement).toBe(
+      phone ? screen.getByRole("button", { name: "Send" }) : screen.getByRole("textbox", { name: "Instructions" }),
+    );
+  }
 });
 
-test("on the phone, the notice opens after the Send sheet closed, has a Close button and returns focus to Send", async () => {
-  mount({ agent: idle, phone: true });
-  await send(true);
-  await settle();
-  expect(screen.queryByRole("dialog", { name: "Send feedback" })).toBeNull();
-  const close = within(sentNotice()).getByRole("button", { name: "Close" });
-  act(() => close.focus());
-  fireEvent.click(close);
-  await settle();
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Send" }));
+test.each(["body", "inbox"])("auto-close restores review focus only when needed (focus on %s)", async (target) => {
+  render(<a href="/">Inbox</a>);
+  await pickedNotice();
+  const inbox = screen.getByRole("link", { name: "Inbox" });
+  act(() => {
+    if (target === "inbox") inbox.focus();
+    else within(sentNotice()).getByRole("button", { name: "Close" }).blur();
+  });
+  expect(document.activeElement).toBe(target === "inbox" ? inbox : document.body);
+  await settle(HANDOFF_CLOSE_MS);
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+  const returnTarget = target === "inbox" ? inbox : screen.getByRole("textbox", { name: "Instructions" });
+  expect(document.activeElement).toBe(returnTarget);
 });
 
 test("Copy after unmount sets no state and starts no timer", async () => {
@@ -880,7 +864,7 @@ test("a repeated failure changes the announcement text so it is announced again"
   Reflect.deleteProperty(document, "execCommand");
 });
 
-test("on the phone, the notice mounts in the Send bar during the Send sheet's exit animation", async () => {
+test("on the phone, the Sent dialog takes focus once the Send sheet finishes its exit animation", async () => {
   // Happy DOM runs no animations: report one on the Send sheet, with a different name once closed, so
   // the name changes on close and the sheet stays mounted until its animationend.
   let lastName = "";
@@ -903,11 +887,11 @@ test("on the phone, the notice mounts in the Send bar during the Send sheet's ex
   await send(true);
   await settle();
   const sheet = screen.getByRole("dialog", { name: "Send feedback", hidden: true });
-  expect(within(screen.getByLabelText("Send and approve")).getByLabelText("Sent")).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Sent", hidden: true })).toBeNull();
   fireEvent.animationEnd(sheet, { animationName: lastName });
   await settle();
   expect(screen.queryByRole("dialog", { name: "Send feedback" })).toBeNull();
-  expect(sentNotice()).toBeTruthy();
+  expect(document.activeElement).toBe(within(sentNotice()).getByRole("button", { name: "Close" }));
 });
 
 const lostText =

@@ -71,6 +71,8 @@ export function Panes({
   tabs,
   readingLayout,
   codePanel,
+  noticeSlot,
+  blocked,
 }: {
   header: ReactNode;
   reading: ReactNode;
@@ -83,6 +85,8 @@ export function Panes({
   tabs?: ReactNode;
   readingLayout?: "original";
   codePanel?: string;
+  noticeSlot?: (node: HTMLElement | null) => void;
+  blocked?: boolean;
 }) {
   const layout = useLayout();
   const preferences = useLayoutPreferences();
@@ -142,56 +146,60 @@ export function Panes({
       : areaWidth * preferences.readingShare;
   const readingWidth = clampWidth(readingPreview ?? preferredReading, 360, maxReading);
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {header}
-      {layout !== "phone" && !split && tabs}
-      <div ref={area} className="flex min-h-0 flex-1">
-        {(layout !== "phone" || tab !== "diff" || !hasDiff) && (
-          <section
-            key="reading"
-            ref={readingPane}
-            aria-label="Reading"
-            data-testid="reading-pane"
-            data-reading-scroll
-            data-reading-layout={readingLayout}
-            hidden={!split && hasDiff && tab === "diff"}
-            tabIndex={-1}
-            className={`relative min-w-0 flex-1 bg-reading ${readingLayout === "original" ? "overflow-hidden" : "overflow-y-auto"}`}
-            style={showReadingHandle ? { flex: `0 0 ${readingWidth}px` } : undefined}
-          >
-            {split && tabs}
-            {reading}
-          </section>
-        )}
-        {showReadingHandle && (
-          <ResizeHandle
-            key="reading-handle"
-            label="Resize reading pane"
-            value={readingWidth}
-            min={360}
-            max={maxReading}
-            onPreview={setReadingPreview}
-            onCommit={(width) => {
-              if (areaWidth > 0) layoutStore.update({ readingShare: width / areaWidth });
-            }}
-            onReset={() => layoutStore.update({ readingShare: defaultLayout.readingShare })}
-          />
-        )}
-        {hasDiff && (layout !== "phone" || tab === "diff") && (
-          <section
-            key="diff"
-            aria-label={panel ?? "Diff"}
-            data-testid="diff-pane"
-            data-diff-scroll
-            hidden={!split && tab !== "diff" && !panel}
-            className={`relative min-w-0 overflow-y-auto ${panel ? "em-code-panel" : "flex-1"}`}
-          >
-            {diff}
-          </section>
-        )}
+    <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Slots can render fragments. This boxless parent keeps their flex items in the main column. */}
+      <div className="contents" inert={blocked}>
+        {header}
+        {layout !== "phone" && !split && tabs}
+        <div ref={area} className="flex min-h-0 flex-1">
+          {(layout !== "phone" || tab !== "diff" || !hasDiff) && (
+            <section
+              key="reading"
+              ref={readingPane}
+              aria-label="Reading"
+              data-testid="reading-pane"
+              data-reading-scroll
+              data-reading-layout={readingLayout}
+              hidden={!split && hasDiff && tab === "diff"}
+              tabIndex={-1}
+              className={`relative min-w-0 flex-1 bg-reading ${readingLayout === "original" ? "overflow-hidden" : "overflow-y-auto"}`}
+              style={showReadingHandle ? { flex: `0 0 ${readingWidth}px` } : undefined}
+            >
+              {split && tabs}
+              {reading}
+            </section>
+          )}
+          {showReadingHandle && (
+            <ResizeHandle
+              key="reading-handle"
+              label="Resize reading pane"
+              value={readingWidth}
+              min={360}
+              max={maxReading}
+              onPreview={setReadingPreview}
+              onCommit={(width) => {
+                if (areaWidth > 0) layoutStore.update({ readingShare: width / areaWidth });
+              }}
+              onReset={() => layoutStore.update({ readingShare: defaultLayout.readingShare })}
+            />
+          )}
+          {hasDiff && (layout !== "phone" || tab === "diff") && (
+            <section
+              key="diff"
+              aria-label={panel ?? "Diff"}
+              data-testid="diff-pane"
+              data-diff-scroll
+              hidden={!split && tab !== "diff" && !panel}
+              className={`relative min-w-0 overflow-y-auto ${panel ? "em-code-panel" : "flex-1"}`}
+            >
+              {diff}
+            </section>
+          )}
+        </div>
+        {sendBar}
+        {layout === "phone" && phoneTabs}
       </div>
-      {sendBar}
-      {layout === "phone" && phoneTabs}
+      <div ref={noticeSlot} className="contents" />
     </main>
   );
 }

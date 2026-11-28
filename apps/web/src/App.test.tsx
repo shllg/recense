@@ -3197,7 +3197,7 @@ test.each([1280, 390])("Comments tab counts threads and updates before the Send 
   expect(reading.getAllByRole("article")).toHaveLength(9);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   if (size === 390) fireEvent.click(screen.getByRole("button", { name: "Send 2 comments on revision 1" }));
-  const notice = await screen.findByRole("region", { name: "Sent" });
+  const notice = await screen.findByRole("dialog", { name: "Sent" });
   fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
   const afterName = "Comments 0 unsent, 5 not resolved, 9 threads in all";
   const updated = await screen.findByRole(role, { name: afterName });
@@ -4217,19 +4217,26 @@ test.each([1280, 390])("the Sent notice stays with its review while the reader n
   );
   const { history } = mount(`/r/${id}`);
   await screen.findByText("Overview");
-  const bar = within(screen.getByRole("region", { name: "Send and approve" }));
+  const bar = screen.getByRole("region", { name: "Send and approve" });
+  const main = screen.getByRole("main");
+  const tabs =
+    size === 390
+      ? screen.getByRole("navigation", { name: "Review tabs" })
+      : screen.getByRole("tablist", { name: "Reading tabs" });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   if (size === 390) fireEvent.click(screen.getByRole("button", { name: "Send 2 comments on revision 1" }));
-  const notice = await bar.findByRole("region", { name: "Sent" });
-  expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
+  const notice = await within(main).findByRole("dialog", { name: "Sent" });
+  expect(main.lastElementChild?.contains(notice)).toBe(true);
+  expect(main.classList.contains("relative")).toBe(true);
+  expect(notice.parentElement?.classList).toContain("absolute");
+  expect(notice.parentElement?.classList).toContain("inset-0");
+  expect(notice.closest("[inert]")).toBeNull();
+  expect(tabs.closest("[inert]")).not.toBeNull();
+  expect(bar.closest("[inert]")).not.toBeNull();
   expect(document.body.style.pointerEvents).not.toBe("none");
   if (size === 390) {
-    const tabs = within(screen.getByRole("navigation", { name: "Review tabs" }));
-    fireEvent.click(tabs.getByRole("link", { name: /^Comments/ }));
-    await waitFor(() => expect(history.location.search).toContain("tab=comments"));
-    expect(bar.getByRole("region", { name: "Sent" })).toBe(notice);
     const more = screen.getByRole("button", { name: "More" });
+    expect(more.closest("[inert]")).toBeNull();
     fireEvent.keyDown(more, { key: "ArrowDown" });
     const menu = await screen.findByRole("menu", { name: "More" });
     fireEvent.keyDown(menu, { key: "Escape" });
@@ -4238,14 +4245,21 @@ test.each([1280, 390])("the Sent notice stays with its review while the reader n
     expect(history.location.pathname).toBe("/");
   } else {
     const sidebar = within(screen.getByRole("complementary", { name: "Inbox" }));
-    fireEvent.click(sidebar.getByRole("link", { name: /Another proposal/ }), { button: 0 });
+    const nextReview = sidebar.getByRole("link", { name: /Another proposal/ });
+    expect(nextReview.closest("[inert]")).toBeNull();
+    fireEvent.click(nextReview, { button: 0 });
     await screen.findByRole("heading", { name: secondItem.title, level: 1 });
     expect(history.location.pathname).toBe(`/r/${secondItem.id}`);
   }
-  expect(screen.queryByRole("region", { name: "Sent" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
   fireEvent.click(await screen.findByRole("link", { name: /Synthetic review/ }), { button: 0 });
-  expect(await screen.findByRole("region", { name: "Sent" })).toBeTruthy();
+  const returned = await screen.findByRole("dialog", { name: "Sent" });
   expect(history.location.pathname).toBe(`/r/${id}`);
+  fireEvent.click(within(returned).getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("main").querySelector("[inert]")).toBeNull();
+  const returnTarget =
+    size === 390 ? screen.getByRole("button", { name: "Send" }) : screen.getByRole("textbox", { name: "Instructions" });
+  expect(document.activeElement).toBe(returnTarget);
 });
 
 test("a confirmed live event refetches the review and the Sent notice shows the pick-up", async () => {
@@ -4269,7 +4283,7 @@ test("a confirmed live event refetches the review and the Sent notice shows the 
   await waitFor(() => expect(Events.opened).toHaveLength(1));
   fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Carry on" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  const notice = within(await screen.findByRole("region", { name: "Sent" }));
+  const notice = within(await screen.findByRole("dialog", { name: "Sent" }));
   expect((await notice.findByText("Waiting for the agent to pick this up…")).getAttribute("role")).toBe("status");
   pickedUpAt = "2026-03-05T12:00:00.000Z";
   act(() => {

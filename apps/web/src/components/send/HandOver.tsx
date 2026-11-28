@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import {
   closeHandoffNotice,
@@ -135,7 +136,8 @@ export function SentNotice({
   returnFocus: () => HTMLElement | null;
 }) {
   const client = useQueryClient();
-  const notice = useRef<HTMLElement>(null);
+  const notice = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const { id, baseline, sentAt, held, lost } = entry;
   const pickedNow =
     (agent.pickedUpAt !== null && agent.pickedUpAt !== baseline.pickedUpAt) ||
@@ -240,8 +242,10 @@ export function SentNotice({
   }, [pickedUp, fallback, client, reviewId, id]);
 
   const close = useCallback(() => {
-    const restoreFocus = notice.current?.contains(document.activeElement);
-    closeHandoffNotice(reviewId, id);
+    const active = document.activeElement;
+    const restoreFocus = active === document.body || notice.current?.contains(active);
+    // Remove inert before focusing a control in the review pane.
+    flushSync(() => closeHandoffNotice(reviewId, id));
     if (restoreFocus) returnFocus()?.focus({ preventScroll: true });
   }, [reviewId, id, returnFocus]);
   useEffect(() => {
@@ -279,11 +283,13 @@ export function SentNotice({
     };
   }, []);
   const showsCommand = !pickedUp && fallback;
-  // A pick-up changes the text, not the height: the reading pane above never shifts for it.
-  const [heldHeight, setHeldHeight] = useState<number | null>(null);
+  const focusingOnMount = useRef(false);
   useLayoutEffect(() => {
-    if (!pickedUp && notice.current) setHeldHeight(notice.current.getBoundingClientRect().height);
-  });
+    // Initial focus is automatic. Only the reader's interactions should hold the notice open.
+    focusingOnMount.current = true;
+    closeButton.current?.focus({ preventScroll: true });
+    focusingOnMount.current = false;
+  }, []);
   useLayoutEffect(() => {
     if (showsCommand || !removedCommandHadFocus.current) return;
     removedCommandHadFocus.current = false;
@@ -292,45 +298,64 @@ export function SentNotice({
   }, [showsCommand]);
 
   return (
-    <section
-      aria-label="Sent"
-      ref={notice}
-      style={pickedUp && heldHeight !== null ? { height: heldHeight } : undefined}
-      className="flex max-h-[min(40dvh,max(7rem,calc(100dvh-22rem)))] flex-col border-b border-line-1 bg-sunken px-4 py-2 max-md:py-1"
-      onPointerDownCapture={hold}
-      onFocusCapture={hold}
-      onKeyDownCapture={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          close();
-        } else hold();
-      }}
-    >
-      <div className="flex shrink-0 items-center justify-between gap-3">
-        <h2 className="m-0 text-fg-1 [font:var(--type-h3)]">Sent</h2>
-        <Button ref={closeButton} variant="ghost" size={phone ? "lg" : "sm"} className={COARSE_TARGET} onClick={close}>
-          Close
-        </Button>
+    <div className="absolute inset-0 z-(--z-sheet) flex items-end justify-center overflow-hidden md:items-center">
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 animate-[em-fade_var(--dur-2)_var(--ease-out)] bg-overlay"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={close}
+      />
+      <div
+        ref={notice}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative flex max-h-full w-full animate-[em-fade_var(--dur-2)_var(--ease-out)] flex-col overflow-hidden rounded-t-xl border border-line-1 bg-surface pb-[env(safe-area-inset-bottom)] shadow-3 md:max-h-[calc(100%-2rem)] md:w-[min(440px,92%)] md:rounded-xl md:pb-0"
+        onPointerDownCapture={hold}
+        onFocusCapture={() => {
+          if (!focusingOnMount.current) hold();
+        }}
+        onKeyDownCapture={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          } else hold();
+        }}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-4 pb-2">
+          <h2 id={titleId} className="m-0 text-fg-1 [font:var(--type-h3)]">
+            Sent
+          </h2>
+          <Button
+            ref={closeButton}
+            variant="ghost"
+            size={phone ? "lg" : "sm"}
+            className={COARSE_TARGET}
+            onClick={close}
+          >
+            Close
+          </Button>
+        </div>
+        <div className="min-h-0 space-y-2 overflow-y-auto px-5 pb-5">
+          <p role="status" className="m-0 min-h-lh text-fg-2 [font:var(--type-body)]">
+            {!announced
+              ? ""
+              : pickedUp
+                ? "The agent picked up your feedback."
+                : fallback
+                  ? lost
+                    ? "recense cannot reach its server right now, so a pick-up may not show here. If no agent has it yet, hand it over with the command below."
+                    : "No agent has picked this up yet. recense keeps it until one does."
+                  : "Waiting for the agent to pick this up…"}
+          </p>
+          {showsCommand && (
+            <div ref={commandRef}>
+              <ResumeCommand reviewId={reviewId} buttonSize={phone ? "lg" : "sm"} buttonClassName={COARSE_TARGET} />
+            </div>
+          )}
+        </div>
       </div>
-      <div className="min-h-0 space-y-2 overflow-y-auto pb-1">
-        <p role="status" className="m-0 min-h-lh text-fg-2 [font:var(--type-body)]">
-          {!announced
-            ? ""
-            : pickedUp
-              ? "The agent picked up your feedback."
-              : fallback
-                ? lost
-                  ? "recense cannot reach its server right now, so a pick-up may not show here. If no agent has it yet, hand it over with the command below."
-                  : "No agent has picked this up yet. recense keeps it until one does."
-                : "Waiting for the agent to pick this up…"}
-        </p>
-        {showsCommand && (
-          <div ref={commandRef}>
-            <ResumeCommand reviewId={reviewId} buttonSize={phone ? "lg" : "sm"} buttonClassName={COARSE_TARGET} />
-          </div>
-        )}
-      </div>
-    </section>
+    </div>
   );
 }
