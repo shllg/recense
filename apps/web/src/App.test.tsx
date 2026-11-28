@@ -3848,7 +3848,7 @@ test.each([1280, 900])("View menu changes the reading measure at %s px", async (
   const { container } = mount(`/r/${id}`);
   await screen.findByText("Overview");
   const root = container.querySelector<HTMLElement>(".em-app");
-  expect(root?.style.getPropertyValue("--reader-measure")).toBe("1024px");
+  expect(root?.style.getPropertyValue("--reader-measure")).toBe("68ch");
   for (const [value, label, measure] of [
     ["wide", "Wide 1248px", "1248px"],
     ["narrow", "Narrow 68ch", "68ch"],
@@ -3867,6 +3867,7 @@ test.each(["writeup", "Markdown doc", "Markdown pub"])(
   "reading width reaches the %s content at 1280px",
   async (surface) => {
     width = 1280;
+    layoutStore.update({ readingWidth: "comfortable" });
     const block: RenderedBlock = {
       id: "overview-12345678",
       section: "overview",
@@ -3911,6 +3912,7 @@ test.each(["writeup", "Markdown doc", "Markdown pub"])(
 
 test("an HTML doc has no reading column at 1280px", async () => {
   width = 1280;
+  layoutStore.update({ readingWidth: "comfortable" });
   openingRevision({
     main: "plan.html",
     writeup: { sections: [] },

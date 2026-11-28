@@ -34,10 +34,10 @@ differs from a principle, that rule describes today's code and stays until an is
    - Check: file order matches the topic order; a changed file loses its viewed mark; Approve
      names what was not viewed, without blocking.
 4. **Comfortable reading by default.**
-   - Rule: by default, prose lines hold about 60 to 75 characters. The reader's width choice
-     (Narrow, Comfortable, Wide) persists, so readers who prefer longer lines keep them. Code,
-     tables and diagrams may use the full column. Prose stays at 16 px or more, with a line height
-     near 1.6. Light and dark both stay first-class.
+   - Rule: a browser with nothing stored starts at Narrow, with about 60 to 75 characters per
+     prose line. The reader's width choice persists, so readers who prefer longer lines keep them.
+     Code, tables and diagrams may use the full column. Prose stays at 16 px or more, with a line
+     height near 1.6. Light and dark both stay first-class.
    - Check: count characters per prose line at 1280, 1600 and 1920 px with the default width.
 5. **The accent is scarce.**
    - Rule: ochre marks only Needs you, the reviewer's unsent work, Send and focus. Links are text
@@ -128,10 +128,11 @@ differs from a principle, that rule describes today's code and stays until an is
   resets.
 - Full-page views (inbox at `/`, Settings and its pages Integrations and the theme sample,
   Devices): one centred column, `max-width: 760px`, 20 px side padding, 32 px top, 80 px bottom.
-- Reading column (`.em-reading-column`): the measure from View → Reading width, Comfortable 1024 px
-  (default), Wide 1248 px or Narrow 68ch. From 768 px a 56 px left gutter holds the block comment
-  button and change bars, right padding 32–56 px; below 768 px, 40 px each side. HTML docs in
-  recense's look follow the same measure and text sizes.
+- Reading column (`.em-reading-column`): View → Reading width offers Narrow 68ch (the default for
+  a browser with nothing stored), Comfortable 1024 px and Wide 1248 px. A stored layout keeps its
+  width. A layout saved without a valid width reads as Comfortable. From 768 px a 56 px left
+  gutter holds the block comment button and change bars, right padding 32–56 px; below 768 px,
+  40 px each side. HTML docs in recense's look follow the same measure and text sizes.
 - No sideways page scroll: `scrollWidth <= innerWidth`. Code, tables, diffs and long paths scroll
   or truncate inside their own box.
 - Density: a theme picks compact, regular or roomy; `<html data-density>` sets `--density` to

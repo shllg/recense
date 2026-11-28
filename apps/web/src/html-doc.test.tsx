@@ -429,7 +429,7 @@ test.each([
   fireEvent.load(view.frame);
   view.message({ type: "recense:ready" });
   expect(view.post.mock.calls.slice(0, 2)).toEqual([
-    [{ type: "recense:layout", wide: false, width: "comfortable", prose: 16, code: 13 }, "*"],
+    [{ type: "recense:layout", wide: false, width: "narrow", prose: 16, code: 13 }, "*"],
     [{ type: "recense:theme", mode, scales: {}, tokens: {} }, "*"],
   ]);
   view.post.mockClear();

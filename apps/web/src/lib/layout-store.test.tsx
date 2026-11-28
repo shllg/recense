@@ -14,7 +14,7 @@ test("defaults include independent pane choices and D.4's 13px code size", () =>
     inboxWidth: 280,
     readingShare: 0.42,
     pane: { desktop: "tabs", tablet: "tabs" },
-    readingWidth: "comfortable",
+    readingWidth: "narrow",
     hideResolved: false,
     diffStyle: "split",
     fileOrder: "topics",
@@ -28,6 +28,46 @@ test("defaults include independent pane choices and D.4's 13px code size", () =>
   expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}")).toMatchObject({ codePx: 13, codeSize: 12 });
   expect(createLayoutStore().getSnapshot().codePx).toBe(13);
 });
+
+test("empty storage starts at Narrow, persists it and returns to Narrow after removal", () => {
+  const store = createLayoutStore();
+  expect(store.getSnapshot().readingWidth).toBe("narrow");
+  expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}").readingWidth).toBe("narrow");
+  expect(createLayoutStore().getSnapshot().readingWidth).toBe("narrow");
+  store.update({ readingWidth: "wide" });
+  localStorage.removeItem(layoutKey);
+  expect(store.getSnapshot().readingWidth).toBe("narrow");
+});
+
+test.each(
+  ["comfortable", "wide", "narrow"].flatMap((readingWidth) =>
+    [false, true].map((marker) => ({ readingWidth, marker })),
+  ),
+)(
+  "a saved $readingWidth width survives reloads and unrelated updates with Tabs marker=$marker",
+  ({ readingWidth, marker }) => {
+    if (marker) localStorage.setItem(tabsDefaultKey, "1");
+    localStorage.setItem(layoutKey, JSON.stringify({ ...defaultLayout, readingWidth, codeSize: 12 }));
+    const store = createLayoutStore();
+    expect(store.getSnapshot().readingWidth).toBe(readingWidth);
+    expect(createLayoutStore().getSnapshot().readingWidth).toBe(readingWidth);
+    store.update({ wrap: true });
+    expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}")).toMatchObject({ readingWidth, wrap: true });
+  },
+);
+
+test.each([{}, { readingWidth: "invalid" }])("a saved layout without a valid width uses Comfortable: %j", (record) => {
+  localStorage.setItem(layoutKey, JSON.stringify(record));
+  expect(createLayoutStore().getSnapshot().readingWidth).toBe("comfortable");
+});
+
+test.each(["recense.diff.layout", "recense.diff.wrap", "recense.inbox.collapsed"])(
+  "a legacy %s value without a layout record keeps Comfortable",
+  (key) => {
+    localStorage.setItem(key, "");
+    expect(createLayoutStore().getSnapshot().readingWidth).toBe("comfortable");
+  },
+);
 
 test.each([11, 12, 13, 14])("legacy code size %s derives pixels without writing or losing preferences", (codeSize) => {
   localStorage.setItem(tabsDefaultKey, "1");
@@ -194,10 +234,10 @@ test.each([
   '{"reading":"focus","compact":null}',
   '{"reading":"standard"}',
   '{"reading":"standard","compact":true}',
-] as const)("obsolete reading and compact preferences are stripped from %s", (raw) => {
+] as const)("obsolete reading and compact preferences are stripped from %s, keeping Comfortable", (raw) => {
   localStorage.setItem(layoutKey, raw);
   const store = createLayoutStore();
-  expect(store.getSnapshot()).toEqual(defaultLayout);
+  expect(store.getSnapshot()).toEqual({ ...defaultLayout, readingWidth: "comfortable" });
   expect(store.getSnapshot()).not.toHaveProperty("reading");
   store.update({ wrap: true });
   const saved = JSON.parse(localStorage.getItem(layoutKey) ?? "{}");
@@ -308,9 +348,9 @@ test("obsolete Contents is stripped from preferences", () => {
   expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}")).not.toHaveProperty("contents");
 });
 
-test.each(["{", "null", "[]", '"text"'])("bad root %s uses defaults", (raw) => {
+test.each(["{", "null", "[]", '"text"'])("bad root %s uses defaults with Comfortable reading width", (raw) => {
   localStorage.setItem(layoutKey, raw);
-  expect(createLayoutStore().getSnapshot()).toEqual(defaultLayout);
+  expect(createLayoutStore().getSnapshot()).toEqual({ ...defaultLayout, readingWidth: "comfortable" });
 });
 test("migration reads all three old keys only when v1 is missing and leaves them intact", () => {
   localStorage.setItem("recense.diff.layout", "unified");
