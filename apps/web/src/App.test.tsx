@@ -3848,10 +3848,10 @@ test.each([1280, 900])("View menu changes the reading measure at %s px", async (
   const { container } = mount(`/r/${id}`);
   await screen.findByText("Overview");
   const root = container.querySelector<HTMLElement>(".em-app");
-  expect(root?.style.getPropertyValue("--reader-measure")).toBe("68ch");
+  expect(root?.style.getPropertyValue("--reader-measure")).toBe("56ch");
   for (const [value, label, measure] of [
     ["wide", "Wide 1248px", "1248px"],
-    ["narrow", "Narrow 68ch", "68ch"],
+    ["narrow", "Narrow 56ch", "56ch"],
     ["comfortable", "Comfortable 1024px", "1024px"],
   ]) {
     fireEvent.keyDown(screen.getByRole("button", { name: "View" }), { key: "ArrowDown" });
@@ -3897,7 +3897,7 @@ test.each(["writeup", "Markdown doc", "Markdown pub"])(
     expect(root?.style.getPropertyValue("--reader-measure")).toBe("1024px");
     for (const [label, measure] of [
       ["Wide 1248px", "1248px"],
-      ["Narrow 68ch", "68ch"],
+      ["Narrow 56ch", "56ch"],
     ]) {
       fireEvent.keyDown(screen.getByRole("button", { name: "View" }), { key: "ArrowDown" });
       const menu = within(await screen.findByRole("menu", { name: "View" }));

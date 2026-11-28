@@ -31,7 +31,7 @@ export const layoutSchema = z.object({
 export type LayoutPreferences = z.infer<typeof layoutSchema>;
 export type FileOrder = LayoutPreferences["fileOrder"];
 export type ReadingWidth = LayoutPreferences["readingWidth"];
-export const readingMeasure = { comfortable: "1024px", wide: "1248px", narrow: "68ch" } as const;
+export const readingMeasure = { comfortable: "1024px", wide: "1248px", narrow: "56ch" } as const;
 type LayoutPatch = Partial<Omit<LayoutPreferences, "proseSize" | "codePx">> & {
   proseSize?: number;
   codePx?: number;

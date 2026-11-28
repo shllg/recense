@@ -51,7 +51,7 @@ export function readingWidthItems(preferences: LayoutPreferences): MenuItem[] {
         items: [
           { value: "comfortable", label: "Comfortable 1024px" },
           { value: "wide", label: "Wide 1248px" },
-          { value: "narrow", label: "Narrow 68ch" },
+          { value: "narrow", label: "Narrow 56ch" },
         ],
       },
     },

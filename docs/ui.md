@@ -128,7 +128,7 @@ differs from a principle, that rule describes today's code and stays until an is
   resets.
 - Full-page views (inbox at `/`, Settings and its pages Integrations and the theme sample,
   Devices): one centred column, `max-width: 760px`, 20 px side padding, 32 px top, 80 px bottom.
-- Reading column (`.em-reading-column`): View → Reading width offers Narrow 68ch (the default for
+- Reading column (`.em-reading-column`): View → Reading width offers Narrow 56ch (the default for
   a browser with nothing stored), Comfortable 1024 px and Wide 1248 px. A stored layout keeps its
   width. A layout saved without a valid width reads as Comfortable. From 768 px a 56 px left
   gutter holds the block comment button and change bars, right padding 32–56 px; below 768 px,
