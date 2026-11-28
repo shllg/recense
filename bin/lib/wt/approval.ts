@@ -7,7 +7,7 @@ import { run } from "./proc.ts";
 import { git, linkedTop, listGitWorktrees, type Repo } from "./repo.ts";
 import { branchName, commitSha, parseFlags, WtError } from "./validate.ts";
 
-export function worktreeRoots(repo: Repo): string[] {
+function worktreeRoots(repo: Repo): string[] {
   try {
     const roots = new Set([repo.mainRoot, ...listGitWorktrees(repo).map((worktree) => worktree.path)]);
     for (const path of [...roots]) {

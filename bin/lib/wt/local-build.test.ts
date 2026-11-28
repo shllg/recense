@@ -46,7 +46,8 @@ function expected(built: string, main: string, instruction: string): string {
   return `note: the installed recense is a local build of ${built.slice(0, 12)}, behind main at ${main.slice(0, 12)}. To make it current, the owner ${instruction}`;
 }
 
-const checkoutInstruction = "checks out main in the main checkout and runs there: pnpm install:local --npm";
+const checkoutInstruction =
+  "checks out main in the main checkout, freeing it from any linked worktree, and runs there: pnpm install:local --npm";
 
 for (const kind of ["npm", "mise"] as const) {
   test(`a stale ${kind} build prints the command for that install`, (t) => {
@@ -120,16 +121,38 @@ for (const char of ["\n", "\u007f", "\u0085", "\u200e", "\u2028", "\u2029"]) {
   });
 }
 
-test("a mise shim reports the build selected by mise which recense", (t) => {
+function staleMiseShim(t: TestContext) {
   const { env, main, first, repo } = fixture(t);
   const bin = fakeInstall(env, first, "mise");
   const tip = commitFile(main, "a.txt", "a\n");
   installFake(env, "mise", [{ match: ["which", "recense"], stdout: `${bin}\n` }]);
   rmSync(join(env.fakeBin, "recense"));
   symlinkSync(join(env.fakeBin, "mise"), join(env.fakeBin, "recense"));
-  assert.equal(localBuildNote(repo), expected(first, tip, `runs: cd '${main}' && pnpm install:local`));
+  return { env, main, repo, note: expected(first, tip, `runs: cd '${main}' && pnpm install:local`) };
+}
+
+test("a mise shim reports the build selected by mise which recense", (t) => {
+  const { env, repo, note } = staleMiseShim(t);
+  assert.equal(localBuildNote(repo), note);
   assert.deepEqual(fakeCalls(env, "mise"), [["which", "recense"]]);
 });
+
+for (const variable of ["RECENSE_HOME", "XDG_CONFIG_HOME"]) {
+  test(`a mise shim reports a stale build when ${variable} is inside the main checkout`, (t) => {
+    const { env, main, repo, note } = staleMiseShim(t);
+    const folder = join(main, "settings");
+    mkdirSync(folder);
+    const previous = process.env[variable];
+    try {
+      process.env[variable] = folder;
+      assert.equal(localBuildNote(repo), note);
+      assert.deepEqual(fakeCalls(env, "mise"), [["which", "recense"]]);
+    } finally {
+      if (previous === undefined) delete process.env[variable];
+      else process.env[variable] = previous;
+    }
+  });
+}
 
 test("a failed mise lookup prints no note", (t) => {
   const { env, repo } = fixture(t);
@@ -139,16 +162,20 @@ test("a failed mise lookup prints no note", (t) => {
   assert.deepEqual(fakeCalls(env, "mise"), [["which", "recense"]]);
 });
 
-test("a mise shim is never called when HOME is inside the main checkout", (t) => {
-  const { env, main, repo } = fixture(t);
-  installFake(env, "mise", []);
-  symlinkSync(join(env.fakeBin, "mise"), join(env.fakeBin, "recense"));
-  const home = join(main, "home");
-  mkdirSync(home);
-  process.env.HOME = home;
-  assert.equal(localBuildNote(repo), undefined);
-  assert.deepEqual(fakeCalls(env, "mise"), []);
-});
+for (const checkout of ["the main checkout", "a linked worktree with a newline in its path"]) {
+  test(`a mise shim is never called when HOME is inside ${checkout}`, (t) => {
+    const { env, main, repo } = fixture(t);
+    installFake(env, "mise", []);
+    symlinkSync(join(env.fakeBin, "mise"), join(env.fakeBin, "recense"));
+    const root = checkout === "the main checkout" ? main : join(env.root, "linked\nworktree");
+    if (root !== main) gitIn(main, "worktree", "add", "-b", "side", root);
+    const home = join(root, "home");
+    mkdirSync(home);
+    process.env.HOME = home;
+    assert.equal(localBuildNote(repo), undefined);
+    assert.deepEqual(fakeCalls(env, "mise"), []);
+  });
+}
 
 test("a package in a linked worktree with a newline in its path is ignored", (t) => {
   const { env, main, first, repo } = fixture(t);
@@ -172,7 +199,7 @@ test("a malformed build marker never reaches git", (t) => {
   fakeInstall(env, "--all");
   rmSync(join(env.fakeBin, "git")); // Replace only the fixture symlink.
   installFake(env, "git", [
-    { match: ["worktree", "list", "--porcelain"], stdout: `worktree ${main}\nbranch refs/heads/main\n` },
+    { match: ["worktree", "list", "--porcelain", "-z"], stdout: `worktree ${main}\0branch refs/heads/main\0\0` },
   ]);
   assert.equal(localBuildNote(repo), undefined);
   const calls = fakeCalls(env, "git");
