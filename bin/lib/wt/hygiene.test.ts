@@ -259,7 +259,7 @@ test("the merge skill asks the owner in main and takes pending feedback only in 
   const procedure = skill.slice(skill.indexOf("### Take pending feedback"), skill.indexOf("## 4. Behind main"));
   assert.match(procedure, /Run this procedure only in the PR's worktree/);
   assert.match(procedure, /A main-checkout run never takes or saves feedback/);
-  const tracked = procedure.indexOf("git -C <top> ls-files -- .wt");
+  const tracked = procedure.indexOf("`git -C <top> ls-files -- .wt`");
   const saved = procedure.indexOf("List saved results");
   const fetch = procedure.indexOf('recense feedback <review-id> --save "<folder>"');
   assert.ok(tracked >= 0 && tracked < saved && saved < fetch);
@@ -313,15 +313,19 @@ test("the .wt checks run git on the worktree top, also from a subfolder", () => 
   const commands: string[] = [];
   for (const name of SKILLS) {
     const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
-    const matches = skill.match(/git(?: -C <top>)? ls-files -- \.wt/g) ?? [];
+    const matches = [...skill.matchAll(/`git(?: -C [^`\s]+)? ls-files -- \.wt[^`]*`/g)];
     if (name === "e-merge-local" || name === "e-pr-merge") {
       assert.ok(skill.includes("`<top>` is `git rev-parse --show-toplevel`"), name);
       assert.equal(matches.length, name === "e-merge-local" ? 2 : 1, name);
     }
-    commands.push(...matches);
+    for (const match of matches) {
+      const end = match.index + match[0].length;
+      assert.match(skill.slice(end, end + 200), /must succeed and print nothing/, name);
+      commands.push(match[0]);
+    }
   }
   const command = commands[0];
-  assert.equal(command, "git -C <top> ls-files -- .wt");
+  assert.equal(command, "`git -C <top> ls-files -- .wt`");
   assert.deepEqual(commands, [command, command, command]);
 
   const env = makeTestEnv({ ports: false });
@@ -335,7 +339,7 @@ test("the .wt checks run git on the worktree top, also from a subfolder", () => 
     writeFileSync(join(repo, feedback), "{}\n");
     gitIn(repo, "add", "-f", "--", feedback);
 
-    const args = command.replace("<top>", repo).split(" ").slice(1);
+    const args = command.slice(1, -1).replace("<top>", repo).split(" ").slice(1);
     assert.equal(gitIn(subfolder, ...args), feedback);
     assert.equal(gitIn(subfolder, "ls-files", "--", ".wt"), "");
     gitIn(repo, "rm", "--cached", "--quiet", "--", feedback);
