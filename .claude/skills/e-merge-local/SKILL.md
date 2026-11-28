@@ -35,7 +35,7 @@ local `main` as one signed commit. The owner pushes `main` later.
    session runs in a worktree under `<main>/.claude/worktrees/`, and the tree is clean. When
    `.wt/worktree.json` names an issue, stop: issue branches land only through a PR (`/e-pr`).
    If `.wt/worktree.json` has `findings`, stop. A findings bundle lands only through a PR. Use `/e-pr`.
-   `git ls-files -- .wt` must print nothing: the review folder holds local feedback files.
+   `git -C <top> ls-files -- .wt` must print nothing: the review folder holds local feedback files.
 2. `pnpm verify` must be green at exactly this HEAD. Run it unless a green run on this HEAD is on record.
 3. Get the commit: `git rev-parse HEAD`.
 
@@ -86,7 +86,7 @@ restate them here.
 2. Write `<top>/.wt/land-body.md`. The subject is a Conventional Commits line of at most 72
    characters. The body has `## Summary` with one to three bullets, then every distinct `Sync:`
    trailer from the branch's commits. No attribution.
-3. Run `git ls-files -- .wt` in the worktree. Step 4.1 may have rebased it onto a new base.
+3. Run `git -C <top> ls-files -- .wt`. Step 4.1 may have rebased the worktree onto a new base.
    The command must succeed and print nothing.
    Otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
    Write the subject to `<top>/.wt/land-subject.txt` with the Write tool.

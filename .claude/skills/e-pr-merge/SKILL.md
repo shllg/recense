@@ -126,7 +126,7 @@ In the main checkout, run `<main>/bin/wt approval --branch <headRefName> --head 
 
 Run this procedure only in the PR's worktree.
 A main-checkout run never takes or saves feedback.
-Run `git ls-files -- .wt` before reading or saving feedback.
+Run `git -C <top> ls-files -- .wt` before reading or saving feedback.
 It must succeed and print nothing.
 Use `<top>/.wt/review` as `<folder>`.
 Apply the folder and entry checks from `recense-feedback` ("Read the hand-off").
