@@ -7,7 +7,7 @@ import { run } from "./proc.ts";
 import { git, linkedTop, listGitWorktrees, type Repo } from "./repo.ts";
 import { branchName, commitSha, parseFlags, WtError } from "./validate.ts";
 
-function worktreeRoots(repo: Repo): string[] {
+export function worktreeRoots(repo: Repo): string[] {
   try {
     const roots = new Set([repo.mainRoot, ...listGitWorktrees(repo).map((worktree) => worktree.path)]);
     for (const path of [...roots]) {
@@ -25,7 +25,7 @@ function worktreeRoots(repo: Repo): string[] {
   }
 }
 
-function inside(roots: string[], path: string): boolean {
+export function inside(roots: string[], path: string): boolean {
   return roots.some((root) => {
     const rel = relative(root, path);
     return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);

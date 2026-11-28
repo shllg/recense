@@ -6,6 +6,7 @@ import type { CommandTable } from "./command.ts";
 import { gitLocalDiagnostic, repoDiagnostic } from "./diagnostics.ts";
 import { changeDigest } from "./digest.ts";
 import { closingGuard } from "./github.ts";
+import { localBuildNote } from "./local-build.ts";
 import { requirePublic, requirePublicText } from "./public.ts";
 import { withRegistry } from "./registry.ts";
 import {
@@ -529,6 +530,8 @@ export const commands: CommandTable = {
     const approvedHead = flags["approved-head"] === undefined ? undefined : String(flags["approved-head"]);
     const { commit, backups } = land(repo, top, subject, body, matchHead, approvedHead);
     process.stdout.write(`${backupLines(backups)}landed ${commit}\n`);
+    const note = localBuildNote(repo);
+    if (note) process.stderr.write(`${note}\n`);
   },
   "sync-main": ({ repo, args }) => {
     parseFlags(args, {});
@@ -538,6 +541,8 @@ export const commands: CommandTable = {
       return 1;
     }
     process.stdout.write(`${r.result}\n`);
+    const note = localBuildNote(repo);
+    if (note) process.stderr.write(`${note}\n`);
   },
   digest: ({ repo, args }) => {
     const { flags } = parseFlags(args, { base: "string", head: "string" });
