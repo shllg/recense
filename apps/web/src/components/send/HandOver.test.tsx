@@ -1,10 +1,10 @@
 import { onlineManager, QueryClient, QueryClientProvider, type QueryFunction, useQuery } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../api/client.ts";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
-import { getHandoffNotice } from "../../lib/handoff-notices.ts";
+import { getHandoffNotice, openHandoffNotice } from "../../lib/handoff-notices.ts";
 import { shortDate } from "../../lib/time.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import {
@@ -65,18 +65,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function ReviewBar(props: Partial<ComponentProps<typeof SendBar>>) {
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  return (
+    <main ref={setMain}>
+      <SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} noticeContainer={main} {...props} />
+    </main>
+  );
+}
 function tree(props: Partial<ComponentProps<typeof SendBar>>): ReactNode {
   return (
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <SendBar
-          reviewId={reviewId}
-          revision={3}
-          newestRevision={3}
-          unsentCount={1}
-          noticeContainer={document.body}
-          {...props}
-        />
+        <ReviewBar {...props} />
       </ToastProvider>
     </QueryClientProvider>
   );
@@ -779,16 +780,19 @@ test("unmounting during the 3 second auto-close leaves no timer", async () => {
   expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
 
-test.each([false, true])("Sent takes focus and restores it after each dismissal (phone %s)", async (phone) => {
+test.each([false, true])("reader dismissals return focus from the body to the Send bar (phone %s)", async (phone) => {
   mount({ agent: waiting, phone });
   for (const action of ["Close", "Escape", "backdrop"]) {
     await send(phone);
     await settle();
     const dialog = sentNotice();
-    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.hasAttribute("aria-modal")).toBe(false);
+    expect(dialog.hasAttribute("data-review-overlay")).toBe(true);
     const close = within(dialog).getByRole("button", { name: "Close" });
     expect(document.activeElement).toBe(close);
-    if (action === "Escape") fireEvent.keyDown(close, { key: "Escape" });
+    act(() => close.blur());
+    expect(document.activeElement).toBe(document.body);
+    if (action === "Escape") fireEvent.keyDown(document.body, { key: "Escape" });
     else if (action === "backdrop") fireEvent.click(dialog.previousElementSibling as HTMLElement);
     else fireEvent.click(close);
     expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
@@ -798,18 +802,57 @@ test.each([false, true])("Sent takes focus and restores it after each dismissal 
   }
 });
 
-test.each(["body", "inbox"])("auto-close restores review focus only when needed (focus on %s)", async (target) => {
+test.each(["body", "review", "sidebar", "header"] as const)("Sent opens while focus is on the %s", (target) => {
+  render(
+    <>
+      <aside>
+        <button type="button">Inbox</button>
+      </aside>
+      <header>
+        <button type="button">Settings</button>
+      </header>
+    </>,
+  );
+  mount({ agent: waiting });
+  const controls = {
+    body: document.body,
+    review: screen.getByRole("textbox", { name: "Instructions" }),
+    sidebar: screen.getByRole("button", { name: "Inbox" }),
+    header: screen.getByRole("button", { name: "Settings" }),
+  };
+  const active = controls[target];
+  act(() => active.focus());
+  expect(document.activeElement).toBe(active);
+  act(() => openHandoffNotice(reviewId, { waited: true, pickedUpAt: null, newestRevision: 3 }));
+  const notice = sentNotice();
+  const close = within(notice).getByRole("button", { name: "Close" });
+  if (target === "body" || target === "review") {
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(document.activeElement).toBe(controls.review);
+  } else {
+    expect(document.activeElement).toBe(active);
+    fireEvent.keyDown(active, { key: "Escape" });
+    expect(sentNotice()).toBe(notice);
+    fireEvent.click(notice.previousElementSibling as HTMLElement);
+    expect(document.activeElement).toBe(active);
+  }
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+});
+
+test.each(["body", "inbox", "dialog"] as const)("focus after auto-close from %s", async (target) => {
   render(<a href="/">Inbox</a>);
   await pickedNotice();
   const inbox = screen.getByRole("link", { name: "Inbox" });
   act(() => {
     if (target === "inbox") inbox.focus();
-    else within(sentNotice()).getByRole("button", { name: "Close" }).blur();
+    else if (target === "body") within(sentNotice()).getByRole("button", { name: "Close" }).blur();
   });
-  expect(document.activeElement).toBe(target === "inbox" ? inbox : document.body);
+  const active = { body: document.body, inbox, dialog: within(sentNotice()).getByRole("button", { name: "Close" }) };
+  expect(document.activeElement).toBe(active[target]);
   await settle(HANDOFF_CLOSE_MS);
   expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
-  const returnTarget = target === "inbox" ? inbox : screen.getByRole("textbox", { name: "Instructions" });
+  const returnTarget = target === "dialog" ? screen.getByRole("textbox", { name: "Instructions" }) : active[target];
   expect(document.activeElement).toBe(returnTarget);
 });
 

@@ -40,6 +40,10 @@ export function useHandoffNotice(reviewId: string) {
   return useSyncExternalStore(subscribe, () => getHandoffNotice(reviewId));
 }
 
+export function useHasHandoffNotice(reviewId: string) {
+  return useSyncExternalStore(subscribe, () => notices.has(reviewId));
+}
+
 export function openHandoffNotice(reviewId: string, baseline: SendBaseline) {
   notices.set(reviewId, {
     id: ++nextId,

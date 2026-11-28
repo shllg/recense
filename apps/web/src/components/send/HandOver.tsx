@@ -7,7 +7,9 @@ import {
   getHandoffNotice,
   type HandoffNotice,
   markHandoffNotice,
+  useHandoffNotice,
 } from "../../lib/handoff-notices.ts";
+import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { shortDate } from "../../lib/time.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
@@ -115,6 +117,18 @@ export function HandOverNote({
 /** The notice's buttons keep a 40x40 px hit area on a touch screen at every width. */
 const COARSE_TARGET = "[@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:min-w-10";
 
+type SentNoticeProps = {
+  reviewId: string;
+  agent: SendAgent;
+  phone: boolean;
+  returnFocus: () => HTMLElement | null;
+};
+
+export function SentNotice(props: SentNoticeProps) {
+  const entry = useHandoffNotice(props.reviewId);
+  return entry ? <SentNoticeDialog key={entry.id} entry={entry} {...props} /> : null;
+}
+
 /**
  * The notice after a Send. "Picked up" means a review snapshot fetched after the Send shows a
  * `pickedUpAt` that is set and differs from the one at Send time, or a newer revision with no Send
@@ -122,19 +136,7 @@ const COARSE_TARGET = "[@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:mi
  * confirmed, even when the agent's publish already cleared `pickedUpAt`). No clocks are compared.
  * Once shown, a pick-up stays shown.
  */
-export function SentNotice({
-  reviewId,
-  entry,
-  agent,
-  phone,
-  returnFocus,
-}: {
-  reviewId: string;
-  entry: HandoffNotice;
-  agent: SendAgent;
-  phone: boolean;
-  returnFocus: () => HTMLElement | null;
-}) {
+function SentNoticeDialog({ reviewId, entry, agent, phone, returnFocus }: SentNoticeProps & { entry: HandoffNotice }) {
   const client = useQueryClient();
   const notice = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -241,18 +243,31 @@ export function SentNotice({
     };
   }, [pickedUp, fallback, client, reviewId, id]);
 
-  const close = useCallback(() => {
-    const active = document.activeElement;
-    const restoreFocus = active === document.body || notice.current?.contains(active);
-    // Remove inert before focusing a control in the review pane.
-    flushSync(() => closeHandoffNotice(reviewId, id));
-    if (restoreFocus) returnFocus()?.focus({ preventScroll: true });
-  }, [reviewId, id, returnFocus]);
+  const close = useCallback(
+    (source: "reader" | "timer") => {
+      const active = document.activeElement;
+      const restoreFocus = notice.current?.contains(active) || (source === "reader" && active === document.body);
+      // Remove inert before focusing a control in the review pane.
+      flushSync(() => closeHandoffNotice(reviewId, id));
+      if (restoreFocus) returnFocus()?.focus({ preventScroll: true });
+    },
+    [reviewId, id, returnFocus],
+  );
   useEffect(() => {
     if (!pickedUp || held) return;
-    const timer = window.setTimeout(close, HANDOFF_CLOSE_MS);
+    const timer = window.setTimeout(() => close("timer"), HANDOFF_CLOSE_MS);
     return () => window.clearTimeout(timer);
   }, [pickedUp, held, close]);
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.target !== document.body || hasOpenOverlay())
+        return;
+      event.preventDefault();
+      close("reader");
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [close]);
 
   const hold = useCallback(() => markHandoffNotice(reviewId, id, { held: true }), [reviewId, id]);
   useEffect(() => {
@@ -285,6 +300,8 @@ export function SentNotice({
   const showsCommand = !pickedUp && fallback;
   const focusingOnMount = useRef(false);
   useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active && active !== document.body && !notice.current?.closest("main")?.contains(active)) return;
     // Initial focus is automatic. Only the reader's interactions should hold the notice open.
     focusingOnMount.current = true;
     closeButton.current?.focus({ preventScroll: true });
@@ -298,19 +315,19 @@ export function SentNotice({
   }, [showsCommand]);
 
   return (
-    <div className="absolute inset-0 z-(--z-sheet) flex items-end justify-center overflow-hidden md:items-center">
+    <div className="absolute inset-0 z-(--z-sheet) flex items-end justify-center overflow-hidden md:items-start">
       <div
         aria-hidden="true"
         className="absolute inset-0 animate-[em-fade_var(--dur-2)_var(--ease-out)] bg-overlay"
         onMouseDown={(event) => event.preventDefault()}
-        onClick={close}
+        onClick={() => close("reader")}
       />
       <div
         ref={notice}
         role="dialog"
-        aria-modal="true"
+        data-review-overlay
         aria-labelledby={titleId}
-        className="relative flex max-h-full w-full animate-[em-fade_var(--dur-2)_var(--ease-out)] flex-col overflow-hidden rounded-t-xl border border-line-1 bg-surface pb-[env(safe-area-inset-bottom)] shadow-3 md:max-h-[calc(100%-2rem)] md:w-[min(440px,92%)] md:rounded-xl md:pb-0"
+        className="relative flex max-h-full w-full animate-[em-fade_var(--dur-2)_var(--ease-out)] flex-col overflow-hidden rounded-t-xl border border-line-1 bg-surface pb-[env(safe-area-inset-bottom)] shadow-3 md:mt-4 md:max-h-[calc(100%-2rem)] md:w-[min(440px,92%)] md:rounded-xl md:pb-0"
         onPointerDownCapture={hold}
         onFocusCapture={() => {
           if (!focusingOnMount.current) hold();
@@ -319,7 +336,7 @@ export function SentNotice({
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            close();
+            close("reader");
           } else hold();
         }}
       >
@@ -329,10 +346,11 @@ export function SentNotice({
           </h2>
           <Button
             ref={closeButton}
+            data-autofocus
             variant="ghost"
             size={phone ? "lg" : "sm"}
             className={COARSE_TARGET}
-            onClick={close}
+            onClick={() => close("reader")}
           >
             Close
           </Button>

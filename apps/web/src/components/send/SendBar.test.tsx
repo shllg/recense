@@ -1,7 +1,7 @@
 import { LIMITS, MODE_LABELS } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { type ComponentProps, type ReactNode, StrictMode } from "react";
+import { type ComponentProps, type ReactNode, StrictMode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { getHandoffNotice } from "../../lib/handoff-notices.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
@@ -23,7 +23,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 function Bar(props: ComponentProps<typeof SendBar>) {
-  return <SendBar noticeContainer={document.body} {...props} />;
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  return (
+    <main ref={setMain}>
+      <SendBar noticeContainer={main} {...props} />
+    </main>
+  );
 }
 function mount(props: Partial<ComponentProps<typeof SendBar>> = {}) {
   return render(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} {...props} />, {
@@ -716,7 +721,8 @@ test.each([
     await waitFor(() => expect(instructions.disabled).toBe(false));
     if (outcome === "success") {
       const dialog = await screen.findByRole("dialog", { name: "Sent" });
-      expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
+      const close = within(dialog).getByRole("button", { name: "Close" });
+      expect(document.activeElement).toBe(movedFocus ? keepFocus : close);
       expect(instructions.value).toBe("");
     } else {
       await waitFor(() => expect(document.activeElement).toBe(movedFocus ? keepFocus : instructions));

@@ -17,7 +17,7 @@ import {
   saveDraft,
   subscribeDrafts,
 } from "../../lib/drafts.ts";
-import { openHandoffNotice, type SendBaseline, useHandoffNotice } from "../../lib/handoff-notices.ts";
+import { openHandoffNotice, type SendBaseline } from "../../lib/handoff-notices.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useShortcut } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -84,7 +84,6 @@ export function SendBar({
     agentNow.current = agent;
   });
   const sendTrigger = useRef<HTMLButtonElement>(null);
-  const notice = useHandoffNotice(reviewId);
   const desktopInstructions = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const field = desktopInstructions.current;
@@ -382,14 +381,11 @@ export function SendBar({
   );
   return (
     <section aria-label="Send and approve" className="shrink-0 border-t border-line-1 bg-surface">
-      {notice &&
-        noticeContainer &&
+      {noticeContainer &&
         (!phone || sheetState === "closed") &&
         createPortal(
           <SentNotice
-            key={notice.id}
             reviewId={reviewId}
-            entry={notice}
             agent={
               agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision: 0 }
             }

@@ -60,7 +60,7 @@ import { docKey, docView, findDoc } from "../lib/doc-view.ts";
 import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib/download.ts";
 import { draftKey, hasDraft, type SavedDraft, saveDraft, subscribeDrafts } from "../lib/drafts.ts";
 import { usePublishedRevision } from "../lib/events.tsx";
-import { useHandoffNotice } from "../lib/handoff-notices.ts";
+import { getHandoffNotice, useHasHandoffNotice } from "../lib/handoff-notices.ts";
 import { useInboxCollapsed, useLayout, usePaneMode } from "../lib/layout.ts";
 import { openingView } from "../lib/opening-view.ts";
 import { focusReadingTarget } from "../lib/reading-focus.ts";
@@ -403,7 +403,7 @@ function LoadedReview({
   const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
   const [depthSlot, setDepthSlot] = useState<HTMLElement | null>(null);
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
-  const notice = useHandoffNotice(review.id);
+  const blocked = useHasHandoffNotice(review.id);
   const diffChrome = useMemo(() => ({ toolbarSlot }), [toolbarSlot]);
   const codeMode =
     hasDiff && tab === "writeup" && readingTab === "writeup"
@@ -441,7 +441,7 @@ function LoadedReview({
     setCodeFocus((current) => (sameCodeFocus(current, focus) ? undefined : focus));
   }, []);
   useEffect(() => {
-    if (!panelOpen) return;
+    if (!panelOpen || blocked) return;
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || ignoreShortcut(event)) return;
       event.preventDefault();
@@ -449,7 +449,7 @@ function LoadedReview({
     };
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
-  }, [panelOpen, closeCode]);
+  }, [panelOpen, blocked, closeCode]);
   const code = useMemo(
     () => (codeMode ? { current: openCode, onOpen: onOpenCode } : undefined),
     [codeMode, openCode, onOpenCode],
@@ -897,15 +897,19 @@ function LoadedReview({
     viewedCount: diffFiles.filter((file) => file.viewed === "viewed").length,
   };
   const ready = Math.max(published, review.newestRevision);
-  const downloadReturnFocus = useReviewFrameActions({
-    onCommentReview: revision ? commentOnReview : undefined,
-    downloadHref: reviewDownloadPath(review.id, seq, [], { theme }),
-    onDownload,
-  });
+  const downloadReturnFocus = useReviewFrameActions(
+    blocked
+      ? undefined
+      : {
+          onCommentReview: revision ? commentOnReview : undefined,
+          downloadHref: reviewDownloadPath(review.id, seq, [], { theme }),
+          onDownload,
+        },
+  );
   return (
     <DiffWorkersHold value={holdDiffWorkers}>
       {diffWorkers}
-      {revision && (
+      {revision && !blocked && (
         <DownloadDialog
           key={`${review.id}:${seq}`}
           reviewId={review.id}
@@ -916,7 +920,7 @@ function LoadedReview({
         />
       )}
       <div className="contents" onClickCapture={followReadingLink} onAuxClickCapture={followReadingLink}>
-        {revision && (
+        {revision && !blocked && (
           <Sheet
             side="full"
             title={<bdi title={resolvedCode?.title}>{resolvedCode?.title}</bdi>}
@@ -940,7 +944,7 @@ function LoadedReview({
         )}
         <Panes
           noticeSlot={setNoticeSlot}
-          blocked={!!notice}
+          blocked={blocked}
           tab={tab}
           hasDiff={hasDiff}
           pending={!revision}
@@ -1246,7 +1250,7 @@ export function ReviewPage() {
     if (query.isError && !query.data) pendingFocus.current = false;
     if (pendingFocus.current && query.data?.id === reviewId) {
       pendingFocus.current = false;
-      titleRef.current?.focus();
+      if (!getHandoffNotice(reviewId)) titleRef.current?.focus();
     }
   }, [reviewId, query.data, query.isError]);
   let content: ReactNode;

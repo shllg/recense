@@ -1,7 +1,7 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerCommentRanges } from "../../lib/comment-highlights.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
-import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { ReviewBlocked, useShortcut } from "../../lib/use-shortcut.tsx";
 import type { ThreadJump } from "./BlockThreads.tsx";
 import {
   type PlacedThreads,
@@ -35,6 +35,7 @@ export function useReaderThreads({
   composing: boolean;
 }) {
   const [entries, setEntries] = useState<ReaderThread[]>([]);
+  const blocked = useContext(ReviewBlocked);
   const [chips, setChips] = useState<ThreadChip[]>([]);
   const [openId, setOpenId] = useState<string>();
   const [handled, setHandled] = useState<object>();
@@ -154,7 +155,7 @@ export function useReaderThreads({
     };
   }, [entries, root, open]);
   useEffect(() => {
-    if (!openId) return;
+    if (!openId || blocked) return;
     const outside = (event: PointerEvent) => {
       if (
         !(event.target instanceof Element) ||
@@ -180,6 +181,6 @@ export function useReaderThreads({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", onEscape);
     };
-  }, [openId, entries, root]);
+  }, [openId, blocked, entries, root]);
   return { entries, chips, chipsRef, openEntry, popover, open, close, returnFocus, index, total: ordered.length, step };
 }
