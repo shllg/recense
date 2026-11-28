@@ -115,7 +115,7 @@ function fixture(t: TestContext, options: FixtureOptions = {}) {
     assert.strictEqual(command.env, env, "every command gets the injected environment");
     const label =
       program === "git"
-        ? `git ${args[0]}`
+        ? `git ${args[0]}${args.includes("--git-common-dir") ? " --git-common-dir" : ""}`
         : program === "pnpm"
           ? `pnpm ${args[0]}`
           : program === "npm"
@@ -152,6 +152,7 @@ function fixture(t: TestContext, options: FixtureOptions = {}) {
       }
       return `${resolved}\n`;
     }
+    if (label === "git rev-parse --git-common-dir") return `${git(...args)}\n`;
     if (label === "git status") return options.dirty ?? "";
     if (label === "git archive") {
       const archive = args[2].slice("--output=".length);
@@ -176,6 +177,7 @@ function fixture(t: TestContext, options: FixtureOptions = {}) {
       const archive = calls.find((call) => call.args[0] === "archive");
       assert.equal(manifest.recenseLocalBuild, archive?.args.at(-1), "packed local builds carry the archived commit");
       assert.equal(typeof manifest.recenseLocalBuild, "string");
+      assert.equal(manifest.recenseLocalRepository, realpathSync(join(root, ".git")));
       writeFileSync(join(args[2], `shllg-recense-${installedVersion}.tgz`), "synthetic tarball");
     }
     if (label === "npm install") {
@@ -241,7 +243,16 @@ function fixture(t: TestContext, options: FixtureOptions = {}) {
   };
 }
 
-const buildSteps = ["git rev-parse", "git status", "git archive", "tar", "pnpm install", "pnpm build", "pnpm pack"];
+const buildSteps = [
+  "git rev-parse",
+  "git rev-parse --git-common-dir",
+  "git status",
+  "git archive",
+  "tar",
+  "pnpm install",
+  "pnpm build",
+  "pnpm pack",
+];
 
 for (const capture of [true, false]) {
   test(`command stdout ${capture ? "is captured quietly" : "inherits the terminal"}`, async (t) => {
@@ -291,6 +302,7 @@ test("npm layout exports HEAD, builds outside the checkout, installs the tarball
     f.calls.map(({ program, args, cwd, capture }) => ({ program, args, cwd, capture })),
     [
       { program: "git", args: ["rev-parse", "--verify", "HEAD"], cwd: f.root, capture: true },
+      { program: "git", args: ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd: f.root, capture: true },
       { program: "git", args: ["status", "--porcelain", "--untracked-files=all"], cwd: f.root, capture: true },
       {
         program: "git",
@@ -460,6 +472,7 @@ for (const service of ["recense: service stopped\n", "", "recense: service not i
 
 const failureLabels: Record<string, string> = {
   "git rev-parse": "read HEAD",
+  "git rev-parse --git-common-dir": "read git directory",
   "git status": "git status",
   "git archive": "git archive",
   tar: "tar extract",
@@ -715,8 +728,14 @@ test("local install resolves HEAD once and keeps the archive, tag and printed SH
 });
 
 
-test("packing preserves the local-build marker while stripping workspace dependencies", () => {
-  const packed = hooks.beforePacking({ name: "@shllg/recense", recenseLocalBuild: "abc123", devDependencies: { "@recense/core": "workspace:*" } });
+test("packing preserves the local-build markers while stripping workspace dependencies", () => {
+  const packed = hooks.beforePacking({
+    name: "@shllg/recense",
+    recenseLocalBuild: "abc123",
+    recenseLocalRepository: "/fixture/.git",
+    devDependencies: { "@recense/core": "workspace:*" },
+  });
   assert.equal(packed.recenseLocalBuild, "abc123");
+  assert.equal(packed.recenseLocalRepository, "/fixture/.git");
   assert.equal(packed.devDependencies, undefined);
 });

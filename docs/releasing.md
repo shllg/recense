@@ -118,6 +118,7 @@ CI stamps the real release version into its build; it never commits those build 
 `CHANGELOG.md`. From 0.1.1 onward, release notes live in GitHub Releases.
 
 `pnpm install:local` resolves HEAD once to a full SHA, exports that commit into a temporary folder,
+records the real path of the common Git directory in the package's `recenseLocalRepository` field,
 and stamps the highest plain `v<x.y.z>` tag merged into that SHA when it is newer than the committed
 version. Non-plain tags are ignored. The installed version, source and printed commit stay together
 even if HEAD moves during the install. With no reachable plain tag, it keeps the committed version.
