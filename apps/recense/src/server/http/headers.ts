@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Context } from "hono";
-import { BRIDGE_SOURCE } from "../content/bridge.ts";
+import { BRIDGE_SOURCE } from "../content/bridge.gen.ts";
 
 export const DOWNLOAD_CSP =
   "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src data:; base-uri 'none'; form-action 'none'";

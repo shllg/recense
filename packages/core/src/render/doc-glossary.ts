@@ -1,7 +1,8 @@
-import { GlossaryForm, LIMITS, normalizeGlossaryForm } from "@recense/contract";
+import { LIMITS } from "@recense/contract";
 import { type HtmlElement, type HtmlRoot, renderData } from "./blocks.ts";
 import { docTermMatcher, longMarkRun } from "./doc-terms.ts";
 import { limitDefinition } from "./glossary-definition.ts";
+import { glossaryEntry, isGlossaryHeading } from "./glossary-rules.ts";
 import { normalizeText } from "./normalize.ts";
 import { DOC_TERM_MATCH_STEP_BUDGET, runBreaks } from "./terms.ts";
 
@@ -89,7 +90,6 @@ function parseItem(item: HtmlElement): DocGlossaryEntry | undefined {
   // order), so a term or definition with one skips the item and an alias with one is dropped, as an invalid
   // form is. The bridge reads the same.
   if (longMarkRun(term)) return;
-  aliases = aliases.filter((alias) => !longMarkRun(alias));
   const raw = `${lead}${textOf(definition)} ${textOf(rest)}`;
   if (longMarkRun(raw)) return;
   const text = limitDefinition(normalizeText(raw));
@@ -107,7 +107,7 @@ export function extractDocGlossary(tree: HtmlRoot): { entries: DocGlossaryEntry[
     // The check runs first because normalizing such a run can take quadratic time (when its marks are out of
     // order).
     const text = textOf(node.children);
-    return !longMarkRun(text) && normalizeText(text).toLowerCase() === "glossary";
+    return !longMarkRun(text) && isGlossaryHeading(normalizeText(text));
   });
   if (at < 0) return;
   const list = tree.children.slice(at + 1).find((node) => !blank(node));
@@ -116,27 +116,14 @@ export function extractDocGlossary(tree: HtmlRoot): { entries: DocGlossaryEntry[
   const entries: DocGlossaryEntry[] = [];
   const items: HtmlElement[] = [];
   const seen = new Set<string>();
-  const key = (form: string) => normalizeGlossaryForm(form).toLowerCase();
   for (const item of list.children) {
     if (entries.length >= LIMITS.glossaryTerms) break;
     if (item.type !== "element" || item.tagName !== "li") continue;
     const parsed = parseItem(item);
-    if (!parsed || parsed.definition === "") continue;
-    // Whitespace is collapsed first, as the bridge does, so a soft break inside a term does not skip it.
-    const term = normalizeGlossaryForm(parsed.term);
-    if (!GlossaryForm.safeParse(term).success) continue;
-    if (seen.has(key(term))) continue;
-    seen.add(key(term));
-    const aliases: string[] = [];
-    for (const raw of parsed.aliases) {
-      if (aliases.length >= LIMITS.glossaryAliases) break;
-      const alias = normalizeGlossaryForm(raw);
-      if (!GlossaryForm.safeParse(alias).success || seen.has(key(alias))) continue;
-      seen.add(key(alias));
-      aliases.push(alias);
-    }
+    const entry = parsed && glossaryEntry(parsed.term, parsed.definition, parsed.aliases, seen);
+    if (!entry) continue;
     renderData(item).recenseGlossaryItem = entries.length;
-    entries.push({ ...parsed, term, aliases });
+    entries.push(entry);
     items.push(item);
   }
   return { entries, items };

@@ -29,7 +29,7 @@ function bridge(html: string, customHighlights = true, prepare?: (window: Window
   const post = vi.fn();
   const parent = { postMessage: post };
   Object.defineProperty(window, "parent", { value: parent });
-  const source = readFileSync(new URL("../../recense/src/server/content/bridge.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../../recense/src/server/content/bridge.gen.ts", import.meta.url), "utf8");
   const script = runInNewContext(`${source.replace("export const", "const")}; BRIDGE_SOURCE;`);
   const highlights = new Map();
   Object.defineProperty(window, "HighlightRegistry", { value: Map });

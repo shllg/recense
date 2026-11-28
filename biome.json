@@ -13,6 +13,7 @@
       "!!scripts",
       "!!pnpm-lock.yaml",
       "!!apps/recense/drizzle",
+      "!!apps/recense/src/server/content/bridge.gen.ts",
       "!!apps/recense/src/db/migrations.gen.ts"
     ]
   },

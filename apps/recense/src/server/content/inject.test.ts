@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { parseDocHtml } from "@recense/core";
 import { expect, test } from "vitest";
 import { HTML_DOC_CSP } from "../http/headers.ts";
-import { BRIDGE_SOURCE } from "./bridge.ts";
+import { BRIDGE_SOURCE } from "./bridge.gen.ts";
 import { injectBridge, injectLook } from "./inject.ts";
 
 test.each([

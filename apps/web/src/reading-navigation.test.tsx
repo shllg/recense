@@ -4151,7 +4151,7 @@ test("R4 an actual inset bridge report keeps the picked Contents marker and save
     content.dispatchEvent(new content.MessageEvent("message", { data, source: parent as unknown as BridgeWindow })),
   );
   try {
-    const source = readFileSync(join(import.meta.dirname, "../../recense/src/server/content/bridge.ts"), "utf8");
+    const source = readFileSync(join(import.meta.dirname, "../../recense/src/server/content/bridge.gen.ts"), "utf8");
     const script = runInNewContext(`${source.replace("export const", "const")}; BRIDGE_SOURCE;`);
     runInNewContext(script, { window: content, document: content.document });
     content.document.dispatchEvent(new content.Event("DOMContentLoaded"));

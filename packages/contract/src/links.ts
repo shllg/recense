@@ -1,38 +1,13 @@
 import { z } from "zod";
+import { ISSUE_REFS } from "./issue-refs.ts";
 
-export const LINKS = { perRevision: 8, urlChars: 2048, labelChars: 60 } as const;
+import { isRepoUrl, LINKS, parseHttps } from "./url-rules.ts";
 
-// Whitespace, control and format characters (bidi marks, zero-width joiners) never belong in a URL or label.
-const unsafeChars = /[\s\p{Cc}\p{Cf}]/u;
-
-function parseHttps(value: string): URL | null {
-  if (value.length > LINKS.urlChars || unsafeChars.test(value) || !/^https:\/\//i.test(value)) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hostname === "") return null;
-    return url;
-  } catch {
-    return null;
-  }
-}
-
+export { LINKS } from "./url-rules.ts";
 /** An absolute https URL without credentials, as the reviewer's browser should open it. */
 export const HttpsUrl = z.string().refine((value) => parseHttps(value) !== null, "expected an https URL");
 
-const host = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/;
-const segment = /^[A-Za-z0-9._-]+$/;
-
-/** `https://host/owner/name`, nothing else: the base for issue links. */
-export const RepoUrl = z.string().refine((value) => {
-  const url = parseHttps(value);
-  if (url === null) return false;
-  if (url.search !== "" || url.hash !== "" || url.host !== url.host.toLowerCase()) return false;
-  const [authority = "", ...path] = value.slice("https://".length).split("/");
-  if (!host.test(authority) || path.length !== 2) return false;
-  return (
-    path.every((part) => segment.test(part) && part !== "." && part !== "..") && url.pathname === `/${path.join("/")}`
-  );
-}, "expected https://host/owner/name");
+export const RepoUrl = z.string().refine((value) => isRepoUrl(value), "expected https://host/owner/name");
 export type RepoUrl = z.infer<typeof RepoUrl>;
 
 /**
@@ -56,7 +31,7 @@ export type PublishLink = z.infer<typeof PublishLink>;
 export const PublishLinks = z.array(PublishLink).max(LINKS.perRevision);
 export type PublishLinks = z.infer<typeof PublishLinks>;
 
-export const ISSUE_REFS = { perRevision: 64, titleChars: 256, maxNumber: 9_999_999 } as const;
+export { ISSUE_REFS } from "./issue-refs.ts";
 
 export const IssueState = z.enum(["open", "closed", "merged"]);
 export type IssueState = z.infer<typeof IssueState>;

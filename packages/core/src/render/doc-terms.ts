@@ -1,6 +1,28 @@
-import { normalizeGlossaryForm } from "@recense/contract";
+import { normalizeGlossaryForm } from "@recense/contract/rules";
 
-// The matcher of a doc (Markdown through docGlossary, HTML through the bridge's port). The writeup keeps the
+// A doc walks a prefix tree and stops after this many
+// steps. Charged: 1 per code point compared (each tree lookup), per whitespace character a space consumes,
+// per start position tried, per form that ends on the way, per character of the s/es suffix check and per
+// character of an acronym's exact check; DOC_TERM_LOOKUP_STEPS for the first fold and the first word lookup of
+// a character; DOC_TERM_SEGMENT_FIXED_STEPS plus DOC_TERM_SEGMENT_STEPS per character when a text node must
+// be split into graphemes (ordinary ASCII text does not need it; a Markdown text node that is not NFC is
+// charged this up front). Measured here (median of five runs), 10,000,000 steps take about 0.25 s or less on
+// every shape tried: the hostile 450-form shapes, 450 forms on one tree node (the slowest), refused acronyms,
+// 150,000 tiny text nodes that each need a split, a budget spent through segmentation alone and one spent
+// through first-seen lookups alone. Ordinary English prose costs about 1.2 to 2 steps per character (1.2 when
+// few words start a term, about 1.9 against 50 terms made of common words), so the budget covers about
+// 5,000,000 to 8,000,000 characters of it. Non-ASCII prose in paragraphs of about 1,000 characters that each
+// hold a candidate with a non-ASCII edge costs about 33 steps per character (about 300,000 characters).
+// Not counted, each linear in the text: building the tree (3 to 6 ms for 450 forms), the check for a run of
+// more than 30 combining marks (about 20 ns per byte on one two-byte mark after each ASCII character, the
+// most matches per byte: 21 ms for a 1 MiB doc and 0.17 s for 8 MiB) and the NFC normalization of each text
+// node. The 30-mark rule keeps every reordered run to at most 63 non-starters (3 from a starter plus 2 from
+// each of 30 marks), so the cost stays linear. An input built to need the most reordering (U+1F82, then
+// 13 x U+0344, 9 x U+0F75 and 8 x U+0F73, repeated) takes about 55 ns per byte: 58 ms and 0.46 s.
+// A text node with a longer run of marks gets no marks.
+export const DOC_TERM_MATCH_STEP_BUDGET = 10_000_000;
+
+// The matcher of a doc (Markdown through docGlossary, HTML through the content bridge). The writeup keeps the
 // regex matcher in terms.ts, which stays the reference: for every input the marks are the same.
 //
 // A regex alternation of up to 450 forms costs, at each position, up to the summed length of all forms, and
@@ -120,7 +142,11 @@ export function certainBoundary(view: string, index: number) {
   return before < 0x80 && after < 0x80 && !(before === 13 && after === 10);
 }
 
-export function docTermMatcher(entries: { term: string; aliases?: string[] }[], budget: number): DocTermMatcher {
+export function docTermMatcher(
+  entries: { term: string; aliases?: string[] }[],
+  budget: number,
+  normalizeForm = normalizeGlossaryForm,
+): DocTermMatcher {
   const folds = new Map<number, number>();
   const words = new Map<number, boolean>();
   const fold = (code: number) => {
@@ -141,7 +167,7 @@ export function docTermMatcher(entries: { term: string; aliases?: string[] }[], 
   };
   const forms: Form[] = entries
     .flatMap((entry, index) =>
-      [entry.term, ...(entry.aliases ?? [])].map((form) => ({ form: normalizeGlossaryForm(form), entry: index })),
+      [entry.term, ...(entry.aliases ?? [])].map((form) => ({ form: normalizeForm(form), entry: index })),
     )
     .filter(({ form }) => form.length > 0)
     .sort((a, b) => b.form.length - a.form.length)
@@ -176,7 +202,7 @@ export function docTermMatcher(entries: { term: string; aliases?: string[] }[], 
  * Marks the first use of each entry in `view`, left to right. `rangeAt` is markTerms' own check of a
  * candidate range; `mark` takes each new mark and returns true when no entry is left.
  *
- * The charges, all in steps (the same list in docs/api.md and in the bridge's copy):
+ * The charges, all in steps (the same list in docs/api.md):
  * - 1 per code point compared (each tree lookup), including the failing one;
  * - 1 per whitespace character a space of a form consumes;
  * - 1 per start position tried, also one the word-boundary rule refuses;

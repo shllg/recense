@@ -67,7 +67,7 @@ function bridge(html: string, base = "docs/a.html", shadow = false, prepare?: (w
       for (const name of ["closest", "getAttribute", "scrollIntoView", "getBoundingClientRect"])
         Object.defineProperty(element, name, { value: window.document.createElement("input"), configurable: true });
   }
-  const source = readFileSync(new URL("../../recense/src/server/content/bridge.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../../recense/src/server/content/bridge.gen.ts", import.meta.url), "utf8");
   const script = runInNewContext(`${source.replace("export const", "const")}; BRIDGE_SOURCE;`);
   const scroll = vi.spyOn(window.Element.prototype, "scrollIntoView").mockImplementation(() => {});
   const scrollTo = vi.spyOn(window.Element.prototype, "scrollTo").mockImplementation(() => {});

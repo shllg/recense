@@ -1,0 +1,68 @@
+import { readFile } from "node:fs/promises";
+import { Script } from "node:vm";
+import { LIMITS } from "@recense/contract/rules";
+import { expect, test } from "vitest";
+import {
+  DOC_TERM_LOOKUP_STEPS,
+  DOC_TERM_MATCH_STEP_BUDGET,
+  DOC_TERM_SEGMENT_FIXED_STEPS,
+  DOC_TERM_SEGMENT_STEPS,
+} from "../../../../../packages/core/src/render/doc-terms.ts";
+import { buildBridge, generatedBridge, regenerateBridge } from "../../../build-bridge.ts";
+import { BRIDGE_SOURCE } from "./bridge.gen.ts";
+
+test("the content path serves exactly the current self-contained strict bridge", async () => {
+  const { generated, source, inputs } = await buildBridge();
+  const hint = `Regenerate with ${regenerateBridge}`;
+  expect(source === BRIDGE_SOURCE, hint).toBe(true);
+  expect(generated === (await readFile(generatedBridge, "utf8")), hint).toBe(true);
+  expect(source.startsWith('"use strict";'), hint).toBe(true);
+  const expression = source.slice('"use strict";'.length).trim();
+  expect(expression.startsWith("(() => {"), hint).toBe(true);
+  expect(expression.endsWith("})();"), hint).toBe(true);
+  expect(expression.match(/^\(\(\) => \{/gm), hint).toHaveLength(1);
+  // A second statement anywhere outside the IIFE cannot parse inside these parentheses.
+  expect(() => new Script(`(${expression.slice(0, -1)})`), hint).not.toThrow();
+  const sharedInputs = inputs.filter((input) => !input.startsWith("apps/recense/src/server/content/bridge/"));
+  expect(sharedInputs.sort(), hint).toEqual(
+    [
+      ...["diagrams", "glossary-form", "issue-refs", "limits", "rules", "url-rules"].map(
+        (name) => `packages/contract/src/${name}.ts`,
+      ),
+      ...[
+        "clean-doc-title",
+        "hover-card",
+        "html-rules",
+        "links",
+        "render/doc-terms",
+        "render/glossary-definition",
+        "render/glossary-rules",
+        "render/issue-reference",
+        "render/phrasing",
+      ].map((name) => `packages/core/src/${name}.ts`),
+    ].sort(),
+  );
+});
+
+test("the bundled glossary rules keep the original limits, charges and Unicode folds", () => {
+  const limits = { glossaryTerms: 50, glossaryAliases: 8, glossaryTermChars: 100, glossaryDefinitionChars: 2000 };
+  expect(LIMITS).toMatchObject(limits);
+  for (const [name, value] of Object.entries(limits))
+    expect(Number(new RegExp(`${name}: ([\\de]+),`).exec(BRIDGE_SOURCE)?.[1])).toBe(value);
+  const charges = {
+    DOC_TERM_MATCH_STEP_BUDGET,
+    DOC_TERM_SEGMENT_STEPS,
+    DOC_TERM_SEGMENT_FIXED_STEPS,
+    DOC_TERM_LOOKUP_STEPS,
+  };
+  expect(Object.values(charges)).toEqual([10000000, 32, 256, 32]);
+  for (const [name, value] of Object.entries(charges))
+    expect(Number(new RegExp(`var ${name} = ([\\de]+);`).exec(BRIDGE_SOURCE)?.[1])).toBe(value);
+  const folds = BRIDGE_SOURCE.match(/var foldExceptions = .*?new Map\((\[[^;]+\])\);/);
+  expect(JSON.parse(folds?.[1]?.replace(/,\s*]/g, "]") ?? "null")).toEqual([
+    [0x131, 0x131],
+    [0x1fd3, 0x390],
+    [0x1fe3, 0x3b0],
+    [0xfb05, 0xfb06],
+  ]);
+});

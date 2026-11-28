@@ -1,12 +1,10 @@
 import { RepoUrl } from "@recense/contract";
 import type { Transformer } from "unified";
 import type { HtmlElement, HtmlNode, HtmlRoot } from "./blocks.ts";
+import { issueReference } from "./issue-reference.ts";
 
 // Never inside code, a fence (which also holds Mermaid sources) or an existing link.
 const skipped = new Set(["code", "pre", "a"]);
-// One to seven digits after a non-word character; `page#12`, `x/#12`, `a&#12` and `#012` stay text.
-const reference = /(?<![\w&/#])#([1-9]\d{0,6})(?!\w)/g;
-
 function link(href: string, number: string, text: string): HtmlElement {
   return {
     type: "element",
@@ -19,7 +17,7 @@ function link(href: string, number: string, text: string): HtmlElement {
 function split(value: string, repoUrl: string): HtmlNode[] | null {
   const parts: HtmlNode[] = [];
   let last = 0;
-  for (const match of value.matchAll(reference)) {
+  for (const match of value.matchAll(issueReference)) {
     if (match.index > last) parts.push({ type: "text", value: value.slice(last, match.index) });
     parts.push(link(String(new URL(`${repoUrl}/issues/${match[1]}`)), match[1] as string, match[0]));
     last = match.index + match[0].length;
