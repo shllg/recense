@@ -310,23 +310,31 @@ test("local landing takes feedback for the approved review after verification an
 });
 
 test("the .wt checks run git on the worktree top, also from a subfolder", () => {
-  const commands: string[] = [];
+  const CHECK = "`git -C <top> ls-files -- .wt`";
+  const pinnedSites: Record<string, RegExp[]> = {
+    "e-merge-local": [
+      /`git -C <top> ls-files -- \.wt` must succeed and print nothing: the review folder holds local\n\s*feedback files\./,
+      /^3\. Run `git -C <top> ls-files -- \.wt`\. Step 4\.1 may have rebased the worktree onto a new base\.\n {3}The command must succeed and print nothing\./m,
+    ],
+    "e-pr-merge": [
+      /^Run `git -C <top> ls-files -- \.wt` before reading or saving feedback\.\nIt must succeed and print nothing\./m,
+    ],
+  };
+  let totalChecks = 0;
   for (const name of SKILLS) {
     const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
-    const matches = [...skill.matchAll(/`git(?: -C [^`\s]+)? ls-files -- \.wt[^`]*`/g)];
-    if (name === "e-merge-local" || name === "e-pr-merge") {
+    const mentions = skill.split("ls-files").length - 1;
+    const checks = skill.split(CHECK).length - 1;
+    const sites = pinnedSites[name] ?? [];
+    assert.equal(mentions, checks, `${name}: every ls-files mention in a lifecycle skill must be the pinned .wt check`);
+    assert.equal(checks, sites.length, name);
+    for (const site of sites) assert.match(skill, site, name);
+    if (sites.length > 0) {
       assert.ok(skill.includes("`<top>` is `git rev-parse --show-toplevel`"), name);
-      assert.equal(matches.length, name === "e-merge-local" ? 2 : 1, name);
     }
-    for (const match of matches) {
-      const end = match.index + match[0].length;
-      assert.match(skill.slice(end, end + 200), /must succeed and print nothing/, name);
-      commands.push(match[0]);
-    }
+    totalChecks += checks;
   }
-  const command = commands[0];
-  assert.equal(command, "`git -C <top> ls-files -- .wt`");
-  assert.deepEqual(commands, [command, command, command]);
+  assert.equal(totalChecks, 3);
 
   const env = makeTestEnv({ ports: false });
   try {
@@ -339,7 +347,7 @@ test("the .wt checks run git on the worktree top, also from a subfolder", () => 
     writeFileSync(join(repo, feedback), "{}\n");
     gitIn(repo, "add", "-f", "--", feedback);
 
-    const args = command.slice(1, -1).replace("<top>", repo).split(" ").slice(1);
+    const args = CHECK.slice(1, -1).replace("<top>", repo).split(" ").slice(1);
     assert.equal(gitIn(subfolder, ...args), feedback);
     assert.equal(gitIn(subfolder, "ls-files", "--", ".wt"), "");
     gitIn(repo, "rm", "--cached", "--quiet", "--", feedback);
