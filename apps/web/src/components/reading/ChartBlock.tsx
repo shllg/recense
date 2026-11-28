@@ -11,7 +11,7 @@ import {
   type MeasureText,
   type SeriesLine,
 } from "./chart-layout.ts";
-import { chartTextMeasure, useChartFontGeneration } from "./chart-text.ts";
+import { chartTextMeasure, readChartFont, useChartFontGeneration } from "./chart-text.ts";
 
 const seriesClass = (index: number) => `em-chart-s${index + 1}`;
 
@@ -165,12 +165,12 @@ function ChartFigure({ spec }: { spec: ChartSpec }) {
   const [width, setWidth] = useState(chartWidth(0));
   const generation = useChartFontGeneration();
   const theme = useDiagramThemeKey();
-  const [family, setFamily] = useState<string>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A theme change can change the computed font.
+  const [font, setFont] = useState<ReturnType<typeof readChartFont>>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A theme change or a font load can change the font metrics.
   useLayoutEffect(() => {
-    if (figure.current) setFamily(getComputedStyle(figure.current).fontFamily);
-  }, [theme]);
-  const measure = family ? chartTextMeasure(family, generation) : estimateTextWidth;
+    if (figure.current) setFont(readChartFont(figure.current));
+  }, [theme, generation]);
+  const measure = font ? chartTextMeasure(font.family, font.digit, generation) : estimateTextWidth;
   useLayoutEffect(() => {
     if (!figure.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {

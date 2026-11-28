@@ -79,12 +79,15 @@ export function labelLines(text: string, width: number, baseline: number, measur
     if (measure(word, font) <= width) continue;
     const graphemes = segmenter ? Array.from(segmenter.segment(word), ({ segment }) => segment) : Array.from(word);
     line = "";
-    for (const grapheme of graphemes) {
-      if (line && measure(line + grapheme, font) > width) {
+    const pieces = graphemes.flatMap((grapheme) => {
+      return measure(grapheme, font) > width ? Array.from(grapheme) : grapheme;
+    });
+    for (const piece of pieces) {
+      if (line && measure(line + piece, font) > width) {
         lines.push(line);
         line = "";
       }
-      line += grapheme;
+      line += piece;
     }
   }
   lines.push(line);
@@ -147,30 +150,83 @@ function seriesLine(spec: ChartSpec, series: Series, x: (index: number) => numbe
 }
 export type SeriesLine = ReturnType<typeof seriesLine>;
 
+type LabelRow = { left: number; right: number };
+
+function rowsCollide(a: LabelRow[], b: LabelRow[]) {
+  return a.some((row, i) => {
+    const other = b[i];
+    return other && row.left < other.right + 8 && other.left < row.right + 8;
+  });
+}
+
 function lineLabels(labels: string[], x: (i: number) => number, width: number, measure: MeasureText) {
   const last = labels.length - 1;
-  const middle = (x(0) + x(last)) / 2;
-  const candidates = labels.map((label, index) => {
-    const lo = index === last ? middle + 4 : 0;
-    const hi = index === 0 ? middle - 4 : width;
-    const lines = labelLines(label, hi - lo, 166, measure, "axis");
-    const widest = Math.max(...lines.map(({ text }) => measure(text, "axis")));
-    const point = x(index);
-    const left = point - widest / 2;
-    const right = left + widest;
+  function place(index: number, lo = 0, hi = width) {
+    const lines = labelLines(labels[index] as string, hi - lo, 166, measure, "axis");
+    const widths = lines.map(({ text }) => measure(text, "axis"));
+    const widest = Math.max(...widths);
+    let at = x(index);
+    let anchor: "start" | "end" | "middle" = "middle";
     if (index === 0 || index === last) {
-      if (left < lo) return { index, lines, anchor: "start" as const, x: lo, left: lo, right: lo + widest };
-      if (right > hi) return { index, lines, anchor: "end" as const, x: hi, left: hi - widest, right: hi };
+      if (at - widest / 2 < lo) {
+        anchor = "start";
+        at = lo;
+      } else if (at + widest / 2 > hi) {
+        anchor = "end";
+        at = hi;
+      }
     }
-    return { index, lines, anchor: "middle" as const, x: point, left, right };
-  });
-  const end = candidates[last] as (typeof candidates)[number];
-  let right = -Infinity;
-  return candidates.filter((label, i) => {
-    if (i > 0 && i < last && (label.left < right + 8 || label.right + 8 > end.left)) return false;
-    right = label.right;
-    return true;
-  });
+    function bounds(w: number) {
+      if (anchor === "start") return { left: at, right: at + w };
+      if (anchor === "end") return { left: at - w, right: at };
+      return { left: at - w / 2, right: at + w / 2 };
+    }
+    return { index, lines, anchor, x: at, rows: widths.map(bounds), ...bounds(widest) };
+  }
+
+  const middle = labels.slice(1, last).map((_, i) => place(i + 1));
+  function layout(firstHi: number, endLo: number) {
+    const first = place(0, 0, firstHi);
+    const end = place(last, endLo, width);
+    const kept = [first];
+    for (const label of middle) {
+      if (!rowsCollide(label.rows, end.rows) && !kept.some((other) => rowsCollide(label.rows, other.rows))) {
+        kept.push(label);
+      }
+    }
+    kept.push(end);
+    const edges = [first, end];
+    const overflow = edges.filter(({ index, lines }) => {
+      const span = index === 0 ? firstHi : width - endLo;
+      return lines.some(({ text }) => measure(text, "axis") > span);
+    }).length;
+    const split = edges.filter(({ index, lines }) => {
+      const original = (labels[index] as string).trim().replace(/\s+/gu, " ");
+      return lines.map(({ text }) => text).join(" ") !== original;
+    }).length;
+    const displaced = edges.filter(({ index, left, right }) => x(index) < left || x(index) > right).length;
+    return { first, end, kept, overflow, split, displaced, lines: first.lines.length + end.lines.length };
+  }
+
+  const natural = layout(width, 0);
+  const collidingEdges = rowsCollide(natural.first.rows, natural.end.rows);
+  if (!collidingEdges && natural.kept.length === labels.length) return natural.kept;
+
+  const boundaries = [(x(0) + x(last)) / 2, natural.first.right + 4, natural.end.left - 4];
+  const candidates = boundaries.filter((s) => s - 4 > 0 && s + 4 < width).map((s) => layout(s - 4, s + 4));
+  // A narrower edge can free a middle label's row while keeping whole words over both edge points.
+  const viable = candidates.filter(
+    (c) =>
+      collidingEdges ||
+      (c.kept.length > natural.kept.length &&
+        c.overflow <= natural.overflow &&
+        c.split <= natural.split &&
+        c.displaced <= natural.displaced),
+  );
+  const best = viable.sort(
+    (a, b) => a.overflow - b.overflow || a.split - b.split || a.displaced - b.displaced || a.lines - b.lines,
+  )[0];
+  return best?.kept ?? natural.kept;
 }
 
 export function layoutLine(spec: Spec<"line">, availableWidth: number, measure: MeasureText = estimateTextWidth) {

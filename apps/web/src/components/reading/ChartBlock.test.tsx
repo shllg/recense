@@ -1,12 +1,13 @@
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { estimateTextWidth } from "./chart-layout.ts";
-import { chartTextMeasure } from "./chart-text.ts";
+import { chartTextMeasure, readChartFont } from "./chart-text.ts";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 const bar = {
   type: "bar",
@@ -161,34 +162,89 @@ test("a 200 px line chart anchors its long first and last x labels inward", () =
 
 test("chart text uses the estimate when a canvas context is unavailable", () => {
   const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-  expect(chartTextMeasure("sans-serif", 1)).toBe(estimateTextWidth);
+  expect(chartTextMeasure("sans-serif", 0, 1)).toBe(estimateTextWidth);
   getContext.mockImplementation(() => {
     throw new Error("Unavailable canvas");
   });
-  expect(chartTextMeasure("sans-serif", 2)).toBe(estimateTextWidth);
+  expect(chartTextMeasure("sans-serif", 0, 2)).toBe(estimateTextWidth);
+});
+
+test("reads the tabular digit advance from a temporary probe in the figure", () => {
+  const figure = document.createElement("figure");
+  figure.style.fontFamily = "serif";
+  document.body.append(figure);
+  try {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      expect(figure.querySelector("span.em-chart-probe")).toBe(this);
+      expect(this.getAttribute("aria-hidden")).toBe("true");
+      expect(this.textContent).toBe("0123456789");
+      return new DOMRect(0, 0, 72, 12);
+    });
+    expect(readChartFont(figure)).toEqual({ family: "serif", digit: 7.2 });
+    expect(figure.children).toHaveLength(0);
+  } finally {
+    figure.remove();
+  }
 });
 
 test("chart text measures with the selected font and tabular axis digits", async () => {
   // Keep the stubbed context in a separate module instance from the rendered charts.
   vi.resetModules();
   const { chartTextMeasure } = await import("./chart-text.ts");
-  const context = { font: "", measureText: vi.fn((_text: string) => ({ width: 31.5 })) };
+  const context = { font: "", measureText: vi.fn((text: string) => ({ width: text.length * 8 })) };
   const getContext = vi
     .spyOn(HTMLCanvasElement.prototype, "getContext")
     .mockReturnValue(context as unknown as CanvasRenderingContext2D);
-  const measure = chartTextMeasure("serif", 1);
-  expect(chartTextMeasure("serif", 1)).toBe(measure);
-  expect(measure("19 ms", "axis")).toBe(31.5);
+  const measure = chartTextMeasure("serif", 7.2, 1);
+  expect(chartTextMeasure("serif", 7.2, 1)).toBe(measure);
+  expect(measure("19 ms", "axis")).toBeCloseTo(40 - 2 * (8 - 7.2));
   expect(context.font).toBe("12px serif");
-  expect(context.measureText).toHaveBeenCalledExactlyOnceWith("00 ms");
+  expect(context.measureText).toHaveBeenCalledWith("00 ms");
+  expect(context.measureText).toHaveBeenCalledWith("0");
   measure("19 ms", "axis");
-  expect(context.measureText).toHaveBeenCalledTimes(1);
-  measure("19 ms", "heading");
+  expect(context.measureText).toHaveBeenCalledTimes(2);
+  expect(measure("19 ms", "heading")).toBe(40);
   expect(context.font).toBe("13px serif");
   expect(context.measureText).toHaveBeenLastCalledWith("19 ms");
-  const refreshed = chartTextMeasure("serif", 2);
+  const refreshed = chartTextMeasure("serif", 7.2, 2);
   expect(refreshed).not.toBe(measure);
-  refreshed("19 ms", "axis");
-  expect(context.measureText).toHaveBeenCalledTimes(3);
+  expect(refreshed("19 ms", "axis")).toBeCloseTo(38.4);
+  expect(context.measureText).toHaveBeenCalledTimes(5);
+  expect(chartTextMeasure("serif", 0, 2)("19 ms", "axis")).toBe(40);
   expect(getContext).toHaveBeenCalledExactlyOnceWith("2d");
+});
+
+test("a font load advances the generation while the last chart is unmounted", async () => {
+  vi.resetModules();
+  const { useChartFontGeneration } = await import("./chart-text.ts");
+  const fonts = new EventTarget();
+  const original = Object.getOwnPropertyDescriptor(document, "fonts");
+  Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+  try {
+    const chart = renderHook(useChartFontGeneration);
+    const initial = chart.result.current;
+    chart.unmount();
+    fonts.dispatchEvent(new Event("loadingdone"));
+    const remounted = renderHook(useChartFontGeneration);
+    expect(remounted.result.current).toBe(initial + 1);
+    remounted.unmount();
+  } finally {
+    if (original) Object.defineProperty(document, "fonts", original);
+    else Reflect.deleteProperty(document, "fonts");
+  }
+});
+
+test("a full width cache releases its old texts when a new text is measured", async () => {
+  vi.resetModules();
+  const { chartTextMeasure } = await import("./chart-text.ts");
+  const context = { font: "", measureText: vi.fn((text: string) => ({ width: text.length * 7 })) };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const measure = chartTextMeasure("serif", 0, 1);
+  for (let i = 0; i < 2000; i++) measure(`Label ${i}`, "heading");
+  measure("Label 0", "heading");
+  expect(context.measureText).toHaveBeenCalledTimes(2000);
+  measure("Label 2000", "heading");
+  measure("Label 0", "heading");
+  expect(context.measureText).toHaveBeenCalledTimes(2002);
+  expect(context.measureText).toHaveBeenLastCalledWith("Label 0");
 });
