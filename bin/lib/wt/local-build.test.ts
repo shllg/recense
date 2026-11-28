@@ -18,11 +18,13 @@ import {
 } from "./test-support.ts";
 import { setup } from "./worktree.ts";
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, cloneName?: string) {
   const env = makeTestEnv({ ports: false });
   t.after(env.cleanup);
   const fx = makeFixture(env);
-  return { ...fx, repo: resolveRepo(fx.main), first: gitIn(fx.main, "rev-parse", "main") };
+  const main = cloneName === undefined ? fx.main : join(env.root, cloneName);
+  if (cloneName !== undefined) gitIn(env.root, "clone", "--quiet", fx.origin, main);
+  return { ...fx, main, repo: resolveRepo(main), first: gitIn(main, "rev-parse", "main") };
 }
 
 function writeManifest(folder: string, built?: string): void {
@@ -41,8 +43,10 @@ function fakeInstall(env: TestEnv, built?: string, kind: "npm" | "mise" = "npm")
 }
 
 function expected(built: string, main: string, instruction: string): string {
-  return `note: the installed recense is a local build of ${built.slice(0, 12)}, behind main at ${main.slice(0, 12)}. To make it current, ${instruction}`;
+  return `note: the installed recense is a local build of ${built.slice(0, 12)}, behind main at ${main.slice(0, 12)}. To make it current, the owner ${instruction}`;
 }
+
+const checkoutInstruction = "checks out main in the main checkout and runs there: pnpm install:local --npm";
 
 for (const kind of ["npm", "mise"] as const) {
   test(`a stale ${kind} build prints the command for that install`, (t) => {
@@ -50,7 +54,7 @@ for (const kind of ["npm", "mise"] as const) {
     fakeInstall(env, first, kind);
     const tip = commitFile(main, "a.txt", "a\n");
     const install = kind === "npm" ? "pnpm install:local --npm" : "pnpm install:local";
-    assert.equal(localBuildNote(repo), expected(first, tip, `run: cd '${main}' && ${install}`));
+    assert.equal(localBuildNote(repo), expected(first, tip, `runs: cd '${main}' && ${install}`));
   });
 }
 
@@ -85,29 +89,34 @@ test("the note asks for a checkout when main is not checked out", (t) => {
   fakeInstall(env, first);
   const tip = commitFile(main, "a.txt", "a\n");
   gitIn(main, "switch", "-c", "side");
-  assert.equal(localBuildNote(repo), expected(first, tip, "check out main and run there: pnpm install:local --npm"));
+  assert.equal(localBuildNote(repo), expected(first, tip, checkoutInstruction));
 });
 
-test("the note shell-quotes the worktree where main is checked out", (t) => {
+test("the note asks for a checkout when a linked worktree holds main", (t) => {
   const { env, main, first, repo } = fixture(t);
   fakeInstall(env, first);
   const tip = commitFile(main, "a.txt", "a\n");
   gitIn(main, "switch", "-c", "side");
-  gitIn(main, "worktree", "add", join(env.root, "it's main"), "main");
+  gitIn(main, "worktree", "add", join(env.root, "linked"), "main");
+  assert.equal(localBuildNote(repo), expected(first, tip, checkoutInstruction));
+});
+
+test("the note shell-quotes the main checkout path", (t) => {
+  const { env, main, first, repo } = fixture(t, "it's main");
+  fakeInstall(env, first);
+  const tip = commitFile(main, "a.txt", "a\n");
   assert.equal(
     localBuildNote(repo),
-    expected(first, tip, `run: cd '${env.root}/it'\\''s main' && pnpm install:local --npm`),
+    expected(first, tip, `runs: cd '${env.root}/it'\\''s main' && pnpm install:local --npm`),
   );
 });
 
-for (const control of ["\n", "\u007f", "\u0085"]) {
-  test(`the note omits a main path containing character ${control.charCodeAt(0)}`, (t) => {
-    const { env, main, first, repo } = fixture(t);
+for (const char of ["\n", "\u007f", "\u0085", "\u200e", "\u2028", "\u2029"]) {
+  test(`the note omits a main checkout path containing character ${char.charCodeAt(0)}`, (t) => {
+    const { env, main, first, repo } = fixture(t, `repo${char}main`);
     fakeInstall(env, first);
     const tip = commitFile(main, "a.txt", "a\n");
-    gitIn(main, "switch", "-c", "side");
-    gitIn(main, "worktree", "add", join(env.root, `linked${control}main`), "main");
-    assert.equal(localBuildNote(repo), expected(first, tip, "check out main and run there: pnpm install:local --npm"));
+    assert.equal(localBuildNote(repo), expected(first, tip, checkoutInstruction));
   });
 }
 
@@ -118,7 +127,7 @@ test("a mise shim reports the build selected by mise which recense", (t) => {
   installFake(env, "mise", [{ match: ["which", "recense"], stdout: `${bin}\n` }]);
   rmSync(join(env.fakeBin, "recense"));
   symlinkSync(join(env.fakeBin, "mise"), join(env.fakeBin, "recense"));
-  assert.equal(localBuildNote(repo), expected(first, tip, `run: cd '${main}' && pnpm install:local`));
+  assert.equal(localBuildNote(repo), expected(first, tip, `runs: cd '${main}' && pnpm install:local`));
   assert.deepEqual(fakeCalls(env, "mise"), [["which", "recense"]]);
 });
 
@@ -128,6 +137,17 @@ test("a failed mise lookup prints no note", (t) => {
   symlinkSync(join(env.fakeBin, "mise"), join(env.fakeBin, "recense"));
   assert.equal(localBuildNote(repo), undefined);
   assert.deepEqual(fakeCalls(env, "mise"), [["which", "recense"]]);
+});
+
+test("a mise shim is never called when HOME is inside the main checkout", (t) => {
+  const { env, main, repo } = fixture(t);
+  installFake(env, "mise", []);
+  symlinkSync(join(env.fakeBin, "mise"), join(env.fakeBin, "recense"));
+  const home = join(main, "home");
+  mkdirSync(home);
+  process.env.HOME = home;
+  assert.equal(localBuildNote(repo), undefined);
+  assert.deepEqual(fakeCalls(env, "mise"), []);
 });
 
 test("a package in a linked worktree with a newline in its path is ignored", (t) => {
@@ -192,7 +212,7 @@ test("sync-main reports a stale build after each success until the build is curr
   const tip = commitFile(other, "a.txt", "a\n");
   gitIn(other, "push", "--quiet", "origin", "main");
 
-  const stderr = `${expected(first, tip, `run: cd '${main}' && pnpm install:local --npm`)}\n`;
+  const stderr = `${expected(first, tip, `runs: cd '${main}' && pnpm install:local --npm`)}\n`;
   assert.deepEqual(await capture("sync-main", repo), { code: undefined, stdout: "fast-forwarded\n", stderr });
   assert.deepEqual(await capture("sync-main", repo), { code: undefined, stdout: "up-to-date\n", stderr });
   writeManifest(dirname(dirname(bin)), tip);
@@ -218,5 +238,5 @@ test("land prints the landed commit on stdout and the stale build note on stderr
   const tip = gitIn(main, "rev-parse", "main");
   assert.equal(result.code, undefined);
   assert.ok(result.stdout.endsWith(`landed ${tip}\n`));
-  assert.equal(result.stderr, `${expected(first, tip, `run: cd '${main}' && pnpm install:local --npm`)}\n`);
+  assert.equal(result.stderr, `${expected(first, tip, `runs: cd '${main}' && pnpm install:local --npm`)}\n`);
 });

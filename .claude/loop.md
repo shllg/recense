@@ -171,6 +171,7 @@ without `merged`, or a `spawn-failed` line the owner has not cleared.
    it this pass.
 2. **Base.** Run `<main>/bin/wt sync-main` so the worker starts from the current `main`. On a
    refusal, tell the owner its reason once and go on: the worker rebases before its PR merges.
+   If a `note:` line names the command to rebuild a stale local recense, tell the owner once and never run it.
 3. **Spawn.** Run `<main>/bin/wt spawn --issue <n>` with `run_in_background: true`. Wait for its
    completion notification, then read the output. Exit 0: journal `started` with the branch. Any
    other exit: relay the message as it stands, journal `spawn-failed <exit code>`, and do not start

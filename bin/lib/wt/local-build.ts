@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
-import { inside, recenseProgram, worktreeRoots } from "./approval.ts";
+import { assertRecenseEnv, inside, recenseProgram, worktreeRoots } from "./approval.ts";
 import { run } from "./proc.ts";
 import { gitTry, listGitWorktrees, type Repo } from "./repo.ts";
 
@@ -18,6 +18,20 @@ function installedRealpath(repo: Repo, roots: string[], path: string): string | 
   return inside(roots, real) ? undefined : real;
 }
 
+function mainCheckoutPath(repo: Repo): string | undefined {
+  const checkout = listGitWorktrees(repo).find((w) => w.branch === "main");
+  if (!checkout || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(checkout.path)) return undefined;
+  // The line-based worktree list can truncate a path containing a newline.
+  const path = gitTry(repo, ["for-each-ref", "--format=%(worktreepath)", "refs/heads/main"]);
+  if (path.code !== 0 || path.stdout !== checkout.path) return undefined;
+  try {
+    return realpathSync.native(checkout.path) === realpathSync.native(repo.mainRoot) ? checkout.path : undefined;
+  } catch {
+    // Git can still list a removed worktree.
+    return undefined;
+  }
+}
+
 /** One `note:` line when the recense bin/wt runs is a local build behind main; otherwise undefined. Never throws. */
 export function localBuildNote(repo: Repo): string | undefined {
   try {
@@ -26,6 +40,7 @@ export function localBuildNote(repo: Repo): string | undefined {
     let real = installedRealpath(repo, roots, program);
     if (!real || inside(roots, program)) return undefined;
     if (basename(real) === "mise") {
+      assertRecenseEnv(roots);
       const which = run(real, ["which", "recense"], { cwd: homedir(), timeoutMs: 10_000 });
       const path = which.stdout.trim();
       if (which.code !== 0 || !isAbsolute(path) || /[\r\n\u2028\u2029]/u.test(path)) return undefined;
@@ -58,16 +73,10 @@ export function localBuildNote(repo: Repo): string | undefined {
       .split(sep)
       .some((part, i, parts) => part === "linked-installs" && parts[i + 1] === "npm-shllg-recense-local");
     const install = `pnpm install:local${mise ? "" : " --npm"}`;
-    const note = `note: the installed recense is a local build of ${built.slice(0, 12)}, behind main at ${main.slice(0, 12)}. To make it current, `;
-    const checkout = listGitWorktrees(repo).find((w) => w.branch === "main");
-    if (checkout && !/\p{Cc}/u.test(checkout.path)) {
-      // The line-based worktree list can truncate a path containing a newline.
-      const path = gitTry(repo, ["for-each-ref", "--format=%(worktreepath)", "refs/heads/main"]);
-      if (path.code !== 0) return undefined;
-      if (path.stdout === checkout.path)
-        return `${note}run: cd '${checkout.path.replaceAll("'", "'\\''")}' && ${install}`;
-    }
-    return `${note}check out main and run there: ${install}`;
+    const note = `note: the installed recense is a local build of ${built.slice(0, 12)}, behind main at ${main.slice(0, 12)}. To make it current, the owner `;
+    const path = mainCheckoutPath(repo);
+    if (path) return `${note}runs: cd '${path.replaceAll("'", "'\\''")}' && ${install}`;
+    return `${note}checks out main in the main checkout and runs there: ${install}`;
   } catch {
     return undefined;
   }
