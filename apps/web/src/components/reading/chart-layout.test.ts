@@ -208,6 +208,13 @@ test("a wrapped edge label leaves a middle label on a clear row", () => {
   expectRowGaps(plot.labels);
 });
 
+test("colliding edge labels wrap an extra line to keep a middle label visible", () => {
+  const labels = ["東京中央市場 大阪中央市場 京都市中央卸売市場", "M", "Z"];
+  const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [0, 5, 10] }] }, 282);
+  expect(plot.labels.map(({ index }) => index)).toEqual([0, 1, 2]);
+  expectRowGaps(plot.labels);
+});
+
 test("edge labels made of a single overwide grapheme fit inside the chart and clear each other", () => {
   const emoji = Array(10).fill("😀").join("\u200d");
   const plot = layoutLine({ type: "line", labels: [emoji, emoji], series }, 340);

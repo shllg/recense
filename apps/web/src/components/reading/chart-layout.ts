@@ -209,22 +209,18 @@ function lineLabels(labels: string[], x: (i: number) => number, width: number, m
   }
 
   const natural = layout(width, 0);
-  const collidingEdges = rowsCollide(natural.first.rows, natural.end.rows);
-  if (!collidingEdges && natural.kept.length === labels.length) return natural.kept;
-
+  const candidates = rowsCollide(natural.first.rows, natural.end.rows) ? [] : [natural];
   const boundaries = [(x(0) + x(last)) / 2, natural.first.right + 4, natural.end.left - 4];
-  const candidates = boundaries.filter((s) => s - 4 > 0 && s + 4 < width).map((s) => layout(s - 4, s + 4));
-  // A narrower edge can free a middle label's row while keeping whole words over both edge points.
-  const viable = candidates.filter(
-    (c) =>
-      collidingEdges ||
-      (c.kept.length > natural.kept.length &&
-        c.overflow <= natural.overflow &&
-        c.split <= natural.split &&
-        c.displaced <= natural.displaced),
-  );
-  const best = viable.sort(
-    (a, b) => a.overflow - b.overflow || a.split - b.split || a.displaced - b.displaced || a.lines - b.lines,
+  for (const s of boundaries) {
+    if (s - 4 > 0 && s + 4 < width) candidates.push(layout(s - 4, s + 4));
+  }
+  const best = candidates.toSorted(
+    (a, b) =>
+      a.overflow - b.overflow ||
+      a.split - b.split ||
+      a.displaced - b.displaced ||
+      b.kept.length - a.kept.length ||
+      a.lines - b.lines,
   )[0];
   return best?.kept ?? natural.kept;
 }
