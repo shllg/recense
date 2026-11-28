@@ -62,10 +62,26 @@ test.each([{}, { readingWidth: "invalid" }])("a saved layout without a valid wid
 });
 
 test.each(["recense.diff.layout", "recense.diff.wrap", "recense.inbox.collapsed"])(
-  "a legacy %s value without a layout record keeps Comfortable",
+  "a legacy %s value keeps Comfortable on startup and after the layout record is removed",
   (key) => {
     localStorage.setItem(key, "");
-    expect(createLayoutStore().getSnapshot().readingWidth).toBe("comfortable");
+    const store = createLayoutStore();
+    expect(store.getSnapshot().readingWidth).toBe("comfortable");
+    store.update({ readingWidth: "wide" });
+    const unsubscribe = store.subscribe(vi.fn());
+    try {
+      localStorage.removeItem(layoutKey);
+      const widthAfterRemoval = store.getSnapshot().readingWidth;
+      expect(widthAfterRemoval).toBe("comfortable");
+      store.update({ wrap: true });
+      const saved = JSON.parse(localStorage.getItem(layoutKey) ?? "{}");
+      expect(saved).toMatchObject({ readingWidth: "comfortable", wrap: true });
+
+      localStorage.removeItem(layoutKey);
+      expect(createLayoutStore().getSnapshot().readingWidth).toBe(widthAfterRemoval);
+    } finally {
+      unsubscribe();
+    }
   },
 );
 
