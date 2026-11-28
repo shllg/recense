@@ -702,7 +702,7 @@ test("thread groups are ordered, unplaced quotes link to their original revision
   expect(within(unplaced).getByRole("link", { name: "revision 1" }).getAttribute("href")).toContain("rev=1");
 });
 test("Send counts review-wide unsent comments, defaults mode, limits instruction input and posts the revision on screen", async () => {
-  mount(<SendBar reviewId={id} revision={2} newestRevision={2} unsentCount={7} />);
+  mount(<SendBar reviewId={id} revision={2} newestRevision={2} unsentCount={7} noticeContainer={document.body} />);
   expect(screen.getByText("7 unsent comments")).toBeTruthy();
   expect((screen.getByLabelText("Mode") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
     "Fix what's clear, ask about the rest",
