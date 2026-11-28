@@ -47,17 +47,48 @@ export function niceScale(maximum: number) {
 
 type Spec<T extends ChartSpec["type"]> = Extract<ChartSpec, { type: T }>;
 type Series = ChartSpec["series"][number];
-const textWidth = (text: string) => Array.from(text).length * 7;
-const reserve = (values: string[]) => Math.max(...values.map(textWidth)) + 8;
+export type ChartFont = "axis" | "heading";
+export type MeasureText = (text: string, font: ChartFont) => number;
+// Font sizes follow .em-chart-axis, .em-chart-value and .em-chart-heading in reading.css.
+export const chartFontSize = { axis: 12, heading: 13 } as const;
+const wideGlyph =
+  /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}\u3000-\u303f\uff01-\uff60\uffe0-\uffe6\p{Extended_Pictographic}]/u;
+export const estimateTextWidth: MeasureText = (text, font) => {
+  let width = 0;
+  for (const glyph of text) width += wideGlyph.test(glyph) ? chartFontSize[font] : 7;
+  return width;
+};
+const reserve = (values: string[], measure: MeasureText) =>
+  Math.max(...values.map((value) => measure(value, "axis"))) + 8;
 const maximum = (spec: ChartSpec) => Math.max(...spec.series.flatMap(({ values }) => values));
 
-function labelLines(text: string, width: number, baseline: number) {
-  const chars = Array.from(text);
-  const length = Math.max(1, Math.floor(width / 7));
-  const lines = [];
-  for (let i = 0; i < chars.length; i += length)
-    lines.push({ text: chars.slice(i, i + length).join(""), y: baseline + lines.length * 16 });
-  return lines;
+const segmenter =
+  typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+
+export function labelLines(text: string, width: number, baseline: number, measure: MeasureText, font: ChartFont) {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.trim().split(/\s+/u)) {
+    const next = line ? `${line} ${word}` : word;
+    if (measure(next, font) <= width) {
+      line = next;
+      continue;
+    }
+    if (line) lines.push(line);
+    line = word;
+    if (measure(word, font) <= width) continue;
+    const graphemes = segmenter ? Array.from(segmenter.segment(word), ({ segment }) => segment) : Array.from(word);
+    line = "";
+    for (const grapheme of graphemes) {
+      if (line && measure(line + grapheme, font) > width) {
+        lines.push(line);
+        line = "";
+      }
+      line += grapheme;
+    }
+  }
+  lines.push(line);
+  return lines.map((text, i) => ({ text, y: baseline + i * 16 }));
 }
 
 function barPath(length: number, y: number) {
@@ -67,13 +98,13 @@ function barPath(length: number, y: number) {
   return `M0 ${y}H${edge}a${radius} ${radius} 0 0 1 ${radius} ${radius}v${12 - 2 * radius}a${radius} ${radius} 0 0 1 ${-radius} ${radius}H0Z`;
 }
 
-export function layoutBars(spec: Spec<"bar">, width: number) {
+export function layoutBars(spec: Spec<"bar">, width: number, measure: MeasureText = estimateTextWidth) {
   const { axisMax } = niceScale(maximum(spec));
   const formatted = spec.series.flatMap(({ values }) => values.map((n) => formatChartLabel(n, spec.unit)));
-  const barSpace = width - reserve(formatted);
+  const barSpace = width - reserve(formatted, measure);
   let top = 0;
   const rows = spec.labels.map((label, index) => {
-    const heading = labelLines(label, width, top + 13);
+    const heading = labelLines(label, width, top + 13, measure, "heading");
     const barTop = top + heading.length * 16 + 4;
     const bars = spec.series.map(({ name, values }, s) => {
       const n = values[index] as number;
@@ -116,17 +147,22 @@ function seriesLine(spec: ChartSpec, series: Series, x: (index: number) => numbe
 }
 export type SeriesLine = ReturnType<typeof seriesLine>;
 
-function thinLabels(labels: string[], x: (i: number) => number, width: number) {
+function lineLabels(labels: string[], x: (i: number) => number, width: number, measure: MeasureText) {
   const last = labels.length - 1;
   const middle = (x(0) + x(last)) / 2;
-  const candidates = labels.map((label, i) => {
-    // Both endpoints must fit even when two long labels alone would fill the entire plot.
-    const min = i === last ? middle + 4 : 0;
-    const max = i === 0 ? middle - 4 : width;
-    const lines = labelLines(label, max - min, 166);
-    const half = Math.max(...lines.map(({ text }) => textWidth(text))) / 2;
-    const center = Math.max(min + half, Math.min(max - half, x(i)));
-    return { lines, x: center, left: center - half, right: center + half };
+  const candidates = labels.map((label, index) => {
+    const lo = index === last ? middle + 4 : 0;
+    const hi = index === 0 ? middle - 4 : width;
+    const lines = labelLines(label, hi - lo, 166, measure, "axis");
+    const widest = Math.max(...lines.map(({ text }) => measure(text, "axis")));
+    const point = x(index);
+    const left = point - widest / 2;
+    const right = left + widest;
+    if (index === 0 || index === last) {
+      if (left < lo) return { index, lines, anchor: "start" as const, x: lo, left: lo, right: lo + widest };
+      if (right > hi) return { index, lines, anchor: "end" as const, x: hi, left: hi - widest, right: hi };
+    }
+    return { index, lines, anchor: "middle" as const, x: point, left, right };
   });
   const end = candidates[last] as (typeof candidates)[number];
   let right = -Infinity;
@@ -137,19 +173,27 @@ function thinLabels(labels: string[], x: (i: number) => number, width: number) {
   });
 }
 
-export function layoutLine(spec: Spec<"line">, availableWidth: number) {
+export function layoutLine(spec: Spec<"line">, availableWidth: number, measure: MeasureText = estimateTextWidth) {
   const { axisMax, ticks, fractionDigits } = niceScale(maximum(spec));
   const y = (n: number) => 7 + (1 - n / axisMax) * 140;
   const grid = ticks.map((tick) => ({ y: y(tick), text: formatChartTick(tick, fractionDigits, spec.unit) }));
-  const left = reserve(grid.map(({ text }) => text));
+  const left = reserve(
+    grid.map(({ text }) => text),
+    measure,
+  );
   const ends = spec.series.map((series) => y(lastValue(series))).sort((a, b) => a - b);
   const showEndValues = ends.every((end, i) => i === 0 || end - (ends[i - 1] as number) >= 14);
-  const endReserve = showEndValues ? reserve(spec.series.map((s) => formatChartLabel(lastValue(s), spec.unit))) : 6;
+  const endReserve = showEndValues
+    ? reserve(
+        spec.series.map((s) => formatChartLabel(lastValue(s), spec.unit)),
+        measure,
+      )
+    : 6;
   // Long units on both axes can leave no plot space on a phone. The figure scrolls horizontally.
   const width = Math.max(availableWidth, left + 32 + endReserve);
   const right = width - endReserve;
   const x = (i: number) => left + ((right - left) * i) / (spec.labels.length - 1);
-  const labels = thinLabels(spec.labels, x, width);
+  const labels = lineLabels(spec.labels, x, width, measure);
   return {
     width,
     height: 170 + 16 * (Math.max(...labels.map((label) => label.lines.length)) - 1),
@@ -163,11 +207,16 @@ export function layoutLine(spec: Spec<"line">, availableWidth: number) {
   };
 }
 
-export function layoutSparklines(spec: Spec<"sparkline">, width: number) {
-  const right = width - reserve(spec.series.map((s) => formatChartLabel(lastValue(s), spec.unit)));
+export function layoutSparklines(spec: Spec<"sparkline">, width: number, measure: MeasureText = estimateTextWidth) {
+  const right =
+    width -
+    reserve(
+      spec.series.map((s) => formatChartLabel(lastValue(s), spec.unit)),
+      measure,
+    );
   let top = 0;
   const rows = spec.series.map((series) => {
-    const heading = labelLines(series.name, width, top + 13);
+    const heading = labelLines(series.name, width, top + 13, measure, "heading");
     const plotTop = top + heading.length * 16 + 6;
     const min = Math.min(...series.values);
     const max = Math.max(...series.values);

@@ -1,13 +1,17 @@
 import { type ChartSpec, parseChartSource } from "@recense/contract";
 import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useDiagramThemeKey } from "../../lib/use-diagram-theme-key.ts";
 import {
   chartWidth,
+  estimateTextWidth,
   formatChartExact,
   layoutBars,
   layoutLine,
   layoutSparklines,
+  type MeasureText,
   type SeriesLine,
 } from "./chart-layout.ts";
+import { chartTextMeasure, useChartFontGeneration } from "./chart-text.ts";
 
 const seriesClass = (index: number) => `em-chart-s${index + 1}`;
 
@@ -54,9 +58,9 @@ function EndValue({ line }: { line: SeriesLine }) {
   );
 }
 
-function ChartPlot({ spec, width }: { spec: ChartSpec; width: number }) {
+function ChartPlot({ spec, width, measure }: { spec: ChartSpec; width: number; measure: MeasureText }) {
   if (spec.type === "bar") {
-    const plot = layoutBars(spec, width);
+    const plot = layoutBars(spec, width, measure);
     return (
       <Plot width={width} height={plot.height}>
         <line className="em-chart-rule" x1={0} x2={0} y1={plot.baselineTop} y2={plot.height} />
@@ -81,7 +85,7 @@ function ChartPlot({ spec, width }: { spec: ChartSpec; width: number }) {
     );
   }
   if (spec.type === "line") {
-    const plot = layoutLine(spec, width);
+    const plot = layoutLine(spec, width, measure);
     return (
       <Plot width={plot.width} height={plot.height}>
         {plot.grid.map(({ text, y }) => (
@@ -92,8 +96,8 @@ function ChartPlot({ spec, width }: { spec: ChartSpec; width: number }) {
             </text>
           </g>
         ))}
-        {plot.labels.map(({ x, lines }) => (
-          <text className="em-chart-axis" key={x} textAnchor="middle">
+        {plot.labels.map(({ index, lines, anchor, x }) => (
+          <text className="em-chart-axis" key={index} textAnchor={anchor}>
             {lines.map(({ text, y }) => (
               <tspan key={y} x={x} y={y}>
                 {text}
@@ -110,7 +114,7 @@ function ChartPlot({ spec, width }: { spec: ChartSpec; width: number }) {
       </Plot>
     );
   }
-  const plot = layoutSparklines(spec, width);
+  const plot = layoutSparklines(spec, width, measure);
   return (
     <Plot width={width} height={plot.height}>
       {plot.rows.map(({ heading, line }, index) => (
@@ -159,6 +163,14 @@ function ChartData({ spec }: { spec: ChartSpec }) {
 function ChartFigure({ spec }: { spec: ChartSpec }) {
   const figure = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(chartWidth(0));
+  const generation = useChartFontGeneration();
+  const theme = useDiagramThemeKey();
+  const [family, setFamily] = useState<string>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A theme change can change the computed font.
+  useLayoutEffect(() => {
+    if (figure.current) setFamily(getComputedStyle(figure.current).fontFamily);
+  }, [theme]);
+  const measure = family ? chartTextMeasure(family, generation) : estimateTextWidth;
   useLayoutEffect(() => {
     if (!figure.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
@@ -180,7 +192,7 @@ function ChartFigure({ spec }: { spec: ChartSpec }) {
           ))}
         </ul>
       )}
-      <ChartPlot spec={spec} width={width} />
+      <ChartPlot spec={spec} width={width} measure={measure} />
       <ChartData spec={spec} />
     </figure>
   );

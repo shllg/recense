@@ -3,8 +3,10 @@ import type { ChartSpec } from "@recense/contract";
 import { expect, test } from "vitest";
 import {
   chartWidth,
+  estimateTextWidth,
   formatChartExact,
   formatChartLabel,
+  labelLines,
   layoutBars,
   layoutLine,
   layoutSparklines,
@@ -30,6 +32,27 @@ test.each([
 
 test("zero or missing widths use the fallback, and measured widths stay within bounds", () => {
   expect([0, 150, 320, 1440].map(chartWidth)).toEqual([480, 200, 320, 960]);
+});
+
+test("label lines collapse whitespace and keep as many whole words as fit", () => {
+  expect(labelLines("  one\ttwo\nthree  four  ", 70, 13, estimateTextWidth, "heading")).toEqual([
+    { text: "one two", y: 13 },
+    { text: "three four", y: 29 },
+  ]);
+});
+
+test("only an oversized word breaks into chunks, keeping even an overwide grapheme intact", () => {
+  const lines = labelLines("to ab🧑‍💻cd go", 21, 166, estimateTextWidth, "axis");
+  expect(lines.map(({ text }) => text)).toEqual(["to", "ab", "🧑‍💻", "cd", "go"]);
+});
+
+test("CJK glyphs take the font size in the estimate", () => {
+  expect(estimateTextWidth("東京", "axis")).toBe(24);
+  expect(estimateTextWidth("東京", "heading")).toBe(26);
+  expect(labelLines("東京大阪", 24, 166, estimateTextWidth, "axis")).toEqual([
+    { text: "東京", y: 166 },
+    { text: "大阪", y: 182 },
+  ]);
 });
 
 test.each([
@@ -100,6 +123,13 @@ test("long unit suffixes leave room for the plot on a narrow line chart", () => 
   expect(plot.right).toBeGreaterThan(plot.left);
 });
 
+test("line tick and end-value gutters use the supplied measure", () => {
+  const spec = { type: "line" as const, labels: ["First", "Last"], series: [{ name: "Count", values: [95, 4] }] };
+  const plot = layoutLine(spec, 480, (text) => text.length * 10);
+  expect(plot.left).toBe("100".length * 10 + 8);
+  expect(plot.width - plot.right).toBe("4".length * 10 + 8);
+});
+
 const series = [
   { name: "A", values: [0, 100] },
   { name: "B", values: [40, 80] },
@@ -113,7 +143,64 @@ test("grouped bars share a baseline, leave space for values and omit zero-length
   expect(layout.barSpace).toBe(480 - 3 * 7 - 8);
 });
 
-test("line labels at both edges survive thinning on a narrow plot", () => {
+test("a bar heading wraps at a space", () => {
+  const labels = ["North station morning service", "Last"];
+  const plot = layoutBars({ type: "bar", labels, series }, 200);
+  expect(plot.rows[0]?.heading.map(({ text }) => text)).toEqual(["North station morning", "service"]);
+});
+
+test("a short first label centres on its point and extends into the tick column", () => {
+  const plot = layoutLine({ type: "line", labels: ["Start", "Finish"], series }, 480);
+  const first = plot.labels[0];
+  expect(first).toMatchObject({
+    index: 0,
+    anchor: "middle",
+    x: plot.lines[0]?.points[0]?.x,
+    lines: [{ text: "Start", y: 166 }],
+  });
+  expect(first?.left).toBeLessThan(plot.left);
+  expect(first?.left).toBeGreaterThanOrEqual(0);
+});
+
+test("long edge labels anchor inward and wrap between words at phone width", () => {
+  const labels = ["North station morning service", "South station evening service"];
+  const plot = layoutLine({ type: "line", labels, series }, 340);
+  expect(plot.labels[0]).toMatchObject({ index: 0, anchor: "start", x: 0 });
+  expect(plot.labels.at(-1)).toMatchObject({ index: 1, anchor: "end", x: 340 });
+  for (const label of plot.labels) {
+    expect(label.lines.length).toBeGreaterThan(1);
+    expect(label.lines.map(({ text }) => text).join(" ")).toBe(labels[label.index]);
+  }
+});
+
+test.each([340, 200])("wide glyph labels fit the chart with a measured gap at width %i", (width) => {
+  const labels = Array.from({ length: 24 }, (_, i) => `第${i + 1}区`);
+  labels[0] = "東京 大阪 京都 神戸";
+  labels[23] = "長野 福井";
+  const spec = { type: "line" as const, labels, series: [{ name: "Count", values: labels.map((_, i) => i) }] };
+  const plot = layoutLine(spec, width);
+  expect(plot.labels[0]?.index).toBe(0);
+  expect(plot.labels.at(-1)?.index).toBe(23);
+  expect(plot.labels.length).toBeGreaterThan(2);
+  let previousRight = -Infinity;
+  for (const label of plot.labels) {
+    expect(label.lines.map(({ text }) => text).join(" ")).toBe(labels[label.index]);
+    const widest = Math.max(...label.lines.map(({ text }) => estimateTextWidth(text, "axis")));
+    expect(label.right - label.left).toBeCloseTo(widest);
+    expect(label.left).toBeGreaterThanOrEqual(0);
+    expect(label.right).toBeLessThanOrEqual(width);
+    expect(label.left - previousRight).toBeGreaterThanOrEqual(8);
+    previousRight = label.right;
+  }
+});
+
+test("five short labels all fit on a wide plot", () => {
+  const labels = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+  const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [3, 1, 4, 2, 5] }] }, 480);
+  expect(plot.labels.map(({ index }) => index)).toEqual([0, 1, 2, 3, 4]);
+});
+
+test("a narrow plot keeps both edge labels and drops only labels too close to a kept neighbour", () => {
   const labels = Array.from({ length: 24 }, (_, i) => `Day ${i + 1}`);
   const line = layoutLine({ type: "line", labels, series: [{ name: "Counts", values: labels.map((_, i) => i) }] }, 200);
   expect(line.labels[0]?.lines[0]?.text).toBe("Day 1");
@@ -123,12 +210,20 @@ test("line labels at both edges survive thinning on a narrow plot", () => {
     const previous = line.labels[i - 1];
     if (previous) expect(label.left - previous.right).toBeGreaterThanOrEqual(8);
   }
+  const kept = new Set(line.labels.map(({ index }) => index));
+  for (const [index, text] of labels.entries()) {
+    if (kept.has(index)) continue;
+    const point = line.lines[0]?.points[index];
+    if (!point) throw new Error(`Missing point for label ${index}`);
+    const half = estimateTextWidth(text, "axis") / 2;
+    expect(line.labels.some(({ left, right }) => point.x - half < right + 8 && point.x + half + 8 > left)).toBe(true);
+  }
 });
 
 test("long endpoint labels wrap in their own space on a phone", () => {
   const labels = ["One long label with a long name", "One more long name for the plot"];
   const line = layoutLine({ type: "line", labels, series }, 200);
-  expect(line.labels.map((label) => label.lines.map(({ text }) => text).join(""))).toEqual(labels);
+  expect(line.labels.map((label) => label.lines.map(({ text }) => text).join(" "))).toEqual(labels);
   expect(line.height).toBeGreaterThan(170);
   expect((line.labels[1]?.left ?? 0) - (line.labels[0]?.right ?? 0)).toBeGreaterThanOrEqual(8);
 });

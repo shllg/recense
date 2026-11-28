@@ -1,8 +1,13 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChartBlock } from "./ChartBlock.tsx";
+import { estimateTextWidth } from "./chart-layout.ts";
+import { chartTextMeasure } from "./chart-text.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 const bar = {
   type: "bar",
   title: "Search time",
@@ -106,7 +111,7 @@ test.each(["bar", "line", "sparkline"])("%s renders hostile strings only as text
   }
 });
 
-test("uses the observed content width and disconnects when a chart becomes code", () => {
+function observeChartSize() {
   let resize: ((width: number) => void) | undefined;
   const disconnect = vi.fn();
   vi.stubGlobal(
@@ -119,6 +124,11 @@ test("uses the observed content width and disconnects when a chart becomes code"
       disconnect = disconnect;
     },
   );
+  return { resizeTo: (width: number) => act(() => resize?.(width)), disconnect };
+}
+
+test("uses the observed content width and disconnects when a chart becomes code", () => {
+  const { resizeTo, disconnect } = observeChartSize();
   const { container, rerender } = render(<ChartBlock source={JSON.stringify(bar)} />);
   const svg = container.querySelector("svg");
   for (const [width, expected] of [
@@ -127,9 +137,58 @@ test("uses the observed content width and disconnects when a chart becomes code"
     [1200, 960],
     [75, 200],
   ] as const) {
-    act(() => resize?.(width));
+    resizeTo(width);
     expect(svg?.getAttribute("width")).toBe(String(expected));
   }
   rerender(<ChartBlock source="broken" />);
   expect(disconnect).toHaveBeenCalled();
+});
+
+test("a 200 px line chart anchors its long first and last x labels inward", () => {
+  const { resizeTo } = observeChartSize();
+  const spec = {
+    type: "line",
+    labels: ["North station morning service", "South station evening service"],
+    series: [{ name: "Count", values: [0, 100] }],
+  };
+  const { container } = render(<ChartBlock source={JSON.stringify(spec)} />);
+  resizeTo(200);
+  expect(container.querySelector("svg")?.getAttribute("width")).toBe("200");
+  const firstLines = container.querySelectorAll("text.em-chart-axis tspan[y='166']");
+  expect(Array.from(firstLines, (line) => line.parentElement?.getAttribute("text-anchor"))).toEqual(["start", "end"]);
+  expect(Array.from(firstLines, (line) => line.getAttribute("x"))).toEqual(["0", "200"]);
+});
+
+test("chart text uses the estimate when a canvas context is unavailable", () => {
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  expect(chartTextMeasure("sans-serif", 1)).toBe(estimateTextWidth);
+  getContext.mockImplementation(() => {
+    throw new Error("Unavailable canvas");
+  });
+  expect(chartTextMeasure("sans-serif", 2)).toBe(estimateTextWidth);
+});
+
+test("chart text measures with the selected font and tabular axis digits", async () => {
+  // Keep the stubbed context in a separate module instance from the rendered charts.
+  vi.resetModules();
+  const { chartTextMeasure } = await import("./chart-text.ts");
+  const context = { font: "", measureText: vi.fn((_text: string) => ({ width: 31.5 })) };
+  const getContext = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const measure = chartTextMeasure("serif", 1);
+  expect(chartTextMeasure("serif", 1)).toBe(measure);
+  expect(measure("19 ms", "axis")).toBe(31.5);
+  expect(context.font).toBe("12px serif");
+  expect(context.measureText).toHaveBeenCalledExactlyOnceWith("00 ms");
+  measure("19 ms", "axis");
+  expect(context.measureText).toHaveBeenCalledTimes(1);
+  measure("19 ms", "heading");
+  expect(context.font).toBe("13px serif");
+  expect(context.measureText).toHaveBeenLastCalledWith("19 ms");
+  const refreshed = chartTextMeasure("serif", 2);
+  expect(refreshed).not.toBe(measure);
+  refreshed("19 ms", "axis");
+  expect(context.measureText).toHaveBeenCalledTimes(3);
+  expect(getContext).toHaveBeenCalledExactlyOnceWith("2d");
 });
