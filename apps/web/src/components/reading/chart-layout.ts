@@ -162,12 +162,13 @@ function rowsCollide(a: LabelRow[], b: LabelRow[]) {
 function lineLabels(labels: string[], x: (i: number) => number, width: number, measure: MeasureText) {
   const last = labels.length - 1;
   function place(index: number, lo = 0, hi = width) {
-    const lines = labelLines(labels[index] as string, hi - lo, 166, measure, "axis");
+    const edge = index === 0 || index === last;
+    const lines = labelLines(labels[index] as string, edge ? hi - lo : Number.POSITIVE_INFINITY, 166, measure, "axis");
     const widths = lines.map(({ text }) => measure(text, "axis"));
     const widest = Math.max(...widths);
     let at = x(index);
     let anchor: "start" | "end" | "middle" = "middle";
-    if (index === 0 || index === last) {
+    if (edge) {
       if (at - widest / 2 < lo) {
         anchor = "start";
         at = lo;
@@ -184,7 +185,10 @@ function lineLabels(labels: string[], x: (i: number) => number, width: number, m
     return { index, lines, anchor, x: at, rows: widths.map(bounds), ...bounds(widest) };
   }
 
-  const middle = labels.slice(1, last).map((_, i) => place(i + 1));
+  const middle = labels
+    .slice(1, last)
+    .map((_, i) => place(i + 1))
+    .filter(({ left, right }) => left >= 0 && right <= width);
   function layout(firstHi: number, endLo: number) {
     const first = place(0, 0, firstHi);
     const end = place(last, endLo, width);
@@ -195,33 +199,50 @@ function lineLabels(labels: string[], x: (i: number) => number, width: number, m
       }
     }
     kept.push(end);
-    const edges = [first, end];
-    const overflow = edges.filter(({ index, lines }) => {
+    let overflow = 0;
+    let split = 0;
+    let displaced = 0;
+    for (const { index, lines, left, right } of [first, end]) {
       const span = index === 0 ? firstHi : width - endLo;
-      return lines.some(({ text }) => measure(text, "axis") > span);
-    }).length;
-    const split = edges.filter(({ index, lines }) => {
+      if (lines.some(({ text }) => measure(text, "axis") > span)) overflow++;
       const original = (labels[index] as string).trim().replace(/\s+/gu, " ");
-      return lines.map(({ text }) => text).join(" ") !== original;
-    }).length;
-    const displaced = edges.filter(({ index, left, right }) => x(index) < left || x(index) > right).length;
+      if (lines.map(({ text }) => text).join(" ") !== original) split++;
+      const point = x(index);
+      if (point < left || point > right) displaced++;
+    }
     return { first, end, kept, overflow, split, displaced, lines: first.lines.length + end.lines.length };
   }
 
   const natural = layout(width, 0);
-  const candidates = rowsCollide(natural.first.rows, natural.end.rows) ? [] : [natural];
-  const boundaries = [(x(0) + x(last)) / 2, natural.first.right + 4, natural.end.left - 4];
-  for (const s of boundaries) {
-    if (s - 4 > 0 && s + 4 < width) candidates.push(layout(s - 4, s + 4));
+  let best = rowsCollide(natural.first.rows, natural.end.rows) ? undefined : natural;
+  const boundaries = new Set<number>();
+  function considerBoundary(s: number) {
+    if (!(s - 4 > 0 && s + 4 < width) || boundaries.has(s)) return;
+    boundaries.add(s);
+    const candidate = layout(s - 4, s + 4);
+    const order = best
+      ? candidate.overflow - best.overflow ||
+        candidate.split - best.split ||
+        candidate.displaced - best.displaced ||
+        best.kept.length - candidate.kept.length ||
+        candidate.lines - best.lines
+      : -1;
+    if (order < 0) best = candidate;
   }
-  const best = candidates.toSorted(
-    (a, b) =>
-      a.overflow - b.overflow ||
-      a.split - b.split ||
-      a.displaced - b.displaced ||
-      b.kept.length - a.kept.length ||
-      a.lines - b.lines,
-  )[0];
+  for (const s of [(x(0) + x(last)) / 2, natural.first.right + 4, natural.end.left - 4]) considerBoundary(s);
+
+  if (best && best.split > 0) {
+    for (const index of [0, last]) {
+      const words = (labels[index] as string).trim().split(/\s+/u);
+      const longest = Math.max(...words.map((word) => measure(word, "axis")));
+      for (let i = 0; i < words.length; i++) {
+        for (let j = i; j < words.length; j++) {
+          const runWidth = measure(words.slice(i, j + 1).join(" "), "axis");
+          if (runWidth >= longest) considerBoundary(index === 0 ? runWidth + 4 : width - runWidth - 4);
+        }
+      }
+    }
+  }
   return best?.kept ?? natural.kept;
 }
 

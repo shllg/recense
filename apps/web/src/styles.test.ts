@@ -105,6 +105,12 @@ test("topic metadata wraps whole desktop items and keeps the phone spacing", () 
   expect(phone).toMatch(/row-gap:\s*4px;/);
 });
 
+test("the chart SVG keeps overflow visible", () => {
+  const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
+  const svg = /\.em-chart svg\s*\{([^}]+)\}/.exec(css)?.[1];
+  expect(svg).toMatch(/\boverflow:\s*visible\s*;/);
+});
+
 test("each proof contains its floated kind so later lines can use the full measure", () => {
   const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
   const proof = /\.em-proof\s*\{([^}]+)\}/.exec(css)?.[1];

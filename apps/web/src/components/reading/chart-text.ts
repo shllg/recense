@@ -4,9 +4,17 @@ import { chartFontSize, estimateTextWidth, type MeasureText } from "./chart-layo
 const maxCachedWidths = 2000;
 let context: CanvasRenderingContext2D | null = null;
 let latest: { family: string; digit: number; generation: number; measure: MeasureText } | undefined;
+const digitWidths = new Map<string, number>();
+let digitGeneration: number | undefined;
 
-export function readChartFont(figure: HTMLElement): { family: string; digit: number } {
+export function readChartFont(figure: HTMLElement, generation: number): { family: string; digit: number } {
   const family = getComputedStyle(figure).fontFamily;
+  if (digitGeneration !== generation) {
+    digitWidths.clear();
+    digitGeneration = generation;
+  }
+  const cached = digitWidths.get(family);
+  if (cached !== undefined) return { family, digit: cached };
   const probe = document.createElement("span");
   probe.className = "em-chart-probe";
   probe.setAttribute("aria-hidden", "true");
@@ -14,7 +22,9 @@ export function readChartFont(figure: HTMLElement): { family: string; digit: num
   figure.append(probe);
   try {
     const digit = probe.getBoundingClientRect().width / 10;
-    return { family, digit: Number.isFinite(digit) && digit > 0 ? digit : 0 };
+    if (!Number.isFinite(digit) || digit <= 0) return { family, digit: 0 };
+    digitWidths.set(family, digit);
+    return { family, digit };
   } finally {
     probe.remove();
   }
@@ -29,21 +39,19 @@ function createMeasure(family: string, digit: number): MeasureText {
   const ctx = context;
   if (!ctx) return estimateTextWidth;
   const widths = new Map<string, number>();
-  let zeroWidth: number | undefined;
   return (text, font) => {
-    // Axis text uses tabular digits in SVG. Canvas has no font-variant-numeric setting.
-    const sample = font === "axis" ? text.replace(/[0-9]/g, "0") : text;
-    const key = `${font}:${sample}`;
+    const key = `${font}:${text}`;
     const cached = widths.get(key);
     if (cached !== undefined) return cached;
     ctx.font = `${chartFontSize[font]}px ${family}`;
-    let width = ctx.measureText(sample).width;
+    let width = 0;
     if (font === "axis" && digit > 0) {
-      const count = sample.match(/0/g)?.length ?? 0;
-      if (count) {
-        zeroWidth ??= ctx.measureText("0").width;
-        width -= count * (zeroWidth - digit);
+      // SVG tabular digits have a fixed advance. Canvas kerns proportional digits.
+      for (const piece of text.match(/[0-9]+|[^0-9]+/g) ?? []) {
+        width += /^[0-9]/.test(piece) ? piece.length * digit : ctx.measureText(piece).width;
       }
+    } else {
+      width = ctx.measureText(text).width;
     }
     if (widths.size >= maxCachedWidths) widths.clear();
     widths.set(key, width);

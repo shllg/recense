@@ -166,9 +166,9 @@ function ChartFigure({ spec }: { spec: ChartSpec }) {
   const generation = useChartFontGeneration();
   const theme = useDiagramThemeKey();
   const [font, setFont] = useState<ReturnType<typeof readChartFont>>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A theme change or a font load can change the font metrics.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A theme change can change the figure's font family.
   useLayoutEffect(() => {
-    if (figure.current) setFont(readChartFont(figure.current));
+    if (figure.current) setFont(readChartFont(figure.current, generation));
   }, [theme, generation]);
   const measure = font ? chartTextMeasure(font.family, font.digit, generation) : estimateTextWidth;
   useLayoutEffect(() => {

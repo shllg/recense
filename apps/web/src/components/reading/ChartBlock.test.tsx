@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, within } from "@testing-li
 import { afterEach, expect, test, vi } from "vitest";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { estimateTextWidth } from "./chart-layout.ts";
-import { chartTextMeasure, readChartFont } from "./chart-text.ts";
+import { chartTextMeasure } from "./chart-text.ts";
 
 afterEach(() => {
   cleanup();
@@ -169,7 +169,9 @@ test("chart text uses the estimate when a canvas context is unavailable", () => 
   expect(chartTextMeasure("sans-serif", 0, 2)).toBe(estimateTextWidth);
 });
 
-test("reads the tabular digit advance from a temporary probe in the figure", () => {
+test("reads the tabular digit advance from a temporary probe in the figure", async () => {
+  vi.resetModules();
+  const { readChartFont } = await import("./chart-text.ts");
   const figure = document.createElement("figure");
   figure.style.fontFamily = "serif";
   document.body.append(figure);
@@ -180,10 +182,44 @@ test("reads the tabular digit advance from a temporary probe in the figure", () 
       expect(this.textContent).toBe("0123456789");
       return new DOMRect(0, 0, 72, 12);
     });
-    expect(readChartFont(figure)).toEqual({ family: "serif", digit: 7.2 });
+    expect(readChartFont(figure, 1)).toEqual({ family: "serif", digit: 7.2 });
     expect(figure.children).toHaveLength(0);
   } finally {
     figure.remove();
+  }
+});
+
+test("figures share a positive digit width per font family and font-load generation", async () => {
+  vi.resetModules();
+  const { readChartFont } = await import("./chart-text.ts");
+  const first = document.createElement("figure");
+  const second = document.createElement("figure");
+  first.style.fontFamily = "serif";
+  second.style.fontFamily = "serif";
+  document.body.append(first, second);
+  try {
+    const probe = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValueOnce(new DOMRect())
+      .mockReturnValue(new DOMRect(0, 0, 72, 12));
+    expect(readChartFont(first, 1).digit).toBe(0);
+    expect(readChartFont(second, 1).digit).toBe(7.2);
+    expect(readChartFont(first, 1).digit).toBe(7.2);
+    expect(probe).toHaveBeenCalledTimes(2);
+
+    probe.mockReturnValue(new DOMRect(0, 0, 80, 12));
+    expect(readChartFont(first, 2).digit).toBe(8);
+    expect(readChartFont(second, 2).digit).toBe(8);
+    expect(probe).toHaveBeenCalledTimes(3);
+
+    second.style.fontFamily = "sans-serif";
+    probe.mockReturnValue(new DOMRect(0, 0, 75, 12));
+    expect(readChartFont(second, 2)).toEqual({ family: "sans-serif", digit: 7.5 });
+    expect(readChartFont(first, 2).digit).toBe(8);
+    expect(probe).toHaveBeenCalledTimes(4);
+  } finally {
+    first.remove();
+    second.remove();
   }
 });
 
@@ -191,26 +227,35 @@ test("chart text measures with the selected font and tabular axis digits", async
   // Keep the stubbed context in a separate module instance from the rendered charts.
   vi.resetModules();
   const { chartTextMeasure } = await import("./chart-text.ts");
-  const context = { font: "", measureText: vi.fn((text: string) => ({ width: text.length * 8 })) };
+  const context = {
+    font: "",
+    measureText: vi.fn((text: string) => {
+      const digits = text.match(/[0-9]/g)?.length ?? 0;
+      const pairs = text.match(/[0-9](?=[0-9])/g)?.length ?? 0;
+      return { width: digits * 8 + (text.length - digits) * 6 - pairs * 0.5 };
+    }),
+  };
   const getContext = vi
     .spyOn(HTMLCanvasElement.prototype, "getContext")
     .mockReturnValue(context as unknown as CanvasRenderingContext2D);
   const measure = chartTextMeasure("serif", 7.2, 1);
   expect(chartTextMeasure("serif", 7.2, 1)).toBe(measure);
-  expect(measure("19 ms", "axis")).toBeCloseTo(40 - 2 * (8 - 7.2));
+  expect(measure("A11111111", "axis")).toBeCloseTo(6 + 8 * 7.2);
+  expect(context.measureText).toHaveBeenCalledExactlyOnceWith("A");
+  expect(measure("19 ms", "axis")).toBeCloseTo(2 * 7.2 + 3 * 6);
   expect(context.font).toBe("12px serif");
-  expect(context.measureText).toHaveBeenCalledWith("00 ms");
-  expect(context.measureText).toHaveBeenCalledWith("0");
+  expect(context.measureText).toHaveBeenLastCalledWith(" ms");
   measure("19 ms", "axis");
   expect(context.measureText).toHaveBeenCalledTimes(2);
-  expect(measure("19 ms", "heading")).toBe(40);
+  expect(measure("19 ms", "heading")).toBe(33.5);
   expect(context.font).toBe("13px serif");
   expect(context.measureText).toHaveBeenLastCalledWith("19 ms");
   const refreshed = chartTextMeasure("serif", 7.2, 2);
   expect(refreshed).not.toBe(measure);
-  expect(refreshed("19 ms", "axis")).toBeCloseTo(38.4);
-  expect(context.measureText).toHaveBeenCalledTimes(5);
-  expect(chartTextMeasure("serif", 0, 2)("19 ms", "axis")).toBe(40);
+  expect(refreshed("19 ms", "axis")).toBeCloseTo(2 * 7.2 + 3 * 6);
+  expect(context.measureText).toHaveBeenCalledTimes(4);
+  expect(chartTextMeasure("serif", 0, 2)("19 ms", "axis")).toBe(33.5);
+  expect(context.measureText).toHaveBeenLastCalledWith("19 ms");
   expect(getContext).toHaveBeenCalledExactlyOnceWith("2d");
 });
 

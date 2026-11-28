@@ -188,6 +188,16 @@ test("a long first label can use the spare width beside a short last label", () 
   expectRowGaps(plot.labels);
 });
 
+test.each([
+  ["Interoperability phase", "Terminal area"],
+  ["Terminal area", "Interoperability phase"],
+])("wraps %s and %s between words on a 200 px chart", (first, last) => {
+  const labels = [first, last];
+  const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [0, 10] }] }, 200);
+  expect(plot.labels.map(({ lines }) => lines.map(({ text }) => text))).toEqual([first.split(" "), last.split(" ")]);
+  expectRowGaps(plot.labels);
+});
+
 test("a first label stays centred when it clears the last label across a narrow plot", () => {
   const labels = ["Departure", "Z"];
   const spec = { type: "line" as const, unit: "seconds", labels, series: [{ name: "Time", values: [0, 10] }] };
@@ -267,12 +277,29 @@ test("five short labels all fit on a wide plot", () => {
   expect(plot.labels.map(({ index }) => index)).toEqual([0, 1, 2, 3, 4]);
 });
 
+test.each([
+  { width: 200, labels: ["A", `Q1 ${"1".repeat(27)}`, "M", "Z"], outside: 1 },
+  { width: 330, labels: ["A", "M", `A ${"東".repeat(30)}`, "Z"], outside: 2 },
+])("omits a middle label that extends outside the $width px chart", ({ width, labels, outside }) => {
+  const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [0, 3, 7, 10] }] }, width);
+  expect(plot.labels.map(({ index }) => index)).not.toContain(outside);
+  for (const label of plot.labels) {
+    for (const row of label.rows) {
+      expect(row.left).toBeGreaterThanOrEqual(0);
+      expect(row.right).toBeLessThanOrEqual(width);
+    }
+  }
+  expectRowGaps(plot.labels);
+});
+
 test("a narrow plot keeps both edge labels and drops only labels too close to a kept neighbour", () => {
   const labels = Array.from({ length: 24 }, (_, i) => `Day ${i + 1}`);
   const line = layoutLine({ type: "line", labels, series: [{ name: "Counts", values: labels.map((_, i) => i) }] }, 200);
   expect(line.labels[0]?.lines[0]?.text).toBe("Day 1");
   expect(line.labels.at(-1)?.lines[0]?.text).toBe("Day 24");
+  expect(line.labels.length).toBeGreaterThan(2);
   expect(line.labels.length).toBeLessThan(labels.length);
+  for (const label of line.labels.slice(1, -1)) expect(label.lines).toHaveLength(1);
   expectRowGaps(line.labels);
   const kept = new Set(line.labels.map(({ index }) => index));
   for (const [index, text] of labels.entries()) {
