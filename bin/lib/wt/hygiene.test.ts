@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { gitIn, makeTestEnv } from "./test-support.ts";
 
 const root = resolve(import.meta.dirname, "..", "..", "..");
 
@@ -258,7 +259,7 @@ test("the merge skill asks the owner in main and takes pending feedback only in 
   const procedure = skill.slice(skill.indexOf("### Take pending feedback"), skill.indexOf("## 4. Behind main"));
   assert.match(procedure, /Run this procedure only in the PR's worktree/);
   assert.match(procedure, /A main-checkout run never takes or saves feedback/);
-  const tracked = procedure.indexOf("git ls-files -- .wt");
+  const tracked = procedure.indexOf("`git -C <top> ls-files -- .wt`");
   const saved = procedure.indexOf("List saved results");
   const fetch = procedure.indexOf('recense feedback <review-id> --save "<folder>"');
   assert.ok(tracked >= 0 && tracked < saved && saved < fetch);
@@ -289,7 +290,7 @@ test("local landing takes feedback for the approved review after verification an
   const skill = readFileSync(join(root, ".claude/skills/e-merge-local/SKILL.md"), "utf8");
   const land = skill.slice(skill.indexOf("## 4. Land"), skill.indexOf("## 5."));
   const verify = land.lastIndexOf("pnpm verify");
-  const tracked = land.indexOf("3. Run `git ls-files -- .wt` in the worktree");
+  const tracked = land.indexOf("3. Run `git -C <top> ls-files -- .wt`");
   const check = land.indexOf("check the folder and its entries");
   const saved = land.indexOf("List saved results");
   const fetch = land.indexOf('recense feedback <review-id> --save "<top>/.wt/review"');
@@ -306,4 +307,52 @@ test("local landing takes feedback for the approved review after verification an
   assert.match(feedback, /On `go`, return to step 3/);
   assert.match(feedback, /On `closed`, [^\n]*stop/);
   assert.match(feedback, /On a new `approve`, record it [^\n]* and land/);
+});
+
+test("the .wt checks run git on the worktree top, also from a subfolder", () => {
+  const CHECK = "`git -C <top> ls-files -- .wt`";
+  const pinnedSites: Record<string, RegExp[]> = {
+    "e-merge-local": [
+      /`git -C <top> ls-files -- \.wt` must succeed and print nothing: the review folder holds local\n\s*feedback files\./,
+      /^3\. Run `git -C <top> ls-files -- \.wt`\. Step 4\.1 may have rebased the worktree onto a new base\.\n {3}The command must succeed and print nothing\./m,
+    ],
+    "e-pr-merge": [
+      /^Run `git -C <top> ls-files -- \.wt` before reading or saving feedback\.\nIt must succeed and print nothing\./m,
+    ],
+  };
+  let totalChecks = 0;
+  for (const name of SKILLS) {
+    const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
+    const mentions = skill.split("ls-files").length - 1;
+    const checks = skill.split(CHECK).length - 1;
+    const sites = pinnedSites[name] ?? [];
+    assert.equal(mentions, checks, `${name}: every ls-files mention in a lifecycle skill must be the pinned .wt check`);
+    assert.equal(checks, sites.length, name);
+    for (const site of sites) assert.match(skill, site, name);
+    if (sites.length > 0) {
+      assert.ok(skill.includes("`<top>` is `git rev-parse --show-toplevel`"), name);
+    }
+    totalChecks += checks;
+  }
+  assert.equal(totalChecks, 3);
+
+  const env = makeTestEnv({ ports: false });
+  try {
+    const repo = join(env.root, "repo");
+    const subfolder = join(repo, "apps", "web");
+    gitIn(env.root, "init", "--quiet", repo);
+    mkdirSync(subfolder, { recursive: true });
+    mkdirSync(join(repo, ".wt"));
+    const feedback = ".wt/feedback.json";
+    writeFileSync(join(repo, feedback), "{}\n");
+    gitIn(repo, "add", "-f", "--", feedback);
+
+    const args = CHECK.slice(1, -1).replace("<top>", repo).split(" ").slice(1);
+    assert.equal(gitIn(subfolder, ...args), feedback);
+    assert.equal(gitIn(subfolder, "ls-files", "--", ".wt"), "");
+    gitIn(repo, "rm", "--cached", "--quiet", "--", feedback);
+    assert.equal(gitIn(subfolder, ...args), "");
+  } finally {
+    env.cleanup();
+  }
 });
