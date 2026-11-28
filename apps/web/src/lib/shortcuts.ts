@@ -188,7 +188,8 @@ export function hasOpenOverlay() {
     (content) =>
       content.getAttribute("data-state") !== "closed" &&
       !content.closest("[hidden]") &&
-      !content.hasAttribute("data-reading-thread-popover"),
+      !content.hasAttribute("data-reading-thread-popover") &&
+      !content.hasAttribute("data-review-overlay"),
   );
 }
 

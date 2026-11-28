@@ -1,8 +1,9 @@
 import { LIMITS, MODE_LABELS } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { type ComponentProps, type ReactNode, StrictMode } from "react";
+import { type ComponentProps, type ReactNode, StrictMode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { getHandoffNotice } from "../../lib/handoff-notices.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { SendBar } from "./SendBar.tsx";
 
@@ -21,8 +22,16 @@ afterEach(() => {
   client.clear();
   vi.unstubAllGlobals();
 });
+function Bar(props: ComponentProps<typeof SendBar>) {
+  const [main, setMain] = useState<HTMLElement | null>(null);
+  return (
+    <main ref={setMain}>
+      <SendBar noticeContainer={main} {...props} />
+    </main>
+  );
+}
 function mount(props: Partial<ComponentProps<typeof SendBar>> = {}) {
-  return render(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} {...props} />, {
+  return render(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} {...props} />, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>
         <ToastProvider>{children}</ToastProvider>
@@ -40,13 +49,13 @@ function description(node: HTMLElement) {
     .map((id) => document.getElementById(id)?.textContent)
     .join(" ");
 }
-/** The text of the window after a Send, while an agent has not picked up. */
+/** The status of a Sent notice awaiting pick-up. */
 const sentText = /No agent has picked this up yet|Waiting for the agent to pick this up/;
-/** Waits for the window after a Send and closes it, so the page behind it is reachable again. */
+/** Waits for the Sent notice and closes it. */
 async function closeSent() {
-  await screen.findByText(sentText);
-  fireEvent.click(button("Close"));
-  await waitFor(() => expect(screen.queryByText(sentText)).toBeNull());
+  const notice = await screen.findByRole("dialog", { name: "Sent" });
+  fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull());
 }
 /** Presses the dialog's Approve, which the bar's Approve opens. */
 function confirmApproval() {
@@ -68,6 +77,18 @@ function expectSend(body: object) {
     body: JSON.stringify(body),
   });
 }
+
+test("a Sent dialog renders only into the supplied container", async () => {
+  const slot = document.body.appendChild(document.createElement("div"));
+  const { rerender, unmount } = mount({ unsentCount: 1, noticeContainer: null });
+  fireEvent.click(button("Send"));
+  await waitFor(() => expect(getHandoffNotice(reviewId)).toBeDefined());
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+  rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} noticeContainer={slot} />);
+  expect(within(slot).getByRole("dialog", { name: "Sent" })).toBeTruthy();
+  unmount();
+  slot.remove();
+});
 
 test.each([0, 1, 2, 3])("desktop count %s keeps disabled reasons in descriptions and titles", (unsentCount) => {
   mount({ unsentCount });
@@ -153,7 +174,7 @@ test.each([false, true])(
     approve(phone ? "Approve" : "Approve revision 3");
     await screen.findByText("Approved revision 3");
     expectSend({ revision: 3, kind: "approve" });
-    rerender(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} approved phone={phone} />);
+    rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} approved phone={phone} />);
     expect(button("Approved").disabled).toBe(true);
     fireEvent.click(button("Approved"));
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -172,14 +193,7 @@ test.each([false, true])(
     }
     expect(screen.getByText("Loading revision…").getAttribute("role")).toBe("status");
     rerender(
-      <SendBar
-        reviewId={reviewId}
-        revision={undefined}
-        newestRevision={3}
-        revisionError
-        unsentCount={1}
-        phone={phone}
-      />,
+      <Bar reviewId={reviewId} revision={undefined} newestRevision={3} revisionError unsentCount={1} phone={phone} />,
     );
     expect(screen.getByRole("alert").textContent).toBe("Could not load this revision.");
     for (const name of [/^Send/, /^Approve/]) {
@@ -304,7 +318,7 @@ test("phone soft limit keeps excess text and disables Send with a visible linked
   fireEvent.submit(input().closest("form") as HTMLFormElement);
   expect(fetchMock).not.toHaveBeenCalled();
   // An over-limit phone draft must remain blocked after a resize to desktop.
-  rerender(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} />);
+  rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} />);
   expect(button("Send").disabled).toBe(true);
   expect(description(button("Send"))).toBe(
     `Shorten the instructions to ${LIMITS.instructionChars} characters. 1 to send`,
@@ -383,7 +397,7 @@ test("a multiline phone draft survives desktop editing and Shift+Enter, and post
   const { rerender } = mount({ phone: true });
   fireEvent.click(button("Send"));
   fireEvent.change(input(), { target: { value: "First line\nSecond line" } });
-  rerender(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
+  rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
   expect(input().value).toBe("First line\nSecond line");
   expect(input().tagName).toBe("TEXTAREA");
   expect(fireEvent.keyDown(input(), { key: "Enter", shiftKey: true })).toBe(true);
@@ -399,7 +413,7 @@ test("a 4100-character phone draft is retained through desktop edits while Send 
   fireEvent.click(button("Send"));
   const draft = "x".repeat(4100);
   fireEvent.change(input(), { target: { value: draft } });
-  rerender(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
+  rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
   expect(input().value).toBe(draft);
   expect(input().maxLength).toBe(LIMITS.instructionChars);
   expect(button("Send").disabled).toBe(true);
@@ -416,7 +430,7 @@ test.each([false, true])(
   async (phone) => {
     const { rerender } = mount({ revision: 1, newestRevision: 2 });
     fireEvent.change(input(), { target: { value: "Keep the instruction" } });
-    rerender(<SendBar reviewId={reviewId} revision={1} newestRevision={2} unsentCount={0} phone={phone} />);
+    rerender(<Bar reviewId={reviewId} revision={1} newestRevision={2} unsentCount={0} phone={phone} />);
     const reason = "Revision 2 is newer. Switch to it to send or approve.";
     for (const name of [/^Send$/, /^Approve/]) {
       const action = button(name);
@@ -426,7 +440,7 @@ test.each([false, true])(
     }
     expect(screen.getByText(reason)).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
-    rerender(<SendBar reviewId={reviewId} revision={2} newestRevision={2} unsentCount={0} phone={phone} />);
+    rerender(<Bar reviewId={reviewId} revision={2} newestRevision={2} unsentCount={0} phone={phone} />);
     expect(button("Send").disabled).toBe(false);
     expect(button(/^Approve/).disabled).toBe(false);
     fireEvent.click(button("Send"));
@@ -445,7 +459,7 @@ test.each([false, true])(
 test("a newer revision arriving while the phone sheet is open blocks its footer with the reason", () => {
   const { rerender } = mount({ phone: true, revision: 1, newestRevision: 1, unsentCount: 1 });
   fireEvent.click(button("Send"));
-  rerender(<SendBar reviewId={reviewId} revision={1} newestRevision={2} unsentCount={1} phone />);
+  rerender(<Bar reviewId={reviewId} revision={1} newestRevision={2} unsentCount={1} phone />);
   const send = button("Send 1 comment on revision 1");
   expect(send.disabled).toBe(true);
   expect(description(send)).toBe("Revision 2 is newer. Switch to it to send or approve.");
@@ -462,7 +476,7 @@ test("desktop reasons stay hidden but describe the buttons and appear in their t
   expect(screen.queryByText("Revision 3")).toBeNull();
   expect(screen.getByText("No unsent comments").parentElement?.textContent).toBe("No unsent comments");
   expect(bar.children).toHaveLength(1);
-  rerender(<SendBar reviewId={reviewId} revision={1} newestRevision={2} unsentCount={1} />);
+  rerender(<Bar reviewId={reviewId} revision={1} newestRevision={2} unsentCount={1} />);
   fireEvent.change(input(), { target: { value: "x".repeat(4100) } });
   const approval = screen.getByText("Send or delete before approving");
   const tooLong = screen.getByText("Shorten the instructions to 4000 characters.");
@@ -487,10 +501,10 @@ test("desktop reasons stay hidden but describe the buttons and appear in their t
 test("phone revision loading/error messages have one copy while its sheet is open", () => {
   const { rerender } = mount({ phone: true, unsentCount: 1 });
   fireEvent.click(button("Send"));
-  rerender(<SendBar reviewId={reviewId} revision={undefined} newestRevision={3} unsentCount={1} phone />);
+  rerender(<Bar reviewId={reviewId} revision={undefined} newestRevision={3} unsentCount={1} phone />);
   expect(screen.getAllByText("Loading revision…")).toHaveLength(1);
   expect(description(button("Send 1 comment on revision …"))).toBe("Loading revision…");
-  rerender(<SendBar reviewId={reviewId} revision={undefined} newestRevision={3} revisionError unsentCount={1} phone />);
+  rerender(<Bar reviewId={reviewId} revision={undefined} newestRevision={3} revisionError unsentCount={1} phone />);
   expect(screen.getAllByRole("alert", { hidden: true })).toHaveLength(1);
   expect(description(button("Send 1 comment on revision …"))).toBe("Could not load this revision.");
 });
@@ -537,10 +551,10 @@ test.each(["dialog", "instructions", "footer"])(
           : button("Send 1 comment on revision 3");
     act(() => focused.focus());
     expect(document.activeElement).toBe(focused);
-    rerender(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} />);
+    rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} />);
     await waitFor(() => expect(document.activeElement).toBe(input()));
     expect(screen.queryByRole("dialog")).toBeNull();
-    rerender(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} phone />);
+    rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} phone />);
     expect(screen.queryByRole("dialog")).toBeNull();
   },
 );
@@ -553,7 +567,7 @@ test("resizing after closing the sheet does not steal focus", async () => {
   render(<button type="button">Keep focus</button>);
   const keepFocus = button("Keep focus");
   act(() => keepFocus.focus());
-  rerender(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
+  rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
   expect(document.activeElement).toBe(keepFocus);
 });
 
@@ -629,7 +643,7 @@ test.each([
     });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(instructions.value).toBe(""));
-    expect(screen.getByText(sentText)).toBeTruthy();
+    expect(await screen.findByText(sentText)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
       `/api/v1/reviews/${reviewId}/sends`,
@@ -675,7 +689,7 @@ test.each([
   { outcome: "success", movedFocus: true },
   { outcome: "failure", movedFocus: true },
 ])(
-  "pending phone Send defers resize focus through $outcome without overriding a reviewer move ($movedFocus)",
+  "focus after resizing a pending phone Send follows its $outcome (reviewer moved focus $movedFocus)",
   async ({ outcome, movedFocus }) => {
     const pending = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(pending.promise);
@@ -686,7 +700,7 @@ test.each([
     await waitFor(() => expect(input().disabled).toBe(true));
     act(() => button("Close").focus());
     expect(document.activeElement).toBe(button("Close"));
-    rerender(<SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
+    rerender(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
     const instructions = input();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(instructions.disabled).toBe(true);
@@ -705,13 +719,13 @@ test.each([
       ),
     );
     await waitFor(() => expect(instructions.disabled).toBe(false));
-    // A success opens the window after the Send, which takes focus; only a failure returns it.
-    if (outcome === "failure")
-      await waitFor(() => expect(document.activeElement).toBe(movedFocus ? keepFocus : instructions));
     if (outcome === "success") {
-      expect(screen.getByText(sentText)).toBeTruthy();
+      const dialog = await screen.findByRole("dialog", { name: "Sent" });
+      const close = within(dialog).getByRole("button", { name: "Close" });
+      expect(document.activeElement).toBe(movedFocus ? keepFocus : close);
       expect(instructions.value).toBe("");
     } else {
+      await waitFor(() => expect(document.activeElement).toBe(movedFocus ? keepFocus : instructions));
       expect(screen.getByRole("alert").textContent).toBe("Synthetic failure");
       expect(instructions.value).toBe("Phone instruction");
     }
@@ -724,13 +738,13 @@ test.each([
   { action: "Send", ownToast: true },
   { action: "Approve", ownToast: true },
 ])(
-  "leaving review A suppresses its pending $action completion and preserves review B's toast ($ownToast)",
+  "leaving review A keeps its pending $action result on A and preserves review B's toast ($ownToast)",
   async ({ action, ownToast }) => {
     const pending = Promise.withResolvers<Response>();
     fetchMock.mockReturnValueOnce(pending.promise);
     const nextReviewId = "22222222-2222-4222-8222-222222222222";
     const { rerender } = render(
-      <SendBar
+      <Bar
         key={reviewId}
         reviewId={reviewId}
         revision={3}
@@ -755,7 +769,7 @@ test.each([
         ? { revision: 3, kind: "go", mode: "fix-clear", instruction: "" }
         : { revision: 3, kind: "approve" },
     );
-    rerender(<SendBar key={nextReviewId} reviewId={nextReviewId} revision={7} newestRevision={7} unsentCount={0} />);
+    rerender(<Bar key={nextReviewId} reviewId={nextReviewId} revision={7} newestRevision={7} unsentCount={0} />);
     fireEvent.change(input(), { target: { value: "Keep review B's draft" } });
     if (ownToast) {
       approve("Approve revision 7");
@@ -768,6 +782,8 @@ test.each([
     else expect(screen.getByRole("status").textContent).toBe("");
     expect(input().value).toBe("Keep review B's draft");
     expect(fetchMock).toHaveBeenCalledTimes(ownToast ? 2 : 1);
+    rerender(<Bar key={reviewId} reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />);
+    expect(!!screen.queryByRole("dialog", { name: "Sent" })).toBe(action === "Send");
   },
 );
 

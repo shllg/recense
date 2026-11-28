@@ -10,6 +10,7 @@ import { type InboxData, inboxQuery, reviewQuery } from "./api/queries.ts";
 import type { PhoneTabs } from "./components/layout/PhoneTabs.tsx";
 import type { ReviewTabs, ReviewTabsProps } from "./components/layout/ReviewTabs.tsx";
 import { clearDraft, draftKey, editDraftKey, saveDraft } from "./lib/drafts.ts";
+import { openHandoffNotice } from "./lib/handoff-notices.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.ts";
 import { loadReadingPosition, readingPositionKey } from "./lib/reading-position.ts";
@@ -3197,8 +3198,8 @@ test.each([1280, 390])("Comments tab counts threads and updates before the Send 
   expect(reading.getAllByRole("article")).toHaveLength(9);
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   if (size === 390) fireEvent.click(screen.getByRole("button", { name: "Send 2 comments on revision 1" }));
-  const dialog = await screen.findByRole(size === 390 ? "dialog" : "alertdialog", { name: "Sent" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  const notice = await screen.findByRole("dialog", { name: "Sent" });
+  fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
   const afterName = "Comments 0 unsent, 5 not resolved, 9 threads in all";
   const updated = await screen.findByRole(role, { name: afterName });
   const neutral = within(updated).getByText("0 / 5 / 9");
@@ -4206,7 +4207,145 @@ test("viewed events update boxes without changing folds; focus alone does not re
   }
 });
 
-test("a confirmed live event refetches the review and the open Send window shows the pick-up", async () => {
+test.each([1280, 390])("the Sent notice stays with its review while the reader navigates at %s px", async (size) => {
+  width = size;
+  withInboxNavigation();
+  const fallback = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation(async (path, init) =>
+    path === `/api/v1/reviews/${id}/sends` && init?.method === "POST"
+      ? new Response(null, { status: 201 })
+      : (fallback?.(path, init) as Promise<Response>),
+  );
+  const { history } = mount(`/r/${id}`);
+  await screen.findByText("Overview");
+  const bar = screen.getByRole("region", { name: "Send and approve" });
+  const main = screen.getByRole("main");
+  const tabs =
+    size === 390
+      ? screen.getByRole("navigation", { name: "Review tabs" })
+      : screen.getByRole("tablist", { name: "Reading tabs" });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  if (size === 390) fireEvent.click(screen.getByRole("button", { name: "Send 2 comments on revision 1" }));
+  const notice = await within(main).findByRole("dialog", { name: "Sent" });
+  expect(main.lastElementChild?.contains(notice)).toBe(true);
+  expect(main.classList.contains("relative")).toBe(true);
+  expect(notice.parentElement?.classList).toContain("absolute");
+  expect(notice.parentElement?.classList).toContain("inset-0");
+  expect(notice.parentElement?.classList).toContain("items-end");
+  expect(notice.parentElement?.classList).toContain("md:items-start");
+  expect(notice.classList).toContain("md:mt-4");
+  expect(notice.closest("[inert]")).toBeNull();
+  expect(tabs.closest("[inert]")).not.toBeNull();
+  expect(bar.closest("[inert]")).not.toBeNull();
+  expect(document.body.style.pointerEvents).not.toBe("none");
+  if (size === 390) {
+    const more = screen.getByRole("button", { name: "More" });
+    expect(more.closest("[inert]")).toBeNull();
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    const menu = await screen.findByRole("menu", { name: "More" });
+    for (const name of ["Refresh", "Search reviews and commands", "Copy link"])
+      expect(within(menu).getByRole("menuitem", { name })).toBeTruthy();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    fireEvent.click(await screen.findByRole("link", { name: "Inbox" }));
+    await screen.findByRole("heading", { name: "Inbox", level: 1 });
+    expect(history.location.pathname).toBe("/");
+  } else {
+    const sidebar = within(screen.getByRole("complementary", { name: "Inbox" }));
+    const nextReview = sidebar.getByRole("link", { name: /Another proposal/ });
+    expect(nextReview.closest("[inert]")).toBeNull();
+    fireEvent.click(nextReview, { button: 0 });
+    await screen.findByRole("heading", { name: secondItem.title, level: 1 });
+    expect(history.location.pathname).toBe(`/r/${secondItem.id}`);
+  }
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
+  fireEvent.click(await screen.findByRole("link", { name: /Synthetic review/ }), { button: 0 });
+  const returned = await screen.findByRole("dialog", { name: "Sent" });
+  expect(history.location.pathname).toBe(`/r/${id}`);
+  fireEvent.click(within(returned).getByRole("button", { name: "Close" }));
+  expect(screen.getByRole("main").querySelector("[inert]")).toBeNull();
+  const returnTarget =
+    size === 390 ? screen.getByRole("button", { name: "Send" }) : screen.getByRole("textbox", { name: "Instructions" });
+  expect(document.activeElement).toBe(returnTarget);
+});
+
+test.each(["palette review", "palette command", "j"])("Sent allows inbox navigation with %s", async (via) => {
+  withInboxNavigation();
+  const { history } = mount(`/r/${id}?tab=writeup`);
+  await screen.findByText("Overview");
+  act(() => openHandoffNotice(id, { waited: true, pickedUpAt: null, newestRevision: 1 }));
+  const close = within(await screen.findByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" });
+  expect(fireEvent.keyDown(close, { key: "4" })).toBe(true);
+  expect(history.location.search).toContain("tab=writeup");
+  if (via === "j") {
+    fireEvent.keyDown(close, { key: "j" });
+  } else {
+    fireEvent.keyDown(close, { key: "P", ctrlKey: true, shiftKey: true });
+    const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+    expect(palette.getByRole("option", { name: /Comments tab/ }).getAttribute("aria-disabled")).toBe("true");
+    if (via === "palette review") {
+      fireEvent.change(palette.getByRole("combobox"), { target: { value: secondItem.title } });
+      fireEvent.click(await palette.findByRole("option", { name: /Another proposal/ }));
+    } else {
+      fireEvent.click(palette.getByRole("option", { name: /Next review or pub/ }));
+    }
+  }
+  await screen.findByRole("heading", { name: secondItem.title, level: 1 });
+  expect(history.location.pathname).toBe(`/r/${secondItem.id}`);
+});
+
+test.each([390, 1280])("the top bar keeps view settings while Sent blocks review actions at %s px", async (size) => {
+  width = size;
+  mount(`/r/${id}?tab=diff`);
+  await screen.findByRole("region", { name: "File new.txt" });
+  const name = size === 390 ? "More" : "View";
+  const trigger = screen.getByRole("button", { name });
+  if (size === 390) {
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const menu = await screen.findByRole("menu", { name });
+    expect(within(menu).getByRole("group", { name: "File order" })).toBeTruthy();
+    expect(within(menu).getByRole("menuitem", { name: "Comment on review" })).toBeTruthy();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  }
+  act(() => openHandoffNotice(id, { waited: true, pickedUpAt: null, newestRevision: 1 }));
+  await screen.findByRole("dialog", { name: "Sent" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const menu = within(await screen.findByRole("menu", { name }));
+  expect(menu.getByRole("group", { name: "Writeup and docs" })).toBeTruthy();
+  if (size === 390) expect(menu.getByRole("group", { name: "Agent notes" })).toBeTruthy();
+  expect(menu.queryByRole("menuitem", { name: "Comment on review" })).toBeNull();
+  expect(menu.queryByRole("menuitem", { name: "Download" })).toBeNull();
+  expect(menu.queryByRole("group", { name: "File order" })).toBeNull();
+});
+
+test("returning through the tablet inbox sheet leaves focus on the Sent dialog's Close", async () => {
+  width = 820;
+  withInboxNavigation();
+  mount(`/r/${id}`);
+  await screen.findByText("Overview");
+  act(() => openHandoffNotice(id, { waited: true, pickedUpAt: null, newestRevision: 1 }));
+  await screen.findByRole("dialog", { name: "Sent" });
+  fireEvent.click(await screen.findByRole("link", { name: /Another proposal/ }), { button: 0 });
+  await screen.findByRole("heading", { name: secondItem.title, level: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Show inbox" }));
+  const sheet = within(await screen.findByRole("dialog", { name: "Inbox" }));
+  const destination = sheet.getByRole("link", { name: /Synthetic review/ });
+  act(() => destination.focus());
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
+  try {
+    await act(async () => {
+      fireEvent.click(destination, { button: 0 });
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
+    const notice = screen.getByRole("dialog", { name: "Sent" });
+    expect(document.activeElement).toBe(within(notice).getByRole("button", { name: "Close" }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a confirmed live event refetches the review and the Sent notice shows the pick-up", async () => {
   let pickedUpAt: string | null = null;
   const fallback = fetchMock.getMockImplementation();
   fetchMock.mockImplementation(async (path, init) => {
@@ -4227,7 +4366,8 @@ test("a confirmed live event refetches the review and the open Send window shows
   await waitFor(() => expect(Events.opened).toHaveLength(1));
   fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Carry on" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  await screen.findByText("Waiting for the agent to pick this up…");
+  const notice = within(await screen.findByRole("dialog", { name: "Sent" }));
+  expect((await notice.findByText("Waiting for the agent to pick this up…")).getAttribute("role")).toBe("status");
   pickedUpAt = "2026-03-05T12:00:00.000Z";
   act(() => {
     Events.opened[0]?.emit("confirmed", {
@@ -4236,5 +4376,5 @@ test("a confirmed live event refetches the review and the open Send window shows
       deliveryId: "44444444-4444-4444-8444-444444444444",
     });
   });
-  await screen.findByText("The agent picked up your feedback.");
+  await notice.findByText("The agent picked up your feedback.");
 });

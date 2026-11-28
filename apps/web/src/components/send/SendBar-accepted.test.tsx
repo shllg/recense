@@ -13,7 +13,7 @@ import { type InboxData, inboxQuery, reviewQuery, revisionQuery } from "../../ap
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
 import { formatThreadCounts, threadCounts } from "../status/ThreadStateBadge.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
-import { HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS } from "./HandOver.tsx";
+import { HANDOFF_ANNOUNCE_MS, HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS } from "./HandOver.tsx";
 import { SendBar } from "./SendBar.tsx";
 
 // No live stream reopens here, as with no subscription.
@@ -119,6 +119,7 @@ function Connected() {
   if (!review) return null;
   return (
     <SendBar
+      noticeContainer={document.body}
       reviewId={reviewId}
       revision={review.newestRevision}
       newestRevision={review.newestRevision}
@@ -330,7 +331,7 @@ test("a second Send after closing the window, while the refetch hangs, sends not
   mode = "hang";
   fireEvent.click(button("Send"));
   await settle();
-  fireEvent.click(button("Close"));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
   await settle();
   // The accepted Send cleared the unsent count in the cache: nothing is left to send.
   expect(button("Send").disabled).toBe(true);
@@ -402,7 +403,7 @@ test("a network error says the server cannot be reached", async () => {
   await mount();
   mode = "network";
   fireEvent.click(button("Send"));
-  await settle();
+  await settle(HANDOFF_ANNOUNCE_MS);
   expect(screen.getByText(lostText)).toBeTruthy();
 });
 

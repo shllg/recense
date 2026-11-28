@@ -48,6 +48,7 @@ function bar(reviewId = id, unsentCount = 0, phone = false) {
   return (
     <SendBar
       key={reviewId}
+      noticeContainer={document.body}
       reviewId={reviewId}
       revision={1}
       newestRevision={1}
@@ -94,8 +95,10 @@ test.each(["Send", "Approve"].flatMap((action) => ["success", "failure"].map((ou
       else pending.reject(new Error("Synthetic failure"));
     });
     if (outcome === "success") {
-      // The server's answer frees the bar; the refetch is still pending.
-      await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+      // The mutation refreshes all three queries even if the remounted notice also asks for a pick-up.
+      for (const queryKey of [["revision", id], ["review", id], ["inbox"]]) {
+        expect(invalidate).toHaveBeenCalledWith({ queryKey });
+      }
     }
     await waitFor(() => expect(button("Send").disabled).toBe(false));
     expect(button(/^Approve/).disabled).toBe(false);
@@ -419,7 +422,7 @@ test("drafts and saves belong to their review; instructions survive navigation a
   expect(instructions().value).toBe("Review A instructions");
   expect(localStorage.getItem(instructionKey(id))).toBe("Review A instructions");
   fireEvent.click(button("Send"));
-  fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(instructions().value).toBe(""));
   expect(localStorage.getItem(instructionKey(id))).toBeNull();
   view.rerender(bar(other));
@@ -456,7 +459,7 @@ test("instructions survive remount with blocked browser storage", async () => {
   mount(bar());
   expect(instructions().value).toBe("Keep in memory");
   fireEvent.click(button("Send"));
-  fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(instructions().value).toBe(""));
 });
 

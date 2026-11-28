@@ -192,6 +192,19 @@ test.each(["dialog", "alertdialog", "menu"])("ignores open %s, but not closed or
   expect(ignoreShortcut(key("j"))).toBe(false);
 });
 
+test("a review overlay leaves app shortcuts available until another dialog opens", () => {
+  const notice = document.body.appendChild(document.createElement("div"));
+  notice.setAttribute("role", "dialog");
+  notice.setAttribute("data-review-overlay", "");
+  expect(hasOpenOverlay()).toBe(false);
+  expect(ignoreShortcut(key("j"))).toBe(false);
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("role", "dialog");
+  expect(hasOpenOverlay()).toBe(true);
+  dialog.remove();
+  expect(hasOpenOverlay()).toBe(false);
+});
+
 test("mod bindings still stay out of text fields, dialogs and menus", () => {
   const input = document.createElement("input");
   const event = key("p", { ctrlKey: true, shiftKey: true });

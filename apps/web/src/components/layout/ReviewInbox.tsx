@@ -91,13 +91,17 @@ export function ReviewInbox({
           returnFocus={() => {
             if (!openedReview.current) return null;
             const active = document.activeElement;
-            // Keep focus moved by navigation; otherwise return to Show inbox.
-            return active instanceof HTMLElement &&
+            if (
+              active instanceof HTMLElement &&
               active !== document.body &&
               active.isConnected &&
-              !active.closest('[role="dialog"]')
-              ? active
-              : showInbox.current;
+              !active.closest('[role="dialog"]:not([data-review-overlay])')
+            )
+              return active;
+            // The sheet can keep focus until its exit finishes, even after the notice mounted.
+            return (
+              document.querySelector<HTMLElement>("main [data-review-overlay] [data-autofocus]") ?? showInbox.current
+            );
           }}
         >
           <Inbox

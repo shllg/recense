@@ -7,15 +7,23 @@ import {
   SHORTCUT_DEFAULTS,
   type ShortcutCommand,
 } from "@recense/contract";
-import { QueryClient } from "@tanstack/react-query";
-import { createMemoryHistory } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterContextProvider } from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { adjacentInboxItem, inboxSections, inboxSequence } from "./lib/inbox-list.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { shortcutGroups, shortcutLabels } from "./lib/shortcuts.ts";
+import {
+  ReviewBlocked,
+  ShortcutProvider,
+  useJumpShortcuts,
+  useShortcut,
+  useShortcutRunner,
+} from "./lib/use-shortcut.tsx";
+import { createWebRouter } from "./router.tsx";
 
 const ids = [
   "11111111-1111-4111-8111-111111111111",
@@ -208,6 +216,48 @@ const change = (command: ShortcutCommand) => {
   expect(document.activeElement).toBe(button);
   return button;
 };
+
+function ReviewCommands({ approve, jump }: { approve: () => boolean; jump: (index: number) => void }) {
+  useShortcut("review.approve", approve);
+  useJumpShortcuts(jump);
+  return null;
+}
+
+test("blocked review shortcuts leave the registry while app shortcuts stay available", () => {
+  const approve = vi.fn(() => true);
+  const jump = vi.fn();
+  const next = vi.fn(() => true);
+  const router = createWebRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  const { result } = renderHook(
+    () => {
+      useShortcut("inbox.next", next);
+      return useShortcutRunner();
+    },
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>
+          <RouterContextProvider router={router}>
+            <ShortcutProvider>
+              <ReviewBlocked value={true}>
+                <ReviewCommands approve={approve} jump={jump} />
+              </ReviewBlocked>
+              {children}
+            </ShortcutProvider>
+          </RouterContextProvider>
+        </QueryClientProvider>
+      ),
+    },
+  );
+  for (const command of ["review.approve", "inbox.jump1"] as const) {
+    expect(result.current.available().has(command)).toBe(false);
+    expect(result.current.run(command)).toBe(false);
+  }
+  expect(approve).not.toHaveBeenCalled();
+  expect(jump).not.toHaveBeenCalled();
+  expect(result.current.available().has("inbox.next")).toBe(true);
+  expect(result.current.run("inbox.next")).toBe(true);
+  expect(next).toHaveBeenCalledOnce();
+});
 
 test("shared inbox sections preserve filters, expiry, Done sorting, expansion and link order", () => {
   const now = Date.parse("2026-11-12T12:00:00.000Z");

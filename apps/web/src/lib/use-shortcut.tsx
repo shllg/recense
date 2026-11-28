@@ -67,6 +67,7 @@ function createRegistry() {
 
 const emptyRegistry = createRegistry();
 const Shortcuts = createContext<ReturnType<typeof createRegistry> | null>(null);
+export const ReviewBlocked = createContext(false);
 
 function orderedHandlers(registry: Set<Registration>) {
   return [...registry].reverse().sort((a, b) => b.priority - a.priority);
@@ -106,29 +107,31 @@ export function useShortcut(
   { enabled = true, priority = 0, when }: { enabled?: boolean; priority?: number; when?: () => boolean } = {},
 ) {
   const registry = useContext(Shortcuts);
+  const blocked = useContext(ReviewBlocked);
   const latest = useRef({ handler, when });
   useLayoutEffect(() => {
     latest.current = { handler, when };
   });
-  useEffect(() => {
-    if (!registry || !enabled) return;
+  useLayoutEffect(() => {
+    if (!registry || !enabled || blocked) return;
     return registry.register({
       command,
       priority,
       handle: () => latest.current.handler(),
       when: () => latest.current.when?.() ?? true,
     });
-  }, [registry, command, enabled, priority]);
+  }, [registry, command, enabled, blocked, priority]);
 }
 
 export function useJumpShortcuts(open: (index: number) => void, { enabled = true, priority = 0 } = {}) {
   const registry = useContext(Shortcuts);
+  const blocked = useContext(ReviewBlocked);
   const latest = useRef(open);
   useLayoutEffect(() => {
     latest.current = open;
   });
-  useEffect(() => {
-    if (!registry || !enabled) return;
+  useLayoutEffect(() => {
+    if (!registry || !enabled || blocked) return;
     const unregister = jumpCommands.map((command, index) =>
       registry.register({
         command,
@@ -144,7 +147,7 @@ export function useJumpShortcuts(open: (index: number) => void, { enabled = true
     return () => {
       for (const remove of unregister) remove();
     };
-  }, [registry, enabled, priority]);
+  }, [registry, enabled, blocked, priority]);
 }
 
 function GlobalShortcuts({ keys }: { keys: Record<ShortcutCommand, KeyBinding> }) {

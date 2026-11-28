@@ -94,7 +94,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
   const menuItems: MenuItem[] = isReview
     ? [
         ...updateItems,
-        ...(phoneDiff ? [...phoneDiff, { separator: true } as const] : []),
+        ...(phoneDiff?.length ? [...phoneDiff, { separator: true } as const] : []),
         refreshItem,
         {
           label: "Search reviews and commands",
