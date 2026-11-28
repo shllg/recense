@@ -189,6 +189,31 @@ test("reads the tabular digit advance from a temporary probe in the figure", asy
   }
 });
 
+test("a figure first measured while hidden probes again when it gains content width", async () => {
+  vi.resetModules();
+  const { ChartBlock } = await import("./ChartBlock.tsx");
+  const { resizeTo } = observeChartSize();
+  const probe = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect());
+  const context = { font: "", measureText: (text: string) => ({ width: text.length * 4 }) };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const spec = {
+    type: "line",
+    labels: ["1".repeat(16), "1".repeat(16)],
+    series: [{ name: "Count", values: [0, 10] }],
+  };
+  const { container } = render(<ChartBlock source={JSON.stringify(spec)} />);
+  resizeTo(0);
+  expect(probe).toHaveBeenCalledTimes(1);
+  const firstPointX = () => Number(container.querySelector("circle")?.getAttribute("cx"));
+  expect(firstPointX()).toBe(2 * 4 + 8);
+
+  probe.mockReturnValue(new DOMRect(0, 0, 72, 12));
+  resizeTo(200);
+  expect(probe).toHaveBeenCalledTimes(2);
+  expect(firstPointX()).toBeCloseTo(2 * 7.2 + 8);
+  expect(container.querySelector("svg")?.getAttribute("width")).toBe("200");
+});
+
 test("figures share a positive digit width per font family and font-load generation", async () => {
   vi.resetModules();
   const { readChartFont } = await import("./chart-text.ts");
@@ -232,7 +257,8 @@ test("chart text measures with the selected font and tabular axis digits", async
     measureText: vi.fn((text: string) => {
       const digits = text.match(/[0-9]/g)?.length ?? 0;
       const pairs = text.match(/[0-9](?=[0-9])/g)?.length ?? 0;
-      return { width: digits * 8 + (text.length - digits) * 6 - pairs * 0.5 };
+      const eights = text.match(/8/g)?.length ?? 0;
+      return { width: digits * 8 + eights + (text.length - digits) * 6 - pairs * 0.5 };
     }),
   };
   const getContext = vi
@@ -254,9 +280,24 @@ test("chart text measures with the selected font and tabular axis digits", async
   expect(refreshed).not.toBe(measure);
   expect(refreshed("19 ms", "axis")).toBeCloseTo(2 * 7.2 + 3 * 6);
   expect(context.measureText).toHaveBeenCalledTimes(4);
-  expect(chartTextMeasure("serif", 0, 2)("19 ms", "axis")).toBe(33.5);
-  expect(context.measureText).toHaveBeenLastCalledWith("19 ms");
+  context.measureText.mockClear();
+  const fallback = chartTextMeasure("serif", 0, 2);
+  expect(fallback("19 ms", "axis")).toBe(2 * 9 + 3 * 6);
+  expect(context.measureText.mock.calls.flat()).toEqual([..."0123456789", " ms"]);
+  expect(fallback("111", "axis")).toBe(3 * 9);
+  expect(context.measureText).toHaveBeenCalledTimes(11);
   expect(getContext).toHaveBeenCalledExactlyOnceWith("2d");
+});
+
+test("measures a keycap as one canvas grapheme beside a tabular digit", async () => {
+  vi.resetModules();
+  const { chartTextMeasure } = await import("./chart-text.ts");
+  const keycap = "\u{31}\u{FE0F}\u{20E3}";
+  const context = { font: "", measureText: vi.fn(() => ({ width: 12.75 })) };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const measure = chartTextMeasure("serif", 7.2, 1);
+  expect(measure(`${keycap}2`, "axis")).toBeCloseTo(12.75 + 7.2);
+  expect(context.measureText).toHaveBeenCalledExactlyOnceWith(keycap);
 });
 
 test("a font load advances the generation while the last chart is unmounted", async () => {

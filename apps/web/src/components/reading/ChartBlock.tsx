@@ -163,18 +163,21 @@ function ChartData({ spec }: { spec: ChartSpec }) {
 function ChartFigure({ spec }: { spec: ChartSpec }) {
   const figure = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(chartWidth(0));
+  const [hasContentWidth, setHasContentWidth] = useState(false);
   const generation = useChartFontGeneration();
   const theme = useDiagramThemeKey();
   const [font, setFont] = useState<ReturnType<typeof readChartFont>>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A theme change can change the figure's font family.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reprobe after theme changes and when a folded figure opens.
   useLayoutEffect(() => {
     if (figure.current) setFont(readChartFont(figure.current, generation));
-  }, [theme, generation]);
+  }, [theme, generation, hasContentWidth]);
   const measure = font ? chartTextMeasure(font.family, font.digit, generation) : estimateTextWidth;
   useLayoutEffect(() => {
     if (!figure.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(chartWidth(entry.contentRect.width));
+      if (!entry) return;
+      setHasContentWidth(entry.contentRect.width > 0);
+      setWidth(chartWidth(entry.contentRect.width));
     });
     observer.observe(figure.current);
     return () => observer.disconnect();

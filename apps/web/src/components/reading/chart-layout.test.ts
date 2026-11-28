@@ -198,6 +198,107 @@ test.each([
   expectRowGaps(plot.labels);
 });
 
+test.each([
+  ["Interoperability phase", "phase Interoperability"],
+  ["Internationalization a", "of Headquarters"],
+])("keeps words whole when %s and %s need different gaps on each row", (first, last) => {
+  const labels = [first, last];
+  const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [0, 10] }] }, 200);
+  expect(plot.labels.map(({ lines }) => lines.map(({ text }) => text).join(" "))).toEqual(labels);
+  expectRowGaps(plot.labels);
+});
+
+// Every line of a whole-word wrap is a contiguous run of the original words.
+function wholeWordRows(label: string, width: number) {
+  const words = label.split(" ");
+  const limits = new Set<number>();
+  for (let start = 0; start < words.length; start++) {
+    for (let end = start + 1; end <= words.length; end++) {
+      const limit = estimateTextWidth(words.slice(start, end).join(" "), "axis");
+      if (limit <= width) limits.add(limit);
+    }
+  }
+  const wraps: number[][] = [];
+  for (const limit of [...limits].sort((a, b) => b - a)) {
+    const lines = labelLines(label, limit, 166, estimateTextWidth, "axis");
+    if (lines.map(({ text }) => text).join(" ") === label) {
+      const widths = lines.map(({ text }) => estimateTextWidth(text, "axis"));
+      if (widths.every((w) => w <= limit)) wraps.push(widths);
+    }
+  }
+  return wraps;
+}
+
+function expectMiddleLabelWraps(labels: string[], plot: ReturnType<typeof layoutLine>) {
+  const last = labels.length - 1;
+  for (const [index, text] of labels.entries()) {
+    if (index === 0 || index === last) continue;
+    const point = plot.lines[0]?.points[index];
+    if (!point) throw new Error(`Missing point for label ${index}`);
+    const limit = Math.min(plot.width, 2 * Math.min(point.x, plot.width - point.x));
+    const wraps = wholeWordRows(text, limit);
+    if (!wraps.length) {
+      const lines = labelLines(text, limit, 166, estimateTextWidth, "axis");
+      wraps.push(lines.map(({ text }) => estimateTextWidth(text, "axis")));
+    }
+    const blockers = plot.labels.filter((label) => label.index < index || label.index === last);
+    const expected = wraps
+      .map((widths) => widths.map((w) => ({ left: point.x - w / 2, right: point.x + w / 2 })))
+      .find((rows) =>
+        rows.every(({ left, right }, i) => {
+          if (left < 0 || right > plot.width) return false;
+          return blockers.every((label) => {
+            const other = label.rows[i];
+            return !other || other.right + 8 <= left || right + 8 <= other.left;
+          });
+        }),
+      );
+    const kept = plot.labels.find((label) => label.index === index);
+    expect(kept?.rows, JSON.stringify({ labels, index, width: plot.width })).toEqual(expected);
+  }
+}
+
+test("edge and middle labels keep the wraps that fit across a seeded range of charts", () => {
+  let seed = 288;
+  function random(limit: number) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 0x100000000) * limit);
+  }
+  const pool = ["a", "of", "end", "phase", "station", "Terminal", "Headquarters", "Interoperability", "x".repeat(30)];
+  function label() {
+    const words = Array.from({ length: 1 + random(4) }, () => pool[random(pool.length)] as string);
+    while (words.join(" ").length > 32) words.pop();
+    return words.join(" ");
+  }
+  for (let i = 0; i < 2000; i++) {
+    const first = label();
+    const last = label();
+    const labels = [first, ...Array.from({ length: random(4) }, label), last];
+    const width = 200 + random(121);
+    const starts = wholeWordRows(first, width);
+    const ends = wholeWordRows(last, width);
+    const fitsPair = starts.some((a) =>
+      ends.some((b) => a.every((w, row) => b[row] === undefined || w + 8 + b[row] <= width)),
+    );
+    // All words in the pool are ASCII. The other label can wrap down to a single 7 px letter per row.
+    const fitsOne = [...starts, ...ends].some((rows) => Math.max(...rows) + 8 + 7 <= width);
+    const values = labels.map((_, i) => (10 * i) / (labels.length - 1));
+    const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values }] }, width);
+    const edges = plot.labels.filter(({ index }) => index === 0 || index === labels.length - 1);
+    const split = edges.filter(({ index, lines }) => lines.map(({ text }) => text).join(" ") !== labels[index]);
+    expect(split.length, JSON.stringify({ labels, width })).toBeLessThanOrEqual(fitsPair ? 0 : fitsOne ? 1 : 2);
+    expect(edges.map(({ index }) => index)).toEqual([0, labels.length - 1]);
+    expectMiddleLabelWraps(labels, plot);
+    for (const { rows } of plot.labels) {
+      for (const row of rows) {
+        expect(row.left).toBeGreaterThanOrEqual(0);
+        expect(row.right).toBeLessThanOrEqual(width);
+      }
+    }
+    expectRowGaps(plot.labels);
+  }
+});
+
 test("a first label stays centred when it clears the last label across a narrow plot", () => {
   const labels = ["Departure", "Z"];
   const spec = { type: "line" as const, unit: "seconds", labels, series: [{ name: "Time", values: [0, 10] }] };
@@ -277,12 +378,29 @@ test("five short labels all fit on a wide plot", () => {
   expect(plot.labels.map(({ index }) => index)).toEqual([0, 1, 2, 3, 4]);
 });
 
+test.each(["Interoperability Headquarters", "Interoperability phase complete", `Q1 ${"\u{6771}".repeat(15)}`])(
+  "keeps the wrapped middle label %s on a 200 px chart",
+  (text) => {
+    const labels = ["A", text, "Z"];
+    const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [0, 5, 10] }] }, 200);
+    expect(plot.labels.map(({ index }) => index)).toEqual([0, 1, 2]);
+    const middle = plot.labels[1];
+    if (text === "Interoperability Headquarters") {
+      expect(middle?.lines.map(({ text }) => text)).toEqual(["Interoperability", "Headquarters"]);
+    }
+    for (const row of middle?.rows ?? []) {
+      expect(row.left).toBeGreaterThanOrEqual(0);
+      expect(row.right).toBeLessThanOrEqual(200);
+    }
+    expectRowGaps(plot.labels);
+  },
+);
+
 test.each([
-  { width: 200, labels: ["A", `Q1 ${"1".repeat(27)}`, "M", "Z"], outside: 1 },
-  { width: 330, labels: ["A", "M", `A ${"東".repeat(30)}`, "Z"], outside: 2 },
-])("omits a middle label that extends outside the $width px chart", ({ width, labels, outside }) => {
+  { width: 200, labels: ["A", `Q1 ${"1".repeat(27)}`, "M", "Z"] },
+  { width: 330, labels: ["A", "M", `A ${"\u{6771}".repeat(30)}`, "Z"] },
+])("keeps middle labels that fit at their centred wrap limit on a $width px chart", ({ width, labels }) => {
   const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [0, 3, 7, 10] }] }, width);
-  expect(plot.labels.map(({ index }) => index)).not.toContain(outside);
   for (const label of plot.labels) {
     for (const row of label.rows) {
       expect(row.left).toBeGreaterThanOrEqual(0);
@@ -290,6 +408,7 @@ test.each([
     }
   }
   expectRowGaps(plot.labels);
+  expectMiddleLabelWraps(labels, plot);
 });
 
 test("a narrow plot keeps both edge labels and drops only labels too close to a kept neighbour", () => {
@@ -299,7 +418,7 @@ test("a narrow plot keeps both edge labels and drops only labels too close to a 
   expect(line.labels.at(-1)?.lines[0]?.text).toBe("Day 24");
   expect(line.labels.length).toBeGreaterThan(2);
   expect(line.labels.length).toBeLessThan(labels.length);
-  for (const label of line.labels.slice(1, -1)) expect(label.lines).toHaveLength(1);
+  expectMiddleLabelWraps(labels, line);
   expectRowGaps(line.labels);
   const kept = new Set(line.labels.map(({ index }) => index));
   for (const [index, text] of labels.entries()) {

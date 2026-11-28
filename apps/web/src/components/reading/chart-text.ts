@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { chartFontSize, estimateTextWidth, type MeasureText } from "./chart-layout.ts";
+import { chartFontSize, chartGraphemes, estimateTextWidth, type MeasureText } from "./chart-layout.ts";
 
 const maxCachedWidths = 2000;
 let context: CanvasRenderingContext2D | null = null;
@@ -39,17 +39,27 @@ function createMeasure(family: string, digit: number): MeasureText {
   const ctx = context;
   if (!ctx) return estimateTextWidth;
   const widths = new Map<string, number>();
+  let digitAdvance = digit || undefined;
   return (text, font) => {
     const key = `${font}:${text}`;
     const cached = widths.get(key);
     if (cached !== undefined) return cached;
     ctx.font = `${chartFontSize[font]}px ${family}`;
     let width = 0;
-    if (font === "axis" && digit > 0) {
-      // SVG tabular digits have a fixed advance. Canvas kerns proportional digits.
-      for (const piece of text.match(/[0-9]+|[^0-9]+/g) ?? []) {
-        width += /^[0-9]/.test(piece) ? piece.length * digit : ctx.measureText(piece).width;
+    if (font === "axis" && /[0-9]/.test(text)) {
+      let run = "";
+      for (const grapheme of chartGraphemes(text)) {
+        if (!/^[0-9]$/.test(grapheme)) {
+          run += grapheme;
+          continue;
+        }
+        if (run) width += ctx.measureText(run).width;
+        run = "";
+        // A hidden probe has no advance yet. Reserve the widest proportional digit until it can be read.
+        digitAdvance ??= Math.max(...Array.from("0123456789", (n) => ctx.measureText(n).width));
+        width += digitAdvance;
       }
+      if (run) width += ctx.measureText(run).width;
     } else {
       width = ctx.measureText(text).width;
     }
