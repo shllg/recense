@@ -233,7 +233,7 @@ function lineLabels(labels: string[], x: (i: number) => number, width: number, m
         !rowsCollide(rows, end.rows) && !kept.some((other) => rowsCollide(rows, other.rows));
       const fits = (label: Label) => label.left >= 0 && label.right <= width && clear(label.rows);
       if (fits(preferred)) return preferred;
-      if (initial.split || initial.overflow) return undefined;
+      if (initial.lines.length === 1 || initial.split || initial.overflow) return undefined;
 
       if (longestWordWidth === undefined) {
         const words = text.trim().split(/\s+/u);

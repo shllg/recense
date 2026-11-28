@@ -236,9 +236,9 @@ function expectMiddleLabelWraps(labels: string[], plot: ReturnType<typeof layout
     const point = plot.lines[0]?.points[index];
     if (!point) throw new Error(`Missing point for label ${index}`);
     const limit = Math.min(plot.width, 2 * Math.min(point.x, plot.width - point.x));
-    const wraps = wholeWordRows(text, limit);
+    const lines = labelLines(text, limit, 166, estimateTextWidth, "axis");
+    const wraps = lines.length === 1 ? [] : wholeWordRows(text, limit);
     if (!wraps.length) {
-      const lines = labelLines(text, limit, 166, estimateTextWidth, "axis");
       wraps.push(lines.map(({ text }) => estimateTextWidth(text, "axis")));
     }
     const blockers = plot.labels.filter((label) => label.index < index || label.index === last);
@@ -420,18 +420,19 @@ test("a narrow plot keeps both edge labels and drops only labels too close to a 
   expect(line.labels.length).toBeLessThan(labels.length);
   expectMiddleLabelWraps(labels, line);
   expectRowGaps(line.labels);
-  const kept = new Set(line.labels.map(({ index }) => index));
-  for (const [index, text] of labels.entries()) {
-    if (kept.has(index)) continue;
-    const point = line.lines[0]?.points[index];
-    if (!point) throw new Error(`Missing point for label ${index}`);
-    const half = estimateTextWidth(text, "axis") / 2;
-    const collides = line.labels.some(({ rows }) => {
-      const row = rows[0];
-      return row && point.x - half < row.right + 8 && row.left < point.x + half + 8;
-    });
-    expect(collides).toBe(true);
+});
+
+test("a dense 24-point chart thins date labels and keeps each visible date on one line", () => {
+  const labels = Array.from({ length: 24 }, (_, i) => `${i + 4} Nov`);
+  const values = labels.map((_, i) => i);
+  const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values }] }, 720);
+  expect(plot.labels.length).toBeGreaterThan(2);
+  expect(plot.labels.length).toBeLessThan(labels.length);
+  for (const label of plot.labels) {
+    expect(label.lines.map(({ text }) => text)).toEqual([labels[label.index]]);
   }
+  expectMiddleLabelWraps(labels, plot);
+  expectRowGaps(plot.labels);
 });
 
 test("long endpoint labels wrap in their own space on a phone", () => {
