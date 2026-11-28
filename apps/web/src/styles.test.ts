@@ -111,6 +111,17 @@ test("the chart SVG keeps overflow visible", () => {
   expect(svg).toMatch(/\boverflow:\s*visible\s*;/);
 });
 
+test("chart x labels use proportional text while ticks and values use tabular figures", () => {
+  const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
+  const label = /\.em-chart-label\s*\{([^}]+)\}/.exec(css)?.[1];
+  expect(label).toMatch(/fill:\s*var\(--fg-3\);/);
+  expect(label).toMatch(/font-size:\s*12px;/);
+  expect(label).not.toMatch(/font-variant-numeric/);
+  const axis = /\.em-chart-axis\s*\{([^}]+)\}/.exec(css)?.[1];
+  const value = /\.em-chart-value\s*\{([^}]+)\}/.exec(css)?.[1];
+  for (const rule of [axis, value]) expect(rule).toMatch(/font-variant-numeric:\s*tabular-nums;/);
+});
+
 test("each proof contains its floated kind so later lines can use the full measure", () => {
   const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
   const proof = /\.em-proof\s*\{([^}]+)\}/.exec(css)?.[1];

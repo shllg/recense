@@ -47,10 +47,10 @@ export function niceScale(maximum: number) {
 
 type Spec<T extends ChartSpec["type"]> = Extract<ChartSpec, { type: T }>;
 type Series = ChartSpec["series"][number];
-export type ChartFont = "axis" | "heading";
+export type ChartFont = "axis" | "label" | "heading";
 export type MeasureText = (text: string, font: ChartFont) => number;
-// Font sizes follow .em-chart-axis, .em-chart-value and .em-chart-heading in reading.css.
-export const chartFontSize = { axis: 12, heading: 13 } as const;
+// Font sizes follow .em-chart-axis, .em-chart-value, .em-chart-label and .em-chart-heading in reading.css.
+export const chartFontSize = { axis: 12, label: 12, heading: 13 } as const;
 const wideGlyph =
   /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}\u3000-\u303f\uff01-\uff60\uffe0-\uffe6\p{Extended_Pictographic}]/u;
 export const estimateTextWidth: MeasureText = (text, font) => {
@@ -105,10 +105,13 @@ function barPath(length: number, y: number) {
   return `M0 ${y}H${edge}a${radius} ${radius} 0 0 1 ${radius} ${radius}v${12 - 2 * radius}a${radius} ${radius} 0 0 1 ${-radius} ${radius}H0Z`;
 }
 
-export function layoutBars(spec: Spec<"bar">, width: number, measure: MeasureText = estimateTextWidth) {
+export function layoutBars(spec: Spec<"bar">, availableWidth: number, measure: MeasureText = estimateTextWidth) {
   const { axisMax } = niceScale(maximum(spec));
   const formatted = spec.series.flatMap(({ values }) => values.map((n) => formatChartLabel(n, spec.unit)));
-  const barSpace = width - reserve(formatted, measure);
+  const gutter = reserve(formatted, measure);
+  // When the value gutter leaves too little plot space, the figure scrolls horizontally.
+  const width = Math.max(availableWidth, gutter + 32);
+  const barSpace = width - gutter;
   let top = 0;
   const rows = spec.labels.map((label, index) => {
     const heading = labelLines(label, width, top + 13, measure, "heading");
@@ -131,7 +134,7 @@ export function layoutBars(spec: Spec<"bar">, width: number, measure: MeasureTex
     top = barTop + bars.length * 14 - 2 + 14;
     return { heading, bars, barTop };
   });
-  return { rows, barSpace, baselineTop: rows[0]?.barTop ?? 0, height: top - 14 };
+  return { width, rows, barSpace, baselineTop: rows[0]?.barTop ?? 0, height: top - 14 };
 }
 
 const lastValue = (series: Series) => series.values.at(-1) as number;
@@ -163,15 +166,63 @@ function rowsCollide(a: LabelRow[], b: LabelRow[]) {
   });
 }
 
+function wholeWordPair(first: string, last: string, width: number, measure: MeasureText) {
+  function runs(label: string) {
+    const words = label.trim().split(/\s+/u);
+    const runsByStart = words.map((_, start) => {
+      const choices = [];
+      for (let end = words.length; end > start; end--) {
+        const text = words.slice(start, end).join(" ");
+        choices.push({ end, text, width: measure(text, "label") });
+      }
+      return choices;
+    });
+    runsByStart.push([{ end: words.length, text: "", width: 0 }]);
+    return runsByStart;
+  }
+
+  const starts = runs(first);
+  const ends = runs(last);
+  type State = { i: number; j: number; firstRows: string[]; lastRows: string[] };
+  const queue: State[] = [{ i: 0, j: 0, firstRows: [], lastRows: [] }];
+  const visited = new Set([0]);
+  // Each step adds one row. The first path to a word-index pair uses the fewest rows.
+  for (const { i, j, firstRows, lastRows } of queue) {
+    if (i === starts.length - 1 && j === ends.length - 1) return [firstRows, lastRows] as const;
+    for (const a of starts[i] ?? []) {
+      for (const b of ends[j] ?? []) {
+        const gap = a.text && b.text ? 8 : 0;
+        if (a.width + gap + b.width > width) continue;
+        const key = a.end * ends.length + b.end;
+        if (visited.has(key)) continue;
+        visited.add(key);
+        queue.push({
+          i: a.end,
+          j: b.end,
+          firstRows: a.text ? [...firstRows, a.text] : firstRows,
+          lastRows: b.text ? [...lastRows, b.text] : lastRows,
+        });
+      }
+    }
+  }
+}
+
 function lineLabels(labels: string[], x: (i: number) => number, width: number, measure: MeasureText) {
   const last = labels.length - 1;
+  function measureWrap(lines: { text: string; y: number }[], limit: number, split: boolean) {
+    const widths = lines.map(({ text }) => measure(text, "label"));
+    const widest = Math.max(...widths);
+    return { lines, widths, widest, split, overflow: widest > limit };
+  }
+  function fromRows(rows: string[]) {
+    const lines = rows.map((text, i) => ({ text, y: 166 + 16 * i }));
+    return measureWrap(lines, width, false);
+  }
   function wrap(index: number, limit: number) {
     const text = labels[index] as string;
-    const lines = labelLines(text, limit, 166, measure, "axis");
-    const widths = lines.map(({ text }) => measure(text, "axis"));
-    const widest = Math.max(...widths);
+    const lines = labelLines(text, limit, 166, measure, "label");
     const split = lines.map(({ text }) => text).join(" ") !== text.trim().replace(/\s+/gu, " ");
-    return { lines, widths, widest, split, overflow: widest > limit };
+    return measureWrap(lines, limit, split);
   }
   type Wrap = ReturnType<typeof wrap>;
 
@@ -188,30 +239,33 @@ function lineLabels(labels: string[], x: (i: number) => number, width: number, m
     return wraps;
   }
 
+  function position(index: number, widest: number, lo: number, hi: number, at: number) {
+    if (index === 0 || index === last) {
+      if (at - widest / 2 < lo) return { anchor: "start", x: lo } as const;
+      if (at + widest / 2 > hi) return { anchor: "end", x: hi } as const;
+    }
+    return { anchor: "middle", x: at } as const;
+  }
+
   function place(index: number, wrapped: Wrap, lo = 0, hi = width, at = x(index)) {
     const { lines, widths, widest } = wrapped;
-    let anchor: "start" | "end" | "middle" = "middle";
-    if (index === 0 || index === last) {
-      if (at - widest / 2 < lo) {
-        anchor = "start";
-        at = lo;
-      } else if (at + widest / 2 > hi) {
-        anchor = "end";
-        at = hi;
-      }
-    }
-    function bounds(w: number) {
-      if (anchor === "start") return { left: at, right: at + w };
-      if (anchor === "end") return { left: at - w, right: at };
-      return { left: at - w / 2, right: at + w / 2 };
-    }
-    const label = { index, lines, anchor, x: at, rows: widths.map(bounds), ...bounds(widest) };
     const point = x(index);
+    const preferred = position(index, widest, 0, width, point);
+    const pos = lo === 0 && hi === width && at === point ? preferred : position(index, widest, lo, hi, at);
+    const { anchor, x: labelX } = pos;
+    function bounds(w: number) {
+      if (anchor === "start") return { left: labelX, right: labelX + w };
+      if (anchor === "end") return { left: labelX - w, right: labelX };
+      return { left: labelX - w / 2, right: labelX + w / 2 };
+    }
+    const label = { index, lines, ...pos, rows: widths.map(bounds), ...bounds(widest) };
     return {
       label,
+      wrapped,
       overflow: Number(wrapped.overflow),
       split: Number(wrapped.split),
       displaced: Number(point < label.left || point > label.right),
+      offCentre: Number(anchor !== preferred.anchor || labelX !== preferred.x),
     };
   }
   type Placement = ReturnType<typeof place>;
@@ -237,7 +291,7 @@ function lineLabels(labels: string[], x: (i: number) => number, width: number, m
 
       if (longestWordWidth === undefined) {
         const words = text.trim().split(/\s+/u);
-        longestWordWidth = Math.max(...words.map((word) => measure(word, "axis")));
+        longestWordWidth = Math.max(...words.map((word) => measure(word, "label")));
       }
       if (initial.widest === longestWordWidth) return undefined;
       narrowest ??= place(index, wrap(index, longestWordWidth)).label;
@@ -268,16 +322,20 @@ function lineLabels(labels: string[], x: (i: number) => number, width: number, m
     overflow: number;
     split: number;
     displaced: number;
+    offCentre: number;
   };
   const finalists: Candidate[] = [];
   function consider(a: Placement, b: Placement) {
     const overflow = a.overflow + b.overflow;
     const split = a.split + b.split;
     const displaced = a.displaced + b.displaced;
+    const offCentre = a.offCentre + b.offCentre;
     const best = finalists[0];
-    const order = best ? overflow - best.overflow || split - best.split || displaced - best.displaced : -1;
+    const order = best
+      ? overflow - best.overflow || split - best.split || displaced - best.displaced || offCentre - best.offCentre
+      : -1;
     if (order < 0) finalists.length = 0;
-    if (order <= 0) finalists.push({ first: a.label, end: b.label, overflow, split, displaced });
+    if (order <= 0) finalists.push({ first: a.label, end: b.label, overflow, split, displaced, offCentre });
   }
 
   function pickFinalist() {
@@ -303,51 +361,75 @@ function lineLabels(labels: string[], x: (i: number) => number, width: number, m
     return place(index, wrap(index, hi - lo), lo, hi);
   }
 
+  function considerClear(a: Placement, b: Placement) {
+    if (rowsCollide(a.label.rows, b.label.rows)) return false;
+    consider(a, b);
+    return true;
+  }
+
+  function considerSlots(a: Placement, b: Placement) {
+    consider(a, b);
+    const first = a.offCentre ? place(0, a.wrapped) : undefined;
+    const end = b.offCentre ? place(last, b.wrapped) : undefined;
+    if (first) considerClear(first, b);
+    if (end) considerClear(a, end);
+    if (first && end) considerClear(first, end);
+  }
+
   const firstWrap = wrap(0, width);
   const endWrap = wrap(last, width);
   const naturalFirst = place(0, firstWrap);
   const naturalEnd = place(last, endWrap);
-  if (!rowsCollide(naturalFirst.label.rows, naturalEnd.label.rows)) consider(naturalFirst, naturalEnd);
+  considerClear(naturalFirst, naturalEnd);
   const boundaries = new Set([(x(0) + x(last)) / 2, naturalFirst.label.right + 4, naturalEnd.label.left - 4]);
   for (const s of boundaries) {
-    if (s - 4 > 0 && s + 4 < width) consider(inSlot(0, 0, s - 4), inSlot(last, s + 4, width));
+    if (s - 4 > 0 && s + 4 < width) considerSlots(inSlot(0, 0, s - 4), inSlot(last, s + 4, width));
   }
   if (!finalists.length) consider(naturalFirst, naturalEnd);
 
-  function edgeWraps(index: number, naturalWrap: Wrap, naturalPlacement: Placement) {
-    return wholeWordWraps(index, naturalWrap).map((wrapped) => {
-      const preferred = wrapped === naturalWrap ? naturalPlacement : place(index, wrapped);
-      const placements = [preferred];
-      const edge = index === 0 ? 0 : width;
-      if (preferred.label.x !== edge) placements.push(place(index, wrapped, 0, width, edge));
-      return { wrapped, placements };
-    });
+  function edgePlacements(index: number, wrapped: Wrap, preferred = place(index, wrapped)) {
+    const placements = [preferred];
+    const edge = index === 0 ? 0 : width;
+    if (preferred.label.x !== edge) placements.push(place(index, wrapped, 0, width, edge));
+    return placements;
+  }
+
+  function considerPair(starts: Placement[], ends: Placement[]) {
+    let found = false;
+    for (const end of ends) {
+      for (const first of starts) {
+        if (considerClear(first, end)) found = true;
+      }
+    }
+    return found;
   }
 
   if (finalists[0]?.split) {
-    const starts = edgeWraps(0, firstWrap, naturalFirst);
-    const ends = edgeWraps(last, endWrap, naturalEnd);
+    const starts = wholeWordWraps(0, firstWrap);
+    const ends = wholeWordWraps(last, endWrap);
+    const endPlacements = ends.map((b) => edgePlacements(last, b, b === endWrap ? naturalEnd : undefined));
     let foundPair = false;
     for (const a of starts) {
-      for (const b of ends) {
-        for (const end of b.placements) {
-          for (const first of a.placements) {
-            if (rowsCollide(first.label.rows, end.label.rows)) continue;
-            consider(first, end);
-            foundPair = true;
-          }
-        }
+      const placements = edgePlacements(0, a, a === firstWrap ? naturalFirst : undefined);
+      for (const others of endPlacements) {
+        if (considerPair(placements, others)) foundPair = true;
       }
     }
     if (!foundPair) {
-      for (const { wrapped } of starts) {
-        const lo = wrapped.widest + 8;
-        if (lo < width) consider(place(0, wrapped, 0, wrapped.widest), inSlot(last, lo, width));
+      const pair = wholeWordPair(labels[0] as string, labels[last] as string, width, measure);
+      if (pair) {
+        foundPair = considerPair(edgePlacements(0, fromRows(pair[0])), edgePlacements(last, fromRows(pair[1])));
       }
-      for (const { wrapped } of ends) {
+    }
+    if (!foundPair) {
+      for (const wrapped of starts) {
+        const lo = wrapped.widest + 8;
+        if (lo < width) considerSlots(place(0, wrapped, 0, wrapped.widest), inSlot(last, lo, width));
+      }
+      for (const wrapped of ends) {
         const lo = width - wrapped.widest;
         const hi = lo - 8;
-        if (hi > 0) consider(inSlot(0, 0, hi), place(last, wrapped, lo));
+        if (hi > 0) considerSlots(inSlot(0, 0, hi), place(last, wrapped, lo));
       }
     }
   }
@@ -389,13 +471,18 @@ export function layoutLine(spec: Spec<"line">, availableWidth: number, measure: 
   };
 }
 
-export function layoutSparklines(spec: Spec<"sparkline">, width: number, measure: MeasureText = estimateTextWidth) {
-  const right =
-    width -
-    reserve(
-      spec.series.map((s) => formatChartLabel(lastValue(s), spec.unit)),
-      measure,
-    );
+export function layoutSparklines(
+  spec: Spec<"sparkline">,
+  availableWidth: number,
+  measure: MeasureText = estimateTextWidth,
+) {
+  const gutter = reserve(
+    spec.series.map((s) => formatChartLabel(lastValue(s), spec.unit)),
+    measure,
+  );
+  // When the value gutter leaves too little plot space, the figure scrolls horizontally.
+  const width = Math.max(availableWidth, gutter + 34);
+  const right = width - gutter;
   let top = 0;
   const rows = spec.series.map((series) => {
     const heading = labelLines(series.name, width, top + 13, measure, "heading");
@@ -408,5 +495,5 @@ export function layoutSparklines(spec: Spec<"sparkline">, width: number, measure
     top = plotTop + 32 + 6 + 8;
     return { heading, line };
   });
-  return { height: top - 8, rows };
+  return { width, height: top - 8, rows };
 }

@@ -601,6 +601,10 @@
     font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
+  .em-chart-label {
+    fill: var(--fg-3);
+    font-size: 12px;
+  }
   .em-chart-legend {
     display: flex;
     flex-wrap: wrap;

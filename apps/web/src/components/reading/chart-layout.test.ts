@@ -10,6 +10,7 @@ import {
   layoutBars,
   layoutLine,
   layoutSparklines,
+  type MeasureText,
   niceScale,
 } from "./chart-layout.ts";
 
@@ -42,19 +43,20 @@ test("label lines collapse whitespace and keep as many whole words as fit", () =
 });
 
 test("only an oversized word breaks into chunks, keeping each grapheme intact when it fits", () => {
-  const lines = labelLines("to ab🧑‍💻cd go", 31, 166, estimateTextWidth, "axis");
+  const lines = labelLines("to ab\u{1F9D1}\u{200D}\u{1F4BB}cd go", 31, 166, estimateTextWidth, "label");
   expect(lines.map(({ text }) => text)).toEqual(["to", "ab", "🧑‍💻", "cd", "go"]);
 });
 
 test("an overwide grapheme breaks only between code points", () => {
-  const lines = labelLines("ab🧑‍💻cd", 21, 166, estimateTextWidth, "axis");
+  const lines = labelLines("ab\u{1F9D1}\u{200D}\u{1F4BB}cd", 21, 166, estimateTextWidth, "label");
   expect(lines.map(({ text }) => text)).toEqual(["ab", "🧑\u200d", "💻c", "d"]);
 });
 
 test("CJK glyphs take the font size in the estimate", () => {
   expect(estimateTextWidth("東京", "axis")).toBe(24);
+  expect(estimateTextWidth("\u{6771}\u{4EAC}", "label")).toBe(24);
   expect(estimateTextWidth("東京", "heading")).toBe(26);
-  expect(labelLines("東京大阪", 24, 166, estimateTextWidth, "axis")).toEqual([
+  expect(labelLines("\u{6771}\u{4EAC}\u{5927}\u{962A}", 24, 166, estimateTextWidth, "label")).toEqual([
     { text: "東京", y: 166 },
     { text: "大阪", y: 182 },
   ]);
@@ -135,6 +137,33 @@ test("line tick and end-value gutters use the supplied measure", () => {
   expect(plot.width - plot.right).toBe("4".length * 10 + 8);
 });
 
+test("wide value gutters leave a 32 px plot for bars and sparklines", () => {
+  const dash = "\u{2E3B}";
+  const unit = dash.repeat(8);
+  const spec = { labels: ["First", "Last"], unit, series: [{ name: "Count", values: [0, 1e12] }] };
+  const measure: MeasureText = (text, font) =>
+    Array.from(text).reduce((sum, glyph) => sum + (glyph === dash ? 29.5 : estimateTextWidth(glyph, font)), 0);
+  const gutter = measure(formatChartLabel(1e12, unit), "axis") + 8;
+  const bars = layoutBars({ ...spec, type: "bar" }, 200, measure);
+  expect(bars.width).toBeGreaterThanOrEqual(gutter + 32);
+  expect(bars.barSpace).toBeGreaterThanOrEqual(32);
+  for (const row of bars.rows) {
+    for (const bar of row.bars) expect(bar.length).toBeGreaterThanOrEqual(0);
+  }
+
+  const sparks = layoutSparklines({ ...spec, type: "sparkline" }, 200, measure);
+  for (const { line } of sparks.rows) {
+    for (const { x } of line.points) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(sparks.width);
+    }
+    const first = line.points[0];
+    if (!first) throw new Error("Missing sparkline start");
+    expect(line.end.x - first.x).toBeGreaterThanOrEqual(32);
+    expect(line.valueX + measure(line.value, "axis")).toBeLessThanOrEqual(sparks.width);
+  }
+});
+
 const series = [
   { name: "A", values: [0, 100] },
   { name: "B", values: [40, 80] },
@@ -179,6 +208,35 @@ function expectRowGaps(labels: ReturnType<typeof layoutLine>["labels"]) {
   }
 }
 
+function expectRowsInChart(labels: ReturnType<typeof layoutLine>["labels"], width: number) {
+  for (const { rows } of labels) {
+    for (const row of rows) {
+      expect(row.left).toBeGreaterThanOrEqual(0);
+      expect(row.right).toBeLessThanOrEqual(width);
+    }
+  }
+}
+
+test("the last label centres on its point when its rows clear the first label across a slot boundary", () => {
+  const labels = ["North station morning service", "Depot north terminal"];
+  const spec = { type: "line" as const, labels, unit: "requests", series: [{ name: "Count", values: [0, 10] }] };
+  const plot = layoutLine(spec, 296);
+  expect(plot.labels.at(-1)).toMatchObject({ anchor: "middle", x: plot.lines[0]?.points[1]?.x });
+  expectRowGaps(plot.labels);
+  expectRowsInChart(plot.labels, 296);
+});
+
+test("an early word break keeps both edge labels whole when greedy wraps collide", () => {
+  const labels = ["Internationalization", "old city Interoperability"];
+  const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [0, 10] }] }, 200);
+  expect(plot.labels.map(({ lines }) => lines.map(({ text }) => text))).toEqual([
+    ["Internationalization"],
+    ["old", "city Interoperability"],
+  ]);
+  expectRowGaps(plot.labels);
+  expectRowsInChart(plot.labels, 200);
+});
+
 test("a long first label can use the spare width beside a short last label", () => {
   const labels = ["Internationalization phase", "Z"];
   const plot = layoutLine({ type: "line", labels, series: [{ name: "Count", values: [0, 10] }] }, 200);
@@ -214,19 +272,58 @@ function wholeWordRows(label: string, width: number) {
   const limits = new Set<number>();
   for (let start = 0; start < words.length; start++) {
     for (let end = start + 1; end <= words.length; end++) {
-      const limit = estimateTextWidth(words.slice(start, end).join(" "), "axis");
+      const limit = estimateTextWidth(words.slice(start, end).join(" "), "label");
       if (limit <= width) limits.add(limit);
     }
   }
   const wraps: number[][] = [];
   for (const limit of [...limits].sort((a, b) => b - a)) {
-    const lines = labelLines(label, limit, 166, estimateTextWidth, "axis");
+    const lines = labelLines(label, limit, 166, estimateTextWidth, "label");
     if (lines.map(({ text }) => text).join(" ") === label) {
-      const widths = lines.map(({ text }) => estimateTextWidth(text, "axis"));
+      const widths = lines.map(({ text }) => estimateTextWidth(text, "label"));
       if (widths.every((w) => w <= limit)) wraps.push(widths);
     }
   }
   return wraps;
+}
+
+function allWholeWordRows(label: string, width: number) {
+  const words = label.trim().split(/\s+/u);
+  const wraps: number[][] = [];
+  function cut(start: number, rows: number[]) {
+    if (start === words.length) {
+      wraps.push(rows);
+      return;
+    }
+    for (let end = start + 1; end <= words.length; end++) {
+      const run = estimateTextWidth(words.slice(start, end).join(" "), "label");
+      if (run <= width) cut(end, [...rows, run]);
+    }
+  }
+  cut(0, []);
+  return wraps;
+}
+
+function expectPreferredEdges(plot: ReturnType<typeof layoutLine>) {
+  const first = plot.labels[0];
+  const last = plot.labels.at(-1);
+  if (!first || !last) throw new Error("Missing edge label");
+  for (const label of [first, last]) {
+    const other = label === first ? last : first;
+    const point = plot.lines[0]?.points[label.index];
+    if (!point) throw new Error("Missing edge point");
+    const widths = label.lines.map(({ text }) => estimateTextWidth(text, "label"));
+    const half = Math.max(...widths) / 2;
+    const anchor = point.x - half < 0 ? "start" : point.x + half > plot.width ? "end" : "middle";
+    const x = anchor === "start" ? 0 : anchor === "end" ? plot.width : point.x;
+    if (label.anchor === anchor && label.x === x) continue;
+    const collides = widths.some((w, i) => {
+      const row = other.rows[i];
+      const left = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+      return row && left < row.right + 8 && row.left < left + w + 8;
+    });
+    expect(collides, JSON.stringify({ label, other, x, anchor })).toBe(true);
+  }
 }
 
 function expectMiddleLabelWraps(labels: string[], plot: ReturnType<typeof layoutLine>) {
@@ -236,10 +333,10 @@ function expectMiddleLabelWraps(labels: string[], plot: ReturnType<typeof layout
     const point = plot.lines[0]?.points[index];
     if (!point) throw new Error(`Missing point for label ${index}`);
     const limit = Math.min(plot.width, 2 * Math.min(point.x, plot.width - point.x));
-    const lines = labelLines(text, limit, 166, estimateTextWidth, "axis");
+    const lines = labelLines(text, limit, 166, estimateTextWidth, "label");
     const wraps = lines.length === 1 ? [] : wholeWordRows(text, limit);
     if (!wraps.length) {
-      wraps.push(lines.map(({ text }) => estimateTextWidth(text, "axis")));
+      wraps.push(lines.map(({ text }) => estimateTextWidth(text, "label")));
     }
     const blockers = plot.labels.filter((label) => label.index < index || label.index === last);
     const expected = wraps
@@ -275,8 +372,8 @@ test("edge and middle labels keep the wraps that fit across a seeded range of ch
     const last = label();
     const labels = [first, ...Array.from({ length: random(4) }, label), last];
     const width = 200 + random(121);
-    const starts = wholeWordRows(first, width);
-    const ends = wholeWordRows(last, width);
+    const starts = allWholeWordRows(first, width);
+    const ends = allWholeWordRows(last, width);
     const fitsPair = starts.some((a) =>
       ends.some((b) => a.every((w, row) => b[row] === undefined || w + 8 + b[row] <= width)),
     );
@@ -288,13 +385,9 @@ test("edge and middle labels keep the wraps that fit across a seeded range of ch
     const split = edges.filter(({ index, lines }) => lines.map(({ text }) => text).join(" ") !== labels[index]);
     expect(split.length, JSON.stringify({ labels, width })).toBeLessThanOrEqual(fitsPair ? 0 : fitsOne ? 1 : 2);
     expect(edges.map(({ index }) => index)).toEqual([0, labels.length - 1]);
+    expectPreferredEdges(plot);
     expectMiddleLabelWraps(labels, plot);
-    for (const { rows } of plot.labels) {
-      for (const row of rows) {
-        expect(row.left).toBeGreaterThanOrEqual(0);
-        expect(row.right).toBeLessThanOrEqual(width);
-      }
-    }
+    expectRowsInChart(plot.labels, width);
     expectRowGaps(plot.labels);
   }
 });
@@ -365,7 +458,7 @@ test.each([340, 200])("wide glyph labels fit the chart with a measured gap at wi
   expectRowGaps(plot.labels);
   for (const label of plot.labels) {
     expect(label.lines.map(({ text }) => text).join(" ")).toBe(labels[label.index]);
-    const widest = Math.max(...label.lines.map(({ text }) => estimateTextWidth(text, "axis")));
+    const widest = Math.max(...label.lines.map(({ text }) => estimateTextWidth(text, "label")));
     expect(label.right - label.left).toBeCloseTo(widest);
     expect(label.left).toBeGreaterThanOrEqual(0);
     expect(label.right).toBeLessThanOrEqual(width);

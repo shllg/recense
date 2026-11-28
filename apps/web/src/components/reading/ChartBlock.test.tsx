@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { estimateTextWidth } from "./chart-layout.ts";
@@ -155,9 +156,63 @@ test("a 200 px line chart anchors its long first and last x labels inward", () =
   const { container } = render(<ChartBlock source={JSON.stringify(spec)} />);
   resizeTo(200);
   expect(container.querySelector("svg")?.getAttribute("width")).toBe("200");
-  const firstLines = container.querySelectorAll("text.em-chart-axis tspan[y='166']");
+  const ticks = container.querySelectorAll("text.em-chart-axis");
+  expect(Array.from(ticks, (tick) => tick.textContent)).toEqual(["0", "20", "40", "60", "80", "100"]);
+  const firstLines = container.querySelectorAll("text.em-chart-label tspan[y='166']");
   expect(Array.from(firstLines, (line) => line.parentElement?.getAttribute("text-anchor"))).toEqual(["start", "end"]);
   expect(Array.from(firstLines, (line) => line.getAttribute("x"))).toEqual(["0", "200"]);
+});
+
+test("a 200 px figure renders a wider bar SVG when its measured values need the space", async () => {
+  vi.resetModules();
+  const { ChartBlock } = await import("./ChartBlock.tsx");
+  const { resizeTo } = observeChartSize();
+  const dash = "\u{2E3B}";
+  const context = {
+    font: "",
+    measureText: (text: string) => ({
+      width: Array.from(text).reduce((sum, glyph) => sum + (glyph === dash ? 29.5 : 7), 0),
+    }),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const spec = { ...bar, unit: dash.repeat(8), series: [{ name: "Count", values: [0, 1e12] }] };
+  const { container } = render(<ChartBlock source={JSON.stringify(spec)} />);
+  const svg = container.querySelector("svg");
+  expect(svg?.getAttribute("width")).toBe("480");
+  resizeTo(200);
+  const width = Number(svg?.getAttribute("width"));
+  expect(width).toBeGreaterThan(200);
+  expect(width).toBeLessThan(480);
+});
+
+test.each([
+  ["bar", "layoutBars"],
+  ["line", "layoutLine"],
+  ["sparkline", "layoutSparklines"],
+] as const)("a %s font reread with equal inputs reuses its layout and adds no commit", async (type, name) => {
+  vi.resetModules();
+  const layout = vi.spyOn(await import("./chart-layout.ts"), name);
+  const readFont = vi.spyOn(await import("./chart-text.ts"), "readChartFont");
+  readFont.mockImplementation(() => ({ family: "serif", digit: 7.2 }));
+  const { ChartBlock } = await import("./ChartBlock.tsx");
+  const { resizeTo } = observeChartSize();
+  const commits = vi.fn();
+  render(
+    <Profiler id="chart" onRender={commits}>
+      <ChartBlock source={JSON.stringify({ ...bar, type })} />
+    </Profiler>,
+  );
+  expect(layout).toHaveBeenCalled();
+  // Visible and hidden figures both use 480 px here. Only visibility changes.
+  for (const width of [480, 0, 480]) {
+    layout.mockClear();
+    readFont.mockClear();
+    commits.mockClear();
+    resizeTo(width);
+    expect(readFont).toHaveBeenCalledTimes(1);
+    expect(commits).toHaveBeenCalledTimes(1);
+    expect(layout).not.toHaveBeenCalled();
+  }
 });
 
 test("chart text uses the estimate when a canvas context is unavailable", () => {
@@ -287,6 +342,12 @@ test("chart text measures with the selected font and tabular axis digits", async
   expect(fallback("111", "axis")).toBe(3 * 9);
   expect(context.measureText).toHaveBeenCalledTimes(11);
   expect(getContext).toHaveBeenCalledExactlyOnceWith("2d");
+
+  context.measureText.mockClear();
+  expect(measure("2026-11-28", "label")).toBe(74.5);
+  expect(context.font).toBe("12px serif");
+  expect(context.measureText).toHaveBeenCalledExactlyOnceWith("2026-11-28");
+  expect(measure("2026-11-28", "axis")).toBeCloseTo(8 * 7.2 + 2 * 6);
 });
 
 test("measures a keycap as one canvas grapheme beside a tabular digit", async () => {
