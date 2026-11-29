@@ -325,19 +325,19 @@ The source id chooses one of eight pairs, so a number does not name a fixed mach
 | --- | --- |
 | `n-0` | Light panels, raised menus, reading cards and solid topic badge text. |
 | `n-25` | Light page and reading background, plus text on inverse surfaces. Dark has no token pointing to it. |
-| `n-50` | Dark primary text and plain diff code. Light sunken areas, settled badges and diff gutters. |
-| `n-100` | Dark inverse surfaces such as tooltips. Light Open badge backgrounds. |
+| `n-50` | Dark primary text, links, Open badge text and icons, and plain diff code. Light sunken areas, Settled badge backgrounds and diff gutters. |
+| `n-100` | Dark inverse surfaces such as tooltips. Light fills for current items, selected outline rows and checked radio cards. Light backgrounds for active or selected source lines and selected diff lines. Light Open and Held badge backgrounds and open thread pill backgrounds. |
 | `n-200` | Dark strong reading text. Light subtle borders. |
-| `n-300` | Dark secondary interface text. Light stronger borders. |
-| `n-400` | Dark muted interface and reading text, settled labels and syntax punctuation. Light disabled text. |
-| `n-500` | Both bases' idle agent marks, resolved thread rings and syntax comments; Light strong borders. Tooltip key borders use its hue and chroma with fixed lightness and opacity. |
-| `n-600` | Dark disabled text and strong borders. Light muted interface text, settled labels and syntax punctuation. |
-| `n-700` | Light secondary interface text. Dark has no token pointing to it. |
+| `n-300` | Dark secondary interface text, hovered links and Held badge text and icons. Light stronger borders. |
+| `n-400` | Dark muted interface and reading text, Settled badge text and icons, and syntax punctuation. Dark underlines on marked text, bars on commented source and active diff comment line numbers, and outlines around picked reading blocks. Dark reserved working-agent colour. Light disabled text. |
+| `n-500` | Both bases use it for pending and picked-up agent marks and resolved thread rings. Light strong borders and syntax comments. Light underlines on marked text, bars on commented source and active diff comment line numbers, and outlines around picked reading blocks. Tooltip key borders use its hue and chroma with fixed lightness and opacity. |
+| `n-600` | Dark disabled text and strong borders. Light muted interface text, Settled badge text and icons, and syntax punctuation. Light reserved working-agent colour. |
+| `n-700` | Light secondary interface text, hovered links and Held badge text and icons. Dark has no token pointing to it. |
 | `n-800` | Dark stronger borders. Light has no token pointing to it. |
-| `n-850` | Dark subtle borders and Open badge backgrounds. Light has no token pointing to it. |
+| `n-850` | Dark subtle borders, Open and Held badge backgrounds, and open thread pill backgrounds. Light has no token pointing to it. |
 | `n-900` | Dark raised menus, reading cards and settled badge backgrounds. Light inverse surfaces. |
-| `n-950` | Dark panels, reading background, diff gutters and inverse text. Light primary text, reading text and plain diff code. |
-| `n-1000` | Dark page background and solid topic badge text. Both bases use it for text on Send and unsent count badges. |
+| `n-950` | Dark panels, reading background, diff gutters and inverse text. Light primary text, links, Open badge text and icons, and plain diff code. Light reading text and headings. |
+| `n-1000` | Dark page background and solid topic badge text. Both bases use it for text and icons on Send and unsent count badges. |
 | `ochre-50` | Light draft and unsent tints. Dark uses a transparent tint. |
 | `ochre-100` | Light focus glow. Dark uses a transparent tint. |
 | `ochre-200` | Available for custom themes. |
@@ -447,7 +447,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | --- | --- |
 | `border-1` | Subtle panel, card, table and code-block borders. It also colours the ring around drift blocks and borders in the offline Download. |
 | `border-2` | Input outlines, blockquote lines and stronger table separators. |
-| `border-strong` | Radio outlines, checked radio card edges and hovered input borders. It colours the left bar on open thread cards. It outlines hovered thread cards and thread cards you jump to. The decisions callout uses it on its left edge. It marks where a dragged pin will drop. The resize handle line uses it on hover, focus and drag. It colours the bar on the active diff comment line number. |
+| `border-strong` | Radio outlines, checked radio card edges and hovered input borders. It colours the left bar on open thread cards. It outlines hovered thread cards and thread cards you jump to. The decisions callout uses it on its left edge. It marks where a dragged pin will drop. The resize handle line uses it on hover, focus and drag. |
 | `border-focus` | Focused input borders and the edge of a thread card with focus inside. |
 | `focus-color` | The outer keyboard focus ring around controls and focusable content. Tabs use it for an inset ring. A focused note reference uses it for its outline. |
 
@@ -484,7 +484,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | --- | --- |
 | `mark-bg` | Highlighted comment quotes, marked text and marked source lines. |
 | `mark-bg-active` | The background of the active comment highlight. |
-| `mark-line` | Underlines beneath marked text, the bar on commented source line numbers and the outline around a picked reading block. |
+| `mark-line` | Underlines beneath marked text and the outline around a picked reading block. It colours the bar on commented source line numbers and the bar on the active diff comment line number. |
 
 ### Status
 
