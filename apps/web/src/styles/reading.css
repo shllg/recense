@@ -325,7 +325,7 @@
     margin-top: var(--space-2);
   }
   .em-reading-block[data-commenting] {
-    outline: 1px solid var(--border-strong);
+    outline: 1px solid var(--mark-line);
     outline-offset: 4px;
   }
   .em-reading-block__comment {

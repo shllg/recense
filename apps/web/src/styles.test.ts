@@ -76,7 +76,7 @@ test("commented, active and selected source line numbers keep their bars under k
 test("a picked reading block has an offset outline and keeps its reading background", () => {
   const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
   const rule = declarationsFor(css, ".em-reading-block[data-commenting]");
-  expect(rule).toContain("outline: 1px solid var(--border-strong);");
+  expect(rule).toContain("outline: 1px solid var(--mark-line);");
   expect(rule).toContain("outline-offset: 4px;");
   expect(rule).not.toMatch(/background|box-shadow/);
 });

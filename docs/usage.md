@@ -83,9 +83,11 @@ diff lines, changed words, hovered lines (including context lines on `bg-hover` 
 and selected lines.
 Body text and plain code need 4.5 to 1 contrast; the seven syntax highlight colours need 3 to 1.
 Inserted and deleted code tokens (`diff-add-fg` / `diff-del-fg`) need 3 to 1 on `bg-sunken`.
-Docs shown as source check all ten code colours on `bg-reading`, and on commented rows'
-`mark-bg` and active or selected rows' `accent-tint`, each composited over `bg-reading`:
-plain code needs 4.5 to 1; the other nine colours need 3 to 1.
+For docs shown as source, recense tests all ten code colours on `bg-reading` and on two
+backgrounds composited over it, `mark-bg` (commented rows) and `accent-tint`.
+Plain code needs 4.5 to 1 and the other nine colours need 3 to 1.
+Choose `bg-selected` so code stays readable on active and selected rows.
+The load check skips code on that background.
 Diagram text colours `fg-1`, `fg-2` and `fg-3` must be opaque: the frame receives one colour per
 Mermaid variable, and Mermaid draws it on several backgrounds. They need 4.5 to 1 on `bg-surface`
 and `bg-sunken`. `fg-1` also needs 4.5 to 1 on `topic-bg-2` for notes, composited over both

@@ -284,7 +284,7 @@ Aim for at least 3 to 1 for `diff-add-fg` and `diff-del-fg` on that background t
 A theme inherits each colour it does not set from its base.
 When a recense release changes a base colour, a theme that loaded before can fail a readability pair.
 The refusal names the pair.
-Set the inherited token in the theme to a colour that meets the minimum.
+Set the named foreground or background in the theme so the pair meets its minimum contrast.
 
 For a failing pair, move the foreground and background lightness further apart.
 Change only the colour the person's request touched when possible.
@@ -447,7 +447,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | --- | --- |
 | `border-1` | Subtle panel, card, table and code-block borders. It also colours the ring around drift blocks and borders in the offline Download. |
 | `border-2` | Input outlines, blockquote lines and stronger table separators. |
-| `border-strong` | Radio outlines, checked radio card edges and hovered input borders. It colours the left bar on open thread cards. It outlines hovered thread cards and thread cards you jump to. The decisions callout uses it on its left edge. It marks where a dragged pin will drop. The resize handle line uses it on hover, focus and drag. It colours the ring around a picked reading block. It colours the bar on the active diff comment line number. |
+| `border-strong` | Radio outlines, checked radio card edges and hovered input borders. It colours the left bar on open thread cards. It outlines hovered thread cards and thread cards you jump to. The decisions callout uses it on its left edge. It marks where a dragged pin will drop. The resize handle line uses it on hover, focus and drag. It colours the bar on the active diff comment line number. |
 | `border-focus` | Focused input borders and the edge of a thread card with focus inside. |
 | `focus-color` | The outer keyboard focus ring around controls and focusable content. Tabs use it for an inset ring. A focused note reference uses it for its outline. |
 
@@ -484,7 +484,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | --- | --- |
 | `mark-bg` | Highlighted comment quotes, marked text and marked source lines. |
 | `mark-bg-active` | The background of the active comment highlight. |
-| `mark-line` | Underlines beneath marked text and the bar on commented source line numbers. |
+| `mark-line` | Underlines beneath marked text, the bar on commented source line numbers and the outline around a picked reading block. |
 
 ### Status
 

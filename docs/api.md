@@ -907,7 +907,7 @@ Theme loads do not run these additional checks.
 A theme inherits each colour it does not set from its base.
 When a recense release changes a base colour, a theme that loaded before can fail a readability pair.
 The refusal names the pair.
-Setting the inherited token in the theme to a colour that meets the minimum fixes the pair.
+Set the named foreground or background in the theme so the pair meets its minimum contrast.
 
 Before the HTTP server listens, `startServer` awaits `watchThemes`, which waits at most
 `baselineWaitMs` (default 1000 ms) for its first fingerprint. In time, it becomes the baseline without an event. After
