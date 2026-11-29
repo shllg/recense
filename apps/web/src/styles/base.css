@@ -37,7 +37,6 @@
   }
   ::selection {
     background: var(--mark-bg-active);
-    color: var(--fg-1);
   }
   @keyframes em-pulse {
     0% {

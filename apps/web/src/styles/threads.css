@@ -115,7 +115,7 @@
   }
   .em-card:focus-within,
   .em-card[data-focus-within] {
-    border-color: var(--accent);
+    border-color: var(--border-focus);
     box-shadow:
       0 0 0 3px var(--accent-tint-2),
       var(--shadow-2);

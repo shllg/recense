@@ -869,8 +869,10 @@
     }
   }
   .em-reading-block[data-drift] {
-    background: var(--bg-sunken);
-    box-shadow: 0 0 0 4px var(--bg-sunken);
+    background: var(--bg-reading-card);
+    box-shadow:
+      0 0 0 4px var(--bg-reading-card),
+      0 0 0 5px var(--border-1);
   }
   :is(.em-writeup-callout, .em-writeup-example) .em-prose:has(> table) {
     overflow-x: auto;

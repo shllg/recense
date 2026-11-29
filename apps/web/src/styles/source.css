@@ -53,12 +53,18 @@
   }
   .em-source-line[data-commented] {
     background: var(--mark-bg);
+  }
+  .em-source-line[data-commented] .em-source-number {
     box-shadow: inset 3px 0 var(--mark-line);
   }
   .em-source-line[data-active],
   .em-source-line[data-selected] {
     background: var(--bg-selected);
+  }
+  .em-source-line[data-active] .em-source-number,
+  .em-source-line[data-selected] .em-source-number {
     box-shadow: inset 3px 0 var(--border-strong);
+    color: var(--fg-1);
   }
   .em-source-discussion {
     position: sticky;
