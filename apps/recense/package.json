@@ -28,6 +28,7 @@
     "node": ">=24.18.0"
   },
   "scripts": {
+    "build:bridge": "node build-bridge.ts",
     "build": "node build.ts",
     "prepack": "node ../../scripts/package-docs.ts prepare",
     "postpack": "node ../../scripts/package-docs.ts clean",

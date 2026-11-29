@@ -11,6 +11,15 @@ import {
   ThemeValid,
   ThreadView,
 } from "@recense/contract";
+import {
+  DIAGRAM_COUNT_MAX,
+  DIAGRAM_DIMENSION_MAX,
+  DIAGRAM_REQUEST_MAX,
+  DIAGRAM_SOURCE_MAX,
+  DIAGRAM_SVG_MAX,
+  DIAGRAM_TOTAL_MAX,
+  ISSUE_REFS,
+} from "@recense/contract/rules";
 import { codePxSchema, proseSizeSchema, readingWidthSchema } from "./layout-store.ts";
 
 export const HtmlPosition = HtmlDocPosition;
@@ -22,12 +31,16 @@ const empty = HtmlSpanTarget.pick({}).strict();
 const literal = <T extends string>(value: T) =>
   HtmlSpanTarget.shape.quote.refine((text) => text === value).transform(() => value);
 const threadId = ThreadView.shape.id;
-export const DIAGRAM_SOURCE_MAX = 50_000;
-export const DIAGRAM_COUNT_MAX = 50;
-export const DIAGRAM_TOTAL_MAX = 1_000_000;
-export const DIAGRAM_SVG_MAX = 4_000_000;
-export const DIAGRAM_DIMENSION_MAX = 10_000;
-export const DIAGRAM_REQUEST_MAX = 2_147_483_647;
+
+export {
+  DIAGRAM_COUNT_MAX,
+  DIAGRAM_DIMENSION_MAX,
+  DIAGRAM_REQUEST_MAX,
+  DIAGRAM_SOURCE_MAX,
+  DIAGRAM_SVG_MAX,
+  DIAGRAM_TOTAL_MAX,
+} from "@recense/contract/rules";
+
 const request = ThreadView.shape.createdOn.max(DIAGRAM_REQUEST_MAX);
 const dimension = ThreadView.shape.createdOn.max(DIAGRAM_DIMENSION_MAX);
 const svg = FileView.shape.mediaType
@@ -87,7 +100,7 @@ export const FrameToParent = span
   .extend({ type: literal("recense:anchor") })
   .or(empty.extend({ type: literal("recense:ready") }))
   .or(empty.extend({ type: literal("recense:deselect") }))
-  .or(empty.extend({ type: literal("recense:issue"), number: ThreadView.shape.createdOn.max(9_999_999) }))
+  .or(empty.extend({ type: literal("recense:issue"), number: ThreadView.shape.createdOn.max(ISSUE_REFS.maxNumber) }))
   .or(HtmlPosition.safeExtend({ type: literal("recense:position") }))
   .or(gallery)
   .or(diagrams)

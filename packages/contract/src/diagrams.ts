@@ -1,0 +1,6 @@
+export const DIAGRAM_SOURCE_MAX = 50_000;
+export const DIAGRAM_COUNT_MAX = 50;
+export const DIAGRAM_TOTAL_MAX = 1_000_000;
+export const DIAGRAM_SVG_MAX = 4_000_000;
+export const DIAGRAM_DIMENSION_MAX = 10_000;
+export const DIAGRAM_REQUEST_MAX = 2_147_483_647;

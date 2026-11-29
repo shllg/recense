@@ -6,6 +6,7 @@
     "tsBuildInfoFile": ".tsbuild/tsconfig.tsbuildinfo",
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "build.ts", "drizzle.config.ts", "embed-migrations.ts"],
+  "include": ["src/**/*.ts", "build.ts", "build-bridge.ts", "drizzle.config.ts", "embed-migrations.ts"],
+  "exclude": ["src/server/content/bridge"],
   "references": [{ "path": "../../packages/contract" }, { "path": "../../packages/core" }]
 }

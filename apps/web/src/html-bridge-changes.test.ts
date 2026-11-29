@@ -19,7 +19,7 @@ import { normalizeText } from "../../../packages/core/src/render/normalize.ts";
 const corpus: { name: string; old: string; new: string }[] = JSON.parse(
   readFileSync(new URL("../../../packages/core/src/place/corpus/html.json", import.meta.url), "utf8"),
 );
-const source = readFileSync(new URL("../../recense/src/server/content/bridge.ts", import.meta.url), "utf8");
+const source = readFileSync(new URL("../../recense/src/server/content/bridge.gen.ts", import.meta.url), "utf8");
 const script = runInNewContext(`${source.replace("export const", "const")}; BRIDGE_SOURCE;`);
 const windows: Window[] = [];
 afterEach(async () => {
@@ -406,7 +406,7 @@ test("hostile HTML remains inert while its static text receives marks", () => {
 });
 
 test("bridge cap matches the contract and over-nested documents expose no parts", () => {
-  expect(script).toContain(`const HTML_PARTS_MAX = ${LIMITS.htmlPartsPerDoc};`);
+  expect(Number(/htmlPartsPerDoc: ([\de]+)/.exec(script)?.[1])).toBe(LIMITS.htmlPartsPerDoc);
   const b = bridge(Array.from({ length: LIMITS.htmlPartsPerDoc + 1 }, (_, index) => `<p>Part ${index}</p>`).join(""));
   b.message({
     type: "recense:changed",

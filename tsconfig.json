@@ -10,6 +10,7 @@
   "references": [
     { "path": "./packages/contract" },
     { "path": "./packages/core" },
+    { "path": "./apps/recense/src/server/content/bridge" },
     { "path": "./apps/recense" },
     { "path": "./apps/web" }
   ]

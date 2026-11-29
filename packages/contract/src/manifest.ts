@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AgentNotes, validateAgentNotes } from "./agent-note.ts";
 import { DocTitle, DocView, docViewOf, validateDocView } from "./doc.ts";
+import { normalizeGlossaryForm, validGlossaryForm } from "./glossary-form.ts";
 import { LIMITS } from "./limits.ts";
 import { ManifestIssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { FileFlag, FilePath, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
@@ -38,25 +39,14 @@ export const ReviewVerdict = z
   });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
 
-export const normalizeGlossaryForm = (text: string) => text.normalize("NFC").replace(/\s+/gu, " ").trim();
+export { normalizeGlossaryForm } from "./glossary-form.ts";
 export const GlossaryForm = z
   .string()
   .min(1)
   .max(LIMITS.glossaryTermChars)
-  .refine(
-    (text) => normalizeGlossaryForm(text).length <= LIMITS.glossaryTermChars,
-    "glossary term exceeds the character limit after normalization",
-  )
-  .refine((text) => /\S/.test(text), "glossary term must not be blank")
-  .refine((text) => text.isWellFormed(), "glossary term must be well-formed UTF-16")
-  .refine(
-    (text) =>
-      !Array.from(text).some((char) => {
-        const code = char.charCodeAt(0);
-        return code < 32 || (code >= 127 && code <= 159) || code === 0x2028 || code === 0x2029;
-      }),
-    "glossary term must not contain control or line-break characters",
-  );
+  .superRefine((text, ctx) => {
+    validGlossaryForm(text, (message) => ctx.addIssue({ code: "custom", message }));
+  });
 
 export const GlossaryEntry = z.object({
   term: GlossaryForm,

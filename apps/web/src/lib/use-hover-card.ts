@@ -1,4 +1,10 @@
 import { type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  CARD_CLOSE_DELAY,
+  CARD_OPEN_DELAY,
+  cardPosition,
+  hoverPointer,
+} from "../../../../packages/core/src/hover-card.ts";
 import { focusReadingTarget } from "./reading-focus.ts";
 
 export type HoverTarget = { element: HTMLElement; key: number };
@@ -33,12 +39,10 @@ const pointerTypeOf = (event: MouseEvent, lastDown: string) => {
 // mount and removes them after the last unmount.
 const tracker = { element: null as Element | null, users: 0 };
 const trackOver = (event: PointerEvent) => {
-  if (event.pointerType === "mouse" || event.pointerType === "pen")
-    tracker.element = event.target instanceof Element ? event.target : null;
+  if (hoverPointer(event.pointerType)) tracker.element = event.target instanceof Element ? event.target : null;
 };
 const trackOut = (event: PointerEvent) => {
-  if ((event.pointerType === "mouse" || event.pointerType === "pen") && event.relatedTarget === null)
-    tracker.element = null;
+  if (hoverPointer(event.pointerType) && event.relatedTarget === null) tracker.element = null;
 };
 function joinTracker() {
   if (tracker.users++ === 0) {
@@ -115,10 +119,10 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       if (next.element === open?.element) return;
       opening.current = setTimeout(() => {
         if (find(next.element)) show(next);
-      }, 500);
+      }, CARD_OPEN_DELAY);
     };
     const leave = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
+      if (!hoverPointer(event.pointerType)) return;
       if (!find(event.target) && !panel?.contains(event.target as Node)) return;
       clearOpen();
       if (inside(event.relatedTarget)) {
@@ -131,11 +135,11 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
           closing.current = undefined;
           // A different element may still be waiting for its hover delay.
           if (!hovered() && !focused()) setOpen(null);
-        }, 300);
+        }, CARD_CLOSE_DELAY);
       }
     };
     const enter = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
+      if (!hoverPointer(event.pointerType)) return;
       if (panel?.contains(event.target as Node)) {
         clearClose();
         return;
@@ -197,11 +201,9 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       if (!open || !panel) return;
       const anchor = open.element.getBoundingClientRect();
       const bounds = panel.getBoundingClientRect();
-      const left = Math.max(8, Math.min(anchor.left, window.innerWidth - bounds.width - 8));
-      const below = anchor.bottom + 6;
-      const top = below + bounds.height <= window.innerHeight - 8 ? below : anchor.top - bounds.height - 6;
+      const { left, top } = cardPosition(anchor, bounds, window.innerWidth, window.innerHeight);
       panel.style.left = `${left}px`;
-      panel.style.top = `${Math.max(8, Math.min(top, window.innerHeight - bounds.height - 8))}px`;
+      panel.style.top = `${top}px`;
     };
     const decorated: HTMLElement[] = [];
     for (const candidate of element.querySelectorAll(selector)) {

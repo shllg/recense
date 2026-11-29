@@ -1,45 +1,13 @@
 import { LIMITS } from "@recense/contract";
 import { type DefaultTreeAdapterTypes, defaultTreeAdapter, html } from "parse5";
+import { HTML_PART_TAGS, omittedHtmlTags as omitted } from "./html-rules.ts";
 import { htmlPart } from "./place/html.ts";
 import { blockHash } from "./render/hash.ts";
 import { normalizeText } from "./render/normalize.ts";
 
-export const HTML_PART_TAGS: readonly string[] = [
-  "address",
-  "article",
-  "aside",
-  "blockquote",
-  "caption",
-  "dd",
-  "details",
-  "dialog",
-  "div",
-  "dt",
-  "fieldset",
-  "figcaption",
-  "figure",
-  "footer",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "header",
-  "hgroup",
-  "legend",
-  "li",
-  "main",
-  "nav",
-  "p",
-  "pre",
-  "section",
-  "summary",
-  "td",
-  "th",
-];
+export { HTML_PART_TAGS } from "./html-rules.ts";
+
 const partTags = new Set(HTML_PART_TAGS);
-const omitted = new Set(["script", "style", "template", "noscript"]);
 
 // The bridge's collectParts is kept in parity by the bridge tests.
 export function htmlPartTexts(tree: DefaultTreeAdapterTypes.Document | null): string[] {

@@ -63,18 +63,18 @@ function bridge(html: string, options: { captionNodes?: number; gallerySteps?: n
   const post = vi.fn();
   const parent = { postMessage: post };
   Object.defineProperty(window, "parent", { value: parent });
-  const source = readFileSync(new URL("../../recense/src/server/content/bridge.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../../recense/src/server/content/bridge.gen.ts", import.meta.url), "utf8");
   try {
     let script: string = runInNewContext(`${source.replace("export const", "const")}; BRIDGE_SOURCE;`);
     if (options.captionNodes !== undefined) {
       // Exercise exhaustion with a small fixture; the shipped bridge keeps its million-node default.
-      const declaration = "const captionBudget = { remaining: 1000000 };";
+      const declaration = "const captionBudget = { remaining: 1e6 };";
       if (!script.includes(declaration)) throw new Error("Missing caption budget declaration");
       script = script.replace(declaration, `const captionBudget = { remaining: ${options.captionNodes} };`);
     }
     if (options.gallerySteps !== undefined) {
       // Keep the shipped step limit while checking exhaustion with small, deterministic fixtures.
-      const declaration = "const stepBudget = { remaining: 1000000 };";
+      const declaration = "const stepBudget = { remaining: 1e6 };";
       if (!script.includes(declaration)) throw new Error("Missing gallery step budget declaration");
       script = script.replace(declaration, `const stepBudget = { remaining: ${options.gallerySteps} };`);
     }

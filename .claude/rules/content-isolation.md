@@ -1,9 +1,14 @@
 ---
 paths:
+  - "packages/core/src/clean-doc-title.ts"
+  - "packages/core/src/hover-card.ts"
+  - "packages/core/src/html-rules.ts"
+  - "packages/core/src/links.ts"
   - "packages/core/src/render/**"
   - "apps/web/src/**"
   - "apps/web/public/**"
   - "apps/web/mermaid-frame.*"
+  - "apps/recense/build-bridge.ts"
   - "apps/recense/src/server/content/**"
   - "apps/recense/src/server/http/headers.ts"
 ---

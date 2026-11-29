@@ -1,5 +1,5 @@
 import { htmlLookInsertAt } from "@recense/core";
-import { BRIDGE_SOURCE } from "./bridge.ts";
+import { BRIDGE_SOURCE } from "./bridge.gen.ts";
 
 /** Preserve the leading doctype so adding the stylesheet never forces quirks mode. */
 export function injectLook(html: string, css: string, theme?: "light" | "dark"): string {

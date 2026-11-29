@@ -2,7 +2,11 @@ import { cp, readFile, rm } from "node:fs/promises";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { buildBridge, generatedBridge, regenerateBridge } from "./build-bridge.ts";
 import { copySkills } from "./src/build/skill-copy-filter.ts";
+
+if ((await buildBridge()).generated !== (await readFile(generatedBridge, "utf8")))
+  throw new Error(`HTML bridge is stale. Run ${regenerateBridge}`);
 
 await build({
   entryPoints: {

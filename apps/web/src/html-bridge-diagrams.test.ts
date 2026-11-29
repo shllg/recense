@@ -13,7 +13,7 @@ import {
   FrameToParent,
 } from "./lib/frame-messages.ts";
 
-const bridgeSource = readFileSync(new URL("../../recense/src/server/content/bridge.ts", import.meta.url), "utf8");
+const bridgeSource = readFileSync(new URL("../../recense/src/server/content/bridge.gen.ts", import.meta.url), "utf8");
 const diagramMarkups = [
   { markup: "pre.mermaid", preClass: "mermaid", codeClass: "" },
   { markup: "pre > code.language-mermaid", preClass: "", codeClass: "language-mermaid" },
@@ -130,7 +130,7 @@ test("bridge diagram limits stay in parity with message schemas", () => {
     DIAGRAM_DIMENSION_MAX,
     DIAGRAM_REQUEST_MAX,
   }))
-    expect(bridgeSource).toContain(`const ${name} = ${value};`);
+    expect(Number(new RegExp(`var ${name} = ([\\de]+);`).exec(bridgeSource)?.[1])).toBe(value);
 });
 
 test("scan uses exact HTML pre class tokens, light DOM, source text and document order", () => {

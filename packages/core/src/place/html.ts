@@ -1,12 +1,11 @@
 import type { HtmlSpanTarget, Placement } from "@recense/contract";
 import { type DefaultTreeAdapterTypes, defaultTreeAdapter, parse } from "parse5";
+import { HTML_NESTING_LIMIT, omittedHtmlTags as omitted } from "../html-rules.ts";
 import { normalizeText } from "../render/normalize.ts";
 import { spanCandidates } from "./span.ts";
 
-const omitted = new Set(["script", "style", "template", "noscript"]);
-
 // Bound parse5's actual open-element stack, including the document's html/head/body elements.
-export const HTML_NESTING_LIMIT = 512;
+export { HTML_NESTING_LIMIT } from "../html-rules.ts";
 export const HTML_ELEMENT_LIMIT = 200_000;
 class HtmlNestingLimitError extends Error {}
 

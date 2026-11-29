@@ -12,7 +12,7 @@ import { HTML_DOC_CSP } from "../http/headers.ts";
 import { mailboxFixture } from "../mailbox/test-support.ts";
 import { executeWork } from "../publish/work.ts";
 import { nodeRequestHandler } from "../serve.ts";
-import { BRIDGE_SOURCE } from "./bridge.ts";
+import { BRIDGE_SOURCE } from "./bridge.gen.ts";
 import { clearCodeColourCache } from "./code-colours.ts";
 import { injectBridge, injectLook } from "./inject.ts";
 import { FALLBACK_PUB_CSS } from "./look.ts";
