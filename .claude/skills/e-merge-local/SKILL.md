@@ -62,9 +62,11 @@ restate them here.
 - `go`: handle it with `recense-feedback`. Commit the fixes, run `pnpm verify`,
   publish the next revision with `head` at the new commit, run
   `<main>/bin/wt notify review-ready`, and wait again.
-- `approve`: run `<main>/bin/wt approval` in the worktree.
+- `approve`: run `<main>/bin/wt approval --onto main` in the worktree. It checks that the approved
+  revision carried this head's diff from its merge base with `main`, and that no owner answer waits.
   - Exit 0: keep the approved head and the review id from the output for step 4.
-  - Exit 1: report the reason and republish the current head for a new approval.
+  - Exit 1 with `not approved: an owner answer is waiting in review <id>`: wait again and act on that answer.
+  - Any other exit 1: report the reason and republish the current head for a new approval.
   - Exit 2 or 69: run `<main>/bin/wt notify blocked`, report the message and stop.
 - `closed` or a non-zero exit: report as `recense-feedback` says and stop.
 
@@ -91,26 +93,21 @@ restate them here.
    The command must succeed and print nothing.
    Otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
    Write the subject to `<top>/.wt/land-subject.txt` with the Write tool.
-   recense keeps an approval while a later owner answer waits and sets it aside only when that answer is taken.
    Before landing, check the folder and its entries as `recense-feedback` says under "Read the hand-off".
    List saved results as it says and handle any unhandled `go` as in step 3 before landing.
-   Run `recense feedback <review-id> --save "<top>/.wt/review"` with the review id from step 3's `bin/wt approval` output.
-   If a check fails or the command exits non-zero, report the failure and stop.
-   Check the entries again and read the newly saved file as `recense-feedback` says.
-   On `pending`, delete that file and land.
-   On `go`, return to step 3 to handle it and wait again.
-   On `closed`, report and record it as `recense-feedback` says and stop.
-   On a new `approve`, record it as `recense-feedback` says and land.
+   If a check fails, report the failure and stop.
    For the approved head, run
    `<main>/bin/wt land --match-head <approved head> --subject-file <top>/.wt/land-subject.txt --body-file <top>/.wt/land-body.md`.
    When step 4.1 carried approval over, run
    `<main>/bin/wt land --match-head <new head> --approved-head <approved head> --subject-file <top>/.wt/land-subject.txt --body-file <top>/.wt/land-body.md`.
-   bin/wt checks HEAD, the recense approval and, for the rebased head, both change digests. It makes one
+   bin/wt checks HEAD, the recense approval, the diff the approved revision carried, that no owner
+   answer waits and, for the rebased head, both change digests. It makes one
    signed commit on `main` with the branch's tree, prints `backup:` lines, and prints `landed <sha>`
    last on stdout. It never pushes. If a `note:` line on stderr names the command to rebuild a stale
    local recense, never run it. `land` signs through git's configured signer with piped stdio, so a signer that
-   needs a tty pinentry fails. If it refuses, or says "git did not make the commit", report the
-   reason, run `<main>/bin/wt notify blocked` and stop.
+   needs a tty pinentry fails. When it refuses because an owner answer is waiting, return to step 3,
+   wait for that answer and act on it. If it refuses for another reason, or says "git did not make
+   the commit", report the reason, run `<main>/bin/wt notify blocked` and stop.
 
 ## 5. Clean up and report
 

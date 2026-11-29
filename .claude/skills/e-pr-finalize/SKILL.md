@@ -374,7 +374,9 @@ List the current ids in the local hand-off writeup as in step 8.3.
     `/e-pr-merge`, passing the literal review folder `<top>/.wt/review` as a locator.
     `/e-pr-merge` checks the approval itself. Do not ask. Approval does not authorize anything else.
   - Exit 0 on a draft PR: report the approval and stop. Marking it ready is the owner's step.
-  - Exit 1: report the reason and republish the current head as a new revision for a new approval.
+  - Exit 1 with `not approved: an owner answer is waiting in review <id>`: wait again as step 8.6 says
+    and act on that answer.
+  - Any other exit 1: report the reason and republish the current head as a new revision for a new approval.
     Carry the bundle summary and reasons for that head as step 8.3 says, from a
     `.wt/bundle-diff.json` whose `head` equals that head.
   - Exit 2 or 69: run `<main>/bin/wt notify blocked`, report the message and stop.
