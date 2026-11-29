@@ -40,8 +40,10 @@ Local:
   setup [<branch>] [--from <ref>] [--issue <n>]
                                                create a worktree with a port and an RECENSE_HOME;
                                                    copies the gitignored files .worktreeinclude lists
-  approval [--head <sha>]                          recense's approval on this worktree's branch
-  approval --branch <name> --head <sha>            check a branch and head from the main checkout
+  approval [--head <sha>] [--onto origin/main|main]
+                                                   recense's approval on this worktree's branch
+  approval --branch <name> --head <sha> [--onto origin/main|main]
+                                                   check a branch and head from the main checkout
   list [--json]  (alias: status)                   one row per worktree
                                                    JSON pr: {number,state}, "?" (lookup skipped), or null (no PR)
   cleanup [--discard] [--close-workspace] [<branch|path>]
@@ -75,6 +77,8 @@ History:
        (--body <text> | --body-file <path>)
 
 pr merge, land and approval ask recense for the approval: recense on PATH, or the absolute path in RECENSE_BIN.
+They require the approved revision to carry the head's diff from its merge base, refuse while an owner answer waits,
+and need recense 0.20.0 or later.
 
 No arguments: an action menu on a terminal with fzf, otherwise "list".
 ${EXIT_CODES}

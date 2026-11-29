@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { git, type Repo } from "./repo.ts";
+import { git, gitBytes, type Repo } from "./repo.ts";
+import { WtError } from "./validate.ts";
 
 /**
  * A hash of the change itself: the diff from the merge base to `head` with three lines of context, hunk
@@ -32,4 +33,119 @@ export function changeDigest(repo: Repo, base: string, head: string): string {
     .filter((line) => !line.startsWith("index "))
     .map((line) => (line.startsWith("@@ ") ? line.replace(/^@@ [^@]*@@/, "@@") : line));
   return createHash("sha256").update(kept.join("\n")).digest("hex");
+}
+
+// Mirrors FilePath in packages/contract/src/review.ts, including its UTF-16 length limits.
+function reviewablePath(path: string): boolean {
+  return (
+    path.length > 0 &&
+    path.length <= 4096 &&
+    path.isWellFormed() &&
+    !path.startsWith("/") &&
+    !/^[a-z]:/i.test(path) &&
+    !path.includes("\\") &&
+    !Array.from(path).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) &&
+    !/[\u0080-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u206f\ufeff]/u.test(path) &&
+    path
+      .split("/")
+      .every(
+        (part) =>
+          part.length <= 255 &&
+          part !== "" &&
+          part !== "." &&
+          part !== ".." &&
+          ![".git", "git~1"].includes(part.toLowerCase().replace(/[. ]+$/, "")),
+      )
+  );
+}
+
+function sha256(bytes: Buffer | string): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+// Allow the 256 MiB revision budget plus 2 MiB for up to 20,000 batch headers and terminators.
+const REVIEW_BUFFER = (256 + 2) * 1024 * 1024;
+
+// A recursive diff of two commits without rename detection has one path per record.
+const RAW_HEADER = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([ADMT])$/;
+
+function hashBlobLines(repo: Repo, cwd: string, head: string, prefixes: Map<string, string[]>, lines: Buffer[]): void {
+  if (!prefixes.size) return;
+  const input = Buffer.from(`${[...prefixes.keys()].join("\n")}\n`);
+  const { code, stdout } = gitBytes(repo, ["cat-file", "--batch"], { cwd, input, maxBuffer: REVIEW_BUFFER });
+  const failure = () => new WtError(69, `Could not read the blobs for ${head}.`);
+  if (code !== 0) throw failure();
+  let pos = 0;
+  for (const [oid, uses] of prefixes) {
+    const newline = stdout.indexOf(10, pos);
+    if (newline < 0) throw failure();
+    const header = stdout.toString("latin1", pos, newline);
+    const match = /^([0-9a-f]+) blob (0|[1-9][0-9]*)$/.exec(header);
+    if (!match || match[1] !== oid) throw failure();
+    const size = Number(match[2]);
+    const end = newline + 1 + size;
+    if (!Number.isSafeInteger(size) || end >= stdout.length || stdout[end] !== 10) throw failure();
+    const hex = sha256(stdout.subarray(newline + 1, end));
+    for (const prefix of uses) lines.push(Buffer.from(`${prefix}${hex}\n`));
+    pos = end + 1;
+  }
+  if (pos !== stdout.length) throw failure();
+}
+
+/** The recense revision digest, or null when recense cannot represent a changed path. */
+export function reviewDiffDigest(repo: Repo, base: string, head: string): string | null {
+  const cwd = repo.callerTop ?? repo.mainRoot;
+  const { code, stdout } = gitBytes(
+    repo,
+    ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", "--ignore-submodules=none", base, head],
+    { cwd, maxBuffer: REVIEW_BUFFER },
+  );
+  const failure = () => new WtError(69, `Could not read the diff for ${head}.`);
+  if (code !== 0) throw failure();
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const lines: Buffer[] = [];
+  const prefixes = new Map<string, string[]>();
+  let pos = 0;
+  while (pos < stdout.length) {
+    const headerEnd = stdout.indexOf(0, pos);
+    const pathEnd = stdout.indexOf(0, headerEnd + 1);
+    if (headerEnd < 0 || pathEnd < 0) throw failure();
+    const record = RAW_HEADER.exec(stdout.toString("latin1", pos, headerEnd));
+    if (!record) throw failure();
+    const [, oldMode, newMode, oldOid = "", newOid = "", status] = record;
+    if (
+      oldOid.length !== newOid.length ||
+      (oldMode === "000000") !== (status === "A") ||
+      (newMode === "000000") !== (status === "D") ||
+      (oldMode === "000000") !== /^0+$/.test(oldOid) ||
+      (newMode === "000000") !== /^0+$/.test(newOid)
+    )
+      throw failure();
+    let path: string;
+    try {
+      path = decoder.decode(stdout.subarray(headerEnd + 1, pathEnd));
+    } catch {
+      return null;
+    }
+    if (!reviewablePath(path)) return null;
+    for (const [side, mode, oid] of [
+      ["old", oldMode, oldOid],
+      ["new", newMode, newOid],
+    ] as const) {
+      if (mode === "000000") continue;
+      const prefix = `${path}\t${side}\t`;
+      if (mode === "160000") {
+        const hex = sha256(`Subproject commit ${oid}\n`);
+        lines.push(Buffer.from(`${prefix}${hex}\n`));
+      } else {
+        const uses = prefixes.get(oid);
+        if (uses) uses.push(prefix);
+        else prefixes.set(oid, [prefix]);
+      }
+    }
+    pos = pathEnd + 1;
+  }
+
+  hashBlobLines(repo, cwd, head, prefixes, lines);
+  return sha256(Buffer.concat(lines.sort(Buffer.compare)));
 }

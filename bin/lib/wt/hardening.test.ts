@@ -18,6 +18,7 @@ import {
   type Fixture,
   fakeCalls,
   fakeGithubOrigin,
+  fixtureReviewDiff,
   githubPage,
   gitIn,
   installFake,
@@ -110,9 +111,11 @@ function createRules(stdout: string): FakeRule[] {
 let headSha = "";
 function mscenario(fn: Scenario): Promise<void> {
   return scenario((ctx) => {
-    headSha = gitIn(ctx.fx.main, "rev-parse", "HEAD");
+    headSha = commitFile(ctx.fx.main, "pr.txt", "reviewed\n");
     gitIn(ctx.fx.main, "push", "--quiet", "origin", `${headSha}:refs/pull/7/head`);
-    installFakeRecense(ctx.env, headSha, [approvedReview(BRANCH, headSha)]);
+    installFakeRecense(ctx.env, headSha, [
+      approvedReview(BRANCH, headSha, fixtureReviewDiff(ctx.fx.main, "origin/main", headSha)),
+    ]);
     return fn(ctx);
   });
 }

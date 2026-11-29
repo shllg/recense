@@ -1219,23 +1219,24 @@ export function prMerge(
   closingGuard(repo, branch, `${subject}\n\n${o.body}`, false);
   checkMergeBase(repo, n, sha);
   const approved = commitSha(o.approvedHead ?? sha);
-  const approval = readApproval(repo, branch, approved);
+  if (approved !== sha) {
+    const head = gitTry(repo, ["--no-replace-objects", "cat-file", "-t", approved]);
+    if (head.code !== 0 || head.stdout !== "commit") {
+      throw new WtError(1, "The approved head commit is not available locally. Nothing was merged.");
+    }
+  }
+  const approval = readApproval(repo, branch, approved, "origin/main");
   if (!approval.ok) {
     throw new WtError(
       1,
       `recense shows no approval of ${approved} on ${branch}: ${approval.reason}. Nothing was merged.`,
     );
   }
-  if (approved !== sha) {
-    const head = gitTry(repo, ["--no-replace-objects", "cat-file", "-t", approved]);
-    if (head.code !== 0 || head.stdout !== "commit") {
-      throw new WtError(1, "The approved head commit is not available locally. Nothing was merged.");
-    }
-    if (
-      changeDigest(repo, "refs/remotes/origin/main", approved) !== changeDigest(repo, "refs/remotes/origin/main", sha)
-    ) {
-      throw new WtError(1, "The pull request head changes the approved change. Nothing was merged.");
-    }
+  if (
+    approved !== sha &&
+    changeDigest(repo, "refs/remotes/origin/main", approved) !== changeDigest(repo, "refs/remotes/origin/main", sha)
+  ) {
+    throw new WtError(1, "The pull request head changes the approved change. Nothing was merged.");
   }
   const closingPr = githubClosingGuard(repo, branch, n, "merge", identity, now);
   const closingBody = prText(closingPr, "body");

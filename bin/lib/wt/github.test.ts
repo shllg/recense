@@ -25,6 +25,7 @@ import {
   type Fixture,
   fakeCalls,
   fakeGithubOrigin,
+  fixtureReviewDiff,
   gitIn,
   installFake,
   installFakeRecense,
@@ -901,9 +902,13 @@ let headSha = SHA;
 
 /** Makes a commit on top of HEAD without moving HEAD and publishes it as refs/pull/7/head. */
 function publishHead(ctx: Ctx): void {
-  headSha = gitIn(ctx.fx.main, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "pr head");
+  gitIn(ctx.fx.main, "switch", "--quiet", "--detach");
+  headSha = commitFile(ctx.fx.main, "pr.txt", "reviewed\n", "pr head");
+  gitIn(ctx.fx.main, "switch", "--quiet", "-");
   gitIn(ctx.fx.main, "push", "--quiet", "--force", "origin", `${headSha}:refs/pull/7/head`);
-  installFakeRecense(ctx.env, headSha, [approvedReview(BRANCH, headSha)]);
+  installFakeRecense(ctx.env, headSha, [
+    approvedReview(BRANCH, headSha, fixtureReviewDiff(ctx.fx.main, "origin/main", headSha)),
+  ]);
 }
 
 /** A scenario whose HEAD already has a published PR head. */
@@ -1072,6 +1077,24 @@ test("pr merge refuses an unapproved head before the GitHub merge call", () =>
     assert.deepEqual(mergeCalls(ctx.env), []);
   }));
 
+test("pr merge refuses a waiting answer or an approved revision without a diff", () =>
+  mscenario((ctx) => {
+    const diff = fixtureReviewDiff(ctx.fx.main, "origin/main", headSha);
+    const item = approvedReview(BRANCH, headSha, diff);
+    installFake(ctx.env, "gh", mergeOkRules());
+    for (const [review, reason] of [
+      [{ ...item, answerWaiting: true }, `an owner answer is waiting in review ${item.id}`],
+      [approvedReview(BRANCH, headSha), "the approved revision shows no diff"],
+    ] as const) {
+      installFakeRecense(ctx.env, headSha, [review]);
+      assert.throws(() => prMerge(ctx.repo, MERGE_ARGS), {
+        code: 1,
+        message: `recense shows no approval of ${headSha} on ${BRANCH}: ${reason}. Nothing was merged.`,
+      });
+      assert.deepEqual(mergeCalls(ctx.env), []);
+    }
+  }));
+
 test("pr merge needs the original approved commit locally to compare the change", () =>
   mscenario((ctx) => {
     installFake(ctx.env, "gh", mergeOkRules());
@@ -1081,6 +1104,7 @@ test("pr merge needs the original approved commit locally to compare the change"
       message: "The approved head commit is not available locally. Nothing was merged.",
     });
     assert.deepEqual(mergeCalls(ctx.env), []);
+    assert.deepEqual(fakeCalls(ctx.env, "recense"), []);
   }));
 
 for (const changed of [false, true]) {
@@ -1097,10 +1121,11 @@ for (const changed of [false, true]) {
       headSha = gitIn(main, "rev-parse", "HEAD");
       assert.notEqual(headSha, approved);
       gitIn(main, "push", "-q", "origin", `${headSha}:refs/pull/7/head`);
+      const item = approvedReview(BRANCH, approved, fixtureReviewDiff(main, "origin/main", approved));
       // A local history graft hides the merge base from a replacement-aware diff.
       gitIn(main, "replace", "--graft", approved);
       installFake(ctx.env, "gh", mergeOkRules());
-      installFakeRecense(ctx.env, approved, [approvedReview(BRANCH, approved)]);
+      installFakeRecense(ctx.env, approved, [item]);
       const invoke = () =>
         commands.pr?.({
           repo: ctx.repo,
@@ -1128,6 +1153,14 @@ for (const changed of [false, true]) {
         });
         assert.deepEqual(mergeCalls(ctx.env), []);
       } else {
+        const wrong = approvedReview(BRANCH, approved, { ...item.approved.diff, digest: "0".repeat(64) });
+        installFakeRecense(ctx.env, approved, [wrong]);
+        await assert.rejects(async () => invoke(), {
+          code: 1,
+          message: `recense shows no approval of ${approved} on ${BRANCH}: the approved revision shows a different diff than this commit has against origin/main. Nothing was merged.`,
+        });
+        assert.deepEqual(mergeCalls(ctx.env), []);
+        installFakeRecense(ctx.env, approved, [item]);
         await invoke();
         const [call] = mergeCalls(ctx.env);
         assert.ok(call);
@@ -1146,7 +1179,9 @@ function fixerMergeScenario(fn: (ctx: Ctx) => Promise<void>, mergeWarning = ""):
   return scenario(
     async (ctx) => {
       publishHead(ctx);
-      installFakeRecense(ctx.env, headSha, [approvedReview(FIXER_BRANCH, headSha)]);
+      installFakeRecense(ctx.env, headSha, [
+        approvedReview(FIXER_BRANCH, headSha, fixtureReviewDiff(ctx.fx.main, "origin/main", headSha)),
+      ]);
       gitIn(ctx.fx.main, "push", "--quiet", "origin", `${headSha}:refs/heads/${FIXER_BRANCH}`);
       installFake(
         ctx.env,
@@ -1407,7 +1442,9 @@ test("pr merge --pr works from a matching linked worktree", () =>
   mscenario(
     (ctx) => {
       const wt = setup(ctx.repo, { branch: "feat-b", busy: new Set<number>() }).path;
-      installFakeRecense(ctx.env, headSha, [approvedReview("feat-b", headSha)]);
+      installFakeRecense(ctx.env, headSha, [
+        approvedReview("feat-b", headSha, fixtureReviewDiff(ctx.fx.main, "origin/main", headSha)),
+      ]);
       installFake(
         ctx.env,
         "gh",
@@ -1525,6 +1562,9 @@ test("pr create and pr merge refuse a branch built on unpushed local main, and p
       assert.equal(gitIn(ctx.fx.origin, "rev-parse", "main") === gitIn(ctx.fx.main, "rev-parse", "main"), false);
 
       gitIn(ctx.fx.main, "push", "--quiet", "origin", "main");
+      installFakeRecense(ctx.env, headSha, [
+        approvedReview(BRANCH, headSha, fixtureReviewDiff(ctx.fx.main, "origin/main", headSha)),
+      ]);
       installFake(ctx.env, "gh", [...createRules(`${CREATED_URL}\n`), ...mergeOkRules()]);
       assert.equal(prCreate(repo, { title: "T", body: "B", draft: false }).trim(), CREATED_URL);
       assert.equal(prMerge(repo, MERGE_ARGS), `MERGED ${MERGE_SHA}`);

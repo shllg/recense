@@ -1,23 +1,30 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative } from "node:path";
 import { test } from "node:test";
 import { assertRecenseEnv, readApproval, recenseProgram } from "./approval.ts";
+import { reviewDiffDigest } from "./digest.ts";
+import { runBytes } from "./proc.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
 import {
   approvedReview,
+  commitFile,
   fakeCalls,
+  fixtureReviewDiff,
   gitIn,
   installFake,
   installFakeRecense,
   makeFixture,
   makeTestEnv,
   runWt,
+  scriptedAddition,
   type TestEnv,
 } from "./test-support.ts";
 
 const sha = "a".repeat(40);
 const branch = "feat-a";
+const anotherId = "face0000-0000-4000-8000-000000000002";
 const approved = approvedReview(branch, sha);
 const stale = { ...approved, newest: { revision: 2, head: "b".repeat(40) } };
 const published = { ...approved, state: "open", approved: null };
@@ -33,17 +40,187 @@ function scenario(fn: (env: TestEnv, repo: Repo) => void): void {
   }
 }
 
-test("approval checks every item and accepts a current approval on this branch", () =>
+test("approval matches added, deleted, edited and renamed paths, symlink, binary and gitlink sides", () =>
   scenario((env, repo) => {
-    installFakeRecense(env, sha, [otherBranch, published, stale, approved]);
-    assert.deepEqual(readApproval(repo, branch, sha), { ok: true, reviewId: approved.id, revision: 1 });
-    assert.deepEqual(fakeCalls(env, "recense"), [["ls", "--json", "--head", sha]]);
+    const cwd = repo.mainRoot;
+    for (const name of ["remove", "modify", "before"]) writeFileSync(join(cwd, name), name);
+    gitIn(cwd, "add", ".");
+    gitIn(cwd, "commit", "-qm", "base");
+    const base = gitIn(cwd, "rev-parse", "HEAD");
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    rmSync(join(cwd, "remove"));
+    renameSync(join(cwd, "before"), join(cwd, "after"));
+    writeFileSync(join(cwd, "modify"), "modified");
+    writeFileSync(join(cwd, "added"), "added");
+    writeFileSync(join(cwd, "binary"), Buffer.from([0, 0xff, 10, 13]));
+    symlinkSync("added", join(cwd, "link"));
+    gitIn(cwd, "add", "-A");
+    gitIn(cwd, "update-index", "--add", "--cacheinfo", `160000,${base},submodule`);
+    gitIn(cwd, "commit", "-qm", "change");
+    const head = gitIn(cwd, "rev-parse", "HEAD");
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.equal(diff.files, 8);
+    const item = approvedReview(branch, head, diff);
+    const mismatch = { ...approvedReview(branch, head, { ...diff, digest: "0".repeat(64) }), id: anotherId };
+    installFakeRecense(env, head, [
+      published,
+      stale,
+      { ...item, branch: "feat-b", answerWaiting: true },
+      mismatch,
+      item,
+    ]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), { ok: true, reviewId: item.id, revision: 1 });
+    assert.deepEqual(fakeCalls(env, "recense"), [["ls", "--json", "--head", head]]);
+  }));
+
+test("approval hashes the literal line for a single added file", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    gitIn(cwd, "commit", "--allow-empty", "-qm", "base");
+    const base = gitIn(cwd, "rev-parse", "HEAD");
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    const head = commitFile(cwd, "one", "abc");
+    // SHA-256("abc"), as lowercase hex in the literal UTF-8 line.
+    const line = Buffer.from("one\tnew\tba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n");
+    const digest = createHash("sha256").update(line).digest("hex");
+    const item = approvedReview(branch, head, { files: 1, digest });
+    const lookup = () => readApproval(repo, branch, head, "origin/main");
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(lookup(), { ok: true, reviewId: item.id, revision: 1 });
+    assert.equal(
+      reviewDiffDigest(repo, base, base),
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+
+    for (const [diff, reason] of [
+      [{ files: 0, digest }, "the approved revision shows no diff"],
+      [
+        { files: 1, digest: "0".repeat(64) },
+        "the approved revision shows a different diff than this commit has against origin/main",
+      ],
+    ] as const) {
+      installFakeRecense(env, head, [approvedReview(branch, head, diff)]);
+      assert.deepEqual(lookup(), { ok: false, reason });
+    }
+  }));
+
+test("the review digest rejects failed Git reads and malformed raw or batch output", () =>
+  scenario((env, repo) => {
+    rmSync(join(env.fakeBin, "git"));
+    const { raw, batch } = scriptedAddition;
+    const base = "b".repeat(40);
+    const digest = () => reviewDiffDigest(repo, base, sha);
+    const failDiff = { code: 69, message: `Could not read the diff for ${sha}.` };
+    for (const reply of [
+      { code: 1 },
+      { stdout: raw.slice(0, -1) },
+      { stdout: raw.slice(0, raw.indexOf("\0") + 1) },
+      { stdout: raw.replace(" A\0", " R100\0") },
+      { stdout: raw.replace("100644", "invalid") },
+      { stdout: `${raw}trailing` },
+    ]) {
+      installFake(env, "git", [{ match: ["diff-tree"], ...reply }]);
+      assert.throws(digest, failDiff);
+    }
+    for (const reply of [
+      { code: 1 },
+      { stdout: batch.replace("blob 0", "missing") },
+      { stdout: batch.replace("blob", "tree") },
+      { stdout: batch.replace(/^[0-9a-f]+/, base) },
+      { stdout: batch.replace("blob 0", "blob 2") },
+      { stdout: batch.slice(0, -1) },
+      { stdout: `${batch}\n` },
+    ]) {
+      installFake(env, "git", [
+        { match: ["diff-tree"], stdout: raw },
+        { match: ["cat-file", "--batch"], ...reply },
+      ]);
+      assert.throws(digest, { code: 69, message: `Could not read the blobs for ${sha}.` });
+    }
+  }));
+
+test("approval refuses a waiting answer on the branch, preferring the candidate's id", () =>
+  scenario((env, repo) => {
+    const other = { ...published, id: anotherId, answerWaiting: true };
+    for (const answerWaiting of [false, true]) {
+      installFakeRecense(env, sha, [other, { ...approved, answerWaiting }]);
+      assert.deepEqual(readApproval(repo, branch, sha, "origin/main"), {
+        ok: false,
+        reason: `an owner answer is waiting in review ${answerWaiting ? approved.id : other.id}`,
+      });
+    }
+  }));
+
+test("approval distinguishes missing CLI fields from unknown server values on any candidate", () =>
+  scenario((env, repo) => {
+    const lookup = () => readApproval(repo, branch, sha, "origin/main");
+    const waiting = { ...approved, answerWaiting: true };
+    for (const source of ["on PATH", "in RECENSE_BIN"]) {
+      if (source === "in RECENSE_BIN") process.env.RECENSE_BIN = join(env.fakeBin, "recense");
+      for (const item of [
+        { ...approved, answerWaiting: undefined },
+        { ...approved, approved: { revision: 1, head: sha } },
+      ]) {
+        installFakeRecense(env, sha, [waiting, item]);
+        assert.throws(lookup, {
+          code: 69,
+          message: `The recense ${source} is too old to report approved diffs and waiting answers; it needs 0.20.0 or later. Update it, or set RECENSE_BIN.`,
+        });
+      }
+    }
+    for (const item of [
+      { ...approved, answerWaiting: null },
+      { ...approved, approved: { ...approved.approved, diff: null } },
+    ]) {
+      installFakeRecense(env, sha, [approved, { ...item, id: anotherId }]);
+      assert.throws(lookup, {
+        code: 69,
+        message: `recense did not report the approved diff or a waiting answer for review ${anotherId}. Update recense, and any hub it uses, to 0.20.0 or later.`,
+      });
+      installFakeRecense(env, sha, [item, waiting]);
+      assert.deepEqual(lookup(), { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` });
+    }
+  }));
+
+test("approval requires the local commit and its merge base only for a candidate", () =>
+  scenario((env, repo) => {
+    installFakeRecense(env, sha, [approved]);
+    assert.throws(() => readApproval(repo, branch, sha, "main"), {
+      code: 69,
+      message: `The commit ${sha} is not available locally. Run bin/wt fetch.`,
+    });
+    const head = commitFile(repo.mainRoot, "one", "one");
+    installFakeRecense(env, head, [approvedReview(branch, head)]);
+    assert.throws(() => readApproval(repo, branch, head, "origin/main"), {
+      code: 69,
+      message: `bin/wt found no merge base of ${head} with origin/main.`,
+    });
+  }));
+
+test("approval refuses paths rejected by FilePath or strict UTF-8 decoding", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    const base = commitFile(cwd, "file", "blob");
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    const oid = gitIn(cwd, "rev-parse", "HEAD:file");
+    for (const name of [Buffer.from("bad\\name"), Buffer.from([0xff]), Buffer.from("\ufeffname")]) {
+      const input = Buffer.concat([Buffer.from(`100644 blob ${oid}\t`), name, Buffer.from([0])]);
+      const tree = runBytes("git", ["mktree", "-z"], { cwd, input });
+      assert.equal(tree.code, 0, tree.stderr);
+      const head = gitIn(cwd, "commit-tree", tree.stdout.toString().trim(), "-p", base, "-m", "path");
+      installFakeRecense(env, head, [approvedReview(branch, head, scriptedAddition.diff)]);
+      assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+        ok: false,
+        reason: "this commit's diff has a path recense cannot show",
+      });
+    }
   }));
 
 test("approval reports the first applicable reason", () =>
   scenario((env, repo) => {
     for (const [items, reason] of [
       [[otherBranch, published, stale], "a newer revision was published after the approval"],
+      [[{ ...published, answerWaiting: undefined, newest: { head: sha, revision: 1 } }], "published, not approved"],
       [[otherBranch, published], "published, not approved"],
       [[{ ...approved, state: "settled" }], "published, not approved"],
       [[otherBranch, { ...approved, branch: null }], "the review of this commit names another branch"],
@@ -51,7 +228,7 @@ test("approval reports the first applicable reason", () =>
       [[], "no review of this commit"],
     ] as const) {
       installFakeRecense(env, sha, [...items]);
-      assert.deepEqual(readApproval(repo, branch, sha), { ok: false, reason });
+      assert.deepEqual(readApproval(repo, branch, sha, "origin/main"), { ok: false, reason });
     }
   }));
 
@@ -64,6 +241,20 @@ test("approval rejects malformed JSON and a malformed row even after a valid app
       { ...approved, id: "review" },
       { ...approved, branch: 3 },
       { ...approved, state: null },
+      { ...approved, answerWaiting: 1 },
+      { ...approved, answerWaiting: "false" },
+      ...["approved", "newest"].flatMap((key) =>
+        [
+          false,
+          [],
+          {},
+          { digest: "0".repeat(64) },
+          { files: 1 },
+          { files: 1, digest: "A".repeat(64) },
+          { files: 1, digest: "a".repeat(63) },
+          ...[-1, 1.5, 10001, "1"].map((files) => ({ files, digest: "a".repeat(64) })),
+        ].map((diff) => ({ ...approved, [key]: { ...approved.approved, diff } })),
+      ),
       { ...approved, newest: undefined },
       { ...approved, approved: undefined },
       { ...approved, newest: { revision: 0, head: sha } },
@@ -73,7 +264,7 @@ test("approval rejects malformed JSON and a malformed row even after a valid app
       badLists.push(JSON.stringify({ items: [approved, invalid] }));
     for (const stdout of badLists) {
       installFake(env, "recense", [{ stdout }]);
-      assert.throws(() => readApproval(repo, branch, sha), {
+      assert.throws(() => readApproval(repo, branch, sha, "origin/main"), {
         code: 69,
         message: "recense returned a review list bin/wt cannot read.",
       });
@@ -82,8 +273,8 @@ test("approval rejects malformed JSON and a malformed row even after a valid app
 
 test("approval validates the SHA first, then requires an installed executable", () =>
   scenario((env, repo) => {
-    const lookup = () => readApproval(repo, branch, sha);
-    assert.throws(() => readApproval(repo, branch, "short"), { code: 2, message: "Invalid commit id." });
+    const lookup = () => readApproval(repo, branch, sha, "origin/main");
+    assert.throws(() => readApproval(repo, branch, "short", "origin/main"), { code: 2, message: "Invalid commit id." });
     const missing = "recense is not on PATH. Install recense, or set RECENSE_BIN to its absolute path.";
     assert.throws(lookup, { code: 69, message: missing });
     installFake(env, "recense", [{ code: 127 }]);
@@ -101,7 +292,7 @@ test("approval validates the SHA first, then requires an installed executable", 
 
 test("approval maps old recense, timeout and other failures to dependency errors", () =>
   scenario((env, repo) => {
-    const lookup = () => readApproval(repo, branch, sha);
+    const lookup = () => readApproval(repo, branch, sha, "origin/main");
     installFake(env, "recense", [{ code: 2, stderr: "Usage: recense ls [--json].\n" }]);
     for (const source of ["on PATH", "in RECENSE_BIN"]) {
       if (source === "in RECENSE_BIN") process.env.RECENSE_BIN = join(env.fakeBin, "recense");
@@ -131,10 +322,10 @@ test("approval runs the selected shim by its invoked name from HOME and honors R
     installFakeRecense(env, sha, [approved]);
     process.env.PATH = ["", relative(process.cwd(), env.fakeBin), env.home, env.fakeBin].join(delimiter);
     assert.equal(recenseProgram([repo.mainRoot]), selected);
-    assert.deepEqual(readApproval(repo, branch, sha), { ok: false, reason: "no review of this commit" });
+    assert.deepEqual(readApproval(repo, branch, sha, "origin/main"), { ok: false, reason: "no review of this commit" });
     process.env.RECENSE_BIN = selected;
     process.env.PATH = env.fakeBin;
-    assert.deepEqual(readApproval(repo, branch, sha), { ok: false, reason: "no review of this commit" });
+    assert.deepEqual(readApproval(repo, branch, sha, "origin/main"), { ok: false, reason: "no review of this commit" });
     assert.deepEqual(fakeCalls(env, "recense"), []);
   }));
 
@@ -145,7 +336,7 @@ test("approval refuses executables in the repository, including through a symlin
     symlinkSync(executable, join(env.fakeBin, "recense"));
     for (const override of ["", executable]) {
       process.env.RECENSE_BIN = override;
-      assert.throws(() => readApproval(repo, branch, sha), {
+      assert.throws(() => readApproval(repo, branch, sha, "origin/main"), {
         code: 69,
         message:
           "The recense program lies inside this repository. bin/wt reads approvals only through an installed recense.",
@@ -174,7 +365,7 @@ test("approval rejects the effective folders in the repository or under a symlin
       if (name === "XDG_DATA_HOME" && process.platform === "darwin") continue;
       for (const path of [repo.mainRoot, join(repo.worktreesDir, branch, ".wt/home"), alias, join(alias, "new")]) {
         process.env[name] = path;
-        assert.throws(() => readApproval(repo, branch, sha), folderRefusal(folder));
+        assert.throws(() => readApproval(repo, branch, sha, "origin/main"), folderRefusal(folder));
       }
       process.env[name] = `${repo.mainRoot}-other`;
       assert.doesNotThrow(() => assertRecenseEnv([repo.mainRoot]));
@@ -247,8 +438,8 @@ test("approval command checks HEAD or an explicit head in a linked worktree", as
     const wt = join(resolveRepo(main).worktreesDir, branch);
     gitIn(main, "worktree", "add", "-q", "-b", branch, wt);
     const launcher = join(main, "bin/wt");
-    const head = gitIn(wt, "rev-parse", "HEAD");
-    const item = approvedReview(branch, head);
+    const head = commitFile(wt, "one", "one");
+    const item = approvedReview(branch, head, fixtureReviewDiff(wt, "origin/main", head));
     installFakeRecense(env, head, [item]);
     assert.deepEqual(await runWt(launcher, ["approval"], { cwd: wt }), {
       code: 0,
@@ -294,17 +485,43 @@ test("approval in the main checkout requires and checks the given branch and hea
       stdout: "",
       stderr: "Invalid commit id.\n",
     });
-    installFakeRecense(env, sha, [approved]);
-    assert.deepEqual(await query("--branch", branch, "--head", sha), {
+    commitFile(main, "local", "local main");
+    gitIn(main, "checkout", "-qb", branch);
+    const head = commitFile(main, "one", "one");
+    const args = ["--branch", branch, "--head", head];
+    const item = approvedReview(branch, head, fixtureReviewDiff(main, "main", head));
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(await query(...args, "--onto", "main"), {
       code: 0,
-      stdout: `approved ${sha} review ${approved.id} revision 1\n`,
+      stdout: `approved ${head} review ${item.id} revision 1\n`,
       stderr: "",
     });
-    assert.deepEqual(await query("--branch", "feat-b", "--head", sha), {
+    assert.deepEqual(await query(...args), {
+      code: 1,
+      stdout: "not approved: the approved revision shows a different diff than this commit has against origin/main\n",
+      stderr: "",
+    });
+    assert.deepEqual(await query(...args, "--onto", "topic"), {
+      code: 2,
+      stdout: "",
+      stderr: "--onto must be origin/main or main.\n",
+    });
+    assert.deepEqual(await query("--branch", "feat-b", "--head", head), {
       code: 1,
       stdout: "not approved: the review of this commit names another branch\n",
       stderr: "",
     });
+    for (const answerWaiting of [true, false]) {
+      installFakeRecense(env, head, [
+        { ...item, answerWaiting },
+        { ...item, id: anotherId, state: "open", approved: null, answerWaiting: true },
+      ]);
+      assert.deepEqual(await query(...args), {
+        code: 1,
+        stdout: `not approved: an owner answer is waiting in review ${answerWaiting ? item.id : anotherId}\n`,
+        stderr: "",
+      });
+    }
   } finally {
     env.cleanup();
   }
@@ -316,7 +533,7 @@ test("approval refuses programs and state in a linked worktree outside the main 
     gitIn(repo.mainRoot, "commit", "--allow-empty", "-qm", "init");
     gitIn(repo.mainRoot, "worktree", "add", "-q", "-b", branch, linked);
     installFakeRecense(env, sha, [approved]);
-    const lookup = () => readApproval(repo, branch, sha);
+    const lookup = () => readApproval(repo, branch, sha, "origin/main");
     const executable = join(linked, "recense");
     process.env.RECENSE_BIN = executable;
     writeFileSync(executable, "#!/bin/sh\nexit 7\n", { mode: 0o755 });
@@ -351,7 +568,7 @@ test("approval stops before calling recense if it cannot list the worktrees", ()
   scenario((env, repo) => {
     installFakeRecense(env, sha, [approved]);
     rmSync(join(env.fakeBin, "git"));
-    assert.throws(() => readApproval(repo, branch, sha), {
+    assert.throws(() => readApproval(repo, branch, sha, "origin/main"), {
       code: 69,
       message: "Could not determine this repository's worktree paths. bin/wt cannot check the approval.",
     });

@@ -9,6 +9,7 @@ import {
   approvedReview,
   commitFile,
   fakeCalls,
+  fixtureReviewDiff,
   gitIn,
   installFake,
   installFakeRecense,
@@ -237,7 +238,7 @@ test("land prints the landed commit on stdout and the stale build note on stderr
   const branch = "feat-a";
   const wt = setup(repo, { branch, busy: new Set<number>() }).path;
   const head = commitFile(wt, "a.txt", "a\n");
-  installFakeRecense(env, head, [approvedReview(branch, head)]);
+  installFakeRecense(env, head, [approvedReview(branch, head, fixtureReviewDiff(wt, "main", head))]);
   writeManifest(env.root, repo, first);
 
   const result = await capture("land", resolveRepo(wt), [

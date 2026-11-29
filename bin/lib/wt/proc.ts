@@ -123,7 +123,7 @@ export function run(cmd: string, args: string[], opts: RunOptions): RunResult {
 export function runBytes(
   cmd: string,
   args: string[],
-  opts: { cwd: string; input?: Buffer; timeoutMs?: number; gitNoLazyFetch?: boolean },
+  opts: { cwd: string; input?: Buffer; maxBuffer?: number; timeoutMs?: number; gitNoLazyFetch?: boolean },
 ): RunBytesResult {
   const r = spawnSync(cmd, args, {
     cwd: opts.cwd,
@@ -132,7 +132,7 @@ export function runBytes(
     encoding: "buffer",
     timeout: opts.timeoutMs,
     killSignal: "SIGKILL",
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
     stdio: "pipe",
   });
   const stdout = Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.alloc(0);

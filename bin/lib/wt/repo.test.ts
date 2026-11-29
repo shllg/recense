@@ -40,6 +40,7 @@ import {
   makeTestEnv,
   runLauncher,
   runWt,
+  scriptedAddition,
   type TestEnv,
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
@@ -485,7 +486,7 @@ for (const supported of [true, false])
       const repo = { mainRoot, commonDir: join(mainRoot, ".git") } as Repo;
       const old = "a".repeat(40),
         target = "b".repeat(40);
-      if (env) installFakeRecense(env, old, [approvedReview("recense-fixture", old)]);
+      if (env) installFakeRecense(env, old, [approvedReview("recense-fixture", old, scriptedAddition.diff)]);
       const spawnSync = childProcess.spawnSync;
       const token = ["gh", "p_", "Ab01".repeat(9)].join("");
       const calls: { command: string; env: NodeJS.ProcessEnv; args: string[] }[] = [];
@@ -545,11 +546,15 @@ for (const supported of [true, false])
             if (args.includes("--is-ancestor")) status = failure === "commit-tree" ? 0 : 1;
             else stdout = target;
           } else if (command === "diff") status = 1;
+          else if (command === "diff-tree" && args.includes("--raw") && args.includes("--ignore-submodules=none"))
+            stdout = scriptedAddition.raw;
           else if (command === "diff-tree") stdout = failure === "commit-tree" ? "" : "synthetic patch";
           else if (command === "worktree")
             stdout = failure === "fetch-local" ? "" : `worktree ${repo.mainRoot}\nbranch refs/heads/main\n`;
           else if (command === "remote") stdout = "synthetic-origin";
           else if (command === "ls-remote") stdout = `${target}\trefs/heads/recense-fixture\n`;
+          else if (command === "cat-file" && args.includes("-t")) stdout = "commit";
+          else if (command === "cat-file" && args.includes("--batch")) stdout = scriptedAddition.batch;
           else if (command === "cat-file") stdout = `${target} commit\n`;
           else if (command === "reflog") stdout = old;
           const encode = (text: string) => (options.encoding === "utf8" ? text : Buffer.from(text));

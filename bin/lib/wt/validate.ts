@@ -62,6 +62,14 @@ export function issueNumber(s: string): number {
   return Number(s);
 }
 
+export type Onto = "origin/main" | "main";
+
+export function ontoFlag(value: string | boolean | undefined): Onto {
+  if (value === undefined) return "origin/main";
+  if (value === "origin/main" || value === "main") return value;
+  throw new WtError(2, "--onto must be origin/main or main.");
+}
+
 export function commitSha(s: string): string {
   if (typeof s !== "string" || !SHA_RE.test(s)) invalid("commit id");
   return s;

@@ -317,10 +317,15 @@ export function gitTry(
 }
 
 /** Runs git with byte input and output, returning failures without throwing. */
-export function gitBytes(repo: Repo, args: string[], opts: { cwd?: string; input?: Buffer } = {}): RunBytesResult {
+export function gitBytes(
+  repo: Repo,
+  args: string[],
+  opts: { cwd?: string; input?: Buffer; maxBuffer?: number } = {},
+): RunBytesResult {
   return runBytes("git", [...GIT_BASE, ...args], {
     cwd: opts.cwd ?? repo.mainRoot,
     input: opts.input,
+    maxBuffer: opts.maxBuffer,
     gitNoLazyFetch: localCommand(args),
   });
 }

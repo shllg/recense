@@ -13,6 +13,7 @@
  * A spawned bin/wt is the real launcher, with the same fake bin directory as its whole PATH.
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -29,7 +30,7 @@ import {
 import net from "node:net";
 import os from "node:os";
 import { delimiter, join } from "node:path";
-import { run } from "./proc.ts";
+import { run, runBytes } from "./proc.ts";
 import { setPortRangeForTests } from "./registry.ts";
 
 export interface TestEnv {
@@ -302,12 +303,69 @@ export function installFake(env: TestEnv, name: string, rules: FakeRule[]): void
   writeFileSync(join(env.fakeBin, `.${name}.state.json`), "{}");
 }
 
-export function approvedReview(branch: string, head: string) {
-  const revision = { revision: 1, head };
+/** Expected listed sides for a fixture, using individual blob reads independently of the batch parser. */
+export function fixtureReviewDiff(cwd: string, target: string, head: string) {
+  const base = gitIn(cwd, "merge-base", target, head);
+  const raw = gitIn(
+    cwd,
+    "diff-tree",
+    "-r",
+    "-z",
+    "--raw",
+    "--no-renames",
+    "--no-abbrev",
+    "--ignore-submodules=none",
+    base,
+    head,
+  );
+  const records = raw.split("\0");
+  if (records.pop() !== "" || records.length % 2) throw new Error("incomplete fixture diff");
+  const lines: Buffer[] = [];
+  for (let i = 0; i < records.length; i += 2) {
+    const [oldMode, newMode, oldOid, newOid] = (records[i] ?? "").slice(1).split(" ");
+    const path = records[i + 1];
+    if (!oldOid || !newOid || !path) throw new Error("missing fixture side");
+    for (const [side, mode, oid] of [
+      ["old", oldMode, oldOid],
+      ["new", newMode, newOid],
+    ] as const) {
+      if (mode === "000000") continue;
+      let bytes: Buffer;
+      if (mode === "160000") bytes = Buffer.from(`Subproject commit ${oid}\n`);
+      else {
+        const blob = runBytes("git", ["cat-file", "blob", oid], { cwd });
+        if (blob.code !== 0) throw new Error(blob.stderr);
+        bytes = blob.stdout;
+      }
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      lines.push(Buffer.from(`${path}\t${side}\t${hash}\n`));
+    }
+  }
+  return {
+    files: records.length / 2,
+    digest: createHash("sha256")
+      .update(Buffer.concat(lines.sort(Buffer.compare)))
+      .digest("hex"),
+  };
+}
+
+// A single added empty file for tests that script the subprocess boundary.
+const emptyOid = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+const emptyHash = createHash("sha256").digest("hex");
+export const scriptedAddition = {
+  input: Buffer.from(`${emptyOid}\n`),
+  raw: `:000000 100644 ${"0".repeat(40)} ${emptyOid} A\0added.txt\0`,
+  batch: `${emptyOid} blob 0\n\n`,
+  diff: { files: 1, digest: createHash("sha256").update(`added.txt\tnew\t${emptyHash}\n`).digest("hex") },
+};
+
+export function approvedReview(branch: string, head: string, diff = { files: 0, digest: emptyHash }) {
+  const revision = { revision: 1, head, diff };
   return {
     id: "face0000-0000-4000-8000-000000000001",
     branch,
     state: "approved",
+    answerWaiting: false,
     newest: revision,
     approved: revision,
   };
