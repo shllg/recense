@@ -1,13 +1,18 @@
 import { type ChartSpec, parseChartSource } from "@recense/contract";
-import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDiagramThemeKey } from "../../lib/use-diagram-theme-key.ts";
 import {
   chartWidth,
+  digitRuns,
+  estimateTextWidth,
   formatChartExact,
   layoutBars,
   layoutLine,
   layoutSparklines,
+  type MeasureText,
   type SeriesLine,
 } from "./chart-layout.ts";
+import { chartTextMeasure, readChartFont, useChartFontGeneration } from "./chart-text.ts";
 
 const seriesClass = (index: number) => `em-chart-s${index + 1}`;
 
@@ -46,73 +51,90 @@ function Trace({ line, index }: { line: SeriesLine; index: number }) {
   );
 }
 
+function Figures({ text }: { text: string }) {
+  return digitRuns(text).map((run, index) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: runs are fixed positions in one formatted string.
+    <tspan key={index} className={run.digits ? "em-chart-digits" : undefined}>
+      {run.text}
+    </tspan>
+  ));
+}
+
 function EndValue({ line }: { line: SeriesLine }) {
   return (
     <text className="em-chart-value" x={line.valueX} y={line.end.y} dominantBaseline="central">
-      {line.value}
+      <Figures text={line.value} />
     </text>
   );
 }
 
-function ChartPlot({ spec, width }: { spec: ChartSpec; width: number }) {
-  if (spec.type === "bar") {
-    const plot = layoutBars(spec, width);
-    return (
-      <Plot width={width} height={plot.height}>
-        <line className="em-chart-rule" x1={0} x2={0} y1={plot.baselineTop} y2={plot.height} />
-        {plot.rows.map(({ heading, bars, barTop }) => (
-          <g key={barTop}>
-            <Heading lines={heading} />
-            {bars.map((bar, index) => (
-              <Fragment key={bar.name}>
-                {bar.path && (
-                  <path className={seriesClass(index)} d={bar.path}>
-                    <title>{bar.title}</title>
-                  </path>
-                )}
-                <text className="em-chart-value" x={bar.valueX} y={bar.valueY} dominantBaseline="central">
-                  {bar.value}
-                </text>
-              </Fragment>
-            ))}
-          </g>
-        ))}
-      </Plot>
-    );
-  }
-  if (spec.type === "line") {
-    const plot = layoutLine(spec, width);
-    return (
-      <Plot width={plot.width} height={plot.height}>
-        {plot.grid.map(({ text, y }) => (
-          <g key={y}>
-            <line className="em-chart-rule" x1={plot.left} x2={plot.right} y1={y} y2={y} />
-            <text className="em-chart-axis" x={plot.tickX} y={y} textAnchor="end" dominantBaseline="central">
-              {text}
-            </text>
-          </g>
-        ))}
-        {plot.labels.map(({ x, lines }) => (
-          <text className="em-chart-axis" key={x} textAnchor="middle">
-            {lines.map(({ text, y }) => (
-              <tspan key={y} x={x} y={y}>
-                {text}
-              </tspan>
-            ))}
-          </text>
-        ))}
-        {plot.lines.map((line, index) => (
-          <Fragment key={line.name}>
-            <Trace line={line} index={index} />
-            {plot.showEndValues && <EndValue line={line} />}
-          </Fragment>
-        ))}
-      </Plot>
-    );
-  }
-  const plot = layoutSparklines(spec, width);
+type PlotProps<T extends ChartSpec["type"] = ChartSpec["type"]> = {
+  spec: Extract<ChartSpec, { type: T }>;
+  width: number;
+  measure: MeasureText;
+};
+
+function BarPlot({ spec, width, measure }: PlotProps<"bar">) {
+  const plot = useMemo(() => layoutBars(spec, width, measure), [spec, width, measure]);
   return (
-    <Plot width={width} height={plot.height}>
+    <Plot width={plot.width} height={plot.height}>
+      <line className="em-chart-rule" x1={0} x2={0} y1={plot.baselineTop} y2={plot.height} />
+      {plot.rows.map(({ heading, bars, barTop }) => (
+        <g key={barTop}>
+          <Heading lines={heading} />
+          {bars.map((bar, index) => (
+            <Fragment key={bar.name}>
+              {bar.path && (
+                <path className={seriesClass(index)} d={bar.path}>
+                  <title>{bar.title}</title>
+                </path>
+              )}
+              <text className="em-chart-value" x={bar.valueX} y={bar.valueY} dominantBaseline="central">
+                <Figures text={bar.value} />
+              </text>
+            </Fragment>
+          ))}
+        </g>
+      ))}
+    </Plot>
+  );
+}
+
+function LinePlot({ spec, width, measure }: PlotProps<"line">) {
+  const plot = useMemo(() => layoutLine(spec, width, measure), [spec, width, measure]);
+  return (
+    <Plot width={plot.width} height={plot.height}>
+      {plot.grid.map(({ text, y }) => (
+        <g key={y}>
+          <line className="em-chart-rule" x1={plot.left} x2={plot.right} y1={y} y2={y} />
+          <text className="em-chart-axis" x={plot.tickX} y={y} textAnchor="end" dominantBaseline="central">
+            <Figures text={text} />
+          </text>
+        </g>
+      ))}
+      {plot.labels.map(({ index, lines, anchor, x }) => (
+        <text className="em-chart-label" key={index} textAnchor={anchor}>
+          {lines.map(({ text, y }) => (
+            <tspan key={y} x={x} y={y}>
+              {text}
+            </tspan>
+          ))}
+        </text>
+      ))}
+      {plot.lines.map((line, index) => (
+        <Fragment key={line.name}>
+          <Trace line={line} index={index} />
+          {plot.showEndValues && <EndValue line={line} />}
+        </Fragment>
+      ))}
+    </Plot>
+  );
+}
+
+function SparklinePlot({ spec, width, measure }: PlotProps<"sparkline">) {
+  const plot = useMemo(() => layoutSparklines(spec, width, measure), [spec, width, measure]);
+  return (
+    <Plot width={plot.width} height={plot.height}>
       {plot.rows.map(({ heading, line }, index) => (
         <g key={line.name}>
           <Heading lines={heading} />
@@ -122,6 +144,12 @@ function ChartPlot({ spec, width }: { spec: ChartSpec; width: number }) {
       ))}
     </Plot>
   );
+}
+
+function ChartPlot({ spec, width, measure }: PlotProps) {
+  if (spec.type === "bar") return <BarPlot spec={spec} width={width} measure={measure} />;
+  if (spec.type === "line") return <LinePlot spec={spec} width={width} measure={measure} />;
+  return <SparklinePlot spec={spec} width={width} measure={measure} />;
 }
 
 function ChartData({ spec }: { spec: ChartSpec }) {
@@ -159,10 +187,25 @@ function ChartData({ spec }: { spec: ChartSpec }) {
 function ChartFigure({ spec }: { spec: ChartSpec }) {
   const figure = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(chartWidth(0));
+  const [hasContentWidth, setHasContentWidth] = useState(false);
+  const generation = useChartFontGeneration();
+  const theme = useDiagramThemeKey();
+  const [font, setFont] = useState<ReturnType<typeof readChartFont>>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reprobe after theme changes and when a folded figure opens.
+  useLayoutEffect(() => {
+    if (!figure.current) return;
+    const next = readChartFont(figure.current, generation);
+    const keepOrUpdate = (previous: typeof font) =>
+      previous?.family === next.family && previous.digit === next.digit ? previous : next;
+    if (keepOrUpdate(font) !== font) setFont(keepOrUpdate);
+  }, [theme, generation, hasContentWidth]);
+  const measure = font ? chartTextMeasure(font.family, font.digit, generation) : estimateTextWidth;
   useLayoutEffect(() => {
     if (!figure.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(chartWidth(entry.contentRect.width));
+      if (!entry) return;
+      setHasContentWidth(entry.contentRect.width > 0);
+      setWidth(chartWidth(entry.contentRect.width));
     });
     observer.observe(figure.current);
     return () => observer.disconnect();
@@ -180,14 +223,14 @@ function ChartFigure({ spec }: { spec: ChartSpec }) {
           ))}
         </ul>
       )}
-      <ChartPlot spec={spec} width={width} />
+      <ChartPlot spec={spec} width={width} measure={measure} />
       <ChartData spec={spec} />
     </figure>
   );
 }
 
 export function ChartBlock({ source }: { source: string }) {
-  const spec = parseChartSource(source);
+  const spec = useMemo(() => parseChartSource(source), [source]);
   if (spec) return <ChartFigure spec={spec} />;
   return (
     <pre className="overflow-x-auto rounded-md bg-sunken p-3.5 font-mono text-13 text-fg-2">
