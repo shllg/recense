@@ -1,6 +1,8 @@
 // Window is a global interface: matchMedia lives on the instance.
 export const matchMedia = window.matchMedia;
 export const getComputedStyle = window.getComputedStyle;
+export const ResizeObserverClass = window.ResizeObserver;
+export const requestAnimationFrame = window.requestAnimationFrame;
 export { omittedHtmlTags as omitted } from "../../../../../../packages/core/src/html-rules.ts";
 export const post = (message: object) => window.parent.postMessage(message, "*");
 

@@ -1404,14 +1404,33 @@ Absent `changes` sends nothing. The bridge accepts only its parent and exactly t
 objects with exactly `index` and `revision`. Indexes must be integers in `[0, parts)`, strictly
 increasing; revisions must be positive safe integers. An invalid message is ignored whole.
 A count different from the bridge's own part count clears all marks. Otherwise marks replace
-the previous ones, preserving reading position. Each marked part gets a violet left line;
-each run of consecutive parts with the same revision starts with `Changed in rev N`.
-Labels live in closed shadow roots and never enter quotes or headings. Diagram marks follow
-the visible diagram host. Both looks show marks with a fixed palette from the last applied
-`recense:theme` mode, defaulting to light (also for custom pages and light-only docs). Light uses
-line `#8b5cf6`, label background `#f5f3ff` and text `#6d28d9`; dark uses line `#a78bfa`,
-background `rgba(139, 92, 246, 0.16)` and text `#c4b5fd`. The line and label use inline important
-styles with a fixed palette. A doc's own CSS or markup can still hide marks or show look-alike
+the previous ones, preserving reading position.
+
+Inside the body, an HTML element is a box if it draws a background, a visible border or a shadow,
+or uses flex, grid or table layout, including their inline variants. A box counts as a widget if
+it holds at most half the parts and none is an h1 or h2. Both tests include the box itself. Each
+part targets its outermost widget, or itself when it has none. Diagram marks follow the visible
+diagram host outside a widget. Consecutive parts with the same target form a block. A marked block
+takes the highest revision among its marked parts. Consecutive marked blocks of one revision form
+a run.
+
+An overlay draws one unbroken 2 px violet bar per run, with a 12 px gap to its leftmost visible
+target. Lists, quotes, figures, fieldsets and details use the outer container's left edge. The bar
+stops at the document's left edge when space is tight. It starts at the label or first laid-out
+target and ends at the last laid-out target's bottom. The History icon and `Changed in rev N` sit
+in a rounded monospace label 6 px above the first target, or 14 px above a heading. The label
+usually precedes the target. It goes first inside a summary, caption, legend, td or th, or when the
+target's parent is table, thead, tbody, tfoot, tr, colgroup, details, select, optgroup, ruby or
+picture. A hidden target gets no sibling label. Labels live in closed shadow roots and never enter
+quotes or headings. Bars redraw when marks apply, when the root, body, a target or a sibling label
+resizes, and on the next animation frame after a nested scroll. If either ResizeObserver or
+requestAnimationFrame is unavailable, the bars draw when marks apply.
+
+Both looks use inline important styles and a fixed palette from the last applied `recense:theme`
+mode, defaulting to light (also for custom pages and light-only docs). Light uses line
+`oklch(0.6 0.16 295)`, label background `oklch(0.97 0.02 295)` and text `oklch(0.44 0.14 295)`.
+Dark uses `oklch(0.7 0.13 295)` for line and text and `oklch(0.6 0.16 295 / 0.14)` for the
+background. A doc's own CSS or markup can still hide marks or show look-alike
 ones, so marks are a reading aid, not proof.
 
 HTML diagrams use `<pre class="mermaid">` in both recense's look and custom pages. Only
