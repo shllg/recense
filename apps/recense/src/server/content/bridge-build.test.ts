@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
+import { matchesGlob } from "node:path";
 import { Script } from "node:vm";
-import { LIMITS } from "@recense/contract/rules";
+import { LIMITS } from "@recense/contract";
+import { FRAME_LIMITS } from "@recense/contract/rules";
 import { expect, test } from "vitest";
 import {
   DOC_TERM_LOOKUP_STEPS,
@@ -12,9 +14,9 @@ import { buildBridge, checkBridge, generatedBridge, regenerateBridge } from "../
 import { BRIDGE_SOURCE } from "./bridge.gen.ts";
 
 test("the content path serves exactly the current self-contained strict bridge", async () => {
-  const { generated, source, inputs } = await buildBridge();
+  const { generated, source, inputs, outputImports } = await buildBridge();
   for (const root of ["/", "/src/", "/recense/", "/content/"])
-    expect(() => checkBridge(source, inputs, root), root).not.toThrow();
+    expect(() => checkBridge(source, inputs, outputImports, root), root).not.toThrow();
   const hint = `Regenerate with ${regenerateBridge}`;
   expect(source === BRIDGE_SOURCE, hint).toBe(true);
   expect(generated === (await readFile(generatedBridge, "utf8")), hint).toBe(true);
@@ -28,7 +30,7 @@ test("the content path serves exactly the current self-contained strict bridge",
   const sharedInputs = inputs.filter((input) => !input.startsWith("apps/recense/src/server/content/bridge/"));
   expect(sharedInputs.sort(), hint).toEqual(
     [
-      ...["diagrams", "glossary-form", "issue-refs", "limits", "rules", "url-rules"].map(
+      ...["diagrams", "frame-limits", "glossary-form", "issue-refs", "rules", "url-rules"].map(
         (name) => `packages/contract/src/${name}.ts`,
       ),
       ...[
@@ -46,26 +48,76 @@ test("the content path serves exactly the current self-contained strict bridge",
   );
 });
 
+test("every bridge input is covered by the content-isolation or API rule paths", async () => {
+  const globs: string[] = [];
+  for (const rule of ["content-isolation", "api-and-auth"]) {
+    const file = new URL(`../../../../../.claude/rules/${rule}.md`, import.meta.url);
+    const lines = (await readFile(file, "utf8")).split(/\r?\n/);
+    expect(lines[0], rule).toBe("---");
+    const end = lines.indexOf("---", 1);
+    expect(end, rule).toBeGreaterThan(0);
+    const frontmatter = lines.slice(1, end);
+    const start = frontmatter.indexOf("paths:");
+    expect(start, rule).toBeGreaterThanOrEqual(0);
+    for (const line of frontmatter.slice(start + 1)) {
+      const glob = /^\s+- "([^"]+)"$/.exec(line)?.[1];
+      if (!glob) break;
+      globs.push(glob);
+    }
+  }
+  const { inputs } = await buildBridge();
+  for (const input of inputs) {
+    expect(
+      globs.some((glob) => matchesGlob(input, glob)),
+      `Add ${input} to the content-isolation rule's paths`,
+    ).toBe(true);
+  }
+});
+
 test("the bridge build rejects an absolute path to a bundled input", () => {
   const input = "packages/core/src/links.ts";
-  expect(() => checkBridge(`// /src/${input}`, [input], "/src/")).toThrow(/absolute checkout path/);
+  expect(() => checkBridge(`// /src/${input}`, [input], [], "/src/")).toThrow(/absolute checkout path/);
 });
 
 test("the bridge build rejects a node_modules input", () => {
-  expect(() => checkBridge("void 0;", ["apps/recense/node_modules/example/index.js"], "/src/")).toThrow(
+  expect(() => checkBridge("void 0;", ["apps/recense/node_modules/example/index.js"], [], "/src/")).toThrow(
     /Unexpected HTML bridge dependency/,
   );
 });
 
-test.each(["</script>", "import"])("the bridge build rejects %s in the output", (source) => {
-  expect(() => checkBridge(source, [], "/src/")).toThrow(/unsafe script boundary or import/);
+test.each(["</script>", "import", '"<!--"', '"<ScRiPt"'])("the bridge build rejects %s in the output", (source) => {
+  expect(() => checkBridge(source, [], [], "/src/")).toThrow(/unsafe script boundary or import/);
 });
 
-test("the bundled glossary rules keep the original limits, charges and Unicode folds", () => {
-  const limits = { glossaryTerms: 50, glossaryAliases: 8, glossaryTermChars: 100, glossaryDefinitionChars: 2000 };
-  expect(LIMITS).toMatchObject(limits);
-  for (const [name, value] of Object.entries(limits))
-    expect(Number(new RegExp(`${name}: ([\\de]+),`).exec(BRIDGE_SOURCE)?.[1])).toBe(value);
+test.each([true, false])("the bridge build rejects a metafile output import (external=%s)", (external) => {
+  expect(() =>
+    checkBridge('__require("example");', [], [{ path: "example", kind: "require-call", external }], "/src/"),
+  ).toThrow("Unexpected HTML bridge output import: example");
+});
+
+test("the bridge bundles exactly the limits it reads, with their contract values", () => {
+  expect(FRAME_LIMITS).toEqual({
+    filesPerRevision: 10000,
+    glossaryAliases: 8,
+    glossaryDefinitionChars: 2000,
+    glossaryTermChars: 100,
+    glossaryTerms: 50,
+    headingsPerDoc: 1024,
+    headingTextChars: 200,
+    htmlPartsPerDoc: 10000,
+    pathChars: 4096,
+    prefixSuffixChars: 32,
+    quoteChars: 2000,
+    titleChars: 200,
+  });
+  expect(LIMITS).toMatchObject(FRAME_LIMITS);
+  for (const [name, value] of Object.entries(FRAME_LIMITS))
+    expect(Number(new RegExp(`\\b${name}: ([\\de]+)\\b`).exec(BRIDGE_SOURCE)?.[1]), name).toBe(value);
+  for (const name of Object.keys(LIMITS))
+    if (!Object.hasOwn(FRAME_LIMITS, name)) expect(BRIDGE_SOURCE, name).not.toMatch(new RegExp(`\\b${name}\\b`));
+});
+
+test("the bundled glossary rules keep the original charges and Unicode folds", () => {
   const charges = {
     DOC_TERM_MATCH_STEP_BUDGET,
     DOC_TERM_SEGMENT_STEPS,

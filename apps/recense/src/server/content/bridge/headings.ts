@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract/rules";
+import { FRAME_LIMITS } from "@recense/contract/rules";
 import { cleanDocTitle } from "../../../../../../packages/core/src/clean-doc-title.ts";
 import { HTML_NESTING_LIMIT, HTML_PART_TAGS } from "../../../../../../packages/core/src/html-rules.ts";
 import {
@@ -30,7 +30,7 @@ export function* nodes(root: Node, limit = Infinity) {
     if (nodeType(node) === 1) pending.push(children(node)[Symbol.iterator]());
   }
 }
-export function label(root: Node, maximum: number = LIMITS.headingTextChars, rawBudget = maximum * 4) {
+export function label(root: Node, maximum: number = FRAME_LIMITS.headingTextChars, rawBudget = maximum * 4) {
   let left = rawBudget;
   const parts = [];
   for (const node of nodes(root, rawBudget * 8)) {
@@ -42,7 +42,7 @@ export function label(root: Node, maximum: number = LIMITS.headingTextChars, raw
   }
   return cleanLabel(parts.join(""), maximum, rawBudget);
 }
-export function cleanLabel(text: string, maximum: number = LIMITS.headingTextChars, rawBudget = maximum * 4) {
+export function cleanLabel(text: string, maximum: number = FRAME_LIMITS.headingTextChars, rawBudget = maximum * 4) {
   return cleanDocTitle(text.slice(0, rawBudget), maximum);
 }
 function withinNestingLimit() {
@@ -91,7 +91,7 @@ function collectHeadings() {
     )
       continue;
     found.push({ element: node, label: label(node) });
-    if (found.length === LIMITS.headingsPerDoc) break;
+    if (found.length === FRAME_LIMITS.headingsPerDoc) break;
   }
   return found;
 }
@@ -124,7 +124,7 @@ function collectParts() {
   }
   return found
     .filter((part) => part.nonempty)
-    .slice(0, LIMITS.htmlPartsPerDoc)
+    .slice(0, FRAME_LIMITS.htmlPartsPerDoc)
     .map((part) => part.element);
 }
 

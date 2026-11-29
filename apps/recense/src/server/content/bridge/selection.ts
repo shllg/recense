@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract/rules";
+import { FRAME_LIMITS } from "@recense/contract/rules";
 import { card } from "./card.ts";
 import { diagramSourceShown, diagrams, updateDiagramSource } from "./diagram-source.ts";
 import {
@@ -161,12 +161,12 @@ export function capture(event?: Event) {
   start += selected.length - selected.trimStart().length;
   end -= selected.length - selected.trimEnd().length;
   const quote = value.text.slice(start, end);
-  if (!quote || quote.length > LIMITS.quoteChars) return deselect();
+  if (!quote || quote.length > FRAME_LIMITS.quoteChars) return deselect();
   post({
     type: "recense:anchor",
     quote,
-    prefix: value.text.slice(Math.max(0, start - LIMITS.prefixSuffixChars), start),
-    suffix: value.text.slice(end, end + LIMITS.prefixSuffixChars),
+    prefix: value.text.slice(Math.max(0, start - FRAME_LIMITS.prefixSuffixChars), start),
+    suffix: value.text.slice(end, end + FRAME_LIMITS.prefixSuffixChars),
   });
 }
 export let lastAnchors: Anchor[] | undefined;
@@ -182,11 +182,11 @@ export function highlight(anchors: Anchor[]) {
       typeof anchor.threadId !== "string" ||
       typeof anchor.quote !== "string" ||
       !anchor.quote ||
-      anchor.quote.length > LIMITS.quoteChars ||
+      anchor.quote.length > FRAME_LIMITS.quoteChars ||
       typeof anchor.prefix !== "string" ||
-      anchor.prefix.length > LIMITS.prefixSuffixChars ||
+      anchor.prefix.length > FRAME_LIMITS.prefixSuffixChars ||
       typeof anchor.suffix !== "string" ||
-      anchor.suffix.length > LIMITS.prefixSuffixChars
+      anchor.suffix.length > FRAME_LIMITS.prefixSuffixChars
     )
       continue;
     const pattern = anchor.prefix + anchor.quote + anchor.suffix;

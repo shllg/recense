@@ -1,4 +1,4 @@
-import { LIMITS, normalizeGlossaryForm, validGlossaryForm } from "@recense/contract/rules";
+import { FRAME_LIMITS, normalizeGlossaryForm, validGlossaryForm } from "@recense/contract/rules";
 import { longMarkRun } from "./doc-terms.ts";
 
 export const isGlossaryHeading = (label: string) => label.toLowerCase() === "glossary";
@@ -21,7 +21,7 @@ export function glossaryEntry(rawTerm: string, definition: string, rawAliases: I
   for (const raw of rawAliases) {
     const alias = accept(raw);
     if (alias) aliases.push(alias);
-    if (aliases.length === LIMITS.glossaryAliases) break;
+    if (aliases.length === FRAME_LIMITS.glossaryAliases) break;
   }
   return { term, aliases, definition };
 }

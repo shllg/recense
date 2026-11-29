@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract/rules";
+import { FRAME_LIMITS } from "@recense/contract/rules";
 import { diagrams } from "./diagram-source.ts";
 import { createElement, dom, elementCall, integer, nodeValue, styleCall, styleOf, write } from "./dom.ts";
 import { parts } from "./headings.ts";
@@ -78,7 +78,7 @@ export function changed(data: Record<string, unknown>) {
     keys.some((key) => !(["type", "parts", "marks"] as PropertyKey[]).includes(key)) ||
     !integer(data.parts) ||
     data.parts < 0 ||
-    data.parts > LIMITS.htmlPartsPerDoc ||
+    data.parts > FRAME_LIMITS.htmlPartsPerDoc ||
     !Array.isArray(data.marks) ||
     data.marks.length > data.parts
   )

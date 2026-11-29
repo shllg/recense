@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract/rules";
+import { FRAME_LIMITS } from "@recense/contract/rules";
 import { longMarkRun } from "../../../../../../packages/core/src/render/doc-terms.ts";
 import { limitDefinition } from "../../../../../../packages/core/src/render/glossary-definition.ts";
 import {
@@ -73,7 +73,7 @@ export function readGlossary() {
     const name = localName(node);
     if (!heading) {
       if (/^h[1-6]$/.test(name)) {
-        if (++headingCount > LIMITS.headingsPerDoc) return;
+        if (++headingCount > FRAME_LIMITS.headingsPerDoc) return;
         // Only "glossary" has to match, so a short label is enough. The raw budget leaves room for
         // whitespace and icons before the word; the heading cap bounds the cost.
         if (isGlossaryHeading(label(node, 16, 800))) heading = node;
@@ -103,7 +103,7 @@ export function readGlossary() {
   const finish = () => {
     const current = run;
     run = undefined;
-    if (!current?.dds.length || glossary.length >= LIMITS.glossaryTerms) return;
+    if (!current?.dds.length || glossary.length >= FRAME_LIMITS.glossaryTerms) return;
     const [dt, ...aliasNodes] = current.dts;
     const term = glossaryText(dt as Node);
     const definition = limitDefinition(docGlossaryForm(current.dds.map((dd) => glossaryText(dd)).join(" ")));

@@ -1,8 +1,8 @@
-import { LIMITS } from "./limits.ts";
+import { FRAME_LIMITS } from "./frame-limits.ts";
 export const normalizeGlossaryForm = (text: string) => text.normalize("NFC").replace(/\s+/gu, " ").trim();
 const glossaryFormChecks = [
   [
-    (text: string) => normalizeGlossaryForm(text).length <= LIMITS.glossaryTermChars,
+    (text: string) => normalizeGlossaryForm(text).length <= FRAME_LIMITS.glossaryTermChars,
     "glossary term exceeds the character limit after normalization",
   ],
   [(text: string) => /\S/.test(text), "glossary term must not be blank"],
@@ -17,7 +17,7 @@ const glossaryFormChecks = [
   ],
 ] as const;
 export function validGlossaryForm(text: string, report?: (message: string) => void) {
-  let valid = text.length > 0 && text.length <= LIMITS.glossaryTermChars;
+  let valid = text.length > 0 && text.length <= FRAME_LIMITS.glossaryTermChars;
   if (!valid && !report) return false;
   for (const [check, message] of glossaryFormChecks) {
     if (!check(text)) {

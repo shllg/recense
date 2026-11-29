@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract/rules";
+import { FRAME_LIMITS } from "@recense/contract/rules";
 
 // Terminal and bidi controls, and characters that render as nothing or reorder text.
 // It matches the CLI's terminal escape set (apps/recense/src/cli/escape.ts), except U+2028 and U+2029,
@@ -21,7 +21,7 @@ const discardedRanges: readonly (readonly [number, number])[] = [
   [0xe0100, 0xe01ef],
 ];
 
-export function cleanDocTitle(value: string, maximum: number = LIMITS.titleChars): string {
+export function cleanDocTitle(value: string, maximum: number = FRAME_LIMITS.titleChars): string {
   return Array.from(value.replace(/[\s\x85]/gu, " "))
     .filter((char) => {
       const code = char.codePointAt(0) ?? 0;

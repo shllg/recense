@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract/rules";
+import { FRAME_LIMITS } from "@recense/contract/rules";
 import {
   body,
   children,
@@ -184,7 +184,7 @@ function imagePath(element: Node | undefined, urls: { base?: string }, sources: 
       .map((part) => decodeURIComponent(part));
     if (parts.some((part) => !part || part === "." || part === ".." || /[/\\\p{Cc}]/u.test(part))) return null;
     const path = parts.join("/");
-    if (path.length > LIMITS.pathChars) return null;
+    if (path.length > FRAME_LIMITS.pathChars) return null;
     if (
       read(prototype, "complete", element as HTMLImageElement) &&
       read(prototype, "naturalWidth", element as HTMLImageElement) < 48 &&
@@ -199,7 +199,7 @@ function imagePath(element: Node | undefined, urls: { base?: string }, sources: 
 function captionLabel(root: Node, budget: Budget) {
   const pending: Iterator<Node>[] = [[root][Symbol.iterator]()];
   const parts = [];
-  let left = 4 * LIMITS.quoteChars,
+  let left = 4 * FRAME_LIMITS.quoteChars,
     visits = 64000;
   while (pending.length && left && visits && budget.remaining) {
     const next = (pending[pending.length - 1] as Iterator<Node>).next();
@@ -218,7 +218,7 @@ function captionLabel(root: Node, budget: Budget) {
       pending.push(children(node)[Symbol.iterator]());
     }
   }
-  return budget.remaining ? cleanLabel(parts.join(""), LIMITS.quoteChars) : "";
+  return budget.remaining ? cleanLabel(parts.join(""), FRAME_LIMITS.quoteChars) : "";
 }
 function imageCaption(element: Node, captions: Map<Node, string>, budget: Budget, steps: Budget) {
   for (let parent: Node | null = element; budget.remaining && parent && parent !== body(); ) {
@@ -249,7 +249,7 @@ function imageCaption(element: Node, captions: Map<Node, string>, budget: Budget
     if (caption) return caption;
     break;
   }
-  return cleanLabel(elementCall("getAttribute", element, "alt") || "", LIMITS.quoteChars);
+  return cleanLabel(elementCall("getAttribute", element, "alt") || "", FRAME_LIMITS.quoteChars);
 }
 export function imageGallery(clicked: Node | undefined) {
   // Resolve the document base once per build; repeated DOM lookups can scan the whole pub.
@@ -268,7 +268,7 @@ export function imageGallery(clicked: Node | undefined) {
     size += path.length;
     if (node === clicked) index = collected.length;
     collected.push({ node, path });
-    if (collected.length === LIMITS.filesPerRevision) break;
+    if (collected.length === FRAME_LIMITS.filesPerRevision) break;
   }
   if (index < 0) return null;
   // Reserve every collected path before captions can spend the remaining message budget.
