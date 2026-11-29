@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
-import { chartFontSize, chartGraphemes, estimateTextWidth, type MeasureText } from "./chart-layout.ts";
+import { chartFontSize, digitRuns, estimateTextWidth, type MeasureText } from "./chart-layout.ts";
 
 const maxCachedWidths = 2000;
+const maxCachedMeasures = 16;
 let context: CanvasRenderingContext2D | null = null;
-let latest: { family: string; digit: number; generation: number; measure: MeasureText } | undefined;
+const measures = new Map<string, MeasureText>();
+let measureGeneration: number | undefined;
 const digitWidths = new Map<string, number>();
 let digitGeneration: number | undefined;
 
@@ -46,20 +48,16 @@ function createMeasure(family: string, digit: number): MeasureText {
     if (cached !== undefined) return cached;
     ctx.font = `${chartFontSize[font]}px ${family}`;
     let width = 0;
-    if (font === "axis" && /[0-9]/.test(text)) {
-      let run = "";
-      for (const grapheme of chartGraphemes(text)) {
-        if (!/^[0-9]$/.test(grapheme)) {
-          run += grapheme;
-          continue;
+    if (font === "axis") {
+      for (const run of digitRuns(text)) {
+        if (run.digits) {
+          // A hidden probe has no advance yet. Reserve the widest proportional digit until it can be read.
+          digitAdvance ??= Math.max(...Array.from("0123456789", (n) => ctx.measureText(n).width));
+          width += run.text.length * digitAdvance;
+        } else {
+          width += ctx.measureText(run.text).width;
         }
-        if (run) width += ctx.measureText(run).width;
-        run = "";
-        // A hidden probe has no advance yet. Reserve the widest proportional digit until it can be read.
-        digitAdvance ??= Math.max(...Array.from("0123456789", (n) => ctx.measureText(n).width));
-        width += digitAdvance;
       }
-      if (run) width += ctx.measureText(run).width;
     } else {
       width = ctx.measureText(text).width;
     }
@@ -70,9 +68,16 @@ function createMeasure(family: string, digit: number): MeasureText {
 }
 
 export function chartTextMeasure(family: string, digit: number, generation: number): MeasureText {
-  if (latest?.family === family && latest.digit === digit && latest.generation === generation) return latest.measure;
+  if (measureGeneration !== generation) {
+    measures.clear();
+    measureGeneration = generation;
+  }
+  const key = `${digit}\u0000${family}`;
+  const cached = measures.get(key);
+  if (cached) return cached;
   const measure = createMeasure(family, digit);
-  latest = { family, digit, generation, measure };
+  if (measures.size >= maxCachedMeasures) measures.clear();
+  measures.set(key, measure);
   return measure;
 }
 

@@ -70,6 +70,17 @@ export function chartGraphemes(text: string): string[] {
   return text.match(/[0-9][\p{M}\u200d]+|./gsu) ?? [];
 }
 
+export function digitRuns(text: string) {
+  const runs: { text: string; digits: boolean }[] = [];
+  for (const grapheme of chartGraphemes(text)) {
+    const digits = /^[0-9]$/.test(grapheme);
+    const previous = runs.at(-1);
+    if (previous?.digits === digits) previous.text += grapheme;
+    else runs.push({ text: grapheme, digits });
+  }
+  return runs;
+}
+
 export function labelLines(text: string, width: number, baseline: number, measure: MeasureText, font: ChartFont) {
   const lines: string[] = [];
   let line = "";

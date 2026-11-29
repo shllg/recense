@@ -3,6 +3,7 @@ import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } 
 import { useDiagramThemeKey } from "../../lib/use-diagram-theme-key.ts";
 import {
   chartWidth,
+  digitRuns,
   estimateTextWidth,
   formatChartExact,
   layoutBars,
@@ -50,10 +51,19 @@ function Trace({ line, index }: { line: SeriesLine; index: number }) {
   );
 }
 
+function Figures({ text }: { text: string }) {
+  return digitRuns(text).map((run, index) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: runs are fixed positions in one formatted string.
+    <tspan key={index} className={run.digits ? "em-chart-digits" : undefined}>
+      {run.text}
+    </tspan>
+  ));
+}
+
 function EndValue({ line }: { line: SeriesLine }) {
   return (
     <text className="em-chart-value" x={line.valueX} y={line.end.y} dominantBaseline="central">
-      {line.value}
+      <Figures text={line.value} />
     </text>
   );
 }
@@ -80,7 +90,7 @@ function BarPlot({ spec, width, measure }: PlotProps<"bar">) {
                 </path>
               )}
               <text className="em-chart-value" x={bar.valueX} y={bar.valueY} dominantBaseline="central">
-                {bar.value}
+                <Figures text={bar.value} />
               </text>
             </Fragment>
           ))}
@@ -98,7 +108,7 @@ function LinePlot({ spec, width, measure }: PlotProps<"line">) {
         <g key={y}>
           <line className="em-chart-rule" x1={plot.left} x2={plot.right} y1={y} y2={y} />
           <text className="em-chart-axis" x={plot.tickX} y={y} textAnchor="end" dominantBaseline="central">
-            {text}
+            <Figures text={text} />
           </text>
         </g>
       ))}
@@ -220,7 +230,7 @@ function ChartFigure({ spec }: { spec: ChartSpec }) {
 }
 
 export function ChartBlock({ source }: { source: string }) {
-  const spec = parseChartSource(source);
+  const spec = useMemo(() => parseChartSource(source), [source]);
   if (spec) return <ChartFigure spec={spec} />;
   return (
     <pre className="overflow-x-auto rounded-md bg-sunken p-3.5 font-mono text-13 text-fg-2">

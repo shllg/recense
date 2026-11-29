@@ -3,6 +3,7 @@ import type { ChartSpec } from "@recense/contract";
 import { expect, test } from "vitest";
 import {
   chartWidth,
+  digitRuns,
   estimateTextWidth,
   formatChartExact,
   formatChartLabel,
@@ -33,6 +34,39 @@ test.each([
 
 test("zero or missing widths use the fallback, and measured widths stay within bounds", () => {
   expect([0, 150, 320, 1440].map(chartWidth)).toEqual([480, 200, 320, 960]);
+});
+
+test("digit runs group ASCII digits and preserve every other grapheme", () => {
+  const keycap = "\u{31}\u{FE0F}\u{20E3}";
+  for (const [input, expected] of [
+    [
+      "10 --------",
+      [
+        { text: "10", digits: true },
+        { text: " --------", digits: false },
+      ],
+    ],
+    [
+      "1e-7",
+      [
+        { text: "1", digits: true },
+        { text: "e-", digits: false },
+        { text: "7", digits: true },
+      ],
+    ],
+    [
+      `${keycap}2`,
+      [
+        { text: keycap, digits: false },
+        { text: "2", digits: true },
+      ],
+    ],
+    ["", []],
+  ] as const) {
+    const runs = digitRuns(input);
+    expect(runs).toEqual(expected);
+    expect(runs.map(({ text }) => text).join("")).toBe(input);
+  }
 });
 
 test("label lines collapse whitespace and keep as many whole words as fit", () => {

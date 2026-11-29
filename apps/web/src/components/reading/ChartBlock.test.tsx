@@ -20,6 +20,11 @@ const bar = {
     { name: "After", values: [180, 40] },
   ],
 };
+const plotCases = [
+  ["bar", "layoutBars"],
+  ["line", "layoutLine"],
+  ["sparkline", "layoutSparklines"],
+] as const;
 
 test("draws two grouped bars per label, names their series and exposes the data as a table", () => {
   vi.stubGlobal("ResizeObserver", undefined);
@@ -86,6 +91,27 @@ test.each(["line", "sparkline"])("draws a %s with a tooltip at every point", (ty
   );
 });
 
+test.each(["bar", "line", "sparkline"])("only ASCII digits in %s ticks and values get tabular figures", (type) => {
+  const unit = "--------";
+  const spec = { type, unit, labels: ["1", "2"], series: [{ name: "Count", values: [0, 10] }] };
+  const { container } = render(<ChartBlock source={JSON.stringify(spec)} />);
+  for (const [selector, numbers] of [
+    ["text.em-chart-axis", type === "line" ? [0, 2, 4, 6, 8, 10] : []],
+    ["text.em-chart-value", type === "bar" ? [0, 10] : [10]],
+  ] as const) {
+    const texts = container.querySelectorAll(selector);
+    expect(Array.from(texts, (el) => el.textContent)).toEqual(numbers.map((n) => `${n} ${unit}`));
+    for (const [i, el] of texts.entries()) {
+      const digits = el.querySelectorAll("tspan.em-chart-digits");
+      expect(Array.from(digits, (span) => span.textContent)).toEqual([String(numbers[i])]);
+    }
+  }
+  if (type === "line") {
+    expect(Array.from(container.querySelectorAll("text.em-chart-label"), (el) => el.textContent)).toEqual(spec.labels);
+    expect(container.querySelector("text.em-chart-label .em-chart-digits")).toBeNull();
+  }
+});
+
 test("an invalid source is exact text in a code block", () => {
   const source = '{"type":"line","unit":"<img onerror=bad()>"}\n';
   const { container } = render(<ChartBlock source={source} />);
@@ -114,19 +140,19 @@ test.each(["bar", "line", "sparkline"])("%s renders hostile strings only as text
 });
 
 function observeChartSize() {
-  let resize: ((width: number) => void) | undefined;
+  const resizes: ((width: number) => void)[] = [];
   const disconnect = vi.fn();
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
-        resize = (width) => callback([{ contentRect: { width } }]);
+        resizes.push((width) => callback([{ contentRect: { width } }]));
       }
       observe() {}
       disconnect = disconnect;
     },
   );
-  return { resizeTo: (width: number) => act(() => resize?.(width)), disconnect };
+  return { resizeTo: (width: number, chart = 0) => act(() => resizes[chart]?.(width)), disconnect };
 }
 
 test("uses the observed content width and disconnects when a chart becomes code", () => {
@@ -185,11 +211,7 @@ test("a 200 px figure renders a wider bar SVG when its measured values need the 
   expect(width).toBeLessThan(480);
 });
 
-test.each([
-  ["bar", "layoutBars"],
-  ["line", "layoutLine"],
-  ["sparkline", "layoutSparklines"],
-] as const)("a %s font reread with equal inputs reuses its layout and adds no commit", async (type, name) => {
+test.each(plotCases)("a %s font reread with equal inputs reuses its layout and adds no commit", async (type, name) => {
   vi.resetModules();
   const layout = vi.spyOn(await import("./chart-layout.ts"), name);
   const readFont = vi.spyOn(await import("./chart-text.ts"), "readChartFont");
@@ -213,6 +235,47 @@ test.each([
     expect(commits).toHaveBeenCalledTimes(1);
     expect(layout).not.toHaveBeenCalled();
   }
+});
+
+test.each(plotCases)("a parent render with equal %s source reuses its layout", async (type, name) => {
+  vi.resetModules();
+  const layout = vi.spyOn(await import("./chart-layout.ts"), name);
+  const { ChartBlock } = await import("./ChartBlock.tsx");
+  const spec = { ...bar, type };
+  const { rerender } = render(<ChartBlock source={JSON.stringify(spec)} />);
+  expect(layout).toHaveBeenCalled();
+  layout.mockClear();
+  rerender(<ChartBlock source={JSON.stringify(spec)} />);
+  expect(layout).not.toHaveBeenCalled();
+});
+
+test("a folded and a visible figure each reuse their layout on a parent render", async () => {
+  vi.resetModules();
+  const layout = await import("./chart-layout.ts");
+  const folded = vi.spyOn(layout, "layoutBars");
+  const visible = vi.spyOn(layout, "layoutLine");
+  const { ChartBlock } = await import("./ChartBlock.tsx");
+  const { resizeTo } = observeChartSize();
+  const probe = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect());
+  const context = { font: "", measureText: (text: string) => ({ width: text.length * 4 }) };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const charts = () => (
+    <>
+      <ChartBlock source={JSON.stringify(bar)} />
+      <ChartBlock source={JSON.stringify({ ...bar, type: "line" })} />
+    </>
+  );
+  const { rerender } = render(charts());
+  resizeTo(0);
+  probe.mockReturnValue(new DOMRect(0, 0, 72, 12));
+  resizeTo(320, 1);
+  expect(folded.mock.lastCall?.[2]?.("0", "axis")).toBe(4);
+  expect(visible.mock.lastCall?.[2]?.("0", "axis")).toBeCloseTo(7.2);
+  folded.mockClear();
+  visible.mockClear();
+  rerender(charts());
+  expect(folded).not.toHaveBeenCalled();
+  expect(visible).not.toHaveBeenCalled();
 });
 
 test("chart text uses the estimate when a canvas context is unavailable", () => {
@@ -301,6 +364,18 @@ test("figures share a positive digit width per font family and font-load generat
     first.remove();
     second.remove();
   }
+});
+
+test("chart text reuses each digit measure until the font generation changes", async () => {
+  vi.resetModules();
+  const { chartTextMeasure } = await import("./chart-text.ts");
+  const context = { font: "", measureText: (text: string) => ({ width: text.length * 4 }) };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const folded = chartTextMeasure("serif", 0, 1);
+  const visible = chartTextMeasure("serif", 7.2, 1);
+  expect(visible).not.toBe(folded);
+  expect(chartTextMeasure("serif", 0, 1)).toBe(folded);
+  expect(chartTextMeasure("serif", 0, 2)).not.toBe(folded);
 });
 
 test("chart text measures with the selected font and tabular axis digits", async () => {

@@ -594,11 +594,12 @@
   .em-chart-value {
     fill: var(--fg-2);
     font-size: 12px;
-    font-variant-numeric: tabular-nums;
   }
   .em-chart-axis {
     fill: var(--fg-3);
     font-size: 12px;
+  }
+  .em-chart-digits {
     font-variant-numeric: tabular-nums;
   }
   .em-chart-label {
