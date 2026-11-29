@@ -900,10 +900,14 @@ Hovered context lines use `bg-hover` composited over `bg-surface`. Disabled text
 Both built-in bases pass all 196 pairs.
 Both bases also give `focus-color` and `border-focus` at least 3 to 1 on `bg-app`, `bg-surface`,
 `bg-raised` and `bg-sunken`. The `needs-you` mark reaches 3 to 1 on `bg-app`, `bg-surface`,
-`bg-reading-card` and `bg-active` over `bg-surface`. On `bg-selected` over `bg-reading`,
-`fg-reading`, `fg-reading-strong`, `fg-reading-muted` and `syn-plain` reach 4.5 to 1.
+`bg-reading-card` and `bg-active` over `bg-surface`.
+On `bg-selected` over `bg-reading`, `syn-plain` reaches 4.5 to 1.
 The seven syntax highlight colours, `diff-add-fg` and `diff-del-fg` reach 3 to 1 on that same background.
-Theme loads skip these additional checks so a theme that loaded before keeps loading.
+Theme loads do not run these additional checks.
+A theme inherits each colour it does not set from its base.
+When a recense release changes a base colour, a theme that loaded before can fail a readability pair.
+The refusal names the pair.
+Setting the inherited token in the theme to a colour that meets the minimum fixes the pair.
 
 Before the HTTP server listens, `startServer` awaits `watchThemes`, which waits at most
 `baselineWaitMs` (default 1000 ms) for its first fingerprint. In time, it becomes the baseline without an event. After

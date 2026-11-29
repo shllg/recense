@@ -55,20 +55,45 @@ test("web styles and components use semantic tokens for ochre", () => {
   expect(files.filter((path) => /--ochre-\d+/.test(readFileSync(join(webSource, path), "utf8")))).toEqual([]);
 });
 
+function declarationsFor(css: string, selector: string) {
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selectors]) => selectors?.trim().split(/,\s*/).includes(selector))
+    .map((rule) => rule[2])
+    .join("\n");
+}
+
 test("commented, active and selected source line numbers keep their bars under keyboard focus", () => {
   const css = readFileSync(join(webSource, "styles/source.css"), "utf8");
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  const declarationsFor = (selector: string) =>
-    rules
-      .filter(([, selectors]) => selectors?.trim().split(/,\s*/).includes(selector))
-      .map((rule) => rule[2])
-      .join("\n");
-  expect(declarationsFor(".em-source-number:focus-visible")).toContain("box-shadow: var(--focus-ring);");
-  const bars = { commented: "--mark-line", active: "--border-strong", selected: "--border-strong" };
+  expect(declarationsFor(css, ".em-source-number:focus-visible")).toContain("box-shadow: var(--focus-ring);");
+  const bars = { commented: "--mark-line", active: "--fg-1", selected: "--fg-1" };
   for (const [state, token] of Object.entries(bars)) {
-    const declarations = declarationsFor(`.em-source-line[data-${state}] .em-source-number`);
+    const declarations = declarationsFor(css, `.em-source-line[data-${state}] .em-source-number`);
     expect(declarations, state).toContain(`border-left: 3px solid var(${token});`);
     expect(declarations, state).not.toContain("box-shadow");
+  }
+});
+
+test("a picked reading block has an offset outline and keeps its reading background", () => {
+  const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
+  const rule = declarationsFor(css, ".em-reading-block[data-commenting]");
+  expect(rule).toContain("outline: 1px solid var(--border-strong);");
+  expect(rule).toContain("outline-offset: 4px;");
+  expect(rule).not.toMatch(/background|box-shadow/);
+});
+
+test("browser text selection uses readable colours on regular and inverse surfaces", () => {
+  const css = readFileSync(join(webSource, "styles/base.css"), "utf8");
+  const rule = declarationsFor(css, "::selection");
+  expect(rule).toContain("background: var(--bg-inverse);");
+  expect(rule).toContain("color: var(--fg-inverse);");
+  for (const selector of [
+    ".bg-inverse::selection",
+    ".bg-inverse ::selection",
+    '[data-proof-kind="ran"] > .em-proof-kind::selection',
+  ]) {
+    const inverse = declarationsFor(css, selector);
+    expect(inverse, selector).toContain("background: var(--bg-surface);");
+    expect(inverse, selector).toContain("color: var(--fg-1);");
   }
 });
 

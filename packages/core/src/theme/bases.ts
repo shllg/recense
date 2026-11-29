@@ -85,7 +85,7 @@ export const LIGHT_THEME: ThemeBaseTable = {
   "bg-raised": "n-0",
   "bg-hover": "oklch(0.5 0.004 260 / 0.07)",
   "bg-active": "oklch(0.5 0.004 260 / 0.12)",
-  "bg-selected": "oklch(0.975 0.002 260)",
+  "bg-selected": "n-100",
   "bg-inverse": "n-900",
   "bg-overlay": "oklch(0.2 0.004 260 / 0.38)",
   "fg-1": "n-950",

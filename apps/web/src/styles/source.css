@@ -67,7 +67,7 @@
   }
   .em-source-line[data-active] .em-source-number,
   .em-source-line[data-selected] .em-source-number {
-    border-left: 3px solid var(--border-strong);
+    border-left: 3px solid var(--fg-1);
     color: var(--fg-1);
   }
   .em-source-discussion {

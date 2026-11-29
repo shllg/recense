@@ -32,7 +32,7 @@ test.each(["dark", "light"] as const)("%s passes all readability pairs", (base) 
   expect(check({ version: 1, base })).toMatchObject({ base, scales: {}, tokens: {}, fonts: {} });
   expect(themeReadabilityProblems(resolveTheme(base), base)).toEqual([]);
 });
-test.each(["dark", "light"] as const)("%s keeps marks and selected reading text visible", (base) => {
+test.each(["dark", "light"] as const)("%s keeps marks and selected source lines visible", (base) => {
   const colors = resolveTheme(base);
   function expectContrast(foreground: ThemeToken, background: ThemeToken, minimum: number, over?: ThemeToken) {
     const front = parseThemeColor(colors[foreground]);
@@ -50,9 +50,7 @@ test.each(["dark", "light"] as const)("%s keeps marks and selected reading text 
       expectContrast(mark, surface, 3, surface === "bg-active" ? "bg-surface" : undefined);
     }
   }
-  for (const foreground of ["fg-reading", "fg-reading-strong", "fg-reading-muted", "syn-plain"] as const) {
-    expectContrast(foreground, "bg-selected", 4.5, "bg-reading");
-  }
+  expectContrast("syn-plain", "bg-selected", 4.5, "bg-reading");
   for (const foreground of [
     "syn-keyword",
     "syn-type",

@@ -287,6 +287,11 @@ States. A part that can be in one of these states shows it:
   `--fg-1` underline; a phone tab `aria-current="page"` and a 2 px `--fg-1` top bar; an
   inbox row `aria-current="page"` and `--bg-active`; a segment `aria-checked` and `--bg-raised`;
   a toggle IconButton `aria-pressed` or `aria-expanded` and `--bg-active`; a menu choice a check.
+- A picked reading block has a `--border-strong` outline around its existing background.
+  Active and selected source lines use `--fg-1` for the line number and its bar.
+  Commented source lines use `--mark-line` for the bar.
+- Browser-selected text uses `--fg-inverse` on `--bg-inverse`.
+  On inverse surfaces it uses `--fg-1` on `--bg-surface`.
 
 ## 6. Writeup and docs
 

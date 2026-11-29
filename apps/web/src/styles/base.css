@@ -36,7 +36,14 @@
     box-shadow: none;
   }
   ::selection {
-    background: var(--mark-bg-active);
+    background: var(--bg-inverse);
+    color: var(--fg-inverse);
+  }
+  .bg-inverse::selection,
+  .bg-inverse ::selection,
+  [data-proof-kind="ran"] > .em-proof-kind::selection {
+    background: var(--bg-surface);
+    color: var(--fg-1);
   }
   @keyframes em-pulse {
     0% {

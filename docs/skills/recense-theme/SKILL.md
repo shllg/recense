@@ -229,9 +229,10 @@ Run these outside any repository.
 The check measures WCAG contrast after compositing transparent colours over their background.
 Transparent backgrounds normally sit over `bg-surface`.
 The Download pairs below use `bg-sunken` instead.
+In docs shown as source, transparent line backgrounds sit over `bg-reading`.
 Text and plain code need at least 4.5 to 1.
 The seven syntax highlight colours need at least 3 to 1.
-Muted reading text also has the 3-to-1 exceptions listed below.
+The groups below list the 3-to-1 exceptions for muted reading text and diff labels.
 
 Each contrast problem has this form:
 `<foreground> on <background>: <ratio> to 1, needs <minimum> to 1.`
@@ -260,18 +261,30 @@ The check covers these groups:
   `outcome-declined` and `changed` has its `-fg` checked on its own `-bg`.
 - Topics: `topic-fg` on `topic-bg`, `topic-bg-2` and `bg-surface`, plus
   `topic-on-solid` on `topic-solid`.
+  The check also measures `fg-1` on `topic-bg-2` over both `bg-surface` and `bg-sunken`.
 - Origins: each `origin-1-fg` through `origin-8-fg` on its matching `origin-N-bg`.
 - Diff code: `syn-plain` at 4.5 to 1 and `syn-keyword`, `syn-type`, `syn-function`,
   `syn-string`, `syn-number`, `syn-comment` and `syn-punct` at 3 to 1 on each of
-  `bg-surface`, `bg-hover`, `diff-add-bg`, `diff-del-bg`, `diff-add-hover`,
+  `bg-surface`, `bg-sunken`, `bg-hover`, `diff-add-bg`, `diff-del-bg`, `diff-add-hover`,
   `diff-del-hover` and `diff-select-bg`.
   The same text colours and minimums apply on `diff-add-word` over `diff-add-bg`
   and `diff-del-word` over `diff-del-bg`.
+- Docs shown as source: `syn-plain` needs 4.5 to 1 on `bg-reading`, on `mark-bg` over
+  `bg-reading` and on `accent-tint` over `bg-reading`.
+  The seven syntax highlight colours, `diff-add-fg` and `diff-del-fg` need 3 to 1 on those backgrounds.
 - Diff labels: `diff-add-fg` on `diff-add-bg`, `diff-del-fg` on `diff-del-bg`,
   `fg-3` on `diff-gutter`, `fg-1` and `fg-2` on `diff-hunk-bg`, and `fg-1` on `diff-select-bg`.
+  `diff-add-fg` and `diff-del-fg` need 3 to 1 on `bg-sunken`.
 
-The check skips `focus-color`, `border-focus` and `needs-you`, so pick values with at least
-3 to 1 contrast against their surfaces to keep focus and the Needs you mark visible.
+The load check skips `focus-color`, `border-focus`, `needs-you` and code on `bg-selected`.
+Pick focus and Needs you colours with at least 3 to 1 contrast against their surfaces.
+For active and selected source lines, use the Diff code minimums on `bg-selected` over `bg-reading`.
+Aim for at least 3 to 1 for `diff-add-fg` and `diff-del-fg` on that background too.
+
+A theme inherits each colour it does not set from its base.
+When a recense release changes a base colour, a theme that loaded before can fail a readability pair.
+The refusal names the pair.
+Set the inherited token in the theme to a colour that meets the minimum.
 
 For a failing pair, move the foreground and background lightness further apart.
 Change only the colour the person's request touched when possible.
@@ -407,24 +420,24 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | Token | What it colours |
 | --- | --- |
 | `bg-app` | The page behind all panels and the image lightbox background. |
-| `bg-surface` | Panels, dialogs, input fields and the diff's unchanged lines. |
+| `bg-surface` | Panels, dialogs, input fields and the diff's unchanged lines. It fills the background of browser-selected text on inverse surfaces. |
 | `bg-sunken` | Recessed areas such as code blocks, file headers and quote boxes. Also plain code and diff backgrounds in the offline Download; highlighted code blocks keep their own background. |
 | `bg-raised` | Menus, popovers and the active segment in a segmented control. |
 | `bg-hover` | Hovered buttons, menu items and unchanged diff lines. Source line numbers use this fill on hover and keyboard focus. A hovered thread card has a ring in this colour. |
 | `bg-active` | Pressed controls and neutral count badges on tabs. Note references, the Latest badge and icon button badges use this fill. It colours the ring around the thread card you jump to. A new inbox row fades from this colour. |
-| `bg-selected` | The current review in the inbox rail and the selected outline row. Current items in Contents and Options use this fill. It also fills checked radio cards, picked reading blocks and active or selected source lines. |
-| `bg-inverse` | The background of neutral primary buttons, diff line comment buttons, tooltips, toasts and the Ran proof label. |
+| `bg-selected` | The current review in the inbox rail and the selected outline row. Current items in Contents and Options use this fill. It also fills checked radio cards and active or selected source lines. |
+| `bg-inverse` | The background of neutral primary buttons, diff line comment buttons, tooltips, toasts and the Ran proof label. It also fills the background of browser-selected text on regular surfaces. |
 | `bg-overlay` | The dim layer behind dialogs and sheets. |
 
 ### Text
 
 | Token | What it colours |
 | --- | --- |
-| `fg-1` | Primary interface text, labels and input text. It marks the selected tab with an underline and the active phone tab with a line at the top. It colours current items in Contents and Options and the numbers on active or selected source lines. |
+| `fg-1` | Primary interface text, labels and input text. It marks the selected tab with an underline and the active phone tab with a line at the top. It colours current items in Contents and Options. Active or selected source lines use it for the number and its bar. Browser-selected text on inverse surfaces uses this colour. |
 | `fg-2` | Secondary interface text, descriptions and file headers. It colours the current or filled depth marker segments, open thread dots and the decisions alert icon. Note references, the Latest badge and icon button badges use this text colour. |
 | `fg-3` | Muted metadata, hints, captions, diff line numbers and hunk labels. |
 | `fg-disabled` | Disabled input text and placeholders. |
-| `fg-inverse` | Text and icons on neutral primary buttons, diff line comment buttons, tooltips and toasts. The Ran proof label uses this text colour. |
+| `fg-inverse` | Text and icons on neutral primary buttons, diff line comment buttons, tooltips and toasts. The Ran proof label uses this text colour. Browser-selected text on regular surfaces also uses it. |
 | `fg-link` | Links in Markdown docs, writeups and the interface. Also links in the offline Download. |
 | `fg-link-hover` | Hovered links in Markdown docs, writeups and the interface. |
 
@@ -433,8 +446,8 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | Token | What it colours |
 | --- | --- |
 | `border-1` | Subtle panel, card, table and code-block borders. It also colours the ring around drift blocks and borders in the offline Download. |
-| `border-2` | Input outlines, blockquote lines and stronger table separators. A picked reading block has a ring in this colour. |
-| `border-strong` | Radio outlines, checked radio card edges and hovered input borders. It colours the left bar on open thread cards. It outlines hovered thread cards and thread cards you jump to. The decisions callout uses it on its left edge. It marks where a dragged pin will drop. The resize handle line uses it on hover, focus and drag. It colours the bar on active or selected source line numbers and on the active diff comment line number. |
+| `border-2` | Input outlines, blockquote lines and stronger table separators. |
+| `border-strong` | Radio outlines, checked radio card edges and hovered input borders. It colours the left bar on open thread cards. It outlines hovered thread cards and thread cards you jump to. The decisions callout uses it on its left edge. It marks where a dragged pin will drop. The resize handle line uses it on hover, focus and drag. It colours the ring around a picked reading block. It colours the bar on the active diff comment line number. |
 | `border-focus` | Focused input borders and the edge of a thread card with focus inside. |
 | `focus-color` | The outer keyboard focus ring around controls and focusable content. Tabs use it for an inset ring. A focused note reference uses it for its outline. |
 
@@ -470,7 +483,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | Token | What it colours |
 | --- | --- |
 | `mark-bg` | Highlighted comment quotes, marked text and marked source lines. |
-| `mark-bg-active` | The background of browser-selected text and the active comment highlight. Selected text keeps its text colour. |
+| `mark-bg-active` | The background of the active comment highlight. |
 | `mark-line` | Underlines beneath marked text and the bar on commented source line numbers. |
 
 ### Status
