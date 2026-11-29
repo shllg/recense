@@ -55,6 +55,23 @@ test("web styles and components use semantic tokens for ochre", () => {
   expect(files.filter((path) => /--ochre-\d+/.test(readFileSync(join(webSource, path), "utf8")))).toEqual([]);
 });
 
+test("commented, active and selected source line numbers keep their bars under keyboard focus", () => {
+  const css = readFileSync(join(webSource, "styles/source.css"), "utf8");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const declarationsFor = (selector: string) =>
+    rules
+      .filter(([, selectors]) => selectors?.trim().split(/,\s*/).includes(selector))
+      .map((rule) => rule[2])
+      .join("\n");
+  expect(declarationsFor(".em-source-number:focus-visible")).toContain("box-shadow: var(--focus-ring);");
+  const bars = { commented: "--mark-line", active: "--border-strong", selected: "--border-strong" };
+  for (const [state, token] of Object.entries(bars)) {
+    const declarations = declarationsFor(`.em-source-line[data-${state}] .em-source-number`);
+    expect(declarations, state).toContain(`border-left: 3px solid var(${token});`);
+    expect(declarations, state).not.toContain("box-shadow");
+  }
+});
+
 function webStylesheets() {
   return readdirSync(webSource, { recursive: true, encoding: "utf8" })
     .filter((path) => path.endsWith(".css"))

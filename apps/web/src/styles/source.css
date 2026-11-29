@@ -45,6 +45,10 @@
     color: var(--fg-1);
     background: var(--bg-hover);
   }
+  .em-source-number:focus-visible {
+    z-index: 1;
+    box-shadow: var(--focus-ring);
+  }
   .em-source-code {
     color: var(--syn-plain);
     padding-inline: 12px;
@@ -55,7 +59,7 @@
     background: var(--mark-bg);
   }
   .em-source-line[data-commented] .em-source-number {
-    box-shadow: inset 3px 0 var(--mark-line);
+    border-left: 3px solid var(--mark-line);
   }
   .em-source-line[data-active],
   .em-source-line[data-selected] {
@@ -63,7 +67,7 @@
   }
   .em-source-line[data-active] .em-source-number,
   .em-source-line[data-selected] .em-source-number {
-    box-shadow: inset 3px 0 var(--border-strong);
+    border-left: 3px solid var(--border-strong);
     color: var(--fg-1);
   }
   .em-source-discussion {

@@ -410,21 +410,21 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | `bg-surface` | Panels, dialogs, input fields and the diff's unchanged lines. |
 | `bg-sunken` | Recessed areas such as code blocks, file headers and quote boxes. Also plain code and diff backgrounds in the offline Download; highlighted code blocks keep their own background. |
 | `bg-raised` | Menus, popovers and the active segment in a segmented control. |
-| `bg-hover` | Hovered buttons, menu items and unchanged diff lines. |
-| `bg-active` | Pressed controls and small count badges on tabs. |
-| `bg-selected` | The selected source in the inbox rail and selected outline rows. |
-| `bg-inverse` | Neutral primary buttons, diff line comment buttons, tooltips and toasts. |
+| `bg-hover` | Hovered buttons, menu items and unchanged diff lines. Source line numbers use this fill on hover and keyboard focus. A hovered thread card has a ring in this colour. |
+| `bg-active` | Pressed controls and neutral count badges on tabs. Note references, the Latest badge and icon button badges use this fill. It colours the ring around the thread card you jump to. A new inbox row fades from this colour. |
+| `bg-selected` | The current review in the inbox rail and the selected outline row. Current items in Contents and Options use this fill. It also fills checked radio cards, picked reading blocks and active or selected source lines. |
+| `bg-inverse` | The background of neutral primary buttons, diff line comment buttons, tooltips, toasts and the Ran proof label. |
 | `bg-overlay` | The dim layer behind dialogs and sheets. |
 
 ### Text
 
 | Token | What it colours |
 | --- | --- |
-| `fg-1` | Primary interface text, labels and input text. |
-| `fg-2` | Secondary interface text, descriptions and file headers. |
+| `fg-1` | Primary interface text, labels and input text. It marks the selected tab with an underline and the active phone tab with a line at the top. It colours current items in Contents and Options and the numbers on active or selected source lines. |
+| `fg-2` | Secondary interface text, descriptions and file headers. It colours the current or filled depth marker segments, open thread dots and the decisions alert icon. Note references, the Latest badge and icon button badges use this text colour. |
 | `fg-3` | Muted metadata, hints, captions, diff line numbers and hunk labels. |
 | `fg-disabled` | Disabled input text and placeholders. |
-| `fg-inverse` | Text and icons on inverse buttons, tooltips and toasts. |
+| `fg-inverse` | Text and icons on neutral primary buttons, diff line comment buttons, tooltips and toasts. The Ran proof label uses this text colour. |
 | `fg-link` | Links in Markdown docs, writeups and the interface. Also links in the offline Download. |
 | `fg-link-hover` | Hovered links in Markdown docs, writeups and the interface. |
 
@@ -432,18 +432,18 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 
 | Token | What it colours |
 | --- | --- |
-| `border-1` | Subtle panel, card, table and code-block borders. Also borders in the offline Download. |
-| `border-2` | Input outlines, blockquote lines and stronger table separators. |
-| `border-strong` | Radio outlines and hovered input borders. |
-| `border-focus` | Focused input borders. |
-| `focus-color` | The general outer keyboard-focus ring around controls and focusable content. |
+| `border-1` | Subtle panel, card, table and code-block borders. It also colours the ring around drift blocks and borders in the offline Download. |
+| `border-2` | Input outlines, blockquote lines and stronger table separators. A picked reading block has a ring in this colour. |
+| `border-strong` | Radio outlines, checked radio card edges and hovered input borders. It colours the left bar on open thread cards. It outlines hovered thread cards and thread cards you jump to. The decisions callout uses it on its left edge. It marks where a dragged pin will drop. The resize handle line uses it on hover, focus and drag. It colours the bar on active or selected source line numbers and on the active diff comment line number. |
+| `border-focus` | Focused input borders and the edge of a thread card with focus inside. |
+| `focus-color` | The outer keyboard focus ring around controls and focusable content. Tabs use it for an inset ring. A focused note reference uses it for its outline. |
 
 ### Reading
 
 | Token | What it colours |
 | --- | --- |
 | `bg-reading` | The document reading pane background. Also the offline Download page. |
-| `bg-reading-card` | Writeup summary cards. |
+| `bg-reading-card` | Writeup summary cards and drift blocks in the decisions callout. |
 | `fg-reading` | Body text in Markdown docs and writeups. Also body text in the offline Download. |
 | `fg-reading-muted` | Quiet and muted writeup sections. Also metadata and muted text in the offline Download. |
 | `fg-reading-strong` | Reading headings, strong text, inline code and comment text. Also strong text and plain code text in the offline Download. |
@@ -456,7 +456,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 
 | Token | What it colours |
 | --- | --- |
-| `accent` | Send and unsent count fills, composer edges and focused card edges. |
+| `accent` | The fill on Send and unsent count badges. It also colours the edge of a comment composer. |
 | `accent-hover` | The Send button while hovered. |
 | `accent-press` | The pressed Send button and the colour mixed into its border. |
 | `accent-fg` | Text and icons on Send and unsent count badges. |
@@ -470,8 +470,8 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | Token | What it colours |
 | --- | --- |
 | `mark-bg` | Highlighted comment quotes, marked text and marked source lines. |
-| `mark-bg-active` | Browser text selection and the active comment highlight. |
-| `mark-line` | Underlines beneath marked text and the line beside marked source lines. |
+| `mark-bg-active` | The background of browser-selected text and the active comment highlight. Selected text keeps its text colour. |
+| `mark-line` | Underlines beneath marked text and the bar on commented source line numbers. |
 
 ### Status
 
@@ -495,7 +495,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | Token | What it colours |
 | --- | --- |
 | `state-open-fg` | Open review label text and icon. |
-| `state-open-bg` | Open review badge background. |
+| `state-open-bg` | The background of Open review badges and open thread pills. |
 | `state-approved-fg` | Approved review badge text and icon. |
 | `state-approved-bg` | Approved review badge background. |
 | `state-settled-fg` | Settled review badge text and icon. |

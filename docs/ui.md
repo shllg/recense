@@ -244,7 +244,7 @@ included, needs the owner's approval.
   `--thread-open` (draft or unsent), `--border-strong` (open), `--thread-sent` or `--thread-answered`.
   A resolved card has no bar. Hover uses a `--border-strong` edge, a 3 px `--bg-hover` ring and `--shadow-2`.
   A jump target (`data-jump`) uses the same edge with a 3 px `--bg-active` ring.
-  The composer has an `--accent` edge. Focus inside a card adds a 3 px `--accent-tint-2` ring to an `--accent` edge.
+  The composer has an `--accent` edge. A card with focus inside has a `--border-focus` edge and a 3 px `--accent-tint-2` ring.
   A card fills its column and never widens it; Split stays 50/50.
 - Inbox sections: Pinned (open at start, above Active), Active (open at start, foldable),
   Snoozed, groups, Done. A pinned item also shows a pin mark in its own section. The first ten
@@ -330,9 +330,10 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 
 - Every control is reachable with Tab in visual order and has an accessible name.
 - `:focus-visible` shows `--focus-ring` (2 px `--bg-surface` gap, 2 px `--focus-color`) through
-  `focusRing` in `ui/utils.ts`. Tabs use a 2 px inset `--focus-color` ring; text fields
-  `--border-focus` with a 3 px `--accent-tint-2` glow. `outline: none` without one of these is a
-  defect. An element only script focuses (`tabIndex={-1}`: headings, panes) shows no ring.
+  `focusRing` in `ui/utils.ts`. Tabs use a 2 px inset `--focus-color` ring. Text fields use
+  `--border-focus` with a 3 px `--accent-tint-2` glow. A thread card with focus inside uses a
+  `--border-focus` edge. `outline: none` without one of these is a defect. An element only script
+  focuses (`tabIndex={-1}`: headings, panes) shows no ring.
 - A composite widget is one tab stop with arrow keys: Tabs, SegmentedControl and RadioGroup
   (arrows, Home, End), Menu. A resize handle is `role="separator"` with `aria-valuenow`: Left and
   Right move 16 px, 64 px with Shift; Home and End go to the limits; Enter resets.
