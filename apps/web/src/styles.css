@@ -24,7 +24,7 @@
   }
   @keyframes inbox-arrival {
     from {
-      background-color: var(--accent-tint);
+      background-color: var(--bg-active);
     }
     to {
       background-color: transparent;

@@ -26,7 +26,7 @@ export function RadioGroup({ label, options, value, onChange, name, variant = "c
         <label
           key={option.value}
           className={cn(
-            "relative flex cursor-pointer items-start gap-2.5 rounded-md border border-line-1 bg-surface px-3 py-2.5 transition-[border-color,background] duration-(--dur-1) hover:border-line-2 has-checked:border-(--ochre-500) has-checked:bg-accent-tint has-focus-visible:shadow-(--focus-ring)",
+            "relative flex cursor-pointer items-start gap-2.5 rounded-md border border-line-1 bg-surface px-3 py-2.5 transition-[border-color,background] duration-(--dur-1) hover:border-line-2 has-checked:border-line-strong has-checked:bg-selected has-focus-visible:shadow-(--focus-ring)",
             variant === "plain" &&
               "border-transparent bg-transparent px-1 py-1.5 hover:border-transparent has-checked:border-transparent has-checked:bg-transparent",
           )}

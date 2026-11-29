@@ -173,6 +173,7 @@ test("reading rules use the reading colour tokens", () => {
     /\bcolor:\s*var\(--fg-reading-strong\)\s*;/,
   );
   expect(/\.em-writeup-card\s*\{([^}]+)\}/.exec(reading)?.[1]).toMatch(/\bbackground:\s*var\(--bg-reading-card\)\s*;/);
+  expect(/\.em-writeup-needs\s*\{([^}]+)\}/.exec(reading)?.[1]).toContain("border-left: 3px solid var(--needs-you)");
   expect(/\.em-thread__comments\s*\{([^}]+)\}/.exec(threads)?.[1]).toMatch(/\bcolor:\s*var\(--fg-reading-strong\)\s*;/);
   expect(
     /\.em-writeup-quiet \.em-prose :is\(code, pre\),\s*\.em-writeup-muted \.em-prose :is\(code, pre\)\s*\{([^}]+)\}/.exec(

@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { globSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pubStylesheetSafe } from "@recense/contract";
@@ -47,6 +47,65 @@ test("automatic dark styles skip explicit Light and retain their explicit Dark c
   expect(colors).toMatch(/\[data-theme="light"\]\s*\{\s*color-scheme:\s*light;/);
 });
 
+test("web styles and components use semantic tokens for ochre", () => {
+  const files = globSync("**/*.{css,ts,tsx}", {
+    cwd: webSource,
+    exclude: ["styles/colors.css", "**/*.test.*", "test/**"],
+  });
+  expect(files.filter((path) => /--ochre-\d+/.test(readFileSync(join(webSource, path), "utf8")))).toEqual([]);
+});
+
+function declarationsFor(css: string, selector: string) {
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selectors]) => selectors?.trim().split(/,\s*/).includes(selector))
+    .map((rule) => rule[2])
+    .join("\n");
+}
+
+test("commented, active and selected source line numbers keep their bars under keyboard focus", () => {
+  const css = readFileSync(join(webSource, "styles/source.css"), "utf8");
+  expect(declarationsFor(css, ".em-source-number:focus-visible")).toContain("box-shadow: var(--focus-ring);");
+  const bars = { commented: "--mark-line", active: "--fg-1", selected: "--fg-1" };
+  for (const [state, token] of Object.entries(bars)) {
+    const declarations = declarationsFor(css, `.em-source-line[data-${state}] .em-source-number`);
+    expect(declarations, state).toContain(`border-left: 3px solid var(${token});`);
+    expect(declarations, state).not.toContain("box-shadow");
+  }
+});
+
+test("a hovered or focused source line number keeps the opaque surface under its tint", () => {
+  const css = readFileSync(join(webSource, "styles/source.css"), "utf8");
+  for (const selector of [".em-source-number:hover", ".em-source-number:focus-visible"]) {
+    expect(declarationsFor(css, selector), selector).toContain(
+      "background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-surface);",
+    );
+  }
+});
+
+test("a picked reading block has an offset outline and keeps its reading background", () => {
+  const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
+  const rule = declarationsFor(css, ".em-reading-block[data-commenting]");
+  expect(rule).toContain("outline: 1px solid var(--mark-line);");
+  expect(rule).toContain("outline-offset: 4px;");
+  expect(rule).not.toMatch(/background|box-shadow/);
+});
+
+test("browser text selection uses readable colours on regular and inverse surfaces", () => {
+  const css = readFileSync(join(webSource, "styles/base.css"), "utf8");
+  const rule = declarationsFor(css, "::selection");
+  expect(rule).toContain("background: var(--bg-inverse);");
+  expect(rule).toContain("color: var(--fg-inverse);");
+  for (const selector of [
+    ".bg-inverse::selection",
+    ".bg-inverse ::selection",
+    '[data-proof-kind="ran"] > .em-proof-kind::selection',
+  ]) {
+    const inverse = declarationsFor(css, selector);
+    expect(inverse, selector).toContain("background: var(--bg-surface);");
+    expect(inverse, selector).toContain("color: var(--fg-1);");
+  }
+});
+
 function webStylesheets() {
   return readdirSync(webSource, { recursive: true, encoding: "utf8" })
     .filter((path) => path.endsWith(".css"))
@@ -62,13 +121,13 @@ function cssUrls(css: string) {
   return matches.map((match) => match[2]?.trim() ?? "");
 }
 
-test("inbox arrival fades the accent tint for one second only when reduced motion is not requested", () => {
+test("inbox arrival fades the active background for one second only when reduced motion is not requested", () => {
   const css = readFileSync(join(webSource, "styles.css"), "utf8");
   expect(css).toMatch(
     /@media\s*\(prefers-reduced-motion:\s*no-preference\)\s*\{\s*\.em-inbox-new\s*\{\s*animation:\s*inbox-arrival 1s ease-out;/,
   );
   expect(css).toMatch(
-    /@keyframes inbox-arrival\s*\{\s*from\s*\{\s*background-color:\s*var\(--accent-tint\);\s*\}\s*to\s*\{\s*background-color:\s*transparent;/,
+    /@keyframes inbox-arrival\s*\{\s*from\s*\{\s*background-color:\s*var\(--bg-active\);\s*\}\s*to\s*\{\s*background-color:\s*transparent;/,
   );
 });
 

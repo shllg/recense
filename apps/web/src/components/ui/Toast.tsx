@@ -15,7 +15,7 @@ export interface ToastProps extends ToastMessage {
 }
 const icons = { neutral: Check, success: CircleCheck, info: Info, danger: CircleAlert };
 const colors = {
-  neutral: "text-(--ochre-400)",
+  neutral: "text-fg-inverse",
   success: "text-(--green-400)",
   info: "text-(--blue-400)",
   danger: "text-(--red-400)",

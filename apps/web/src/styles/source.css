@@ -13,7 +13,7 @@
     position: sticky;
     left: 12px;
     margin: 12px;
-    color: var(--accent-text);
+    color: var(--fg-link);
     text-decoration: underline;
     cursor: pointer;
   }
@@ -42,8 +42,12 @@
   }
   .em-source-number:hover,
   .em-source-number:focus-visible {
-    color: var(--accent-text);
-    background: var(--accent-tint);
+    color: var(--fg-1);
+    background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-surface);
+  }
+  .em-source-number:focus-visible {
+    z-index: 1;
+    box-shadow: var(--focus-ring);
   }
   .em-source-code {
     color: var(--syn-plain);
@@ -53,12 +57,18 @@
   }
   .em-source-line[data-commented] {
     background: var(--mark-bg);
-    box-shadow: inset 3px 0 var(--mark-line);
+  }
+  .em-source-line[data-commented] .em-source-number {
+    border-left: 3px solid var(--mark-line);
   }
   .em-source-line[data-active],
   .em-source-line[data-selected] {
-    background: var(--accent-tint);
-    box-shadow: inset 3px 0 var(--accent);
+    background: var(--bg-selected);
+  }
+  .em-source-line[data-active] .em-source-number,
+  .em-source-line[data-selected] .em-source-number {
+    border-left: 3px solid var(--fg-1);
+    color: var(--fg-1);
   }
   .em-source-discussion {
     position: sticky;

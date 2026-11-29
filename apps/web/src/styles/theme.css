@@ -46,6 +46,7 @@
   --color-accent-text: var(--accent-text);
   --color-accent-tint: var(--accent-tint);
   --color-accent-tint-2: var(--accent-tint-2);
+  --color-needs-you: var(--needs-you);
   --color-mark-bg: var(--mark-bg);
   --color-mark-bg-active: var(--mark-bg-active);
   --color-mark-line: var(--mark-line);

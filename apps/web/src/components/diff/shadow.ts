@@ -66,7 +66,7 @@ export const diffShadowCSS = `
   color: var(--fg-1);
 }
 [data-column-number][data-comment-active] {
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--mark-line);
 }
 [data-gutter-utility-slot] {
   z-index: 4;

@@ -39,7 +39,9 @@ test("dark overrides agree and the focus shadow uses its colour token", () => {
   expect(systemDark).toEqual(explicitDark);
   for (const declarations of [light, systemDark, explicitDark])
     expect(declarations["focus-ring"]).toBe("0 0 0 2px var(--bg-surface), 0 0 0 4px var(--focus-color)");
-  expect(light["focus-color"]).toBe("var(--ochre-500)");
+  expect(light["focus-color"]).toBe("var(--ochre-600)");
+  expect(light["border-focus"]).toBe("var(--ochre-600)");
+  expect(systemDark["border-focus"]).toBe("var(--ochre-500)");
   expect(systemDark["focus-color"]).toBe("var(--ochre-400)");
 });
 test("default theme fonts match the first family in typography.css", () => {

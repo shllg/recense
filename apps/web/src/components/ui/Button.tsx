@@ -6,7 +6,7 @@ import { cn, focusRing } from "./utils.ts";
 
 export interface ButtonProps extends ComponentProps<"button"> {
   asChild?: boolean;
-  variant?: "primary" | "secondary" | "ghost" | "approve" | "danger";
+  variant?: "primary" | "send" | "secondary" | "ghost" | "approve" | "danger";
   size?: "sm" | "md" | "lg";
   icon?: IconComponent;
   iconRight?: IconComponent;
@@ -17,7 +17,8 @@ export interface ButtonProps extends ComponentProps<"button"> {
 
 const variants = {
   primary:
-    "bg-accent text-accent-fg border-[color-mix(in_oklch,var(--ochre-600)_55%,transparent)] shadow-[inset_0_1px_0_oklch(from_var(--n-0)_1_0_0_/_0.35),var(--shadow-1)] [&:not(:disabled):not([aria-disabled=true])]:hover:text-accent-fg [&:not(:disabled):not([aria-disabled=true])]:hover:bg-accent-hover [&:not(:disabled):not([aria-disabled=true])]:active:bg-accent-press",
+    "bg-inverse text-fg-inverse shadow-[inset_0_1px_0_oklch(from_var(--bg-inverse)_1_0_0_/_0.35),var(--shadow-1)] [&:not(:disabled):not([aria-disabled=true])]:hover:text-fg-inverse [&:not(:disabled):not([aria-disabled=true])]:hover:bg-[color-mix(in_oklch,var(--bg-inverse)_88%,var(--bg-surface))] [&:not(:disabled):not([aria-disabled=true])]:active:bg-[color-mix(in_oklch,var(--bg-inverse)_78%,var(--bg-surface))]",
+  send: "bg-accent text-accent-fg border-[color-mix(in_oklch,var(--accent-press)_55%,transparent)] shadow-[inset_0_1px_0_oklch(from_var(--accent)_1_0_0_/_0.35),var(--shadow-1)] [&:not(:disabled):not([aria-disabled=true])]:hover:text-accent-fg [&:not(:disabled):not([aria-disabled=true])]:hover:bg-accent-hover [&:not(:disabled):not([aria-disabled=true])]:active:bg-accent-press",
   secondary:
     "bg-surface text-fg-1 border-line-2 shadow-1 [&:not(:disabled):not([aria-disabled=true])]:hover:bg-sunken [&:not(:disabled):not([aria-disabled=true])]:hover:border-line-strong [&:not(:disabled):not([aria-disabled=true])]:active:bg-active",
   ghost:

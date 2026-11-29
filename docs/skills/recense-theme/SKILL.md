@@ -79,7 +79,7 @@ Use the full file made by the copy command for your changes.
     "ochre-300": "oklch(0.85 0.14 81)"
   },
   "tokens": {
-    "fg-link": "ochre-300"
+    "needs-you": "ochre-300"
   }
 }
 ```
@@ -110,7 +110,7 @@ Normalization removes `deg`, redundant zeros and an alpha of 1.
 Checking a file does not rewrite it.
 
 Scales take colours only.
-A token can instead name a scale step, such as `"fg-link": "ochre-300"`.
+A token can instead name a scale step, such as `"needs-you": "ochre-300"`.
 Changing that step recolours every token that names it.
 A token set to a colour keeps its own value.
 Tokens cannot name other tokens in the file.
@@ -229,9 +229,10 @@ Run these outside any repository.
 The check measures WCAG contrast after compositing transparent colours over their background.
 Transparent backgrounds normally sit over `bg-surface`.
 The Download pairs below use `bg-sunken` instead.
+In docs shown as source, transparent line backgrounds sit over `bg-reading`.
 Text and plain code need at least 4.5 to 1.
 The seven syntax highlight colours need at least 3 to 1.
-Muted reading text also has the 3-to-1 exceptions listed below.
+The groups below list the 3-to-1 exceptions for muted reading text and diff labels.
 
 Each contrast problem has this form:
 `<foreground> on <background>: <ratio> to 1, needs <minimum> to 1.`
@@ -260,15 +261,30 @@ The check covers these groups:
   `outcome-declined` and `changed` has its `-fg` checked on its own `-bg`.
 - Topics: `topic-fg` on `topic-bg`, `topic-bg-2` and `bg-surface`, plus
   `topic-on-solid` on `topic-solid`.
+  The check also measures `fg-1` on `topic-bg-2` over both `bg-surface` and `bg-sunken`.
 - Origins: each `origin-1-fg` through `origin-8-fg` on its matching `origin-N-bg`.
 - Diff code: `syn-plain` at 4.5 to 1 and `syn-keyword`, `syn-type`, `syn-function`,
   `syn-string`, `syn-number`, `syn-comment` and `syn-punct` at 3 to 1 on each of
-  `bg-surface`, `bg-hover`, `diff-add-bg`, `diff-del-bg`, `diff-add-hover`,
+  `bg-surface`, `bg-sunken`, `bg-hover`, `diff-add-bg`, `diff-del-bg`, `diff-add-hover`,
   `diff-del-hover` and `diff-select-bg`.
   The same text colours and minimums apply on `diff-add-word` over `diff-add-bg`
   and `diff-del-word` over `diff-del-bg`.
+- Docs shown as source: `syn-plain` needs 4.5 to 1 on `bg-reading`, on `mark-bg` over
+  `bg-reading` and on `accent-tint` over `bg-reading`.
+  The seven syntax highlight colours, `diff-add-fg` and `diff-del-fg` need 3 to 1 on those backgrounds.
 - Diff labels: `diff-add-fg` on `diff-add-bg`, `diff-del-fg` on `diff-del-bg`,
   `fg-3` on `diff-gutter`, `fg-1` and `fg-2` on `diff-hunk-bg`, and `fg-1` on `diff-select-bg`.
+  `diff-add-fg` and `diff-del-fg` need 3 to 1 on `bg-sunken`.
+
+The load check skips `focus-color`, `border-focus`, `needs-you` and code on `bg-selected`.
+Pick focus and Needs you colours with at least 3 to 1 contrast against their surfaces.
+For active and selected source lines, use the Diff code minimums on `bg-selected` over `bg-reading`.
+Aim for at least 3 to 1 for `diff-add-fg` and `diff-del-fg` on that background too.
+
+A theme inherits each colour it does not set from its base.
+When a recense release changes a base colour, a theme that loaded before can fail a readability pair.
+The refusal names the pair.
+Set the named foreground or background in the theme so the pair meets its minimum contrast.
 
 For a failing pair, move the foreground and background lightness further apart.
 Change only the colour the person's request touched when possible.
@@ -298,42 +314,40 @@ Both bases store their own colours for marks (`mark-bg` and `mark-bg-active`) an
 Both bases also do this for `diff-add-bg`, `diff-add-word`, `diff-add-hover`, `diff-del-bg`, `diff-del-word` and `diff-del-hover`.
 Dark's transparent tints include `accent-tint`, `accent-tint-2`, `bg-selected`, `success-bg`, `info-bg`, `warning-bg` and `danger-bg`.
 Others are `state-approved-bg`, `state-snoozed-bg`, `outcome-fixed-bg`, `outcome-explained-bg`,
-`outcome-held-bg`, `outcome-declined-bg`, `changed-bg`, `topic-bg`, `topic-bg-2`, `diff-hunk-bg` and `diff-select-bg`.
+`outcome-declined-bg`, `changed-bg`, `topic-bg`, `topic-bg-2`, `diff-hunk-bg` and `diff-select-bg`.
 
-The app also uses steps directly: `n-500`, `n-1000`, `ochre-200`, `ochre-400`, `ochre-500`,
-`ochre-600`, `green-400`, `blue-400`, `red-400` and the origin pairs.
-Button highlights reference `n-0` but fix the result to translucent white.
+The app also uses `n-500`, `green-400`, `blue-400`, `red-400` and the origin pairs directly.
 The rows below name these direct uses alongside the roles reached through tokens.
 Origin pairs colour source badges and compact source dots.
 The source id chooses one of eight pairs, so a number does not name a fixed machine or project.
 
 | Step | What it colours |
 | --- | --- |
-| `n-0` | Light panels, raised menus, reading cards and solid topic badge text. Both bases reference it for button inner highlights, but fix those to translucent white. |
+| `n-0` | Light panels, raised menus, reading cards and solid topic badge text. |
 | `n-25` | Light page and reading background, plus text on inverse surfaces. Dark has no token pointing to it. |
-| `n-50` | Dark primary text and plain diff code. Light sunken areas, settled badges and diff gutters. |
-| `n-100` | Dark inverse surfaces such as tooltips. Light Open badge backgrounds. |
+| `n-50` | Dark primary text, links, Open badge text and icons, and plain diff code. Light sunken areas, Settled badge backgrounds and diff gutters. |
+| `n-100` | Dark inverse surfaces such as tooltips. Light fills for current items, selected outline rows and checked radio cards. Light backgrounds for active or selected source lines and selected diff lines. Light Open and Held badge backgrounds and open thread pill backgrounds. |
 | `n-200` | Dark strong reading text. Light subtle borders. |
-| `n-300` | Dark secondary interface text. Light stronger borders. |
-| `n-400` | Dark muted interface and reading text, settled labels and syntax punctuation. Light disabled text. |
-| `n-500` | Both bases' idle agent marks, resolved thread rings and syntax comments; Light strong borders. Tooltip key borders use its hue and chroma with fixed lightness and opacity. |
-| `n-600` | Dark disabled text and strong borders. Light muted interface text, settled labels and syntax punctuation. |
-| `n-700` | Light secondary interface text. Dark has no token pointing to it. |
+| `n-300` | Dark secondary interface text, hovered links and Held badge text and icons. Light stronger borders. |
+| `n-400` | Dark muted interface and reading text, Settled badge text and icons, and syntax punctuation. Dark underlines on marked text, bars on commented source and active diff comment line numbers, and outlines around picked reading blocks. Dark reserved working-agent colour. Light disabled text. |
+| `n-500` | Both bases use it for pending and picked-up agent marks and resolved thread rings. Light strong borders and syntax comments. Light underlines on marked text, bars on commented source and active diff comment line numbers, and outlines around picked reading blocks. Tooltip key borders use its hue and chroma with fixed lightness and opacity. |
+| `n-600` | Dark disabled text and strong borders. Light muted interface text, Settled badge text and icons, and syntax punctuation. Light reserved working-agent colour. |
+| `n-700` | Light secondary interface text, hovered links and Held badge text and icons. Dark has no token pointing to it. |
 | `n-800` | Dark stronger borders. Light has no token pointing to it. |
-| `n-850` | Dark subtle borders and Open badge backgrounds. Light has no token pointing to it. |
+| `n-850` | Dark subtle borders, Open and Held badge backgrounds, and open thread pill backgrounds. Light has no token pointing to it. |
 | `n-900` | Dark raised menus, reading cards and settled badge backgrounds. Light inverse surfaces. |
-| `n-950` | Dark panels, reading background, diff gutters and inverse text. Light primary text, reading text and plain diff code. |
-| `n-1000` | Dark page background and solid topic badge text. Both bases use it for accent button text, browser-selected text and diff comment-button text. |
-| `ochre-50` | Light selected backgrounds, accent tint, warning backgrounds and Held badges. Dark uses separate transparent colours for these. |
-| `ochre-100` | Light stronger accent tint and selected diff lines. Dark uses separate transparent colours. |
-| `ochre-200` | Dark hovered links and both bases' browser text-selection background. |
-| `ochre-300` | Both bases' hovered accent buttons. Dark links, accent text, warning text and Held labels. |
-| `ochre-400` | Both bases' `accent` token, neutral toast icons, decisions borders and diff comment-button fills. Dark focus rings, mark underlines, open thread dots and reserved `agent-working` also use it. |
-| `ochre-500` | Both bases' `border-focus`, `accent-press`, `warning-solid`, tablet and desktop tab focus rings and active underlines, and selected radio-card borders. Light also uses it for general focus rings, mark underlines and reserved `agent-working`. |
-| `ochre-600` | Light open thread dots and both bases' accent button border mix. |
-| `ochre-700` | Light accent text, such as comment counts and note references. Dark has no token pointing to it. |
-| `ochre-800` | Light links, warning text and Held labels. Dark has no token pointing to it. |
-| `ochre-900` | Light hovered links. Dark has no token pointing to it. |
+| `n-950` | Dark panels, reading background, diff gutters and inverse text. Light primary text, links, Open badge text and icons, and plain diff code. Light reading text and headings. |
+| `n-1000` | Dark page background and solid topic badge text. Both bases use it for text and icons on Send and unsent count badges. |
+| `ochre-50` | Light draft and unsent tints. Dark uses a transparent tint. |
+| `ochre-100` | Light focus glow. Dark uses a transparent tint. |
+| `ochre-200` | Available for custom themes. |
+| `ochre-300` | Hovered Send buttons in both bases and dark unsent count text. |
+| `ochre-400` | Send, unsent counts and composer edges in both bases. Dark also uses it for Needs you, focus rings and unsent thread marks. |
+| `ochre-500` | Pressed Send buttons and their border mix in both bases. Dark also uses it for focused input borders. |
+| `ochre-600` | Light Needs you marks, focus rings, focused input borders and unsent thread marks. |
+| `ochre-700` | Light unsent count text. |
+| `ochre-800` | Available for custom themes. |
+| `ochre-900` | Available for custom themes. |
 | `green-50` | Light success, Approved and Fixed badge backgrounds. Dark uses separate transparent colours. |
 | `green-100` | Pale green available for success or addition tints. Neither base points a token to it. |
 | `green-400` | Dark success, Approved, Fixed and addition text, plus reserved `agent-approved`. Both bases use it directly for success toast icons. |
@@ -406,24 +420,24 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | Token | What it colours |
 | --- | --- |
 | `bg-app` | The page behind all panels and the image lightbox background. |
-| `bg-surface` | Panels, dialogs, input fields and the diff's unchanged lines. |
+| `bg-surface` | Panels, dialogs, input fields and the diff's unchanged lines. It fills the background of browser-selected text on inverse surfaces. |
 | `bg-sunken` | Recessed areas such as code blocks, file headers and quote boxes. Also plain code and diff backgrounds in the offline Download; highlighted code blocks keep their own background. |
 | `bg-raised` | Menus, popovers and the active segment in a segmented control. |
-| `bg-hover` | Hovered buttons, menu items and unchanged diff lines. |
-| `bg-active` | Pressed controls and small count badges on tabs. |
-| `bg-selected` | The selected source in the inbox rail and selected outline rows. |
-| `bg-inverse` | Tooltip and toast backgrounds. |
+| `bg-hover` | Hovered buttons, menu items and unchanged diff lines. Source line numbers use this fill on hover and keyboard focus. A hovered thread card has a ring in this colour. |
+| `bg-active` | Pressed controls and neutral count badges on tabs. Note references, the Latest badge and icon button badges use this fill. It colours the ring around the thread card you jump to. A new inbox row fades from this colour. |
+| `bg-selected` | The current review in the inbox rail and the selected outline row. Current items in Contents and Options use this fill. It also fills checked radio cards and active or selected source lines. |
+| `bg-inverse` | The background of neutral primary buttons, diff line comment buttons, tooltips, toasts and the Ran proof label. It also fills the background of browser-selected text on regular surfaces. |
 | `bg-overlay` | The dim layer behind dialogs and sheets. |
 
 ### Text
 
 | Token | What it colours |
 | --- | --- |
-| `fg-1` | Primary interface text, labels and input text. |
-| `fg-2` | Secondary interface text, descriptions and file headers. |
+| `fg-1` | Primary interface text, labels and input text. It marks the selected tab with an underline and the active phone tab with a line at the top. It colours current items in Contents and Options. Active or selected source lines use it for the number and its bar. Browser-selected text on inverse surfaces uses this colour. |
+| `fg-2` | Secondary interface text, descriptions and file headers. It colours the current or filled depth marker segments, open thread dots and the decisions alert icon. Note references, the Latest badge and icon button badges use this text colour. |
 | `fg-3` | Muted metadata, hints, captions, diff line numbers and hunk labels. |
 | `fg-disabled` | Disabled input text and placeholders. |
-| `fg-inverse` | Text in tooltips and toasts. |
+| `fg-inverse` | Text and icons on neutral primary buttons, diff line comment buttons, tooltips and toasts. The Ran proof label uses this text colour. Browser-selected text on regular surfaces also uses it. |
 | `fg-link` | Links in Markdown docs, writeups and the interface. Also links in the offline Download. |
 | `fg-link-hover` | Hovered links in Markdown docs, writeups and the interface. |
 
@@ -431,18 +445,18 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 
 | Token | What it colours |
 | --- | --- |
-| `border-1` | Subtle panel, card, table and code-block borders. Also borders in the offline Download. |
+| `border-1` | Subtle panel, card, table and code-block borders. It also colours the ring around drift blocks and borders in the offline Download. |
 | `border-2` | Input outlines, blockquote lines and stronger table separators. |
-| `border-strong` | Radio outlines and hovered input borders. |
-| `border-focus` | Focused input borders. |
-| `focus-color` | The general outer keyboard-focus ring around controls and focusable content. |
+| `border-strong` | Radio outlines, checked radio card edges and hovered input borders. It colours the left bar on open thread cards. It outlines hovered thread cards and thread cards you jump to. The decisions callout uses it on its left edge. It marks where a dragged pin will drop. The resize handle line uses it on hover, focus and drag. |
+| `border-focus` | Focused input borders and the edge of a thread card with focus inside. |
+| `focus-color` | The outer keyboard focus ring around controls and focusable content. Tabs use it for an inset ring. A focused note reference uses it for its outline. |
 
 ### Reading
 
 | Token | What it colours |
 | --- | --- |
 | `bg-reading` | The document reading pane background. Also the offline Download page. |
-| `bg-reading-card` | Writeup summary cards. |
+| `bg-reading-card` | Writeup summary cards and drift blocks in the decisions callout. |
 | `fg-reading` | Body text in Markdown docs and writeups. Also body text in the offline Download. |
 | `fg-reading-muted` | Quiet and muted writeup sections. Also metadata and muted text in the offline Download. |
 | `fg-reading-strong` | Reading headings, strong text, inline code and comment text. Also strong text and plain code text in the offline Download. |
@@ -455,21 +469,22 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 
 | Token | What it colours |
 | --- | --- |
-| `accent` | Primary buttons, count and revision badges, unread dots and active phone-tab underlines. Also thread card borders, note-reference focus outlines, source selection lines, active diff-comment lines and active pane dividers. |
-| `accent-hover` | Primary action buttons while hovered. |
-| `accent-press` | Primary action buttons while pressed. |
-| `accent-fg` | Text and icons on primary action buttons and accent count badges. |
-| `accent-text` | Comment counts, note references and highlighted comment controls. |
-| `accent-tint` | Selected radio cards, note references, selected source lines, hovered source line numbers and blocks whose comment anchors moved. Also rings around comment composers and hovered thread cards. |
-| `accent-tint-2` | The soft ring around focused input fields and focused or jumped-to thread cards. |
+| `accent` | The fill on Send and unsent count badges. It also colours the edge of a comment composer. |
+| `accent-hover` | The Send button while hovered. |
+| `accent-press` | The pressed Send button and the colour mixed into its border. |
+| `accent-fg` | Text and icons on Send and unsent count badges. |
+| `accent-text` | Unsent comment counts. |
+| `accent-tint` | Draft and unsent pill backgrounds and the ring around a comment composer. |
+| `accent-tint-2` | The soft ring around focused input fields and thread cards with focus inside. |
+| `needs-you` | The inbox Needs you dot and the edge of the Needs you card. |
 
 ### Marks
 
 | Token | What it colours |
 | --- | --- |
 | `mark-bg` | Highlighted comment quotes, marked text and marked source lines. |
-| `mark-bg-active` | The currently active comment highlight. |
-| `mark-line` | Underlines beneath marked text and the line beside marked source lines. |
+| `mark-bg-active` | The background of the active comment highlight. |
+| `mark-line` | Underlines beneath marked text and the outline around a picked reading block. It colours the bar on commented source line numbers and the bar on the active diff comment line number. |
 
 ### Status
 
@@ -493,7 +508,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | Token | What it colours |
 | --- | --- |
 | `state-open-fg` | Open review label text and icon. |
-| `state-open-bg` | Open review badge background. |
+| `state-open-bg` | The background of Open review badges and open thread pills. |
 | `state-approved-fg` | Approved review badge text and icon. |
 | `state-approved-bg` | Approved review badge background. |
 | `state-settled-fg` | Settled review badge text and icon. |
@@ -514,7 +529,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 
 | Token | What it colours |
 | --- | --- |
-| `thread-open` | Open thread dots, dashed unsent-thread rings and draft, unsent or open card state lines. |
+| `thread-open` | Dashed unsent-thread rings and draft or unsent card state lines. |
 | `thread-sent` | Sent thread dots and card state lines. |
 | `thread-answered` | Answered thread dots and card state lines. |
 | `thread-resolved` | Resolved thread rings. |
@@ -538,7 +553,7 @@ A downloaded HTML doc keeps its own styles and gets no theme colours.
 | --- | --- |
 | `changed-fg` | Changed-since-last-read labels and file change indicators. |
 | `changed-bg` | Changed-since-last-read and answered-thread badge backgrounds. |
-| `changed-line` | The line beside a reading block changed since the last read. |
+| `changed-line` | The edge of the New in this revision card and the line beside a changed reading block. |
 
 ### Topics
 

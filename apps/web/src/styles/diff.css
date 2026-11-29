@@ -304,8 +304,8 @@
     padding: 0;
     border: 0;
     border-radius: 5px;
-    background: var(--ochre-400);
-    color: var(--n-1000);
+    background: var(--bg-inverse);
+    color: var(--fg-inverse);
     font: 16px / 1 var(--font-mono);
     font-feature-settings: var(--mono-features);
     cursor: pointer;

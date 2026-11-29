@@ -4,10 +4,11 @@ import {
   THEME_SCALE_STEPS,
   THEME_TOKENS,
   ThemeEntry,
+  type ThemeToken,
   type ThemeValid,
 } from "@recense/contract";
 import { expect, test } from "vitest";
-import { compositeThemeColor, parseThemeColor, themeColorHex } from "./color.ts";
+import { compositeThemeColor, parseThemeColor, themeColorHex, themeContrast } from "./color.ts";
 import { themeDownloadLook } from "./download.ts";
 import { THEME_READABILITY_PAIRS, themeBackground, themeReadabilityProblems } from "./readability.ts";
 import { checkThemeDocument, resolveTheme, themeCopyDocument } from "./theme.ts";
@@ -30,6 +31,48 @@ function problems(value: unknown, name = "mine"): string[] {
 test.each(["dark", "light"] as const)("%s passes all readability pairs", (base) => {
   expect(check({ version: 1, base })).toMatchObject({ base, scales: {}, tokens: {}, fonts: {} });
   expect(themeReadabilityProblems(resolveTheme(base), base)).toEqual([]);
+});
+test.each(["dark", "light"] as const)("%s keeps marks and selected source lines visible", (base) => {
+  const colors = resolveTheme(base);
+  function expectContrast(foreground: ThemeToken, background: ThemeToken, minimum: number, over?: ThemeToken) {
+    const front = parseThemeColor(colors[foreground]);
+    if (!front) throw new Error(`Invalid ${foreground}`);
+    const back = themeBackground(colors, base, background, over);
+    const ratio = themeContrast(compositeThemeColor(front.rgba, back), back);
+    expect.soft(ratio, `${foreground} on ${background}`).toBeGreaterThanOrEqual(minimum);
+  }
+  for (const mark of ["focus-color", "border-focus", "needs-you"] as const) {
+    const surfaces =
+      mark === "needs-you"
+        ? (["bg-app", "bg-surface", "bg-reading-card", "bg-active"] as const)
+        : (["bg-app", "bg-surface", "bg-raised", "bg-sunken"] as const);
+    for (const surface of surfaces) {
+      expectContrast(mark, surface, 3, surface === "bg-active" ? "bg-surface" : undefined);
+    }
+  }
+  expectContrast("syn-plain", "bg-selected", 4.5, "bg-reading");
+  for (const foreground of [
+    "syn-keyword",
+    "syn-type",
+    "syn-function",
+    "syn-string",
+    "syn-number",
+    "syn-comment",
+    "syn-punct",
+    "diff-add-fg",
+    "diff-del-fg",
+  ] as const) {
+    expectContrast(foreground, "bg-selected", 3, "bg-reading");
+  }
+});
+test("a light theme copied with the older focus colours still loads", () => {
+  check({ version: 1, base: "light", tokens: { "focus-color": "ochre-500", "border-focus": "ochre-500" } });
+});
+test.each([
+  { "ochre-600": "oklch(0.72 0.14 77)" },
+  { "ochre-400": "#b5d8fc", "ochre-500": "#94c5f7", "ochre-600": "#7caeee", "ochre-700": "#264e7f" },
+])("a light theme with custom ochre scale steps still loads: %j", (scales) => {
+  check({ version: 1, base: "light", scales });
 });
 test.each(["compact", "regular", "roomy"] as const)("keeps %s density when the file sets it", (density) => {
   expect(check({ ...document, density }).density).toBe(density);

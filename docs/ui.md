@@ -69,13 +69,15 @@ differs from a principle, that rule describes today's code and stays until an is
 
 1. **Content first.** Writeup, docs and diff fill the page. Chrome is `--fg-2` and `--fg-3` text
    on `--border-1` hairlines. Fills appear only for a state.
-2. **One meaning per colour.** Accent (ochre) is the reviewer's own action: unsent work, the
-   primary button, focus, selection, and on a writeup card a decision the reviewer owes (Needs
-   you). Blue is the agent (`--agent-waiting`, `--thread-sent`). Violet is "changed since an
-   earlier revision" (`--changed-*`); the New in this revision card uses `--fg-link`, not violet.
-   Teal is topic navigation (`--topic-*`). Green and red are added and deleted lines, success and
-   danger; green is also Approved. Callouts use `--info-*` and `--warning-*`. No hue is
-   decoration.
+2. **One meaning per colour.** Ochre marks only Needs you, the reviewer's unsent work, Send and focus.
+   The Needs you inbox dot and card edge use `--needs-you`.
+   Unsent counts, drafts and the composer use `--accent`, `--accent-text`, `--accent-tint` and `--thread-open`.
+   Send uses the `send` button. Focus uses `--focus-color` and `--border-focus`.
+   Links use text colour with an underline. Selection, current items, picked text and comment marks are neutral.
+   Blue is the agent (`--agent-waiting`, `--thread-sent`).
+   Violet marks changes since an earlier revision, including the New in this revision card edge (`--changed-line`).
+   Teal is topic navigation (`--topic-*`). Green and red mark added and deleted lines, success and danger.
+   Green also marks Approved. Warnings are orange (`--warning-*`). Informational callouts use `--info-*`.
 3. **Colour never works alone.** Every state also shows a word, an icon or a dot shape.
 4. **One card for written words.** Composer, comment, agent reply and agent note share `.em-card`.
 5. **The frame stays put; panes scroll.** On the inbox, review, Settings and Devices pages
@@ -124,7 +126,7 @@ differs from a principle, that rule describes today's code and stays until an is
 - Split: the reading pane starts at `clamp(420px, 42%, 760px)` of the area, minimum 360 px, saved
   as a share; the diff keeps at least 440 px. A diff pane under 760 px renders Unified, with Split
   disabled and titled "Widen the diff pane for Split". Resize handles: 8 px hit area, a 1 px
-  `--border-1` line that turns 3 px `--accent` on hover, focus and drag; double-click or Enter
+  `--border-1` line that turns 3 px `--border-strong` on hover, focus and drag; double-click or Enter
   resets.
 - Full-page views (inbox at `/`, Settings and its pages Integrations and the theme sample,
   Devices): one centred column, `max-width: 760px`, 20 px side padding, 32 px top, 80 px bottom.
@@ -184,7 +186,8 @@ Colour (`styles/colors.css`; Tailwind names in `styles/theme.css`: `--bg-surface
 | Text | `--fg-1`, `--fg-2`, `--fg-3`, `--fg-disabled`, `--fg-inverse`, `--fg-link`, `--fg-link-hover` | Primary; secondary; meta and placeholders |
 | Lines | `--border-1`, `--border-2`, `--border-strong`, `--border-focus`, `--focus-color`, `--focus-ring` | Hairlines; control edges; hovered controls; focus |
 | Reading | `--bg-reading`, `--bg-reading-card`, `--fg-reading`, `--fg-reading-muted`, `--fg-reading-strong` | Writeup, docs, comment bodies |
-| Accent | `--accent`, `-hover`, `-press`, `-fg`, `--accent-text`, `--accent-tint`, `--accent-tint-2`, `--mark-bg`, `--mark-bg-active`, `--mark-line` | The reviewer's action; commented text |
+| Accent | `--accent`, `-hover`, `-press`, `-fg`, `--accent-text`, `--accent-tint`, `--accent-tint-2`, `--needs-you` | Needs you, unsent work, Send and focus |
+| Comment marks | `--mark-bg`, `--mark-bg-active`, `--mark-line` | Neutral highlights and underlines on commented text |
 | Feedback | `--{success,info,warning,danger}-{fg,bg,solid}` | Results, errors, callouts |
 | Review | `--state-{open,approved,settled,snoozed}-{fg,bg}`, `--agent-{waiting,working,none,approved}`, `--thread-{open,sent,answered,resolved}`, `--outcome-{fixed,explained,held,declined}-{fg,bg}`, `--changed-{fg,bg,line}`, `--topic-{fg,bg,bg-2,solid,line,on-solid}`, `--origin-{1…8}-{bg,fg}` | Status words, badges, bars |
 | Diff | `--syn-{keyword,type,function,string,number,comment,punct,plain}`, `--diff-{add,del}-{bg,word,hover,fg}`, `--diff-gutter`, `--diff-hunk-bg`, `--diff-select-bg` | Syntax and change colours |
@@ -195,8 +198,8 @@ Colour (`styles/colors.css`; Tailwind names in `styles/theme.css`: `--bg-surface
   `components/reading/mermaid-classes.ts`. A colour derived from a token (`oklch(from var(--x)
   …)`) is fine.
 - Use a semantic token (chrome the app ones, writeup, docs and comment bodies the reading ones); a
-  scale step (`--n-*`, `--ochre-*` …) only where none fits. Never Tailwind's palette
-  (`text-neutral-500`, `bg-blue-600`).
+  scale step only where none fits. Ochre scale steps belong in `colors.css`. Never Tailwind's
+  palette (`text-neutral-500`, `bg-blue-600`).
 - Dark mode and themes come only from token values: no `dark:` variant and no
   `prefers-color-scheme` query in a component. `<html data-theme>` carries Light, Dark or a
   theme's base. A user theme sets token values and the font variables inline on `<html>`, and
@@ -225,10 +228,10 @@ included, needs the owner's approval.
 - Icons: lucide-react through `Icon`, stroke 1.75, 16 px (14 with `sm`, 18 with `lg`),
   `aria-hidden` unless it carries meaning. An icon-only control is an IconButton whose `label` is
   its accessible name and tooltip (350 ms).
-- Buttons: `primary` (accent fill) for the main action, at most one per bar, card, dialog or
-  sheet; `secondary` by default; `ghost` for quiet actions and Cancel; `approve` only for Approve;
-  `danger` for delete, retire and revoke. A destructive action confirms in a Dialog whose least
-  destructive button has `data-autofocus`.
+- The `primary` button is the neutral main action, at most one per bar, card, dialog or sheet.
+  Only Send uses the accent-filled `send` button. The default is `secondary`.
+  Quiet actions and Cancel use `ghost`. Approve uses `approve`. Delete, retire and revoke use `danger`.
+  A destructive action confirms in a Dialog whose least destructive button has `data-autofocus`.
 - Status has one component each; reuse it, never restyle a state in place: StateBadge (Open,
   Approved, Retired), SnoozeBadge, AgentStatus (Agent waiting: ringed dot that pulses three times;
   Not picked up yet: hollow dot; Picked up: grey dot and time; Approved: check), ThreadStateBadge
@@ -238,14 +241,15 @@ included, needs the owner's approval.
   for Ran, tinted with a solid border for Read, and dashed for Reasoned.
 - Cards (`.em-card`, `styles/threads.css`): 1 px `--border-1`, `--radius-lg`, `--shadow-1`; a
   36 px `--bg-sunken` head with the target in `--type-path` and a state pill; a 3 px left bar in
-  `--thread-open` (draft, unsent, open), `--thread-sent`, `--thread-answered`, none when resolved.
-  Hover (hover-capable pointers): `--accent` edge, 3 px `--accent-tint` ring, `--shadow-2`. Focus
-  inside or a jump target (`data-jump`): 3 px `--accent-tint-2` ring. A card fills its column and
-  never widens it; Split stays 50/50.
+  `--thread-open` (draft or unsent), `--border-strong` (open), `--thread-sent` or `--thread-answered`.
+  A resolved card has no bar. Hover uses a `--border-strong` edge, a 3 px `--bg-hover` ring and `--shadow-2`.
+  A jump target (`data-jump`) uses the same edge with a 3 px `--bg-active` ring.
+  The composer has an `--accent` edge. A card with focus inside has a `--border-focus` edge and a 3 px `--accent-tint-2` ring.
+  A card fills its column and never widens it; Split stays 50/50.
 - Inbox sections: Pinned (open at start, above Active), Active (open at start, foldable),
   Snoozed, groups, Done. A pinned item also shows a pin mark in its own section. The first ten
   open rows show a jump number (`data-jump-number`) for Alt+1 to Alt+0; a folded section has none.
-- Inbox rows: a row that needs the reviewer gets an accent dot and medium weight. Approved and
+- Inbox rows: a row that needs the reviewer gets a `--needs-you` dot and medium weight. Approved and
   done rows sit at 60 % opacity until hover, focus or current; a moved row is 50 % and no link.
 - Row actions: right-click, Shift+F10 or the menu key opens the review's actions menu; on touch a
   left swipe reveals a 56 px ⋯ button. The menu is the same in the pane, the page, the tablet
@@ -276,11 +280,18 @@ States. A part that can be in one of these states shows it:
   sentence, in `title` and through `aria-describedby`, as Send and Approve do.
 - **Hover:** `--bg-hover` on ghost controls and rows, `--bg-sunken` with `--border-strong` on
   secondary buttons, `--fg-link-hover` on links. Hover changes colour and shadow, never layout.
-- **Active:** `--bg-active` while pressed; Button moves 0.5 px down; primary turns `--accent-press`.
+- **Active.** Pressed controls use `--bg-active`. A pressed Button moves 0.5 px down.
+  Send turns `--accent-press`. The primary fill mixes toward `--bg-surface`, lightening in light
+  mode and darkening in dark mode.
 - **Selected or current**, in ARIA as well as colour: a tab has `aria-selected` and a 2 px
-  `--ochre-500` underline; a phone tab `aria-current="page"` and a 2 px `--accent` top bar; an
+  `--fg-1` underline; a phone tab `aria-current="page"` and a 2 px `--fg-1` top bar; an
   inbox row `aria-current="page"` and `--bg-active`; a segment `aria-checked` and `--bg-raised`;
   a toggle IconButton `aria-pressed` or `aria-expanded` and `--bg-active`; a menu choice a check.
+- A picked reading block has a `--mark-line` outline around its existing background.
+  Active and selected source lines use `--fg-1` for the line number and its bar.
+  Commented source lines use `--mark-line` for the bar.
+- Browser-selected text uses `--fg-inverse` on `--bg-inverse`.
+  On inverse surfaces it uses `--fg-1` on `--bg-surface`.
 
 ## 6. Writeup and docs
 
@@ -291,13 +302,13 @@ States. A part that can be in one of these states shows it:
   topic in importance order: rank, title, risk word, summary; each line jumps to its topic.
 - Writeup cards (`.em-writeup-card`): TL;DR, New in this revision (from revision 2) and Needs
   you, each 1 px `--border-1` on `--bg-reading-card` with a 3 px left bar (Needs you
-  `--ochre-400`, New `--fg-link`). New shows four lines, then "and N more" in a fold. Needs you
+  `--needs-you`, New `--changed-line`). New shows four lines, then "and N more" in a fold. Needs you
   holds at most four lines and a status line. A writeup without the field shows neither card.
 - Changes since an earlier revision show as `ChangedMarker` ("Changed in rev N", "revision N" for
   screen readers) with a violet line. A closed Details or glossary fold whose block changed shows
   the marker in its summary until it opens.
 - Callouts (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`): notes in `--info-fg` on
-  `--bg-sunken`, warnings in `--warning-fg` on `--warning-bg` (`styles/prose.css`). The label
+  `--bg-sunken`, orange warnings in `--warning-fg` on `--warning-bg` (`styles/prose.css`). The label
   comes from `::before`, never text, so block ids stay.
 - A Before and After image pair offers Before, After and Side by side; a third image with alt
   text "Diff" adds a Diff mode.
@@ -324,9 +335,10 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 
 - Every control is reachable with Tab in visual order and has an accessible name.
 - `:focus-visible` shows `--focus-ring` (2 px `--bg-surface` gap, 2 px `--focus-color`) through
-  `focusRing` in `ui/utils.ts`. Tabs use a 2 px inset `--ochre-500` ring; text fields
-  `--border-focus` with a 3 px `--accent-tint-2` glow. `outline: none` without one of these is a
-  defect. An element only script focuses (`tabIndex={-1}`: headings, panes) shows no ring.
+  `focusRing` in `ui/utils.ts`. Tabs use a 2 px inset `--focus-color` ring. Text fields use
+  `--border-focus` with a 3 px `--accent-tint-2` glow. A thread card with focus inside uses a
+  `--border-focus` edge. `outline: none` without one of these is a defect. An element only script
+  focuses (`tabIndex={-1}`: headings, panes) shows no ring.
 - A composite widget is one tab stop with arrow keys: Tabs, SegmentedControl and RadioGroup
   (arrows, Home, End), Menu. A resize handle is `role="separator"` with `aria-valuenow`: Left and
   Right move 16 px, 64 px with Shift; Home and End go to the limits; Enter resets.
@@ -389,7 +401,7 @@ Below 768 px; check at 390×844.
   only. Entrances ease with `--ease-out`. Reuse the keyframes `em-fade`, `em-sheet-up`,
   `em-sheet-right`, `em-sheet-left`, `em-tooltip`, `em-pulse` and `em-spin`.
 - Motion only confirms a change: an overlay or toast arrives, a control answers, a spinner waits,
-  a new inbox row fades from `--accent-tint` over 1 s. When waiting starts, the waiting dot pulses
+  a new inbox row fades from `--bg-active` over 1 s. When waiting starts, the waiting dot pulses
   three times (4.8 s), then holds still. Its ring sets it apart from the grey Picked up dot.
   The review header also shows the words "Agent waiting", and an inbox row names the dot
   "Agent waiting" for screen readers. Only spinners loop, and only while work runs. No decorative

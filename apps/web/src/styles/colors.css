@@ -1,4 +1,4 @@
-/* recense colour tokens. Neutrals are near-achromatic (a hair cool, hue 260, chroma ≤ .004) so the ochre accent is the only warmth. Base scales first, then semantic aliases (light), then dark overrides. */
+/* recense colour tokens. Neutrals are near-achromatic (a hair cool, hue 260, chroma ≤ .004) and ochre is the scarce accent. Base scales first, then semantic aliases (light), then dark overrides. */
 :root {
   --n-0: oklch(0.995 0.001 260);
   --n-25: oklch(0.985 0.001 260);
@@ -84,7 +84,7 @@
   --bg-raised: var(--n-0);
   --bg-hover: oklch(0.5 0.004 260 / 0.07);
   --bg-active: oklch(0.5 0.004 260 / 0.12);
-  --bg-selected: var(--ochre-50);
+  --bg-selected: var(--n-100);
   --bg-inverse: var(--n-900);
   --bg-overlay: oklch(0.2 0.004 260 / 0.38);
   /* semantic: text */
@@ -93,14 +93,14 @@
   --fg-3: var(--n-600);
   --fg-disabled: var(--n-400);
   --fg-inverse: var(--n-25);
-  --fg-link: var(--ochre-800);
-  --fg-link-hover: var(--ochre-900);
+  --fg-link: var(--fg-1);
+  --fg-link-hover: var(--fg-2);
   /* semantic: lines */
   --border-1: var(--n-200);
   --border-2: var(--n-300);
   --border-strong: var(--n-500);
-  --border-focus: var(--ochre-500);
-  --focus-color: var(--ochre-500);
+  --border-focus: var(--ochre-600);
+  --focus-color: var(--ochre-600);
   --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--focus-color);
   /* reading views: the writeup, Markdown docs and comment bodies; light mode keeps the app colours */
   --bg-reading: var(--bg-app);
@@ -120,10 +120,11 @@
   --accent-text: var(--ochre-700);
   --accent-tint: var(--ochre-50);
   --accent-tint-2: var(--ochre-100);
+  --needs-you: var(--ochre-600);
   /* comment highlight in writeup / markdown docs */
-  --mark-bg: oklch(0.9 0.11 84 / 0.45);
-  --mark-bg-active: oklch(0.85 0.14 81 / 0.7);
-  --mark-line: var(--ochre-500);
+  --mark-bg: oklch(0.5 0.004 260 / 0.1);
+  --mark-bg-active: oklch(0.5 0.004 260 / 0.2);
+  --mark-line: var(--n-500);
   /* feedback */
   --success-fg: var(--green-700);
   --success-bg: var(--green-50);
@@ -131,9 +132,9 @@
   --info-fg: var(--blue-700);
   --info-bg: var(--blue-50);
   --info-solid: var(--blue-600);
-  --warning-fg: var(--ochre-800);
-  --warning-bg: var(--ochre-50);
-  --warning-solid: var(--ochre-500);
+  --warning-fg: oklch(0.5 0.13 45);
+  --warning-bg: oklch(0.97 0.025 50);
+  --warning-solid: oklch(0.64 0.16 45);
   --danger-fg: var(--red-700);
   --danger-bg: var(--red-50);
   --danger-solid: var(--red-600);
@@ -148,7 +149,7 @@
   --state-snoozed-bg: var(--info-bg);
   /* agent status */
   --agent-waiting: var(--blue-500);
-  --agent-working: var(--ochre-500);
+  --agent-working: var(--n-600);
   --agent-none: var(--n-500);
   --agent-approved: var(--green-500);
   /* thread state */
@@ -161,8 +162,8 @@
   --outcome-fixed-bg: var(--green-50);
   --outcome-explained-fg: var(--blue-700);
   --outcome-explained-bg: var(--blue-50);
-  --outcome-held-fg: var(--ochre-800);
-  --outcome-held-bg: var(--ochre-50);
+  --outcome-held-fg: var(--n-700);
+  --outcome-held-bg: var(--n-100);
   --outcome-declined-fg: var(--red-700);
   --outcome-declined-bg: var(--red-50);
   /* changed in revision N */
@@ -195,7 +196,7 @@
   --diff-del-fg: var(--red-700);
   --diff-gutter: var(--n-50);
   --diff-hunk-bg: var(--blue-50);
-  --diff-select-bg: var(--ochre-100);
+  --diff-select-bg: var(--n-100);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -206,7 +207,7 @@
     --bg-raised: var(--n-900);
     --bg-hover: oklch(0.9 0.004 260 / 0.07);
     --bg-active: oklch(0.9 0.004 260 / 0.12);
-    --bg-selected: oklch(0.8 0.155 77 / 0.1);
+    --bg-selected: oklch(0.9 0.004 260 / 0.1);
     --bg-inverse: var(--n-100);
     --bg-overlay: oklch(0.08 0.003 260 / 0.65);
     --fg-1: var(--n-50);
@@ -214,11 +215,10 @@
     --fg-3: var(--n-400);
     --fg-disabled: var(--n-600);
     --fg-inverse: var(--n-950);
-    --fg-link: var(--ochre-300);
-    --fg-link-hover: var(--ochre-200);
     --border-1: var(--n-850);
     --border-2: var(--n-800);
     --border-strong: var(--n-600);
+    --border-focus: var(--ochre-500);
     --bg-reading: var(--bg-surface);
     --bg-reading-card: var(--bg-raised);
     --fg-reading: oklch(0.79 0.004 260);
@@ -233,15 +233,16 @@
     --accent-text: var(--ochre-300);
     --accent-tint: oklch(0.8 0.155 77 / 0.1);
     --accent-tint-2: oklch(0.8 0.155 77 / 0.18);
-    --mark-bg: oklch(0.8 0.155 77 / 0.2);
-    --mark-bg-active: oklch(0.8 0.155 77 / 0.38);
-    --mark-line: var(--ochre-400);
+    --needs-you: var(--ochre-400);
+    --mark-bg: oklch(0.9 0.004 260 / 0.1);
+    --mark-bg-active: oklch(0.9 0.004 260 / 0.2);
+    --mark-line: var(--n-400);
     --success-fg: var(--green-400);
     --success-bg: oklch(0.63 0.15 150 / 0.14);
     --info-fg: var(--blue-400);
     --info-bg: oklch(0.6 0.15 250 / 0.16);
-    --warning-fg: var(--ochre-300);
-    --warning-bg: oklch(0.8 0.155 77 / 0.12);
+    --warning-fg: oklch(0.8 0.11 50);
+    --warning-bg: oklch(0.66 0.16 45 / 0.14);
     --danger-fg: var(--red-400);
     --danger-bg: oklch(0.62 0.19 27 / 0.15);
     --state-open-bg: var(--n-850);
@@ -249,7 +250,7 @@
     --state-approved-bg: oklch(0.63 0.15 150 / 0.14);
     --state-settled-bg: var(--n-900);
     --agent-waiting: var(--blue-400);
-    --agent-working: var(--ochre-400);
+    --agent-working: var(--n-400);
     --agent-none: var(--n-500);
     --agent-approved: var(--green-400);
     --thread-open: var(--ochre-400);
@@ -260,8 +261,8 @@
     --outcome-fixed-bg: oklch(0.63 0.15 150 / 0.14);
     --outcome-explained-fg: var(--blue-400);
     --outcome-explained-bg: oklch(0.6 0.15 250 / 0.16);
-    --outcome-held-fg: var(--ochre-300);
-    --outcome-held-bg: oklch(0.8 0.155 77 / 0.12);
+    --outcome-held-fg: var(--n-300);
+    --outcome-held-bg: var(--n-850);
     --outcome-declined-fg: var(--red-400);
     --outcome-declined-bg: oklch(0.62 0.19 27 / 0.15);
     --changed-fg: var(--violet-400);
@@ -291,7 +292,7 @@
     --diff-del-fg: var(--red-400);
     --diff-gutter: var(--n-950);
     --diff-hunk-bg: oklch(0.6 0.15 250 / 0.1);
-    --diff-select-bg: oklch(0.8 0.155 77 / 0.16);
+    --diff-select-bg: oklch(0.9 0.004 260 / 0.1);
     --origin-1-bg: oklch(0.6 0.12 250 / 0.2);
     --origin-1-fg: oklch(0.8 0.1 250);
     --origin-2-bg: oklch(0.6 0.14 295 / 0.2);
@@ -321,7 +322,7 @@
   --bg-raised: var(--n-900);
   --bg-hover: oklch(0.9 0.004 260 / 0.07);
   --bg-active: oklch(0.9 0.004 260 / 0.12);
-  --bg-selected: oklch(0.8 0.155 77 / 0.1);
+  --bg-selected: oklch(0.9 0.004 260 / 0.1);
   --bg-inverse: var(--n-100);
   --bg-overlay: oklch(0.08 0.003 260 / 0.65);
   --fg-1: var(--n-50);
@@ -329,11 +330,10 @@
   --fg-3: var(--n-400);
   --fg-disabled: var(--n-600);
   --fg-inverse: var(--n-950);
-  --fg-link: var(--ochre-300);
-  --fg-link-hover: var(--ochre-200);
   --border-1: var(--n-850);
   --border-2: var(--n-800);
   --border-strong: var(--n-600);
+  --border-focus: var(--ochre-500);
   --bg-reading: var(--bg-surface);
   --bg-reading-card: var(--bg-raised);
   --fg-reading: oklch(0.79 0.004 260);
@@ -348,15 +348,16 @@
   --accent-text: var(--ochre-300);
   --accent-tint: oklch(0.8 0.155 77 / 0.1);
   --accent-tint-2: oklch(0.8 0.155 77 / 0.18);
-  --mark-bg: oklch(0.8 0.155 77 / 0.2);
-  --mark-bg-active: oklch(0.8 0.155 77 / 0.38);
-  --mark-line: var(--ochre-400);
+  --needs-you: var(--ochre-400);
+  --mark-bg: oklch(0.9 0.004 260 / 0.1);
+  --mark-bg-active: oklch(0.9 0.004 260 / 0.2);
+  --mark-line: var(--n-400);
   --success-fg: var(--green-400);
   --success-bg: oklch(0.63 0.15 150 / 0.14);
   --info-fg: var(--blue-400);
   --info-bg: oklch(0.6 0.15 250 / 0.16);
-  --warning-fg: var(--ochre-300);
-  --warning-bg: oklch(0.8 0.155 77 / 0.12);
+  --warning-fg: oklch(0.8 0.11 50);
+  --warning-bg: oklch(0.66 0.16 45 / 0.14);
   --danger-fg: var(--red-400);
   --danger-bg: oklch(0.62 0.19 27 / 0.15);
   --state-open-bg: var(--n-850);
@@ -364,7 +365,7 @@
   --state-approved-bg: oklch(0.63 0.15 150 / 0.14);
   --state-settled-bg: var(--n-900);
   --agent-waiting: var(--blue-400);
-  --agent-working: var(--ochre-400);
+  --agent-working: var(--n-400);
   --agent-none: var(--n-500);
   --agent-approved: var(--green-400);
   --thread-open: var(--ochre-400);
@@ -375,8 +376,8 @@
   --outcome-fixed-bg: oklch(0.63 0.15 150 / 0.14);
   --outcome-explained-fg: var(--blue-400);
   --outcome-explained-bg: oklch(0.6 0.15 250 / 0.16);
-  --outcome-held-fg: var(--ochre-300);
-  --outcome-held-bg: oklch(0.8 0.155 77 / 0.12);
+  --outcome-held-fg: var(--n-300);
+  --outcome-held-bg: var(--n-850);
   --outcome-declined-fg: var(--red-400);
   --outcome-declined-bg: oklch(0.62 0.19 27 / 0.15);
   --changed-fg: var(--violet-400);
@@ -406,7 +407,7 @@
   --diff-del-fg: var(--red-400);
   --diff-gutter: var(--n-950);
   --diff-hunk-bg: oklch(0.6 0.15 250 / 0.1);
-  --diff-select-bg: oklch(0.8 0.155 77 / 0.16);
+  --diff-select-bg: oklch(0.9 0.004 260 / 0.1);
   --origin-1-bg: oklch(0.6 0.12 250 / 0.2);
   --origin-1-fg: oklch(0.8 0.1 250);
   --origin-2-bg: oklch(0.6 0.14 295 / 0.2);

@@ -414,7 +414,7 @@ export function SendBar({
               trigger={
                 <Button
                   ref={sendTrigger}
-                  variant="primary"
+                  variant="send"
                   size="lg"
                   icon={Send}
                   disabled={disabled}
@@ -449,7 +449,7 @@ export function SendBar({
                   <Button
                     type="submit"
                     form={formId}
-                    variant="primary"
+                    variant="send"
                     size="lg"
                     fullWidth
                     icon={Send}
@@ -550,7 +550,7 @@ export function SendBar({
             )}
             <Button
               type="submit"
-              variant="primary"
+              variant="send"
               icon={Send}
               disabled={disabled || !!sendReason}
               loading={sending}
