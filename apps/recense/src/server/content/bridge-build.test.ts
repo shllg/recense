@@ -8,11 +8,13 @@ import {
   DOC_TERM_SEGMENT_FIXED_STEPS,
   DOC_TERM_SEGMENT_STEPS,
 } from "../../../../../packages/core/src/render/doc-terms.ts";
-import { buildBridge, generatedBridge, regenerateBridge } from "../../../build-bridge.ts";
+import { buildBridge, checkBridge, generatedBridge, regenerateBridge } from "../../../build-bridge.ts";
 import { BRIDGE_SOURCE } from "./bridge.gen.ts";
 
 test("the content path serves exactly the current self-contained strict bridge", async () => {
   const { generated, source, inputs } = await buildBridge();
+  for (const root of ["/", "/src/", "/recense/", "/content/"])
+    expect(() => checkBridge(source, inputs, root), root).not.toThrow();
   const hint = `Regenerate with ${regenerateBridge}`;
   expect(source === BRIDGE_SOURCE, hint).toBe(true);
   expect(generated === (await readFile(generatedBridge, "utf8")), hint).toBe(true);
@@ -42,6 +44,21 @@ test("the content path serves exactly the current self-contained strict bridge",
       ].map((name) => `packages/core/src/${name}.ts`),
     ].sort(),
   );
+});
+
+test("the bridge build rejects an absolute path to a bundled input", () => {
+  const input = "packages/core/src/links.ts";
+  expect(() => checkBridge(`// /src/${input}`, [input], "/src/")).toThrow(/absolute checkout path/);
+});
+
+test("the bridge build rejects a node_modules input", () => {
+  expect(() => checkBridge("void 0;", ["apps/recense/node_modules/example/index.js"], "/src/")).toThrow(
+    /Unexpected HTML bridge dependency/,
+  );
+});
+
+test.each(["</script>", "import"])("the bridge build rejects %s in the output", (source) => {
+  expect(() => checkBridge(source, [], "/src/")).toThrow(/unsafe script boundary or import/);
 });
 
 test("the bundled glossary rules keep the original limits, charges and Unicode folds", () => {

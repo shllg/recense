@@ -751,7 +751,7 @@ test.each(foldSpecials)("bridge term marks match core for the fold group %s", (.
   }
 });
 
-test("the bridge's fold exceptions stay in parity with core's", () => {
+test("core folds the four exceptional code points bundled by the bridge", () => {
   expect([0x131, 0x1fd3, 0x1fe3, 0xfb05].map(foldCodePoint)).toEqual([0x131, 0x390, 0x3b0, 0xfb06]);
 });
 
