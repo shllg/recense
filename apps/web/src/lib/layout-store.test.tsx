@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createLayoutStore, defaultLayout, layoutKey, tabsDefaultKey } from "./layout-store.ts";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createLayoutStore, defaultLayout, layoutKey, type ReadingWidth, tabsDefaultKey } from "./layout-store.ts";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
@@ -61,29 +61,54 @@ test.each([{}, { readingWidth: "invalid" }])("a saved layout without a valid wid
   expect(createLayoutStore().getSnapshot().readingWidth).toBe("comfortable");
 });
 
-test.each(["recense.diff.layout", "recense.diff.wrap", "recense.inbox.collapsed"])(
-  "a legacy %s value keeps Comfortable on startup and after the layout record is removed",
-  (key) => {
-    localStorage.setItem(key, "");
+describe.each([
+  ["recense.diff.layout", "unified"],
+  ["recense.diff.wrap", "true"],
+  ["recense.inbox.collapsed", "true"],
+])("with legacy %s set", (key, value) => {
+  beforeEach(() => localStorage.setItem(key, value));
+
+  test("a browser without a v1 record starts at Narrow", () => {
+    expect(createLayoutStore().getSnapshot().readingWidth).toBe("narrow");
+  });
+
+  test("an open store agrees with a fresh store and persists that width on a wrap update", () => {
     const store = createLayoutStore();
-    expect(store.getSnapshot().readingWidth).toBe("comfortable");
-    store.update({ readingWidth: "wide" });
-    const unsubscribe = store.subscribe(vi.fn());
-    try {
-      localStorage.removeItem(layoutKey);
-      const widthAfterRemoval = store.getSnapshot().readingWidth;
-      expect(widthAfterRemoval).toBe("comfortable");
+    const unsubscribe = store.subscribe(() => {});
+    function checkWidth(expected: ReadingWidth, restoreStorage?: () => void) {
+      const openWidth = store.getSnapshot().readingWidth;
+      const freshWidth = createLayoutStore().getSnapshot().readingWidth;
+      expect(openWidth).toBe(freshWidth);
+      expect(openWidth).toBe(expected);
+      restoreStorage?.();
       store.update({ wrap: true });
-      const saved = JSON.parse(localStorage.getItem(layoutKey) ?? "{}");
-      expect(saved).toMatchObject({ readingWidth: "comfortable", wrap: true });
+      expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}")).toMatchObject({
+        readingWidth: openWidth,
+        wrap: true,
+      });
+    }
+
+    try {
+      for (const raw of ["{}", '{"readingWidth":"invalid"}', "{"]) {
+        localStorage.setItem(layoutKey, raw);
+        checkWidth("comfortable");
+      }
+      for (const readingWidth of ["narrow", "comfortable", "wide"] as const) {
+        localStorage.setItem(layoutKey, JSON.stringify({ readingWidth }));
+        checkWidth(readingWidth);
+      }
+      localStorage.removeItem(layoutKey);
+      checkWidth("narrow", () => localStorage.removeItem(layoutKey));
 
       localStorage.removeItem(layoutKey);
-      expect(createLayoutStore().getSnapshot().readingWidth).toBe(widthAfterRemoval);
+      store.getSnapshot();
+      localStorage.clear();
+      checkWidth("narrow", () => localStorage.clear());
     } finally {
       unsubscribe();
     }
-  },
-);
+  });
+});
 
 test.each([11, 12, 13, 14])("legacy code size %s derives pixels without writing or losing preferences", (codeSize) => {
   localStorage.setItem(tabsDefaultKey, "1");

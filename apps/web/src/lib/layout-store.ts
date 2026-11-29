@@ -38,24 +38,12 @@ type LayoutPatch = Partial<Omit<LayoutPreferences, "proseSize" | "codePx">> & {
 };
 export const defaultLayout = layoutSchema.parse({});
 
-function layoutWithoutRecord(source: "startup" | "refresh"): LayoutPreferences {
-  const diffStyle = read("recense.diff.layout");
-  const wrap = read("recense.diff.wrap");
-  const inboxCollapsed = read("recense.inbox.collapsed");
-  const hasLegacyLayout = diffStyle != null || wrap != null || inboxCollapsed != null;
-  // Older preferences keep Comfortable. A new layout gets Narrow from the schema.
-  return layoutSchema.parse({
-    ...(hasLegacyLayout ? { readingWidth: "comfortable" } : {}),
-    ...(source === "startup" ? { diffStyle, wrap: wrap === "true", inboxCollapsed: inboxCollapsed === "true" } : {}),
-  });
-}
-
 function parse(raw: string | null): LayoutPreferences {
-  if (raw === null) return layoutWithoutRecord("refresh");
+  // A missing v1 record starts at Narrow. A present record uses its valid width or falls back to Comfortable.
+  if (raw === null) return layoutSchema.parse({});
   try {
     const value = JSON.parse(raw);
     if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-      // Saved layouts without a valid width keep Comfortable.
       if (!readingWidthSchema.safeParse(value.readingWidth).success) value.readingWidth = "comfortable";
       if (![12, 13, 14, 15].includes(value.codePx) && [11, 12, 13, 14].includes(value.codeSize)) {
         // Legacy sizes use Martian Mono units; JetBrains Mono needs 1px more for the same visual size.
@@ -78,7 +66,19 @@ function read(key: string): string | null | undefined {
 export function createLayoutStore() {
   let saved = read(layoutKey);
   const tabsDefault = read(tabsDefaultKey);
-  let snapshot = saved == null ? layoutWithoutRecord("startup") : parse(saved);
+  let snapshot: LayoutPreferences;
+  if (saved == null) {
+    const diffStyle = read("recense.diff.layout");
+    const wrap = read("recense.diff.wrap");
+    const inboxCollapsed = read("recense.inbox.collapsed");
+    snapshot = layoutSchema.parse({
+      diffStyle: diffStyle ?? undefined,
+      wrap: wrap === "true",
+      inboxCollapsed: inboxCollapsed === "true",
+    });
+  } else {
+    snapshot = parse(saved);
+  }
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();
