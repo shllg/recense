@@ -13,7 +13,7 @@ export const layoutSchema = z.object({
   pane: z
     .object({ desktop: paneChoice.catch("tabs"), tablet: paneChoice.catch("tabs") })
     .catch({ desktop: "tabs", tablet: "tabs" }),
-  readingWidth: readingWidthSchema.catch("comfortable"),
+  readingWidth: readingWidthSchema.catch("narrow"),
   hideResolved: z.boolean().catch(false),
   diffStyle: z.enum(["split", "unified"]).catch("split"),
   fileOrder: z.enum(["topics", "path"]).catch("topics"),
@@ -31,7 +31,7 @@ export const layoutSchema = z.object({
 export type LayoutPreferences = z.infer<typeof layoutSchema>;
 export type FileOrder = LayoutPreferences["fileOrder"];
 export type ReadingWidth = LayoutPreferences["readingWidth"];
-export const readingMeasure = { comfortable: "1024px", wide: "1248px", narrow: "68ch" } as const;
+export const readingMeasure = { comfortable: "1024px", wide: "1248px", narrow: "56ch" } as const;
 type LayoutPatch = Partial<Omit<LayoutPreferences, "proseSize" | "codePx">> & {
   proseSize?: number;
   codePx?: number;
@@ -39,21 +39,20 @@ type LayoutPatch = Partial<Omit<LayoutPreferences, "proseSize" | "codePx">> & {
 export const defaultLayout = layoutSchema.parse({});
 
 function parse(raw: string | null): LayoutPreferences {
+  // A missing v1 record starts at Narrow. A present record uses its valid width or falls back to Comfortable.
+  if (raw === null) return layoutSchema.parse({});
   try {
-    const value = JSON.parse(raw ?? "{}");
-    if (
-      value !== null &&
-      typeof value === "object" &&
-      Object.getPrototypeOf(value) === Object.prototype &&
-      ![12, 13, 14, 15].includes(value.codePx) &&
-      [11, 12, 13, 14].includes(value.codeSize)
-    ) {
-      // Legacy sizes use Martian Mono units; JetBrains Mono needs 1px more for the same visual size.
-      value.codePx = value.codeSize + 1;
+    const value = JSON.parse(raw);
+    if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+      if (!readingWidthSchema.safeParse(value.readingWidth).success) value.readingWidth = "comfortable";
+      if (![12, 13, 14, 15].includes(value.codePx) && [11, 12, 13, 14].includes(value.codeSize)) {
+        // Legacy sizes use Martian Mono units; JetBrains Mono needs 1px more for the same visual size.
+        value.codePx = value.codeSize + 1;
+      }
     }
     return layoutSchema.parse(value);
   } catch {
-    return layoutSchema.parse({});
+    return layoutSchema.parse({ readingWidth: "comfortable" });
   }
 }
 function read(key: string): string | null | undefined {
@@ -67,14 +66,19 @@ function read(key: string): string | null | undefined {
 export function createLayoutStore() {
   let saved = read(layoutKey);
   const tabsDefault = read(tabsDefaultKey);
-  let snapshot =
-    saved == null
-      ? layoutSchema.parse({
-          diffStyle: read("recense.diff.layout") ?? undefined,
-          wrap: read("recense.diff.wrap") === "true",
-          inboxCollapsed: read("recense.inbox.collapsed") === "true",
-        })
-      : parse(saved);
+  let snapshot: LayoutPreferences;
+  if (saved == null) {
+    const diffStyle = read("recense.diff.layout");
+    const wrap = read("recense.diff.wrap");
+    const inboxCollapsed = read("recense.inbox.collapsed");
+    snapshot = layoutSchema.parse({
+      diffStyle: diffStyle ?? undefined,
+      wrap: wrap === "true",
+      inboxCollapsed: inboxCollapsed === "true",
+    });
+  } else {
+    snapshot = parse(saved);
+  }
   const listeners = new Set<() => void>();
   const notify = () => {
     for (const listener of listeners) listener();

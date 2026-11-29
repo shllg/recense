@@ -10,7 +10,7 @@
     color-scheme: dark;
   }
   :root[data-recense-width="narrow"] {
-    --reader-measure: 68ch;
+    --reader-measure: 56ch;
   }
   :root[data-recense-width="wide"] {
     --reader-measure: 1248px;
