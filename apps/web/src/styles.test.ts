@@ -73,6 +73,15 @@ test("commented, active and selected source line numbers keep their bars under k
   }
 });
 
+test("a hovered or focused source line number keeps the opaque surface under its tint", () => {
+  const css = readFileSync(join(webSource, "styles/source.css"), "utf8");
+  for (const selector of [".em-source-number:hover", ".em-source-number:focus-visible"]) {
+    expect(declarationsFor(css, selector), selector).toContain(
+      "background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-surface);",
+    );
+  }
+});
+
 test("a picked reading block has an offset outline and keeps its reading background", () => {
   const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
   const rule = declarationsFor(css, ".em-reading-block[data-commenting]");

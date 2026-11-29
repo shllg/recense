@@ -43,7 +43,7 @@
   .em-source-number:hover,
   .em-source-number:focus-visible {
     color: var(--fg-1);
-    background: var(--bg-hover);
+    background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-surface);
   }
   .em-source-number:focus-visible {
     z-index: 1;
