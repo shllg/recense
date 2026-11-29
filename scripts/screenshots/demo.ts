@@ -254,6 +254,7 @@ async function playRound({ sealed, sealedRoot, env, entry, server, chromium, bef
       return { path, role: "diff", topic, ...(notesFor.length ? { notes: notesFor } : {}) };
     });
     files.push({ path: planPath, role: "doc", topic: "inbox" });
+    files.push({ path: "docs/plans/pin-menu.html", role: "doc", topic: "inbox" });
     return {
       version: 1,
       title: MAIN_TITLE,
