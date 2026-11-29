@@ -4,6 +4,7 @@ import {
   THEME_SCALE_STEPS,
   THEME_TOKENS,
   ThemeEntry,
+  type ThemeToken,
   type ThemeValid,
 } from "@recense/contract";
 import { expect, test } from "vitest";
@@ -31,26 +32,49 @@ test.each(["dark", "light"] as const)("%s passes all readability pairs", (base) 
   expect(check({ version: 1, base })).toMatchObject({ base, scales: {}, tokens: {}, fonts: {} });
   expect(themeReadabilityProblems(resolveTheme(base), base)).toEqual([]);
 });
-test.each(["dark", "light"] as const)("%s focus and Needs you marks reach 3 to 1 on their surfaces", (base) => {
+test.each(["dark", "light"] as const)("%s keeps marks and selected reading text visible", (base) => {
   const colors = resolveTheme(base);
+  function expectContrast(foreground: ThemeToken, background: ThemeToken, minimum: number, over?: ThemeToken) {
+    const front = parseThemeColor(colors[foreground]);
+    if (!front) throw new Error(`Invalid ${foreground}`);
+    const back = themeBackground(colors, base, background, over);
+    const ratio = themeContrast(compositeThemeColor(front.rgba, back), back);
+    expect.soft(ratio, `${foreground} on ${background}`).toBeGreaterThanOrEqual(minimum);
+  }
   for (const mark of ["focus-color", "border-focus", "needs-you"] as const) {
-    const front = parseThemeColor(colors[mark]);
-    if (!front) throw new Error(`Invalid ${mark}`);
     const surfaces =
       mark === "needs-you"
         ? (["bg-app", "bg-surface", "bg-reading-card", "bg-active"] as const)
         : (["bg-app", "bg-surface", "bg-raised", "bg-sunken"] as const);
     for (const surface of surfaces) {
-      const back = themeBackground(colors, base, surface, surface === "bg-active" ? "bg-surface" : undefined);
-      expect(
-        themeContrast(compositeThemeColor(front.rgba, back), back),
-        `${mark} on ${surface}`,
-      ).toBeGreaterThanOrEqual(3);
+      expectContrast(mark, surface, 3, surface === "bg-active" ? "bg-surface" : undefined);
     }
+  }
+  for (const foreground of ["fg-reading", "fg-reading-strong", "fg-reading-muted", "syn-plain"] as const) {
+    expectContrast(foreground, "bg-selected", 4.5, "bg-reading");
+  }
+  for (const foreground of [
+    "syn-keyword",
+    "syn-type",
+    "syn-function",
+    "syn-string",
+    "syn-number",
+    "syn-comment",
+    "syn-punct",
+    "diff-add-fg",
+    "diff-del-fg",
+  ] as const) {
+    expectContrast(foreground, "bg-selected", 3, "bg-reading");
   }
 });
 test("a light theme copied with the older focus colours still loads", () => {
   check({ version: 1, base: "light", tokens: { "focus-color": "ochre-500", "border-focus": "ochre-500" } });
+});
+test.each([
+  { "ochre-600": "oklch(0.72 0.14 77)" },
+  { "ochre-400": "#b5d8fc", "ochre-500": "#94c5f7", "ochre-600": "#7caeee", "ochre-700": "#264e7f" },
+])("a light theme with custom ochre scale steps still loads: %j", (scales) => {
+  check({ version: 1, base: "light", scales });
 });
 test.each(["compact", "regular", "roomy"] as const)("keeps %s density when the file sets it", (density) => {
   expect(check({ ...document, density }).density).toBe(density);
@@ -127,17 +151,12 @@ test.each(["dense", "Compact", "REGULAR", "roomy ", "", 0, 1, null, {}, [], true
     expect(problems({ ...document, density })).toEqual(['density must be "compact", "regular" or "roomy".']);
   },
 );
-test("the readability set covers exactly the design's 199 pairs", () => {
-  expect(THEME_READABILITY_PAIRS).toHaveLength(199);
-  expect(THEME_READABILITY_PAIRS.filter((pair) => pair.minimum === 3)).toHaveLength(105);
+test("the readability set covers exactly the design's 196 pairs", () => {
+  expect(THEME_READABILITY_PAIRS).toHaveLength(196);
+  expect(THEME_READABILITY_PAIRS.filter((pair) => pair.minimum === 3)).toHaveLength(102);
   expect(THEME_READABILITY_PAIRS.filter((pair) => pair.over)).toHaveLength(44);
   expect(THEME_READABILITY_PAIRS).toEqual(
     expect.arrayContaining([
-      ...["bg-app", "bg-surface", "bg-reading-card"].map((background) => ({
-        foreground: "needs-you",
-        background,
-        minimum: 3,
-      })),
       { foreground: "fg-reading", background: "mark-bg", over: "bg-reading", minimum: 4.5 },
       { foreground: "fg-1", background: "topic-bg-2", minimum: 4.5 },
       { foreground: "fg-1", background: "topic-bg-2", over: "bg-sunken", minimum: 4.5 },

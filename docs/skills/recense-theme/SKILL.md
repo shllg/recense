@@ -243,7 +243,6 @@ The check covers these groups:
 - Interface: `fg-1`, `fg-2`, `fg-3`, `fg-link` and `accent-text` on each of
   `bg-app`, `bg-surface`, `bg-sunken` and `bg-raised`.
   It also checks `fg-inverse` on `bg-inverse`.
-- The `needs-you` mark needs 3 to 1 on `bg-app`, `bg-surface` and `bg-reading-card`.
 - Reading: `fg-reading`, `fg-reading-strong` and `fg-reading-muted` on both
   `bg-reading` and `bg-reading-card`, plus `fg-link` on `bg-reading`.
 - Download reading and code: `fg-reading` and `fg-reading-strong` on `bg-sunken`
@@ -270,6 +269,9 @@ The check covers these groups:
   and `diff-del-word` over `diff-del-bg`.
 - Diff labels: `diff-add-fg` on `diff-add-bg`, `diff-del-fg` on `diff-del-bg`,
   `fg-3` on `diff-gutter`, `fg-1` and `fg-2` on `diff-hunk-bg`, and `fg-1` on `diff-select-bg`.
+
+The check skips `focus-color`, `border-focus` and `needs-you`, so pick values with at least
+3 to 1 contrast against their surfaces to keep focus and the Needs you mark visible.
 
 For a failing pair, move the foreground and background lightness further apart.
 Change only the colour the person's request touched when possible.

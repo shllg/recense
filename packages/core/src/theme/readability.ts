@@ -18,7 +18,6 @@ const ownBackgrounds = (names: readonly string[]) =>
   }));
 export const THEME_READABILITY_PAIRS: readonly ThemeReadabilityPair[] = [
   ...pairs(["fg-1", "fg-2", "fg-3", "fg-link", "accent-text"], ["bg-app", "bg-surface", "bg-sunken", "bg-raised"]),
-  ...pairs(["needs-you"], ["bg-app", "bg-surface", "bg-reading-card"], 3),
   ...pairs(["fg-inverse"], ["bg-inverse"]),
   ...pairs(["fg-reading", "fg-reading-strong", "fg-reading-muted"], ["bg-reading", "bg-reading-card"]),
   ...pairs(["fg-reading", "fg-reading-strong"], ["bg-sunken"]),

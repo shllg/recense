@@ -326,7 +326,9 @@
   }
   .em-reading-block[data-commenting] {
     background: var(--bg-selected);
-    box-shadow: 0 0 0 4px var(--bg-selected);
+    box-shadow:
+      0 0 0 4px var(--bg-selected),
+      0 0 0 5px var(--border-2);
   }
   .em-reading-block__comment {
     display: block;
