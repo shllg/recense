@@ -1,5 +1,5 @@
 import { FRAME_LIMITS } from "@recense/contract/rules";
-import { diagrams } from "./diagram-source.ts";
+import { type Diagram, diagrams } from "./diagram-source.ts";
 import {
   body,
   bounds,
@@ -7,6 +7,7 @@ import {
   documentElement,
   dom,
   elementCall,
+  elementValue,
   getComputedStyle,
   htmlElement,
   integer,
@@ -25,8 +26,21 @@ import { parts } from "./headings.ts";
 import { holdPosition } from "./position.ts";
 
 type Mark = { index: number; revision: number };
-type Target = { element: Element; flow: Element };
-type Run = { revision: number; targets: Target[]; label?: HTMLElement; sibling?: boolean; bar?: HTMLElement };
+type Target = { element: Element; flow: Element; clips: Element[]; diagram?: Diagram };
+type Placement = { anchor: Target; at: Element; inside: boolean };
+type Run = { revision: number; targets: Target[]; placement?: Placement; label?: HTMLElement; bar?: HTMLElement };
+type Computed = (el: Element) => CSSStyleDeclaration;
+
+function memoize<T>(measure: (el: Element) => T) {
+  const cache = new Map<Element, T>();
+  return (el: Element) => {
+    const value = cache.get(el);
+    if (value !== undefined) return value;
+    const measured = measure(el);
+    cache.set(el, measured);
+    return measured;
+  };
+}
 const palettes = {
   light: { line: "oklch(0.6 0.16 295)", background: "oklch(0.97 0.02 295)", color: "oklch(0.44 0.14 295)" },
   dark: { line: "oklch(0.7 0.13 295)", background: "oklch(0.6 0.16 295 / 0.14)", color: "oklch(0.7 0.13 295)" },
@@ -34,6 +48,7 @@ const palettes = {
 let themeMode = "light";
 let keptMarks: Mark[] = [];
 let runs: Run[] = [];
+const markedDiagrams = new Map<Diagram, { run: Run; target: Target }>();
 let overlay: { host: HTMLElement; shadow: ShadowRoot } | undefined;
 let observer: ResizeObserver | undefined;
 let framePending = false;
@@ -51,13 +66,15 @@ function transparent(colour: string) {
 const layouts = new Set(["flex", "inline-flex", "grid", "inline-grid", "table", "inline-table"]);
 function isBox(style: CSSStyleDeclaration) {
   const value = (name: string) => styleCall("getPropertyValue", style, name);
+  const display = value("display");
+  if (display === "contents" || display === "none") return false;
   const image = value("background-image");
   const shadow = value("box-shadow");
   if (
     !transparent(value("background-color")) ||
     (image && image !== "none") ||
     (shadow && shadow !== "none") ||
-    layouts.has(value("display"))
+    layouts.has(display)
   )
     return true;
   return ["top", "right", "bottom", "left"].some((side) => {
@@ -74,16 +91,17 @@ function isBox(style: CSSStyleDeclaration) {
 }
 
 const flowNames = new Set(["ul", "ol", "menu", "dl", "blockquote", "figure", "fieldset", "details"]);
-function changeRuns(computed: (element: Element) => CSSStyleDeclaration) {
+function changeRuns(computed: Computed) {
   const boundary = body();
-  const counts = new Map<Element, number>();
-  const sections = new Set<Element>();
+  const frames = new Set<Element>();
   for (const part of parts) {
-    const heading = /^h[12]$/.test(localName(part));
-    for (let el: Element | null = part as Element; el && el !== boundary; el = nodeValue("parentElement", el)) {
-      counts.set(el, (counts.get(el) ?? 0) + 1);
-      if (heading) sections.add(el);
-    }
+    if (part !== parts[0] && !/^h[12]$/.test(localName(part))) continue;
+    for (
+      let el: Element | null = part as Element;
+      el && el !== boundary && !frames.has(el);
+      el = nodeValue("parentElement", el)
+    )
+      frames.add(el);
   }
   const widgets = new Map<Element, Element | null>();
   function outerWidget(el: Element | null): Element | null {
@@ -91,32 +109,32 @@ function changeRuns(computed: (element: Element) => CSSStyleDeclaration) {
     const cached = widgets.get(el);
     if (cached !== undefined) return cached;
     let widget = outerWidget(nodeValue("parentElement", el));
-    if (
-      !widget &&
-      !sections.has(el) &&
-      (counts.get(el) as number) <= parts.length / 2 &&
-      htmlElement(el) &&
-      isBox(computed(el))
-    )
-      widget = el;
+    if (!widget && !frames.has(el) && htmlElement(el) && isBox(computed(el))) widget = el;
     widgets.set(el, widget);
     return widget;
   }
-  const hosts = new Map(diagrams.map(({ pre, host }) => [pre, host]));
+  const byPre = new Map(diagrams.map((diagram) => [diagram.pre, diagram]));
   const revisions = new Map(keptMarks.map(({ index, revision }) => [index, revision]));
   const blocks: { element: Element; revision: number }[] = [];
   for (const [index, part] of parts.entries()) {
     // With no enclosing widget, a part (including a widget itself) stands at its own position.
-    const element = outerWidget(nodeValue("parentElement", part)) ?? hosts.get(part) ?? (part as Element);
+    const element = outerWidget(nodeValue("parentElement", part)) ?? (part as Element);
     const revision = revisions.get(index) ?? 0;
     const previous = blocks.at(-1);
     if (previous?.element === element) previous.revision = Math.max(previous.revision, revision);
     else blocks.push({ element, revision });
   }
 
+  const clipsChildren = memoize((el) => {
+    const style = computed(el);
+    return ["overflow-x", "overflow-y"].some((name) => {
+      const overflow = styleCall("getPropertyValue", style, name);
+      return overflow && overflow !== "visible";
+    });
+  });
   const result: Run[] = [];
   let run: Run | undefined;
-  for (const { element, revision } of blocks) {
+  for (const { element: source, revision } of blocks) {
     if (!revision) {
       run = undefined;
       continue;
@@ -125,11 +143,19 @@ function changeRuns(computed: (element: Element) => CSSStyleDeclaration) {
       run = { revision, targets: [] };
       result.push(run);
     }
+    const diagram = byPre.get(source);
+    const element = diagram?.host ?? source;
     let flow = element;
-    for (let el: Element | null = element; el && el !== boundary; el = nodeValue("parentElement", el))
+    const clips: Element[] = [];
+    for (let el: Element | null = element; el && el !== boundary; el = nodeValue("parentElement", el)) {
       if (htmlElement(el) && flowNames.has(localName(el))) flow = el;
-    run.targets.push({ element, flow });
+      if (el !== element && clipsChildren(el)) clips.push(el);
+    }
+    const target = { element, flow, clips, diagram };
+    run.targets.push(target);
+    if (diagram) markedDiagrams.set(diagram, { run, target });
   }
+  for (const run of result) run.placement = labelPlacement(run, computed, outerWidget);
   return result;
 }
 
@@ -156,26 +182,52 @@ function historyIcon() {
   }
   return svg;
 }
-const insideParents = new Set([
+const liftParents = new Set([
   "table",
   "thead",
   "tbody",
   "tfoot",
   "tr",
   "colgroup",
-  "details",
   "select",
   "optgroup",
   "ruby",
   "picture",
 ]);
 const insideTargets = new Set(["summary", "caption", "legend", "td", "th"]);
-function placeLabel(run: Run, computed: (element: Element) => CSSStyleDeclaration) {
-  const target = (run.targets[0] as Target).element;
-  const parent = nodeValue("parentElement", target) as Element;
-  const name = localName(target);
-  const inside = insideTargets.has(name) || insideParents.has(localName(parent));
-  if (!inside && !laidOut(target)) return;
+const blockFlow = new Set(["block", "flow-root", "list-item", "inline-block", "table-cell", "table-caption"]);
+function labelPlacement(
+  run: Run,
+  computed: Computed,
+  outerWidget: (el: Element) => Element | null,
+): Placement | undefined {
+  const visible = run.targets.find(({ element }) => laidOut(element));
+  const anchor = visible ?? (run.targets[0] as Target);
+  const inFlow = (el: Element) => blockFlow.has(styleCall("getPropertyValue", computed(el), "display"));
+  for (let el = anchor.element; el !== body(); ) {
+    const parent = nodeValue("parentElement", el);
+    if (!parent || parent === documentElement()) return;
+    const name = localName(el);
+    if (insideTargets.has(name) && el !== anchor.diagram?.host) return { anchor, at: el, inside: true };
+    const parentName = localName(parent);
+    const restricted = liftParents.has(parentName);
+    const sibling = !restricted && inFlow(parent);
+    if (!sibling && !restricted && inFlow(el)) {
+      const diagramTarget = anchor.diagram && el === anchor.element;
+      if (!diagramTarget && !/^h[1-6]$/.test(name) && !outerWidget(el)) return { anchor, at: el, inside: true };
+    }
+
+    // A closed details element hides a sibling along with the rest of its content.
+    if (!visible && laidOut(parent)) {
+      const folded = parentName === "details" && !elementCall("hasAttribute", parent, "open");
+      if (!folded || !sibling) return;
+    }
+    if (sibling) return { anchor, at: el, inside: false };
+    el = parent;
+  }
+}
+
+function insertLabel(run: Run, { at, inside }: Placement) {
   const host = createElement("div");
   important(host, { all: "initial", display: "block" });
   const shadow = elementCall("attachShadow", host, { mode: "closed" });
@@ -216,16 +268,8 @@ function placeLabel(run: Run, computed: (element: Element) => CSSStyleDeclaratio
   write(window.Element.prototype, "textContent", accessible, `Changed in revision ${run.revision}`);
   for (const child of [historyIcon(), visible, accessible]) dom(window.Node.prototype, "appendChild", label, child);
   dom(window.Node.prototype, "appendChild", shadow, label);
-  const gap = /^h[1-6]$/.test(name) ? 14 : 6;
-  if (inside) {
-    important(host, { margin: `0 0 ${gap}px` });
-    dom(window.Node.prototype, "insertBefore", target, host, nodeValue("firstChild", target));
-  } else {
-    dom(window.Node.prototype, "insertBefore", parent, host, target);
-    const top = Number.parseFloat(styleCall("getPropertyValue", computed(target), "margin-top")) || 0;
-    important(host, { "margin-top": `${top}px`, "margin-bottom": `${top >= gap ? gap - top : gap}px` });
-    run.sibling = true;
-  }
+  const parent = inside ? at : (nodeValue("parentElement", at) as Element);
+  dom(window.Node.prototype, "insertBefore", parent, host, inside ? nodeValue("firstChild", at) : at);
   run.label = host;
 }
 
@@ -251,37 +295,80 @@ function createOverlay() {
   dom(window.Node.prototype, "appendChild", documentElement(), host);
   return { host, shadow };
 }
-function runBounds(run: Run, rectOf: (el: Element) => DOMRect) {
-  let left = Infinity,
-    top: number | undefined,
-    bottom = 0;
-  for (const { element, flow } of run.targets) {
-    if (!laidOut(element)) continue;
+function geometry() {
+  const rectOf = memoize(bounds);
+  const paddingBox = memoize((el) => {
+    const rect = rectOf(el);
+    const left = rect.left + elementValue("clientLeft", el);
+    const top = rect.top + elementValue("clientTop", el);
+    return { left, top, right: left + elementValue("clientWidth", el), bottom: top + elementValue("clientHeight", el) };
+  });
+  function visibleRect(element: Element, clips: Element[]) {
+    if (!laidOut(element)) return;
     const rect = rectOf(element);
-    top ??= rect.top;
-    bottom = rect.bottom;
-    left = Math.min(left, rectOf(flow).left);
+    let { top, bottom } = rect;
+    let clipLeft = -Infinity,
+      clipRight = Infinity;
+    for (const el of clips) {
+      const box = paddingBox(el);
+      top = Math.max(top, box.top);
+      bottom = Math.min(bottom, box.bottom);
+      clipLeft = Math.max(clipLeft, box.left);
+      clipRight = Math.min(clipRight, box.right);
+      if (bottom <= top || Math.min(rect.right, clipRight) <= Math.max(rect.left, clipLeft)) return;
+    }
+    return { top, bottom, clipLeft };
   }
-  if (top === undefined) return;
-  if (run.sibling && run.label && laidOut(run.label)) top = rectOf(run.label).top;
+  return { rectOf, visibleRect };
+}
+
+function runBounds(run: Run, view: ReturnType<typeof geometry>) {
+  let left = Infinity,
+    top = Infinity,
+    bottom = -Infinity;
+  for (const { element, flow, clips } of run.targets) {
+    const rect = view.visibleRect(element, clips);
+    if (!rect) continue;
+    top = Math.min(top, rect.top);
+    bottom = Math.max(bottom, rect.bottom);
+    left = Math.min(left, Math.max(view.rectOf(flow).left, rect.clipLeft));
+  }
+  if (top === Infinity) return;
+  if (run.placement && !run.placement.inside && run.label) {
+    const label = view.visibleRect(run.label, run.placement.anchor.clips);
+    if (label) top = Math.min(top, label.top);
+  }
   return { left, top, bottom };
 }
+
+function labelMargins(
+  run: Run,
+  computed: Computed,
+  view: ReturnType<typeof geometry>,
+): { host: HTMLElement; margins: Record<string, string> } | undefined {
+  if (!run.label || !run.placement) return;
+  const { at, inside, anchor } = run.placement;
+  if (inside) return { host: run.label, margins: { margin: "0 0 6px" } };
+  const gap = /^h[234]$/.test(localName(at)) ? 14 : 6;
+  const top = Number.parseFloat(styleCall("getPropertyValue", computed(at), "margin-top")) || 0;
+  const left = runBounds(run, view)?.left ?? view.rectOf(anchor.flow).left;
+  return {
+    host: run.label,
+    margins: {
+      "margin-left": `${Math.min(0, left - view.rectOf(run.label).left)}px`,
+      "margin-top": `${top}px`,
+      "margin-bottom": `${top >= gap ? gap - top : gap}px`,
+    },
+  };
+}
+
 function redraw() {
   if (!overlay || !runs.length) return;
   const origin = bounds(overlay.host);
   const pageLeft = -window.scrollX;
   const line = (themeMode === "dark" ? palettes.dark : palettes.light).line;
-  // Measure shared flow containers once and finish reading layout before moving any bars.
-  const rects = new Map<Element, DOMRect>();
-  const rectOf = (el: Element) => {
-    let rect = rects.get(el);
-    if (!rect) {
-      rect = bounds(el);
-      rects.set(el, rect);
-    }
-    return rect;
-  };
-  for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, rectOf) }))) {
+  const view = geometry();
+  for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
     if (!box) {
       if (run.bar) dom(window.Node.prototype, "removeChild", overlay.shadow, run.bar);
       run.bar = undefined;
@@ -309,39 +396,65 @@ export function onChangeScroll(event: Event) {
     redraw();
   });
 }
-export function applyChanged() {
+function applyChanged() {
   if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
   for (const { label } of runs) {
     if (label) elementCall("remove", label);
   }
   if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
   runs = [];
+  markedDiagrams.clear();
   if (!keptMarks.length) return;
   // Computed styles are live, including a target's margin after its label becomes its sibling.
-  const styles = new Map<Element, CSSStyleDeclaration>();
-  const computed = (el: Element) => {
-    let style = styles.get(el);
-    if (!style) {
-      style = getComputedStyle.call(window, el);
-      styles.set(el, style);
-    }
-    return style;
-  };
+  const computed = memoize((el) => getComputedStyle.call(window, el));
   runs = changeRuns(computed);
+
   overlay ??= createOverlay();
-  for (const run of runs) placeLabel(run, computed);
+  for (const run of runs) if (run.placement) insertLabel(run, run.placement);
+
+  const view = geometry();
+  const margins = runs.map((run) => labelMargins(run, computed, view));
+  for (const entry of margins) if (entry) important(entry.host, entry.margins);
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
     const active = observer ?? new ResizeObserverClass(redraw);
     observer = active;
-    const observe = (el: Element) => dom(ResizeObserverClass.prototype, "observe", active, el);
-    observe(documentElement());
-    observe(body());
+    const observed = new Set<Element>([documentElement(), body()]);
     for (const run of runs) {
-      for (const { element } of run.targets) observe(element);
-      if (run.sibling && run.label) observe(run.label);
+      for (const { element, clips } of run.targets) {
+        observed.add(element);
+        for (const clip of clips) observed.add(clip);
+      }
+      if (!run.placement?.inside && run.label) observed.add(run.label);
+    }
+    for (const el of observed) dom(ResizeObserverClass.prototype, "observe", active, el);
+  }
+}
+export function diagramChanged(diagram: Diagram) {
+  if (!runs.length) return;
+  const marked = markedDiagrams.get(diagram);
+  const element = diagram.host ?? (diagram.pre as Element);
+  if (marked && marked.target.element !== element) {
+    const { run, target } = marked;
+    const previous = target.element;
+    target.element = element;
+    if (target.flow === previous) target.flow = element;
+    if (observer) {
+      dom(ResizeObserverClass.prototype, "unobserve", observer, previous);
+      dom(ResizeObserverClass.prototype, "observe", observer, element);
+    }
+    // A lifted label already precedes the shared ancestor of the pre and host.
+    const place = run.placement;
+    if (place?.anchor === target && !place.inside && place.at === previous && run.label) {
+      place.at = element;
+      if (nodeValue("previousSibling", element) !== run.label)
+        dom(window.Node.prototype, "insertBefore", nodeValue("parentElement", element) as Element, run.label, element);
+      important(run.label, { "margin-left": "0px" });
+      const entry = labelMargins(run, (el) => getComputedStyle.call(window, el), geometry());
+      if (entry) important(entry.host, entry.margins);
     }
   }
+  redraw();
 }
 export function changed(data: Record<string, unknown>) {
   const keys = Reflect.ownKeys(data);
@@ -380,6 +493,6 @@ export function changed(data: Record<string, unknown>) {
 export function changeThemeMode(mode: string) {
   if (themeMode !== mode) {
     themeMode = mode;
-    if (keptMarks.length) applyChanged();
+    if (keptMarks.length) holdPosition(applyChanged);
   }
 }

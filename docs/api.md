@@ -1407,24 +1407,37 @@ A count different from the bridge's own part count clears all marks. Otherwise m
 the previous ones, preserving reading position.
 
 Inside the body, an HTML element is a box if it draws a background, a visible border or a shadow,
-or uses flex, grid or table layout, including their inline variants. A box counts as a widget if
-it holds at most half the parts and none is an h1 or h2. Both tests include the box itself. Each
-part targets its outermost widget, or itself when it has none. Diagram marks follow the visible
-diagram host outside a widget. Consecutive parts with the same target form a block. A marked block
-takes the highest revision among its marked parts. Consecutive marked blocks of one revision form
-a run.
+or uses flex, grid or table layout, including their inline variants. Elements with display
+`contents` or `none` have no box. A box frames the page or a section if it is or contains the
+first part, an h1 part or an h2 part. Other boxes are widgets. Each part targets its outermost
+widget, or itself when it has none. Outside a widget, a diagram mark follows the rendered host.
+A diagram arriving or returning to source moves only its own label. Consecutive parts with the
+same target form a block. The block takes the highest revision among its marked parts.
+Consecutive marked blocks of one revision form a run.
 
-An overlay draws one unbroken 2 px violet bar per run, with a 12 px gap to its leftmost visible
-target. Lists, quotes, figures, fieldsets and details use the outer container's left edge. The bar
-stops at the document's left edge when space is tight. It starts at the label or first laid-out
-target and ends at the last laid-out target's bottom. The History icon and `Changed in rev N` sit
-in a rounded monospace label 6 px above the first target, or 14 px above a heading. The label
-usually precedes the target. It goes first inside a summary, caption, legend, td or th, or when the
-target's parent is table, thead, tbody, tfoot, tr, colgroup, details, select, optgroup, ruby or
-picture. A hidden target gets no sibling label. Labels live in closed shadow roots and never enter
-quotes or headings. Bars redraw when marks apply, when the root, body, a target or a sibling label
-resizes, and on the next animation frame after a nested scroll. If either ResizeObserver or
-requestAnimationFrame is unavailable, the bars draw when marks apply.
+An overlay draws one 2 px violet bar per visible run. It leaves a 12 px gap to the leftmost
+target and aligns sibling labels with that edge. Lists, quotes, figures, fieldsets and details
+use the outer container's left edge. The bar stops at the document's left edge when space is
+tight. Targets fully outside a scroll pane's padding box on either axis do not count. The pane
+clips the bar vertically to the visible target and label bounds. When a target scrolls past the
+pane's left edge, the 12 px gap is measured from that edge. The bar spans the topmost visible
+target or sibling label through the bottommost visible target.
+
+The first laid-out target anchors the label, or the first target when all are hidden. The
+History icon and `Changed in rev N` sit in a rounded monospace label. The gap is 14 px directly
+before an h2, h3 or h4 and 6 px elsewhere. A summary, caption, legend, td or th takes the label
+as its first child. At a table, thead, tbody, tfoot, tr, colgroup, select, optgroup, ruby or
+picture parent, placement moves up to the parent and tries again. In a block-flow parent, the
+label goes before the target. Block flow includes block, flow-root, list-item, inline-block,
+table-cell and table-caption. In other layouts a block-flow target can take the label inside.
+Otherwise placement moves up, stopping at the body. Labels stay outside widgets, headings and
+diagram hosts. A sibling label stays hidden with its target or is omitted if it would appear
+alone. Inside details, a label before a content block folds with that block.
+
+Labels live in closed shadow roots and never enter quotes or heading text. Reapplying marks
+after a theme change keeps the reading position. Bars redraw when marks apply, when the root,
+body, a clipping pane, a target or a sibling label resizes, and on the next animation frame after a nested scroll.
+If either ResizeObserver or requestAnimationFrame is unavailable, the bars draw when marks apply.
 
 Both looks use inline important styles and a fixed palette from the last applied `recense:theme`
 mode, defaulting to light (also for custom pages and light-only docs). Light uses line

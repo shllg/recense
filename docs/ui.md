@@ -308,7 +308,7 @@ States. A part that can be in one of these states shows it:
   screen readers) with a violet line. A closed Details or glossary fold whose block changed shows
   the marker in its summary until it opens. HTML docs draw the same 2 px violet line 12 px left
   of the text, with one unbroken bar per run and one bar beside a changed widget. The same label
-  sits 6 px above the block, or 14 px above a heading.
+  sits 14 px above an h2, h3 or h4 heading and 6 px above any other block.
 - Callouts (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`): notes in `--info-fg` on
   `--bg-sunken`, orange warnings in `--warning-fg` on `--warning-bg` (`styles/prose.css`). The label
   comes from `::before`, never text, so block ids stay.
