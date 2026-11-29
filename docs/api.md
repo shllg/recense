@@ -886,6 +886,7 @@ Compare the unrounded ratio and report two decimals, for example
 
 These pairs require 3 to 1:
 
+- `needs-you` on `bg-app`, `bg-surface` and `bg-reading-card`.
 - `syn-keyword`, `syn-type`, `syn-function`, `syn-string`, `syn-number`, `syn-comment` and
   `syn-punct` on `bg-surface`, `bg-sunken`, `bg-hover`, `diff-add-bg`, `diff-del-bg`,
   `diff-add-word` (over `diff-add-bg`), `diff-del-word` (over `diff-del-bg`), `diff-add-hover`,
@@ -897,7 +898,9 @@ These pairs require 3 to 1:
   `diff-del-bg` over `bg-sunken`.
 
 Hovered context lines use `bg-hover` composited over `bg-surface`. Disabled text is exempt.
-Both built-in bases pass all 196 pairs.
+Both built-in bases pass all 199 pairs.
+Both bases also give `focus-color` and `border-focus` 3 to 1 on `bg-app`, `bg-surface`, `bg-raised`
+and `bg-sunken`, and theme loads skip these focus checks so a theme copied from an older base keeps loading.
 
 Before the HTTP server listens, `startServer` awaits `watchThemes`, which waits at most
 `baselineWaitMs` (default 1000 ms) for its first fingerprint. In time, it becomes the baseline without an event. After

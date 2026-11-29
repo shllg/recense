@@ -128,6 +128,11 @@ function SampleContent({ sample }: { sample: SampleView }) {
         </section>
         <section aria-label="Sample badges">
           <h2 className="px-4 text-20 font-semibold">Status badges</h2>
+          <p className="mx-4 mt-4 flex items-center gap-1.5 text-13 font-medium">
+            <span aria-hidden="true" className="size-[5px] rounded-full bg-needs-you" />
+            Needs you
+            <span className="ml-2 text-accent-text">1 unsent comment</span>
+          </p>
           <SampleBadges />
         </section>
         <section aria-label="Sample controls">

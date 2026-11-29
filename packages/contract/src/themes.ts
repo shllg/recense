@@ -117,6 +117,7 @@ export const THEME_TOKENS = [
   "accent-text",
   "accent-tint",
   "accent-tint-2",
+  "needs-you",
   "mark-bg",
   "mark-bg-active",
   "mark-line",

@@ -54,8 +54,8 @@
   .em-note-ref {
     font: 600 12px / 1.5 var(--font-mono);
     font-feature-settings: var(--mono-features);
-    background: var(--accent-tint);
-    color: var(--accent-text);
+    background: var(--bg-active);
+    color: var(--fg-2);
     border-radius: 4px;
     padding: 0 5px;
   }
@@ -81,9 +81,11 @@
     pointer-events: none;
   }
   .em-card[data-state="draft"],
-  .em-card[data-state="unsent"],
-  .em-card[data-state="open"] {
+  .em-card[data-state="unsent"] {
     --card-state: var(--thread-open);
+  }
+  .em-card[data-state="open"] {
+    --card-state: var(--border-strong);
   }
   .em-card[data-state="sent"] {
     --card-state: var(--thread-sent);
@@ -91,23 +93,28 @@
   .em-card[data-state="answered"] {
     --card-state: var(--thread-answered);
   }
+  @media (hover: hover) {
+    .em-card:hover {
+      border-color: var(--border-strong);
+      box-shadow:
+        0 0 0 3px var(--bg-hover),
+        var(--shadow-2);
+    }
+  }
+  .em-card[data-jump] {
+    border-color: var(--border-strong);
+    box-shadow:
+      0 0 0 3px var(--bg-active),
+      var(--shadow-2);
+  }
   .em-card.em-composer {
     border-color: var(--accent);
     box-shadow:
       0 0 0 3px var(--accent-tint),
       var(--shadow-2);
   }
-  @media (hover: hover) {
-    .em-card:hover {
-      border-color: var(--accent);
-      box-shadow:
-        0 0 0 3px var(--accent-tint),
-        var(--shadow-2);
-    }
-  }
   .em-card:focus-within,
-  .em-card[data-focus-within],
-  .em-card[data-jump] {
+  .em-card[data-focus-within] {
     border-color: var(--accent);
     box-shadow:
       0 0 0 3px var(--accent-tint-2),
@@ -174,9 +181,11 @@
     white-space: nowrap;
   }
   .em-card__pill[data-state="draft"],
-  .em-card__pill[data-state="unsent"],
-  .em-card__pill[data-state="open"] {
+  .em-card__pill[data-state="unsent"] {
     background: var(--accent-tint);
+  }
+  .em-card__pill[data-state="open"] {
+    background: var(--state-open-bg);
   }
   .em-card__pill[data-state="sent"] {
     background: var(--outcome-explained-bg);

@@ -112,7 +112,7 @@ export function PinOrderList({ children }: { children: ReactNode }) {
           <span
             aria-hidden="true"
             data-pin-drop-slot={drag.place.slot}
-            className="pointer-events-none absolute inset-x-0 h-0.5 bg-accent"
+            className="pointer-events-none absolute inset-x-0 h-0.5 bg-line-strong"
             style={{ top: drag.place.top }}
           />
         )}

@@ -170,9 +170,8 @@ test("card CSS distinguishes idle composer, hover, focus and jump, and respects 
   expect(rule(".em-composer {")).not.toContain("box-shadow");
   expect(rule(".em-card.em-composer {")).toContain("0 0 0 3px var(--accent-tint)");
   expect(rule(".em-card.em-composer {")).not.toContain("--accent-tint-2");
-  expect(css).toMatch(
-    /\.em-card:focus-within,\s*\.em-card\[data-focus-within\],\s*\.em-card\[data-jump\]\s*\{[^}]*--accent-tint-2/,
-  );
+  expect(css).toMatch(/\.em-card:focus-within,\s*\.em-card\[data-focus-within\]\s*\{[^}]*--accent-tint-2/);
+  expect(rule(".em-card[data-jump] {")).toContain("0 0 0 3px var(--bg-active)");
   expect(css).toMatch(/prefers-reduced-motion: reduce[\s\S]*?transition: none/);
   expect(rule(".em-card__foot {")).toContain("justify-content: flex-end");
   expect(rule(".em-card__foot {")).toContain("padding: 6px 8px 8px 12px");
@@ -253,7 +252,7 @@ test("collapsed resolved cards keep their flat shadow and surface head", () => {
 test("only hover-capable pointers get the card hover glow", () => {
   const css = readFileSync(resolve(import.meta.dirname, "../../styles/threads.css"), "utf8");
   const hover = css.match(/@media \(hover: hover\)\s*\{\s*\.em-card:hover\s*\{[^}]*\}\s*\}/)?.[0];
-  expect(hover).toContain("0 0 0 3px var(--accent-tint)");
+  expect(hover).toContain("0 0 0 3px var(--bg-hover)");
   expect(css.replace(hover ?? "", "")).not.toContain(".em-card:hover");
 });
 

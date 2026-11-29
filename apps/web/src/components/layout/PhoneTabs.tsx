@@ -46,7 +46,7 @@ export function PhoneTabs({
             className={cn(
               "relative flex h-(--tab-touch) items-center justify-center text-11 font-medium leading-none no-underline hover:text-fg-1",
               tab.id === search.tab
-                ? "text-fg-1 before:absolute before:-top-px before:right-[28%] before:left-[28%] before:h-0.5 before:rounded-b-[2px] before:bg-accent before:content-['']"
+                ? "text-fg-1 before:absolute before:-top-px before:right-[28%] before:left-[28%] before:h-0.5 before:rounded-b-[2px] before:bg-fg-1 before:content-['']"
                 : "text-fg-3",
             )}
           >

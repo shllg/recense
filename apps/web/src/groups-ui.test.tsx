@@ -122,7 +122,7 @@ test("groups render between Snoozed and Done, collapsed with counts; toggle show
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(section.getByText("Item 4")).toBeTruthy();
   expect(section.getByText("Needs you.")).toBeTruthy();
-  expect(section.getByRole("link").querySelector(".bg-accent")).toBeTruthy();
+  expect(section.getByRole("link").querySelector(".bg-needs-you")).toBeTruthy();
   fireEvent.click(toggle);
   expect(section.queryByText("Item 4")).toBeNull();
 });

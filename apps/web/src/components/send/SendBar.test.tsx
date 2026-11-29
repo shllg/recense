@@ -78,6 +78,16 @@ function expectSend(body: object) {
   });
 }
 
+test.each([false, true])("the Send action uses the accent fill (phone=%s)", (phone) => {
+  mount({ phone, unsentCount: 1 });
+  const send = button("Send");
+  expect(send.classList.contains("bg-accent")).toBe(true);
+  if (phone) {
+    fireEvent.click(send);
+    expect(button("Send 1 comment on revision 3").classList.contains("bg-accent")).toBe(true);
+  }
+});
+
 test("a Sent dialog renders only into the supplied container", async () => {
   const slot = document.body.appendChild(document.createElement("div"));
   const { rerender, unmount } = mount({ unsentCount: 1, noticeContainer: null });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { globSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pubStylesheetSafe } from "@recense/contract";
@@ -47,6 +47,14 @@ test("automatic dark styles skip explicit Light and retain their explicit Dark c
   expect(colors).toMatch(/\[data-theme="light"\]\s*\{\s*color-scheme:\s*light;/);
 });
 
+test("web styles and components use semantic tokens for ochre", () => {
+  const files = globSync("**/*.{css,ts,tsx}", {
+    cwd: webSource,
+    exclude: ["styles/colors.css", "**/*.test.*", "test/**"],
+  });
+  expect(files.filter((path) => /--ochre-\d+/.test(readFileSync(join(webSource, path), "utf8")))).toEqual([]);
+});
+
 function webStylesheets() {
   return readdirSync(webSource, { recursive: true, encoding: "utf8" })
     .filter((path) => path.endsWith(".css"))
@@ -62,13 +70,13 @@ function cssUrls(css: string) {
   return matches.map((match) => match[2]?.trim() ?? "");
 }
 
-test("inbox arrival fades the accent tint for one second only when reduced motion is not requested", () => {
+test("inbox arrival fades the active background for one second only when reduced motion is not requested", () => {
   const css = readFileSync(join(webSource, "styles.css"), "utf8");
   expect(css).toMatch(
     /@media\s*\(prefers-reduced-motion:\s*no-preference\)\s*\{\s*\.em-inbox-new\s*\{\s*animation:\s*inbox-arrival 1s ease-out;/,
   );
   expect(css).toMatch(
-    /@keyframes inbox-arrival\s*\{\s*from\s*\{\s*background-color:\s*var\(--accent-tint\);\s*\}\s*to\s*\{\s*background-color:\s*transparent;/,
+    /@keyframes inbox-arrival\s*\{\s*from\s*\{\s*background-color:\s*var\(--bg-active\);\s*\}\s*to\s*\{\s*background-color:\s*transparent;/,
   );
 });
 

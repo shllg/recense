@@ -36,8 +36,8 @@
     box-shadow: none;
   }
   ::selection {
-    background: var(--ochre-200);
-    color: var(--n-1000);
+    background: var(--mark-bg-active);
+    color: var(--fg-1);
   }
   @keyframes em-pulse {
     0% {

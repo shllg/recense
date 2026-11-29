@@ -7,7 +7,7 @@ import {
   type ThemeValid,
 } from "@recense/contract";
 import { expect, test } from "vitest";
-import { compositeThemeColor, parseThemeColor, themeColorHex } from "./color.ts";
+import { compositeThemeColor, parseThemeColor, themeColorHex, themeContrast } from "./color.ts";
 import { themeDownloadLook } from "./download.ts";
 import { THEME_READABILITY_PAIRS, themeBackground, themeReadabilityProblems } from "./readability.ts";
 import { checkThemeDocument, resolveTheme, themeCopyDocument } from "./theme.ts";
@@ -30,6 +30,27 @@ function problems(value: unknown, name = "mine"): string[] {
 test.each(["dark", "light"] as const)("%s passes all readability pairs", (base) => {
   expect(check({ version: 1, base })).toMatchObject({ base, scales: {}, tokens: {}, fonts: {} });
   expect(themeReadabilityProblems(resolveTheme(base), base)).toEqual([]);
+});
+test.each(["dark", "light"] as const)("%s focus and Needs you marks reach 3 to 1 on their surfaces", (base) => {
+  const colors = resolveTheme(base);
+  for (const mark of ["focus-color", "border-focus", "needs-you"] as const) {
+    const front = parseThemeColor(colors[mark]);
+    if (!front) throw new Error(`Invalid ${mark}`);
+    const surfaces =
+      mark === "needs-you"
+        ? (["bg-app", "bg-surface", "bg-reading-card", "bg-active"] as const)
+        : (["bg-app", "bg-surface", "bg-raised", "bg-sunken"] as const);
+    for (const surface of surfaces) {
+      const back = themeBackground(colors, base, surface, surface === "bg-active" ? "bg-surface" : undefined);
+      expect(
+        themeContrast(compositeThemeColor(front.rgba, back), back),
+        `${mark} on ${surface}`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  }
+});
+test("a light theme copied with the older focus colours still loads", () => {
+  check({ version: 1, base: "light", tokens: { "focus-color": "ochre-500", "border-focus": "ochre-500" } });
 });
 test.each(["compact", "regular", "roomy"] as const)("keeps %s density when the file sets it", (density) => {
   expect(check({ ...document, density }).density).toBe(density);
@@ -106,12 +127,17 @@ test.each(["dense", "Compact", "REGULAR", "roomy ", "", 0, 1, null, {}, [], true
     expect(problems({ ...document, density })).toEqual(['density must be "compact", "regular" or "roomy".']);
   },
 );
-test("the readability set covers exactly the design's 196 pairs", () => {
-  expect(THEME_READABILITY_PAIRS).toHaveLength(196);
-  expect(THEME_READABILITY_PAIRS.filter((pair) => pair.minimum === 3)).toHaveLength(102);
+test("the readability set covers exactly the design's 199 pairs", () => {
+  expect(THEME_READABILITY_PAIRS).toHaveLength(199);
+  expect(THEME_READABILITY_PAIRS.filter((pair) => pair.minimum === 3)).toHaveLength(105);
   expect(THEME_READABILITY_PAIRS.filter((pair) => pair.over)).toHaveLength(44);
   expect(THEME_READABILITY_PAIRS).toEqual(
     expect.arrayContaining([
+      ...["bg-app", "bg-surface", "bg-reading-card"].map((background) => ({
+        foreground: "needs-you",
+        background,
+        minimum: 3,
+      })),
       { foreground: "fg-reading", background: "mark-bg", over: "bg-reading", minimum: 4.5 },
       { foreground: "fg-1", background: "topic-bg-2", minimum: 4.5 },
       { foreground: "fg-1", background: "topic-bg-2", over: "bg-sunken", minimum: 4.5 },

@@ -81,7 +81,10 @@ function RailRow({ review, binding: key }: { review: InboxItem; binding: string 
           )}
           <OriginBadge origin={review.origin} dot />
           {needsAttention(review) && (
-            <span aria-hidden="true" className="absolute top-1.5 right-[7px] size-[0.375rem] rounded-full bg-accent" />
+            <span
+              aria-hidden="true"
+              className="absolute top-1.5 right-[7px] size-[0.375rem] rounded-full bg-needs-you"
+            />
           )}
         </Link>
       </Tooltip>

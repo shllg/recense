@@ -2156,7 +2156,7 @@ test("inbox row shows machine, title, branch, local time, counts and attention w
   expect(row.textContent).toContain("2 unsent");
   expect(within(row).getByRole("img", { name: "Not picked up yet" })).toBeTruthy();
   expect(within(row).getByText("Needs you.").className).toBe("sr-only");
-  expect(row.querySelector('[aria-hidden="true"].bg-accent')).toBeTruthy();
+  expect(row.querySelector('[aria-hidden="true"].bg-needs-you')).toBeTruthy();
 });
 
 test.each(["Orchard", "<img src=x onerror=alert(1)>"])(

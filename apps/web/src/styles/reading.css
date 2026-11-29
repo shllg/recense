@@ -62,7 +62,7 @@
   }
   [aria-current="step"] > .em-depth-segment {
     display: block;
-    background: var(--accent);
+    background: var(--fg-2);
   }
   .em-depth-marker[data-compact] {
     display: grid;
@@ -78,7 +78,7 @@
     width: 12px;
   }
   .em-depth-marker[data-compact] [data-filled="true"] > .em-depth-segment {
-    background: var(--accent);
+    background: var(--fg-2);
   }
   .em-depth-marker[data-compact] [data-present="false"] > .em-depth-segment {
     opacity: 0.4;
@@ -113,7 +113,7 @@
       width: 12px;
     }
     .em-depth-marker [data-filled="true"] > .em-depth-segment {
-      background: var(--accent);
+      background: var(--fg-2);
     }
     .em-depth-marker [data-present="false"] > .em-depth-segment {
       opacity: 0.4;
@@ -275,8 +275,8 @@
   }
   .em-doc-options [aria-current],
   .em-doc-contents [aria-current] {
-    background: var(--accent-tint);
-    color: var(--accent-text);
+    background: var(--bg-selected);
+    color: var(--fg-1);
   }
   @media (max-width: 767px) {
     .em-doc-control-label {
@@ -325,8 +325,8 @@
     margin-top: var(--space-2);
   }
   .em-reading-block[data-commenting] {
-    background: var(--accent-tint);
-    box-shadow: 0 0 0 4px var(--accent-tint);
+    background: var(--bg-selected);
+    box-shadow: 0 0 0 4px var(--bg-selected);
   }
   .em-reading-block__comment {
     display: block;
@@ -490,7 +490,7 @@
     color: var(--topic-fg);
   }
   .em-writeup-decisions {
-    border-left-color: var(--ochre-400);
+    border-left-color: var(--border-strong);
   }
   .em-writeup-guide {
     border-left-color: var(--border-2);
@@ -645,7 +645,7 @@
     --reading-inset: 23px;
     min-width: 0;
     overflow-wrap: anywhere;
-    border-left: 3px solid var(--fg-link);
+    border-left: 3px solid var(--changed-line);
   }
   .em-revision-news {
     --reading-inset: 41px;
@@ -675,7 +675,7 @@
   }
   .em-writeup-needs {
     --reading-inset: 23px;
-    border-left: 3px solid var(--ochre-400);
+    border-left: 3px solid var(--needs-you);
   }
   .em-needs-status {
     display: flex;
@@ -689,11 +689,7 @@
     flex-shrink: 0;
   }
   .em-needs-status[data-state="open"] svg {
-    color: var(--ochre-400);
-  }
-  .em-needs-status a:hover {
-    color: var(--fg-link);
-    text-decoration: underline;
+    color: var(--fg-2);
   }
   .em-needs-topic {
     display: block;
@@ -703,7 +699,7 @@
     font: 400 13px / 1.4 var(--font-sans);
   }
   .em-needs-topic:hover {
-    text-decoration: underline;
+    color: var(--fg-link-hover);
   }
   .em-writeup-news .em-needs-topic {
     max-width: 100%;
@@ -871,8 +867,8 @@
     }
   }
   .em-reading-block[data-drift] {
-    background: var(--accent-tint);
-    box-shadow: 0 0 0 4px var(--accent-tint);
+    background: var(--bg-sunken);
+    box-shadow: 0 0 0 4px var(--bg-sunken);
   }
   :is(.em-writeup-callout, .em-writeup-example) .em-prose:has(> table) {
     overflow-x: auto;

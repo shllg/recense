@@ -155,7 +155,7 @@ test.each([
     expect(view.root.querySelector("style[data-unsafe-css]")?.textContent).toBe(css);
     expect(css).toContain(diffShadowCSS);
     expect(css).not.toContain(hostile);
-    expect(css).toContain("box-shadow: inset 2px 0 0 var(--accent)");
+    expect(css).toContain("box-shadow: inset 2px 0 0 var(--border-strong)");
     expect(card.querySelector("script, style")).toBeNull();
     // The only dynamic marker is a fixed, empty attribute. All CSS stays app-owned.
     fireEvent.pointerEnter(card);

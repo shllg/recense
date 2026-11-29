@@ -36,14 +36,15 @@ test("class merging keeps numeric type sizes, text colors, font families and the
   expect(cn("shadow-inset", "shadow-none")).toBe("shadow-none");
 });
 
-test.each(["sm", "md", "lg"] as const)("primary Button retains ink text and the %s type size", (size) => {
+test.each(["sm", "md", "lg"] as const)("primary Button retains inverse colours and the %s type size", (size) => {
   mount(
     <Button variant="primary" size={size}>
       Save
     </Button>,
   );
   const classes = screen.getByRole("button", { name: "Save" }).classList;
-  expect(classes.contains("text-accent-fg")).toBe(true);
+  expect(classes.contains("bg-inverse")).toBe(true);
+  expect(classes.contains("text-fg-inverse")).toBe(true);
   expect(classes.contains(size === "sm" ? "text-12" : size === "lg" ? "text-14" : "text-13")).toBe(true);
   expect(classes.contains("leading-(--lh-snug)")).toBe(true);
 });
@@ -273,6 +274,8 @@ test("Tabs select and focus with arrows, wrap, Home and End, skipping hidden ite
   const tabs = screen.getAllByRole("tab");
   expect(screen.queryByRole("tab", { name: "Docs" })).toBeNull();
   expect(screen.queryByText("0")).toBeNull();
+  expect(tabs[0]?.classList.contains("aria-selected:after:bg-fg-1")).toBe(true);
+  expect(tabs[0]?.classList.contains("focus-visible:shadow-[inset_0_0_0_2px_var(--focus-color)]")).toBe(true);
   expect(tabs[0]?.getAttribute("aria-controls")).toBe("writeup-panel");
   expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
   const steps = [

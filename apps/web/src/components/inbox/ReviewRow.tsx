@@ -113,7 +113,7 @@ export function ReviewRow({
         {attention && (
           <span
             aria-hidden="true"
-            className="absolute top-1/2 -left-2.5 size-[5px] -translate-y-1/2 rounded-full bg-accent"
+            className="absolute top-1/2 -left-2.5 size-[5px] -translate-y-1/2 rounded-full bg-needs-you"
           />
         )}
         <span className="block truncate">

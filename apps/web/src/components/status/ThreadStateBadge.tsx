@@ -39,7 +39,7 @@ export function formatThreadCounts({ unsent, open, all }: ThreadCounts) {
 const labels = { unsent: "Unsent", open: "Open", sent: "Sent", answered: "Answered", resolved: "Resolved" };
 const dots = {
   unsent: "border-[1.5px] border-dashed border-thread-open",
-  open: "bg-thread-open",
+  open: "bg-fg-2",
   sent: "bg-thread-sent",
   answered: "bg-thread-answered",
   resolved: "border-[1.5px] border-thread-resolved",

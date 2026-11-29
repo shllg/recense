@@ -50,7 +50,7 @@ export function Block({
             label={block.kind === "chart" || block.kind === "diagram" ? `Comment on ${block.kind}` : "Comment on block"}
             size="sm"
             variant="ghost"
-            className="size-6 [&:not(:disabled):not([aria-disabled=true])]:hover:bg-accent-tint [&:not(:disabled):not([aria-disabled=true])]:hover:text-accent-text"
+            className="size-6 [&:not(:disabled):not([aria-disabled=true])]:hover:bg-hover [&:not(:disabled):not([aria-disabled=true])]:hover:text-fg-1"
             onMouseUpCapture={(event) => event.stopPropagation()}
             onKeyUpCapture={(event) => event.stopPropagation()}
             onClick={onComment}

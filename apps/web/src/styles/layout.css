@@ -44,7 +44,7 @@
   .em-resize-handle[data-active]::before {
     left: calc((var(--resize-handle-width) - 3px) / 2);
     width: 3px;
-    background: var(--accent);
+    background: var(--border-strong);
   }
   body.em-resizing,
   body.em-resizing * {
