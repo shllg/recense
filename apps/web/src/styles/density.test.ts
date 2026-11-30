@@ -78,3 +78,11 @@ test.each(["Button", "IconButton"])("%s sizes keep horizontal dimensions indepen
   // Density changes button heights, not widths.
   expect(sizes).not.toMatch(/\b(w|px|gap|size)-\d/);
 });
+
+test("a comment card's change link gets a touch-min hit area on coarse pointers without growing", () => {
+  const threads = readFileSync(new URL("./threads.css", import.meta.url), "utf8");
+  expect(threads).toMatch(/\.em-thread__changed\s*\{\s*position: relative;\s*\}/);
+  expect(threads).toMatch(
+    /@media \(any-pointer: coarse\)\s*\{\s*\.em-thread__changed::after\s*\{[^}]*position: absolute;[^}]*max\(100%, var\(--touch-min\)\)[^}]*height: var\(--touch-min\)/,
+  );
+});

@@ -180,6 +180,7 @@ export function ThreadCard({
         </span>
         {showChanged && (
           <a
+            className="em-thread__changed"
             href={
               location.kind === "writeup-span" && hidesWriteupBlock(location.blockId)
                 ? readOnly
