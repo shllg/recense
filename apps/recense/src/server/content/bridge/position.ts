@@ -254,14 +254,13 @@ export function holdPosition(change: () => void, changed = true) {
   schedulePosition();
 }
 
-function textAtReadingLine() {
+function textAtRow(y: number) {
   const proto = window.Document.prototype;
-  const line = readingLine();
   for (const x of [0.5, 0.25, 0.75]) {
     const left = window.innerWidth * x;
     let range: Range | null = null;
     if (typeof proto.caretPositionFromPoint === "function") {
-      const caret = dom(proto, "caretPositionFromPoint", document, left, line);
+      const caret = dom(proto, "caretPositionFromPoint", document, left, y);
       if (!caret) continue;
       const node = read(window.CaretPosition.prototype, "offsetNode", caret);
       if (nodeType(node) !== 3) continue;
@@ -269,15 +268,24 @@ function textAtReadingLine() {
       rangeCall("setStart", range, node, read(window.CaretPosition.prototype, "offset", caret));
       rangeCall("collapse", range, true);
     } else if (typeof proto.caretRangeFromPoint === "function") {
-      range = dom(proto, "caretRangeFromPoint", document, left, line);
+      range = dom(proto, "caretRangeFromPoint", document, left, y);
     }
     if (!range) continue;
     const node = read(window.Range.prototype, "startContainer", range);
     if (nodeType(node) !== 3 || dom(window.Node.prototype, "getRootNode", node) !== document) continue;
     const rect = rangeCall("getBoundingClientRect", range);
-    if (rect.height > 0 && rect.top - rect.height <= line && rect.bottom + rect.height >= line)
+    if (rect.height > 0 && rect.top - rect.height <= y && rect.bottom + rect.height >= y)
       return { range, node, top: rect.top };
   }
+}
+
+function textAtReadingLine() {
+  const line = readingLine();
+  let anchor = textAtRow(line);
+  // At most 25 rows × 3 caret calls, probing above first at each distance.
+  for (let distance = 8; !anchor && distance <= 96; distance += 8)
+    anchor = textAtRow(line - distance) ?? textAtRow(line + distance);
+  return anchor;
 }
 
 // A level switch can add in-flow labels within the current section. A live text range

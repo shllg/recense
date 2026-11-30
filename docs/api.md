@@ -1422,7 +1422,7 @@ and taps ending a text selection keep their usual behaviour. Quiet gives assisti
 to the doc's content. The doc's own description comes first. The bridge restores the original
 attribute when it replaces or clears the marks. Off retains the marks and draws nothing.
 
-Switching levels holds the text at the reading line when the bridge can locate it. A live
+Switching levels holds the text nearest the reading line when the bridge can locate it. A live
 `recense:goto` pin then takes the heading and fraction measured after the scroll correction,
 which the bridge reports in `recense:position` and uses for later layout changes.
 

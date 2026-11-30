@@ -1563,12 +1563,12 @@ test.each(["ResizeObserver", "requestAnimationFrame"])("draws at apply time with
   expectStyles(b, required(b.marked()[0]), { left: "30px", top: "80px", height: "25px" });
 });
 
-function readingPosition(b: Bridge, headingTop: () => number, inside = () => 0) {
+function readingPosition(b: Bridge, headingTop: () => number, sectionHeight = () => 400) {
   const root = b.window.document.documentElement;
   const heading = b.query("h2"),
     next = b.query("h2:last-child");
   Object.defineProperty(b.window, "innerHeight", { value: 400 });
-  const offset = (el: Element) => headingTop() + (el === heading ? 0 : 400 + inside());
+  const offset = (el: Element) => headingTop() + (el === heading ? 0 : sectionHeight());
   b.measure.mockImplementation(function (this: Element) {
     return new b.window.DOMRect(40, offset(this) - root.scrollTop, 100, 20);
   });
@@ -1603,7 +1603,7 @@ function scrolledChangeRuns(spaceBeforeHeading = 300) {
   const root = b.window.document.documentElement;
   const layoutShift = () => (root.getAttribute("data-recense-layout") === "wide" ? 40 : 0);
   const headingTop = () => spaceBeforeHeading + flowHeight(before) + layoutShift();
-  const position = readingPosition(b, headingTop, () => flowHeight(current));
+  const position = readingPosition(b, headingTop, () => 400 + flowHeight(current));
   root.scrollTop = 352;
   const textTop = () => headingTop() + 92 + flowHeight(current) - root.scrollTop;
   vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
@@ -1695,14 +1695,104 @@ test.each(["live", "scrolled away"])(
   },
 );
 
-test("a missing text anchor keeps the heading and fraction across a level switch", () => {
+function stubCaretPositions(b: Bridge, nodeAt: (x: number, y: number) => Node | null, textOffset: number) {
+  class Caret {
+    readonly node: Node;
+    constructor(node: Node) {
+      this.node = node;
+    }
+    get offsetNode() {
+      return this.node;
+    }
+    get offset() {
+      return this.node.nodeType === 3 ? textOffset : 0;
+    }
+  }
+  const hit = vi.fn((x: number, y: number) => {
+    const node = nodeAt(x, y);
+    return node && new Caret(node);
+  });
+  Object.defineProperty(b.window, "CaretPosition", { configurable: true, value: Caret });
+  Object.defineProperty(b.window.Document.prototype, "caretPositionFromPoint", { configurable: true, value: hit });
+  return hit;
+}
+
+test.each([163, 26])("a gap after a goto at scrollTop %i holds the paragraph and re-aims the pin", async (start) => {
+  const b = bridge('<h2>Reading</h2><p id="changed">Changed</p><p id="current">Last line</p><h2>Next</h2>');
+  const marks = { type: "recense:changed", parts: 4, marks: [{ index: 1, revision: 2 }] };
+  b.message({ ...marks, level: "full" });
+  const changed = b.query("#changed"),
+    heading = b.query("h2"),
+    next = b.query("h2:last-child");
+  const labelHeight = () => (changed.firstElementChild ? 26 : 0);
+  const root = b.window.document.documentElement;
+  const position = readingPosition(
+    b,
+    () => start + (root.dataset.recenseLayout === "wide" ? 40 : 0),
+    () => 106 + labelHeight(),
+  );
+  const text = required(b.query("#current").firstChild),
+    nextText = required(next.firstChild);
+  const textTop = () => heading.getBoundingClientRect().top + 56 + labelHeight();
+  vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
+    if (this.startContainer === nextText) return next.getBoundingClientRect();
+    expect(this.startContainer).toBe(text);
+    return new b.window.DOMRect(40, textTop(), 0, 16);
+  });
+  // The last line ends at 98. In the gap the caret snaps to the heading at 132.
+  const hit = stubCaretPositions(b, (_x, y) => (y < 98 ? text : nextText), 0);
+  b.message({ type: "recense:goto", heading: 0, label: "Reading" });
+  expect(root.scrollTop).toBe(start);
+  const initial = textTop();
+  expect(initial).toBe(82);
+  await b.window.happyDOM.waitUntilComplete();
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:position", heading: 0, fraction: 0 }, "*");
+
+  b.message({ ...marks, level: "quiet" });
+  expect(hit.mock.calls.map(([, y]) => y)).toEqual([100, 100, 100, 92]);
+  expect(Math.abs(textTop() - initial)).toBeLessThanOrEqual(1);
+  const held = position();
+  expect(held).toEqual({ scroll: start - 26, fraction: 74 / 106 });
+  await b.window.happyDOM.waitUntilComplete();
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:position", heading: 0, fraction: held.fraction }, "*");
+
+  // At start = 26 the scroll is now zero, so only a live pin restores it after layout.
+  b.message({ type: "recense:layout", wide: true });
+  expect(position()).toEqual({ scroll: held.scroll + 40, fraction: held.fraction });
+  expect(Math.abs(textTop() - initial)).toBeLessThanOrEqual(1);
+});
+
+test("a reading line on a Full label skips the closed shadow and holds the block text below", () => {
+  const { b, level, text, textTop } = scrolledChangeRuns();
+  b.message({ type: "recense:goto", heading: 0, label: "Reading" });
+  const host = required(b.query("#current").firstElementChild);
+  const shadowText = required(b.labelSpan(host)?.querySelector("span[aria-hidden]")?.firstChild);
+  const initial = textTop();
+  expect(initial).toBe(118);
+  const hit = stubCaretPositions(
+    b,
+    (x, y) => {
+      if (y >= 92 && y < 112) return x < b.window.innerWidth / 2 ? shadowText : host;
+      return y >= 116 ? text : null;
+    },
+    4,
+  );
+  level("quiet");
+  expect(hit.mock.calls.at(-1)).toEqual([b.window.innerWidth / 2, 116]);
+  expect(host.isConnected).toBe(false);
+  expect(Math.abs(textTop() - initial)).toBeLessThanOrEqual(1);
+});
+
+test("no text within 96 px keeps the heading and fraction across a level switch", () => {
   const { b, level, position } = scrolledChangeRuns();
   const hit = vi.fn(() => null);
   Object.defineProperty(b.window.Document.prototype, "caretRangeFromPoint", { configurable: true, value: hit });
   const { fraction } = position();
   level("quiet");
   expect(Math.abs(position().fraction - fraction)).toBeLessThanOrEqual(0.002);
-  expect(hit).toHaveBeenCalled();
+  const rows = [100];
+  for (let distance = 8; distance <= 96; distance += 8) rows.push(100 - distance, 100 + distance);
+  expect(hit.mock.calls).toEqual(rows.flatMap((y) => [0.5, 0.25, 0.75].map((x) => [x * b.window.innerWidth, y])));
 });
 
 test("arriving and changing marks hold the current heading and fraction as the label moves", () => {
