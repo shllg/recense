@@ -229,6 +229,47 @@ test("the keyboard selects each Changes level from the View group", async () => 
   }
 });
 
+test("Changes: Off from a comment card's change link focuses a control on that card, never the body", async () => {
+  mount();
+  await ready();
+  const main = document.querySelector("main") as HTMLElement;
+  const card = document.createElement("article");
+  card.setAttribute("data-thread-card", "");
+  const link = (href: string) => {
+    const anchor = document.createElement("a");
+    anchor.href = href;
+    return anchor;
+  };
+  const change = link("#change");
+  const place = link("#place");
+  card.append(change, place);
+  main.append(card);
+  change.focus();
+  const input = await openPalette();
+  change.remove();
+  search(input, "changes off");
+  press("Enter", {}, input);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(place);
+  card.remove();
+});
+
+test("Changes: Off with a removed opener and no card focuses the reading region, never the body", async () => {
+  mount();
+  await ready();
+  const main = document.querySelector("main") as HTMLElement;
+  const link = document.createElement("a");
+  link.href = "#x";
+  main.append(link);
+  link.focus();
+  const input = await openPalette();
+  link.remove();
+  search(input, "changes off");
+  press("Enter", {}, input);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(main);
+});
+
 test.each(["/", `/r/${ids[0]}`, "/settings", "/devices"])(
   "the wide top bar opens the palette on %s and restores focus on Escape",
   async (path) => {

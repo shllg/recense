@@ -61,6 +61,17 @@ function matchingGroups(query: string, items: ReturnType<typeof matchInboxItems>
   return groups.filter((group) => group.rows.length > 0).toSorted((a, b) => b.score - a.score);
 }
 
+// A removed opener must not leave focus on <body>: use the card's first control, else the region itself.
+function focusFallback(region: HTMLElement | null) {
+  if (!region?.isConnected) return;
+  const control = region.matches("[data-thread-card]")
+    ? region.querySelector<HTMLElement>("a[href], button:not([disabled]), [tabindex]:not([tabindex='-1'])")
+    : null;
+  const target = control ?? region;
+  if (target === region && !region.hasAttribute("tabindex")) region.tabIndex = -1;
+  target.focus({ preventScroll: true });
+}
+
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -71,6 +82,8 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const listbox = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  // The comment card or reading region the palette opened over; focus goes there when the opener is gone.
+  const region = useRef<HTMLElement | null>(null);
   const pending = useRef<PendingTarget | null>(null);
   const armed = useRef<RowKey | null>(null);
   const id = useId();
@@ -143,11 +156,13 @@ export function CommandPalette() {
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            region.current = opener.current?.closest<HTMLElement>("[data-thread-card], main") ?? null;
             input.current?.focus();
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+            else focusFallback(region.current);
             // Focus-dependent handlers need the opener back; dialogs must start after this modal layer unmounts.
             const target = pending.current;
             pending.current = null;
