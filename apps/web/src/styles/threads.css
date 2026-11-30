@@ -134,18 +134,16 @@
     border-bottom: 1px solid var(--border-1);
     background: var(--bg-sunken);
   }
-  .em-thread__changed {
-    position: relative;
-  }
   @media (any-pointer: coarse) {
-    .em-thread__changed::after {
-      content: "";
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      width: max(100%, var(--touch-min));
-      height: var(--touch-min);
-      transform: translate(-50%, -50%);
+    .em-card__head:has(> .em-thread__changed) {
+      min-height: calc(var(--touch-min) + 1px);
+    }
+    .em-thread__changed {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      align-self: stretch;
+      min-width: var(--touch-min);
     }
   }
   .em-card__target {
