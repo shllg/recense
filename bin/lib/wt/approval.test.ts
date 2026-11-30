@@ -256,6 +256,7 @@ test("approval quotes a printable, length-limited path when a binary or large si
     gitIn(cwd, "commit", "--allow-empty", "-qm", "base");
     for (const [path, shown, content, flag] of [
       ["map-海🌊.dat", "map-??.dat", "binary\0data", "binary"],
+      ['a"b`c.dat', "a?b?c.dat", "binary\0data", "binary"],
       [`${"a".repeat(117)}.txt`, `${"a".repeat(117)}...`, "x".repeat(1_048_577), "oversized"],
     ] as const) {
       const base = gitIn(cwd, "rev-parse", "HEAD");

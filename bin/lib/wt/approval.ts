@@ -219,7 +219,7 @@ function unreportedReview(id: string): WtError {
 }
 
 function quotedPath(path: string): string {
-  const ascii = path.replace(/[^\x20-\x7e]/gu, "?");
+  const ascii = path.replace(/[^\x20-\x7e]|["`]/gu, "?");
   const shortened = ascii.length > 120 ? `${ascii.slice(0, 117)}...` : ascii;
   return `"${shortened}"`;
 }
