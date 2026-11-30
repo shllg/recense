@@ -34,7 +34,6 @@ type Target = {
 };
 type Run = {
   revision: number;
-  layer: string;
   targets: Target[];
   label?: HTMLElement;
   bar?: HTMLElement;
@@ -62,7 +61,7 @@ let runs: Run[] = [];
 const markedDiagrams = new Map<Diagram, { run: Run; target: Target; alternatePane: Element | null }>();
 const panes = new Map<Element, Pane>();
 const observed = new Map<Element, number>();
-const overlays = new Map<string, ReturnType<typeof createOverlay>>();
+let overlay: { host: HTMLElement; shadow: ShadowRoot } | undefined;
 let observer: ResizeObserver | undefined;
 let framePending = false;
 
@@ -84,8 +83,7 @@ function ancestorLookup(boundary: Element | null, matches: (el: Element) => bool
   return lookup;
 }
 
-const flexOrGrid = new Set(["flex", "inline-flex", "grid", "inline-grid"]);
-const paneDisplays = new Set([...blockFlow, ...flexOrGrid]);
+const paneDisplays = new Set([...blockFlow, "flex", "inline-flex", "grid", "inline-grid"]);
 function paneLookup(boundary: Element, computed: Computed) {
   const value = (el: Element, name: string) => styleCall("getPropertyValue", computed(el), name);
   const nonDefault = (el: Element, name: string, initial: string) => {
@@ -134,19 +132,6 @@ function changeRuns(computed: Computed) {
     "outermost",
   );
   const outerFlow = ancestorLookup(boundary, (el) => htmlElement(el) && flowNames.has(localName(el)), "outermost");
-  const zIndex = (el: Element) => styleCall("getPropertyValue", computed(el), "z-index");
-  const outerLayer = ancestorLookup(
-    documentElement(),
-    (el) => {
-      const layer = zIndex(el);
-      if (!layer || layer === "auto") return false;
-      const position = styleCall("getPropertyValue", computed(el), "position");
-      if (position && position !== "static") return true;
-      const parent = parentOf(el);
-      return !!parent && flexOrGrid.has(styleCall("getPropertyValue", computed(parent), "display"));
-    },
-    "outermost",
-  );
   const { paneOf, childPane } = paneLookup(boundary, computed);
   const byPre = new Map(diagrams.map((diagram) => [diagram.pre, diagram]));
   const revisions = new Map(keptMarks.map(({ index, revision }) => [index, revision]));
@@ -173,8 +158,7 @@ function changeRuns(computed: Computed) {
       continue;
     }
     if (run?.revision !== revision) {
-      const outer = outerLayer(source);
-      run = { revision, layer: outer ? zIndex(outer) : "auto", targets: [] };
+      run = { revision, targets: [] };
       result.push(run);
     }
     const diagram = byPre.get(source);
@@ -288,7 +272,7 @@ function placeLabels(batch: Run[]) {
   for (const { run, parent, margin } of placements) {
     if (!parent) continue;
     const host = createElement("div");
-    important(host, { all: "initial", display: "block", "grid-column": "1 / -1", margin });
+    important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
     dom(window.Node.prototype, "appendChild", shadow, labelSpan(run.revision));
     elementCall("prepend", parent, host);
@@ -302,7 +286,7 @@ function placeLabels(batch: Run[]) {
   }
 }
 
-function createOverlay(layer: string) {
+function createOverlay() {
   const host = createElement("div");
   important(host, {
     all: "initial",
@@ -319,7 +303,6 @@ function createOverlay(layer: string) {
     "pointer-events": "none",
     "user-select": "none",
   });
-  if (layer !== "auto") important(host, { "z-index": layer });
   elementCall("setAttribute", host, "aria-hidden", "true");
   const shadow = elementCall("attachShadow", host, { mode: "closed" });
   dom(window.Node.prototype, "appendChild", documentElement(), host);
@@ -370,24 +353,21 @@ function runBounds(run: Run, view: ReturnType<typeof geometry>) {
 }
 
 function redraw() {
-  if (!runs.length) return;
+  if (!overlay || !runs.length) return;
+  const origin = bounds(overlay.host);
   const pageLeft = -window.scrollX;
   const line = (themeMode === "dark" ? palettes.dark : palettes.light).line;
   const view = geometry();
-  const placements = runs.map((run) => {
-    const { host, shadow } = overlays.get(run.layer) as ReturnType<typeof createOverlay>;
-    return { run, shadow, origin: view.rectOf(host), box: runBounds(run, view) };
-  });
-  for (const { run, shadow, origin, box } of placements) {
+  for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
     if (!box) {
-      if (run.bar) dom(window.Node.prototype, "removeChild", shadow, run.bar);
+      if (run.bar) dom(window.Node.prototype, "removeChild", overlay.shadow, run.bar);
       run.bar = undefined;
       continue;
     }
     if (!run.bar) {
       run.bar = createElement("div");
       important(run.bar, { position: "absolute", width: "2px", background: line, "pointer-events": "none" });
-      dom(window.Node.prototype, "appendChild", shadow, run.bar);
+      dom(window.Node.prototype, "appendChild", overlay.shadow, run.bar);
     }
     important(run.bar, {
       left: `${Math.max(pageLeft, box.left - 14) - origin.left}px`,
@@ -434,16 +414,14 @@ function applyChanged() {
   for (const { label } of runs) {
     if (label) elementCall("remove", label);
   }
-  for (const { shadow } of overlays.values()) dom(window.DocumentFragment.prototype, "replaceChildren", shadow);
+  if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
   runs = [];
   markedDiagrams.clear();
   panes.clear();
   if (!keptMarks.length) return;
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
   placeLabels(runs);
-  for (const { layer } of runs) {
-    if (!overlays.has(layer)) overlays.set(layer, createOverlay(layer));
-  }
+  overlay ??= createOverlay();
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
     observer ??= new ResizeObserverClass(redraw);
