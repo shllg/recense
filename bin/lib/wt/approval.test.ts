@@ -275,7 +275,7 @@ test("approval quotes a printable, length-limited path when a binary or large si
     }
   }));
 
-test("a binary PNG passes with matching bytes and is named first on a mismatch even when its blob is reused", () =>
+test("a PNG recense keeps as a picture passes with matching bytes and gives a different diff on a mismatch even when its blob is reused", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;
     const base = commitFile(cwd, "b.svg", "<svg></svg>");
@@ -293,8 +293,45 @@ test("a binary PNG passes with matching bytes and is named first on a mismatch e
     installFakeRecense(env, head, [approvedReview(branch, head, { ...diff, digest: "0".repeat(64) })]);
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
       ok: false,
-      reason:
-        'this commit\'s diff cannot match a recense revision: "a.PNG" is binary or large, and recense may record it without its bytes',
+      reason: "the approved revision shows a different diff than this commit has against origin/main",
+    });
+    assert.deepEqual(reviewDiffDigest(repo, base, head), { digest: diff.digest, withoutContent: null });
+  }));
+
+test("sides recense records as a flag still cannot match after a mismatch", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    writeFileSync(join(cwd, "link.png"), png);
+    gitIn(cwd, "add", "link.png");
+    gitIn(cwd, "commit", "-qm", "base");
+
+    function checkFlagged(path: string, change: (file: string) => void) {
+      const base = gitIn(cwd, "rev-parse", "HEAD");
+      gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+      change(join(cwd, path));
+      gitIn(cwd, "add", "-A");
+      gitIn(cwd, "commit", "-qm", `change ${path}`);
+      const head = gitIn(cwd, "rev-parse", "HEAD");
+      installFakeRecense(env, head, [approvedReview(branch, head, { files: 1, digest: "0".repeat(64) })]);
+      assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+        ok: false,
+        reason: `this commit's diff cannot match a recense revision: "${path}" is binary or large, and recense may record it without its bytes`,
+      });
+      assert.deepEqual(reviewDiffDigest(repo, base, head), {
+        digest: fixtureReviewDiff(cwd, base, head).digest,
+        withoutContent: path,
+      });
+    }
+
+    checkFlagged("fake.png", (file) => writeFileSync(file, "binary\0data"));
+    checkFlagged("big.svg", (file) => writeFileSync(file, `<svg>${"x".repeat(1_048_577)}</svg>`));
+    checkFlagged("b.bin", (file) => {
+      writeFileSync(join(cwd, "a.png"), png);
+      writeFileSync(file, png);
+    });
+    checkFlagged("link.png", (file) => {
+      rmSync(file);
+      symlinkSync("a.png", file);
     });
   }));
 
