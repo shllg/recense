@@ -1563,28 +1563,36 @@ test.each(["ResizeObserver", "requestAnimationFrame"])("draws at apply time with
   expectStyles(b, required(b.marked()[0]), { left: "30px", top: "80px", height: "25px" });
 });
 
-function readingPosition(b: Bridge, headingTop: () => number, sectionHeight = () => 400) {
+function stubScrolling(b: Bridge, ...scrollers: Element[]) {
+  return vi.spyOn(b.window.Element.prototype, "scrollTo").mockImplementation(function (
+    this: Element,
+    options: number | ScrollToOptions | undefined,
+  ) {
+    if (scrollers.includes(this) && typeof options === "object")
+      this.scrollTop = Math.max(0, Math.round(options.top ?? 0));
+  });
+}
+
+function readingPosition(b: Bridge, headingTop: () => number, sectionHeight = () => 400, frameHeight = 400) {
   const root = b.window.document.documentElement;
   const heading = b.query("h2"),
     next = b.query("h2:last-child");
-  Object.defineProperty(b.window, "innerHeight", { value: 400 });
-  const offset = (el: Element) => headingTop() + (el === heading ? 0 : sectionHeight());
+  Object.defineProperty(b.window, "innerHeight", { value: frameHeight });
+  const offset = (el: Element) => (el === heading ? headingTop() : el === next ? headingTop() + sectionHeight() : 0);
   b.measure.mockImplementation(function (this: Element) {
     return new b.window.DOMRect(40, offset(this) - root.scrollTop, 100, 20);
   });
   vi.spyOn(b.window.Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
     root.scrollTop = offset(this);
   });
-  vi.spyOn(b.window.Element.prototype, "scrollTo").mockImplementation(function (
-    this: Element,
-    options: number | ScrollToOptions | undefined,
-  ) {
-    if (this === root && typeof options === "object") this.scrollTop = Math.max(0, Math.round(options.top ?? 0));
-  });
+  stubScrolling(b, root);
   root.scrollTop = 300;
   return () => {
     const top = heading.getBoundingClientRect().top;
-    return { scroll: root.scrollTop, fraction: (100 - top) / (next.getBoundingClientRect().top - top) };
+    return {
+      scroll: root.scrollTop,
+      fraction: (Math.round(frameHeight / 4) - top) / (next.getBoundingClientRect().top - top),
+    };
   };
 }
 
@@ -1783,17 +1791,131 @@ test("a reading line on a Full label skips the closed shadow and holds the block
   expect(Math.abs(textTop() - initial)).toBeLessThanOrEqual(1);
 });
 
-test("no text within 96 px keeps the heading and fraction across a level switch", () => {
-  const { b, level, position } = scrolledChangeRuns();
-  const hit = vi.fn(() => null);
-  Object.defineProperty(b.window.Document.prototype, "caretRangeFromPoint", { configurable: true, value: hit });
-  const { fraction } = position();
-  level("quiet");
-  expect(Math.abs(position().fraction - fraction)).toBeLessThanOrEqual(0.002);
-  const rows = [100];
-  for (let distance = 8; distance <= 96; distance += 8) rows.push(100 - distance, 100 + distance);
-  expect(hit.mock.calls).toEqual(rows.flatMap((y) => [0.5, 0.25, 0.75].map((x) => [x * b.window.innerWidth, y])));
+test.each(["live goto pin", "no pin"])("a tall image stays at the reading line with %s", async (pin) => {
+  const b = bridge('<h2>Reading</h2><p>Changed</p><img alt="Diagram" height="600"><h2>Next</h2>');
+  const marks = { type: "recense:changed", parts: 3, marks: [{ index: 1, revision: 2 }] };
+  b.message({ ...marks, level: "full" });
+  const root = b.window.document.documentElement;
+  const image = b.query("img");
+  const changed = b.query("p");
+  const labelHeight = () => (changed.firstElementChild ? 26 : 0);
+  const headingTop = () => 26 + (root.dataset.recenseLayout === "wide" ? 40 : 0);
+  const position = readingPosition(b, headingTop, () => 700 + labelHeight(), 800);
+  const measure = required(b.measure.getMockImplementation());
+  b.measure.mockImplementation(function (this: Element) {
+    if (this === image)
+      return new b.window.DOMRect(0, headingTop() + 40 + labelHeight() - root.scrollTop, b.window.innerWidth, 600);
+    return measure.call(this);
+  });
+  const imageTop = () => image.getBoundingClientRect().top;
+  const caret = stubCaretPositions(b, () => null, 0);
+  const elementHit = vi.spyOn(b.window.Document.prototype, "elementFromPoint").mockReturnValue(image);
+  Object.defineProperty(b.window.document, "elementFromPoint", { value: image });
+  if (pin === "live goto pin") b.message({ type: "recense:goto", heading: 0, label: "Reading" });
+  else root.scrollTop = 90;
+  const initial = imageTop();
+  const scrollBefore = root.scrollTop;
+  expect(scrollBefore).toBe(pin === "live goto pin" ? 26 : 90);
+  expect(labelHeight()).toBe(26);
+  vi.mocked(b.window.Element.prototype.scrollIntoView).mockClear();
+  b.message({ ...marks, level: "quiet" });
+  expect(labelHeight()).toBe(0);
+  expect(b.window.Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  expect(root.scrollTop).toBe(scrollBefore - 26);
+  expect(Math.abs(imageTop() - initial)).toBeLessThanOrEqual(1);
+  const rows = [200];
+  for (let distance = 8; distance <= 96; distance += 8) rows.push(200 - distance, 200 + distance);
+  expect(caret.mock.calls).toEqual(rows.flatMap((y) => [0.5, 0.25, 0.75].map((x) => [x * b.window.innerWidth, y])));
+  expect(elementHit.mock.calls).toEqual([[b.window.innerWidth / 2, 200]]);
+  const held = position();
+  await b.window.happyDOM.waitUntilComplete();
+  expect(b.post).toHaveBeenLastCalledWith({ type: "recense:position", heading: 0, fraction: held.fraction }, "*");
+  if (pin === "live goto pin") {
+    // At zero scroll only a live pin restores the image after the layout moves both headings.
+    expect(held).toEqual({ scroll: 0, fraction: 174 / 700 });
+    b.message({ type: "recense:layout", wide: true });
+    expect(position()).toEqual({ scroll: 40, fraction: held.fraction });
+    expect(Math.abs(imageTop() - initial)).toBeLessThanOrEqual(1);
+  }
 });
+
+test.each(["body", "Full label"])("only the %s at the reading line leaves the scroll offset alone", (atLine) => {
+  const { b, level } = scrolledChangeRuns();
+  const root = b.window.document.documentElement;
+  b.message({ type: "recense:goto", heading: 0, label: "Reading" });
+  const label = required(b.query("#current").firstElementChild);
+  const hit = vi
+    .spyOn(b.window.Document.prototype, "elementFromPoint")
+    .mockReturnValue(atLine === "body" ? b.window.document.body : label);
+  const scroll = root.scrollTop;
+  vi.mocked(b.window.Element.prototype.scrollIntoView).mockClear();
+  vi.mocked(b.window.Element.prototype.scrollTo).mockClear();
+  level("quiet");
+  expect(label.isConnected).toBe(false);
+  expect(hit.mock.calls).toEqual([0.5, 0.25, 0.75].map((x) => [x * b.window.innerWidth, 100]));
+  expect(b.window.Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  expect(b.window.Element.prototype.scrollTo).not.toHaveBeenCalled();
+  expect(root.scrollTop).toBe(scroll);
+});
+
+test.each([
+  { where: "above the pane", indices: [0], paneScroll: 0, documentShift: 26, insideShift: 0 },
+  { where: "inside a scrolled pane", indices: [1], paneScroll: 40, documentShift: 0, insideShift: 26 },
+  { where: "both above and inside a pane", indices: [0, 1], paneScroll: 40, documentShift: 26, insideShift: 26 },
+  {
+    where: "inside an overflow-hidden pane",
+    indices: [1],
+    overflowY: "hidden",
+    paneScroll: 0,
+    documentShift: 26,
+    insideShift: 0,
+    paneTopAfter: 54,
+  },
+])(
+  "adding Full labels $where keeps the pane and its text in view",
+  ({ indices, overflowY = "auto", paneScroll, documentShift, insideShift, paneTopAfter = 80 }) => {
+    const b = bridge(
+      `<style>section {height:160px; overflow-y:${overflowY}}</style><p id="outside">Outside</p>` +
+        '<section><p id="inside">Inside</p><p id="current">Reading</p><div style="height:600px"></div></section>',
+    );
+    const marks = {
+      type: "recense:changed",
+      parts: 3,
+      marks: indices.map((index) => ({ index, revision: index + 1 })),
+    };
+    b.message({ ...marks, level: "quiet" });
+    const root = b.window.document.documentElement;
+    const pane = b.query("section"),
+      outside = b.query("#outside"),
+      inside = b.query("#inside"),
+      current = b.query("#current");
+    const text = required(current.firstChild);
+    Object.defineProperty(b.window, "innerHeight", { value: 400 });
+    root.scrollTop = 160;
+    pane.scrollTop = paneScroll;
+    // Scripted scrolling works even on an overflowing pane with overflow-y: hidden.
+    stubScrolling(b, root, pane);
+    const paneTop = () => 240 + (outside.firstElementChild ? 26 : 0) - root.scrollTop;
+    const textTop = () => paneTop() + 20 + paneScroll + (inside.firstElementChild ? 26 : 0) - pane.scrollTop;
+    b.measure.mockImplementation(function (this: Element) {
+      if (this === current) return new b.window.DOMRect(40, textTop(), 100, 16);
+      if (this === pane) return new b.window.DOMRect(30, paneTop(), 180, 160);
+      return new b.window.DOMRect(0, -root.scrollTop, 200, 400);
+    });
+    stubCaretPositions(b, () => text, 0);
+    vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
+      expect(this.startContainer).toBe(text);
+      return current.getBoundingClientRect();
+    });
+    expect(paneTop()).toBe(80);
+    expect(textTop()).toBe(100);
+    b.message({ ...marks, level: "full" });
+    expect(pane.scrollTop).toBe(paneScroll + insideShift);
+    expect(root.scrollTop).toBe(160 + documentShift);
+    expect(Math.abs(paneTop() - paneTopAfter)).toBeLessThanOrEqual(1);
+    expect(Math.abs(textTop() - 100)).toBeLessThanOrEqual(1);
+  },
+);
 
 test("arriving and changing marks hold the current heading and fraction as the label moves", () => {
   const b = bridge("<p>Before</p><h2>Reading</h2><p>After</p><h2>Next</h2>");

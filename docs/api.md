@@ -1422,9 +1422,10 @@ and taps ending a text selection keep their usual behaviour. Quiet gives assisti
 to the doc's content. The doc's own description comes first. The bridge restores the original
 attribute when it replaces or clears the marks. Off retains the marks and draws nothing.
 
-Switching levels holds the text nearest the reading line when the bridge can locate it. A live
-`recense:goto` pin then takes the heading and fraction measured after the scroll correction,
-which the bridge reports in `recense:position` and uses for later layout changes.
+Switching levels holds the text nearest the reading line, or the element at the line when no text
+is near. A shift inside a scrollable pane scrolls that pane. A shift of the pane itself scrolls
+the document. The bridge then re-aims a live `recense:goto` pin at the measured heading and
+fraction. It reports that position in `recense:position` and uses it for later layout changes.
 
 The bar sits 12 px to the left of the leftmost visible flow edge, down to the space available at the
 document's left edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When

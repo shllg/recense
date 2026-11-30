@@ -6,6 +6,7 @@ import {
   dom,
   elementCall,
   elementValue,
+  getComputedStyle,
   integer,
   laidOut,
   localName,
@@ -16,6 +17,7 @@ import {
   read,
   renderedParent,
   scroller,
+  styleCall,
 } from "./dom.ts";
 import { headings } from "./headings.ts";
 
@@ -288,25 +290,52 @@ function textAtReadingLine() {
   return anchor;
 }
 
-// A level switch can add in-flow labels within the current section. A live text range
-// follows the same characters across that change, including when the browser also anchors scroll.
-export function holdTextPosition(change: () => void) {
+function readingAnchor(root: Element, isLabelHost: (element: Element) => boolean) {
+  const text = textAtReadingLine();
+  if (text)
+    return { node: text.node, top: text.top, currentTop: () => rangeCall("getBoundingClientRect", text.range).top };
+  const line = readingLine();
+  for (const x of [0.5, 0.25, 0.75]) {
+    const element = dom(window.Document.prototype, "elementFromPoint", document, window.innerWidth * x, line);
+    if (
+      element &&
+      element !== root &&
+      element !== body() &&
+      dom(window.Node.prototype, "getRootNode", element) === document &&
+      !isLabelHost(element)
+    )
+      return { node: element, top: bounds(element).top, currentTop: () => bounds(element).top };
+  }
+}
+
+// Hold the same text or element across the insertion or removal of in-flow labels.
+export function holdTextPosition(change: () => void, isLabelHost: (element: Element) => boolean) {
   const root = documentElement();
   if (!root || !laidOut(root)) return holdPosition(change);
   if (pinnedPosition && !samePosition(position(measure()), landing as Position)) releasePin();
-  const anchor = textAtReadingLine();
-  if (!anchor) return holdPosition(change);
-  change();
-  let delta = rangeCall("getBoundingClientRect", anchor.range).top - anchor.top;
-  for (let node = renderedParent(anchor.node); delta && node; node = renderedParent(node)) {
-    if (nodeType(node) !== 1) continue;
-    const before = elementValue("scrollTop", node);
-    scrollTo(before + delta, node);
-    if (elementValue("scrollTop", node) === before) continue;
-    const remaining = rangeCall("getBoundingClientRect", anchor.range).top - anchor.top;
-    if (remaining === delta) scrollTo(before, node);
-    delta = remaining;
-  }
+  const anchor = readingAnchor(root, isLabelHost);
+  if (anchor) {
+    const scrollRoot = scroller();
+    const ancestors = new Map<Element, number>();
+    for (let node = renderedParent(anchor.node); node; node = renderedParent(node)) {
+      if (node instanceof window.Element) ancestors.set(node, bounds(node).top);
+      if (node === scrollRoot) break;
+    }
+    change();
+    // Each ancestor corrects only the shift inside its box. Measure again after each scroll.
+    for (const [node, top] of ancestors) {
+      const shift = anchor.currentTop() - anchor.top;
+      if (shift === 0) break;
+      const boxShift = node === scrollRoot ? 0 : bounds(node).top - top;
+      const own = shift - boxShift;
+      if (own === 0) continue;
+      if (node !== scrollRoot) {
+        const overflowY = styleCall("getPropertyValue", getComputedStyle.call(window, node), "overflow-y");
+        if (!["auto", "scroll", "overlay"].includes(overflowY)) continue;
+      }
+      scrollTo(elementValue("scrollTop", node) + own, node);
+    }
+  } else change();
   if (pinnedPosition) {
     landing = position(measure());
     pinnedPosition = landing;

@@ -622,9 +622,10 @@ export function changed(data: Record<string, unknown>) {
     previous = mark.index;
   }
   keptMarks = data.parts === parts.length ? (data.marks as Mark[]) : [];
-  const hold = level === next ? holdPosition : holdTextPosition;
+  const switching = level !== next;
   level = next;
-  hold(applyChanged);
+  if (switching) holdTextPosition(applyChanged, (element) => runs.some((run) => run.label === element));
+  else holdPosition(applyChanged);
 }
 export function changeThemeMode(mode: string) {
   if (themeMode !== mode) {
