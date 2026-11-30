@@ -1415,7 +1415,10 @@ Consecutive marked blocks of the same revision form a run.
 Each visible run gets one 2 px violet bar spanning its visible targets. The bar sits 12 px to
 the left of the leftmost visible flow edge, down to the space available at the document's left
 edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
-content scrolls past a pane's left edge, the gap starts at that edge.
+content scrolls past a pane's left edge, the gap starts at that edge. The bar draws at the
+z-index of the outermost element around the run's first target (including the target itself)
+whose z-index applies. This keeps the bar above that box's background, while boxes with a
+higher z-index still cover it. A target under `opacity: 0` or `visibility: hidden` draws no bar.
 
 A pane clips content at its border box on each axis whose overflow differs from `visible`.
 Panes are block-flow, flex or grid containers between the target and the body, including
@@ -1434,19 +1437,20 @@ if it has one. A marked `table`, `thead`, `tbody`, `tfoot` or `tr` uses the firs
 `caption`, `td` or `th` in document order wider and taller than 1 px, or the first caption or
 cell if none qualifies. If the bar can draw but the label has no layout box, the bridge moves it
 to the start of the anchor's first other laid-out changed part, if one exists.
-A diagram host shows its label above the image
-through a slot. In a flex or grid widget the label is the first item. In a list item it sits
-at the item's text edge. A label inside a fixed-height block with hidden overflow takes space
-from the block's own text.
+A diagram host shows its label above the image through a slot. In a flex widget the label is
+the first item. In a grid widget it spans a whole row so auto-placed items keep their columns.
+In a list item it sits at the item's text edge. A label inside a fixed-height block with hidden
+overflow takes space from the block's own text.
 
 The gap below the label is 14 px inside an h2, h3 or h4 and 6 px elsewhere. A closed shadow
 root holds the History icon, the visible `Changed in rev N` and the screen-reader text
 `Changed in revision N`. Label text stays outside quotes and heading text.
 
 Reapplying marks after a theme change keeps the reading position. The bars redraw when marks
-apply and when the root, body, a pane or a target resizes. A nested scroll redraws them on the
-next animation frame. If either ResizeObserver or requestAnimationFrame is unavailable, the
-marks still draw when applied.
+apply and when the root, body, a pane or a target resizes. A nested scroll, a `details`
+opening or closing, a transition or animation ending or being canceled, and an image or other
+resource loading all redraw the bars on the next animation frame. If either ResizeObserver or
+requestAnimationFrame is unavailable, the marks still draw when applied.
 
 Both looks use inline important styles and a fixed palette from the last applied `recense:theme`
 mode, defaulting to light (also for custom pages and light-only docs). Light uses line

@@ -86,6 +86,15 @@ export const laidOut = (element: Node) =>
   typeof window.Element.prototype.checkVisibility === "function"
     ? elementCall("checkVisibility", element)
     : elementCall("getClientRects", element).length > 0;
+export const shown = (element: Node) =>
+  typeof window.Element.prototype.checkVisibility === "function"
+    ? elementCall("checkVisibility", element, {
+        opacityProperty: true,
+        visibilityProperty: true,
+        checkOpacity: true,
+        checkVisibilityCSS: true,
+      })
+    : elementCall("getClientRects", element).length > 0;
 export const renderedParent = (node: Node): Node | null =>
   (nodeType(node) === 1 ? elementValue("assignedSlot", node) : null) ||
   nodeValue("parentNode", node) ||

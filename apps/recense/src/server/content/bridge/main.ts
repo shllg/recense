@@ -1,6 +1,6 @@
 import { resolveDocLink } from "../../../../../../packages/core/src/links.ts";
 import { startGlossary } from "./card.ts";
-import { changed, onChangeScroll } from "./changes.ts";
+import { changed, onChangeLayout, onChangeScroll } from "./changes.ts";
 import { diagrams } from "./diagram-source.ts";
 import { checkDiagramModes, placeDiagram, scanDiagrams } from "./diagrams.ts";
 import {
@@ -215,6 +215,8 @@ listen(
 );
 for (const type of ["wheel", "touchmove", "keydown", "pointerdown", "touchend", "pointerup"] as const)
   listen(document, type, schedulePosition, { capture: true, passive: true });
+for (const type of ["toggle", "transitionend", "transitioncancel", "animationend", "animationcancel", "load"] as const)
+  listen(document, type, onChangeLayout, true);
 listen(matchMedia.call(window, "(prefers-color-scheme: dark)"), "change", checkDiagramModes);
 const onDiagramMotionEnd = (event: Event) => {
   const target = read(window.Event.prototype, "target", event);

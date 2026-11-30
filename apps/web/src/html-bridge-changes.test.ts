@@ -91,11 +91,9 @@ function bridge(html: string, prepare?: (window: Window) => void) {
   };
   const rootOf = (host: Element) =>
     shadows.mock.results[shadows.mock.instances.indexOf(host)]?.value as ShadowRoot | undefined;
-  const overlay = () => window.document.querySelector<HTMLElement>("html > div[aria-hidden=true]");
-  const marked = () => {
-    const host = overlay();
-    return Array.from((host && rootOf(host)?.querySelectorAll<HTMLDivElement>("div")) || []);
-  };
+  const overlays = () => Array.from(window.document.querySelectorAll<HTMLElement>("html > div[aria-hidden=true]"));
+  const marked = (host?: Element) =>
+    (host ? [host] : overlays()).flatMap((el) => Array.from(rootOf(el)?.querySelectorAll<HTMLDivElement>("div") ?? []));
   const labelSpan = (host: Element) => rootOf(host)?.querySelector<HTMLSpanElement>("span");
   const labels = () =>
     shadows.mock.instances.filter(
@@ -131,7 +129,7 @@ function bridge(html: string, prepare?: (window: Window) => void) {
     measure,
     rect,
     hidden,
-    overlay,
+    overlays,
   };
 }
 
@@ -303,7 +301,7 @@ test("doc CSS does not change the inline line, palette or label styles", () => {
     expectStyles(b, host, { margin: "0 0 6px" });
     expect(host.shadowRoot).toBeNull();
   }
-  const overlay = required(b.overlay());
+  const overlay = required(b.overlays()[0]);
   expect(overlay.previousElementSibling).toBe(b.window.document.body);
   expect(overlay.shadowRoot).toBeNull();
   expectStyles(b, overlay, {
@@ -512,7 +510,7 @@ test("bridge cap matches the contract and over-nested documents expose no parts"
 test.each([2, 20])("a diagram swap replaces only its run's label and observations among %i runs", (count) => {
   const b = bridge(
     "<p>Before</p><p>Stable</p>".repeat(count - 1) +
-      '<details open><pre class="mermaid">graph TD; A--&gt;B</pre></details>',
+      '<details open><pre class="mermaid" style="position:relative;z-index:4">graph TD; A--&gt;B</pre></details>',
     (window) => {
       vi.spyOn(window, "getComputedStyle");
       vi.spyOn(window.ResizeObserver.prototype, "observe");
@@ -526,6 +524,9 @@ test.each([2, 20])("a diagram swap replaces only its run's label and observation
   const request = b.post.mock.calls.findLast(([data]) => data.type === "recense:diagrams")?.[0].request;
   expect(request).toBe(1);
   b.mark(count * 2 - 1, ...Array.from({ length: count }, (_, i) => i * 2));
+  const diagramLayer = required(b.overlays().find((host) => host.style.zIndex === "4"));
+  const diagramBars = b.marked(diagramLayer);
+  expect(diagramBars).toHaveLength(1);
   const otherLabels = b.labels().slice(0, -1);
   expect(b.labels().at(-1)).toBe(pre.firstChild);
   const insert = vi.spyOn(b.window.Element.prototype, "prepend");
@@ -542,6 +543,7 @@ test.each([2, 20])("a diagram swap replaces only its run's label and observation
     const target = render ? b.query("[data-recense-diagram]") : pre;
     const label = target.firstChild;
     expect(b.marked()).toHaveLength(count);
+    expect(b.marked(diagramLayer)).toEqual(diagramBars);
     expect(b.labels()).toEqual([...otherLabels, label]);
     expect(oldLabel?.isConnected).toBe(false);
     expect(target.parentElement).toBe(b.query("details"));
@@ -622,6 +624,61 @@ test("one continuous bar spans all three changed list items", () => {
   expectStyles(b, required(b.marked()[0]), { left: "36px", top: "130px", height: "152px" });
 });
 
+test("each layer reuses its root overlay and draws only its current bars in host coordinates", () => {
+  const b = scrollPaneBridge(
+    '<main style="position:relative;z-index:1"><section style="position:relative;z-index:5"><p>Inside</p></section></main>' +
+      '<p>Stable</p><p id="outside" style="z-index:3">Outside</p>',
+  );
+  const inside = b.query("section p"),
+    outside = b.query("#outside");
+  b.rect(inside, 40, 50, 20);
+  b.rect(outside, 70, 90, 30);
+  b.mark(3, 0, 2);
+  const hosts = b.overlays();
+  expect(hosts.map((host) => host.style.zIndex)).toEqual(["1", ""]);
+  const raised = required(hosts[0]),
+    auto = required(hosts[1]);
+  expect(raised.previousElementSibling).toBe(b.window.document.body);
+  expectStyles(b, raised, { "z-index": "1" });
+  const insideBar = required(b.marked(raised)[0]),
+    outsideBar = required(b.marked(auto)[0]);
+  b.rect(raised, 2, 3, 0);
+  b.rect(auto, 5, 7, 0);
+  b.redrawAfterScroll(b.query("main"));
+  expectStyles(b, insideBar, { left: "24px", top: "47px", height: "20px" });
+  expectStyles(b, outsideBar, { left: "51px", top: "83px", height: "30px" });
+  b.hidden.add(inside);
+  b.redrawAfterScroll(b.query("main"));
+  expect(b.marked(raised)).toEqual([]);
+  expect(b.marked(auto)).toEqual([outsideBar]);
+
+  b.hidden.delete(inside);
+  b.mark(3, 0, 1, 2);
+  expect(b.overlays()).toEqual(hosts);
+  expect(b.marked(raised)).toHaveLength(1);
+  expect(b.marked(auto)).toEqual([]);
+  expect(outsideBar.isConnected).toBe(false);
+  b.mark(3);
+  expect(b.overlays()).toEqual(hosts);
+  expect(b.marked()).toEqual([]);
+});
+
+test.each(["flex", "inline-flex", "grid", "inline-grid"])("a static %s item supplies its own bar layer", (display) => {
+  const b = bridge(`<main style="display:${display}"><p style="position:static;z-index:2">Changed</p></main>`);
+  b.mark(1, 0);
+  expect(b.overlays().map((host) => host.style.zIndex)).toEqual(["2"]);
+  expect(b.marked()).toHaveLength(1);
+});
+
+test("the layer lookup includes body and stops before the root", () => {
+  const b = bridge(
+    '<html style="position:relative;z-index:8"><body style="position:relative;z-index:-1"><p>Changed</p></body></html>',
+  );
+  b.mark(1, 0);
+  expect(b.overlays().map((host) => host.style.zIndex)).toEqual(["-1"]);
+  expect(b.marked()).toHaveLength(1);
+});
+
 function mockup(marker: string) {
   // Each button's wrapper owns its part text.
   return (
@@ -678,7 +735,7 @@ test("an unslotted label moves to the widget's first laid-out changed part", () 
   });
   b.mark(5, 0, 2, 3, 4);
   expect(b.labels()).toEqual([b.query("h3").firstChild]);
-  expectStyles(b, required(b.labels()[0]), { margin: "0 0 14px" });
+  expectStyles(b, required(b.labels()[0]), { "grid-column": "1 / -1", margin: "0 0 14px" });
   expect(b.marked()).toHaveLength(1);
 });
 
@@ -776,7 +833,12 @@ test.each([
   const b = bridge(html);
   b.mark(1, 0);
   expect(b.labels()).toEqual([b.query(tag).firstChild]);
-  expectStyles(b, required(b.labels()[0]), { all: "initial", display: "block", margin: `0 0 ${gap}px` });
+  expectStyles(b, required(b.labels()[0]), {
+    all: "initial",
+    display: "block",
+    "grid-column": "1 / -1",
+    margin: `0 0 ${gap}px`,
+  });
 });
 
 test.each([
@@ -854,6 +916,32 @@ test("a hidden first target leaves the label in the next visible target", () => 
   b.rect(b.query("#visible"), 60, 100, 30);
   b.mark(2, 0, 1);
   expect(b.labels()).toEqual([b.query("#visible").firstChild]);
+  expect(b.marked()).toHaveLength(1);
+  expectStyles(b, required(b.marked()[0]), { left: "46px", top: "100px", height: "30px" });
+});
+
+test.each(["opacity:0", "visibility:hidden"])("a target under %s keeps its layout box but draws no bar", (style) => {
+  const b = bridge(`<aside style="${style}"><p>Concealed</p></aside><p id="shown">Shown</p>`);
+  const concealed = b.query("aside p"),
+    shown = b.query("#shown");
+  const visibility = vi.mocked(b.window.Element.prototype.checkVisibility);
+  visibility.mockImplementation(function (this: Element, options) {
+    if (this !== concealed) return true;
+    return style === "opacity:0" ? !options?.opacityProperty : !options?.visibilityProperty;
+  });
+  b.rect(concealed, 20, 30, 40);
+  b.rect(shown, 60, 100, 30);
+  b.mark(2, 0);
+  expect(visibility).toHaveBeenCalledWith({
+    opacityProperty: true,
+    visibilityProperty: true,
+    checkOpacity: true,
+    checkVisibilityCSS: true,
+  });
+  expect(b.labels()).toEqual([concealed.firstChild]);
+  expect(b.marked()).toEqual([]);
+  b.mark(2, 0, 1);
+  expect(b.labels()).toEqual([shown.firstChild]);
   expect(b.marked()).toHaveLength(1);
   expectStyles(b, required(b.marked()[0]), { left: "46px", top: "100px", height: "30px" });
 });
@@ -938,10 +1026,16 @@ test("label typography, accessible text and History paths match ChangedMarker", 
 });
 
 test.each([2, 20])("applying %i runs batches label insertion, render checks, moves and bar drawing", (count) => {
-  const b = bridge("<aside data-recense-widget><p>Marked</p></aside><p>Stable</p>".repeat(count), (window) => {
+  const html = Array.from(
+    { length: count },
+    (_, i) =>
+      `<aside data-recense-widget style="position:relative;z-index:${i + 1}"><p>Marked</p></aside><p>Stable</p>`,
+  ).join("");
+  const b = bridge(html, (window) => {
     vi.spyOn(window, "getComputedStyle");
   });
   const insert = vi.spyOn(b.window.Element.prototype, "prepend");
+  const append = vi.spyOn(b.window.Node.prototype, "appendChild");
   const computed = vi.mocked(b.window.getComputedStyle);
   const visibility = vi.mocked(b.window.Element.prototype.checkVisibility);
   visibility.mockImplementation(function (this: Element) {
@@ -960,6 +1054,13 @@ test.each([2, 20])("applying %i runs batches label insertion, render checks, mov
   ]);
   const insertions = insert.mock.invocationCallOrder.slice(0, count);
   const moves = insert.mock.invocationCallOrder.slice(count);
+  const hostAppends = append.mock.invocationCallOrder.filter(
+    (_, i) => append.mock.contexts[i] === b.window.document.documentElement,
+  );
+  const hosts = b.overlays();
+  const originReads = b.measure.mock.invocationCallOrder.filter((_, i) =>
+    hosts.some((host) => host === b.measure.mock.contexts[i]),
+  );
   const renderChecks = visibility.mock.invocationCallOrder.filter((_, i) =>
     labels.some((label) => label === visibility.mock.contexts[i]),
   );
@@ -972,8 +1073,12 @@ test.each([2, 20])("applying %i runs batches label insertion, render checks, mov
   expect(insertions).toHaveLength(count);
   expect(renderChecks).toHaveLength(count);
   expect(moves).toHaveLength(count);
+  expect(hostAppends).toHaveLength(count);
+  expect(originReads).toHaveLength(count);
   expect(Math.max(...insertions)).toBeLessThan(Math.min(...renderChecks));
   expect(Math.max(...renderChecks)).toBeLessThan(Math.min(...moves));
+  expect(Math.max(...moves)).toBeLessThan(Math.min(...hostAppends));
+  expect(Math.max(...hostAppends)).toBeLessThan(Math.min(...originReads));
   expect(labelWrites.length).toBeGreaterThanOrEqual(count);
   expect(Math.max(...computed.mock.invocationCallOrder)).toBeLessThan(Math.min(...labelWrites));
   expect(Math.max(...b.measure.mock.invocationCallOrder)).toBeLessThan(Math.min(...barWrites));
@@ -983,7 +1088,10 @@ test.each([2, 20])("applying %i runs batches label insertion, render checks, mov
       ...visibility.mock.invocationCallOrder,
       ...b.measure.mock.invocationCallOrder,
     ].map((order) => ({ order, phase: "read" })),
-    ...[...labelWrites, ...insertions, ...moves, ...barWrites].map((order) => ({ order, phase: "write" })),
+    ...[...labelWrites, ...insertions, ...moves, ...hostAppends, ...barWrites].map((order) => ({
+      order,
+      phase: "write",
+    })),
   ].sort((a, b) => a.order - b.order);
   expect(log.filter((entry, i) => entry.phase !== log[i - 1]?.phase).map(({ phase }) => phase)).toEqual([
     "read",
@@ -1177,7 +1285,7 @@ test("scrolling past the anchor keeps the bar beside the visible part of its run
   b.mark(2, 0, 1);
   const label = required(b.labels()[0]);
   expect(card.firstChild).toBe(label);
-  b.rect(required(b.overlay()), 8, 12, 0);
+  b.rect(required(b.overlays()[0]), 8, 12, 0);
   b.redrawAfterScroll(pane);
   expectStyles(b, required(b.marked()[0]), { left: "18px", top: "88px", height: "105px" });
   b.rect(card, 20, 30, 50);
@@ -1261,7 +1369,7 @@ test("resize and nested scroll update only bar geometry in overlay coordinates",
   b.mark(2, 0, 1);
   const bar = required(b.marked()[0]),
     label = required(b.labels()[0]),
-    overlay = required(b.overlay());
+    overlay = required(b.overlays()[0]);
   expect(observe.mock.calls.map(([el]) => el)).toEqual([
     b.window.document.documentElement,
     b.window.document.body,
@@ -1294,7 +1402,45 @@ test("resize and nested scroll update only bar geometry in overlay coordinates",
   expect(b.marked()).toEqual([]);
   expect(b.labels()).toEqual([]);
   b.mark(2, 1);
-  expect(b.overlay()).toBe(overlay);
+  expect(b.overlays()).toEqual([overlay]);
+});
+
+test("layout events elsewhere in a fixed-height pane redraw moved bars together on the next frame", () => {
+  const request = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(1);
+  const b = bridge(
+    '<section style="height:200px;overflow-y:auto"><details><summary>Fold</summary></details><img><p>Marked</p></section>',
+    (window) => Object.defineProperty(window, "requestAnimationFrame", { configurable: true, value: request }),
+  );
+  const events = [
+    ["details", "toggle"],
+    ["img", "load"],
+    ["details", "transitionend"],
+    ["details", "transitioncancel"],
+    ["details", "animationend"],
+    ["details", "animationcancel"],
+  ] as const;
+  const target = b.query("p");
+  b.rect(b.query("section"), 0, 0, 200);
+  b.rect(target, 40, 20, 15);
+  b.mark(2, 1);
+  const bar = required(b.marked()[0]);
+  let top = 20;
+  for (const [selector, type] of events) {
+    b.rect(target, 40, top + 10, 15);
+    b.query(selector).dispatchEvent(new b.window.Event(type, { bubbles: false }));
+    expect(request).toHaveBeenCalledOnce();
+    b.query("img").dispatchEvent(new b.window.Event("load"));
+    b.query("details").dispatchEvent(new b.window.Event("toggle"));
+    expect(request).toHaveBeenCalledOnce();
+    expect(bar.style.top).toBe(`${top}px`);
+    required(request.mock.calls[0])[0](0);
+    top += 10;
+    expect(bar.style.top).toBe(`${top}px`);
+    request.mockClear();
+  }
+  b.mark(2);
+  for (const [selector, type] of events) b.query(selector).dispatchEvent(new b.window.Event(type, { bubbles: false }));
+  expect(request).not.toHaveBeenCalled();
 });
 
 test.each(["ResizeObserver", "requestAnimationFrame"])("draws at apply time with no %s", (missing) => {

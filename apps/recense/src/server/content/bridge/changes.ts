@@ -17,6 +17,7 @@ import {
   read,
   requestAnimationFrame,
   scroller,
+  shown,
   styleCall,
   styleOf,
   write,
@@ -33,6 +34,7 @@ type Target = {
 };
 type Run = {
   revision: number;
+  layer: string;
   targets: Target[];
   label?: HTMLElement;
   bar?: HTMLElement;
@@ -60,7 +62,7 @@ let runs: Run[] = [];
 const markedDiagrams = new Map<Diagram, { run: Run; target: Target; alternatePane: Element | null }>();
 const panes = new Map<Element, Pane>();
 const observed = new Map<Element, number>();
-let overlay: { host: HTMLElement; shadow: ShadowRoot } | undefined;
+const overlays = new Map<string, ReturnType<typeof createOverlay>>();
 let observer: ResizeObserver | undefined;
 let framePending = false;
 
@@ -82,7 +84,8 @@ function ancestorLookup(boundary: Element | null, matches: (el: Element) => bool
   return lookup;
 }
 
-const paneDisplays = new Set([...blockFlow, "flex", "inline-flex", "grid", "inline-grid"]);
+const flexOrGrid = new Set(["flex", "inline-flex", "grid", "inline-grid"]);
+const paneDisplays = new Set([...blockFlow, ...flexOrGrid]);
 function paneLookup(boundary: Element, computed: Computed) {
   const value = (el: Element, name: string) => styleCall("getPropertyValue", computed(el), name);
   const nonDefault = (el: Element, name: string, initial: string) => {
@@ -131,6 +134,19 @@ function changeRuns(computed: Computed) {
     "outermost",
   );
   const outerFlow = ancestorLookup(boundary, (el) => htmlElement(el) && flowNames.has(localName(el)), "outermost");
+  const zIndex = (el: Element) => styleCall("getPropertyValue", computed(el), "z-index");
+  const outerLayer = ancestorLookup(
+    documentElement(),
+    (el) => {
+      const layer = zIndex(el);
+      if (!layer || layer === "auto") return false;
+      const position = styleCall("getPropertyValue", computed(el), "position");
+      if (position && position !== "static") return true;
+      const parent = parentOf(el);
+      return !!parent && flexOrGrid.has(styleCall("getPropertyValue", computed(parent), "display"));
+    },
+    "outermost",
+  );
   const { paneOf, childPane } = paneLookup(boundary, computed);
   const byPre = new Map(diagrams.map((diagram) => [diagram.pre, diagram]));
   const revisions = new Map(keptMarks.map(({ index, revision }) => [index, revision]));
@@ -157,7 +173,8 @@ function changeRuns(computed: Computed) {
       continue;
     }
     if (run?.revision !== revision) {
-      run = { revision, targets: [] };
+      const outer = outerLayer(source);
+      run = { revision, layer: outer ? zIndex(outer) : "auto", targets: [] };
       result.push(run);
     }
     const diagram = byPre.get(source);
@@ -271,7 +288,7 @@ function placeLabels(batch: Run[]) {
   for (const { run, parent, margin } of placements) {
     if (!parent) continue;
     const host = createElement("div");
-    important(host, { all: "initial", display: "block", margin });
+    important(host, { all: "initial", display: "block", "grid-column": "1 / -1", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
     dom(window.Node.prototype, "appendChild", shadow, labelSpan(run.revision));
     elementCall("prepend", parent, host);
@@ -285,7 +302,7 @@ function placeLabels(batch: Run[]) {
   }
 }
 
-function createOverlay() {
+function createOverlay(layer: string) {
   const host = createElement("div");
   important(host, {
     all: "initial",
@@ -302,6 +319,7 @@ function createOverlay() {
     "pointer-events": "none",
     "user-select": "none",
   });
+  if (layer !== "auto") important(host, { "z-index": layer });
   elementCall("setAttribute", host, "aria-hidden", "true");
   const shadow = elementCall("attachShadow", host, { mode: "closed" });
   dom(window.Node.prototype, "appendChild", documentElement(), host);
@@ -312,6 +330,7 @@ const unbounded = { top: -Infinity, bottom: Infinity, left: -Infinity, right: In
 function geometry() {
   const rectOf = memoize(bounds);
   const isLaidOut = memoize(laidOut);
+  const isShown = memoize(shown);
   const clipBox = memoize((el): Box => {
     const pane = panes.get(el) as Pane;
     const outer = pane.parent ? clipBox(pane.parent) : unbounded;
@@ -324,7 +343,7 @@ function geometry() {
     };
   });
   function visibleRect(element: Element, pane: Element | null) {
-    if (!isLaidOut(element)) return;
+    if (!isShown(element)) return;
     const rect = rectOf(element);
     const clip = pane ? clipBox(pane) : unbounded;
     const top = Math.max(rect.top, clip.top);
@@ -351,21 +370,24 @@ function runBounds(run: Run, view: ReturnType<typeof geometry>) {
 }
 
 function redraw() {
-  if (!overlay || !runs.length) return;
-  const origin = bounds(overlay.host);
+  if (!runs.length) return;
   const pageLeft = -window.scrollX;
   const line = (themeMode === "dark" ? palettes.dark : palettes.light).line;
   const view = geometry();
-  for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
+  const placements = runs.map((run) => {
+    const { host, shadow } = overlays.get(run.layer) as ReturnType<typeof createOverlay>;
+    return { run, shadow, origin: view.rectOf(host), box: runBounds(run, view) };
+  });
+  for (const { run, shadow, origin, box } of placements) {
     if (!box) {
-      if (run.bar) dom(window.Node.prototype, "removeChild", overlay.shadow, run.bar);
+      if (run.bar) dom(window.Node.prototype, "removeChild", shadow, run.bar);
       run.bar = undefined;
       continue;
     }
     if (!run.bar) {
       run.bar = createElement("div");
       important(run.bar, { position: "absolute", width: "2px", background: line, "pointer-events": "none" });
-      dom(window.Node.prototype, "appendChild", overlay.shadow, run.bar);
+      dom(window.Node.prototype, "appendChild", shadow, run.bar);
     }
     important(run.bar, {
       left: `${Math.max(pageLeft, box.left - 14) - origin.left}px`,
@@ -374,15 +396,20 @@ function redraw() {
     });
   }
 }
-export function onChangeScroll(event: Event) {
+function scheduleRedraw() {
   if (!observer || !runs.length || framePending) return;
-  const target = read(window.Event.prototype, "target", event);
-  if (!(target instanceof window.Element) || target === scroller()) return;
   framePending = true;
   requestAnimationFrame.call(window, () => {
     framePending = false;
     redraw();
   });
+}
+export function onChangeLayout() {
+  scheduleRedraw();
+}
+export function onChangeScroll(event: Event) {
+  const target = read(window.Event.prototype, "target", event);
+  if (target instanceof window.Element && target !== scroller()) scheduleRedraw();
 }
 // Targets can share a pane, and a target can itself clip another target.
 // Follow a pane's parent only when it first gains or finally loses an observer.
@@ -407,14 +434,16 @@ function applyChanged() {
   for (const { label } of runs) {
     if (label) elementCall("remove", label);
   }
-  if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
+  for (const { shadow } of overlays.values()) dom(window.DocumentFragment.prototype, "replaceChildren", shadow);
   runs = [];
   markedDiagrams.clear();
   panes.clear();
   if (!keptMarks.length) return;
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
   placeLabels(runs);
-  overlay ??= createOverlay();
+  for (const { layer } of runs) {
+    if (!overlays.has(layer)) overlays.set(layer, createOverlay(layer));
+  }
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
     observer ??= new ResizeObserverClass(redraw);
