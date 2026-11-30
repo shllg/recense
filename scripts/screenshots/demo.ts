@@ -321,12 +321,10 @@ async function playRound({ sealed, sealedRoot, env, entry, server, chromium, bef
   await beforeSend?.(desktop);
 
   step("pressing Send");
-  const sendBar = `document.querySelector('section[aria-label="Send and approve"]')`;
-  await desktop.waitFor(`${sendBar}?.innerText.includes('3 to send')`, "three comments in the Send bar");
+  const sendBar = `document.querySelector('section[aria-label="Send feedback"]')`;
+  await desktop.waitFor(`${sendBar}?.innerText.includes('3 unsent comments')`, "three comments in the Send bar");
   await desktop.eval(`(() => {
-    const section = ${sendBar};
-    if (!section) throw new Error('Send bar is missing');
-    const button = [...section.querySelectorAll('button[type="submit"]')].find((b) => b.innerText.trim() === 'Send');
+    const button = [...document.querySelectorAll('[aria-label="Review header"] button')].find((b) => b.innerText.trim() === 'Send');
     if (!button) throw new Error('Send button is missing');
     if (button.disabled) throw new Error('Send button is disabled');
     button.click();

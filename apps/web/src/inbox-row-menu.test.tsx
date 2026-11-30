@@ -196,7 +196,9 @@ for (const pixels of [1280, 390]) {
     fireEvent.click(await rowLink());
     await screen.findByRole("heading", { name: "Row review", level: 1 });
     fireEvent.keyDown(screen.getByRole("button", { name: "More review actions" }), { key: "ArrowDown" });
-    expect(labels(await screen.findByRole("menu"))).toEqual(expected);
+    expect(labels(await screen.findByRole("menu"))).toEqual(
+      pixels === 390 ? expected : ["Comment on review", "Download…", "Review details…", ...expected],
+    );
   });
 }
 

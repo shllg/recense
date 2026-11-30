@@ -1067,11 +1067,7 @@ test("review route saves a selected doc span, refreshes its thread, sends it, th
   expect(within(screen.getByRole("dialog", { name: "Comment thread" })).getByText("Sent")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect((screen.getByRole("button", { name: /^Approve/ }) as HTMLButtonElement).disabled).toBe(false);
-  expect(
-    container
-      .querySelector('[aria-label="Send and approve"]')
-      ?.previousElementSibling?.contains(screen.getByTestId("diff-pane")),
-  ).toBe(true);
+  expect(container.querySelector('section[aria-label="Send feedback"]')).toBeNull();
 });
 
 const draftBlock: RenderedBlock = {
@@ -1235,17 +1231,18 @@ test.each(["Send", "Approve"])(
     });
     mount(`/r/${id}?rev=1`);
     await screen.findByText("Overview");
+    fireEvent.keyDown(document.body, { key: "s" });
     fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep these instructions" } });
     await chooseRevision(2);
     try {
       await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/revisions/2"))).toBe(true));
-      const sendBar = within(screen.getByRole("region", { name: "Send and approve" }));
+      const header = within(screen.getByRole("region", { name: "Review header" }));
       for (const name of [/^Send/, /^Approve/]) {
-        const button = sendBar.getByRole("button", { name }) as HTMLButtonElement;
+        const button = header.getByRole("button", { name }) as HTMLButtonElement;
         expect(button.disabled).toBe(true);
         fireEvent.click(button);
       }
-      expect(sendBar.getByText("Loading revision…")).toBeTruthy();
+      expect(header.getByText("Loading revision…")).toBeTruthy();
       expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
       expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe("Keep these instructions");
     } finally {
@@ -1293,19 +1290,20 @@ test("failed revision disables Send and Approve with a reason, preserving instru
   });
   mount(`/r/${id}?rev=1`);
   await screen.findByText("Overview");
+  fireEvent.keyDown(document.body, { key: "s" });
   fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep through failure" } });
   await chooseRevision(2);
   await screen.findByRole("button", { name: "Retry" });
-  const sendBar = within(screen.getByRole("region", { name: "Send and approve" }));
-  expect(sendBar.getByText("Could not load this revision.")).toBeTruthy();
+  const header = within(screen.getByRole("region", { name: "Review header" }));
+  expect(header.getByText("Could not load this revision.")).toBeTruthy();
   for (const name of [/^Send/, /^Approve/])
-    expect((sendBar.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+    expect((header.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe("Keep through failure");
   failed = false;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByText("Overview");
   for (const name of [/^Send/, /^Approve/])
-    expect((sendBar.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(false);
+    expect((header.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(false);
   expect((screen.getByLabelText("Instructions") as HTMLTextAreaElement).value).toBe("Keep through failure");
 });
 test("unplaced thread navigates through the router to its original revision", async () => {
@@ -3591,8 +3589,10 @@ test("a published revision blocks stale actions even before review metadata catc
   act(() => Events.opened[0]?.emit("publish", { reviewId: id, revision: 2 }));
   const reason = "Revision 2 is newer. Switch to it to send or approve.";
   await screen.findByText(reason);
+  const header = within(screen.getByRole("region", { name: "Review header" }));
   for (const name of ["Send", "Approve revision 1"]) {
-    const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+    const button = header.getByRole<HTMLButtonElement>("button", { name });
+    expect(button.title).toContain(reason);
     expect(button.disabled).toBe(true);
     const descriptions = button
       .getAttribute("aria-describedby")
@@ -4220,7 +4220,7 @@ test.each([1280, 390])("the Sent notice stays with its review while the reader n
   );
   const { history } = mount(`/r/${id}`);
   await screen.findByText("Overview");
-  const bar = screen.getByRole("region", { name: "Send and approve" });
+  const send = screen.getByRole("button", { name: "Send" });
   const main = screen.getByRole("main");
   const tabs =
     size === 390
@@ -4238,7 +4238,7 @@ test.each([1280, 390])("the Sent notice stays with its review while the reader n
   expect(notice.classList).toContain("md:mt-4");
   expect(notice.closest("[inert]")).toBeNull();
   expect(tabs.closest("[inert]")).not.toBeNull();
-  expect(bar.closest("[inert]")).not.toBeNull();
+  expect(send.closest("[inert]")).not.toBeNull();
   expect(document.body.style.pointerEvents).not.toBe("none");
   if (size === 390) {
     const more = screen.getByRole("button", { name: "More" });
@@ -4366,6 +4366,7 @@ test("a confirmed live event refetches the review and the Sent notice shows the 
   mount(`/r/${id}`);
   await screen.findByText("Overview");
   await waitFor(() => expect(Events.opened).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Carry on" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   const notice = within(await screen.findByRole("dialog", { name: "Sent" }));

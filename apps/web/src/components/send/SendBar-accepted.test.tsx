@@ -319,7 +319,7 @@ test("after a successful approval focus moves to the bar's status, not to the pa
   approve("Approve revision 3");
   await settle();
   expect(screen.queryByRole("alertdialog")).toBeNull();
-  const bar = screen.getByRole("region", { name: "Send and approve" });
+  const bar = screen.getByRole("region", { name: "Send feedback" });
   expect(button("Approved").disabled).toBe(true);
   await settle(50);
   expect(document.activeElement).toBe(bar.querySelector("[tabindex='-1']"));

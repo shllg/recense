@@ -95,7 +95,7 @@ differs from a principle, that rule describes today's code and stays until an is
    - A new revision shows the banner "Revision N is ready." with **Show**; the page never
      switches revision by itself.
    - Send and Approve are disabled on an older revision ("Revision N is newer. Switch to it to
-     send or approve."). On desktop the bar's button reads "Approve revision N"; on the phone it
+     send or approve."). On desktop the header's button reads "Approve revision N"; on the phone it
      reads "Approve". Approve waits for unsent comments and asks first: "Approve revision N?".
    - On the phone a Send takes two taps: the bar's **Send** opens the "Send feedback" sheet, whose
      button names the count and the revision ("Send N … on revision N").
@@ -117,6 +117,15 @@ differs from a principle, that rule describes today's code and stays until an is
 - `.em-app` is an `h-dvh` column: top bar (`--topbar-h`), content, and on a review the Send bar
   (at least `--sendbar-h`; 52 px on the phone), then the phone tab bar. At regular density the
   top bar is 48 px and the Send bar 56 px.
+- On desktop and tablet the review header normally fits one line. The title truncates, followed by
+  agent status, state badges, the revision picker, ⋯, Approve and Send. On a narrow tablet, if the
+  status and badges would leave the title less than 7.5rem, the revision picker and actions move to
+  a second row. The ⋯ menu starts with Comment on review, Download… and Review details…, followed
+  by the review's existing actions.
+- On desktop and tablet the bottom Send bar shows when there are unsent comments or an instruction
+  draft. When the bar is hidden, pressing Send in the header opens it and focuses Instructions.
+  The instructions shortcut also opens and focuses the field. An opened empty bar closes with
+  Close or Escape in the field. With feedback ready, the header’s Send submits it.
 
 | Review page | Desktop | Tablet | Phone |
 |---|---|---|---|
@@ -298,6 +307,9 @@ States. A part that can be in one of these states shows it:
 - The writeup runs in four layers: Decide, Frame, Topics, Trail. `DepthMarker` follows the
   scroll: in the reading tab row on desktop and tablet, compact in the header on the phone. A
   layer without content shows at 0.4 opacity; the current one has `aria-current="step"`.
+- On desktop and tablet the opening card ends with a wrapping meta line in `--fg-3`. It shows the
+  machine, project and area, branch, commits, line totals, file and doc counts, related reviews
+  and Links. Review details… lists the same facts on every tab, including reviews without a writeup.
 - The opening is one-line rows in two groups, Risk then Frame. The topic index has one line per
   topic in importance order: rank, title, risk word, summary; each line jumps to its topic.
 - Writeup cards (`.em-writeup-card`): TL;DR, New in this revision (from revision 2) and Needs
@@ -384,7 +396,7 @@ Below 768 px; check at 390×844.
   Comment on review, Download, text sizes, Long lines, on the Diff tab Agent notes, then Inbox,
   Devices, Settings. Elsewhere: Refresh, Search, Devices, Settings, Pair a device. Every desktop
   action has a phone place, except Panes, Reading width, Split or Unified, resize handles, inbox
-  collapse and the pin drag grip.
+  collapse, the pin drag grip and Review details. The phone header shows the review details.
 - Diffs are always Unified; long lines follow Scroll or Wrap; a path truncates from its start and
   keeps the file name.
 - In a diff, swipe from a line number to scroll or tap it to comment on that line. To comment on

@@ -17,6 +17,7 @@ import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { selectCustomTheme, setThemePick } from "./lib/theme.ts";
 import { wakeTime } from "./lib/time.ts";
 import { Events } from "./test/events.ts";
+import { selectReviewAction } from "./test/review-actions.ts";
 import { customTheme } from "./test/themes.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -1074,6 +1075,41 @@ test("on the phone the actions menu shares the bar with Approve and Send", async
   expect(bar.getByRole("button", { name: "Send" })).toBeTruthy();
 });
 
+async function openDownloadMenuItem() {
+  const trigger = await screen.findByRole("button", { name: "More review actions" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  return screen.findByRole("menuitem", { name: "Download…" });
+}
+
+async function selectDownloadDialog() {
+  // The picker becomes available once the revision is on screen.
+  await screen.findByRole("button", { name: "Approve revision 1" });
+  return selectReviewAction("Download…");
+}
+
+test.each([768, 1280])("Download offers a direct link until choices load at %s px", async (pixels) => {
+  width = pixels;
+  setThemePick("dark");
+  const pending = Promise.withResolvers<Response>();
+  const original = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((path, init) => {
+    if (path.includes("/revisions/")) return pending.promise;
+    if (!original) throw new Error("Missing fetch fixture");
+    return original(path, init);
+  });
+  mount(`/r/${id}`);
+  const link = await openDownloadMenuItem();
+  expect(link.tagName).toBe("A");
+  expect(link.hasAttribute("download")).toBe(true);
+  expect(link.getAttribute("aria-disabled")).not.toBe("true");
+  expect(link.getAttribute("href")).toBe(reviewDownloadPath(id, 1, [], { theme: "dark" }));
+  await act(async () => pending.resolve(Response.json({ ...revision, files: [downloadDiffFile] })));
+  await waitFor(() => expect(link.isConnected).toBe(false));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Download…" }));
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
+  expect(dialog.getByRole("checkbox", { name: /^Code diff/ })).toBeTruthy();
+});
+
 test("the desktop Download link follows the revision on screen", async () => {
   review = { ...item, newestRevision: 2 };
   const original = fetchMock.getMockImplementation();
@@ -1085,18 +1121,15 @@ test("the desktop Download link follows the revision on screen", async () => {
     return original(path, init);
   });
   mount(`/r/${id}`);
-  const link = await screen.findByRole("link", { name: "Download" });
+  const link = await openDownloadMenuItem();
   expect(link.getAttribute("href")).toBe(`/api/v1/reviews/${id}/revisions/2/download`);
   expect(link.hasAttribute("download")).toBe(true);
-  expect(link.getAttribute("title")).toBe("Download this revision as one HTML file");
-  expect(link.querySelector("svg")).toBeTruthy();
+  fireEvent.keyDown(link, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   fireEvent.keyDown(screen.getByRole("button", { name: "Revision 2 of 2" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitemradio", { name: /Revision 1/ }));
-  await waitFor(() =>
-    expect(screen.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
-      `/api/v1/reviews/${id}/revisions/1/download`,
-    ),
-  );
+  const previous = await openDownloadMenuItem();
+  expect(previous.getAttribute("href")).toBe(`/api/v1/reviews/${id}/revisions/1/download`);
 });
 
 test.each(["system", "dark", "light"] as const)("the phone download link follows the %s pick", async (theme) => {
@@ -1147,9 +1180,7 @@ function withDownloadDocs(count = 2, changes: Partial<RevisionView> = {}) {
 test("desktop Download offers unticked docs, updates its link and resets each time it opens", async () => {
   const value = withDownloadDocs();
   mount(`/r/${id}`);
-  const trigger = await screen.findByRole("button", { name: "Download" });
-  trigger.focus();
-  fireEvent.click(trigger);
+  const trigger = await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect(
     dialog.getByText(
@@ -1166,7 +1197,7 @@ test("desktop Download offers unticked docs, updates its link and resets each ti
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(trigger));
-  fireEvent.click(trigger);
+  await selectDownloadDialog();
   const reopened = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect((reopened.getByRole("checkbox", { name: /Plan title/ }) as HTMLInputElement).checked).toBe(false);
   expect(reopened.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(reviewDownloadPath(id, 1));
@@ -1206,11 +1237,7 @@ const downloadDiffFile: RevisionView["files"][number] = {
 test("a code review offers an unticked diff, combines choices and resets it on reopen", async () => {
   withDownloadDocs(0, { files: [downloadDiffFile], threads: [downloadThread(true)] });
   mount(`/r/${id}`);
-  const trigger = await screen.findByRole("button", { name: "Download" });
-  expect(trigger.getAttribute("title")).toBe(
-    "Download this revision, with docs, comments or the diff if you pick them",
-  );
-  fireEvent.click(trigger);
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   const diff = dialog.getByRole("checkbox", { name: /^Code diff/ }) as HTMLInputElement;
   expect(diff.checked).toBe(false);
@@ -1232,7 +1259,7 @@ test("a code review offers an unticked diff, combines choices and resets it on r
   expect(link.getAttribute("href")).toContain("?comments=1&diff=1");
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  fireEvent.click(trigger);
+  await selectDownloadDialog();
   const reopened = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect((reopened.getByRole("checkbox", { name: /^Code diff/ }) as HTMLInputElement).checked).toBe(false);
   expect(reopened.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(reviewDownloadPath(id, 1));
@@ -1241,7 +1268,7 @@ test("a code review offers an unticked diff, combines choices and resets it on r
 test("a code review with only diff files opens the Download dialog", async () => {
   withDownloadDocs(0, { files: [downloadDiffFile] });
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect(dialog.getAllByRole("checkbox")).toEqual([dialog.getByRole("checkbox", { name: /^Code diff/ })]);
 });
@@ -1250,7 +1277,7 @@ test("a pub never offers the diff choice", async () => {
   const value = withDownloadDocs(2, { writeupEmpty: true });
   value.files.push(downloadDiffFile);
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect(dialog.queryByRole("checkbox", { name: /^Code diff/ })).toBeNull();
   expect(dialog.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(reviewDownloadPath(id, 1));
@@ -1283,7 +1310,7 @@ test("the phone menu offers the diff choice with the same download link", async 
 test("Download hides the comments box without sent comments", async () => {
   withDownloadDocs(2, { threads: [downloadThread(false)] });
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect(dialog.queryByRole("checkbox", { name: /Comments and replies/ })).toBeNull();
   expect(dialog.queryByRole("checkbox", { name: /^Code diff/ })).toBeNull();
@@ -1292,8 +1319,7 @@ test("Download hides the comments box without sent comments", async () => {
 test("sent comments open the Download dialog without docs, unticked, and the box resets on reopen", async () => {
   withDownloadDocs(0, { threads: [downloadThread(true)] });
   mount(`/r/${id}`);
-  const trigger = await screen.findByRole("button", { name: "Download" });
-  fireEvent.click(trigger);
+  await selectDownloadDialog();
   const dialogNode = await screen.findByRole("alertdialog", { name: "Download" });
   const dialog = within(dialogNode);
   const description = document.getElementById(dialogNode.getAttribute("aria-describedby") ?? "");
@@ -1311,7 +1337,7 @@ test("sent comments open the Download dialog without docs, unticked, and the box
   expect(dialog.getByRole("link", { name: "Download" }).getAttribute("href")).toContain("?comments=1");
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  fireEvent.click(trigger);
+  await selectDownloadDialog();
   const reopened = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect((reopened.getByRole("checkbox", { name: /Comments and replies/ }) as HTMLInputElement).checked).toBe(false);
   expect(reopened.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(reviewDownloadPath(id, 1));
@@ -1320,7 +1346,7 @@ test("sent comments open the Download dialog without docs, unticked, and the box
 test("Download combines ticked docs with comments in one link", async () => {
   const value = withDownloadDocs(2, { threads: [downloadThread(true)] });
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   fireEvent.click(dialog.getByRole("checkbox", { name: /Plan title/ }));
   fireEvent.click(dialog.getByRole("checkbox", { name: /Comments and replies/ }));
@@ -1332,7 +1358,7 @@ test("Download combines ticked docs with comments in one link", async () => {
 test.each([null, "doc-1.md"])("Download excludes a pub's base doc with main %s", async (main) => {
   withDownloadDocs(2, { writeupEmpty: true, main });
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialogNode = await screen.findByRole("alertdialog", { name: "Download" });
   const dialog = within(dialogNode);
   expect(dialog.getAllByRole("checkbox")).toHaveLength(1);
@@ -1346,11 +1372,12 @@ test.each([null, "doc-1.md"])("Download excludes a pub's base doc with main %s",
   );
 });
 
-test.each(["system", "dark", "light"] as const)("a pub's direct Download link follows the %s pick", async (theme) => {
+test.each(["system", "dark", "light"] as const)("a pub's Download link follows the %s pick", async (theme) => {
   setThemePick(theme);
   withDownloadDocs(1, { writeupEmpty: true });
   mount(`/r/${id}`);
-  const link = await screen.findByRole("link", { name: "Download" });
+  await screen.findByRole("tab", { name: /^Docs/ });
+  const link = await openDownloadMenuItem();
   expect(link.getAttribute("href")).toBe(
     `/api/v1/reviews/${id}/revisions/1/download${theme === "system" ? "" : `?theme=${theme}`}`,
   );
@@ -1360,7 +1387,7 @@ test.each(["system", "dark", "light"] as const)("a pub's direct Download link fo
 test("the Download dialog updates its link when the device theme pick changes", async () => {
   const value = withDownloadDocs();
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   fireEvent.click(dialog.getByRole("checkbox", { name: /Plan title/ }));
   for (const theme of ["dark", "light", "system"] as const) {
@@ -1374,7 +1401,7 @@ test("the Download dialog updates its link when the device theme pick changes", 
 test("Download disables unticked docs at 50 and enables them when a choice is cleared", async () => {
   withDownloadDocs(51);
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   const checkboxes = dialog.getAllByRole("checkbox") as HTMLInputElement[];
   for (const checkbox of checkboxes.slice(0, 50)) fireEvent.click(checkbox);
@@ -1432,7 +1459,7 @@ test("Download can select rendered and source views of the same doc path indepen
     ...(index === 1 ? { view: "source" as const } : {}),
   }));
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   const rendered = dialog.getByRole("checkbox", { description: "plan.md" }) as HTMLInputElement;
   const source = dialog.getByRole("checkbox", { description: "plan.md · source" }) as HTMLInputElement;
@@ -1466,7 +1493,7 @@ test("an HTML pub explains that comments turn the download into a ZIP", async ()
     threads: [downloadThread(true)],
   });
   mount(`/r/${id}`);
-  fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+  await selectDownloadDialog();
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect(
     dialog.getByText(
@@ -1500,18 +1527,110 @@ test.each(["desktop", "phone", "dialog"] as const)(
     if (surface === "dialog") withDownloadDocs();
     mount(`/r/${id}`);
     await screen.findByRole("heading", { name: "Synthetic review", level: 1 });
-    if (surface === "phone") fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowDown" });
-    if (surface === "dialog") fireEvent.click(await screen.findByRole("button", { name: "Download" }));
-    const link = await screen.findByRole(surface === "phone" ? "menuitem" : "link", { name: "Download" });
+    if (surface === "dialog") await selectDownloadDialog();
+    else if (surface === "desktop") await openDownloadMenuItem();
+    else fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowDown" });
+    const role = surface === "dialog" ? "link" : "menuitem";
+    const name = surface === "desktop" ? "Download…" : "Download";
+    const link = await screen.findByRole(role, { name });
     await waitFor(() => expect(link.getAttribute("href")).toContain("theme=mine"));
     expect(client.getQueryCache().findAll({ queryKey: ["themes"] })).toEqual([]);
     expect(client.getQueryData(["themes"])).toBeUndefined();
     refused = true;
     act(() => Events.opened.at(-1)?.emit("themes", {}));
-    await waitFor(() =>
-      expect(
-        screen.getByRole(surface === "phone" ? "menuitem" : "link", { name: "Download" }).getAttribute("href"),
-      ).toContain("theme=dark"),
-    );
+    await waitFor(() => expect(screen.getByRole(role, { name }).getAttribute("href")).toContain("theme=dark"));
   },
 );
+
+test.each([768, 1280])("review header controls follow reading order at %s px", async (pixels) => {
+  width = pixels;
+  mount(`/r/${id}`);
+  await screen.findByRole("button", { name: "Approve revision 1" });
+  const header = within(screen.getByRole("region", { name: "Review header" }));
+  const controls = header.getAllByRole<HTMLButtonElement>("button");
+  expect(controls).toEqual(
+    ["Revision 1 of 1", "More review actions", "Approve revision 1", "Send"].map((name) =>
+      header.getByRole("button", { name }),
+    ),
+  );
+  for (const control of controls) {
+    expect(control.disabled).toBe(false);
+    expect(control.tabIndex).toBe(0);
+  }
+  expect(screen.queryByRole("region", { name: "Send feedback" })).toBeNull();
+});
+
+test.each([false, true])("review facts and details count only diff files (has diff %s)", async (hasDiff) => {
+  const value = withDownloadDocs(1);
+  value.files.push({ ...downloadDiffFile, id: other(1), path: "figure.png", role: "asset", status: null });
+  if (hasDiff) value.files.push(downloadDiffFile);
+  mount(`/r/${id}?tab=writeup`);
+  const expected = hasDiff ? "1 file" : "no code changes";
+  const facts = within(await screen.findByRole("region", { name: "Review facts" }));
+  expect(facts.getByText(expected)).toBeTruthy();
+  expect(facts.getByText("1 doc")).toBeTruthy();
+  await selectReviewAction("Review details…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Review details" }));
+  expect(dialog.getByText("Files").nextElementSibling?.textContent).toBe(expected);
+  expect(dialog.getByText("Docs").nextElementSibling?.textContent).toBe("1 doc");
+});
+
+test("Review details lists the available facts and returns to the menu on a docs-only review", async () => {
+  withDownloadDocs(1, {
+    writeupEmpty: true,
+    writeup: { sections: [] },
+    head: "worktree",
+    links: [{ label: "Design", url: "https://example.test/design" }],
+  });
+  review = { ...item, project: "Garden" };
+  mount(`/r/${id}`);
+  await screen.findByRole("tab", { name: /^Docs/ });
+  expect(screen.queryByRole("tab", { name: "Writeup" })).toBeNull();
+  const trigger = await selectReviewAction("Review details…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Review details" }));
+  expect(dialog.getAllByRole("term").map((node) => node.textContent)).toEqual([
+    "Machine",
+    "Project",
+    "Branch",
+    "Commits",
+    "Files",
+    "Docs",
+    "Links",
+  ]);
+  for (const value of ["Workshop", "Garden", "main", "working tree", "no code changes", "1 doc", "Design"]) {
+    expect(dialog.getByText(value)).toBeTruthy();
+  }
+  expect(dialog.getByRole("link", { name: /Design/ }).getAttribute("href")).toBe("https://example.test/design");
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+test("Review details stays open when narrowing to phone and returns focus to More", async () => {
+  mount(`/r/${id}`);
+  await selectReviewAction("Review details…");
+  const dialog = await screen.findByRole("alertdialog", { name: "Review details" });
+  act(() => {
+    width = 390;
+    for (const query of queries) {
+      const matches = matchesWidth(query.media);
+      if (matches === query.matches) continue;
+      query.matches = matches;
+      query.events.dispatchEvent(new Event("change"));
+    }
+  });
+  expect(screen.getByRole("alertdialog", { name: "Review details" })).toBe(dialog);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  const more = await screen.findByRole("button", { name: "More" });
+  await waitFor(() => expect(document.activeElement).toBe(more));
+});
+
+test("Review details wraps a long unbroken review title", async () => {
+  const title = "x".repeat(200);
+  review = { ...item, title };
+  mount(`/r/${id}`);
+  await selectReviewAction("Review details…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Review details" }));
+  const text = dialog.getByText(title);
+  expect(text.classList.contains("wrap-anywhere")).toBe(true);
+  expect(text.getAttribute("dir")).toBe("auto");
+});

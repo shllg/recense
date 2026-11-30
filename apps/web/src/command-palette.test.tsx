@@ -595,6 +595,7 @@ test.each(["Enter", "click"])("runs Files tab with %s after closing the palette"
 test("held Enter keeps the palette open and runs the command once on release", async () => {
   mount();
   const opener = await ready();
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   act(() => opener.focus());
   const instructions = screen.getByRole("textbox", { name: "Instructions" });
   const focus = vi.spyOn(instructions, "focus");
@@ -907,7 +908,10 @@ test.each(["text field", "dialog", "menu", "phone"])("stays closed in a %s", asy
   mount();
   await screen.findByRole("button", { name: context === "phone" ? "Approve" : "Approve revision 1" });
   let target = document.body;
-  if (context === "text field") target = screen.getByRole("textbox", { name: "Instructions" });
+  if (context === "text field") {
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    target = screen.getByRole("textbox", { name: "Instructions" });
+  }
   if (context === "dialog") {
     press("?");
     await screen.findByRole("alertdialog", { name: "Keyboard shortcuts" });
