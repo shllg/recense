@@ -64,7 +64,7 @@
 
   <h2>Mockup</h2>
   <p>The release checklist is selected. Its row menu sits above this two-review inbox.</p>
-  <div class="mock">
+  <div class="mock" data-recense-widget>
     <div class="mock-toolbar">
       <button>Pin</button>
       <button>Snooze</button>

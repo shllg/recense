@@ -1406,19 +1406,16 @@ increasing; revisions must be positive safe integers. An invalid message is igno
 A count different from the bridge's own part count clears all marks. Otherwise marks replace
 the previous ones, preserving reading position.
 
-Inside the body, an HTML element is a box if it draws a background, a visible border or a shadow,
-or uses flex, grid or table layout, including their inline variants. Elements with display
-`contents` or `none` have no box. A box frames the page or a section if it is or contains a
-`main`, an h1 part or an h2 part. A box that holds every part also frames the page. Other boxes
-are widgets. Each part targets its outermost widget, or itself when it has none. Consecutive
-parts with the same target form a block. The block takes the highest revision among its marked
-parts. Consecutive marked blocks of one revision form a run.
+An HTML element with `data-recense-widget` is a widget. Any attribute value counts. The bridge
+ignores markers on elements with computed display `contents`. Each part targets the outermost widget
+that contains it, including itself. A part with no widget targets itself. Consecutive parts with
+the same target form a block. The block takes the highest revision among its marked parts.
+Consecutive marked blocks of the same revision form a run.
 
-An overlay draws one 2 px violet bar per visible run. It leaves a 12 px gap to the leftmost
-visible flow edge, down to the space available at the document's left edge. Lists, quotes,
-figures, fieldsets and details use the outer container's left edge. When content scrolls past a
-pane's left edge, the gap starts at that edge. The bar spans the visible targets. It extends up
-to a visible sibling or floating label.
+Each visible run gets one 2 px violet bar spanning its visible targets. The bar sits 12 px to
+the left of the leftmost visible flow edge, down to the space available at the document's left
+edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
+content scrolls past a pane's left edge, the gap starts at that edge.
 
 A pane clips content at its border box on each axis whose overflow differs from `visible`.
 Panes are block-flow, flex or grid containers between the target and the body, including
@@ -1426,32 +1423,26 @@ inline-flex and inline-grid. Block flow includes block, flow-root, list-item, in
 table-cell and table-caption. Only panes on the containing-block chain clip. An absolute target
 skips ancestors up to a positioned, transformed, filtered or perspective ancestor. A fixed
 target needs a transform, filter or perspective. The walk then follows that ancestor's own
-position. The bridge finds panes when marks apply and after a theme change. For a marked diagram
-outside a widget, it keeps the panes for both source and rendered host. When the diagram arrives
-or returns to source, the bridge selects its pane and places its run's label again. Other runs
-keep their labels.
+position. The bridge finds panes when marks apply and after a theme change. For a diagram
+target it keeps the panes for both source and rendered host. When the diagram arrives or returns
+to source, the bridge selects its pane and places its run's label again. Other runs keep their labels.
 
 The first target visible within its panes anchors the label. If all targets are clipped, the
-first laid-out target anchors it. If all are hidden, the first target anchors it. The History
-icon and `Changed in rev N` sit in a rounded monospace label. A sibling label lines up with its
-own block's flow edge and scrolls with it. The gap is 14 px for an h2, h3 or h4 and 6 px for
-other blocks, including when the label sits inside the block.
+first laid-out target anchors it. If all are hidden, the first target anchors it. The label is
+the anchor's first child. A `details` anchor takes the label inside its first direct `summary`
+if it has one. A marked `table`, `thead`, `tbody`, `tfoot` or `tr` takes it inside its first
+`caption`, `td` or `th` in document order. A diagram host shows its label above the image
+through a slot. In a flex or grid widget the label is the first item. In a list item it sits
+at the item's text edge.
 
-In a block-flow parent the label goes before the target. A wrapper with display `contents`
-uses its layout parent's display. In a flex or grid parent a block-flow target takes the label
-as its first child. A flex, grid or table target in that layout gets a label floating above its
-visible edge. Diagram hosts also use the floating label in that layout. A summary, caption,
-legend, td or th takes the label inside when it has block flow and above when it has another
-display. At a table, thead, tbody, tfoot, tr, colgroup, select, optgroup, ruby or picture parent,
-other targets lift to the parent before choosing placement. A sibling label folds with its block
-inside closed details. A block hidden by its own display gets no sibling label in a visible parent.
+The gap below the label is 14 px inside an h2, h3 or h4 and 6 px elsewhere. A closed shadow
+root holds the History icon, the visible `Changed in rev N` and the screen-reader text
+`Changed in revision N`. Label text stays outside quotes and heading text.
 
-Labels live in closed shadow roots and stay outside quotes and heading text. A floating label
-has a separate, visually hidden sibling that reads `Changed in revision N` to screen readers.
-Reapplying marks after a theme change keeps the reading position. The overlay redraws when marks
-apply, when the root, body, a pane, a target or a sibling label host resizes, and on the next
-animation frame after a nested scroll. If either ResizeObserver or requestAnimationFrame is
-unavailable, the marks still draw when applied.
+Reapplying marks after a theme change keeps the reading position. The bars redraw when marks
+apply and when the root, body, a pane or a target resizes. A nested scroll redraws them on the
+next animation frame. If either ResizeObserver or requestAnimationFrame is unavailable, the
+marks still draw when applied.
 
 Both looks use inline important styles and a fixed palette from the last applied `recense:theme`
 mode, defaulting to light (also for custom pages and light-only docs). Light uses line

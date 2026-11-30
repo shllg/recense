@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { LIMITS } from "@recense/contract";
 import {
-  type CSSStyleDeclaration,
   type DOMRect,
   type Element,
   type HTMLDivElement,
@@ -107,11 +106,6 @@ function bridge(html: string, prepare?: (window: Window) => void) {
         host.isConnected &&
         !!labelSpan(host),
     );
-  const floatingLabels = () => {
-    const host = overlay();
-    const root = host && rootOf(host);
-    return Array.from(root?.children ?? []).filter((el): el is HTMLSpanElement => el instanceof window.HTMLSpanElement);
-  };
   const labelText = (host: Element) => labelSpan(host)?.querySelector("span[aria-hidden]")?.textContent;
   const query = (selector: string) => required(window.document.querySelector<HTMLElement>(selector));
   const mark = (parts: number, ...indices: number[]) =>
@@ -130,7 +124,6 @@ function bridge(html: string, prepare?: (window: Window) => void) {
     labelSpan,
     labelText,
     rootOf,
-    floatingLabels,
     shadows,
     setStyle,
     query,
@@ -179,14 +172,14 @@ function expectMarkColors(b: Bridge, colors: typeof light) {
     expectStyles(b, required(b.labelSpan(host)), { background: colors.background, color: colors.text });
 }
 
-function expectSiblingTargets(b: Bridge, expected: string[]) {
+function expectLabelTargets(b: Bridge, expected: string[]) {
   expect(b.marked()).toHaveLength(expected.length);
-  expect(b.labels().map((host) => ownText(required(host.nextElementSibling)))).toEqual(expected);
+  expect(b.labels().map((host) => ownText(required(host.parentElement)))).toEqual(expected);
 }
 
 function expectPartOrder(html: string, expected: string[]) {
-  // Give every part its own run and remove the UA's table layout so even cells are individual targets.
-  const b = bridge(`<style>* { display: block }</style>${html}`);
+  // Give every part its own run.
+  const b = bridge(html);
   const elements = [...b.window.document.body.querySelectorAll(HTML_PART_TAGS.join(","))];
   for (const [index, element] of elements.entries()) b.rect(element, 40, 30 * index + 30, 20);
   b.message({
@@ -228,7 +221,7 @@ test("changed paragraphs around a heading both receive marks", () => {
       { index: 2, revision: 2 },
     ],
   });
-  expectSiblingTargets(b, ["Changed before", "Changed after"]);
+  expectLabelTargets(b, ["Changed before", "Changed after"]);
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 2", "Changed in rev 2"]);
 });
 
@@ -278,12 +271,12 @@ test.each(["recense", "custom"])("%s pages mark changed and added paragraphs wit
       { index: 3, revision: 2 },
     ],
   });
-  expectSiblingTargets(b, ["Changed", "Added"]);
+  expectLabelTargets(b, ["Changed", "Added"]);
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 2", "Changed in rev 2"]);
   for (const host of b.labels()) {
     expect(host.shadowRoot).toBeNull();
     expect(host.childNodes).toHaveLength(0);
-    expect(host.parentNode).toBe(b.window.document.body);
+    expect(host.parentElement?.firstChild).toBe(host);
     expect(host.style.getPropertyPriority("display")).toBe("important");
   }
   expect(b.shadows.mock.calls.every(([options]) => options.mode === "closed")).toBe(true);
@@ -299,7 +292,7 @@ test("doc CSS does not change the inline line, palette or label styles", () => {
     html > div, div { display: none !important; background: red !important; margin: 99px !important; }
     </style></head><body><p>Changed</p></body></html>`);
   b.message({ type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }] });
-  expectSiblingTargets(b, ["Changed"]);
+  expectLabelTargets(b, ["Changed"]);
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 2"]);
   expectMarkColors(b, light);
   for (const host of b.labels()) {
@@ -307,7 +300,7 @@ test("doc CSS does not change the inline line, palette or label styles", () => {
     expect(host.style.getPropertyPriority("all")).toBe("important");
     expect(host.style.getPropertyValue("display")).toBe("block");
     expect(host.style.getPropertyPriority("display")).toBe("important");
-    expect(host.style.getPropertyPriority("margin-top")).toBe("important");
+    expectStyles(b, host, { margin: "0 0 6px" });
     expect(host.shadowRoot).toBeNull();
   }
   const overlay = required(b.overlay());
@@ -413,7 +406,7 @@ test("new messages replace marks, empty marks and count mismatches clear them", 
   b.message({ type: "recense:changed", parts: 2, marks: [{ index: 0, revision: 2 }] });
   const oldLabel = b.labels()[0];
   b.message({ type: "recense:changed", parts: 2, marks: [{ index: 1, revision: 3 }] });
-  expectSiblingTargets(b, ["Two"]);
+  expectLabelTargets(b, ["Two"]);
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 3"]);
   expect(oldLabel?.parentNode).toBeNull();
   b.message({ type: "recense:changed", parts: 2, marks: [] });
@@ -465,7 +458,7 @@ test("invalid messages and non-parent sources leave the previous marks untouched
   ];
   for (const data of bad) {
     b.message(data);
-    expectSiblingTargets(b, ["One"]);
+    expectLabelTargets(b, ["One"]);
     expect(b.labels()).toEqual([label]);
   }
   b.message({ ...good, marks: [] }, {});
@@ -497,7 +490,7 @@ test("hostile HTML remains inert while its static text receives marks", () => {
       '<a href="javascript:window.docRan=true"> link</a><svg onload="window.docRan=true"><text> SVG</text></svg></p>',
   );
   b.message({ type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }] });
-  expectSiblingTargets(b, ["Safe link SVG"]);
+  expectLabelTargets(b, ["Safe link SVG"]);
   expect(Reflect.get(b.window, "docRan")).toBeUndefined();
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 2"]);
 });
@@ -510,7 +503,7 @@ test("bridge cap matches the contract and over-nested documents expose no parts"
     parts: LIMITS.htmlPartsPerDoc,
     marks: [{ index: LIMITS.htmlPartsPerDoc - 1, revision: 2 }],
   });
-  expectSiblingTargets(b, [`Part ${LIMITS.htmlPartsPerDoc - 1}`]);
+  expectLabelTargets(b, [`Part ${LIMITS.htmlPartsPerDoc - 1}`]);
   const deep = bridge(`${"<div>".repeat(513)}<p>Too deep</p>${"</div>".repeat(513)}`);
   deep.message({ type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }] });
   expect(deep.marked()).toEqual([]);
@@ -534,10 +527,11 @@ test.each([2, 20])("a diagram swap replaces only its run's label and observation
   expect(request).toBe(1);
   b.mark(count * 2 - 1, ...Array.from({ length: count }, (_, i) => i * 2));
   const otherLabels = b.labels().slice(0, -1);
-  const insert = vi.spyOn(b.window.Node.prototype, "insertBefore");
+  expect(b.labels().at(-1)).toBe(pre.firstChild);
+  const insert = vi.spyOn(b.window.Element.prototype, "prepend");
   let previous = pre;
   for (const render of [true, false]) {
-    const oldLabel = previous.previousElementSibling;
+    const oldLabel = previous.firstChild;
     for (const spy of [styled, insert, observe, unobserve]) spy.mockClear();
     b.message({
       type: "recense:diagram",
@@ -546,45 +540,49 @@ test.each([2, 20])("a diagram swap replaces only its run's label and observation
       ...(render ? { svg: "<svg/>", width: 100, height: 50 } : { svg: null }),
     });
     const target = render ? b.query("[data-recense-diagram]") : pre;
-    const label = target.previousElementSibling;
+    const label = target.firstChild;
     expect(b.marked()).toHaveLength(count);
     expect(b.labels()).toEqual([...otherLabels, label]);
     expect(oldLabel?.isConnected).toBe(false);
     expect(target.parentElement).toBe(b.query("details"));
-    expect(target.children).toHaveLength(0);
+    expect(target.children).toHaveLength(1);
+    if (render) {
+      expect([...target.childNodes]).toEqual([label]);
+      expect(pre.children).toHaveLength(0);
+    }
     expect(styled.mock.calls.every(([el]) => el === target || el === target.parentElement)).toBe(true);
     expect(styled.mock.calls.length).toBeLessThanOrEqual(2);
     expect(insert.mock.calls.some(([el]) => otherLabels.some((other) => el === other))).toBe(false);
-    expect(unobserve.mock.calls).toEqual([[previous], [oldLabel]]);
-    expect(observe.mock.calls).toEqual([[target], [label]]);
+    expect(unobserve.mock.calls).toEqual([[previous]]);
+    expect(observe.mock.calls).toEqual([[target]]);
     expect(pre.textContent).toBe("graph TD; A-->B");
     previous = target;
   }
 });
 
-test("a diagram arriving for a hidden source gains a sibling label and a bar", () => {
+test("a hidden source shows its label when the diagram arrives", () => {
   const b = bridge('<style>pre.mermaid {display:none}</style><pre class="mermaid">graph TD; A--&gt;B</pre>');
   const pre = b.query("pre");
   b.hidden.add(pre);
   b.mark(1, 0);
-  expect(b.labels()).toHaveLength(0);
+  expect(b.labels()).toEqual([pre.firstChild]);
   expect(b.marked()).toHaveLength(0);
   b.message({ type: "recense:diagram", request: 1, index: 0, svg: "<svg/>", width: 100, height: 50 });
-  expect(b.labels()).toEqual([b.query("[data-recense-diagram]").previousElementSibling]);
+  expect(b.labels()).toEqual([b.query("[data-recense-diagram]").firstChild]);
   expect(b.marked()).toHaveLength(1);
   b.message({ type: "recense:diagram", request: 1, index: 0, svg: null });
-  expect(b.labels()).toHaveLength(0);
+  expect(b.labels()).toEqual([pre.firstChild]);
   expect(b.marked()).toHaveLength(0);
 });
 
-test("marks applied after a diagram arrives put its label before the host in closed details", () => {
+test("marks applied after a diagram arrives put its label inside the host in closed details", () => {
   const b = bridge('<details><summary>Fold</summary><pre class="mermaid">graph TD; A--&gt;B</pre></details>');
   b.message({ type: "recense:diagram", request: 1, index: 0, svg: "<svg/>", width: 100, height: 50 });
   const host = b.query("[data-recense-diagram]");
   b.hidden.add(host);
   b.mark(2, 1);
-  expect(b.labels()).toEqual([host.previousElementSibling]);
-  expect(host.children).toHaveLength(0);
+  expect(b.labels()).toEqual([host.firstChild]);
+  expect(host.childNodes).toHaveLength(1);
   expect(host.parentElement).toBe(b.query("details"));
   expect(b.marked()).toHaveLength(0);
 });
@@ -597,11 +595,6 @@ test.each([
   const b = bridge("<p>Changed</p>");
   b.window.happyDOM.setWindowSize({ width, height });
   const paragraph = b.query("p");
-  const measure = required(b.measure.getMockImplementation());
-  b.measure.mockImplementation(function (this: Element) {
-    if (this.nextElementSibling === paragraph) return new b.window.DOMRect(left, 44, 100, 20);
-    return measure.call(this);
-  });
   b.rect(paragraph, left, 70, 45);
   b.mark(1, 0);
   expect(b.marked()).toHaveLength(1);
@@ -609,160 +602,115 @@ test.each([
   expect(bar.style.left).toBe(`${x}px`);
   expect(bar.style.width).toBe("2px");
   if (left >= 14) expect(left - Number.parseFloat(bar.style.left) - Number.parseFloat(bar.style.width)).toBe(12);
-  expectStyles(b, required(b.labels()[0]), { "margin-left": "0px" });
+  expectStyles(b, bar, { top: "70px", height: "45px" });
   expect(paragraph.getAttribute("style")).toBeNull();
 });
 
-test("one continuous bar spans the list from the sibling label to the last item", () => {
+test("one continuous bar spans all three changed list items", () => {
   const b = bridge("<ul><li>First</li><li>Second</li><li>Third</li></ul>");
   const list = b.query("ul");
   b.rect(list, 50, 100, 200);
   for (const [index, item] of [...list.children].entries()) b.rect(item, 80, 130 + 60 * index, 32);
-  const measure = required(b.measure.getMockImplementation());
-  b.measure.mockImplementation(function (this: Element) {
-    if (this.parentElement === list && this.localName === "div") return new b.window.DOMRect(80, 104, 150, 20);
-    return measure.call(this);
-  });
   b.mark(3, 0, 1, 2);
-  expect(b.labels()).toEqual([list.firstElementChild]);
-  expectStyles(b, required(b.labels()[0]), { "margin-left": "-30px" });
-  expect(b.labels()[0]?.nextElementSibling).toBe(b.query("li"));
+  expect(b.labels()).toEqual([b.query("li").firstChild]);
   expect(b.marked()).toHaveLength(1);
-  expectStyles(b, required(b.marked()[0]), { left: "36px", top: "104px", height: "178px" });
+  expectStyles(b, required(b.marked()[0]), { left: "36px", top: "130px", height: "152px" });
 });
 
-const mockup =
-  '<div id="mockup" style="border: 1px solid black"><div style="background-color: white">' +
-  '<div style="display: flex"><button>Open</button><button>Save</button></div>' +
-  '<ul><li>Draft</li><li>Published</li></ul><div style="box-shadow: 0 1px 2px black"><p>Popup</p></div></div></div>';
-test.each([
-  [1, 2, 3, 4],
-  [2, 4],
-])("a mockup groups all its changed pieces at the highest revision (%j)", (...indices) => {
-  const b = bridge(`<h1>Manual</h1>${mockup}<h2>Editing</h2><p>A</p><p>B</p><h2>Sharing</h2><p>C</p>`);
+function mockup(marker: string) {
+  // Each button's wrapper owns its part text.
+  return (
+    `<div id="mockup" ${marker}><div style="display:flex"><div><button>Open</button></div>` +
+    '<div id="save"><button>Save</button></div><div><button>Close</button></div></div>' +
+    "<article><h2>Page</h2><p>First</p><p>Second</p></article><ul><li>Draft</li><li>Published</li></ul></div>"
+  );
+}
+
+test("a marked mockup gets one bar beside the whole box at the highest revision", () => {
+  const b = bridge(mockup("data-recense-widget"));
   const widget = b.query("#mockup");
   const contents = [...widget.querySelectorAll("*")];
   b.rect(widget, 120, 80, 240);
   b.message({
     type: "recense:changed",
-    parts: 10,
-    marks: indices.map((index) => ({ index, revision: index === 2 ? 7 : 3 })),
+    parts: 8,
+    marks: [
+      { index: 1, revision: 7 },
+      { index: 7, revision: 3 },
+    ],
   });
-  expect(b.labels()).toEqual([widget.previousElementSibling]);
+  expect(b.labels()).toEqual([widget.firstChild]);
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 7"]);
-  expect([...widget.querySelectorAll("*")]).toEqual(contents);
+  expect([...widget.querySelectorAll("*")]).toEqual([widget.firstChild, ...contents]);
   expect(b.marked()).toHaveLength(1);
-  expectStyles(b, required(b.marked()[0]), { left: "106px", top: "0px", height: "320px" });
+  expectStyles(b, required(b.marked()[0]), { left: "106px", top: "80px", height: "240px" });
 });
 
-test("widget detection reads each computed style once and respects serialized alpha", () => {
-  const colours = [
-    ["transparent", "p"],
-    ["rgba(10, 20, 30, 0)", "p"],
-    ["rgb(10 20 30 / 0%)", "p"],
-    ["color(display-p3 1 0 0 / 0)", "p"],
-    ["oklch(0.7 0.12 295 / 0.00)", "p"],
-    ["rgb(10, 20, 0)", "aside"],
-    ["oklch(0.7 0.12 295 / 0.01)", "aside"],
-  ] as const;
-  const html = colours.map(([colour]) => `<aside data-colour="${colour}"><p>First</p><p>Second</p></aside>`).join("");
-  const reads: Element[] = [];
-  const b = bridge(html, (window) => {
-    // happy-dom's CSS parser doesn't serialize modern colours. Supply the browser's computed values.
-    const backgrounds = new Map<CSSStyleDeclaration, string>();
-    const computed = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((el) => {
-      reads.push(el);
-      const style = computed(el);
-      const colour = el.getAttribute("data-colour");
-      if (colour) backgrounds.set(style, colour);
-      return style;
-    });
-    const get = window.CSSStyleDeclaration.prototype.getPropertyValue;
-    vi.spyOn(window.CSSStyleDeclaration.prototype, "getPropertyValue").mockImplementation(function (
-      this: CSSStyleDeclaration,
-      key: string,
-    ) {
-      return (key === "background-color" ? backgrounds.get(this) : undefined) ?? get.call(this, key);
-    });
+test("an unmarked mockup gives its changed button and list item their own bars", () => {
+  const b = bridge(mockup(""));
+  b.mark(8, 1, 7);
+  expect(b.labels()).toEqual([b.query("#save").firstChild, b.query("li:last-child").firstChild]);
+  expect(b.marked()).toHaveLength(2);
+});
+
+test("the outermost widget supplies the target for its own and nested parts", () => {
+  const b = bridge(
+    '<div data-recense-widget="false">Outer<section data-recense-widget>Inner<p>Text</p></section></div>',
+  );
+  b.mark(3, 0, 2);
+  expect(b.labels()).toEqual([b.query("[data-recense-widget]").firstChild]);
+  expect(b.marked()).toHaveLength(1);
+});
+
+test("a marker on a contents wrapper leaves its parts as separate targets", () => {
+  const b = bridge('<aside style="display:contents" data-recense-widget><p>A</p><p>Stable</p><p>B</p></aside>');
+  b.mark(3, 0, 2);
+  expectLabelTargets(b, ["A", "B"]);
+});
+
+test("widget and pane lookups read each computed style once", () => {
+  const b = bridge(mockup("data-recense-widget"), (window) => {
+    vi.spyOn(window, "getComputedStyle");
   });
-  b.message({
-    type: "recense:changed",
-    parts: 2 * colours.length,
-    marks: colours.map((_, i) => ({ index: 2 * i, revision: i + 1 })),
-  });
-  expect(b.labels().map((host) => host.nextElementSibling?.localName)).toEqual(colours.map(([, tag]) => tag));
+  const styled = vi.mocked(b.window.getComputedStyle);
+  styled.mockClear();
+  b.mark(8, 1, 7);
+  const reads = styled.mock.calls.map(([el]) => el);
+  expect(reads).toContain(b.query("#mockup"));
   expect(new Set(reads).size).toBe(reads.length);
 });
 
-test("a card holding three of five parts gets one bar and label outside the card", () => {
-  const b = bridge(
-    '<p>Before</p><aside style="border:1px solid black"><div style="display:flex"><button>Open</button>' +
-      "<button>Save</button></div><ul><li>One</li><li>Two</li></ul></aside><p>After</p>",
-  );
-  const card = b.query("aside");
-  const children = [...card.querySelectorAll("*")];
-  b.rect(card, 50, 80, 160);
-  b.mark(5, 1, 3);
-  expect(b.labels()).toEqual([card.previousElementSibling]);
-  expect([...card.querySelectorAll("*")]).toEqual(children);
-  expect(b.marked()).toHaveLength(1);
-  expectStyles(b, required(b.marked()[0]), { left: "36px", height: "240px" });
-});
-
-test("a leading card groups its changed button and last list item before four plain paragraphs", () => {
-  // The contents wrappers give each button its own part while the buttons lay out in one flex row.
-  const buttons = ["Open", "Save", "Close"].map(
-    (text) => `<div style="display:contents"><button>${text}</button></div>`,
-  );
-  const b = bridge(
-    `<aside style="border:1px solid black"><div style="display:flex">${buttons.join("")}</div>` +
-      `<ul><li>First</li><li>Last</li></ul></aside>${"<p>Plain</p>".repeat(4)}`,
-  );
-  const card = b.query("aside");
-  const children = [...card.querySelectorAll("*")];
-  b.rect(card, 50, 80, 160);
-  b.mark(9, 1, 4);
-  expect(b.labels()).toEqual([card.previousElementSibling]);
-  expect([...card.querySelectorAll("*")]).toEqual(children);
-  expect(b.marked()).toHaveLength(1);
-  expectStyles(b, required(b.marked()[0]), { left: "36px", height: "240px" });
-});
-
-test.each(["grid", "flex"])("a %s frame containing an h2 keeps its parts separate", (display) => {
-  const b = bridge(`<p>Preamble</p><div style="display:${display}"><h2>Section</h2><p>Changed</p></div><p>A</p>`);
-  const paragraph = b.query("div > p");
-  b.rect(paragraph, 150, 90, 30);
-  b.mark(4, 2);
-  expect(b.labels()).toEqual([paragraph.firstElementChild]);
-  expectStyles(b, required(b.marked()[0]), { left: "136px", top: "90px", height: "30px" });
-});
-
 test.each([
-  ["a grid main", '<p>Intro</p><aside style="background:blue"><main style="display:grid">', "</main></aside>", 1],
-  ["a whole-document box", '<div style="display:grid">', "</div>", 0],
-] as const)("%s keeps two changed block children in separate runs", (_, start, end, offset) => {
-  const b = bridge(`${start}<p>A</p><p id="b">B</p><p>C</p><p id="d">D</p>${end}`);
-  const second = b.query("#b"),
-    fourth = b.query("#d");
-  b.mark(4 + offset, 1 + offset, 3 + offset);
-  expect(b.marked()).toHaveLength(2);
-  expect(b.labels()).toEqual([second.firstElementChild, fourth.firstElementChild]);
+  ["first in the document", "", "<p>Changed</p>", "<p>After</p>", 0],
+  ["holding an h1", "<p>Before</p>", "<h1>Title</h1>", "<p>After</p>", 1],
+  ["holding main", "<p>Before</p>", "<main><p>Changed</p></main>", "<p>After</p>", 1],
+  ["holding every part", "", "<p>Changed</p><p>Stable</p>", "", 0],
+] as const)("a marked box %s takes the label and bar", (_, before, content, after, index) => {
+  const html = `${before}<div data-recense-widget>${content}</div>${after}`;
+  const b = bridge(html);
+  const widget = b.query("[data-recense-widget]");
+  b.rect(widget, 50, 80, 160);
+  b.mark(htmlPartTexts(parseDocHtml(html)).length, index);
+  expect(b.labels()).toEqual([widget.firstChild]);
+  expect(b.marked()).toHaveLength(1);
+  expectStyles(b, required(b.marked()[0]), { left: "36px", top: "80px", height: "160px" });
 });
 
-test("a grid main keeps each heading's label and bar in its own run", () => {
-  const b = bridge('<main style="display:grid"><h2>First</h2><p>Stable</p><h3>Second</h3></main>');
-  const first = b.query("h2"),
-    second = b.query("h3");
-  b.rect(first, 80, 100, 40);
-  b.rect(second, 90, 300, 30);
-  b.mark(3, 0, 2);
-  expect(b.labels()).toEqual([first.firstElementChild, second.firstElementChild]);
-  expect(b.marked().map((bar) => [bar.style.top, bar.style.height])).toEqual([
-    ["100px", "40px"],
-    ["300px", "30px"],
-  ]);
-  for (const label of b.labels()) expectStyles(b, label, { margin: "0 0 14px" });
+test("an unmarked grid keeps its children in order when its layout changes after apply", () => {
+  const b = scrollPaneBridge('<main style="display:grid"><p>A</p><p>B</p><p>C</p><p>D</p></main>');
+  const main = b.query("main");
+  const children = [...main.children];
+  b.mark(4, 1, 3);
+  const labels = b.labels();
+  expect(labels).toEqual([children[1]?.firstChild, children[3]?.firstChild]);
+  expect([...main.children]).toEqual(children);
+  expect(b.marked()).toHaveLength(2);
+  main.style.display = "flex";
+  b.redrawAfterScroll(main);
+  expect(b.labels()).toEqual(labels);
+  expect(labels).toEqual([children[1]?.firstChild, children[3]?.firstChild]);
+  expect([...main.children]).toEqual(children);
+  expect(b.marked()).toHaveLength(2);
 });
 
 test("a flex-column pane keeps the label in the changed heading below its stable heading", () => {
@@ -776,155 +724,93 @@ test("a flex-column pane keeps the label in the changed heading below its stable
   expectStyles(b, required(b.marked()[0]), { top: "120px", height: "40px" });
 });
 
-test("a block card in a grid takes its label inside", () => {
-  const b = bridge(
-    '<main style="display:grid"><h2>Guide</h2><aside style="background:blue"><p>Changed</p></aside></main>',
-  );
-  b.mark(2, 1);
-  expect(b.labels()).toEqual([b.query("aside").firstElementChild]);
-  expect(b.query("main").children).toHaveLength(2);
-});
-
-test("in a flex body a heading takes its label inside and a flex card takes a floating label", () => {
-  const b = bridge(
-    '<body style="display:flex"><h3>Changed</h3><p>Stable</p><aside style="display:flex;border:1px solid"><p>Card</p></aside></body>',
-  );
-  const heading = b.query("h3"),
-    card = b.query("aside");
-  b.rect(heading, 40, 60, 30);
-  b.rect(card, 80, 220, 40);
-  b.mark(3, 0, 2);
-  expect(b.labels()).toEqual([heading.firstElementChild]);
-  expectStyles(b, required(b.labels()[0]), { margin: "0 0 14px" });
-  expect(heading.textContent).toBe("Changed");
-  expect(card.children).toHaveLength(1);
-  const hidden = required(card.previousElementSibling) as HTMLElement;
-  expect(hidden.childNodes).toHaveLength(0);
-  expect(hidden.shadowRoot).toBeNull();
-  expect(b.rootOf(hidden)?.childNodes).toHaveLength(1);
-  expect(b.rootOf(hidden)?.firstChild?.nodeValue).toBe("Changed in revision 2");
-  expectStyles(b, hidden, {
-    all: "initial",
-    position: "absolute",
-    width: "1px",
-    height: "1px",
-    overflow: "hidden",
-    clip: "rect(0 0 0 0)",
-    "white-space": "nowrap",
-  });
-  const floating = required(b.floatingLabels()[0]);
-  expect(floating.textContent).toBe("Changed in rev 2");
-  expectStyles(b, floating, {
-    position: "absolute",
-    left: "80px",
-    top: "194px",
-    background: light.background,
-    color: light.text,
-  });
-  expect(b.marked().map((bar) => [bar.style.top, bar.style.height])).toEqual([
-    ["60px", "30px"],
-    ["194px", "66px"],
-  ]);
-  expect(b.select(card)?.quote).toBe("Card");
-  b.mark(3, 0);
-  expect(b.floatingLabels()).toHaveLength(0);
-  expect(hidden.isConnected).toBe(false);
-});
-
-test("a flex summary takes a floating label and leaves its content intact", () => {
+test("a flex summary takes the label before its text", () => {
   const b = bridge('<details><summary style="display:flex">Fold</summary><p>Text</p></details>');
   b.mark(2, 0);
-  expect(b.query("summary").children).toHaveLength(0);
-  expect(b.rootOf(required(b.query("summary").previousElementSibling))?.firstChild?.nodeValue).toBe(
-    "Changed in revision 2",
-  );
-  expect(b.floatingLabels()).toHaveLength(1);
+  expect(b.labels()).toEqual([b.query("summary").firstChild]);
+  expect(b.query("summary").textContent).toBe("Fold");
 });
-
-test("a contents wrapper in block flow takes a sibling label before the paragraph", () => {
-  const b = bridge('<p>First</p><aside style="display:contents;background-color:red"><p>A</p><p>B</p></aside>');
-  b.rect(b.query("aside"), 0, 0, 0);
-  const paragraph = b.query("aside > p");
-  b.rect(paragraph, 60, 40, 20);
-  b.rect(b.query("aside > p + p"), 60, 100, 20);
-  b.mark(3, 1, 2);
-  expect(b.labels()).toEqual([paragraph.previousElementSibling]);
-  expect(b.labels()[0]?.parentElement).toBe(b.query("aside"));
-  expect(b.marked()).toHaveLength(1);
-  expectStyles(b, required(b.marked()[0]), { left: "46px", top: "0px", height: "120px" });
-});
-
-function tableDisplays(window: Window) {
-  // happy-dom drops table-cell and table-caption even from its own UA stylesheet.
-  const defaults = new Map<CSSStyleDeclaration, string>();
-  for (const el of window.document.querySelectorAll("td, th, caption"))
-    defaults.set(window.getComputedStyle(el), el.localName === "caption" ? "table-caption" : "table-cell");
-  const get = window.CSSStyleDeclaration.prototype.getPropertyValue;
-  vi.spyOn(window.CSSStyleDeclaration.prototype, "getPropertyValue").mockImplementation(function (
-    this: CSSStyleDeclaration,
-    name: string,
-  ) {
-    return get.call(this, name) || (name === "display" ? (defaults.get(this) ?? "") : "");
-  });
-}
 
 test.each([
-  ["summary", "<details><summary>Summary</summary></details>"],
-  ["caption", "<table><caption>Caption</caption></table>"],
-  ["td", "<table><tr><td>Cell</td></tr></table>"],
-  ["legend", "<fieldset><legend>Legend</legend></fieldset>"],
-])("a %s with a restricted insertion point keeps the label inside, even when hidden", (tag, html) => {
-  const b = bridge(html, tableDisplays);
-  const target = b.query(tag);
-  b.hidden.add(target);
+  ["p", "<p>Text</p>", 6],
+  ["h1", "<h1>Heading</h1>", 6],
+  ["h2", "<h2>Heading</h2>", 14],
+  ["h3", "<h3>Heading</h3>", 14],
+  ["h4", "<h4>Heading</h4>", 14],
+  ["h5", "<h5>Heading</h5>", 6],
+  ["h6", "<h6>Heading</h6>", 6],
+  ["li", "<ul><li>Item</li></ul>", 6],
+  ["td", "<table><tr><td>Cell</td></tr></table>", 6],
+] as const)("a %s takes the label as its first child with the text gap", (tag, html, gap) => {
+  const b = bridge(html);
   b.mark(1, 0);
-  expect(b.labels()).toEqual([target.firstElementChild]);
-  expectStyles(b, required(b.labels()[0]), { margin: "0 0 6px" });
-  expect(b.marked()).toHaveLength(0);
+  expect(b.labels()).toEqual([b.query(tag).firstChild]);
+  expectStyles(b, required(b.labels()[0]), { all: "initial", display: "block", margin: `0 0 ${gap}px` });
 });
 
-test("a changed cell in a table frame takes its label inside the cell", () => {
-  const b = bridge("<table><caption>First part</caption><tr><td>Changed</td></tr></table>", tableDisplays);
+test.each([
+  ["table", "<table data-recense-widget><tr><td>A</td><td>B</td></tr></table>", "td"],
+  ["captioned table", "<table data-recense-widget><caption>A</caption><tr><td>B</td></tr></table>", "caption"],
+  ["thead", "<table><thead data-recense-widget><tr><th>A</th><td>B</td></tr></thead></table>", "th"],
+  ["tbody", "<table><tbody data-recense-widget><tr><td>A</td><td>B</td></tr></tbody></table>", "td"],
+  ["tfoot", "<table><tfoot data-recense-widget><tr><td>A</td><td>B</td></tr></tfoot></table>", "td"],
+  ["tr", "<table><tr data-recense-widget><td>A</td><td>B</td></tr></table>", "td"],
+])("a marked %s puts the label inside its first caption or cell", (_, html, tag) => {
+  const b = bridge(html);
+  const widget = b.query("[data-recense-widget]");
+  b.rect(widget, 50, 80, 160);
   b.mark(2, 1);
-  expect(b.labels()).toEqual([b.query("td").firstElementChild]);
+  expect(b.labels()).toEqual([b.query(tag).firstChild]);
+  expectStyles(b, required(b.marked()[0]), { left: "36px", top: "80px", height: "160px" });
+});
+
+test("a paragraph's label folds and unfolds with it inside details", () => {
+  const b = scrollPaneBridge("<details><summary>Fold</summary><p>Paragraph</p></details>");
+  const details = b.query("details"),
+    target = b.query("p");
+  b.hidden.add(target);
+  b.mark(2, 1);
+  const label = required(b.labels()[0]);
+  expect(target.firstChild).toBe(label);
+  expect(b.query("summary").children).toHaveLength(0);
+  expect(b.marked()).toHaveLength(0);
+  details.setAttribute("open", "");
+  b.hidden.delete(target);
+  b.redrawAfterScroll(details);
+  expect(target.firstChild).toBe(label);
   expect(b.marked()).toHaveLength(1);
 });
 
-test("a sibling label inside closed details folds with its paragraph", () => {
-  const b = bridge("<details><summary>Fold</summary><p>Paragraph</p></details>");
-  const target = b.query("p");
-  b.hidden.add(target);
-  b.mark(2, 1);
-  expect(b.labels()).toEqual([target.previousElementSibling]);
-  expect(b.labels()[0]?.parentElement).toBe(b.query("details"));
-  expect(b.query("summary").children).toHaveLength(0);
-  expect(b.marked()).toHaveLength(0);
+test.each([
+  [
+    "its first direct summary",
+    "<details>Text<details><summary>Nested</summary></details><summary>Fold</summary></details>",
+    "body > details > summary",
+    3,
+  ],
+  ["itself without a summary", "<details>Text</details>", "details", 1],
+] as const)("a changed details part places the label inside %s", (_, html, selector, count) => {
+  const b = bridge(html);
+  b.mark(count, 0);
+  expect(b.labels()).toEqual([b.query(selector).firstChild]);
 });
 
-test("a paragraph hidden by its own display in a closed fold gets no sibling label", () => {
-  const b = bridge('<details><summary>Fold</summary><p style="display:none">Hidden</p></details>');
-  b.hidden.add(b.query("p"));
-  b.mark(2, 1);
-  b.query("details").setAttribute("open", "");
-  expect(b.labels()).toHaveLength(0);
-  expect(b.marked()).toHaveLength(0);
-});
-
-test("a hidden first target leaves the label before the next visible target", () => {
+test("a hidden first target leaves the label in the next visible target", () => {
   const b = bridge('<p style="display:none">Hidden</p><p id="visible">Visible</p>');
   b.hidden.add(b.query("p"));
   b.rect(b.query("#visible"), 60, 100, 30);
   b.mark(2, 0, 1);
-  expect(b.labels()).toEqual([b.query("#visible").previousElementSibling]);
+  expect(b.labels()).toEqual([b.query("#visible").firstChild]);
   expect(b.marked()).toHaveLength(1);
-  expectStyles(b, required(b.marked()[0]), { left: "46px", height: "130px" });
+  expectStyles(b, required(b.marked()[0]), { left: "46px", top: "100px", height: "30px" });
 });
 
-test("a hidden widget among visible siblings has no orphan label or bar", () => {
-  const b = bridge('<p>Before</p><aside style="display:flex"><p>Hidden</p></aside><p>After</p>');
-  b.hidden.add(b.query("aside"));
+test("a hidden widget keeps its label inside", () => {
+  const b = bridge('<p>Before</p><aside data-recense-widget style="display:none"><p>Hidden</p></aside><p>After</p>');
+  const widget = b.query("aside");
+  b.hidden.add(widget);
   b.mark(3, 1);
-  expect(b.labels()).toHaveLength(0);
+  expect(b.labels()).toEqual([widget.firstChild]);
   expect(b.marked()).toHaveLength(0);
 });
 
@@ -934,7 +820,7 @@ test("a nested list ends at the outer item's bottom", () => {
   b.rect(b.query("li li"), 80, 150, 30);
   b.mark(2, 0, 1);
   expect(b.marked()).toHaveLength(1);
-  expectStyles(b, required(b.marked()[0]), { top: "0px", height: "300px" });
+  expectStyles(b, required(b.marked()[0]), { top: "100px", height: "200px" });
 });
 
 test("label typography, accessible text and History paths match ChangedMarker", async () => {
@@ -942,9 +828,9 @@ test("label typography, accessible text and History paths match ChangedMarker", 
   const heading = b.query("h2");
   b.mark(1, 0);
   const host = required(b.labels()[0]);
-  expect(heading.previousSibling).toBe(host);
+  expect(heading.firstChild).toBe(host);
   expect(heading.textContent).toBe("Guide");
-  expect(heading.children).toHaveLength(0);
+  expect(heading.children).toHaveLength(1);
   const label = required(b.labelSpan(host));
   expectStyles(b, label, {
     display: "inline-flex",
@@ -998,76 +884,42 @@ test("label typography, accessible text and History paths match ChangedMarker", 
   });
 });
 
-test.each([
-  ["p", 20, -14],
-  ["p", 2, 6],
-  ["h1", 0, 6],
-  ["h3", 0, 14],
-  ["h5", 0, 6],
-  ["h6", 0, 6],
-  ["h4", 30, -16],
-  ["h2", 4, 14],
-])("the sibling label for %s preserves its %ipx top margin and collapses the gap", (tag, top, bottom) => {
-  const b = bridge(
-    `<style>${tag}:first-child {margin-top: 99px} div + ${tag} {margin-top:${top}px}</style><${tag}>Title</${tag}>`,
-  );
-  b.mark(1, 0);
-  expectStyles(b, required(b.labels()[0]), { "margin-top": `${top}px`, "margin-bottom": `${bottom}px` });
-});
-
-test.each([2, 20])("applying %i runs batches label insertion, margin reads, margin writes and redraw", (count) => {
-  const b = bridge(
-    `<style>p:nth-child(odd) {margin-top: 3%}</style>${"<p>Marked</p><p>Stable</p>".repeat(count)}` +
-      '<main style="display:grid"><aside style="display:flex"><p>Card</p></aside></main>',
-    (window) => {
-      vi.spyOn(window, "getComputedStyle");
-    },
-  );
-  const insert = vi.spyOn(b.window.Node.prototype, "insertBefore");
-  const property = vi.spyOn(b.window.CSSStyleDeclaration.prototype, "getPropertyValue");
+test.each([2, 20])("applying %i runs batches anchor reads, label writes, rect reads and bar writes", (count) => {
+  const b = bridge("<p>Marked</p><p>Stable</p>".repeat(count), (window) => {
+    vi.spyOn(window, "getComputedStyle");
+  });
+  const insert = vi.spyOn(b.window.Element.prototype, "prepend");
   const computed = vi.mocked(b.window.getComputedStyle);
   const visibility = vi.mocked(b.window.Element.prototype.checkVisibility);
   for (const spy of [computed, visibility, b.measure, b.setStyle]) spy.mockClear();
-  b.mark(count * 2 + 1, ...Array.from({ length: count + 1 }, (_, i) => i * 2));
+  b.mark(count * 2, ...Array.from({ length: count }, (_, i) => i * 2));
 
   const labels = b.labels(),
     bars = b.marked();
   expect(labels).toHaveLength(count);
-  expect(bars).toHaveLength(count + 1);
-  expect(b.floatingLabels()).toHaveLength(1);
-  const hosts = [...labels, required(b.query("aside").previousElementSibling)];
-  const drawing = [...bars, ...b.floatingLabels()];
+  expect(bars).toHaveLength(count);
   const insertions = insert.mock.invocationCallOrder.filter((_, i) =>
-    hosts.some((el) => el === insert.mock.calls[i]?.[0]),
+    labels.some((el) => el === insert.mock.calls[i]?.[0]),
   );
-  const marginReads = property.mock.invocationCallOrder.filter((_, i) => property.mock.calls[i]?.[0] === "margin-top");
-  const marginWrites = b.setStyle.mock.invocationCallOrder.filter(
-    (_, i) =>
-      labels.some((el) => el.style === b.setStyle.mock.contexts[i]) &&
-      b.setStyle.mock.calls[i]?.[0].startsWith("margin-"),
+  const labelWrites = b.setStyle.mock.invocationCallOrder.filter((_, i) =>
+    labels.some((el) => el.style === b.setStyle.mock.contexts[i]),
   );
   const barWrites = b.setStyle.mock.invocationCallOrder.filter((_, i) =>
-    drawing.some((el) => el.style === b.setStyle.mock.contexts[i]),
+    bars.some((el) => el.style === b.setStyle.mock.contexts[i]),
   );
-  expect(insertions).toHaveLength(count + 1);
-  expect(marginReads).toHaveLength(count);
-  expect(marginWrites).toHaveLength(3 * count);
-  expect(Math.max(...insertions)).toBeLessThan(Math.min(...marginReads));
-  expect(Math.max(...marginReads)).toBeLessThan(Math.min(...marginWrites));
+  expect(insertions).toHaveLength(count);
+  expect(labelWrites.length).toBeGreaterThanOrEqual(count);
+  expect(Math.max(...computed.mock.invocationCallOrder)).toBeLessThan(Math.min(...labelWrites));
   expect(Math.max(...b.measure.mock.invocationCallOrder)).toBeLessThan(Math.min(...barWrites));
-
   const log = [
     ...[
       ...computed.mock.invocationCallOrder,
       ...visibility.mock.invocationCallOrder,
       ...b.measure.mock.invocationCallOrder,
-      ...marginReads,
     ].map((order) => ({ order, phase: "read" })),
-    ...[...insertions, ...marginWrites, ...barWrites].map((order) => ({ order, phase: "write" })),
+    ...[...labelWrites, ...insertions, ...barWrites].map((order) => ({ order, phase: "write" })),
   ].sort((a, b) => a.order - b.order);
   expect(log.filter((entry, i) => entry.phase !== log[i - 1]?.phase).map(({ phase }) => phase)).toEqual([
-    "read",
-    "write",
     "read",
     "write",
     "read",
@@ -1095,7 +947,7 @@ function scrollPaneBridge(html: string, prepare?: (window: Window) => void) {
   return { ...b, redrawAfterScroll };
 }
 
-test("a scroll pane clips its bar and sibling label vertically to the border box", () => {
+test("a scroll pane clips its changed paragraph and bar vertically to the border box", () => {
   const b = scrollPaneBridge(
     `<section style="overflow:auto;overflow-y:auto;height:120px">${"<p>Paragraph</p>".repeat(20)}</section>`,
   );
@@ -1105,8 +957,6 @@ test("a scroll pane clips its bar and sibling label vertically to the border box
   const measure = required(b.measure.getMockImplementation());
   b.measure.mockImplementation(function (this: Element) {
     if (this === paragraph) return new b.window.DOMRect(48, 400 - pane.scrollTop, 80, 150);
-    if (this.parentElement === pane && this.localName === "div")
-      return new b.window.DOMRect(48, 374 - pane.scrollTop, 80, 20);
     return measure.call(this);
   });
   b.mark(20, 14);
@@ -1115,7 +965,7 @@ test("a scroll pane clips its bar and sibling label vertically to the border box
   pane.scrollTop = 288;
   b.redrawAfterScroll(pane);
   expect(b.marked()).toHaveLength(1);
-  expectStyles(b, required(b.marked()[0]), { left: "34px", top: "100px", height: "124px" });
+  expectStyles(b, required(b.marked()[0]), { left: "34px", top: "112px", height: "112px" });
   pane.scrollTop = 500;
   b.redrawAfterScroll(pane);
   expect(b.marked()).toHaveLength(0);
@@ -1219,7 +1069,7 @@ test("500 targets share 300 nested panes during apply and redraw", () => {
   expect(styled.mock.calls.length).toBeLessThanOrEqual(count + depth + 2);
   expect(parents.mock.calls.length).toBeLessThan(12 * (count + depth));
   const watched = observe.mock.calls.map(([el]) => el);
-  expect(watched).toHaveLength(count + depth + 3);
+  expect(watched).toHaveLength(count + depth + 2);
   expect(new Set(watched).size).toBe(watched.length);
   b.measure.mockClear();
   styled.mockClear();
@@ -1240,30 +1090,16 @@ test.each([false, true])(
     b.rect(pane, 400, 100, 120);
     b.rect(first, 400, clipped ? 60 : 150, 20);
     b.rect(second, 20, 300, 20);
-    const measure = required(b.measure.getMockImplementation());
-    b.measure.mockImplementation(function (this: Element) {
-      if (this.nextElementSibling === first) return new b.window.DOMRect(400, 124, 100, 20);
-      if (this.localName === "div" && this.nextElementSibling === second) return new b.window.DOMRect(20, 274, 100, 20);
-      return measure.call(this);
-    });
     b.mark(2, 0, 1);
     const anchor = clipped ? second : first;
-    expect(b.labels()).toEqual([anchor.previousElementSibling]);
-    expectStyles(b, required(b.labels()[0]), { "margin-left": "0px" });
-    expectStyles(b, required(b.marked()[0]), { left: "6px", top: clipped ? "274px" : "124px" });
+    expect(b.labels()).toEqual([anchor.firstChild]);
+    expectStyles(b, required(b.marked()[0]), { left: "6px", top: clipped ? "300px" : "150px" });
   },
 );
 
-test("an indented paragraph moves its sibling label right to the paragraph's flow edge", () => {
-  const b = bridge('<p style="margin-left:40px">Indented</p>');
-  b.rect(b.query("p"), 40, 60, 20);
-  b.mark(1, 0);
-  expectStyles(b, required(b.labels()[0]), { "margin-left": "40px" });
-});
-
-test("scrolling clips a floating label with its anchor while a later target keeps the bar visible", () => {
+test("scrolling past the anchor keeps the bar beside the visible part of its run", () => {
   const b = scrollPaneBridge(
-    '<main style="display:grid;overflow-x:clip;overflow-y:clip"><aside style="display:flex"><p>Card</p></aside><p>Later</p></main>',
+    '<main style="display:grid;overflow-x:clip;overflow-y:clip"><aside data-recense-widget style="display:flex"><p>Card</p></aside><p>Later</p></main>',
   );
   const pane = b.query("main"),
     card = b.query("aside");
@@ -1271,23 +1107,24 @@ test("scrolling clips a floating label with its anchor while a later target keep
   b.rect(card, 20, 90, 50);
   b.rect(b.query("main > p"), 55, 180, 25);
   b.mark(2, 0, 1);
-  const overlay = required(b.overlay());
-  b.rect(overlay, 8, 12, 0);
+  const label = required(b.labels()[0]);
+  expect(card.firstChild).toBe(label);
+  b.rect(required(b.overlay()), 8, 12, 0);
   b.redrawAfterScroll(pane);
-  expectStyles(b, required(b.floatingLabels()[0]), { left: "32px", top: "62px" });
-  expectStyles(b, required(b.marked()[0]), { left: "18px", top: "62px", height: "131px" });
+  expectStyles(b, required(b.marked()[0]), { left: "18px", top: "88px", height: "105px" });
   b.rect(card, 20, 30, 50);
   b.redrawAfterScroll(pane);
-  expect(b.floatingLabels()).toHaveLength(0);
   expectStyles(b, required(b.marked()[0]), { left: "33px", top: "168px", height: "25px" });
   b.rect(card, 20, 105, 50);
   b.redrawAfterScroll(pane);
-  expectStyles(b, required(b.floatingLabels()[0]), { left: "32px", top: "67px" });
+  expectStyles(b, required(b.marked()[0]), { left: "18px", top: "93px", height: "100px" });
+  expect(b.labels()).toEqual([label]);
+  expect(card.firstChild).toBe(label);
 });
 
 test("a table keeps its bar outside the pane as its left edge scrolls out of view", () => {
   const b = scrollPaneBridge(
-    '<p>Intro</p><div style="overflow-x:auto"><table><tr><td>Changed</td></tr></table><div style="width:800px"></div></div>',
+    '<p>Intro</p><div style="overflow-x:auto"><table data-recense-widget><tr><td>Changed</td></tr></table><div style="width:800px"></div></div>',
   );
   const pane = b.query("div"),
     table = b.query("table"),
@@ -1297,27 +1134,22 @@ test("a table keeps its bar outside the pane as its left edge scrolls out of vie
   const measure = required(b.measure.getMockImplementation());
   b.measure.mockImplementation(function (this: Element) {
     if (this === table) return new b.window.DOMRect(80 - pane.scrollLeft, 130, 400, 60);
-    if (this.nextElementSibling === table) return new b.window.DOMRect(80 - pane.scrollLeft, 104, 100, 20);
-    if (this.nextElementSibling === intro) return new b.window.DOMRect(80, 14, 100, 20);
     return measure.call(this);
   });
 
   b.mark(2, 1);
-  expect(b.labels()).toEqual([table.previousElementSibling]);
+  expect(b.labels()).toEqual([b.query("td").firstChild]);
   const label = required(b.labels()[0]);
-  expectStyles(b, label, { "margin-left": "0px" });
   expect(b.marked().map((bar) => bar.style.left)).toEqual(["66px"]);
   pane.scrollLeft = 100;
   b.redrawAfterScroll(pane);
   expect(b.marked().map((bar) => bar.style.left)).toEqual(["26px"]);
 
   expect(b.labels()).toEqual([label]);
-  expectStyles(b, label, { "margin-left": "0px" });
 
   // The intro anchors its own label even when the table sets the left edge of the bar.
   b.mark(2, 0, 1);
-  expect(b.labels()).toEqual([intro.previousElementSibling]);
-  expectStyles(b, required(b.labels()[0]), { "margin-left": "0px" });
+  expect(b.labels()).toEqual([intro.firstChild]);
   expect(b.marked().map((bar) => bar.style.left)).toEqual(["26px"]);
   pane.scrollLeft = 440;
   b.redrawAfterScroll(pane);
@@ -1367,15 +1199,15 @@ test("resize and nested scroll update only bar geometry in overlay coordinates",
     b.window.document.body,
     first,
     last,
-    label,
   ]);
   Object.defineProperty(b.window, "scrollX", { value: 15 });
   b.rect(overlay, 7, 12, 0);
   b.rect(first, 70, 90, 20);
-  b.rect(label, 70, 64, 20);
   b.rect(last, 80, 150, 20);
+  b.measure.mockClear();
   required(resize)();
-  expectStyles(b, bar, { left: "49px", top: "52px", height: "106px" });
+  expect(b.measure.mock.contexts).not.toContain(label);
+  expectStyles(b, bar, { left: "49px", top: "78px", height: "80px" });
   b.rect(last, -8, 130, 20);
   for (const target of [b.window, b.window.document, b.window.document.documentElement])
     target.dispatchEvent(new b.window.Event("scroll"));
@@ -1383,9 +1215,9 @@ test("resize and nested scroll update only bar geometry in overlay coordinates",
   pane.dispatchEvent(new b.window.Event("scroll"));
   pane.dispatchEvent(new b.window.Event("scroll"));
   expect(request).toHaveBeenCalledTimes(1);
-  expect(bar.style.height).toBe("106px");
+  expect(bar.style.height).toBe("80px");
   required(frame)(0);
-  expectStyles(b, bar, { left: "-22px", top: "52px", height: "86px" });
+  expectStyles(b, bar, { left: "-22px", top: "78px", height: "60px" });
   expect(b.labels()).toEqual([label]);
   expect(b.marked()).toEqual([bar]);
   b.mark(2);
@@ -1404,7 +1236,7 @@ test.each(["ResizeObserver", "requestAnimationFrame"])("draws at apply time with
   b.rect(b.query("p"), 44, 80, 25);
   b.mark(1, 0);
   b.query("main").dispatchEvent(new b.window.Event("scroll"));
-  expectStyles(b, required(b.marked()[0]), { left: "30px", height: "105px" });
+  expectStyles(b, required(b.marked()[0]), { left: "30px", top: "80px", height: "25px" });
 });
 
 function readingPosition(b: Bridge, shift: () => number) {
@@ -1435,7 +1267,7 @@ function readingPosition(b: Bridge, shift: () => number) {
 test("arriving and changing marks hold the current heading and fraction as the label moves", () => {
   const b = bridge("<p>Before</p><h2>Reading</h2><p>After</p><h2>Next</h2>");
   const position = readingPosition(b, () =>
-    b.labels().some((label) => label.nextElementSibling === b.query("p")) ? 26 : 0,
+    b.labels().some((label) => label.parentElement === b.query("p")) ? 26 : 0,
   );
   // The reading line (100px) is a quarter of the way from Reading to Next.
   for (const [index, scroll] of [
@@ -1447,16 +1279,16 @@ test("arriving and changing marks hold the current heading and fraction as the l
   }
 });
 
-test("regrouping marks in a filled widget on theme change holds the reading heading and fraction", () => {
+test("regrouping marks in a widget on theme change holds the reading heading and fraction", () => {
   const b = bridge(
-    "<style>[data-theme=dark] aside {background-color:blue}</style><p>Start</p>" +
-      "<aside><p>A</p><p>Stable</p><p>B</p></aside><h2>Reading</h2><h2>Next</h2>",
+    "<style>html[data-theme=dark] {--widget-display:block} aside {display:var(--widget-display, contents)}</style><p>Start</p>" +
+      "<aside data-recense-widget><p>A</p><p>Stable</p><p>B</p></aside><h2>Reading</h2><h2>Next</h2>",
   );
   const position = readingPosition(b, () => b.labels().length * 26);
   b.mark(6, 1, 3);
   expect(b.labels()).toHaveLength(2);
   expect(position()).toEqual({ scroll: 352, fraction: 0.25 });
   b.message({ type: "recense:theme", mode: "dark", scales: {}, tokens: {} });
-  expect(b.labels()).toEqual([b.query("aside").previousElementSibling]);
+  expect(b.labels()).toEqual([b.query("aside").firstChild]);
   expect(position()).toEqual({ scroll: 326, fraction: 0.25 });
 });

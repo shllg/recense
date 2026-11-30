@@ -4,7 +4,6 @@ import {
   body,
   bounds,
   createElement,
-  createText,
   documentElement,
   dom,
   elementCall,
@@ -30,17 +29,11 @@ type Target = {
   element: Element;
   flow: Element;
   pane: Element | null;
-  lifted: Element | null;
-  layoutParent: Element | null;
-  diagram?: Diagram;
 };
-type Placement = { anchor: Target; at: Element; kind: "sibling" | "inside" | "overlay" };
 type Run = {
   revision: number;
   targets: Target[];
-  placement?: Placement;
   label?: HTMLElement;
-  overlayLabel?: HTMLElement;
   bar?: HTMLElement;
 };
 type Pane = { x: boolean; y: boolean; parent: Element | null };
@@ -74,43 +67,10 @@ function important(element: HTMLElement, properties: Record<string, string>) {
   const style = styleOf(element);
   for (const [key, value] of Object.entries(properties)) styleCall("setProperty", style, key, value, "important");
 }
-function transparent(colour: string) {
-  if (!colour || colour === "transparent") return true;
-  // Computed RGB can use four comma-separated channels. Modern colour functions use a slash.
-  const alpha = colour.split("/")[1] ?? colour.split(",")[3];
-  return alpha !== undefined && Number.parseFloat(alpha) === 0;
-}
-const layouts = new Set(["flex", "inline-flex", "grid", "inline-grid", "table", "inline-table"]);
-function isBox(style: CSSStyleDeclaration) {
-  const value = (name: string) => styleCall("getPropertyValue", style, name);
-  const display = value("display");
-  if (display === "contents" || display === "none") return false;
-  const image = value("background-image");
-  const shadow = value("box-shadow");
-  if (
-    !transparent(value("background-color")) ||
-    (image && image !== "none") ||
-    (shadow && shadow !== "none") ||
-    layouts.has(display)
-  )
-    return true;
-  return ["top", "right", "bottom", "left"].some((side) => {
-    const border = `border-${side}-`;
-    const stroke = value(`${border}style`);
-    return (
-      !!stroke &&
-      stroke !== "none" &&
-      stroke !== "hidden" &&
-      Number.parseFloat(value(`${border}width`)) > 0 &&
-      !transparent(value(`${border}color`))
-    );
-  });
-}
-
 const blockFlow = new Set(["block", "flow-root", "list-item", "inline-block", "table-cell", "table-caption"]);
 const flowNames = new Set(["ul", "ol", "menu", "dl", "blockquote", "figure", "fieldset", "details"]);
 const parentOf = (el: Element): Element | null => nodeValue("parentElement", el);
-function ancestorLookup(boundary: Element, matches: (el: Element) => boolean, order: "nearest" | "outermost") {
+function ancestorLookup(boundary: Element | null, matches: (el: Element) => boolean, order: "nearest" | "outermost") {
   const lookup = memoize((el): Element | null => {
     if (el === boundary) return null;
     if (order === "nearest" && matches(el)) return el;
@@ -119,29 +79,6 @@ function ancestorLookup(boundary: Element, matches: (el: Element) => boolean, or
     return ancestor ?? (order === "outermost" && matches(el) ? el : null);
   });
   return lookup;
-}
-
-function frameElements(boundary: Element) {
-  const frames = new Set<Element>();
-  function add(el: Element | null) {
-    while (el && el !== boundary && !frames.has(el)) {
-      frames.add(el);
-      el = parentOf(el);
-    }
-  }
-  const nearestMain = ancestorLookup(boundary, (el) => htmlElement(el) && localName(el) === "main", "nearest");
-  for (const part of parts as Element[]) {
-    if (/^h[12]$/.test(localName(part))) add(part);
-    add(nearestMain(part));
-  }
-  // A main without parts can still frame a sibling's content.
-  for (const main of elementCall("querySelectorAll", boundary, "main")) if (htmlElement(main)) add(main);
-  const firstPath = new Set<Element>();
-  for (let el = parts[0] as Element | undefined | null; el && el !== boundary; el = parentOf(el)) firstPath.add(el);
-  let common = parts.at(-1) as Element | undefined | null;
-  while (common && common !== boundary && !firstPath.has(common)) common = parentOf(common);
-  add(common ?? null);
-  return frames;
 }
 
 const paneDisplays = new Set([...blockFlow, "flex", "inline-flex", "grid", "inline-grid"]);
@@ -184,29 +121,21 @@ function paneLookup(boundary: Element, computed: Computed) {
 
 function changeRuns(computed: Computed) {
   const boundary = body();
-  const frames = frameElements(boundary);
   const outerWidget = ancestorLookup(
-    boundary,
-    (el) => !frames.has(el) && htmlElement(el) && isBox(computed(el)),
+    null,
+    (el) =>
+      htmlElement(el) &&
+      elementCall("hasAttribute", el, "data-recense-widget") &&
+      styleCall("getPropertyValue", computed(el), "display") !== "contents",
     "outermost",
   );
   const outerFlow = ancestorLookup(boundary, (el) => htmlElement(el) && flowNames.has(localName(el)), "outermost");
-  const layoutParent = ancestorLookup(
-    documentElement(),
-    (el) => styleCall("getPropertyValue", computed(el), "display") !== "contents",
-    "nearest",
-  );
-  const labelSite = memoize((el): Element => {
-    const parent = parentOf(el);
-    return parent && !insideTargets.has(localName(el)) && liftParents.has(localName(parent)) ? labelSite(parent) : el;
-  });
   const { paneOf, childPane } = paneLookup(boundary, computed);
   const byPre = new Map(diagrams.map((diagram) => [diagram.pre, diagram]));
   const revisions = new Map(keptMarks.map(({ index, revision }) => [index, revision]));
   const blocks: { element: Element; revision: number }[] = [];
-  for (const [index, part] of parts.entries()) {
-    // With no enclosing widget, a part (including a widget itself) stands at its own position.
-    const element = outerWidget(nodeValue("parentElement", part) as Element) ?? (part as Element);
+  for (const [index, part] of (parts as Element[]).entries()) {
+    const element = outerWidget(part) ?? part;
     const revision = revisions.get(index) ?? 0;
     const previous = blocks.at(-1);
     if (previous?.element === element) previous.revision = Math.max(previous.revision, revision);
@@ -226,18 +155,12 @@ function changeRuns(computed: Computed) {
     }
     const diagram = byPre.get(source);
     const element = diagram?.host ?? source;
-    const parent = parentOf(source) as Element;
     const prePane = paneOf(source);
-    const hostPane = diagram ? childPane(parent) : null;
-    const site = labelSite(source);
-    const labelParent = parentOf(site);
+    const hostPane = diagram ? childPane(parentOf(source) as Element) : null;
     const target = {
       element,
       flow: outerFlow(element) ?? element,
-      diagram,
       pane: diagram?.host ? hostPane : prePane,
-      lifted: site === source ? null : site,
-      layoutParent: labelParent && layoutParent(labelParent),
     };
     run.targets.push(target);
     if (diagram) markedDiagrams.set(diagram, { run, target, alternatePane: diagram.host ? prePane : hostPane });
@@ -268,40 +191,17 @@ function historyIcon() {
   }
   return svg;
 }
-const liftParents = new Set([
-  "table",
-  "thead",
-  "tbody",
-  "tfoot",
-  "tr",
-  "colgroup",
-  "select",
-  "optgroup",
-  "ruby",
-  "picture",
-]);
-const insideTargets = new Set(["summary", "caption", "legend", "td", "th"]);
-function labelPlacement(run: Run, computed: Computed, view: ReturnType<typeof geometry>): Placement | undefined {
-  const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
-  const laid = visible ?? run.targets.find(({ element }) => view.laidOut(element));
-  const anchor = laid ?? (run.targets[0] as Target);
-  const at = anchor.lifted ?? anchor.element;
-  const parent = parentOf(at);
-  if (at === body() || !parent || parent === documentElement()) return;
-  const display = (el: Element) => styleCall("getPropertyValue", computed(el), "display");
-  if (!insideTargets.has(localName(at)) && anchor.layoutParent && blockFlow.has(display(anchor.layoutParent))) {
-    if (!laid && view.laidOut(parent)) {
-      if (
-        localName(parent) !== "details" ||
-        elementCall("hasAttribute", parent, "open") ||
-        display(anchor.element) === "none"
-      )
-        return;
-    }
-    return { anchor, at, kind: "sibling" };
-  }
-  const own = at !== anchor.diagram?.host && blockFlow.has(display(at));
-  return { anchor, at, kind: own ? "inside" : "overlay" };
+const tableContainers = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+function labelParent(run: Run, view: ReturnType<typeof geometry>) {
+  const anchor =
+    run.targets.find(({ element, pane }) => view.visibleRect(element, pane)) ??
+    run.targets.find(({ element }) => view.laidOut(element)) ??
+    (run.targets[0] as Target);
+  const el = anchor.element;
+  const tag = localName(el);
+  if (tag === "details") return elementCall("querySelector", el, ":scope > summary") ?? el;
+  if (tableContainers.has(tag)) return elementCall("querySelector", el, "caption, td, th");
+  return el;
 }
 
 const hiddenText = {
@@ -312,12 +212,12 @@ const hiddenText = {
   clip: "rect(0 0 0 0)",
   "white-space": "nowrap",
 };
-function labelSpan(revision: number, floating: boolean) {
+function labelSpan(revision: number) {
   const label = createElement("span");
   const { background, color } = themeMode === "dark" ? palettes.dark : palettes.light;
   important(label, {
     display: "inline-flex",
-    position: floating ? "absolute" : "relative",
+    position: "relative",
     "align-items": "center",
     gap: "5px",
     height: "20px",
@@ -340,28 +240,29 @@ function labelSpan(revision: number, floating: boolean) {
   write(window.Element.prototype, "textContent", visible, `Changed in rev ${revision}`);
   dom(window.Node.prototype, "appendChild", label, historyIcon());
   dom(window.Node.prototype, "appendChild", label, visible);
-  if (!floating) {
-    const accessible = createElement("span");
-    important(accessible, hiddenText);
-    write(window.Element.prototype, "textContent", accessible, `Changed in revision ${revision}`);
-    dom(window.Node.prototype, "appendChild", label, accessible);
-  }
+  const accessible = createElement("span");
+  important(accessible, hiddenText);
+  write(window.Element.prototype, "textContent", accessible, `Changed in revision ${revision}`);
+  dom(window.Node.prototype, "appendChild", label, accessible);
   return label;
 }
 
-function insertLabel(run: Run) {
-  if (!run.placement) return;
-  const { at, kind } = run.placement;
-  const host = createElement("div");
-  const floating = kind === "overlay";
-  important(host, floating ? { all: "initial", ...hiddenText } : { all: "initial", display: "block" });
-  const shadow = elementCall("attachShadow", host, { mode: "closed" });
-  const content = floating ? createText(`Changed in revision ${run.revision}`) : labelSpan(run.revision, false);
-  dom(window.Node.prototype, "appendChild", shadow, content);
-  const inside = kind === "inside";
-  const parent = inside ? at : (parentOf(at) as Element);
-  dom(window.Node.prototype, "insertBefore", parent, host, inside ? nodeValue("firstChild", at) : at);
-  run.label = host;
+function placeLabels(batch: Run[]) {
+  const view = geometry();
+  const placements = batch.map((run) => {
+    const parent = labelParent(run, view);
+    const gap = parent && /^h[234]$/.test(localName(parent)) ? 14 : 6;
+    return { run, parent, gap };
+  });
+  for (const { run, parent, gap } of placements) {
+    if (!parent) continue;
+    const host = createElement("div");
+    important(host, { all: "initial", display: "block", margin: `0 0 ${gap}px` });
+    const shadow = elementCall("attachShadow", host, { mode: "closed" });
+    dom(window.Node.prototype, "appendChild", shadow, labelSpan(run.revision));
+    elementCall("prepend", parent, host);
+    run.label = host;
+  }
 }
 
 function createOverlay() {
@@ -418,7 +319,6 @@ function runBounds(run: Run, view: ReturnType<typeof geometry>) {
   let left = Infinity,
     top = Infinity,
     bottom = -Infinity;
-  let floating: { left: number; top: number } | undefined;
   for (const target of run.targets) {
     const rect = view.visibleRect(target.element, target.pane);
     if (!rect) continue;
@@ -426,39 +326,8 @@ function runBounds(run: Run, view: ReturnType<typeof geometry>) {
     top = Math.min(top, rect.top);
     bottom = Math.max(bottom, rect.bottom);
     left = Math.min(left, visibleLeft);
-    if (run.placement?.kind === "overlay" && target === run.placement.anchor) {
-      floating = { left: visibleLeft, top: rect.top - 6 - 20 };
-      top = Math.min(top, floating.top);
-    }
   }
-  if (top === Infinity) return;
-  if (run.placement?.kind === "sibling" && run.label) {
-    const label = view.visibleRect(run.label, run.placement.anchor.pane);
-    if (label) top = Math.min(top, label.top);
-  }
-  return { left, top, bottom, floating };
-}
-
-function labelMargins(
-  run: Run,
-  computed: Computed,
-  view: ReturnType<typeof geometry>,
-): { host: HTMLElement; margins: Record<string, string> } | undefined {
-  if (!run.label || !run.placement) return;
-  const { at, kind, anchor } = run.placement;
-  if (kind === "overlay") return;
-  const gap = /^h[234]$/.test(localName(at)) ? 14 : 6;
-  if (kind === "inside") return { host: run.label, margins: { margin: `0 0 ${gap}px` } };
-  const top = Number.parseFloat(styleCall("getPropertyValue", computed(at), "margin-top")) || 0;
-  const left = view.rectOf(anchor.flow).left - view.rectOf(run.label).left;
-  return {
-    host: run.label,
-    margins: {
-      "margin-left": `${left}px`,
-      "margin-top": `${top}px`,
-      "margin-bottom": `${top >= gap ? gap - top : gap}px`,
-    },
-  };
+  if (top !== Infinity) return { left, top, bottom };
 }
 
 function redraw() {
@@ -468,19 +337,6 @@ function redraw() {
   const line = (themeMode === "dark" ? palettes.dark : palettes.light).line;
   const view = geometry();
   for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
-    if (box?.floating) {
-      if (!run.overlayLabel) {
-        run.overlayLabel = labelSpan(run.revision, true);
-        dom(window.Node.prototype, "appendChild", overlay.shadow, run.overlayLabel);
-      }
-      important(run.overlayLabel, {
-        left: `${box.floating.left - origin.left}px`,
-        top: `${box.floating.top - origin.top}px`,
-      });
-    } else if (run.overlayLabel) {
-      elementCall("remove", run.overlayLabel);
-      run.overlayLabel = undefined;
-    }
     if (!box) {
       if (run.bar) dom(window.Node.prototype, "removeChild", overlay.shadow, run.bar);
       run.bar = undefined;
@@ -525,18 +381,6 @@ function observe(el: Element | null, delta: 1 | -1) {
     el = panes.get(el)?.parent ?? null;
   }
 }
-function labelToObserve(run: Run) {
-  return run.placement?.kind === "inside" ? null : (run.label ?? null);
-}
-const computedStyles = () => memoize((el) => getComputedStyle.call(window, el));
-function placeLabels(batch: Run[], computed: Computed) {
-  const before = geometry();
-  for (const run of batch) run.placement = labelPlacement(run, computed, before);
-  for (const run of batch) insertLabel(run);
-  const after = geometry();
-  const margins = batch.map((run) => labelMargins(run, computed, after));
-  for (const entry of margins) if (entry) important(entry.host, entry.margins);
-}
 function applyChanged() {
   if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
   observed.clear();
@@ -548,10 +392,8 @@ function applyChanged() {
   markedDiagrams.clear();
   panes.clear();
   if (!keptMarks.length) return;
-  // Computed styles are live, including a target's margin after its label becomes its sibling.
-  const computed = computedStyles();
-  runs = changeRuns(computed);
-  placeLabels(runs, computed);
+  runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
+  placeLabels(runs);
   overlay ??= createOverlay();
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
@@ -563,7 +405,6 @@ function applyChanged() {
         observe(element, 1);
         observe(pane, 1);
       }
-      observe(labelToObserve(run), 1);
     }
   }
 }
@@ -575,21 +416,17 @@ export function diagramChanged(diagram: Diagram) {
     const { run, target } = marked;
     const previous = target.element;
     const previousPane = target.pane;
-    const previousLabel = labelToObserve(run);
     if (run.label) elementCall("remove", run.label);
-    if (run.overlayLabel) elementCall("remove", run.overlayLabel);
-    run.label = run.overlayLabel = undefined;
+    run.label = undefined;
     target.element = element;
     target.pane = marked.alternatePane;
     marked.alternatePane = previousPane;
     if (target.flow === previous) target.flow = element;
-    placeLabels([run], computedStyles());
+    placeLabels([run]);
     observe(element, 1);
     observe(target.pane, 1);
-    observe(labelToObserve(run), 1);
     observe(previous, -1);
     observe(previousPane, -1);
-    observe(previousLabel, -1);
   }
   redraw();
 }

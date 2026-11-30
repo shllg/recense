@@ -357,7 +357,10 @@ test.each(diagramDisplays)(
     expect(host?.tagName).toBe("DIV");
     expect(host?.shadowRoot).toBeNull();
     expect(host?.childNodes).toHaveLength(0);
-    const img = b.shadows[0]?.querySelector("img");
+    const shadow = b.shadows[0];
+    expect(Array.from(shadow?.childNodes ?? [], (node) => node.nodeName)).toEqual(["SLOT", "IMG"]);
+    expect(shadow?.querySelector("slot")?.name).toBe("");
+    const img = shadow?.querySelector("img");
     expect(img?.alt).toBe("Diagram");
     expect(img?.getAttribute("width")).toBe("480");
     expect(img?.getAttribute("height")).toBe("240");

@@ -169,6 +169,7 @@ export function placeDiagram(data: Record<string, unknown>) {
         ["height", "auto"],
       ] as const)
         styleCall("setProperty", imageStyle, name, value);
+      dom(window.Node.prototype, "appendChild", shadow, createElement("slot"));
       dom(window.Node.prototype, "appendChild", shadow, img);
       dom(window.Node.prototype, "insertBefore", nodeValue("parentNode", diagram.pre) as Node, host, diagram.pre);
       diagram.host = host;
