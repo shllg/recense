@@ -56,8 +56,8 @@ function bridge(html: string, prepare?: (window: Window) => void) {
   const shadows = vi.spyOn(window.Element.prototype, "attachShadow");
   const setStyle = vi.spyOn(window.CSSStyleDeclaration.prototype, "setProperty");
   const rects = new Map<Element, DOMRect>();
-  const rect = (element: Element, left: number, top: number, height: number) =>
-    rects.set(element, new window.DOMRect(left, top, 100, height));
+  const rect = (element: Element, left: number, top: number, height: number, width = 100) =>
+    rects.set(element, new window.DOMRect(left, top, width, height));
   const measure = vi.spyOn(window.Element.prototype, "getBoundingClientRect").mockImplementation(function (
     this: Element,
   ) {
@@ -563,12 +563,17 @@ test.each([2, 20])("a diagram swap replaces only its run's label and observation
 test("a hidden source shows its label when the diagram arrives", () => {
   const b = bridge('<style>pre.mermaid {display:none}</style><pre class="mermaid">graph TD; A--&gt;B</pre>');
   const pre = b.query("pre");
+  const visibility = vi.mocked(b.window.Element.prototype.checkVisibility);
   b.hidden.add(pre);
   b.mark(1, 0);
   expect(b.labels()).toEqual([pre.firstChild]);
   expect(b.marked()).toHaveLength(0);
+  expect(visibility.mock.contexts).not.toContain(pre.firstChild);
+  visibility.mockClear();
   b.message({ type: "recense:diagram", request: 1, index: 0, svg: "<svg/>", width: 100, height: 50 });
-  expect(b.labels()).toEqual([b.query("[data-recense-diagram]").firstChild]);
+  const label = b.query("[data-recense-diagram]").firstChild;
+  expect(b.labels()).toEqual([label]);
+  expect(visibility.mock.contexts).toContain(label);
   expect(b.marked()).toHaveLength(1);
   b.message({ type: "recense:diagram", request: 1, index: 0, svg: null });
   expect(b.labels()).toEqual([pre.firstChild]);
@@ -659,6 +664,32 @@ test("the outermost widget supplies the target for its own and nested parts", ()
   );
   b.mark(3, 0, 2);
   expect(b.labels()).toEqual([b.query("[data-recense-widget]").firstChild]);
+  expect(b.marked()).toHaveLength(1);
+});
+
+test("an unslotted label moves to the widget's first laid-out changed part", () => {
+  const b = bridge(
+    '<div data-recense-widget>Card<p slot="body">Stable</p><p>Hidden change</p>' +
+      '<h3 slot="body">First visible change</h3><p slot="body">Later change</p></div>',
+  );
+  const widget = b.query("[data-recense-widget]");
+  vi.mocked(b.window.Element.prototype.checkVisibility).mockImplementation(function (this: Element) {
+    return this.parentElement !== widget || this.hasAttribute("slot");
+  });
+  b.mark(5, 0, 2, 3, 4);
+  expect(b.labels()).toEqual([b.query("h3").firstChild]);
+  expectStyles(b, required(b.labels()[0]), { margin: "0 0 14px" });
+  expect(b.marked()).toHaveLength(1);
+});
+
+test.each(["canvas", "video", "details"])("a %s keeps its label when all changed parts are hidden", (tag) => {
+  const b = bridge(`<${tag} data-recense-widget><p>First</p><p>Second</p></${tag}>`);
+  const widget = b.query(tag);
+  vi.mocked(b.window.Element.prototype.checkVisibility).mockImplementation(function (this: Element) {
+    return this === widget || !widget.contains(this);
+  });
+  b.mark(2, 0, 1);
+  expect(b.labels()).toEqual([widget.firstChild]);
   expect(b.marked()).toHaveLength(1);
 });
 
@@ -762,6 +793,28 @@ test.each([
   b.mark(2, 1);
   expect(b.labels()).toEqual([b.query(tag).firstChild]);
   expectStyles(b, required(b.marked()[0]), { left: "36px", top: "80px", height: "160px" });
+});
+
+test("a marked table skips a 1 × 1 caption and keeps the first site when every cell is hidden", () => {
+  const b = bridge("<table data-recense-widget><caption>Title</caption><tr><td>Cell</td></tr></table>");
+  const caption = b.query("caption");
+  const cell = b.query("td");
+  b.rect(caption, 0, 0, 1, 1);
+  b.mark(2, 1);
+  expect(b.labels()).toEqual([cell.firstChild]);
+  b.hidden.add(cell);
+  b.mark(2, 1);
+  expect(b.labels()).toEqual([caption.firstChild]);
+});
+
+test("a marked table skips a hidden header cell even when the first laid-out cell is unchanged", () => {
+  const b = bridge(
+    '<table data-recense-widget><thead style="display:none"><tr><th>Header</th></tr></thead>' +
+      "<tbody><tr><td>Stable</td><td>Changed</td></tr></tbody></table>",
+  );
+  b.hidden.add(b.query("th"));
+  b.mark(3, 2);
+  expect(b.labels()).toEqual([b.query("td").firstChild]);
 });
 
 test("a paragraph's label folds and unfolds with it inside details", () => {
@@ -884,13 +937,16 @@ test("label typography, accessible text and History paths match ChangedMarker", 
   });
 });
 
-test.each([2, 20])("applying %i runs batches anchor reads, label writes, rect reads and bar writes", (count) => {
-  const b = bridge("<p>Marked</p><p>Stable</p>".repeat(count), (window) => {
+test.each([2, 20])("applying %i runs batches label insertion, render checks, moves and bar drawing", (count) => {
+  const b = bridge("<aside data-recense-widget><p>Marked</p></aside><p>Stable</p>".repeat(count), (window) => {
     vi.spyOn(window, "getComputedStyle");
   });
   const insert = vi.spyOn(b.window.Element.prototype, "prepend");
   const computed = vi.mocked(b.window.getComputedStyle);
   const visibility = vi.mocked(b.window.Element.prototype.checkVisibility);
+  visibility.mockImplementation(function (this: Element) {
+    return !(this.localName === "div" && this.parentElement?.localName === "aside");
+  });
   for (const spy of [computed, visibility, b.measure, b.setStyle]) spy.mockClear();
   b.mark(count * 2, ...Array.from({ length: count }, (_, i) => i * 2));
 
@@ -898,8 +954,14 @@ test.each([2, 20])("applying %i runs batches anchor reads, label writes, rect re
     bars = b.marked();
   expect(labels).toHaveLength(count);
   expect(bars).toHaveLength(count);
-  const insertions = insert.mock.invocationCallOrder.filter((_, i) =>
-    labels.some((el) => el === insert.mock.calls[i]?.[0]),
+  expect(insert.mock.contexts).toEqual([
+    ...b.window.document.querySelectorAll("aside"),
+    ...b.window.document.querySelectorAll("aside > p"),
+  ]);
+  const insertions = insert.mock.invocationCallOrder.slice(0, count);
+  const moves = insert.mock.invocationCallOrder.slice(count);
+  const renderChecks = visibility.mock.invocationCallOrder.filter((_, i) =>
+    labels.some((label) => label === visibility.mock.contexts[i]),
   );
   const labelWrites = b.setStyle.mock.invocationCallOrder.filter((_, i) =>
     labels.some((el) => el.style === b.setStyle.mock.contexts[i]),
@@ -908,6 +970,10 @@ test.each([2, 20])("applying %i runs batches anchor reads, label writes, rect re
     bars.some((el) => el.style === b.setStyle.mock.contexts[i]),
   );
   expect(insertions).toHaveLength(count);
+  expect(renderChecks).toHaveLength(count);
+  expect(moves).toHaveLength(count);
+  expect(Math.max(...insertions)).toBeLessThan(Math.min(...renderChecks));
+  expect(Math.max(...renderChecks)).toBeLessThan(Math.min(...moves));
   expect(labelWrites.length).toBeGreaterThanOrEqual(count);
   expect(Math.max(...computed.mock.invocationCallOrder)).toBeLessThan(Math.min(...labelWrites));
   expect(Math.max(...b.measure.mock.invocationCallOrder)).toBeLessThan(Math.min(...barWrites));
@@ -917,9 +983,11 @@ test.each([2, 20])("applying %i runs batches anchor reads, label writes, rect re
       ...visibility.mock.invocationCallOrder,
       ...b.measure.mock.invocationCallOrder,
     ].map((order) => ({ order, phase: "read" })),
-    ...[...labelWrites, ...insertions, ...barWrites].map((order) => ({ order, phase: "write" })),
+    ...[...labelWrites, ...insertions, ...moves, ...barWrites].map((order) => ({ order, phase: "write" })),
   ].sort((a, b) => a.order - b.order);
   expect(log.filter((entry, i) => entry.phase !== log[i - 1]?.phase).map(({ phase }) => phase)).toEqual([
+    "read",
+    "write",
     "read",
     "write",
     "read",

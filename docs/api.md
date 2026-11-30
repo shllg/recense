@@ -1430,10 +1430,14 @@ to source, the bridge selects its pane and places its run's label again. Other r
 The first target visible within its panes anchors the label. If all targets are clipped, the
 first laid-out target anchors it. If all are hidden, the first target anchors it. The label is
 the anchor's first child. A `details` anchor takes the label inside its first direct `summary`
-if it has one. A marked `table`, `thead`, `tbody`, `tfoot` or `tr` takes it inside its first
-`caption`, `td` or `th` in document order. A diagram host shows its label above the image
+if it has one. A marked `table`, `thead`, `tbody`, `tfoot` or `tr` uses the first laid-out
+`caption`, `td` or `th` in document order wider and taller than 1 px, or the first caption or
+cell if none qualifies. If the bar can draw but the label has no layout box, the bridge moves it
+to the start of the anchor's first other laid-out changed part, if one exists.
+A diagram host shows its label above the image
 through a slot. In a flex or grid widget the label is the first item. In a list item it sits
-at the item's text edge.
+at the item's text edge. A label inside a fixed-height block with hidden overflow takes space
+from the block's own text.
 
 The gap below the label is 14 px inside an h2, h3 or h4 and 6 px elsewhere. A closed shadow
 root holds the History icon, the visible `Changed in rev N` and the screen-reader text

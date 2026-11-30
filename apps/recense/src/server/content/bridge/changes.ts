@@ -27,6 +27,7 @@ import { holdPosition } from "./position.ts";
 type Mark = { index: number; revision: number };
 type Target = {
   element: Element;
+  changedParts: Element[];
   flow: Element;
   pane: Element | null;
 };
@@ -133,18 +134,24 @@ function changeRuns(computed: Computed) {
   const { paneOf, childPane } = paneLookup(boundary, computed);
   const byPre = new Map(diagrams.map((diagram) => [diagram.pre, diagram]));
   const revisions = new Map(keptMarks.map(({ index, revision }) => [index, revision]));
-  const blocks: { element: Element; revision: number }[] = [];
+  const blocks: { element: Element; revision: number; changedParts: Element[] }[] = [];
   for (const [index, part] of (parts as Element[]).entries()) {
     const element = outerWidget(part) ?? part;
     const revision = revisions.get(index) ?? 0;
-    const previous = blocks.at(-1);
-    if (previous?.element === element) previous.revision = Math.max(previous.revision, revision);
-    else blocks.push({ element, revision });
+    let block = blocks.at(-1);
+    if (!block || block.element !== element) {
+      block = { element, revision: 0, changedParts: [] };
+      blocks.push(block);
+    }
+    if (revision > 0) {
+      block.revision = Math.max(block.revision, revision);
+      block.changedParts.push(part);
+    }
   }
 
   const result: Run[] = [];
   let run: Run | undefined;
-  for (const { element: source, revision } of blocks) {
+  for (const { element: source, revision, changedParts } of blocks) {
     if (!revision) {
       run = undefined;
       continue;
@@ -159,6 +166,7 @@ function changeRuns(computed: Computed) {
     const hostPane = diagram ? childPane(parentOf(source) as Element) : null;
     const target = {
       element,
+      changedParts,
       flow: outerFlow(element) ?? element,
       pane: diagram?.host ? hostPane : prePane,
     };
@@ -192,15 +200,18 @@ function historyIcon() {
   return svg;
 }
 const tableContainers = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
-function labelParent(run: Run, view: ReturnType<typeof geometry>) {
-  const anchor =
-    run.targets.find(({ element, pane }) => view.visibleRect(element, pane)) ??
-    run.targets.find(({ element }) => view.laidOut(element)) ??
-    (run.targets[0] as Target);
-  const el = anchor.element;
+function labelParent(el: Element, view: ReturnType<typeof geometry>) {
   const tag = localName(el);
   if (tag === "details") return elementCall("querySelector", el, ":scope > summary") ?? el;
-  if (tableContainers.has(tag)) return elementCall("querySelector", el, "caption, td, th");
+  if (tableContainers.has(tag)) {
+    const sites = elementCall("querySelectorAll", el, "caption, td, th");
+    for (const site of sites) {
+      if (!view.laidOut(site)) continue;
+      const { width, height } = view.rectOf(site);
+      if (width > 1 && height > 1) return site;
+    }
+    return sites[0];
+  }
   return el;
 }
 
@@ -249,19 +260,28 @@ function labelSpan(revision: number) {
 
 function placeLabels(batch: Run[]) {
   const view = geometry();
+  const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
   const placements = batch.map((run) => {
-    const parent = labelParent(run, view);
-    const gap = parent && /^h[234]$/.test(localName(parent)) ? 14 : 6;
-    return { run, parent, gap };
+    const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
+    const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
+    const parent = labelParent(anchor.element, view);
+    const fallback = visible && anchor.changedParts.find((part) => part !== parent && view.laidOut(part));
+    return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
   });
-  for (const { run, parent, gap } of placements) {
+  for (const { run, parent, margin } of placements) {
     if (!parent) continue;
     const host = createElement("div");
-    important(host, { all: "initial", display: "block", margin: `0 0 ${gap}px` });
+    important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
     dom(window.Node.prototype, "appendChild", shadow, labelSpan(run.revision));
     elementCall("prepend", parent, host);
     run.label = host;
+  }
+  const moves = placements.filter(({ run, visible }) => visible && run.label && !laidOut(run.label));
+  for (const { run, fallback, margin, fallbackMargin } of moves) {
+    if (!fallback || !run.label) continue;
+    if (fallbackMargin !== margin) important(run.label, { margin: fallbackMargin });
+    elementCall("prepend", fallback, run.label);
   }
 }
 

@@ -307,7 +307,8 @@ States. A part that can be in one of these states shows it:
 - Changes since an earlier revision show as `ChangedMarker` ("Changed in rev N", "revision N" for
   screen readers) with a violet line. A closed Details or glossary fold whose block changed shows
   the marker in its summary until it opens. HTML docs draw the same 2 px violet line 12 px left
-  of the text, with one unbroken bar per run and one bar beside a changed widget. The same label
+  of the text, with one unbroken bar per run. A box counts as one widget only when the doc marks
+  it with `data-recense-widget`. A change inside it puts one bar beside the whole box. The same label
   sits at the top of the changed block, 6 px above its text or 14 px above the text of an h2, h3 or h4.
 - Callouts (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`): notes in `--info-fg` on
   `--bg-sunken`, orange warnings in `--warning-fg` on `--warning-bg` (`styles/prose.css`). The label
