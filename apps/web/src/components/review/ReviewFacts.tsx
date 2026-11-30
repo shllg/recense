@@ -203,14 +203,20 @@ export function ReviewFacts({
       </span>
     ),
     Commits: commits && (
-      <span>
+      <span className="whitespace-nowrap">
         <Icon icon={GitCommitHorizontal} size={13} className="inline" /> {commits}
       </span>
     ),
-    Lines: total && <LineTotals counts={total} />,
-    Files: files !== undefined && <span>{files ? `${files} ${plural(files, "file")}` : "no code changes"}</span>,
+    Lines: total && (
+      <span className="whitespace-nowrap">
+        <LineTotals counts={total} />
+      </span>
+    ),
+    Files: files !== undefined && (
+      <span className="whitespace-nowrap">{files ? `${files} ${plural(files, "file")}` : "no code changes"}</span>
+    ),
     Docs: !!docCount && (
-      <span>
+      <span className="whitespace-nowrap">
         {docCount} {plural(docCount, "doc")}
       </span>
     ),
