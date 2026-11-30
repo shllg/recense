@@ -117,9 +117,11 @@ differs from a principle, that rule describes today's code and stays until an is
 - `.em-app` is an `h-dvh` column: top bar (`--topbar-h`), content, and on a review the Send bar
   (at least `--sendbar-h`; 52 px on the phone), then the phone tab bar. At regular density the
   top bar is 48 px and the Send bar 56 px.
-- On desktop and tablet the review header fits one line. The title truncates, followed by agent
-  status, state badges, the revision picker, ⋯, Approve and Send. The ⋯ menu starts with Comment
-  on review, Download… and Review details…, followed by the review's existing actions.
+- On desktop and tablet the review header normally fits one line. The title truncates, followed by
+  agent status, state badges, the revision picker, ⋯, Approve and Send. On a narrow tablet, if the
+  status and badges would leave the title less than 7.5rem, the revision picker and actions move to
+  a second row. The ⋯ menu starts with Comment on review, Download… and Review details…, followed
+  by the review's existing actions.
 - On desktop and tablet the bottom Send bar shows when there are unsent comments or an instruction
   draft. When the bar is hidden, pressing Send in the header opens it and focuses Instructions.
   The instructions shortcut also opens and focuses the field. An opened empty bar closes with

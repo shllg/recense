@@ -2,7 +2,7 @@ import type { FileView, ReviewView, RevisionView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render as renderUI, screen, waitFor, within } from "@testing-library/react";
-import { createRef, type ReactNode } from "react";
+import { createRef, type ReactNode, type Ref } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { relativeTime, wakeTime } from "../../lib/time.ts";
 import type { DiffCounts } from "../diff/presentation.ts";
@@ -165,12 +165,14 @@ function mount({
   phone = false,
   seq = 2,
   title = metadata.title,
+  actionsSlot,
 }: {
   metadata?: ReviewView;
   loaded?: RevisionView;
   phone?: boolean;
   seq?: number;
   title?: string;
+  actionsSlot?: Ref<HTMLDivElement>;
 } = {}) {
   const onRevisionChange = vi.fn();
   const titleRef = createRef<HTMLHeadingElement>();
@@ -184,6 +186,7 @@ function mount({
         ready={metadata.newestRevision}
         phone={phone}
         titleRef={titleRef}
+        actionsSlot={actionsSlot}
         onRevisionChange={onRevisionChange}
       />
       {!phone && <ReviewFacts review={metadata} revision={loaded} counts={new Map()} />}
@@ -887,7 +890,7 @@ test.each([false, true])("a timed snooze is a pill in the wrapping meta line (ph
     expect(pill.nextElementSibling?.nextElementSibling?.textContent).toBe("Agent waiting");
     expect(pill.parentElement).toBe(screen.getByText("Workshop").parentElement);
   } else expect(pill.previousElementSibling).toBe(screen.getByText("Agent waiting").parentElement);
-  expect(pill.parentElement?.classList.contains("flex-wrap")).toBe(phone);
+  expect(pill.parentElement?.classList.contains("flex-wrap")).toBe(true);
 });
 
 test.each([
@@ -1081,8 +1084,19 @@ test.each([2, 1])("off the phone the picker stays in the header line with its fu
   expect(metaRow.contains(picker)).toBe(false);
   const titleRow = screen.getByRole("heading", { level: 1 }).parentElement as HTMLElement;
   expect(titleRow.contains(picker)).toBe(true);
-  expect(titleRow.classList.contains("flex-wrap")).toBe(false);
+  expect(titleRow.classList.contains("flex-wrap")).toBe(true);
   expect(titleRow.classList.contains("items-center")).toBe(true);
+});
+
+test("off the phone the header wraps, keeps the title at least 7.5rem wide and aligns the actions last", () => {
+  const actionsSlot = createRef<HTMLDivElement>();
+  mount({ metadata: contextReview, actionsSlot });
+  const row = screen.getByRole("region", { name: "Review header" });
+  const title = within(row).getByRole("heading", { level: 1 });
+  expect(row.classList.contains("flex-wrap")).toBe(true);
+  expect(title.classList.contains("min-w-[7.5rem]")).toBe(true);
+  expect(row.lastElementChild).toBe(actionsSlot.current);
+  expect(actionsSlot.current?.classList.contains("ml-auto")).toBe(true);
 });
 
 test("the phone picker opens the same newest-first menu", async () => {

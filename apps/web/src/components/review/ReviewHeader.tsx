@@ -47,12 +47,15 @@ export function ReviewHeader(props: HeaderProps) {
       {phone ? (
         <PhoneHeader {...props} agentStatus={agentStatus} />
       ) : (
-        <section aria-label="Review header" className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+        <section
+          aria-label="Review header"
+          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap"
+        >
           <h1
             ref={titleRef}
             tabIndex={-1}
             title={review.title}
-            className="m-0 min-w-0 flex-1 truncate text-[17px] font-semibold leading-[1.3] tracking-[-0.01em] text-fg-1"
+            className="m-0 min-w-[7.5rem] max-w-full flex-[1_1_7.5rem] truncate text-[17px] font-semibold leading-[1.3] tracking-[-0.01em] text-fg-1"
           >
             {review.title}
           </h1>
@@ -60,7 +63,7 @@ export function ReviewHeader(props: HeaderProps) {
           {review.state !== "open" && <StateBadge state={review.state} />}
           {review.snoozed && <SnoozeBadge until={review.snoozedUntil} now={now} />}
           <RevisionPicker review={review} seq={seq} onChange={onRevisionChange} />
-          <div ref={actionsSlot} className="shrink-0" />
+          <div ref={actionsSlot} className="ml-auto shrink-0" />
         </section>
       )}
       {review.importedAt && (
