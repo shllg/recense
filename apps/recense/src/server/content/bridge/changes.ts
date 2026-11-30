@@ -76,7 +76,8 @@ let level: ChangeLevel = "full";
 let runs: Run[] = [];
 const quietTargets = new Map<Element, Run>();
 const descriptions = new Map<Element, Description>();
-let activeRun: Run | undefined;
+let activeBlock: Element | null = null;
+let touchFocus = false;
 let quietLabel: HTMLElement | undefined;
 const markedDiagrams = new Map<Diagram, { run: Run; target: Target; alternatePane: Element | null }>();
 const panes = new Map<Element, Pane>();
@@ -408,7 +409,7 @@ function runBounds(run: Run, view: ReturnType<typeof geometry>) {
 // Keep the transient label in the existing bar overlay, outside the document's selectable text.
 function placeQuietLabel() {
   if (!quietLabel || !overlay) return;
-  const bar = activeRun?.bar;
+  const bar = activeBlock && quietTargets.get(activeBlock)?.bar;
   const box = bar && bounds(bar);
   if (!box || box.bottom <= 0 || box.top >= window.innerHeight) {
     important(quietLabel, { display: "none" });
@@ -422,15 +423,17 @@ function placeQuietLabel() {
   important(quietLabel, { left: `${left - origin.left}px`, top: `${top - origin.top}px` });
 }
 
-function showQuietLabel(target: EventTarget | null) {
+function quietBlock(target: EventTarget | null) {
   let element = target instanceof window.Element ? target : null;
-  let run: Run | undefined;
-  while (element && !run) {
-    run = quietTargets.get(element);
-    element = parentOf(element);
-  }
-  if (activeRun === run) return;
-  activeRun = run;
+  while (element && !quietTargets.has(element)) element = parentOf(element);
+  return element;
+}
+
+function showQuietLabel(block: Element | null) {
+  const previous = activeBlock && quietTargets.get(activeBlock);
+  const run = block && quietTargets.get(block);
+  activeBlock = block;
+  if (previous === run) return;
   if (quietLabel) elementCall("remove", quietLabel);
   quietLabel = undefined;
   if (!run || !overlay) return;
@@ -446,27 +449,39 @@ function showQuietLabel(target: EventTarget | null) {
 }
 
 export const hideQuietLabel = () => showQuietLabel(null);
+export const resumeChangeFocus = () => {
+  touchFocus = false;
+};
 export function onChangeFocus(event: FocusEvent) {
-  if (level === "quiet")
-    showQuietLabel(event.type === "focusout" ? event.relatedTarget : read(window.Event.prototype, "target", event));
+  if (level === "quiet" && !touchFocus)
+    showQuietLabel(
+      quietBlock(event.type === "focusout" ? event.relatedTarget : read(window.Event.prototype, "target", event)),
+    );
 }
 
 export function onChangePointer(event: PointerEvent) {
   if (level !== "quiet" || !quietTargets.size) return;
   const touch = event.pointerType === "touch" || event.pointerType === "pen";
+  if (event.type === "pointerdown") {
+    touchFocus = touch || matchMedia.call(window, "(hover: none)").matches;
+    return;
+  }
   const target = read(window.Event.prototype, "target", event);
   if (event.type === "pointerup") {
     if (event.button !== 0) return;
     if (!touch && !matchMedia.call(window, "(hover: none)").matches) return;
+    touchFocus = true;
+    const selection = dom(window.Document.prototype, "getSelection", document);
+    if (selection && !read(window.Selection.prototype, "isCollapsed", selection)) return;
     if (
       target instanceof window.Element &&
       elementCall("closest", target, "a, button, summary, input, select, textarea, [contenteditable], [role=button]")
-    )
+    ) {
+      if (quietBlock(target) !== activeBlock) hideQuietLabel();
       return;
-    const selection = dom(window.Document.prototype, "getSelection", document);
-    if (selection && !read(window.Selection.prototype, "isCollapsed", selection)) return;
+    }
   } else if (touch || !matchMedia.call(window, "(hover: hover) and (pointer: fine)").matches) return;
-  showQuietLabel(event.type === "pointerout" ? event.relatedTarget : target);
+  showQuietLabel(quietBlock(event.type === "pointerout" ? event.relatedTarget : target));
 }
 
 function redraw() {
@@ -540,7 +555,7 @@ function applyChanged() {
   observed.clear();
   if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
   quietTargets.clear();
-  activeRun = undefined;
+  activeBlock = null;
   quietLabel = undefined;
   runs = [];
   markedDiagrams.clear();
@@ -579,6 +594,7 @@ export function diagramChanged(diagram: Diagram) {
     if (level === "quiet") {
       quietTargets.delete(previous);
       quietTargets.set(element, run);
+      if (activeBlock === previous) activeBlock = element;
     }
     observe(element, 1);
     observe(target.pane, 1);

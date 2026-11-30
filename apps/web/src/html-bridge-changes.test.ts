@@ -509,7 +509,8 @@ test("Quiet paints thin bars and reveals a visible label only in the overlay; Of
   point("p:last-child", "pointerup", "pen");
   expect(label()).toBe("Changed in rev 3");
   point("button", "pointerup", "touch");
-  expect(label()).toBe("Changed in rev 3");
+  expect(label()).toBeUndefined();
+  point("p:last-child", "pointerup", "touch");
   expect(b.select(b.query("p span"))).toMatchObject({ quote: "First" });
   point("p", "pointerup", "touch");
   expect(label()).toBe("Changed in rev 3");
@@ -525,6 +526,30 @@ test("Quiet paints thin bars and reveals a visible label only in the overlay; Of
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 2", "Changed in rev 3"]);
   for (const host of b.labels()) expectStyles(b, required(b.labelSpan(host)), { height: "20px" });
   for (const bar of b.marked()) expectStyles(b, bar, { width: "2px" });
+});
+
+test("in an HTML doc a link tap keeps the Quiet label only inside the tapped block, even within one run", () => {
+  const b = bridge('<p>First <a href="#first">Link</a></p><p>Second <a href="#second">Link</a></p>');
+  b.message({
+    type: "recense:changed",
+    level: "quiet",
+    parts: 2,
+    marks: [0, 1].map((index) => ({ index, revision: 2 })),
+  });
+  const overlay = required(b.rootOf(required(b.overlay())));
+  const tap = (selector: string) => {
+    const target = b.query(selector);
+    for (const type of ["pointerdown", "pointerup"])
+      target.dispatchEvent(new b.window.PointerEvent(type, { bubbles: true, pointerType: "touch" }));
+    if (target.localName === "a") target.focus();
+  };
+  tap("p");
+  const label = required(overlay.querySelector("span"));
+  tap("p a");
+  expect(overlay.querySelector("span")).toBe(label);
+  tap("p + p a");
+  expect(overlay.querySelector("span")).toBeNull();
+  expect(b.window.document.activeElement).toBe(b.query("p + p a"));
 });
 
 test("Quiet describes each run at its Full label site and preserves the widget's first child", () => {
@@ -1916,6 +1941,35 @@ test.each([
     expect(Math.abs(textTop() - 100)).toBeLessThanOrEqual(1);
   },
 );
+
+test("a 26px Full label in a scale(2) pane holds the reading line when the document cannot scroll", () => {
+  const b = bridge(
+    '<section style="height:160px; overflow-y:auto; transform:scale(2)"><p>Changed</p><p>Reading</p></section>',
+  );
+  const marks = { type: "recense:changed", parts: 2, marks: [{ index: 0, revision: 2 }] };
+  b.message({ ...marks, level: "quiet" });
+  const pane = b.query("section"),
+    changed = b.query("p"),
+    current = b.query("p + p");
+  const text = required(current.firstChild);
+  Object.defineProperty(b.window, "innerHeight", { value: 400 });
+  stubScrolling(b, pane);
+  pane.scrollTop = 40;
+  vi.spyOn(b.window.HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this === pane ? 160 : 0;
+  });
+  const textTop = () => 2 * (90 + (changed.firstElementChild ? 26 : 0) - pane.scrollTop);
+  b.measure.mockImplementation(function (this: Element) {
+    return new b.window.DOMRect(0, this === current ? textTop() : 0, 200, this === pane ? 320 : 32);
+  });
+  stubCaretPositions(b, () => text, 0);
+  vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(() => current.getBoundingClientRect());
+  expect(textTop()).toBe(100);
+  b.message({ ...marks, level: "full" });
+  expect(b.labels()).toEqual([changed.firstElementChild]);
+  expect(Math.abs(textTop() - 100)).toBeLessThanOrEqual(1);
+  expect(pane.scrollTop).toBe(66);
+});
 
 test("arriving and changing marks hold the current heading and fraction as the label moves", () => {
   const b = bridge("<p>Before</p><h2>Reading</h2><p>After</p><h2>Next</h2>");

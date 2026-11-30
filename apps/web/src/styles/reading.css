@@ -333,12 +333,12 @@
     background: var(--bg-reading);
     opacity: 0;
   }
-  .em-reading-block:focus-within > .em-reading-block__overlay,
+  .em-reading-block__overlay[data-focused],
   .em-reading-block__overlay[data-tapped] {
     opacity: 1;
   }
   @media (hover: hover) and (pointer: fine) {
-    .em-reading-block:hover > .em-reading-block__overlay {
+    .em-reading-block__overlay[data-hovered] {
       opacity: 1;
     }
   }

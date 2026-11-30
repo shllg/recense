@@ -1,6 +1,14 @@
 import { resolveDocLink } from "../../../../../../packages/core/src/links.ts";
 import { startGlossary } from "./card.ts";
-import { changed, hideQuietLabel, onChangeFocus, onChangeLayout, onChangePointer, onChangeScroll } from "./changes.ts";
+import {
+  changed,
+  hideQuietLabel,
+  onChangeFocus,
+  onChangeLayout,
+  onChangePointer,
+  onChangeScroll,
+  resumeChangeFocus,
+} from "./changes.ts";
 import { diagrams } from "./diagram-source.ts";
 import { checkDiagramModes, placeDiagram, scanDiagrams } from "./diagrams.ts";
 import {
@@ -86,8 +94,9 @@ listen(window, "message", (event) => {
   }
 });
 listen(document, "mouseup", capture);
-for (const type of ["pointerover", "pointerout", "pointerup"] as const)
+for (const type of ["pointerdown", "pointerover", "pointerout", "pointerup"] as const)
   listen(document, type, onChangePointer, { capture: true, passive: true });
+for (const type of ["pointercancel", "click", "keydown"] as const) listen(document, type, resumeChangeFocus, true);
 for (const type of ["focusin", "focusout"] as const) listen(document, type, onChangeFocus, true);
 listen(window, "blur", hideQuietLabel);
 listen(document, "keyup", capture);

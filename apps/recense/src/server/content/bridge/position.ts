@@ -326,14 +326,19 @@ export function holdTextPosition(change: () => void, isLabelHost: (element: Elem
     for (const [node, top] of ancestors) {
       const shift = anchor.currentTop() - anchor.top;
       if (shift === 0) break;
-      const boxShift = node === scrollRoot ? 0 : bounds(node).top - top;
-      const own = shift - boxShift;
+      const box = node === scrollRoot ? null : bounds(node);
+      const own = shift - (box ? box.top - top : 0);
       if (own === 0) continue;
-      if (node !== scrollRoot) {
+      let scale = 1;
+      if (box) {
         const overflowY = styleCall("getPropertyValue", getComputedStyle.call(window, node), "overflow-y");
         if (!["auto", "scroll", "overlay"].includes(overflowY)) continue;
+        if (node instanceof window.HTMLElement) {
+          const ratio = box.height / read(window.HTMLElement.prototype, "offsetHeight", node);
+          if (ratio > 0 && Number.isFinite(ratio)) scale = ratio;
+        }
       }
-      scrollTo(elementValue("scrollTop", node) + own, node);
+      scrollTo(elementValue("scrollTop", node) + own / scale, node);
     }
   } else change();
   if (pinnedPosition) {

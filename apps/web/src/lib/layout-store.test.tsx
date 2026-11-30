@@ -86,25 +86,41 @@ test.each([1, 64])(
   },
 );
 
-test("a change-level subscriber keeps its reading anchor and ignores other layout choices", () => {
-  const rendered = vi.fn();
-  const view = render(<ChangeLevelReader onRender={rendered} />);
-  const block = screen.getByText("full");
-  const pane = block.parentElement as HTMLElement;
-  pane.scrollTop = 180;
-  vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => {
-    // In-flow labels above this paragraph occupy 40px in Full.
-    return new DOMRect(0, (block.textContent === "full" ? 160 : 120) - pane.scrollTop, 200, 50);
-  });
-  rendered.mockClear();
-  act(() => layoutStore.update({ wrap: true }));
-  expect(rendered).not.toHaveBeenCalled();
-  for (const level of ["quiet", "off", "full"] as const) {
-    act(() => setChangeLevel(level));
-    expect(view.getByText(level)).toBe(block);
-    expect(block.getBoundingClientRect().top).toBe(-20);
-  }
-});
+test.each(["local", "storage", "storage after a snapshot read"])(
+  "%s change levels keep the subscriber's reading anchor",
+  (source) => {
+    const rendered = vi.fn();
+    const view = render(<ChangeLevelReader onRender={rendered} />);
+    const block = screen.getByText("full");
+    const pane = block.parentElement as HTMLElement;
+    pane.scrollTop = 180;
+    vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => {
+      // In-flow labels above this paragraph occupy 40px in Full.
+      return new DOMRect(0, (block.textContent === "full" ? 160 : 120) - pane.scrollTop, 200, 50);
+    });
+    rendered.mockClear();
+    act(() => layoutStore.update({ wrap: true }));
+    expect(rendered).not.toHaveBeenCalled();
+    for (const level of ["quiet", "off", "full"] as const) {
+      act(() => {
+        if (source === "local") setChangeLevel(level);
+        else {
+          localStorage.setItem(layoutKey, JSON.stringify({ ...layoutStore.getSnapshot(), changes: level }));
+          if (source === "storage after a snapshot read") {
+            expect(layoutStore.getSnapshot().changes).toBe(level);
+            // A full-layout consumer can subscribe between its render and the storage event.
+            const unsubscribe = layoutStore.subscribe(() => {});
+            expect(layoutStore.getChangeLevel()).toBe(block.textContent);
+            unsubscribe();
+          }
+          window.dispatchEvent(new StorageEvent("storage", { key: layoutKey, storageArea: localStorage }));
+        }
+      });
+      expect(view.getByText(level)).toBe(block);
+      expect(Math.abs(block.getBoundingClientRect().top + 20)).toBeLessThanOrEqual(1);
+    }
+  },
+);
 
 test("empty storage starts at Narrow, persists it and returns to Narrow after removal", () => {
   const store = createLayoutStore();

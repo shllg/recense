@@ -122,31 +122,35 @@ test("changed runs restart for each group and subsection", () => {
   expect(within(summary).queryByText(/Changed in/)).toBeNull();
 });
 
+function mountChangedReader(surface: string, blocks: RenderedBlock[]) {
+  const props = {
+    reviewId: id,
+    revision: 2,
+    changedBlocks: blocks.map(({ id }) => ({ blockId: id, revision: 2 })),
+    threads: [],
+  };
+  const doc = { path: "seed.md", kind: "markdown" as const, blocks };
+  return mount(
+    surface === "writeup" ? (
+      <Writeup {...props} writeup={{ sections: [{ key: "overview", label: "Overview", topic: null, blocks }] }} />
+    ) : (
+      <DocView
+        {...props}
+        docs={[doc]}
+        openDoc={doc}
+        search={{ tab: "docs", doc: doc.path }}
+        targeted={false}
+        onOpenDoc={() => {}}
+      />
+    ),
+  );
+}
+
 test.each(["writeup", "markdown"])(
   "%s switches all change marks in place and reveals Quiet labels by touch",
   (surface) => {
     const blocks = [block, { ...block, id: "overview-22222222", text: "sprout", html: "<p>sprout</p>" }];
-    const props = {
-      reviewId: id,
-      revision: 2,
-      changedBlocks: blocks.map(({ id }) => ({ blockId: id, revision: 2 })),
-      threads: [],
-    };
-    const doc = { path: "seed.md", kind: "markdown" as const, blocks };
-    const { container } = mount(
-      surface === "writeup" ? (
-        <Writeup {...props} writeup={{ sections: [{ key: "overview", label: "Overview", topic: null, blocks }] }} />
-      ) : (
-        <DocView
-          {...props}
-          docs={[doc]}
-          openDoc={doc}
-          search={{ tab: "docs", doc: doc.path }}
-          targeted={false}
-          onOpenDoc={() => {}}
-        />
-      ),
-    );
+    const { container } = mountChangedReader(surface, blocks);
     const all = (selector: string) => container.querySelectorAll(selector);
     expect(all(".em-reading-block__change.w-0\\.5")).toHaveLength(2);
     expect(all(".em-reading-block__marker")).toHaveLength(1);
@@ -170,7 +174,8 @@ test.each(["writeup", "markdown"])(
     tap(first);
     const button = required(second.closest(".em-reading-block")?.querySelector("button"));
     tap(button);
-    expect(tapped()).toBe(overlays[0]);
+    expect(tapped()).toBeNull();
+    tap(first);
     const selection = required(document.getSelection());
     selection.selectAllChildren(second);
     tap(second);
@@ -187,9 +192,40 @@ test.each(["writeup", "markdown"])(
   },
 );
 
+test.each(["writeup", "markdown"])(
+  "%s keeps a Quiet label for a link inside its block and hides it for other controls",
+  (surface) => {
+    const { container } = mountChangedReader(surface, [
+      { ...block, text: "seed link", html: '<p>seed <a href="#seed">link</a></p>' },
+      { ...block, id: "overview-22222222", text: "sprout", html: "<p>sprout</p>" },
+    ]);
+    act(() => setChangeLevel("quiet"));
+    const [first, second] = container.querySelectorAll<HTMLElement>(".em-reading-block");
+    const link = screen.getByRole("link", { name: "link" });
+    const button = within(required(second)).getByRole("button", { name: "Comment on block" });
+    const shown = () =>
+      container.querySelectorAll(".em-reading-block__overlay:is([data-tapped], [data-focused], [data-hovered])");
+    const tap = (target: HTMLElement) => {
+      fireEvent.pointerDown(target, { pointerType: "touch" });
+      fireEvent.pointerUp(target, { pointerType: "touch" });
+      target.focus();
+    };
+    tap(link);
+    expect(shown()).toHaveLength(0);
+    tap(screen.getByText("seed"));
+    const label = required(first?.querySelector(".em-reading-block__overlay"));
+    tap(link);
+    expect(Array.from(shown())).toEqual([label]);
+    tap(button);
+    expect(shown()).toHaveLength(0);
+    fireEvent.click(button);
+    expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
+  },
+);
+
 test.each(["tap", "focus", "hover"])(
-  "Quiet label placement on %s clears sticky headers and uses the gap above a visible block",
-  (input) => {
+  "a Quiet label shown by %s stays below the sticky headers while its tall block scrolls",
+  async (input) => {
     const { container } = mount(
       <div data-reading-scroll>
         <div className="em-review-tabs" />
@@ -198,41 +234,70 @@ test.each(["tap", "focus", "hover"])(
           <QuietChangeLabel revision={2} />
           <p>Reading</p>
         </div>
+        <div className="em-reading-block">
+          <QuietChangeLabel revision={2} />
+          <p>Later</p>
+        </div>
       </div>,
     );
     const query = (selector: string) => required(container.querySelector<HTMLElement>(selector));
     const rect = (top: number, height: number) => new DOMRect(0, top, 390, height);
-    vi.spyOn(query("[data-reading-scroll]"), "getBoundingClientRect").mockReturnValue(rect(20, 700));
+    const scroller = query("[data-reading-scroll]");
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(rect(20, 700));
     vi.spyOn(query(".em-review-tabs"), "getBoundingClientRect").mockReturnValue(rect(20, 40));
     const bar = vi.spyOn(query(".em-doc-bar"), "getBoundingClientRect").mockReturnValue(rect(60, 48));
-    const block = vi.spyOn(query(".em-reading-block"), "getBoundingClientRect").mockReturnValue(rect(-300, 1000));
+    const block = vi
+      .spyOn(query(".em-reading-block"), "getBoundingClientRect")
+      .mockImplementation(() => rect(200 - scroller.scrollTop, 1000));
     const label = query(".em-reading-block__overlay");
-    vi.spyOn(label, "getBoundingClientRect").mockReturnValue(rect(0, 16));
+    const measured = vi.spyOn(label, "getBoundingClientRect").mockReturnValue(rect(0, 16));
+    const hidden = vi.spyOn(query(".em-reading-block:last-child .em-reading-block__overlay"), "getBoundingClientRect");
     const target = query("p");
-    const show = () => {
-      if (input === "tap") fireEvent.pointerUp(target, { pointerType: "touch" });
-      if (input === "focus") fireEvent.focusIn(target);
-      if (input === "hover") fireEvent.pointerOver(target, { pointerType: "mouse" });
-    };
+    if (input === "tap") fireEvent.pointerUp(target, { pointerType: "touch" });
+    if (input === "focus") fireEvent.focusIn(target);
     if (input === "hover") {
       const media = window.matchMedia("(hover: hover) and (pointer: fine)");
       vi.spyOn(media, "matches", "get").mockReturnValue(true);
       vi.spyOn(window, "matchMedia").mockReturnValue(media);
+      fireEvent.pointerOver(target, { pointerType: "mouse" });
     }
-    show();
-    if (input === "tap") expect(label.hasAttribute("data-tapped")).toBe(true);
-    // The label starts 16px above the block. Its translated top must be the doc bar's bottom.
-    expect(label.style.translate).toBe("0 424px");
-    fireEvent.scroll(query("[data-reading-scroll]"));
-    expect(block).toHaveBeenCalledTimes(1);
-    bar.mockReturnValue(rect(0, 0));
-    show();
-    expect(label.style.translate).toBe("0 376px");
-    block.mockReturnValue(rect(200, 80));
-    show();
+    expect(measured).toHaveBeenCalledOnce();
     expect(label.style.translate).toBe("");
+    scroller.scrollTop = 300;
+    fireEvent.scroll(scroller);
+    fireEvent.scroll(scroller);
+    expect(block).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    // The label's unshifted top is now -116px. A 224px shift puts it at the doc bar's bottom.
+    expect(label.style.translate).toBe("0 224px");
+    expect(measured).toHaveBeenCalledTimes(2);
+    bar.mockReturnValue(rect(0, 0));
+    fireEvent.scroll(scroller);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(label.style.translate).toBe("0 176px");
+    expect(hidden).not.toHaveBeenCalled();
   },
 );
+
+test("scrolling measures no Quiet labels when none are shown, including a dismissal before the frame", async () => {
+  const { container } = mount(
+    <div className="em-reading-block">
+      <QuietChangeLabel revision={2} />
+      <p>Reading</p>
+    </div>,
+  );
+  const label = required(container.querySelector(".em-reading-block__overlay"));
+  const measured = vi.spyOn(label, "getBoundingClientRect");
+  fireEvent.scroll(document);
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(measured).not.toHaveBeenCalled();
+  fireEvent.pointerUp(screen.getByText("Reading"), { pointerType: "touch" });
+  expect(measured).toHaveBeenCalledOnce();
+  fireEvent.scroll(document);
+  fireEvent.pointerUp(document.body, { pointerType: "touch" });
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(measured).toHaveBeenCalledTimes(1);
+});
 
 test.each(["mouseup", "keyup"])("collapsing a selection on %s retires its comment prompt", (event) => {
   const { container } = mount(
