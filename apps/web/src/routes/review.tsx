@@ -905,12 +905,13 @@ function LoadedReview({
     viewedCount: diffFiles.filter((file) => file.viewed === "viewed").length,
   };
   const ready = Math.max(published, review.newestRevision);
+  const downloadHref = reviewDownloadPath(review.id, seq, [], { theme });
   const downloadReturnFocus = useReviewFrameActions(
     blocked
       ? undefined
       : {
           onCommentReview: revision ? commentOnReview : undefined,
-          downloadHref: reviewDownloadPath(review.id, seq, [], { theme }),
+          downloadHref,
           onDownload,
         },
   );
@@ -1001,13 +1002,18 @@ function LoadedReview({
                         opensDialog: true,
                         onSelect: commentOnReview,
                       },
-                      {
-                        label: "Download…",
-                        icon: FileDown,
-                        disabled: !revision,
-                        opensDialog: true,
-                        onSelect: () => setDownloadOpen(true),
-                      },
+                      onDownload
+                        ? { label: "Download…", icon: FileDown, opensDialog: true, onSelect: onDownload }
+                        : {
+                            label: "Download…",
+                            icon: FileDown,
+                            asChild: true,
+                            children: (
+                              <a href={downloadHref} download>
+                                Download…
+                              </a>
+                            ),
+                          },
                       { label: "Review details…", icon: Info, opensDialog: true, onSelect: () => setDetailsOpen(true) },
                     ]
                   : undefined

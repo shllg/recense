@@ -160,7 +160,7 @@ export function ReviewFacts({
       .filter(Boolean)
       .join(" → ");
   const total = revision ? reviewLineTotals(revision, counts) : null;
-  const files = revision?.files.length;
+  const files = revision?.files.filter((file) => file.role === "diff").length;
   const docCount = revision?.docs.length;
   const rows: Record<string, ReactNode> = {
     Machine: (

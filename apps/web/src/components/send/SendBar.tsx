@@ -97,8 +97,10 @@ export function SendBar({
   const approveTrigger = useRef<HTMLButtonElement>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
   const agentNow = useRef(agent);
+  const phoneNow = useRef(phone);
   useLayoutEffect(() => {
     agentNow.current = agent;
+    phoneNow.current = phone;
   });
   const sendTrigger = useRef<HTMLButtonElement>(null);
   const slot = !phone && headerActions;
@@ -288,7 +290,7 @@ export function SendBar({
     } catch {
       // The mutation retains the error for the inline alert.
     } finally {
-      if (kind === "go" && !phone) focusDesktop.current = true;
+      if (kind === "go" && !phoneNow.current) focusDesktop.current = true;
       submitting.current = false;
       finishReviewSend(reviewId);
     }

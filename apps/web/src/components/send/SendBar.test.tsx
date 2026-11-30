@@ -865,6 +865,24 @@ test("a header slot keeps the empty Send bar off screen, and restores focus on C
   expect(document.activeElement).toBe(send);
 });
 
+test("a failed phone Send focuses Instructions after widening to the desktop header", async () => {
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const props = { reviewId, revision: 3, newestRevision: 3, unsentCount: 1 };
+  const { rerender } = mount({ ...props, phone: true });
+  fireEvent.click(button("Send"));
+  fireEvent.click(button("Send 1 comment on revision 3"));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  fireEvent.click(button("Close"));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send feedback" })).toBeNull());
+  rerender(<Bar {...props} withHeader />);
+  expect(input().disabled).toBe(true);
+  await act(async () => pending.reject(new Error("Synthetic failure")));
+  await screen.findByRole("alert");
+  await waitFor(() => expect(input().disabled).toBe(false));
+  expect(document.activeElement).toBe(input());
+});
+
 test("an unsent comment or a stored draft reveals the bar and a failed header Send stays visible", async () => {
   const props = { reviewId, revision: 3, newestRevision: 3, withHeader: true };
   const { rerender } = mount(props);
