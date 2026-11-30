@@ -136,18 +136,23 @@ export function createLayoutStore() {
     // A render may already have refreshed the cache before this event was delivered.
     notify();
   };
+  function subscribe(listener: () => void, refresh: boolean) {
+    const first = listeners.size === 0;
+    if (first) window.addEventListener("storage", onStorage);
+    listeners.add(listener);
+    // The first subscriber catches writes while disconnected. Full snapshots also
+    // reconcile on each subscription to catch writes since their render-time storage read.
+    if (first || refresh) reconcile();
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+    };
+  }
   return {
     getSnapshot,
-    subscribe(listener: () => void) {
-      if (listeners.size === 0) window.addEventListener("storage", onStorage);
-      listeners.add(listener);
-      // Catch writes that happened between the render's first read and subscription.
-      reconcile();
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) window.removeEventListener("storage", onStorage);
-      };
-    },
+    getChangeLevel: () => snapshot.changes,
+    subscribe: (listener: () => void) => subscribe(listener, true),
+    subscribeLevel: (listener: () => void) => subscribe(listener, false),
     update(patch: LayoutPatch) {
       const next = { ...getSnapshot(), ...patch };
       next.inboxWidth = Math.min(520, Math.max(220, next.inboxWidth));
@@ -168,13 +173,12 @@ export function useLayoutPreferences() {
   return useSyncExternalStore(layoutStore.subscribe, layoutStore.getSnapshot, () => defaultLayout);
 }
 
-const currentLevel = () => layoutStore.getSnapshot().changes;
 export function useChangeLevel() {
-  return useSyncExternalStore(layoutStore.subscribe, currentLevel, () => defaultLayout.changes);
+  return useSyncExternalStore(layoutStore.subscribeLevel, layoutStore.getChangeLevel, () => defaultLayout.changes);
 }
 
 export function setChangeLevel(changes: ChangeLevel) {
-  if (changes === currentLevel()) return;
+  if (changes === layoutStore.getSnapshot().changes) return;
   const scroller = document.querySelector<HTMLElement>("[data-reading-scroll]");
   // Heading IDs inside prose can resemble app IDs. Anchor on the app's own leaf blocks or frame.
   // Use cards on a comments-only surface; an HTML frame's container can itself contain cards.

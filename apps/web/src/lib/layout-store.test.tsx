@@ -59,6 +59,33 @@ function ChangeLevelReader({ onRender }: { onRender: () => void }) {
   );
 }
 
+function Level() {
+  return <output>{useChangeLevel()}</output>;
+}
+
+test.each([1, 64])(
+  "%i level subscribers share storage reads on mount, local update and cross-tab notification",
+  (count) => {
+    localStorage.setItem(layoutKey, JSON.stringify({ changes: "off" }));
+    const getItem = vi.spyOn(localStorage, "getItem");
+    const ids = Array.from({ length: count }, (_, index) => `block-${index}`);
+    render(ids.map((id) => <Level key={id} />));
+    expect(screen.getAllByText("off")).toHaveLength(count);
+    expect(getItem).toHaveBeenCalledTimes(1);
+    getItem.mockClear();
+    act(() => setChangeLevel("quiet"));
+    expect(screen.getAllByText("quiet")).toHaveLength(count);
+    expect(getItem.mock.calls.length).toBeLessThanOrEqual(2);
+    getItem.mockClear();
+    act(() => {
+      localStorage.removeItem(layoutKey);
+      window.dispatchEvent(new StorageEvent("storage", { key: layoutKey, storageArea: localStorage }));
+    });
+    expect(screen.getAllByText("full")).toHaveLength(count);
+    expect(getItem).toHaveBeenCalledTimes(1);
+  },
+);
+
 test("a change-level subscriber keeps its reading anchor and ignores other layout choices", () => {
   const rendered = vi.fn();
   const view = render(<ChangeLevelReader onRender={rendered} />);

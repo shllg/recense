@@ -1413,10 +1413,13 @@ the same target form a block. The block takes the highest revision among its mar
 Consecutive marked blocks of the same revision form a run.
 
 In Full, each visible run gets one 2 px violet bar spanning its visible targets. In Quiet the
-bar is 1 px wide at 55% opacity. Hovering over a target with a fine pointer or tapping it shows
-the revision label in the overlay at the run's top edge, inside the viewport. Tapping elsewhere
-dismisses it. Interactive controls and taps ending a text selection keep their usual behaviour.
-Quiet inserts no label into the document flow. Off retains the marks and draws nothing. Switching
+bar is 1 px wide at 55% opacity. Hovering over a target with a fine pointer, focusing within
+it or tapping it shows a 16 px tall revision label with an opaque background in the overlay at
+the run's top edge, inside the viewport. The label hides when the fine pointer or focus leaves
+the run, on a tap elsewhere, on frame window blur and on `recense:clear-selection`. Interactive controls
+and taps ending a text selection keep their usual behaviour. Each Quiet run has visually hidden
+screen-reader text `Changed in revision N` at its label site, outside the document flow.
+Off retains the marks and draws nothing. Switching
 levels preserves reading position. The bar sits 12 px to
 the left of the leftmost visible flow edge, down to the space available at the document's left
 edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
@@ -1458,9 +1461,10 @@ If either ResizeObserver or requestAnimationFrame is unavailable, the marks stil
 
 Both looks use inline important styles and a fixed palette from the last applied `recense:theme`
 mode, defaulting to light (also for custom pages and light-only docs). Light uses line
-`oklch(0.6 0.16 295)`, label background `oklch(0.97 0.02 295)` and text `oklch(0.44 0.14 295)`.
-Dark uses `oklch(0.7 0.13 295)` for line and text and `oklch(0.6 0.16 295 / 0.14)` for the
-background. A doc's own CSS or markup can still hide marks or show look-alike
+`oklch(0.6 0.16 295)`, label background `oklch(0.97 0.02 295)` in both Full and Quiet, and
+text `oklch(0.44 0.14 295)`. Dark uses `oklch(0.7 0.13 295)` for line and text,
+`oklch(0.6 0.16 295 / 0.14)` for the Full label background and opaque `oklch(0.26 0.04 295)`
+for the Quiet overlay label. A doc's own CSS or markup can still hide marks or show look-alike
 ones, so marks are a reading aid, not proof.
 
 HTML diagrams use `<pre class="mermaid">` in both recense's look and custom pages. Only

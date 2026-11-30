@@ -1,7 +1,9 @@
 import {
   body,
   bounds,
+  createRange,
   documentElement,
+  dom,
   elementCall,
   elementValue,
   integer,
@@ -10,6 +12,8 @@ import {
   namespace,
   nodeType,
   post,
+  rangeCall,
+  read,
   renderedParent,
   scroller,
 } from "./dom.ts";
@@ -35,8 +39,9 @@ export const scrollTo = (top: number, container: Node = scroller()) =>
     top,
     behavior: "instant",
   });
+const readingLine = () => Math.round(window.innerHeight / 4);
 function measure(previous?: View): View {
-  const line = Math.round(window.innerHeight / 4);
+  const line = readingLine();
   const bodyElement = body();
   const end =
     Math.max(
@@ -246,5 +251,55 @@ export function holdPosition(change: () => void, changed = true) {
   change();
   if (held && held.heading !== null)
     goTo({ ...held, heading: held.heading, label: (headings[held.heading] as (typeof headings)[number]).label });
+  schedulePosition();
+}
+
+function textAtReadingLine() {
+  const proto = window.Document.prototype;
+  const line = readingLine();
+  for (const x of [0.5, 0.25, 0.75]) {
+    const left = window.innerWidth * x;
+    let range: Range | null = null;
+    if (typeof proto.caretPositionFromPoint === "function") {
+      const caret = dom(proto, "caretPositionFromPoint", document, left, line);
+      if (!caret) continue;
+      const node = read(window.CaretPosition.prototype, "offsetNode", caret);
+      if (nodeType(node) !== 3) continue;
+      range = createRange();
+      rangeCall("setStart", range, node, read(window.CaretPosition.prototype, "offset", caret));
+      rangeCall("collapse", range, true);
+    } else if (typeof proto.caretRangeFromPoint === "function") {
+      range = dom(proto, "caretRangeFromPoint", document, left, line);
+    }
+    if (!range) continue;
+    const node = read(window.Range.prototype, "startContainer", range);
+    if (nodeType(node) !== 3 || dom(window.Node.prototype, "getRootNode", node) !== document) continue;
+    const rect = rangeCall("getBoundingClientRect", range);
+    if (rect.height > 0 && rect.top - rect.height <= line && rect.bottom + rect.height >= line)
+      return { range, node, top: rect.top };
+  }
+}
+
+// A level switch can add in-flow labels within the current section. A live text range
+// follows the same characters across that change, including when the browser also anchors scroll.
+export function holdTextPosition(change: () => void) {
+  if (pinnedPosition) {
+    if (!laidOut(documentElement()) || samePosition(position(measure()), landing as Position))
+      return holdPosition(change);
+    releasePin();
+  }
+  const anchor = textAtReadingLine();
+  if (!anchor) return holdPosition(change);
+  const containers: Node[] = [];
+  for (let node = renderedParent(anchor.node); node; node = renderedParent(node)) {
+    if (nodeType(node) === 1 && elementValue("scrollTop", node) !== 0) containers.push(node);
+  }
+  if (!containers.length) return holdPosition(change);
+  change();
+  for (const container of containers) {
+    const delta = rangeCall("getBoundingClientRect", anchor.range).top - anchor.top;
+    if (!delta) break;
+    scrollTo(elementValue("scrollTop", container) + delta, container);
+  }
   schedulePosition();
 }

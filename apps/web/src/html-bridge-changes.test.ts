@@ -9,6 +9,7 @@ import {
   type HTMLElement,
   type HTMLSpanElement,
   type Node,
+  type Range,
   type ShadowRoot,
   Window,
 } from "happy-dom";
@@ -468,7 +469,7 @@ test("invalid messages and non-parent sources leave the previous marks untouched
   expect(b.labels()).toEqual([label]);
 });
 
-test("Quiet paints thin bars and reveals a text label only in the overlay; Off and Full replace it", () => {
+test("Quiet paints thin bars and reveals a visible label only in the overlay; Off and Full replace it", () => {
   const b = bridge("<p><span>First</span><button>Action</button></p><p>Middle</p><p>Last</p>", (window) => {
     const media = window.matchMedia("(min-width: 0px)");
     Object.defineProperty(media, "matches", { value: true });
@@ -483,7 +484,7 @@ test("Quiet paints thin bars and reveals a text label only in the overlay; Off a
     ],
   };
   b.message({ ...message, level: "quiet" });
-  expect(b.labels()).toEqual([]);
+  expect(b.labels().map(b.labelText)).toEqual([undefined, undefined]);
   expect(b.marked()).toHaveLength(2);
   for (const bar of b.marked()) expectStyles(b, bar, { width: "1px", opacity: "0.55" });
   const overlay = required(b.rootOf(required(b.overlay())));
@@ -524,6 +525,70 @@ test("Quiet paints thin bars and reveals a text label only in the overlay; Off a
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 2", "Changed in rev 3"]);
   for (const host of b.labels()) expectStyles(b, required(b.labelSpan(host)), { height: "20px" });
   for (const bar of b.marked()) expectStyles(b, bar, { width: "2px" });
+});
+
+test("Quiet places one out-of-flow screen-reader label per run at its Full label site", () => {
+  const b = bridge("<p>One</p><p>Two</p><details><summary>Three</summary></details>");
+  const message = {
+    type: "recense:changed",
+    parts: 3,
+    marks: [0, 1, 2].map((index) => ({ index, revision: index === 2 ? 3 : 2 })),
+  };
+  b.message(message);
+  const sites = b.labels().map((label) => label.parentElement);
+  b.message({ ...message, level: "quiet" });
+  const hosts = b.labels();
+  expect(hosts.map((host) => host.parentElement)).toEqual(sites);
+  expect(hosts.map((host) => b.rootOf(host)?.textContent)).toEqual(["Changed in revision 2", "Changed in revision 3"]);
+  for (const host of hosts) {
+    expect(host.parentElement?.firstChild).toBe(host);
+    expect(host.closest("[aria-hidden=true]")).toBeNull();
+    expect(host.shadowRoot).toBeNull();
+    expectStyles(b, host, { position: "absolute", height: "1px", overflow: "hidden", clip: "rect(0 0 0 0)" });
+  }
+  expect(b.select(b.query("p"))?.quote).toBe("One");
+  b.message({ ...message, level: "off" });
+  expect(b.labels()).toHaveLength(0);
+});
+
+test.each(["recense:clear-selection", "blur"])("a tapped Quiet label is dismissed by %s", (action) => {
+  const b = bridge("<p>Marked</p>");
+  b.message({ type: "recense:changed", level: "quiet", parts: 1, marks: [{ index: 0, revision: 2 }] });
+  b.query("p").dispatchEvent(new b.window.PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+  const overlay = required(b.rootOf(required(b.overlay())));
+  expect(overlay.textContent).toContain("Changed in rev 2");
+  if (action === "blur") b.window.dispatchEvent(new b.window.Event("blur"));
+  else {
+    b.message({ type: action }, {});
+    expect(overlay.textContent).toContain("Changed in rev 2");
+    b.message({ type: action });
+  }
+  expect(overlay.querySelector("span")).toBeNull();
+});
+
+test.each([
+  ["light", light.background],
+  ["dark", "oklch(0.26 0.04 295)"],
+])("keyboard focus reveals the opaque %s Quiet label until focus leaves its run", (mode, background) => {
+  const b = bridge("<p><button>One</button></p><p><button>Two</button></p><button>Outside</button>");
+  b.message({ type: "recense:theme", mode, scales: {}, tokens: {} });
+  b.message({
+    type: "recense:changed",
+    level: "quiet",
+    parts: 2,
+    marks: [0, 1].map((index) => ({ index, revision: 2 })),
+  });
+  const overlay = required(b.rootOf(required(b.overlay())));
+  const first = b.query("p > button"),
+    second = b.query("p + p > button");
+  first.dispatchEvent(new b.window.FocusEvent("focusin", { bubbles: true }));
+  const badge = required(overlay.querySelector<HTMLSpanElement>("span"));
+  expect(badge.textContent).toContain("Changed in rev 2");
+  expectStyles(b, badge, { background, height: "16px", display: "inline-flex" });
+  first.dispatchEvent(new b.window.FocusEvent("focusout", { bubbles: true, relatedTarget: second }));
+  expect(overlay.querySelector("span")).toBe(badge);
+  second.dispatchEvent(new b.window.FocusEvent("focusout", { bubbles: true, relatedTarget: b.query("body > button") }));
+  expect(overlay.querySelector("span")).toBeNull();
 });
 
 test("label text never enters an anchor quote, including selection across parts", () => {
@@ -621,12 +686,12 @@ test.each([2, 20])("a diagram swap replaces only its run's label and observation
   }
 });
 
-test("a hidden source shows its label when the diagram arrives", () => {
+test.each(["full", "quiet"])("a hidden source places its %s label on the diagram when it arrives", (level) => {
   const b = bridge('<style>pre.mermaid {display:none}</style><pre class="mermaid">graph TD; A--&gt;B</pre>');
   const pre = b.query("pre");
   const visibility = vi.mocked(b.window.Element.prototype.checkVisibility);
   b.hidden.add(pre);
-  b.mark(1, 0);
+  b.message({ type: "recense:changed", level, parts: 1, marks: [{ index: 0, revision: 2 }] });
   expect(b.labels()).toEqual([pre.firstChild]);
   expect(b.marked()).toHaveLength(0);
   expect(visibility.mock.contexts).not.toContain(pre.firstChild);
@@ -634,6 +699,11 @@ test("a hidden source shows its label when the diagram arrives", () => {
   b.message({ type: "recense:diagram", request: 1, index: 0, svg: "<svg/>", width: 100, height: 50 });
   const label = b.query("[data-recense-diagram]").firstChild;
   expect(b.labels()).toEqual([label]);
+  if (level === "quiet") {
+    const host = required(b.labels()[0]);
+    expectStyles(b, host, { position: "absolute" });
+    expect(b.rootOf(host)?.textContent).toBe("Changed in revision 2");
+  }
   expect(visibility.mock.contexts).toContain(label);
   expect(b.marked()).toHaveLength(1);
   b.message({ type: "recense:diagram", request: 1, index: 0, svg: null });
@@ -1432,12 +1502,12 @@ test.each(["ResizeObserver", "requestAnimationFrame"])("draws at apply time with
   expectStyles(b, required(b.marked()[0]), { left: "30px", top: "80px", height: "25px" });
 });
 
-function readingPosition(b: Bridge, shift: () => number) {
+function readingPosition(b: Bridge, shift: () => number, inside = () => 0) {
   const root = b.window.document.documentElement;
   const heading = b.query("h2"),
     next = b.query("h2:last-child");
   Object.defineProperty(b.window, "innerHeight", { value: 400 });
-  const offset = (el: Element) => (el === heading ? 300 : 700) + shift();
+  const offset = (el: Element) => (el === heading ? 300 : 700 + inside()) + shift();
   b.measure.mockImplementation(function (this: Element) {
     return new b.window.DOMRect(40, offset(this) - root.scrollTop, 100, 20);
   });
@@ -1456,6 +1526,90 @@ function readingPosition(b: Bridge, shift: () => number) {
     return { scroll: root.scrollTop, fraction: (100 - top) / (next.getBoundingClientRect().top - top) };
   };
 }
+
+function scrolledChangeRuns() {
+  const b = bridge('<p id="before">Before</p><h2>Reading</h2><p id="current">Current line</p><h2>Next</h2>');
+  const message = { type: "recense:changed", parts: 4, marks: [0, 2].map((index) => ({ index, revision: 2 })) };
+  const level = (level: string) => b.message({ ...message, level });
+  const before = b.query("#before"),
+    current = b.query("#current");
+  const text = required(current.firstChild);
+  level("full");
+  const flowHeight = (part: HTMLElement) => {
+    const host = part.firstElementChild as HTMLElement | null;
+    return host && host.style.position !== "absolute" ? 26 : 0;
+  };
+  const position = readingPosition(
+    b,
+    () => flowHeight(before),
+    () => flowHeight(current),
+  );
+  const root = b.window.document.documentElement;
+  root.scrollTop = 352;
+  const textTop = () => 392 + flowHeight(before) + flowHeight(current) - root.scrollTop;
+  vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
+    expect(this.startContainer).toBe(text);
+    expect(this.startOffset).toBe(4);
+    return new b.window.DOMRect(40, textTop(), 0, 16);
+  });
+  return { b, level, position, text, textTop };
+}
+
+test.each(["caretPositionFromPoint", "caretRangeFromPoint"])(
+  "%s holds the same text at the reading line across level switches",
+  (method) => {
+    const { b, level, text, textTop } = scrolledChangeRuns();
+    // A reader who scrolls away from a goto must immediately get the text hold.
+    b.message({ type: "recense:goto", heading: 0, label: "Reading", fraction: 0.25 });
+    const root = b.window.document.documentElement;
+    root.scrollTop = 352;
+    class Caret {
+      get offsetNode() {
+        return text;
+      }
+      get offset() {
+        return 4;
+      }
+    }
+    Object.defineProperty(b.window, "CaretPosition", { configurable: true, value: Caret });
+    const hit = vi.fn((_x: number, y: number) => {
+      expect(y).toBe(100);
+      expect(textTop()).toBeLessThanOrEqual(y);
+      expect(textTop() + 16).toBeGreaterThan(y);
+      if (method === "caretPositionFromPoint") return new Caret();
+      const range = b.window.document.createRange();
+      range.setStart(text, 4);
+      range.collapse(true);
+      return range;
+    });
+    Object.defineProperty(b.window.Document.prototype, method, { configurable: true, value: hit });
+    // A named document property cannot replace the native hit test.
+    Object.defineProperty(b.window.document, method, { value: b.query("p") });
+    const initial = textTop();
+    for (const next of ["quiet", "off", "full", "quiet", "full"]) {
+      level(next);
+      expect(Math.abs(textTop() - initial)).toBeLessThanOrEqual(1);
+      // Only Full contributes the two 26px label hosts to the document's flow.
+      expect(root.scrollTop).toBe(next === "full" ? 352 : 300);
+    }
+    expect(hit).toHaveBeenCalledTimes(5);
+  },
+);
+
+test.each(["live goto pin", "missing text anchor"])(
+  "a %s keeps the heading and fraction across a level switch",
+  (kind) => {
+    const { b, level, position } = scrolledChangeRuns();
+    const hit = vi.fn(() => null);
+    Object.defineProperty(b.window.Document.prototype, "caretRangeFromPoint", { configurable: true, value: hit });
+    if (kind === "live goto pin") b.message({ type: "recense:goto", heading: 0, label: "Reading", fraction: 0.25 });
+    const { fraction } = position();
+    level("quiet");
+    expect(Math.abs(position().fraction - fraction)).toBeLessThanOrEqual(0.002);
+    if (kind === "live goto pin") expect(hit).not.toHaveBeenCalled();
+    else expect(hit).toHaveBeenCalled();
+  },
+);
 
 test("arriving and changing marks hold the current heading and fraction as the label moves", () => {
   const b = bridge("<p>Before</p><h2>Reading</h2><p>After</p><h2>Next</h2>");

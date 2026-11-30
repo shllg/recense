@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BlockReader } from "./components/reading/BlockReader.tsx";
 import { DocView } from "./components/reading/DocView.tsx";
+import { QuietChangeLabel } from "./components/reading/QuietChangeLabel.tsx";
 import { Writeup } from "./components/reading/Writeup.tsx";
 import { SendBar } from "./components/send/SendBar.tsx";
 import { Composer } from "./components/threads/Composer.tsx";
@@ -183,6 +184,53 @@ test.each(["writeup", "markdown"])(
     expect(tapped()).toBeNull();
     act(() => setChangeLevel("full"));
     expect(all(".em-reading-block__marker")).toHaveLength(1);
+  },
+);
+
+test.each(["tap", "focus", "hover"])(
+  "Quiet label placement on %s clears sticky headers and uses the gap above a visible block",
+  (input) => {
+    const { container } = mount(
+      <div data-reading-scroll>
+        <div className="em-review-tabs" />
+        <div className="em-doc-bar" />
+        <div className="em-reading-block">
+          <QuietChangeLabel revision={2} />
+          <p>Reading</p>
+        </div>
+      </div>,
+    );
+    const query = (selector: string) => required(container.querySelector<HTMLElement>(selector));
+    const rect = (top: number, height: number) => new DOMRect(0, top, 390, height);
+    vi.spyOn(query("[data-reading-scroll]"), "getBoundingClientRect").mockReturnValue(rect(20, 700));
+    vi.spyOn(query(".em-review-tabs"), "getBoundingClientRect").mockReturnValue(rect(20, 40));
+    const bar = vi.spyOn(query(".em-doc-bar"), "getBoundingClientRect").mockReturnValue(rect(60, 48));
+    const block = vi.spyOn(query(".em-reading-block"), "getBoundingClientRect").mockReturnValue(rect(-300, 1000));
+    const label = query(".em-reading-block__overlay");
+    vi.spyOn(label, "getBoundingClientRect").mockReturnValue(rect(0, 16));
+    const target = query("p");
+    const show = () => {
+      if (input === "tap") fireEvent.pointerUp(target, { pointerType: "touch" });
+      if (input === "focus") fireEvent.focusIn(target);
+      if (input === "hover") fireEvent.pointerOver(target, { pointerType: "mouse" });
+    };
+    if (input === "hover") {
+      const media = window.matchMedia("(hover: hover) and (pointer: fine)");
+      vi.spyOn(media, "matches", "get").mockReturnValue(true);
+      vi.spyOn(window, "matchMedia").mockReturnValue(media);
+    }
+    show();
+    if (input === "tap") expect(label.hasAttribute("data-tapped")).toBe(true);
+    // The label starts 16px above the block. Its translated top must be the doc bar's bottom.
+    expect(label.style.translate).toBe("0 424px");
+    fireEvent.scroll(query("[data-reading-scroll]"));
+    expect(block).toHaveBeenCalledTimes(1);
+    bar.mockReturnValue(rect(0, 0));
+    show();
+    expect(label.style.translate).toBe("0 376px");
+    block.mockReturnValue(rect(200, 80));
+    show();
+    expect(label.style.translate).toBe("");
   },
 );
 

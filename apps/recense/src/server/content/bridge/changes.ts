@@ -25,7 +25,7 @@ import {
   write,
 } from "./dom.ts";
 import { parts } from "./headings.ts";
-import { holdPosition } from "./position.ts";
+import { holdPosition, holdTextPosition } from "./position.ts";
 
 type Mark = { index: number; revision: number };
 type Target = {
@@ -54,10 +54,21 @@ function memoize<T>(measure: (el: Element) => T) {
   };
 }
 const palettes = {
-  light: { line: "oklch(0.6 0.16 295)", background: "oklch(0.97 0.02 295)", color: "oklch(0.44 0.14 295)" },
-  dark: { line: "oklch(0.7 0.13 295)", background: "oklch(0.6 0.16 295 / 0.14)", color: "oklch(0.7 0.13 295)" },
+  light: {
+    line: "oklch(0.6 0.16 295)",
+    background: "oklch(0.97 0.02 295)",
+    quietBackground: "oklch(0.97 0.02 295)",
+    color: "oklch(0.44 0.14 295)",
+  },
+  dark: {
+    line: "oklch(0.7 0.13 295)",
+    background: "oklch(0.6 0.16 295 / 0.14)",
+    quietBackground: "oklch(0.26 0.04 295)",
+    color: "oklch(0.7 0.13 295)",
+  },
 };
 let themeMode = "light";
+const palette = () => (themeMode === "dark" ? palettes.dark : palettes.light);
 let keptMarks: Mark[] = [];
 let level: ChangeLevel = "full";
 let runs: Run[] = [];
@@ -231,9 +242,14 @@ const hiddenText = {
   clip: "rect(0 0 0 0)",
   "white-space": "nowrap",
 };
+function revisionText(revision: number) {
+  const accessible = createElement("span");
+  write(window.Element.prototype, "textContent", accessible, `Changed in revision ${revision}`);
+  return accessible;
+}
 function labelSpan(revision: number) {
   const label = createElement("span");
-  const { background, color } = themeMode === "dark" ? palettes.dark : palettes.light;
+  const { background, color } = palette();
   important(label, {
     display: "inline-flex",
     position: "relative",
@@ -259,9 +275,8 @@ function labelSpan(revision: number) {
   write(window.Element.prototype, "textContent", visible, `Changed in rev ${revision}`);
   dom(window.Node.prototype, "appendChild", label, historyIcon());
   dom(window.Node.prototype, "appendChild", label, visible);
-  const accessible = createElement("span");
+  const accessible = revisionText(revision);
   important(accessible, hiddenText);
-  write(window.Element.prototype, "textContent", accessible, `Changed in revision ${revision}`);
   dom(window.Node.prototype, "appendChild", label, accessible);
   return label;
 }
@@ -272,23 +287,28 @@ function placeLabels(batch: Run[]) {
   const placements = batch.map((run) => {
     const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
     const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
-    const parent = labelParent(anchor.element, view);
+    const parent = labelParent(anchor.element, view) ?? (level === "quiet" ? anchor.changedParts[0] : undefined);
     const fallback = visible && anchor.changedParts.find((part) => part !== parent && view.laidOut(part));
     return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
   });
   for (const { run, parent, margin } of placements) {
     if (!parent) continue;
     const host = createElement("div");
-    important(host, { all: "initial", display: "block", margin });
+    important(host, { all: "initial", display: "block", ...(level === "quiet" ? hiddenText : { margin }) });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
-    dom(window.Node.prototype, "appendChild", shadow, labelSpan(run.revision));
+    dom(
+      window.Node.prototype,
+      "appendChild",
+      shadow,
+      level === "quiet" ? revisionText(run.revision) : labelSpan(run.revision),
+    );
     elementCall("prepend", parent, host);
     run.label = host;
   }
   const moves = placements.filter(({ run, visible }) => visible && run.label && !laidOut(run.label));
   for (const { run, fallback, margin, fallbackMargin } of moves) {
     if (!fallback || !run.label) continue;
-    if (fallbackMargin !== margin) important(run.label, { margin: fallbackMargin });
+    if (level === "full" && fallbackMargin !== margin) important(run.label, { margin: fallbackMargin });
     elementCall("prepend", fallback, run.label);
   }
 }
@@ -393,10 +413,16 @@ function showQuietLabel(target: EventTarget | null) {
     position: "absolute",
     height: "16px",
     "pointer-events": "none",
-    background: themeMode === "dark" ? "oklch(0.26 0.04 295)" : palettes.light.background,
+    background: palette().quietBackground,
   });
   dom(window.Node.prototype, "appendChild", overlay.shadow, quietLabel);
   placeQuietLabel();
+}
+
+export const hideQuietLabel = () => showQuietLabel(null);
+export function onChangeFocus(event: FocusEvent) {
+  if (level === "quiet")
+    showQuietLabel(event.type === "focusout" ? event.relatedTarget : read(window.Event.prototype, "target", event));
 }
 
 export function onChangePointer(event: PointerEvent) {
@@ -421,7 +447,7 @@ function redraw() {
   if (!overlay || !runs.length) return;
   const origin = bounds(overlay.host);
   const pageLeft = -window.scrollX;
-  const line = (themeMode === "dark" ? palettes.dark : palettes.light).line;
+  const { line } = palette();
   const width = level === "quiet" ? 1 : 2;
   const view = geometry();
   for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
@@ -497,7 +523,7 @@ function applyChanged() {
   panes.clear();
   if (!keptMarks.length || level === "off") return;
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
-  if (level === "full") placeLabels(runs);
+  placeLabels(runs);
   overlay ??= createOverlay();
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
@@ -526,8 +552,8 @@ export function diagramChanged(diagram: Diagram) {
     target.pane = marked.alternatePane;
     marked.alternatePane = previousPane;
     if (target.flow === previous) target.flow = element;
-    if (level === "full") placeLabels([run]);
-    else {
+    placeLabels([run]);
+    if (level === "quiet") {
       quietTargets.delete(previous);
       quietTargets.set(element, run);
     }
@@ -573,8 +599,9 @@ export function changed(data: Record<string, unknown>) {
     previous = mark.index;
   }
   keptMarks = data.parts === parts.length ? (data.marks as Mark[]) : [];
+  const hold = level === next ? holdPosition : holdTextPosition;
   level = next;
-  holdPosition(applyChanged);
+  hold(applyChanged);
 }
 export function changeThemeMode(mode: string) {
   if (themeMode !== mode) {
