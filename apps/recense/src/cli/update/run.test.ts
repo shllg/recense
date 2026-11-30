@@ -103,12 +103,14 @@ async function processTree(output: "inherit" | "capture", signals?: UpdateSignal
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) process.on(signal, () => {});
     fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
     setTimeout(() => {}, 60000);`;
+  // The leader exits on SIGQUIT rather than dumping core, its default action. The test only needs it gone.
   const pending = runChild(
     process.execPath,
     [
       "-e",
       `
     const fs = require("node:fs");
+    process.on("SIGQUIT", () => process.exit(131));
     fs.writeFileSync(${JSON.stringify(groupFile)}, String(process.pid));
     require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(grandchild)}], { stdio: "inherit", env: {} });
     ${exits ? "process.exit(0);" : "setInterval(() => {}, 1000);"}

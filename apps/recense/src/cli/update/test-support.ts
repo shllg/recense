@@ -79,6 +79,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const config = JSON.parse(fs.readFileSync(${JSON.stringify(join(root, "fake.json"))}, "utf8"));
 const argv = process.argv.slice(2);
+// SIGQUIT's default action dumps core. Exit with its status instead, so a test that forwards it leaves no core dump.
+process.on("SIGQUIT", () => process.exit(131));
 fs.appendFileSync(config.log, JSON.stringify({ tool: ${JSON.stringify(tool)}, argv, cwd: process.cwd(), env: Object.keys(process.env), values: { PATH: process.env.PATH, HOME: process.env.HOME, RECENSE_HOME: process.env.RECENSE_HOME, npm_config_ignore_scripts: process.env.npm_config_ignore_scripts } }) + "\\n");
 const verb = argv[0];
 if (${JSON.stringify(tool)} === "pnpm" && (verb === "list" || verb === "add")) {
@@ -91,16 +93,20 @@ if (${JSON.stringify(tool)} === "pnpm" && (verb === "list" || verb === "add")) {
   }
 }
 if (verb === "install" || verb === "add" || verb === "upgrade") {
-  if (config.sleep) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config.sleep);
-  if (config.updateFails) process.exit(3);
-  fs.writeFileSync(config.updated, "yes");
-  fs.mkdirSync(path.join(config.newPackage, "dist"), { recursive: true });
-  fs.writeFileSync(path.join(config.newPackage, "package.json"), JSON.stringify({ name: "@shllg/recense", version: config.newVersion }));
-  fs.writeFileSync(path.join(config.newPackage, "dist/recense.mjs"), config.newScript);
-  for (const [target, link] of config.newLinks) {
-    fs.mkdirSync(path.dirname(link), { recursive: true });
-    if (!fs.lstatSync(link, { throwIfNoEntry: false })) fs.symlinkSync(target, link);
-  }
+  const install = () => {
+    if (config.updateFails) process.exit(3);
+    fs.writeFileSync(config.updated, "yes");
+    fs.mkdirSync(path.join(config.newPackage, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(config.newPackage, "package.json"), JSON.stringify({ name: "@shllg/recense", version: config.newVersion }));
+    fs.writeFileSync(path.join(config.newPackage, "dist/recense.mjs"), config.newScript);
+    for (const [target, link] of config.newLinks) {
+      fs.mkdirSync(path.dirname(link), { recursive: true });
+      if (!fs.lstatSync(link, { throwIfNoEntry: false })) fs.symlinkSync(target, link);
+    }
+  };
+  // A timer rather than Atomics.wait, so the SIGQUIT handler can run during the sleep.
+  if (config.sleep) setTimeout(install, config.sleep);
+  else install();
 } else if (verb === "list") {
   if (config.listWarning) fs.writeSync(2, config.listWarning);
   if (config.listError) { fs.writeSync(2, config.listError); process.exit(2); }
