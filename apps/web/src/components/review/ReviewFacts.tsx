@@ -233,7 +233,7 @@ export function ReviewFacts({
   const present = Object.entries(rows).filter(([, value]) => value);
   if (details)
     return (
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 wrap-anywhere text-13">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] mt-3 gap-x-4 gap-y-2 wrap-anywhere text-13">
         {present.map(([label, value]) => (
           <Fragment key={label}>
             <dt className="text-fg-3">{label}</dt>
