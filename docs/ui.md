@@ -394,7 +394,7 @@ Below 768 px; check at 390×844.
   Comment on review, Download, text sizes, Long lines, on the Diff tab Agent notes, then Inbox,
   Devices, Settings. Elsewhere: Refresh, Search, Devices, Settings, Pair a device. Every desktop
   action has a phone place, except Panes, Reading width, Split or Unified, resize handles, inbox
-  collapse and the pin drag grip.
+  collapse, the pin drag grip and Review details. The phone header shows the review details.
 - Diffs are always Unified; long lines follow Scroll or Wrap; a path truncates from its start and
   keeps the file name.
 - In a diff, swipe from a line number to scroll or tap it to comment on that line. To comment on

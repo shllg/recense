@@ -918,13 +918,17 @@ function LoadedReview({
   return (
     <DiffWorkersHold value={holdDiffWorkers}>
       {diffWorkers}
-      {layout !== "phone" && !blocked && (
+      {!blocked && (
         <Dialog
           title="Review details"
-          description={review.title}
+          description={
+            <span dir="auto" className="wrap-anywhere">
+              {review.title}
+            </span>
+          }
           open={detailsOpen}
           onOpenChange={setDetailsOpen}
-          returnFocus={actionsTrigger}
+          returnFocus={layout === "phone" ? downloadReturnFocus : actionsTrigger}
           preferReturnFocus
           actions={
             <Button data-autofocus onClick={() => setDetailsOpen(false)}>

@@ -1604,3 +1604,33 @@ test("Review details lists the available facts and returns to the menu on a docs
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
+
+test("Review details stays open when narrowing to phone and returns focus to More", async () => {
+  mount(`/r/${id}`);
+  await selectReviewAction("Review details…");
+  const dialog = await screen.findByRole("alertdialog", { name: "Review details" });
+  act(() => {
+    width = 390;
+    for (const query of queries) {
+      const matches = matchesWidth(query.media);
+      if (matches === query.matches) continue;
+      query.matches = matches;
+      query.events.dispatchEvent(new Event("change"));
+    }
+  });
+  expect(screen.getByRole("alertdialog", { name: "Review details" })).toBe(dialog);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  const more = await screen.findByRole("button", { name: "More" });
+  await waitFor(() => expect(document.activeElement).toBe(more));
+});
+
+test("Review details wraps a long unbroken review title", async () => {
+  const title = "x".repeat(200);
+  review = { ...item, title };
+  mount(`/r/${id}`);
+  await selectReviewAction("Review details…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Review details" }));
+  const text = dialog.getByText(title);
+  expect(text.classList.contains("wrap-anywhere")).toBe(true);
+  expect(text.getAttribute("dir")).toBe("auto");
+});

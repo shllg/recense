@@ -334,7 +334,8 @@ With a filter set, a row moves past the next shown pinned row. The order shows o
 A pinned item that would be in Active shows only in Pinned. One in Snoozed, a group or Done
 shows in both, with a pin mark in its own section. “Unpin” takes it out of Pinned.
 
-Right-click an inbox row to open the same actions as the review's ⋯ menu for that row.
+Right-click an inbox row for actions such as Pin and Move to group. On desktop and tablet,
+the review's ⋯ menu also offers Comment on review, Download and Review details.
 On a focused row, press Shift+F10 or the menu key. On a touch screen, swipe left and tap ⋯.
 
 <p>
@@ -372,8 +373,9 @@ pick how the agent should act on them.
 
 ![The Comments tab with three unsent comments and the Send button](images/send-desktop.png)
 
-On every screen, choose Download in the review's ⋯ menu to save the current revision as one HTML
-file that opens offline in any browser, so you can send it to someone who cannot reach recense. A code review's file holds
+On desktop and tablet, choose Download in the review's ⋯ menu. On a phone, choose Download in the
+top bar's More menu. This saves the current revision as one HTML file that opens offline in any
+browser, so you can send it to someone who cannot reach recense. A code review's file holds
 its writeup; a published doc's file holds that doc. Tick Code diff to add each topic's changed files
 and their added and removed lines after the writeup. You can tick docs to add them. With any doc
 ticked, the download is a ZIP holding the writeup file (or the pub's base doc) and one HTML file

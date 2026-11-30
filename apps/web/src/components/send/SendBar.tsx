@@ -239,6 +239,7 @@ export function SendBar({
   const commentCount = `${unsentCount} ${plural(unsentCount, "comment")}`;
   const changeInstruction = (value: string) => {
     if (readOnly) return;
+    if (slot) setOpened(true);
     if (!submitting.current) mutation.reset();
     if (value) saveDraft(storageKey, value);
     else clearDraft(storageKey);
@@ -590,6 +591,7 @@ export function SendBar({
                 maxLength={LIMITS.instructionChars}
                 disabled={instructionsDisabled}
                 value={instruction}
+                onFocus={() => setOpened(true)}
                 onChange={(event) => changeInstruction(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && canClose && !event.nativeEvent.isComposing) {

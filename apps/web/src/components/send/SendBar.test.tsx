@@ -865,6 +865,21 @@ test("a header slot keeps the empty Send bar off screen, and restores focus on C
   expect(document.activeElement).toBe(send);
 });
 
+test("clearing a restored draft keeps Instructions focused until Close", () => {
+  saveDraft(instructionKey(reviewId), "Restored");
+  mount({ withHeader: true });
+  const field = input();
+  expect(field.value).toBe("Restored");
+  act(() => field.focus());
+  fireEvent.change(field, { target: { value: "" } });
+  const bar = screen.getByRole("region", { name: "Send feedback" });
+  expect(within(bar).getByRole("textbox", { name: "Instructions" })).toBe(field);
+  expect(document.activeElement).toBe(field);
+  fireEvent.click(within(bar).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("region", { name: "Send feedback" })).toBeNull();
+  expect(document.activeElement).toBe(button("Send"));
+});
+
 test("a failed phone Send focuses Instructions after widening to the desktop header", async () => {
   const pending = Promise.withResolvers<Response>();
   fetchMock.mockReturnValueOnce(pending.promise);
@@ -892,7 +907,7 @@ test("an unsent comment or a stored draft reveals the bar and a failed header Se
   expect(bar()).toBeNull();
   act(() => saveDraft(instructionKey(reviewId), "Restored"));
   expect(input().value).toBe("Restored");
-  act(() => input().focus());
+  act(() => screen.getByRole("combobox", { name: "Mode" }).focus());
   act(() => clearDraft(instructionKey(reviewId)));
   expect(bar()).toBeNull();
   expect(document.activeElement).toBe(send);
