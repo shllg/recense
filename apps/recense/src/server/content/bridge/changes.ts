@@ -391,6 +391,7 @@ function showQuietLabel(target: EventTarget | null) {
   quietLabel = labelSpan(run.revision);
   important(quietLabel, {
     position: "absolute",
+    height: "16px",
     "pointer-events": "none",
     background: themeMode === "dark" ? "oklch(0.26 0.04 295)" : palettes.light.background,
   });

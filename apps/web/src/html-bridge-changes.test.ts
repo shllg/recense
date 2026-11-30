@@ -500,7 +500,7 @@ test("Quiet paints thin bars and reveals a text label only in the overlay; Off a
   point("p span", "pointerover", "mouse");
   expect(label()).toBe("Changed in rev 2");
   const badge = required(overlay.querySelector<HTMLSpanElement>("span"));
-  expectStyles(b, badge, { position: "absolute", "pointer-events": "none", left: "290px", top: "0px" });
+  expectStyles(b, badge, { position: "absolute", height: "16px", "pointer-events": "none", left: "290px", top: "0px" });
   point("p span", "pointerout", "mouse");
   expect(label()).toBeUndefined();
   point("p", "pointerup", "touch");
@@ -522,6 +522,7 @@ test("Quiet paints thin bars and reveals a text label only in the overlay; Off a
   b.message({ ...message, level: "full" });
   expect(b.marked()).toHaveLength(2);
   expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 2", "Changed in rev 3"]);
+  for (const host of b.labels()) expectStyles(b, required(b.labelSpan(host)), { height: "20px" });
   for (const bar of b.marked()) expectStyles(b, bar, { width: "2px" });
 });
 
