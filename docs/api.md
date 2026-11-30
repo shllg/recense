@@ -1417,12 +1417,17 @@ bar is 1 px wide at 55% opacity. Hovering over a target with a fine pointer, foc
 it or tapping it shows a 16 px tall revision label with an opaque background in the overlay at
 the run's top edge, inside the viewport. The label hides when the fine pointer or focus leaves
 the run, on a tap elsewhere, on frame window blur and on `recense:clear-selection`. Interactive controls
-and taps ending a text selection keep their usual behaviour. Each Quiet run has visually hidden
-screen-reader text `Changed in revision N` at its label site, outside the document flow.
-Off retains the marks and draws nothing. Switching
-levels preserves reading position. The bar sits 12 px to
-the left of the leftmost visible flow edge, down to the space available at the document's left
-edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
+and taps ending a text selection keep their usual behaviour. Quiet gives assistive technology
+`Changed in revision N` through `aria-description` on the run's label site and adds no element
+to the doc's content. The doc's own description comes first. The bridge restores the original
+attribute when it replaces or clears the marks. Off retains the marks and draws nothing.
+
+Switching levels holds the text at the reading line when the bridge can locate it. A live
+`recense:goto` pin then takes the heading and fraction measured after the scroll correction,
+which the bridge reports in `recense:position` and uses for later layout changes.
+
+The bar sits 12 px to the left of the leftmost visible flow edge, down to the space available at the
+document's left edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
 content scrolls past a pane's left edge, the gap starts at that edge. When `checkVisibility`
 is available, a target under `opacity: 0` or `visibility: hidden` draws no bar. Without it,
 such a target still draws a bar if its client rect is visible within its panes.

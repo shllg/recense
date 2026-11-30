@@ -283,23 +283,25 @@ function textAtReadingLine() {
 // A level switch can add in-flow labels within the current section. A live text range
 // follows the same characters across that change, including when the browser also anchors scroll.
 export function holdTextPosition(change: () => void) {
-  if (pinnedPosition) {
-    if (!laidOut(documentElement()) || samePosition(position(measure()), landing as Position))
-      return holdPosition(change);
-    releasePin();
-  }
+  const root = documentElement();
+  if (!root || !laidOut(root)) return holdPosition(change);
+  if (pinnedPosition && !samePosition(position(measure()), landing as Position)) releasePin();
   const anchor = textAtReadingLine();
   if (!anchor) return holdPosition(change);
-  const containers: Node[] = [];
-  for (let node = renderedParent(anchor.node); node; node = renderedParent(node)) {
-    if (nodeType(node) === 1 && elementValue("scrollTop", node) !== 0) containers.push(node);
-  }
-  if (!containers.length) return holdPosition(change);
   change();
-  for (const container of containers) {
-    const delta = rangeCall("getBoundingClientRect", anchor.range).top - anchor.top;
-    if (!delta) break;
-    scrollTo(elementValue("scrollTop", container) + delta, container);
+  let delta = rangeCall("getBoundingClientRect", anchor.range).top - anchor.top;
+  for (let node = renderedParent(anchor.node); delta && node; node = renderedParent(node)) {
+    if (nodeType(node) !== 1) continue;
+    const before = elementValue("scrollTop", node);
+    scrollTo(before + delta, node);
+    if (elementValue("scrollTop", node) === before) continue;
+    const remaining = rangeCall("getBoundingClientRect", anchor.range).top - anchor.top;
+    if (remaining === delta) scrollTo(before, node);
+    delta = remaining;
+  }
+  if (pinnedPosition) {
+    landing = position(measure());
+    pinnedPosition = landing;
   }
   schedulePosition();
 }

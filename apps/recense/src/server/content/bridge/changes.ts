@@ -38,8 +38,10 @@ type Run = {
   revision: number;
   targets: Target[];
   label?: HTMLElement;
+  description?: Description;
   bar?: HTMLElement;
 };
+type Description = { site: Element; original: string | null; runs: Set<Run> };
 type Pane = { x: boolean; y: boolean; parent: Element | null };
 type Computed = (el: Element) => CSSStyleDeclaration;
 
@@ -73,6 +75,7 @@ let keptMarks: Mark[] = [];
 let level: ChangeLevel = "full";
 let runs: Run[] = [];
 const quietTargets = new Map<Element, Run>();
+const descriptions = new Map<Element, Description>();
 let activeRun: Run | undefined;
 let quietLabel: HTMLElement | undefined;
 const markedDiagrams = new Map<Diagram, { run: Run; target: Target; alternatePane: Element | null }>();
@@ -234,20 +237,8 @@ function labelParent(el: Element, view: ReturnType<typeof geometry>) {
   return el;
 }
 
-const hiddenText = {
-  position: "absolute",
-  width: "1px",
-  height: "1px",
-  overflow: "hidden",
-  clip: "rect(0 0 0 0)",
-  "white-space": "nowrap",
-};
-function revisionText(revision: number) {
-  const accessible = createElement("span");
-  write(window.Element.prototype, "textContent", accessible, `Changed in revision ${revision}`);
-  return accessible;
-}
-function labelSpan(revision: number) {
+const revisionText = ({ revision }: Run) => `Changed in revision ${revision}`;
+function labelSpan(run: Run) {
   const label = createElement("span");
   const { background, color } = palette();
   important(label, {
@@ -272,43 +263,78 @@ function labelSpan(revision: number) {
   });
   const visible = createElement("span");
   elementCall("setAttribute", visible, "aria-hidden", "true");
-  write(window.Element.prototype, "textContent", visible, `Changed in rev ${revision}`);
+  write(window.Element.prototype, "textContent", visible, `Changed in rev ${run.revision}`);
   dom(window.Node.prototype, "appendChild", label, historyIcon());
   dom(window.Node.prototype, "appendChild", label, visible);
-  const accessible = revisionText(revision);
-  important(accessible, hiddenText);
+  const accessible = createElement("span");
+  write(window.Element.prototype, "textContent", accessible, revisionText(run));
+  important(accessible, {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    overflow: "hidden",
+    clip: "rect(0 0 0 0)",
+    "white-space": "nowrap",
+  });
   dom(window.Node.prototype, "appendChild", label, accessible);
   return label;
 }
 
+// A details part and its summary can put two runs' descriptions on the same element.
+function writeDescription({ site, original, runs }: Description) {
+  const value = runs.size ? [original, ...Array.from(runs, revisionText)].filter(Boolean).join(". ") : original;
+  if (value === null) elementCall("removeAttribute", site, "aria-description");
+  else elementCall("setAttribute", site, "aria-description", value);
+}
+function clearLabel(run: Run) {
+  const description = run.description;
+  if (description) {
+    description.runs.delete(run);
+    writeDescription(description);
+    if (!description.runs.size) descriptions.delete(description.site);
+    run.description = undefined;
+  }
+  if (run.label) elementCall("remove", run.label);
+  run.label = undefined;
+}
 function placeLabels(batch: Run[]) {
   const view = geometry();
   const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
   const placements = batch.map((run) => {
     const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
     const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
-    const parent = labelParent(anchor.element, view) ?? (level === "quiet" ? anchor.changedParts[0] : undefined);
-    const fallback = visible && anchor.changedParts.find((part) => part !== parent && view.laidOut(part));
+    const parent = labelParent(anchor.element, view);
+    const fallback =
+      visible && level === "full"
+        ? anchor.changedParts.find((part) => part !== parent && view.laidOut(part))
+        : undefined;
     return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
   });
   for (const { run, parent, margin } of placements) {
     if (!parent) continue;
+    if (level === "quiet") {
+      const description = descriptions.get(parent) ?? {
+        site: parent,
+        original: elementCall("getAttribute", parent, "aria-description"),
+        runs: new Set<Run>(),
+      };
+      description.runs.add(run);
+      descriptions.set(parent, description);
+      run.description = description;
+      writeDescription(description);
+      continue;
+    }
     const host = createElement("div");
-    important(host, { all: "initial", display: "block", ...(level === "quiet" ? hiddenText : { margin }) });
+    important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
-    dom(
-      window.Node.prototype,
-      "appendChild",
-      shadow,
-      level === "quiet" ? revisionText(run.revision) : labelSpan(run.revision),
-    );
+    dom(window.Node.prototype, "appendChild", shadow, labelSpan(run));
     elementCall("prepend", parent, host);
     run.label = host;
   }
   const moves = placements.filter(({ run, visible }) => visible && run.label && !laidOut(run.label));
   for (const { run, fallback, margin, fallbackMargin } of moves) {
     if (!fallback || !run.label) continue;
-    if (level === "full" && fallbackMargin !== margin) important(run.label, { margin: fallbackMargin });
+    if (fallbackMargin !== margin) important(run.label, { margin: fallbackMargin });
     elementCall("prepend", fallback, run.label);
   }
 }
@@ -408,7 +434,7 @@ function showQuietLabel(target: EventTarget | null) {
   if (quietLabel) elementCall("remove", quietLabel);
   quietLabel = undefined;
   if (!run || !overlay) return;
-  quietLabel = labelSpan(run.revision);
+  quietLabel = labelSpan(run);
   important(quietLabel, {
     position: "absolute",
     height: "16px",
@@ -509,11 +535,9 @@ function observe(el: Element | null, delta: 1 | -1) {
   }
 }
 function applyChanged() {
+  for (const run of runs) clearLabel(run);
   if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
   observed.clear();
-  for (const { label } of runs) {
-    if (label) elementCall("remove", label);
-  }
   if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
   quietTargets.clear();
   activeRun = undefined;
@@ -546,8 +570,7 @@ export function diagramChanged(diagram: Diagram) {
     const { run, target } = marked;
     const previous = target.element;
     const previousPane = target.pane;
-    if (run.label) elementCall("remove", run.label);
-    run.label = undefined;
+    clearLabel(run);
     target.element = element;
     target.pane = marked.alternatePane;
     marked.alternatePane = previousPane;
