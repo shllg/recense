@@ -1,7 +1,16 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createLayoutStore, defaultLayout, layoutKey, type ReadingWidth, tabsDefaultKey } from "./layout-store.ts";
+import {
+  createLayoutStore,
+  defaultLayout,
+  layoutKey,
+  layoutStore,
+  type ReadingWidth,
+  setChangeLevel,
+  tabsDefaultKey,
+  useChangeLevel,
+} from "./layout-store.ts";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
@@ -15,6 +24,7 @@ test("defaults include independent pane choices and D.4's 13px code size", () =>
     readingShare: 0.42,
     pane: { desktop: "tabs", tablet: "tabs" },
     readingWidth: "narrow",
+    changes: "full",
     hideResolved: false,
     diffStyle: "split",
     fileOrder: "topics",
@@ -27,6 +37,46 @@ test("defaults include independent pane choices and D.4's 13px code size", () =>
   });
   expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}")).toMatchObject({ codePx: 13, codeSize: 12 });
   expect(createLayoutStore().getSnapshot().codePx).toBe(13);
+});
+
+test("the change level persists independently of the other layout choices", () => {
+  const store = createLayoutStore();
+  store.update({ changes: "quiet", wrap: true });
+  expect(createLayoutStore().getSnapshot()).toMatchObject({ changes: "quiet", wrap: true });
+  localStorage.setItem(layoutKey, JSON.stringify({ changes: "invalid", wrap: true }));
+  expect(createLayoutStore().getSnapshot()).toMatchObject({ changes: "full", wrap: true });
+});
+
+function ChangeLevelReader({ onRender }: { onRender: () => void }) {
+  const level = useChangeLevel();
+  onRender();
+  return (
+    <div data-reading-scroll>
+      <div id="block-seed" data-block-id="seed">
+        {level}
+      </div>
+    </div>
+  );
+}
+
+test("a change-level subscriber keeps its reading anchor and ignores other layout choices", () => {
+  const rendered = vi.fn();
+  const view = render(<ChangeLevelReader onRender={rendered} />);
+  const block = screen.getByText("full");
+  const pane = block.parentElement as HTMLElement;
+  pane.scrollTop = 180;
+  vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => {
+    // In-flow labels above this paragraph occupy 40px in Full.
+    return new DOMRect(0, (block.textContent === "full" ? 160 : 120) - pane.scrollTop, 200, 50);
+  });
+  rendered.mockClear();
+  act(() => layoutStore.update({ wrap: true }));
+  expect(rendered).not.toHaveBeenCalled();
+  for (const level of ["quiet", "off", "full"] as const) {
+    act(() => setChangeLevel(level));
+    expect(view.getByText(level)).toBe(block);
+    expect(block.getBoundingClientRect().top).toBe(-20);
+  }
 });
 
 test("empty storage starts at Narrow, persists it and returns to Narrow after removal", () => {

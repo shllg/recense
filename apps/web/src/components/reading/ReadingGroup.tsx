@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { plural } from "../../lib/count.ts";
+import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { TopicRank } from "../status/TopicRank.tsx";
@@ -52,6 +53,7 @@ export function ReadingGroup({
   children: ReactNode;
 }) {
   const readOnly = useReadOnlyReview();
+  const level = useChangeLevel();
   const root = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const folds = useContext(ReadingFoldContext);
@@ -134,7 +136,7 @@ export function ReadingGroup({
           {group.commentCount} {plural(group.commentCount, "comment")}
         </span>
       )}
-      {group.topic && !open && changedIn !== undefined && <ChangedMarker revision={changedIn} />}
+      {group.topic && !open && changedIn !== undefined && <ChangedMarker level={level} revision={changedIn} />}
       {group.action}
       {!readOnly && group.topic && (
         <IconButton
@@ -169,7 +171,9 @@ export function ReadingGroup({
         >
           <summary id={headingId}>
             Glossary · {terms} {plural(terms, "term")}
-            {!open && changedIn !== undefined && <ChangedMarker revision={changedIn} className="ml-2 align-middle" />}
+            {!open && changedIn !== undefined && (
+              <ChangedMarker level={level} revision={changedIn} className="ml-2 align-middle" />
+            )}
           </summary>
           {children}
         </details>

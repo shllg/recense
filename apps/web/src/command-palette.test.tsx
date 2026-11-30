@@ -208,6 +208,26 @@ const option = (label: string) => screen.getByRole("option", { name: new RegExp(
 const selected = () => screen.queryByRole("option", { selected: true });
 const search = (input: HTMLInputElement, value: string) => fireEvent.change(input, { target: { value } });
 const caps = (button: HTMLElement) => [...button.querySelectorAll("kbd")].map((cap) => cap.textContent);
+const shortcutRowCount = Object.keys(SHORTCUT_DEFAULTS).length - jumpCommands.length - 1;
+
+test("the keyboard selects each Changes level from the View group", async () => {
+  mount();
+  await ready();
+  for (const label of ["Quiet", "Off", "Full"]) {
+    const input = await openPalette();
+    search(input, "Changes:");
+    const group = within(screen.getByRole("group", { name: "View" }));
+    expect(group.getAllByRole("option")).toHaveLength(3);
+    expect(group.getByText("Current").closest("button")?.textContent?.toLowerCase()).toContain(
+      layoutStore.getSnapshot().changes,
+    );
+    search(input, `changes ${label}`);
+    expect(selected()).toBe(option(`Changes: ${label}`));
+    press("Enter", {}, input);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(layoutStore.getSnapshot().changes).toBe(label.toLowerCase());
+  }
+});
 
 test.each(["/", `/r/${ids[0]}`, "/settings", "/devices"])(
   "the wide top bar opens the palette on %s and restores focus on Escape",
@@ -433,7 +453,7 @@ test("lists every other command in its group with live keys and no hint for an o
   mount();
   await ready();
   await openPalette();
-  expect(screen.getAllByRole("option")).toHaveLength(Object.keys(SHORTCUT_DEFAULTS).length - jumpCommands.length - 1);
+  expect(screen.getAllByRole("option")).toHaveLength(shortcutRowCount + 3);
   expect(screen.queryByRole("option", { name: /Open the command palette/ })).toBeNull();
   for (const group of shortcutGroups) {
     const section = screen.getByRole("group", { name: group.label });
@@ -506,7 +526,10 @@ test("sorts matches within groups and groups by their best score, keeping ties s
   const rows = screen.getAllByRole("option");
   expect(rows[0]).toBe(option("Next file"));
   expect(rows.indexOf(option("Next file"))).toBeLessThan(rows.indexOf(option("Switch the inbox filter")));
-  expect(screen.getAllByRole("group").map((group) => group.getAttribute("aria-labelledby"))).toHaveLength(2);
+  expect(screen.getAllByRole("group")).toHaveLength(3);
+  expect(
+    within(screen.getByRole("group", { name: "View" })).getByRole("option", { name: "Changes: Off" }),
+  ).toBeTruthy();
   search(input, "tab");
   expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
     "Docs tab3",
@@ -1191,7 +1214,7 @@ test("moved items are listed as unavailable, skipped by selection and never open
   expect(history.location.pathname).toBe(`/r/${ids[0]}`);
 });
 
-test("blank queries show commands only, including after searching", async () => {
+test("blank queries show shortcut and view actions, including after searching", async () => {
   mount();
   await ready();
   const input = await openPalette();
@@ -1199,7 +1222,7 @@ test("blank queries show commands only, including after searching", async () => 
     search(input, value);
     expect(screen.queryByRole("group", { name: "Reviews and pubs" })).toBeNull();
     expect(screen.queryByRole("option", { name: /^Review 1/ })).toBeNull();
-    expect(screen.getAllByRole("option")).toHaveLength(Object.keys(SHORTCUT_DEFAULTS).length - jumpCommands.length - 1);
+    expect(screen.getAllByRole("option")).toHaveLength(shortcutRowCount + 3);
     search(input, "review");
     expect(screen.getByRole("group", { name: "Reviews and pubs" })).toBeTruthy();
   }

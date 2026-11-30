@@ -426,6 +426,9 @@ test("invalid messages and non-parent sources leave the previous marks untouched
   const label = b.labels()[0];
   const bad = [
     { ...good, extra: true },
+    { ...good, level: "off", extra: true },
+    ...[undefined, null, 0, {}, ["quiet"], "FULL", "<img onerror='bad'>"].map((level) => ({ ...good, level })),
+    { ...good, level: "quiet", marks: [{ index: 0, revision: "<svg>" }] },
     { ...good, parts: -1 },
     { ...good, parts: 2.5 },
     { ...good, parts: LIMITS.htmlPartsPerDoc + 1 },
@@ -463,6 +466,63 @@ test("invalid messages and non-parent sources leave the previous marks untouched
   }
   b.message({ ...good, marks: [] }, {});
   expect(b.labels()).toEqual([label]);
+});
+
+test("Quiet paints thin bars and reveals a text label only in the overlay; Off and Full replace it", () => {
+  const b = bridge("<p><span>First</span><button>Action</button></p><p>Middle</p><p>Last</p>", (window) => {
+    const media = window.matchMedia("(min-width: 0px)");
+    Object.defineProperty(media, "matches", { value: true });
+    vi.spyOn(window, "matchMedia").mockReturnValue(media);
+  });
+  const message = {
+    type: "recense:changed",
+    parts: 3,
+    marks: [
+      { index: 0, revision: 2 },
+      { index: 2, revision: 3 },
+    ],
+  };
+  b.message({ ...message, level: "quiet" });
+  expect(b.labels()).toEqual([]);
+  expect(b.marked()).toHaveLength(2);
+  for (const bar of b.marked()) expectStyles(b, bar, { width: "1px", opacity: "0.55" });
+  const overlay = required(b.rootOf(required(b.overlay())));
+  const bar = required(b.marked()[0]);
+  b.window.happyDOM.setWindowSize({ width: 390, height: 844 });
+  b.rect(bar, 385, 12, 60, 1);
+  const label = () => overlay.querySelector("span[aria-hidden=true]")?.textContent;
+  const point = (selector: string, type: string, pointerType: string) => {
+    const event = new b.window.PointerEvent(type, { bubbles: true, cancelable: true, pointerType });
+    b.query(selector).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  };
+  expect(label()).toBeUndefined();
+  point("p span", "pointerover", "mouse");
+  expect(label()).toBe("Changed in rev 2");
+  const badge = required(overlay.querySelector<HTMLSpanElement>("span"));
+  expectStyles(b, badge, { position: "absolute", "pointer-events": "none", left: "290px", top: "0px" });
+  point("p span", "pointerout", "mouse");
+  expect(label()).toBeUndefined();
+  point("p", "pointerup", "touch");
+  expect(label()).toBe("Changed in rev 2");
+  point("p:last-child", "pointerup", "pen");
+  expect(label()).toBe("Changed in rev 3");
+  point("button", "pointerup", "touch");
+  expect(label()).toBe("Changed in rev 3");
+  expect(b.select(b.query("p span"))).toMatchObject({ quote: "First" });
+  point("p", "pointerup", "touch");
+  expect(label()).toBe("Changed in rev 3");
+  b.window.getSelection()?.removeAllRanges();
+  point("p:nth-child(2)", "pointerup", "touch");
+  expect(label()).toBeUndefined();
+  point("p", "pointerup", "touch");
+  b.message({ ...message, level: "off" });
+  expect(overlay.childNodes).toHaveLength(0);
+  expect(b.labels()).toEqual([]);
+  b.message({ ...message, level: "full" });
+  expect(b.marked()).toHaveLength(2);
+  expect(b.labels().map(b.labelText)).toEqual(["Changed in rev 2", "Changed in rev 3"]);
+  for (const bar of b.marked()) expectStyles(b, bar, { width: "2px" });
 });
 
 test("label text never enters an anchor quote, including selection across parts", () => {

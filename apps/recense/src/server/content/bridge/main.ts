@@ -1,6 +1,6 @@
 import { resolveDocLink } from "../../../../../../packages/core/src/links.ts";
 import { startGlossary } from "./card.ts";
-import { changed, onChangeLayout, onChangeScroll } from "./changes.ts";
+import { changed, onChangeLayout, onChangePointer, onChangeScroll } from "./changes.ts";
 import { diagrams } from "./diagram-source.ts";
 import { checkDiagramModes, placeDiagram, scanDiagrams } from "./diagrams.ts";
 import {
@@ -85,6 +85,8 @@ listen(window, "message", (event) => {
   }
 });
 listen(document, "mouseup", capture);
+for (const type of ["pointerover", "pointerout", "pointerup"] as const)
+  listen(document, type, onChangePointer, { capture: true, passive: true });
 listen(document, "keyup", capture);
 // Touch selections fire no mouseup or keyup; selectionchange covers them and handle drags.
 let settle = 0;

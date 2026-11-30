@@ -224,6 +224,7 @@ function MenuContent({
                       focusRing,
                       item.radioGroup.segmented &&
                         "min-h-7 flex-1 justify-center px-2 py-1 text-fg-3 data-[state=checked]:bg-raised data-[state=checked]:text-fg-1 data-[state=checked]:shadow-1",
+                      size === "lg" && "min-h-(--touch-min) items-center",
                     )}
                   >
                     {!item.radioGroup.segmented && (

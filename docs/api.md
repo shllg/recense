@@ -1397,9 +1397,9 @@ including a modified click or a middle click, sends
 `{ type: "recense:issue", number }` with only an integer from 1 through 9999999. The parent opens
 its own `repoUrl/issues/<number>` in a new tab with `noopener,noreferrer`.
 
-After ready and whenever an HTML doc's `changes` differs, the parent sends
-`{ type: "recense:changed", parts: number, marks: { index: number, revision: number }[] }`.
-Absent `changes` sends nothing. The bridge accepts only its parent and exactly these keys;
+After ready and whenever an HTML doc's `changes` or the device's Changes level differs, the parent sends
+`{ type: "recense:changed", parts: number, marks: { index: number, revision: number }[], level?: "full" | "quiet" | "off" }`.
+An absent `level` means `"full"`. Absent `changes` sends nothing. The bridge accepts only its parent and these keys;
 `parts` must be an integer from 0 through 10000, and `marks` an array of at most `parts` plain
 objects with exactly `index` and `revision`. Indexes must be integers in `[0, parts)`, strictly
 increasing; revisions must be positive safe integers. An invalid message is ignored whole.
@@ -1412,7 +1412,12 @@ that contains it, including itself. A part with no widget targets itself. Consec
 the same target form a block. The block takes the highest revision among its marked parts.
 Consecutive marked blocks of the same revision form a run.
 
-Each visible run gets one 2 px violet bar spanning its visible targets. The bar sits 12 px to
+In Full, each visible run gets one 2 px violet bar spanning its visible targets. In Quiet the
+bar is 1 px wide at 55% opacity. Hovering over a target with a fine pointer or tapping it shows
+the revision label in the overlay at the run's top edge, inside the viewport. Tapping elsewhere
+dismisses it. Interactive controls and taps ending a text selection keep their usual behaviour.
+Quiet inserts no label into the document flow. Off retains the marks and draws nothing. Switching
+levels preserves reading position. The bar sits 12 px to
 the left of the leftmost visible flow edge, down to the space available at the document's left
 edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
 content scrolls past a pane's left edge, the gap starts at that edge. When `checkVisibility`
@@ -1429,7 +1434,7 @@ position. The bridge finds panes when marks apply and after a theme change. For 
 target it keeps the panes for both source and rendered host. When the diagram arrives or returns
 to source, the bridge selects its pane and places its run's label again. Other runs keep their labels.
 
-The first target visible within its panes anchors the label. If all targets are clipped, the
+In Full, the first target visible within its panes anchors the label. If all targets are clipped, the
 first laid-out target anchors it. If all are hidden, the first target anchors it. The label is
 the anchor's first child. A `details` anchor takes the label inside its first direct `summary`
 if it has one. A marked `table`, `thead`, `tbody`, `tfoot` or `tr` uses the first laid-out

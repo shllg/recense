@@ -27,6 +27,7 @@ import {
   subscribeDrafts,
 } from "../../lib/drafts.ts";
 import { hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
+import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { useThreadJump } from "../../lib/thread-jump.ts";
@@ -141,7 +142,9 @@ export function ThreadCard({
   }, [claim]);
   const changed =
     location && "blockId" in location ? changedBlocks.find((change) => change.blockId === location.blockId) : undefined;
-  const showChanged = changed && location && "blockId" in location && answeredBefore(thread, changed.revision);
+  const level = useChangeLevel();
+  const showChanged =
+    level !== "off" && changed && location && "blockId" in location && answeredBefore(thread, changed.revision);
   const { label, icon } = targetLabel(thread.target, topics);
   const resolved = thread.state === "resolved";
   const collapsed = collapse && resolved;
@@ -192,7 +195,7 @@ export function ThreadCard({
                     )
             }
           >
-            <ChangedMarker revision={changed.revision} />
+            <ChangedMarker level={level} revision={changed.revision} />
           </a>
         )}
         <ThreadStateBadge state={shownThreadState(thread)} />

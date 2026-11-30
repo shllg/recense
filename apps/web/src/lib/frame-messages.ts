@@ -1,4 +1,5 @@
 import {
+  ChangeLevel,
   DocHeading,
   FilePath,
   FileView,
@@ -116,7 +117,7 @@ export const ParentToFrame = empty
   .extend({ type: literal("recense:highlight"), anchors: span.extend({ threadId }).array() })
   .or(empty.extend({ type: literal("recense:clear-selection") }))
   .or(empty.extend({ type: literal("recense:repo"), url: RepoUrl }))
-  .or(HtmlDocChanges.safeExtend({ type: literal("recense:changed") }))
+  .or(HtmlDocChanges.safeExtend({ type: literal("recense:changed"), level: ChangeLevel.optional() }).strict())
   .or(diagramResult.extend(diagramAddress))
   .or(diagramFailure.extend(diagramAddress))
   .or(empty.extend({ type: literal("recense:layout"), wide: FileView.shape.hasOld }))

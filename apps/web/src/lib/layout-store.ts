@@ -1,5 +1,11 @@
-import { z } from "@recense/contract/browser";
+import { ChangeLevel, z } from "@recense/contract";
 import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { applyAnchor, findAnchor } from "./reading-position.ts";
+
+export type { ChangeLevel };
+export { ChangeLevel as changeLevelSchema };
+export const changeLevelLabels = { full: "Full", quiet: "Quiet", off: "Off" } satisfies Record<ChangeLevel, string>;
 
 export const layoutKey = "recense.layout.v1";
 export const tabsDefaultKey = "recense.layout.tabs-default";
@@ -14,6 +20,7 @@ export const layoutSchema = z.object({
     .object({ desktop: paneChoice.catch("tabs"), tablet: paneChoice.catch("tabs") })
     .catch({ desktop: "tabs", tablet: "tabs" }),
   readingWidth: readingWidthSchema.catch("narrow"),
+  changes: ChangeLevel.catch("full"),
   hideResolved: z.boolean().catch(false),
   diffStyle: z.enum(["split", "unified"]).catch("split"),
   fileOrder: z.enum(["topics", "path"]).catch("topics"),
@@ -159,4 +166,25 @@ export function createLayoutStore() {
 export const layoutStore = createLayoutStore();
 export function useLayoutPreferences() {
   return useSyncExternalStore(layoutStore.subscribe, layoutStore.getSnapshot, () => defaultLayout);
+}
+
+const currentLevel = () => layoutStore.getSnapshot().changes;
+export function useChangeLevel() {
+  return useSyncExternalStore(layoutStore.subscribe, currentLevel, () => defaultLayout.changes);
+}
+
+export function setChangeLevel(changes: ChangeLevel) {
+  if (changes === currentLevel()) return;
+  const scroller = document.querySelector<HTMLElement>("[data-reading-scroll]");
+  // Heading IDs inside prose can resemble app IDs. Anchor on the app's own leaf blocks or frame.
+  // Use cards on a comments-only surface; an HTML frame's container can itself contain cards.
+  const blocks = '[data-block-id][id^="block-"], .em-html-doc[id^="html-doc-"]';
+  const selector = scroller?.querySelector(blocks) ? blocks : 'article[id^="thread-"]';
+  const anchor = scroller && findAnchor(scroller, selector);
+  if (!anchor || !scroller) {
+    layoutStore.update({ changes });
+    return;
+  }
+  flushSync(() => layoutStore.update({ changes }));
+  applyAnchor(scroller, anchor, undefined, selector);
 }

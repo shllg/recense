@@ -76,7 +76,7 @@ export function HtmlDocFrame({
   const readOnly = useReadOnlyReview();
   const phone = useLayout() === "phone";
   const wide = useMedia("(min-width: 768px)");
-  const { readingWidth, proseSize, codePx } = useLayoutPreferences();
+  const { readingWidth, proseSize, codePx, changes: level } = useLayoutPreferences();
   const recenseLook = look === "recense";
   const lightOnly = colorScheme === "light";
   const resolvedTheme = useResolvedTheme();
@@ -333,8 +333,8 @@ export function HtmlDocFrame({
   const changedParts = JSON.stringify(changes);
   useEffect(() => {
     if (ready && !gone.current && changedParts !== undefined)
-      post({ type: "recense:changed", ...JSON.parse(changedParts) });
-  }, [ready, changedParts, post]);
+      post({ type: "recense:changed", ...JSON.parse(changedParts), level });
+  }, [ready, changedParts, level, post]);
   const handledPosition = useRef<{ reading: typeof reading; window: Window | null } | undefined>(undefined);
   useEffect(() => {
     if (ready && !gone.current) post({ type: "recense:docs", paths: JSON.parse(paths) });

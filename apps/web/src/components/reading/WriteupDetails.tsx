@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { ReadingFoldContext } from "./ReadingGroup.tsx";
@@ -19,6 +20,7 @@ export function WriteupDetails({
   children: ReactNode;
 }) {
   const readOnly = useReadOnlyReview();
+  const level = useChangeLevel();
   const root = useRef<HTMLDetailsElement>(null);
   const folds = useContext(ReadingFoldContext);
   const foldKey = JSON.stringify([reviewId, revision, sectionKey, "details"]);
@@ -55,7 +57,9 @@ export function WriteupDetails({
     >
       <summary>
         {summary}
-        {!open && changedIn !== undefined && <ChangedMarker revision={changedIn} className="ml-2 align-middle" />}
+        {!open && changedIn !== undefined && (
+          <ChangedMarker level={level} revision={changedIn} className="ml-2 align-middle" />
+        )}
       </summary>
       {children}
     </details>

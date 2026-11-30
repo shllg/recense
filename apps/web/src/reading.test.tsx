@@ -17,6 +17,7 @@ import { ThreadList } from "./components/threads/ThreadList.tsx";
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { claimDraft } from "./lib/composer-owner.ts";
 import { clearDraftIfUnchanged, draftKey, hasDraft, isDraftSaving, loadDraft, saveDraft } from "./lib/drafts.ts";
+import { setChangeLevel } from "./lib/layout-store.ts";
 import { setThemePick } from "./lib/theme.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -109,7 +110,81 @@ test("changed runs restart for each group and subsection", () => {
   expect(within(screen.getByText("Details", { selector: "summary" })).getAllByText("Changed in rev 2")).toHaveLength(1);
   expect(container.querySelectorAll(".bg-changed-line")).toHaveLength(4);
   expect(container.querySelector("[data-change-continuation]")).toBeNull();
+  const details = required(container.querySelector("details"));
+  const summary = required(details.querySelector("summary"));
+  act(() => setChangeLevel("quiet"));
+  expect(details.open).toBe(false);
+  expect(within(summary).getByText("Changed in revision 2")).toBeTruthy();
+  expect(within(summary).queryByText("Changed in rev 2")).toBeNull();
+  act(() => setChangeLevel("off"));
+  expect(details.open).toBe(false);
+  expect(within(summary).queryByText(/Changed in/)).toBeNull();
 });
+
+test.each(["writeup", "markdown"])(
+  "%s switches all change marks in place and reveals Quiet labels by touch",
+  (surface) => {
+    const blocks = [block, { ...block, id: "overview-22222222", text: "sprout", html: "<p>sprout</p>" }];
+    const props = {
+      reviewId: id,
+      revision: 2,
+      changedBlocks: blocks.map(({ id }) => ({ blockId: id, revision: 2 })),
+      threads: [],
+    };
+    const doc = { path: "seed.md", kind: "markdown" as const, blocks };
+    const { container } = mount(
+      surface === "writeup" ? (
+        <Writeup {...props} writeup={{ sections: [{ key: "overview", label: "Overview", topic: null, blocks }] }} />
+      ) : (
+        <DocView
+          {...props}
+          docs={[doc]}
+          openDoc={doc}
+          search={{ tab: "docs", doc: doc.path }}
+          targeted={false}
+          onOpenDoc={() => {}}
+        />
+      ),
+    );
+    const all = (selector: string) => container.querySelectorAll(selector);
+    expect(all(".em-reading-block__change.w-0\\.5")).toHaveLength(2);
+    expect(all(".em-reading-block__marker")).toHaveLength(1);
+    act(() => setChangeLevel("quiet"));
+    expect(all(".em-reading-block__change.w-px.opacity-55")).toHaveLength(2);
+    expect(all(".em-reading-block__marker")).toHaveLength(0);
+    const overlays = all(".em-reading-block__overlay");
+    expect(overlays).toHaveLength(2);
+    expect(screen.getAllByText("Changed in revision 2")).toHaveLength(2);
+    const tap = (element: Element) => fireEvent.pointerUp(element, { pointerType: "touch" });
+    const tapped = () => container.querySelector(".em-reading-block__overlay[data-tapped]");
+    const first = screen.getByText("seed");
+    const second = screen.getByText("sprout");
+    expect(tapped()).toBeNull();
+    tap(first);
+    expect(tapped()).toBe(overlays[0]);
+    tap(second);
+    expect(tapped()).toBe(overlays[1]);
+    tap(document.body);
+    expect(tapped()).toBeNull();
+    tap(first);
+    const button = required(second.closest(".em-reading-block")?.querySelector("button"));
+    tap(button);
+    expect(tapped()).toBe(overlays[0]);
+    const selection = required(document.getSelection());
+    selection.selectAllChildren(second);
+    tap(second);
+    expect(selection.toString()).toBe("sprout");
+    expect(tapped()).toBe(overlays[0]);
+    selection.removeAllRanges();
+    act(() => setChangeLevel("off"));
+    expect(all(".em-reading-block__change, .em-reading-block__marker, .em-reading-block__overlay")).toHaveLength(0);
+    expect(screen.queryByText(/Changed in/)).toBeNull();
+    act(() => setChangeLevel("quiet"));
+    expect(tapped()).toBeNull();
+    act(() => setChangeLevel("full"));
+    expect(all(".em-reading-block__marker")).toHaveLength(1);
+  },
+);
 
 test.each(["mouseup", "keyup"])("collapsing a selection on %s retires its comment prompt", (event) => {
   const { container } = mount(
@@ -697,6 +772,13 @@ test("thread groups are ordered, unplaced quotes link to their original revision
   ]);
   const changed = screen.getByRole("link", { name: "Changed in revision 3" });
   expect(changed.getAttribute("href")).toContain(`#block-${block.id}`);
+  act(() => setChangeLevel("quiet"));
+  expect(screen.getByRole("link", { name: "Changed in revision 3" })).toBe(changed);
+  expect(changed.querySelector("svg")).toBeTruthy();
+  expect(within(changed).queryByText("Changed in rev 3")).toBeNull();
+  act(() => setChangeLevel("off"));
+  expect(screen.queryByRole("link", { name: "Changed in revision 3" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Show in place" })).toBeTruthy();
   const unplaced = screen.getByRole("region", { name: "Unplaced" });
   expect(within(unplaced).getByText("seed")).toBeTruthy();
   expect(within(unplaced).getByRole("link", { name: "revision 1" }).getAttribute("href")).toContain("rev=1");

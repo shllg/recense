@@ -321,6 +321,27 @@
   .em-reading-block[data-change-continuation] > .em-reading-block__change {
     top: calc(-1 * var(--reading-block-gap));
   }
+  .em-reading-block__overlay {
+    position: absolute;
+    bottom: 100%;
+    inset-inline-start: 0;
+    z-index: 1;
+    display: flex;
+    pointer-events: none;
+    user-select: none;
+    border-radius: var(--radius-sm);
+    background: var(--bg-reading);
+    opacity: 0;
+  }
+  .em-reading-block:focus-within > .em-reading-block__overlay,
+  .em-reading-block__overlay[data-tapped] {
+    opacity: 1;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .em-reading-block:hover > .em-reading-block__overlay {
+      opacity: 1;
+    }
+  }
   .em-reading-block:has(> .em-reading-block__marker) > .em-prose > :is(h2, h3, h4):first-child {
     margin-top: var(--space-2);
   }

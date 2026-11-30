@@ -22,7 +22,7 @@ import { requestPairingFromLink } from "../../lib/pairing-intent.ts";
 import { useRefresh } from "../../lib/refresh.ts";
 import { ShortcutProvider, useRunShortcut } from "../../lib/use-shortcut.tsx";
 import { CommandPalette } from "../CommandPalette.tsx";
-import { readingWidthItems, textSizeItems, ViewMenu } from "../review/LayoutControls.tsx";
+import { changesItems, readingWidthItems, textSizeItems, ViewMenu } from "../review/LayoutControls.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -124,6 +124,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
             : []),
         { separator: true },
         ...textSizeItems(preferences),
+        ...changesItems(preferences),
         ...(layout !== "phone" ? readingWidthItems(preferences) : []),
         { heading: "Long lines" },
         {
