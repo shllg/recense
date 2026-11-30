@@ -1,75 +1,461 @@
 import { FRAME_LIMITS } from "@recense/contract/rules";
-import { diagrams } from "./diagram-source.ts";
-import { createElement, dom, elementCall, integer, nodeValue, styleCall, styleOf, write } from "./dom.ts";
+import { type Diagram, diagrams } from "./diagram-source.ts";
+import {
+  body,
+  bounds,
+  createElement,
+  documentElement,
+  dom,
+  elementCall,
+  getComputedStyle,
+  htmlElement,
+  integer,
+  laidOut,
+  localName,
+  nodeValue,
+  ResizeObserverClass,
+  read,
+  requestAnimationFrame,
+  scroller,
+  shown,
+  styleCall,
+  styleOf,
+  write,
+} from "./dom.ts";
 import { parts } from "./headings.ts";
 import { holdPosition } from "./position.ts";
 
 type Mark = { index: number; revision: number };
-let keptMarks: Mark[] = [];
-let marked: { target: Node; value: string; priority: string }[] = [];
-let changeLabels: HTMLElement[] = [];
+type Target = {
+  element: Element;
+  changedParts: Element[];
+  flow: Element;
+  pane: Element | null;
+};
+type Run = {
+  revision: number;
+  targets: Target[];
+  label?: HTMLElement;
+  bar?: HTMLElement;
+};
+type Pane = { x: boolean; y: boolean; parent: Element | null };
+type Computed = (el: Element) => CSSStyleDeclaration;
+
+function memoize<T>(measure: (el: Element) => T) {
+  const cache = new Map<Element, T>();
+  return (el: Element) => {
+    const value = cache.get(el);
+    if (value !== undefined) return value;
+    const measured = measure(el);
+    cache.set(el, measured);
+    return measured;
+  };
+}
+const palettes = {
+  light: { line: "oklch(0.6 0.16 295)", background: "oklch(0.97 0.02 295)", color: "oklch(0.44 0.14 295)" },
+  dark: { line: "oklch(0.7 0.13 295)", background: "oklch(0.6 0.16 295 / 0.14)", color: "oklch(0.7 0.13 295)" },
+};
 let themeMode = "light";
-export function applyChanged() {
-  for (const { target, value, priority } of marked) {
-    const style = styleOf(target);
-    if (value) styleCall("setProperty", style, "box-shadow", value, priority);
-    else styleCall("removeProperty", style, "box-shadow");
+let keptMarks: Mark[] = [];
+let runs: Run[] = [];
+const markedDiagrams = new Map<Diagram, { run: Run; target: Target; alternatePane: Element | null }>();
+const panes = new Map<Element, Pane>();
+const observed = new Map<Element, number>();
+let overlay: { host: HTMLElement; shadow: ShadowRoot } | undefined;
+let observer: ResizeObserver | undefined;
+let framePending = false;
+
+function important(element: HTMLElement, properties: Record<string, string>) {
+  const style = styleOf(element);
+  for (const [key, value] of Object.entries(properties)) styleCall("setProperty", style, key, value, "important");
+}
+const blockFlow = new Set(["block", "flow-root", "list-item", "inline-block", "table-cell", "table-caption"]);
+const flowNames = new Set(["ul", "ol", "menu", "dl", "blockquote", "figure", "fieldset", "details"]);
+const parentOf = (el: Element): Element | null => nodeValue("parentElement", el);
+function ancestorLookup(boundary: Element | null, matches: (el: Element) => boolean, order: "nearest" | "outermost") {
+  const lookup = memoize((el): Element | null => {
+    if (el === boundary) return null;
+    if (order === "nearest" && matches(el)) return el;
+    const parent = parentOf(el);
+    const ancestor = parent && lookup(parent);
+    return ancestor ?? (order === "outermost" && matches(el) ? el : null);
+  });
+  return lookup;
+}
+
+const paneDisplays = new Set([...blockFlow, "flex", "inline-flex", "grid", "inline-grid"]);
+function paneLookup(boundary: Element, computed: Computed) {
+  const value = (el: Element, name: string) => styleCall("getPropertyValue", computed(el), name);
+  const nonDefault = (el: Element, name: string, initial: string) => {
+    const property = value(el, name);
+    return !!property && property !== initial;
+  };
+  const transformed = memoize((el) =>
+    ["transform", "filter", "perspective"].some((name) => nonDefault(el, name, "none")),
+  );
+  const fixedBlock = ancestorLookup(boundary, transformed, "nearest");
+  const absoluteBlock = ancestorLookup(
+    boundary,
+    (el) => nonDefault(el, "position", "static") || transformed(el),
+    "nearest",
+  );
+  const paneOf = memoize((el): Element | null => {
+    let parent = parentOf(el);
+    if (!parent || parent === boundary) return null;
+    const position = value(el, "position");
+    if (position === "absolute") parent = absoluteBlock(parent);
+    else if (position === "fixed") parent = fixedBlock(parent);
+    return parent && childPane(parent);
+  });
+  // The nearest pane for an in-flow child. Continue from each ancestor using its own position.
+  const childPane = memoize((el): Element | null => {
+    if (el === boundary) return null;
+    const parent = paneOf(el);
+    if (!paneDisplays.has(value(el, "display"))) return parent;
+    const x = nonDefault(el, "overflow-x", "visible");
+    const y = nonDefault(el, "overflow-y", "visible");
+    if (!x && !y) return parent;
+    panes.set(el, { parent, x, y });
+    return el;
+  });
+  return { paneOf, childPane };
+}
+
+function changeRuns(computed: Computed) {
+  const boundary = body();
+  const outerWidget = ancestorLookup(
+    null,
+    (el) =>
+      htmlElement(el) &&
+      elementCall("hasAttribute", el, "data-recense-widget") &&
+      styleCall("getPropertyValue", computed(el), "display") !== "contents",
+    "outermost",
+  );
+  const outerFlow = ancestorLookup(boundary, (el) => htmlElement(el) && flowNames.has(localName(el)), "outermost");
+  const { paneOf, childPane } = paneLookup(boundary, computed);
+  const byPre = new Map(diagrams.map((diagram) => [diagram.pre, diagram]));
+  const revisions = new Map(keptMarks.map(({ index, revision }) => [index, revision]));
+  const blocks: { element: Element; revision: number; changedParts: Element[] }[] = [];
+  for (const [index, part] of (parts as Element[]).entries()) {
+    const element = outerWidget(part) ?? part;
+    const revision = revisions.get(index) ?? 0;
+    let block = blocks.at(-1);
+    if (!block || block.element !== element) {
+      block = { element, revision: 0, changedParts: [] };
+      blocks.push(block);
+    }
+    if (revision > 0) {
+      block.revision = Math.max(block.revision, revision);
+      block.changedParts.push(part);
+    }
   }
-  for (const host of changeLabels) {
-    const parent = nodeValue("parentNode", host);
-    if (parent) dom(window.Node.prototype, "removeChild", parent, host);
+
+  const result: Run[] = [];
+  let run: Run | undefined;
+  for (const { element: source, revision, changedParts } of blocks) {
+    if (!revision) {
+      run = undefined;
+      continue;
+    }
+    if (run?.revision !== revision) {
+      run = { revision, targets: [] };
+      result.push(run);
+    }
+    const diagram = byPre.get(source);
+    const element = diagram?.host ?? source;
+    const prePane = paneOf(source);
+    const hostPane = diagram ? childPane(parentOf(source) as Element) : null;
+    const target = {
+      element,
+      changedParts,
+      flow: outerFlow(element) ?? element,
+      pane: diagram?.host ? hostPane : prePane,
+    };
+    run.targets.push(target);
+    if (diagram) markedDiagrams.set(diagram, { run, target, alternatePane: diagram.host ? prePane : hostPane });
   }
-  marked = [];
-  changeLabels = [];
-  const [line, background, color] =
-    themeMode === "dark" ? ["#a78bfa", "rgba(139, 92, 246, 0.16)", "#c4b5fd"] : ["#8b5cf6", "#f5f3ff", "#6d28d9"];
-  let previous: Mark | undefined;
-  for (const mark of keptMarks) {
-    const element = parts[mark.index] as Node;
-    const diagram = diagrams.find((diagram) => diagram.pre === element);
-    const target = diagram?.host || element;
-    const targetStyle = styleOf(target);
-    marked.push({
-      target,
-      value: styleCall("getPropertyValue", targetStyle, "box-shadow"),
-      priority: styleCall("getPropertyPriority", targetStyle, "box-shadow"),
-    });
-    styleCall("setProperty", targetStyle, "box-shadow", `-3px 0 0 0 ${line}`, "important");
-    const continues = previous && previous.index === mark.index - 1 && previous.revision === mark.revision;
-    previous = mark;
-    if (continues) continue;
+  return result;
+}
+
+function historyIcon() {
+  const svgElement = (name: string) =>
+    dom(window.Document.prototype, "createElementNS", document, "http://www.w3.org/2000/svg", name);
+  const svg = svgElement("svg");
+  for (const [name, value] of Object.entries({
+    width: "11",
+    height: "11",
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.75",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  }))
+    elementCall("setAttribute", svg, name, value);
+  for (const d of ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2"]) {
+    const path = svgElement("path");
+    elementCall("setAttribute", path, "d", d);
+    dom(window.Node.prototype, "appendChild", svg, path);
+  }
+  return svg;
+}
+const tableContainers = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+function labelParent(el: Element, view: ReturnType<typeof geometry>) {
+  const tag = localName(el);
+  if (tag === "details") return elementCall("querySelector", el, ":scope > summary") ?? el;
+  if (tableContainers.has(tag)) {
+    const sites = elementCall("querySelectorAll", el, "caption, td, th");
+    for (const site of sites) {
+      if (!view.laidOut(site)) continue;
+      const { width, height } = view.rectOf(site);
+      if (width > 1 && height > 1) return site;
+    }
+    return sites[0];
+  }
+  return el;
+}
+
+const hiddenText = {
+  position: "absolute",
+  width: "1px",
+  height: "1px",
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  "white-space": "nowrap",
+};
+function labelSpan(revision: number) {
+  const label = createElement("span");
+  const { background, color } = themeMode === "dark" ? palettes.dark : palettes.light;
+  important(label, {
+    display: "inline-flex",
+    position: "relative",
+    "align-items": "center",
+    gap: "5px",
+    height: "20px",
+    "box-sizing": "border-box",
+    padding: "0 7px 0 6px",
+    "border-radius": "5px",
+    font: '500 11.5px/1 "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace',
+    "font-feature-settings": '"calt" 0',
+    "white-space": "nowrap",
+    "user-select": "none",
+    "text-align": "left",
+    "letter-spacing": "normal",
+    "text-transform": "none",
+    "vertical-align": "top",
+    background,
+    color,
+  });
+  const visible = createElement("span");
+  elementCall("setAttribute", visible, "aria-hidden", "true");
+  write(window.Element.prototype, "textContent", visible, `Changed in rev ${revision}`);
+  dom(window.Node.prototype, "appendChild", label, historyIcon());
+  dom(window.Node.prototype, "appendChild", label, visible);
+  const accessible = createElement("span");
+  important(accessible, hiddenText);
+  write(window.Element.prototype, "textContent", accessible, `Changed in revision ${revision}`);
+  dom(window.Node.prototype, "appendChild", label, accessible);
+  return label;
+}
+
+function placeLabels(batch: Run[]) {
+  const view = geometry();
+  const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
+  const placements = batch.map((run) => {
+    const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
+    const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
+    const parent = labelParent(anchor.element, view);
+    const fallback = visible && anchor.changedParts.find((part) => part !== parent && view.laidOut(part));
+    return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
+  });
+  for (const { run, parent, margin } of placements) {
+    if (!parent) continue;
     const host = createElement("div");
-    const hostStyle = styleOf(host);
-    for (const [name, value] of [
-      ["all", "initial"],
-      ["display", "block"],
-      ["margin", "0 0 6px"],
-    ] as const)
-      styleCall("setProperty", hostStyle, name, value, "important");
+    important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
-    const label = createElement("span");
-    write(window.Element.prototype, "textContent", label, `Changed in rev ${mark.revision}`);
-    const style = styleOf(label);
-    for (const [name, value] of [
-      ["display", "inline-block"],
-      ["font", "500 11.5px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"],
-      ["padding", "0 7px 0 6px"],
-      ["border-radius", "2px"],
-      ["background", background],
-      ["color", color],
-      ["white-space", "nowrap"],
-      ["user-select", "none"],
-      ["text-align", "left"],
-      ["letter-spacing", "normal"],
-      ["text-transform", "none"],
-    ] as const)
-      styleCall("setProperty", style, name, value, "important");
-    dom(window.Node.prototype, "appendChild", shadow, label);
-    if (diagram?.host)
-      dom(window.Node.prototype, "insertBefore", nodeValue("parentNode", target) as Node, host, target);
-    else dom(window.Node.prototype, "insertBefore", target, host, nodeValue("firstChild", target));
-    changeLabels.push(host);
+    dom(window.Node.prototype, "appendChild", shadow, labelSpan(run.revision));
+    elementCall("prepend", parent, host);
+    run.label = host;
   }
+  const moves = placements.filter(({ run, visible }) => visible && run.label && !laidOut(run.label));
+  for (const { run, fallback, margin, fallbackMargin } of moves) {
+    if (!fallback || !run.label) continue;
+    if (fallbackMargin !== margin) important(run.label, { margin: fallbackMargin });
+    elementCall("prepend", fallback, run.label);
+  }
+}
+
+function createOverlay() {
+  const host = createElement("div");
+  important(host, {
+    all: "initial",
+    display: "block",
+    position: "absolute",
+    left: "0",
+    top: "0",
+    width: "0",
+    height: "0",
+    margin: "0",
+    padding: "0",
+    border: "0",
+    overflow: "visible",
+    "pointer-events": "none",
+    "user-select": "none",
+  });
+  elementCall("setAttribute", host, "aria-hidden", "true");
+  const shadow = elementCall("attachShadow", host, { mode: "closed" });
+  dom(window.Node.prototype, "appendChild", documentElement(), host);
+  return { host, shadow };
+}
+type Box = { top: number; bottom: number; left: number; right: number };
+const unbounded = { top: -Infinity, bottom: Infinity, left: -Infinity, right: Infinity };
+function geometry() {
+  const rectOf = memoize(bounds);
+  const isLaidOut = memoize(laidOut);
+  const isShown = memoize(shown);
+  const clipBox = memoize((el): Box => {
+    const pane = panes.get(el) as Pane;
+    const outer = pane.parent ? clipBox(pane.parent) : unbounded;
+    const rect = rectOf(el);
+    return {
+      top: pane.y ? Math.max(outer.top, rect.top) : outer.top,
+      bottom: pane.y ? Math.min(outer.bottom, rect.bottom) : outer.bottom,
+      left: pane.x ? Math.max(outer.left, rect.left) : outer.left,
+      right: pane.x ? Math.min(outer.right, rect.right) : outer.right,
+    };
+  });
+  function visibleRect(element: Element, pane: Element | null) {
+    if (!isShown(element)) return;
+    const rect = rectOf(element);
+    const clip = pane ? clipBox(pane) : unbounded;
+    const top = Math.max(rect.top, clip.top);
+    const bottom = Math.min(rect.bottom, clip.bottom);
+    if (bottom <= top || Math.min(rect.right, clip.right) <= Math.max(rect.left, clip.left)) return;
+    return { top, bottom, clipLeft: clip.left };
+  }
+  return { rectOf, visibleRect, laidOut: isLaidOut };
+}
+
+function runBounds(run: Run, view: ReturnType<typeof geometry>) {
+  let left = Infinity,
+    top = Infinity,
+    bottom = -Infinity;
+  for (const target of run.targets) {
+    const rect = view.visibleRect(target.element, target.pane);
+    if (!rect) continue;
+    const visibleLeft = Math.max(view.rectOf(target.flow).left, rect.clipLeft);
+    top = Math.min(top, rect.top);
+    bottom = Math.max(bottom, rect.bottom);
+    left = Math.min(left, visibleLeft);
+  }
+  if (top !== Infinity) return { left, top, bottom };
+}
+
+function redraw() {
+  if (!overlay || !runs.length) return;
+  const origin = bounds(overlay.host);
+  const pageLeft = -window.scrollX;
+  const line = (themeMode === "dark" ? palettes.dark : palettes.light).line;
+  const view = geometry();
+  for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
+    if (!box) {
+      if (run.bar) dom(window.Node.prototype, "removeChild", overlay.shadow, run.bar);
+      run.bar = undefined;
+      continue;
+    }
+    if (!run.bar) {
+      run.bar = createElement("div");
+      important(run.bar, { position: "absolute", width: "2px", background: line, "pointer-events": "none" });
+      dom(window.Node.prototype, "appendChild", overlay.shadow, run.bar);
+    }
+    important(run.bar, {
+      left: `${Math.max(pageLeft, box.left - 14) - origin.left}px`,
+      top: `${box.top - origin.top}px`,
+      height: `${Math.max(0, box.bottom - box.top)}px`,
+    });
+  }
+}
+function scheduleRedraw() {
+  if (!observer || !runs.length || framePending) return;
+  framePending = true;
+  requestAnimationFrame.call(window, () => {
+    framePending = false;
+    redraw();
+  });
+}
+export function onChangeLayout() {
+  scheduleRedraw();
+}
+export function onChangeScroll(event: Event) {
+  const target = read(window.Event.prototype, "target", event);
+  if (target instanceof window.Element && target !== scroller()) scheduleRedraw();
+}
+// Targets can share a pane, and a target can itself clip another target.
+// Follow a pane's parent only when it first gains or finally loses an observer.
+function observe(el: Element | null, delta: 1 | -1) {
+  if (!observer) return;
+  while (el) {
+    const count = observed.get(el) ?? 0;
+    if (count + delta === 0) {
+      observed.delete(el);
+      dom(ResizeObserverClass.prototype, "unobserve", observer, el);
+    } else {
+      observed.set(el, count + delta);
+      if (count) return;
+      dom(ResizeObserverClass.prototype, "observe", observer, el);
+    }
+    el = panes.get(el)?.parent ?? null;
+  }
+}
+function applyChanged() {
+  if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
+  observed.clear();
+  for (const { label } of runs) {
+    if (label) elementCall("remove", label);
+  }
+  if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
+  runs = [];
+  markedDiagrams.clear();
+  panes.clear();
+  if (!keptMarks.length) return;
+  runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
+  placeLabels(runs);
+  overlay ??= createOverlay();
+  redraw();
+  if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
+    observer ??= new ResizeObserverClass(redraw);
+    observe(documentElement(), 1);
+    observe(body(), 1);
+    for (const run of runs) {
+      for (const { element, pane } of run.targets) {
+        observe(element, 1);
+        observe(pane, 1);
+      }
+    }
+  }
+}
+export function diagramChanged(diagram: Diagram) {
+  if (!runs.length) return;
+  const marked = markedDiagrams.get(diagram);
+  const element = diagram.host ?? (diagram.pre as Element);
+  if (marked && marked.target.element !== element) {
+    const { run, target } = marked;
+    const previous = target.element;
+    const previousPane = target.pane;
+    if (run.label) elementCall("remove", run.label);
+    run.label = undefined;
+    target.element = element;
+    target.pane = marked.alternatePane;
+    marked.alternatePane = previousPane;
+    if (target.flow === previous) target.flow = element;
+    placeLabels([run]);
+    observe(element, 1);
+    observe(target.pane, 1);
+    observe(previous, -1);
+    observe(previousPane, -1);
+  }
+  redraw();
 }
 export function changed(data: Record<string, unknown>) {
   const keys = Reflect.ownKeys(data);
@@ -108,6 +494,6 @@ export function changed(data: Record<string, unknown>) {
 export function changeThemeMode(mode: string) {
   if (themeMode !== mode) {
     themeMode = mode;
-    if (keptMarks.length) applyChanged();
+    if (keptMarks.length) holdPosition(applyChanged);
   }
 }

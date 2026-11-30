@@ -6,7 +6,7 @@ import {
   DIAGRAM_SVG_MAX,
   DIAGRAM_TOTAL_MAX,
 } from "@recense/contract/rules";
-import { applyChanged } from "./changes.ts";
+import { diagramChanged } from "./changes.ts";
 import { type Diagram, diagrams, updateDiagramSource } from "./diagram-source.ts";
 import {
   body,
@@ -153,7 +153,7 @@ export function placeDiagram(data: Record<string, unknown>) {
       );
       diagram.host = diagram.img = undefined;
       updateDiagramSource(diagram, ranges);
-      applyChanged();
+      diagramChanged(diagram);
       return;
     }
     if (!diagram.host) {
@@ -169,6 +169,7 @@ export function placeDiagram(data: Record<string, unknown>) {
         ["height", "auto"],
       ] as const)
         styleCall("setProperty", imageStyle, name, value);
+      dom(window.Node.prototype, "appendChild", shadow, createElement("slot"));
       dom(window.Node.prototype, "appendChild", shadow, img);
       dom(window.Node.prototype, "insertBefore", nodeValue("parentNode", diagram.pre) as Node, host, diagram.pre);
       diagram.host = host;
@@ -185,6 +186,6 @@ export function placeDiagram(data: Record<string, unknown>) {
       `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.svg as string)}`,
     );
     updateDiagramSource(diagram, ranges);
-    applyChanged();
+    diagramChanged(diagram);
   });
 }

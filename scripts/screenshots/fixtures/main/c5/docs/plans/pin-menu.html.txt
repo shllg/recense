@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pin menu</title>
+  <style>
+    .mock {
+      --mock-border: light-dark(#d4d4d8, #3f3f46);
+      --mock-surface: light-dark(white, #27272a);
+      background: #f4f4f5;
+      border: 1px solid var(--mock-border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    :root[data-theme=dark] .mock {
+      background: #1f1f23;
+    }
+    .mock-toolbar, .mock-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .mock-page, .mock-popup, .mock button {
+      background: var(--mock-surface);
+      border: 1px solid var(--mock-border);
+    }
+    .mock-page, .mock-popup {
+      margin-top: 12px;
+      padding: 12px;
+    }
+    .mock-popup {
+      max-width: 280px;
+      border-radius: 8px;
+      box-shadow: 0 2px 6px rgb(0 0 0 / 16%);
+    }
+    .mock-actions {
+      justify-content: flex-end;
+      margin-top: 8px;
+    }
+    .mock button {
+      color: inherit;
+      font: inherit;
+      padding: 2px 8px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Pin menu</h1>
+  <p>Pin a review you expect to visit again while you work through the rest of the inbox.</p>
+
+  <h2>What changes</h2>
+  <p>A pinned row now offers Unpin review. Choosing it returns the review to its place by last update.</p>
+  <p>The pin appears beside the review title, so you can tell why an older review is near the top.</p>
+
+  <h2>Order rules</h2>
+  <p>Scan the Open group from top to bottom to find a review.</p>
+  <ul>
+    <li>Keep every pinned review above the unpinned rows.</li>
+    <li>Within the pinned rows, show the most recent pin first.</li>
+    <li>After unpinning, use the last update to place the review among its neighbors.</li>
+  </ul>
+  <p>The other inbox groups keep their usual order.</p>
+
+  <h2>Mockup</h2>
+  <p>The release checklist is selected. Its row menu sits above this two-review inbox.</p>
+  <div class="mock" data-recense-widget>
+    <div class="mock-toolbar">
+      <button>Unpin review</button>
+      <button>Snooze review</button>
+      <button>Read review</button>
+    </div>
+    <div class="mock-page">
+      <p>Open reviews with one pin</p>
+      <p>The checklist now sits above the newer notes.</p>
+      <ul class="mock-list">
+        <li>Release checklist (pinned)</li>
+        <li>Draft notes (updated today)</li>
+      </ul>
+    </div>
+    <div class="mock-popup">
+      <div class="mock-popup-text">Return the release checklist to its place below the draft notes?</div>
+      <div class="mock-actions">
+        <button>Keep pinned</button>
+        <button>Unpin checklist</button>
+      </div>
+    </div>
+  </div>
+  <p>Closing the prompt returns you to the selected row.</p>
+
+  <h2>Not in this change</h2>
+  <p>Dragging pins into a custom order and pinning several reviews at once are outside this change.</p>
+  <p>The existing swipe actions stay available on the phone.</p>
+</body>
+</html>

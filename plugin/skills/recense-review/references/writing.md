@@ -499,6 +499,9 @@ These rules hold for every HTML document you write to publish.
 - Keep the page self-contained. recense runs none of its scripts and loads nothing from other hosts.
   Use no CDN scripts, styles or fonts.
 - Keep images and styles beside the file, using relative paths.
+- Put `data-recense-widget` on the outer element of a mockup or widget. A change inside it then
+  shows one change bar beside the whole box. Without the marker, recense marks each changed
+  block on its own. Consecutive changed blocks of the same revision share one bar.
 - Use recense's page structure below unless the user asks for a custom page.
 
 ### recense's page structure

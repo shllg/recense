@@ -1404,14 +1404,58 @@ Absent `changes` sends nothing. The bridge accepts only its parent and exactly t
 objects with exactly `index` and `revision`. Indexes must be integers in `[0, parts)`, strictly
 increasing; revisions must be positive safe integers. An invalid message is ignored whole.
 A count different from the bridge's own part count clears all marks. Otherwise marks replace
-the previous ones, preserving reading position. Each marked part gets a violet left line;
-each run of consecutive parts with the same revision starts with `Changed in rev N`.
-Labels live in closed shadow roots and never enter quotes or headings. Diagram marks follow
-the visible diagram host. Both looks show marks with a fixed palette from the last applied
-`recense:theme` mode, defaulting to light (also for custom pages and light-only docs). Light uses
-line `#8b5cf6`, label background `#f5f3ff` and text `#6d28d9`; dark uses line `#a78bfa`,
-background `rgba(139, 92, 246, 0.16)` and text `#c4b5fd`. The line and label use inline important
-styles with a fixed palette. A doc's own CSS or markup can still hide marks or show look-alike
+the previous ones, preserving reading position.
+
+An HTML element with `data-recense-widget` is a widget. Any attribute value counts. The bridge
+ignores markers on elements with computed display `contents`. Each part targets the outermost widget
+that contains it, including itself. A part with no widget targets itself. Consecutive parts with
+the same target form a block. The block takes the highest revision among its marked parts.
+Consecutive marked blocks of the same revision form a run.
+
+Each visible run gets one 2 px violet bar spanning its visible targets. The bar sits 12 px to
+the left of the leftmost visible flow edge, down to the space available at the document's left
+edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
+content scrolls past a pane's left edge, the gap starts at that edge. When `checkVisibility`
+is available, a target under `opacity: 0` or `visibility: hidden` draws no bar. Without it,
+such a target still draws a bar if its client rect is visible within its panes.
+
+A pane clips content at its border box on each axis whose overflow differs from `visible`.
+Panes are block-flow, flex or grid containers between the target and the body, including
+inline-flex and inline-grid. Block flow includes block, flow-root, list-item, inline-block,
+table-cell and table-caption. Only panes on the containing-block chain clip. An absolute target
+skips ancestors up to a positioned, transformed, filtered or perspective ancestor. A fixed
+target needs a transform, filter or perspective. The walk then follows that ancestor's own
+position. The bridge finds panes when marks apply and after a theme change. For a diagram
+target it keeps the panes for both source and rendered host. When the diagram arrives or returns
+to source, the bridge selects its pane and places its run's label again. Other runs keep their labels.
+
+The first target visible within its panes anchors the label. If all targets are clipped, the
+first laid-out target anchors it. If all are hidden, the first target anchors it. The label is
+the anchor's first child. A `details` anchor takes the label inside its first direct `summary`
+if it has one. A marked `table`, `thead`, `tbody`, `tfoot` or `tr` uses the first laid-out
+`caption`, `td` or `th` in document order wider and taller than 1 px, or the first caption or
+cell if none qualifies. If the bar can draw but the label has no layout box, the bridge moves it
+to the start of the anchor's first other laid-out changed part, if one exists.
+A diagram host shows its label above the image
+through a slot. In a flex or grid widget the label is the first item. In a list item it sits
+at the item's text edge. A label inside a fixed-height block with hidden overflow takes space
+from the block's own text.
+
+The gap below the label is 14 px inside an h2, h3 or h4 and 6 px elsewhere. A closed shadow
+root holds the History icon, the visible `Changed in rev N` and the screen-reader text
+`Changed in revision N`. Label text stays outside quotes and heading text.
+
+Reapplying marks after a theme change keeps the reading position. The bars redraw when marks
+apply and when the root, body, a pane or a target resizes. A nested scroll, a `details`
+opening or closing, a transition or animation ending or being canceled, and an element's `load`
+event (such as an image or stylesheet loading) all redraw the bars on the next animation frame.
+If either ResizeObserver or requestAnimationFrame is unavailable, the marks still draw when applied.
+
+Both looks use inline important styles and a fixed palette from the last applied `recense:theme`
+mode, defaulting to light (also for custom pages and light-only docs). Light uses line
+`oklch(0.6 0.16 295)`, label background `oklch(0.97 0.02 295)` and text `oklch(0.44 0.14 295)`.
+Dark uses `oklch(0.7 0.13 295)` for line and text and `oklch(0.6 0.16 295 / 0.14)` for the
+background. A doc's own CSS or markup can still hide marks or show look-alike
 ones, so marks are a reading aid, not proof.
 
 HTML diagrams use `<pre class="mermaid">` in both recense's look and custom pages. Only

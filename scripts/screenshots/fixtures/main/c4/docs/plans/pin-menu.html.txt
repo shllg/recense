@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pin menu</title>
+  <style>
+    .mock {
+      --mock-border: light-dark(#d4d4d8, #3f3f46);
+      --mock-surface: light-dark(white, #27272a);
+      background: #f4f4f5;
+      border: 1px solid var(--mock-border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    :root[data-theme=dark] .mock {
+      background: #1f1f23;
+    }
+    .mock-toolbar, .mock-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .mock-page, .mock-popup, .mock button {
+      background: var(--mock-surface);
+      border: 1px solid var(--mock-border);
+    }
+    .mock-page, .mock-popup {
+      margin-top: 12px;
+      padding: 12px;
+    }
+    .mock-popup {
+      max-width: 280px;
+      border-radius: 8px;
+      box-shadow: 0 2px 6px rgb(0 0 0 / 16%);
+    }
+    .mock-actions {
+      justify-content: flex-end;
+      margin-top: 8px;
+    }
+    .mock button {
+      color: inherit;
+      font: inherit;
+      padding: 2px 8px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Pin menu</h1>
+  <p>Pin a review you expect to visit again while you work through the rest of the inbox.</p>
+
+  <h2>What changes</h2>
+  <p>Open the menu on an inbox row and choose Pin to move the review to the top of the Open group.</p>
+  <p>The pin appears beside the review title, so you can tell why an older review is near the top.</p>
+
+  <h2>Order rules</h2>
+  <p>Scan the Open group from top to bottom to find a review.</p>
+  <ul>
+    <li>Pinned reviews come first.</li>
+    <li>A fresh pin goes above the earlier pins.</li>
+    <li>Unpinned reviews follow in order of recent activity.</li>
+  </ul>
+  <p>The other inbox groups keep their usual order.</p>
+
+  <h2>Mockup</h2>
+  <p>The release checklist is selected. Its row menu sits above this two-review inbox.</p>
+  <div class="mock" data-recense-widget>
+    <div class="mock-toolbar">
+      <button>Pin</button>
+      <button>Snooze</button>
+      <button>Open</button>
+    </div>
+    <div class="mock-page">
+      <p>Open reviews</p>
+      <p>The checklist was last updated yesterday.</p>
+      <ul class="mock-list">
+        <li>Draft notes (today)</li>
+        <li>Release checklist (yesterday)</li>
+      </ul>
+    </div>
+    <div class="mock-popup">
+      <div class="mock-popup-text">Pin the release checklist above the draft notes?</div>
+      <div class="mock-actions">
+        <button>Cancel</button>
+        <button>Pin checklist</button>
+      </div>
+    </div>
+  </div>
+  <p>Closing the prompt returns you to the selected row.</p>
+
+  <h2>Out of scope</h2>
+  <p>This menu covers pinning one review at a time.</p>
+  <p>The existing swipe actions stay available on the phone.</p>
+</body>
+</html>
