@@ -39,7 +39,8 @@ export function QuietChangeLabel({ revision }: { revision: number }) {
   }, []);
   return (
     <div ref={label} className="em-reading-block__overlay" data-tapped={shown ? "" : undefined}>
-      <ChangedMarker revision={revision} />
+      {/* A tighter chip than the Full label, so it fits the gap above the block on a phone. */}
+      <ChangedMarker revision={revision} className="h-4" />
     </div>
   );
 }
