@@ -303,7 +303,7 @@ export function installFake(env: TestEnv, name: string, rules: FakeRule[]): void
   writeFileSync(join(env.fakeBin, `.${name}.state.json`), "{}");
 }
 
-/** Expected listed sides for a fixture, using individual blob reads independently of the batch parser. */
+/** Hashes every changed side's bytes in a fixture using individual blob reads independently of the batch parser. */
 export function fixtureReviewDiff(cwd: string, target: string, head: string) {
   const base = gitIn(cwd, "merge-base", target, head);
   const raw = gitIn(

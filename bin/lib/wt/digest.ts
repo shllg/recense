@@ -69,21 +69,9 @@ const REVIEW_BUFFER = (256 + 2) * 1024 * 1024;
 // A recursive diff of two commits without rename detection has one path per record.
 const RAW_HEADER = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([ADMT])$/;
 
-// Mirrors publish/sides.ts and publish/image.ts, with extensions from contract/src/diff-image.ts.
-// Raster images can carry their bytes as pictures. An SVG also needs its text side.
-const RASTER_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif"]);
-function storedWithoutContent(path: string, size: number, textFlagged: boolean): boolean {
-  if (size > 26_214_400) return true;
-  if (!textFlagged) return false;
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  const dot = name.lastIndexOf(".");
-  return dot <= 0 || !RASTER_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
-}
-
 interface BlobSide {
   path: string;
   side: "old" | "new";
-  recordOffset: number;
 }
 
 function hashBlobLines(
@@ -99,7 +87,7 @@ function hashBlobLines(
   const failure = () => new WtError(69, `Could not read the blobs for ${head}.`);
   if (code !== 0) throw failure();
   let pos = 0;
-  let firstFlagged: BlobSide | undefined;
+  let firstFlagged: string | null = null;
   for (const [oid, uses] of sidesByOid) {
     const newline = stdout.indexOf(10, pos);
     if (newline < 0) throw failure();
@@ -111,23 +99,20 @@ function hashBlobLines(
     if (!Number.isSafeInteger(size) || end >= stdout.length || stdout[end] !== 10) throw failure();
     const bytes = stdout.subarray(newline + 1, end);
     const hex = sha256(bytes);
-    const textFlagged = size > 1_048_576 || bytes.subarray(0, 8000).includes(0);
+    // publish/sides.ts may flag binary or large sides. This only explains a digest mismatch.
+    const binaryOrLarge = size > 1_048_576 || bytes.subarray(0, 8000).includes(0);
     for (const use of uses) {
       lines.push(Buffer.from(`${use.path}\t${use.side}\t${hex}\n`));
-      // The batch groups paths by blob. Report the first flagged path in the original diff.
-      if (
-        (!firstFlagged || use.recordOffset < firstFlagged.recordOffset) &&
-        storedWithoutContent(use.path, size, textFlagged)
-      )
-        firstFlagged = use;
+      // Both the blobs and their uses are in order of first appearance in diff-tree.
+      if (binaryOrLarge) firstFlagged ??= use.path;
     }
     pos = end + 1;
   }
   if (pos !== stdout.length) throw failure();
-  return firstFlagged?.path ?? null;
+  return firstFlagged;
 }
 
-/** The digest of the actual sides and the first path published without content, or null for an unshowable path. */
+/** The digest of the actual sides and the first binary or large blob's path, or null for an unshowable path. */
 export function reviewDiffDigest(
   repo: Repo,
   base: string,
@@ -176,7 +161,7 @@ export function reviewDiffDigest(
         const hex = sha256(`Subproject commit ${oid}\n`);
         lines.push(Buffer.from(`${path}\t${side}\t${hex}\n`));
       } else {
-        const use: BlobSide = { path, side, recordOffset: pos };
+        const use: BlobSide = { path, side };
         const uses = sidesByOid.get(oid);
         if (uses) uses.push(use);
         else sidesByOid.set(oid, [use]);

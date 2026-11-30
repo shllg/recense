@@ -116,8 +116,9 @@ and it refuses while an owner answer waits in recense, also in the main checkout
 - Any other exit 1: report the reason. No approval is on record. When `/e-pr-finalize` invoked this skill,
   hand back to its step 8. When the owner typed the command, follow step 6.
 - Exit 2 or 69: run `<main>/bin/wt notify blocked`, report the message and stop.
-  A recense older than 0.20.0 ends here with a message to update it. So does a main checkout whose
-  bin/wt predates `--onto`.
+  A recense older than 0.20.0 ends here with a message to update it. A main checkout whose bin/wt
+  predates `--onto` ends here with exit 2 and `Unknown option --onto.`: report that main's bin/wt
+  is older than this skill.
 
 ### Check saved feedback
 

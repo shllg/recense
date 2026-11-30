@@ -187,7 +187,7 @@ test("approval requires the waiting state on every matching branch review and th
       installFakeRecense(env, sha, [approved, { ...item, id: anotherId }]);
       assert.throws(lookup, {
         code: 69,
-        message: `recense did not report the approved diff or a waiting answer for review ${anotherId}. Update recense, and any hub it uses, to 0.20.0 or later.`,
+        message: `recense did not report the approved diff or a waiting answer for review ${anotherId}: its server or hub predates 0.20.0, or this is a local copy of a review that moved to a hub. Update recense, or check the review on its hub.`,
       });
       installFakeRecense(env, sha, [item, waiting]);
       assert.deepEqual(lookup(), { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` });
@@ -211,7 +211,7 @@ test("an unknown waiting state takes precedence over an absent approval or unkno
       installFakeRecense(env, sha, items);
       assert.throws(() => readApproval(repo, branch, sha, "main"), {
         code: 69,
-        message: `recense did not report the approved diff or a waiting answer for review ${anotherId}. Update recense, and any hub it uses, to 0.20.0 or later.`,
+        message: `recense did not report the approved diff or a waiting answer for review ${anotherId}: its server or hub predates 0.20.0, or this is a local copy of a review that moved to a hub. Update recense, or check the review on its hub.`,
       });
     }
   }));
@@ -250,13 +250,13 @@ test("approval refuses paths rejected by FilePath or strict UTF-8 decoding", () 
     }
   }));
 
-test("approval names a binary or oversized side when the approved revision stored a flag", () =>
+test("approval quotes a printable, length-limited path when a binary or large side may explain a mismatch", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;
     gitIn(cwd, "commit", "--allow-empty", "-qm", "base");
-    for (const [path, content, flag] of [
-      ["binary.dat", "binary\0data", "binary"],
-      ["large.txt", "x".repeat(1_048_577), "oversized"],
+    for (const [path, shown, content, flag] of [
+      ["map-海🌊.dat", "map-??.dat", "binary\0data", "binary"],
+      [`${"a".repeat(117)}.txt`, `${"a".repeat(117)}...`, "x".repeat(1_048_577), "oversized"],
     ] as const) {
       const base = gitIn(cwd, "rev-parse", "HEAD");
       gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
@@ -265,7 +265,7 @@ test("approval names a binary or oversized side when the approved revision store
       installFakeRecense(env, head, [approvedReview(branch, head, { files: 1, digest })]);
       assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
         ok: false,
-        reason: `this commit's diff cannot match a recense revision: recense stores ${path} without its content`,
+        reason: `this commit's diff cannot match a recense revision: "${shown}" is binary or large, and recense may record it without its bytes`,
       });
       assert.deepEqual(reviewDiffDigest(repo, base, head), {
         digest: fixtureReviewDiff(cwd, base, head).digest,
@@ -274,16 +274,27 @@ test("approval names a binary or oversized side when the approved revision store
     }
   }));
 
-test("the first flagged path follows diff-tree order when a blob occurs under multiple extensions", () =>
-  scenario((_env, repo) => {
+test("a binary PNG passes with matching bytes and is named first on a mismatch even when its blob is reused", () =>
+  scenario((env, repo) => {
     const cwd = repo.mainRoot;
-    const base = commitFile(cwd, "b.svg", "old\0side");
+    const base = commitFile(cwd, "b.svg", "<svg></svg>");
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
     rmSync(join(cwd, "b.svg"));
     writeFileSync(join(cwd, "a.PNG"), png);
-    writeFileSync(join(cwd, "c.bin"), png);
+    writeFileSync(join(cwd, "c.png"), png);
     gitIn(cwd, "add", "-A");
     gitIn(cwd, "commit", "-qm", "shared blob");
-    assert.equal(reviewDiffDigest(repo, base, gitIn(cwd, "rev-parse", "HEAD"))?.withoutContent, "b.svg");
+    const head = gitIn(cwd, "rev-parse", "HEAD");
+    const diff = fixtureReviewDiff(cwd, base, head);
+    const item = approvedReview(branch, head, diff);
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), { ok: true, reviewId: item.id, revision: 1 });
+    installFakeRecense(env, head, [approvedReview(branch, head, { ...diff, digest: "0".repeat(64) })]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: false,
+      reason:
+        'this commit\'s diff cannot match a recense revision: "a.PNG" is binary or large, and recense may record it without its bytes',
+    });
   }));
 
 test("approval reports the first applicable reason", () =>

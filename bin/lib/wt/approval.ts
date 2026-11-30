@@ -214,8 +214,14 @@ type Approval = { ok: true; reviewId: string; revision: number } | { ok: false; 
 function unreportedReview(id: string): WtError {
   return new WtError(
     69,
-    `recense did not report the approved diff or a waiting answer for review ${id}. Update recense, and any hub it uses, to 0.20.0 or later.`,
+    `recense did not report the approved diff or a waiting answer for review ${id}: its server or hub predates 0.20.0, or this is a local copy of a review that moved to a hub. Update recense, or check the review on its hub.`,
   );
+}
+
+function quotedPath(path: string): string {
+  const ascii = path.replace(/[^\x20-\x7e]/gu, "?");
+  const shortened = ascii.length > 120 ? `${ascii.slice(0, 117)}...` : ascii;
+  return `"${shortened}"`;
 }
 
 export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto): Approval {
@@ -294,7 +300,7 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
   if (expected.withoutContent !== null)
     return {
       ok: false,
-      reason: `this commit's diff cannot match a recense revision: recense stores ${expected.withoutContent} without its content`,
+      reason: `this commit's diff cannot match a recense revision: ${quotedPath(expected.withoutContent)} is binary or large, and recense may record it without its bytes`,
     };
   return { ok: false, reason: `the approved revision shows a different diff than this commit has against ${onto}` };
 }
