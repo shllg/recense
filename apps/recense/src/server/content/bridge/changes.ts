@@ -461,18 +461,16 @@ export function onChangeFocus(event: FocusEvent) {
 
 export function onChangePointer(event: PointerEvent) {
   if (level !== "quiet" || !quietTargets.size) return;
-  const touch = event.pointerType === "touch" || event.pointerType === "pen";
+  const tapPointer = event.pointerType === "touch" || event.pointerType === "pen";
   if (event.type === "pointerdown") {
-    touchFocus = touch || matchMedia.call(window, "(hover: none)").matches;
+    touchFocus = tapPointer || matchMedia.call(window, "(hover: none)").matches;
     return;
   }
   const target = read(window.Event.prototype, "target", event);
   if (event.type === "pointerup") {
     if (event.button !== 0) return;
-    if (!touch && !matchMedia.call(window, "(hover: none)").matches) return;
+    if (!tapPointer && !matchMedia.call(window, "(hover: none)").matches) return;
     touchFocus = true;
-    const selection = dom(window.Document.prototype, "getSelection", document);
-    if (selection && !read(window.Selection.prototype, "isCollapsed", selection)) return;
     if (
       target instanceof window.Element &&
       elementCall("closest", target, "a, button, summary, input, select, textarea, [contenteditable], [role=button]")
@@ -480,7 +478,10 @@ export function onChangePointer(event: PointerEvent) {
       if (quietBlock(target) !== activeBlock) hideQuietLabel();
       return;
     }
-  } else if (touch || !matchMedia.call(window, "(hover: hover) and (pointer: fine)").matches) return;
+    const selection = dom(window.Document.prototype, "getSelection", document);
+    if (selection && !read(window.Selection.prototype, "isCollapsed", selection)) return;
+  } else if (event.pointerType === "touch" || !matchMedia.call(window, "(hover: hover) and (pointer: fine)").matches)
+    return;
   showQuietLabel(quietBlock(event.type === "pointerout" ? event.relatedTarget : target));
 }
 

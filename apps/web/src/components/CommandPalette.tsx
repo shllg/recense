@@ -61,11 +61,13 @@ function matchingGroups(query: string, items: ReturnType<typeof matchInboxItems>
   return groups.filter((group) => group.rows.length > 0).toSorted((a, b) => b.score - a.score);
 }
 
-// A removed opener must not leave focus on <body>: use the card's first control, else the region itself.
+// If the opener disappears, focus its card's first header or footer control. Fall back to the card or main region.
 function focusFallback(region: HTMLElement | null) {
   if (!region?.isConnected) return;
   const control = region.matches("[data-thread-card]")
-    ? region.querySelector<HTMLElement>("a[href], button:not([disabled]), [tabindex]:not([tabindex='-1'])")
+    ? region.querySelector<HTMLElement>(
+        ":scope > :is(header, footer) :is(a[href], button:not([disabled]), [tabindex]:not([tabindex='-1']))",
+      )
     : null;
   const target = control ?? region;
   if (target === region && !region.hasAttribute("tabindex")) region.tabIndex = -1;

@@ -181,6 +181,14 @@ test.each(["writeup", "markdown"])(
     tap(second);
     expect(selection.toString()).toBe("sprout");
     expect(tapped()).toBe(overlays[0]);
+    fireEvent.mouseUp(second);
+    const prompt = screen.getByRole("button", { name: "Comment on selection" });
+    fireEvent.pointerDown(prompt, { pointerType: "touch" });
+    tap(prompt);
+    expect(selection.toString()).toBe("sprout");
+    expect(tapped()).toBeNull();
+    tap(second);
+    expect(tapped()).toBeNull();
     selection.removeAllRanges();
     act(() => setChangeLevel("off"));
     expect(all(".em-reading-block__change, .em-reading-block__marker, .em-reading-block__overlay")).toHaveLength(0);
@@ -191,6 +199,28 @@ test.each(["writeup", "markdown"])(
     expect(all(".em-reading-block__marker")).toHaveLength(1);
   },
 );
+
+test("a fine hovering pen reveals the Quiet label, and touch hover leaves it hidden", () => {
+  const { container } = mountChangedReader("writeup", [block]);
+  act(() => setChangeLevel("quiet"));
+  const target = screen.getByText("seed");
+  const label = required(container.querySelector(".em-reading-block__overlay"));
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = matchMedia(query);
+    Object.defineProperty(media, "matches", { value: query === "(hover: hover) and (pointer: fine)" });
+    return media;
+  });
+  fireEvent.pointerOver(target, { pointerType: "touch" });
+  expect(label.hasAttribute("data-hovered")).toBe(false);
+  fireEvent.pointerOver(target, { pointerType: "pen" });
+  expect(label.hasAttribute("data-hovered")).toBe(true);
+  fireEvent.pointerOut(target, { pointerType: "pen" });
+  expect(label.hasAttribute("data-hovered")).toBe(false);
+  fireEvent.pointerDown(target, { pointerType: "pen" });
+  fireEvent.pointerUp(target, { pointerType: "pen" });
+  expect(label.hasAttribute("data-tapped")).toBe(true);
+});
 
 test.each(["writeup", "markdown"])(
   "%s keeps a Quiet label for a link inside its block and hides it for other controls",
@@ -397,6 +427,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  document.getSelection()?.removeAllRanges();
   client.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

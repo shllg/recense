@@ -58,18 +58,19 @@ function onFocus(event: FocusEvent) {
 }
 
 function onHover(event: PointerEvent) {
-  if (event.pointerType === "touch" || event.pointerType === "pen") return;
+  if (event.pointerType === "touch") return;
   const target = event.type === "pointerout" ? event.relatedTarget : event.target;
   reveal("hovered", window.matchMedia(fineHover).matches ? labelAt(target) : undefined);
 }
 
 function onTap(event: PointerEvent) {
-  if (event.button !== 0 || !isTap(event) || document.getSelection()?.isCollapsed === false) return;
+  if (event.button !== 0 || !isTap(event)) return;
   const target = event.target;
   const label = labelAt(target);
   const interactive =
     target instanceof Element &&
     target.closest("a, button, summary, input, select, textarea, [contenteditable], [role=button]");
+  if (!interactive && document.getSelection()?.isCollapsed === false) return;
   const keep = label && [...shown.values()].includes(label);
   touchFocus = true;
   reveal("tapped", interactive && !keep ? undefined : label);

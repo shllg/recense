@@ -326,19 +326,23 @@ export function holdTextPosition(change: () => void, isLabelHost: (element: Elem
     for (const [node, top] of ancestors) {
       const shift = anchor.currentTop() - anchor.top;
       if (shift === 0) break;
-      const box = node === scrollRoot ? null : bounds(node);
-      const own = shift - (box ? box.top - top : 0);
+      const boxShift = () => (node === scrollRoot ? 0 : bounds(node).top - top);
+      const own = shift - boxShift();
       if (own === 0) continue;
-      let scale = 1;
-      if (box) {
+      if (node !== scrollRoot) {
         const overflowY = styleCall("getPropertyValue", getComputedStyle.call(window, node), "overflow-y");
         if (!["auto", "scroll", "overlay"].includes(overflowY)) continue;
-        if (node instanceof window.HTMLElement) {
-          const ratio = box.height / read(window.HTMLElement.prototype, "offsetHeight", node);
-          if (ratio > 0 && Number.isFinite(ratio)) scale = ratio;
-        }
       }
-      scrollTo(elementValue("scrollTop", node) + own / scale, node);
+      const before = elementValue("scrollTop", node);
+      scrollTo(before + own, node);
+      const after = elementValue("scrollTop", node);
+      const moved = after - before;
+      if (moved === 0) continue;
+      const rest = anchor.currentTop() - anchor.top - boxShift();
+      if (rest === 0) continue;
+      // Viewport pixels per scroll pixel, using the distance the box actually scrolled.
+      const ratio = (own - rest) / moved;
+      if (ratio > 0 && Number.isFinite(ratio)) scrollTo(after + rest / ratio, node);
     }
   } else change();
   if (pinnedPosition) {

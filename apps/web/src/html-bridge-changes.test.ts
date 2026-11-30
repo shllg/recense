@@ -471,9 +471,12 @@ test("invalid messages and non-parent sources leave the previous marks untouched
 
 test("Quiet paints thin bars and reveals a visible label only in the overlay; Off and Full replace it", () => {
   const b = bridge("<p><span>First</span><button>Action</button></p><p>Middle</p><p>Last</p>", (window) => {
-    const media = window.matchMedia("(min-width: 0px)");
-    Object.defineProperty(media, "matches", { value: true });
-    vi.spyOn(window, "matchMedia").mockReturnValue(media);
+    const matchMedia = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+      const media = matchMedia(query);
+      Object.defineProperty(media, "matches", { value: query === "(hover: hover) and (pointer: fine)" });
+      return media;
+    });
   });
   const message = {
     type: "recense:changed",
@@ -504,6 +507,12 @@ test("Quiet paints thin bars and reveals a visible label only in the overlay; Of
   expectStyles(b, badge, { position: "absolute", height: "16px", "pointer-events": "none", left: "290px", top: "0px" });
   point("p span", "pointerout", "mouse");
   expect(label()).toBeUndefined();
+  point("p span", "pointerover", "touch");
+  expect(label()).toBeUndefined();
+  point("p span", "pointerover", "pen");
+  expect(label()).toBe("Changed in rev 2");
+  point("p span", "pointerout", "pen");
+  expect(label()).toBeUndefined();
   point("p", "pointerup", "touch");
   expect(label()).toBe("Changed in rev 2");
   point("p:last-child", "pointerup", "pen");
@@ -514,6 +523,11 @@ test("Quiet paints thin bars and reveals a visible label only in the overlay; Of
   expect(b.select(b.query("p span"))).toMatchObject({ quote: "First" });
   point("p", "pointerup", "touch");
   expect(label()).toBe("Changed in rev 3");
+  point("button", "pointerup", "touch");
+  expect(b.window.getSelection()?.toString()).toBe("First");
+  expect(label()).toBeUndefined();
+  point("p", "pointerup", "touch");
+  expect(label()).toBeUndefined();
   b.window.getSelection()?.removeAllRanges();
   point("p:nth-child(2)", "pointerup", "touch");
   expect(label()).toBeUndefined();
@@ -1942,34 +1956,51 @@ test.each([
   },
 );
 
-test("a 26px Full label in a scale(2) pane holds the reading line when the document cannot scroll", () => {
-  const b = bridge(
-    '<section style="height:160px; overflow-y:auto; transform:scale(2)"><p>Changed</p><p>Reading</p></section>',
-  );
-  const marks = { type: "recense:changed", parts: 2, marks: [{ index: 0, revision: 2 }] };
-  b.message({ ...marks, level: "quiet" });
-  const pane = b.query("section"),
-    changed = b.query("p"),
-    current = b.query("p + p");
-  const text = required(current.firstChild);
-  Object.defineProperty(b.window, "innerHeight", { value: 400 });
-  stubScrolling(b, pane);
-  pane.scrollTop = 40;
-  vi.spyOn(b.window.HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
-    return this === pane ? 160 : 0;
-  });
-  const textTop = () => 2 * (90 + (changed.firstElementChild ? 26 : 0) - pane.scrollTop);
-  b.measure.mockImplementation(function (this: Element) {
-    return new b.window.DOMRect(0, this === current ? textTop() : 0, 200, this === pane ? 320 : 32);
-  });
-  stubCaretPositions(b, () => text, 0);
-  vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(() => current.getBoundingClientRect());
-  expect(textTop()).toBe(100);
-  b.message({ ...marks, level: "full" });
-  expect(b.labels()).toEqual([changed.firstElementChild]);
-  expect(Math.abs(textTop() - 100)).toBeLessThanOrEqual(1);
-  expect(pane.scrollTop).toBe(66);
-});
+test.each([
+  { transform: "scale(2)", height: 160, boxHeight: 320, scrollScale: 2, runs: 1 },
+  { transform: "none", height: 100.48, boxHeight: 100.48, scrollScale: 1, runs: 40 },
+  { transform: "skewY(45deg)", height: 160, boxHeight: 360, scrollScale: 1, runs: 1 },
+])(
+  "Full labels hold the reading line in a $height px pane with transform $transform when the document cannot scroll",
+  ({ transform, height, boxHeight, scrollScale, runs }) => {
+    const b = bridge(
+      `<section style="height:${height}px; overflow-y:auto; transform:${transform}">${"<p>Changed</p>".repeat(runs)}<p>Reading</p></section>`,
+    );
+    const marks = {
+      type: "recense:changed",
+      parts: runs + 1,
+      marks: Array.from({ length: runs }, (_, index) => ({ index, revision: 2 + (index % 2) })),
+    };
+    b.message({ ...marks, level: "quiet" });
+    const pane = b.query("section"),
+      current = b.query("p:last-child");
+    const text = required(current.firstChild);
+    Object.defineProperty(b.window, "innerHeight", { value: 400 });
+    stubScrolling(b, pane);
+    const initialScroll = 10;
+    pane.scrollTop = initialScroll;
+    vi.spyOn(b.window.HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this === pane ? Math.round(height) : 0;
+    });
+    const textTop = () => 100 + scrollScale * (b.labels().length * 26 + initialScroll - pane.scrollTop);
+    b.measure.mockImplementation(function (this: Element) {
+      if (this === pane) return new b.window.DOMRect(0, 50, 200, boxHeight);
+      return new b.window.DOMRect(0, this === current ? textTop() : 0, 200, 16 * scrollScale);
+    });
+    stubCaretPositions(b, () => text, 0);
+    vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(() =>
+      current.getBoundingClientRect(),
+    );
+    expect(textTop()).toBe(100);
+    b.message({ ...marks, level: "full" });
+    expect(b.labels()).toHaveLength(runs);
+    expect(Math.abs(textTop() - 100)).toBeLessThanOrEqual(1);
+    expect(pane.scrollTop).toBe(initialScroll + 26 * runs);
+    // In the scaled pane the first scroll on label removal clamps at zero.
+    b.message({ ...marks, level: "quiet" });
+    expect(Math.abs(textTop() - 100)).toBeLessThanOrEqual(1);
+  },
+);
 
 test("arriving and changing marks hold the current heading and fraction as the label moves", () => {
   const b = bridge("<p>Before</p><h2>Reading</h2><p>After</p><h2>Next</h2>");

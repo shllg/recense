@@ -5,14 +5,16 @@ import {
   type SettingsView,
   SHORTCUT_DEFAULTS,
 } from "@recense/contract";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { inboxQuery, reviewQuery } from "./api/queries.ts";
+import { ThreadCard } from "./components/threads/ThreadCard.tsx";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
+import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { jumpCommands, keyLabel, shortcutGroups, shortcutLabels } from "./lib/shortcuts.ts";
 
 const ids = [
@@ -229,30 +231,62 @@ test("the keyboard selects each Changes level from the View group", async () => 
   }
 });
 
-test("Changes: Off from a comment card's change link focuses a control on that card, never the body", async () => {
-  mount();
-  await ready();
-  const main = document.querySelector("main") as HTMLElement;
-  const card = document.createElement("article");
-  card.setAttribute("data-thread-card", "");
-  const link = (href: string) => {
-    const anchor = document.createElement("a");
-    anchor.href = href;
-    return anchor;
-  };
-  const change = link("#change");
-  const place = link("#place");
-  card.append(change, place);
-  main.append(card);
-  change.focus();
-  const input = await openPalette();
-  change.remove();
-  search(input, "changes off");
-  press("Enter", {}, input);
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(document.activeElement).toBe(place);
-  card.remove();
-});
+test.each(["Show in place", "Reply", "card"] as const)(
+  "Changes: Off from a card's change link focuses %s",
+  async (fallback) => {
+    mount();
+    await ready();
+    const blockId = "overview-12345678";
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <ReadOnlyReview value={fallback === "card"}>
+          <ThreadCard
+            reviewId={ids[0]}
+            revision={2}
+            surface={fallback === "Show in place" ? "comments" : "reading"}
+            showInPlace="#place"
+            changedBlocks={[{ blockId, revision: 2 }]}
+            thread={{
+              id: ids[1],
+              createdOn: 1,
+              state: "answered",
+              target: { kind: "writeup-span", blockId, quote: "seed", prefix: "", suffix: "" },
+              placement: { status: "placed", location: { kind: "writeup-span", blockId, start: 0, end: 4 } },
+              comments: [
+                {
+                  id: ids[1],
+                  author: "user",
+                  body: "[Source](#source)",
+                  html: '<a href="#source">Source</a>',
+                  sent: true,
+                  sentOn: 1,
+                },
+                { id: ids[2], author: "agent", body: "Updated", sent: false, sentOn: null },
+              ],
+            }}
+          />
+        </ReadOnlyReview>
+      </QueryClientProvider>,
+    );
+    const card = within(container).getByRole("article");
+    const change = within(card).getByRole("link", { name: "Changed in revision 2" });
+    expect(within(card).getByRole("link", { name: "Source" })).toBeTruthy();
+    change.focus();
+    const input = await openPalette();
+    search(input, "changes off");
+    press("Enter", {}, input);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(change.isConnected).toBe(false);
+    if (fallback === "card") {
+      expect(card.getAttribute("tabindex")).toBe("-1");
+      expect(document.activeElement).toBe(card);
+    } else {
+      expect(document.activeElement).toBe(
+        within(card).getByRole(fallback === "Reply" ? "button" : "link", { name: fallback }),
+      );
+    }
+  },
+);
 
 test("Changes: Off with a removed opener and no card focuses the reading region, never the body", async () => {
   mount();
