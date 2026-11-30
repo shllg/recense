@@ -221,16 +221,27 @@ test("merge readiness restarts at step 1 after the settle window", () => {
   assert.match(readiness, /When the edit happened in the post-rebase rerun, resume at 4\.4\.5\./);
 });
 
-test("merge checks saved feedback on approval and takes a waiting answer only in the PR's worktree", () => {
+const cannotMatchStop =
+  /Exit 1 with `not approved: this commit's diff cannot match a recense revision`: run\s+`<main>\/bin\/wt notify blocked`, report the reason and stop\./;
+
+test("merge checks saved feedback in the worktree and asks the owner to confirm in the main checkout", () => {
   const skill = readFileSync(join(root, ".claude/skills/e-pr-merge/SKILL.md"), "utf8");
   const gate = skill.slice(skill.indexOf("## 3. The approval"), skill.indexOf("### Check saved feedback"));
-  assert.match(gate, /Run `<main>\/bin\/wt approval --head <headRefOid>` in the PR's worktree/);
-  assert.match(gate, /In the main checkout, run `<main>\/bin\/wt approval --branch <headRefName> --head <headRefOid>`/);
+  assert.match(gate, /Run `<main>\/bin\/wt approval --onto origin\/main --head <headRefOid>` in the PR's worktree/);
+  assert.match(
+    gate,
+    /In the main checkout, run `<main>\/bin\/wt approval --onto origin\/main --branch <headRefName> --head <headRefOid>`/,
+  );
   const approved = gate.slice(gate.indexOf("- Exit 0:"), gate.indexOf("- Exit 1"));
   assert.match(approved, /keep the approved head[^\n]*review id/);
   assert.match(approved, /In the PR's worktree, run "Check saved feedback" before going on/);
-  assert.match(approved, /In the main checkout, go on to step 4 and use `--pr <n>` in step 7/);
-  assert.doesNotMatch(approved, /notify question|ask the owner|recense feedback/);
+  const mainCheckout = approved.slice(approved.indexOf("In the main checkout,"));
+  assert.match(mainCheckout, /show the owner the approved head and review id/);
+  assert.match(
+    mainCheckout,
+    /notify question`, then ask the owner once, "Merge PR #<n> with this approval, or stop because you sent a later Go\?"\s+- `Merge` — go on to step 4 and use `--pr <n>` in step 7\.\s+- `Stop` — stop here\./,
+  );
+  assert.doesNotMatch(approved, /recense feedback/);
   assert.match(
     gate,
     /Exit 1 with `not approved: an owner answer is waiting in review <id>`: in the PR's worktree, run\s+"Take the waiting answer" with that id\. In the main checkout, run `<main>\/bin\/wt notify blocked`,\s+report that the answer waits for the PR's worktree to take it, and stop/,
@@ -240,6 +251,7 @@ test("merge checks saved feedback on approval and takes a waiting answer only in
     /Any other exit 1:[^\n]*\/e-pr-finalize[^\n]*\n\s*hand back to its step 8\. When the owner typed the command, follow step 6/,
   );
   assert.match(gate, /Exit 2 or 69:[^\n]*notify blocked[^\n]*stop/);
+  assert.match(gate, cannotMatchStop);
 
   const check = skill.slice(skill.indexOf("### Check saved feedback"), skill.indexOf("### Take the waiting answer"));
   assert.match(check, /Run this procedure only in the PR's worktree/);
@@ -257,10 +269,19 @@ test("merge checks saved feedback on approval and takes a waiting answer only in
   assert.doesNotMatch(check, /recense feedback/);
 
   const take = skill.slice(skill.indexOf("### Take the waiting answer"), skill.indexOf("## 4. Behind main"));
+  const fetch = take.indexOf('Then run `recense feedback <review-id> --save "<folder>"` with that id.');
+  assert.ok(fetch >= 0);
+  const beforeTake = take.slice(0, fetch);
+  assert.match(beforeTake, /only in the PR's worktree\. Run "Check saved feedback" first\./);
   assert.match(
-    take,
-    /only in the PR's worktree\. Run "Check saved feedback" first\.\s+Then run `recense feedback <review-id> --save "<folder>"` with the id from the `bin\/wt approval` refusal/,
+    beforeTake,
+    /The id from the `bin\/wt approval` refusal must be the review id `\/e-pr-finalize` reported with `<folder>`\./,
   );
+  assert.match(
+    beforeTake,
+    /If it names another review, or that id is not known in this session, run `<main>\/bin\/wt notify blocked`,\s+report the id and stop/,
+  );
+  assert.doesNotMatch(beforeTake, /recense feedback/);
   assert.match(take, /non-zero exit[^\n]*notify blocked[^\n]*stop/);
   assert.match(take, /Check the entries again and read the newly saved file/);
   assert.match(
@@ -273,7 +294,7 @@ test("merge checks saved feedback on approval and takes a waiting answer only in
   const rerun = skill.slice(skill.indexOf("5. After the rebase, push and green CI"), skill.indexOf("## 5."));
   assert.match(
     rerun,
-    /Rerun `<main>\/bin\/wt approval --head <approved head>`\. It must still exit 0\.\s+Then, in the PR's worktree, run "Check saved feedback"/,
+    /Rerun `<main>\/bin\/wt approval --onto origin\/main --head <approved head>`\. It must still exit 0\.\s+Then, in the PR's worktree, run "Check saved feedback"/,
   );
   assert.match(
     rerun,
@@ -285,6 +306,8 @@ test("merge checks saved feedback on approval and takes a waiting answer only in
   );
   assert.match(rerun, /A later run restarts at step 1/);
   assert.match(rerun, /Any other change from READY[^\n]*stops the merge[^\n]*e-pr-finalize/);
+  const mergeGate = skill.slice(skill.indexOf("## 6. The gate"), skill.indexOf("## 7. Merge"));
+  assert.match(mergeGate, /In the main checkout, the owner must also choose Merge in step 3\./);
 });
 
 test("local landing checks saved feedback and returns to the wait step when land reports a waiting answer", () => {
@@ -293,8 +316,9 @@ test("local landing checks saved feedback and returns to the wait step when land
   assert.match(wait, /run `<main>\/bin\/wt approval --onto main` in the worktree/);
   assert.match(
     wait,
-    /Exit 1 with `not approved: an owner answer is waiting in review <id>`: wait again and act on that answer/,
+    /Exit 1 with `not approved: an owner answer is waiting in review <id>`: when `<id>` is the review\s+published in step 2, wait again and act on that answer\. Otherwise run `<main>\/bin\/wt notify blocked`,\s+report the id and stop/,
   );
+  assert.match(wait, cannotMatchStop);
   const land = skill.slice(skill.indexOf("## 4. Land"), skill.indexOf("## 5."));
   const verify = land.lastIndexOf("pnpm verify");
   const tracked = land.indexOf("3. Run `git -C <top> ls-files -- .wt`");
@@ -310,20 +334,22 @@ test("local landing checks saved feedback and returns to the wait step when land
   assert.doesNotMatch(skill.slice(0, skill.indexOf("<main>/bin/wt land")), /recense feedback/);
   assert.match(
     land.slice(command),
-    /When it refuses because an owner answer is waiting, return to step 3,\s+wait for that answer and act on it/,
+    /When it refuses because an owner answer is waiting in the review\s+published in step 2, return to step 3, wait for that answer and act on it/,
   );
 });
 
 test("PR finalization waits again for a pending owner answer and the lifecycle skills omit the former workaround", () => {
   for (const name of ["e-pr-finalize", "e-pr-merge", "e-merge-local"]) {
     const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
-    assert.doesNotMatch(skill, /later Go\?|main checkout cannot see|Take pending feedback/i);
+    assert.doesNotMatch(skill, /Take pending feedback/i);
     if (name === "e-pr-finalize") {
       const action = skill.slice(skill.indexOf("## 9. Act on the answer"), skill.indexOf("## 10."));
+      assert.match(action, /Run `<main>\/bin\/wt approval --onto origin\/main --head <headRefOid>` in its worktree/);
       assert.match(
         action,
-        /Exit 1 with `not approved: an owner answer is waiting in review <id>`: wait again as step 8\.6 says\s+and act on that answer/,
+        /Exit 1 with `not approved: an owner answer is waiting in review <id>`: when `<id>` is the review\s+published in step 8, wait again as step 8\.6 says and act on that answer\. Otherwise run\s+`<main>\/bin\/wt notify blocked`, report the id and stop/,
       );
+      assert.match(action, cannotMatchStop);
     }
   }
 });

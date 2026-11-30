@@ -211,6 +211,13 @@ function parseReviews(stdout: string): Review[] {
 
 type Approval = { ok: true; reviewId: string; revision: number } | { ok: false; reason: string };
 
+function unreportedReview(id: string): WtError {
+  return new WtError(
+    69,
+    `recense did not report the approved diff or a waiting answer for review ${id}. Update recense, and any hub it uses, to 0.20.0 or later.`,
+  );
+}
+
 export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto): Approval {
   commitSha(sha);
   const roots = worktreeRoots(repo);
@@ -225,7 +232,7 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
       const source = process.env.RECENSE_BIN ? "in RECENSE_BIN" : "on PATH";
       throw new WtError(
         69,
-        `The recense ${source} is too old to report approvals; it needs 0.8.0 or later. Update it, or set RECENSE_BIN.`,
+        `The recense ${source} is too old to report approvals; it needs 0.20.0 or later. Update it.`,
       );
     }
     const first = repoDiagnostic(repo, stderr).split("\n", 1)[0] ?? "";
@@ -238,6 +245,18 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
     (r): r is Review & { approved: Revision } =>
       r.state === "approved" && r.approved?.head === sha && r.newest?.revision === r.approved.revision,
   );
+  if (onBranch.some((r) => r.answerWaiting === undefined) || candidates.some((r) => r.approved.diff === undefined)) {
+    const source = process.env.RECENSE_BIN ? "in RECENSE_BIN" : "on PATH";
+    throw new WtError(
+      69,
+      `The recense ${source} is too old to report approved diffs and waiting answers; it needs 0.20.0 or later. Update it.`,
+    );
+  }
+  const waiting = candidates.find((r) => r.answerWaiting) ?? onBranch.find((r) => r.answerWaiting);
+  if (waiting) return { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` };
+  const unknownWaiting = onBranch.find((r) => r.answerWaiting === null);
+  if (unknownWaiting) throw unreportedReview(unknownWaiting.id);
+
   if (!candidates.length) {
     if (
       onBranch.some(({ approved, newest }) => approved?.head === sha && newest && newest.revision > approved.revision)
@@ -250,21 +269,10 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
     return { ok: false, reason: "no review of this commit" };
   }
 
-  if (candidates.some((r) => r.answerWaiting === undefined || r.approved.diff === undefined)) {
-    const source = process.env.RECENSE_BIN ? "in RECENSE_BIN" : "on PATH";
-    throw new WtError(
-      69,
-      `The recense ${source} is too old to report approved diffs and waiting answers; it needs 0.20.0 or later. Update it, or set RECENSE_BIN.`,
-    );
-  }
-  const waiting = candidates.find((r) => r.answerWaiting) ?? onBranch.find((r) => r.answerWaiting);
-  if (waiting) return { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` };
-  const unknown = candidates.find((r) => r.answerWaiting === null || r.approved.diff === null);
-  if (unknown)
-    throw new WtError(
-      69,
-      `recense did not report the approved diff or a waiting answer for review ${unknown.id}. Update recense, and any hub it uses, to 0.20.0 or later.`,
-    );
+  const unknownDiff = candidates.find((r) => r.approved.diff === null);
+  if (unknownDiff) throw unreportedReview(unknownDiff.id);
+  const withFiles = candidates.filter((r) => r.approved.diff && r.approved.diff.files > 0);
+  if (!withFiles.length) return { ok: false, reason: "the approved revision shows no diff" };
 
   const cwd = repo.callerTop ?? repo.mainRoot;
   const commit = gitTry(repo, ["cat-file", "-t", sha], { cwd });
@@ -276,11 +284,18 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
     throw new WtError(69, `bin/wt found no merge base of ${sha} with ${onto}.`);
 
   const expected = reviewDiffDigest(repo, base.stdout, sha);
-  const withFiles = candidates.filter((r) => r.approved.diff && r.approved.diff.files > 0);
-  const match = withFiles.find((r) => r.approved.diff?.digest === expected);
+  if (expected === null)
+    return {
+      ok: false,
+      reason: "this commit's diff cannot match a recense revision: it has a path recense cannot show",
+    };
+  const match = withFiles.find((r) => r.approved.diff?.digest === expected.digest);
   if (match) return { ok: true, reviewId: match.id, revision: match.approved.revision };
-  if (!withFiles.length) return { ok: false, reason: "the approved revision shows no diff" };
-  if (expected === null) return { ok: false, reason: "this commit's diff has a path recense cannot show" };
+  if (expected.withoutContent !== null)
+    return {
+      ok: false,
+      reason: `this commit's diff cannot match a recense revision: recense stores ${expected.withoutContent} without its content`,
+    };
   return { ok: false, reason: `the approved revision shows a different diff than this commit has against ${onto}` };
 }
 

@@ -65,7 +65,11 @@ restate them here.
 - `approve`: run `<main>/bin/wt approval --onto main` in the worktree. It checks that the approved
   revision carried this head's diff from its merge base with `main`, and that no owner answer waits.
   - Exit 0: keep the approved head and the review id from the output for step 4.
-  - Exit 1 with `not approved: an owner answer is waiting in review <id>`: wait again and act on that answer.
+  - Exit 1 with `not approved: an owner answer is waiting in review <id>`: when `<id>` is the review
+    published in step 2, wait again and act on that answer. Otherwise run `<main>/bin/wt notify blocked`,
+    report the id and stop.
+  - Exit 1 with `not approved: this commit's diff cannot match a recense revision`: run
+    `<main>/bin/wt notify blocked`, report the reason and stop. A new revision cannot match either.
   - Any other exit 1: report the reason and republish the current head for a new approval.
   - Exit 2 or 69: run `<main>/bin/wt notify blocked`, report the message and stop.
 - `closed` or a non-zero exit: report as `recense-feedback` says and stop.
@@ -105,9 +109,10 @@ restate them here.
    signed commit on `main` with the branch's tree, prints `backup:` lines, and prints `landed <sha>`
    last on stdout. It never pushes. If a `note:` line on stderr names the command to rebuild a stale
    local recense, never run it. `land` signs through git's configured signer with piped stdio, so a signer that
-   needs a tty pinentry fails. When it refuses because an owner answer is waiting, return to step 3,
-   wait for that answer and act on it. If it refuses for another reason, or says "git did not make
-   the commit", report the reason, run `<main>/bin/wt notify blocked` and stop.
+   needs a tty pinentry fails. When it refuses because an owner answer is waiting in the review
+   published in step 2, return to step 3, wait for that answer and act on it. If it refuses for
+   another reason, or says "git did not make the commit", report the reason, run
+   `<main>/bin/wt notify blocked` and stop.
 
 ## 5. Clean up and report
 

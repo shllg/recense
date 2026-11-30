@@ -69,14 +69,38 @@ const REVIEW_BUFFER = (256 + 2) * 1024 * 1024;
 // A recursive diff of two commits without rename detection has one path per record.
 const RAW_HEADER = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([0-9a-f]{40}(?:[0-9a-f]{24})?) ([ADMT])$/;
 
-function hashBlobLines(repo: Repo, cwd: string, head: string, prefixes: Map<string, string[]>, lines: Buffer[]): void {
-  if (!prefixes.size) return;
-  const input = Buffer.from(`${[...prefixes.keys()].join("\n")}\n`);
+// Mirrors publish/sides.ts and publish/image.ts, with extensions from contract/src/diff-image.ts.
+// Raster images can carry their bytes as pictures. An SVG also needs its text side.
+const RASTER_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif"]);
+function storedWithoutContent(path: string, size: number, textFlagged: boolean): boolean {
+  if (size > 26_214_400) return true;
+  if (!textFlagged) return false;
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  return dot <= 0 || !RASTER_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
+}
+
+interface BlobSide {
+  path: string;
+  side: "old" | "new";
+  recordOffset: number;
+}
+
+function hashBlobLines(
+  repo: Repo,
+  cwd: string,
+  head: string,
+  sidesByOid: Map<string, BlobSide[]>,
+  lines: Buffer[],
+): string | null {
+  if (!sidesByOid.size) return null;
+  const input = Buffer.from(`${[...sidesByOid.keys()].join("\n")}\n`);
   const { code, stdout } = gitBytes(repo, ["cat-file", "--batch"], { cwd, input, maxBuffer: REVIEW_BUFFER });
   const failure = () => new WtError(69, `Could not read the blobs for ${head}.`);
   if (code !== 0) throw failure();
   let pos = 0;
-  for (const [oid, uses] of prefixes) {
+  let firstFlagged: BlobSide | undefined;
+  for (const [oid, uses] of sidesByOid) {
     const newline = stdout.indexOf(10, pos);
     if (newline < 0) throw failure();
     const header = stdout.toString("latin1", pos, newline);
@@ -85,15 +109,30 @@ function hashBlobLines(repo: Repo, cwd: string, head: string, prefixes: Map<stri
     const size = Number(match[2]);
     const end = newline + 1 + size;
     if (!Number.isSafeInteger(size) || end >= stdout.length || stdout[end] !== 10) throw failure();
-    const hex = sha256(stdout.subarray(newline + 1, end));
-    for (const prefix of uses) lines.push(Buffer.from(`${prefix}${hex}\n`));
+    const bytes = stdout.subarray(newline + 1, end);
+    const hex = sha256(bytes);
+    const textFlagged = size > 1_048_576 || bytes.subarray(0, 8000).includes(0);
+    for (const use of uses) {
+      lines.push(Buffer.from(`${use.path}\t${use.side}\t${hex}\n`));
+      // The batch groups paths by blob. Report the first flagged path in the original diff.
+      if (
+        (!firstFlagged || use.recordOffset < firstFlagged.recordOffset) &&
+        storedWithoutContent(use.path, size, textFlagged)
+      )
+        firstFlagged = use;
+    }
     pos = end + 1;
   }
   if (pos !== stdout.length) throw failure();
+  return firstFlagged?.path ?? null;
 }
 
-/** The recense revision digest, or null when recense cannot represent a changed path. */
-export function reviewDiffDigest(repo: Repo, base: string, head: string): string | null {
+/** The digest of the actual sides and the first path published without content, or null for an unshowable path. */
+export function reviewDiffDigest(
+  repo: Repo,
+  base: string,
+  head: string,
+): { digest: string; withoutContent: string | null } | null {
   const cwd = repo.callerTop ?? repo.mainRoot;
   const { code, stdout } = gitBytes(
     repo,
@@ -104,7 +143,7 @@ export function reviewDiffDigest(repo: Repo, base: string, head: string): string
   if (code !== 0) throw failure();
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const lines: Buffer[] = [];
-  const prefixes = new Map<string, string[]>();
+  const sidesByOid = new Map<string, BlobSide[]>();
   let pos = 0;
   while (pos < stdout.length) {
     const headerEnd = stdout.indexOf(0, pos);
@@ -133,19 +172,19 @@ export function reviewDiffDigest(repo: Repo, base: string, head: string): string
       ["new", newMode, newOid],
     ] as const) {
       if (mode === "000000") continue;
-      const prefix = `${path}\t${side}\t`;
       if (mode === "160000") {
         const hex = sha256(`Subproject commit ${oid}\n`);
-        lines.push(Buffer.from(`${prefix}${hex}\n`));
+        lines.push(Buffer.from(`${path}\t${side}\t${hex}\n`));
       } else {
-        const uses = prefixes.get(oid);
-        if (uses) uses.push(prefix);
-        else prefixes.set(oid, [prefix]);
+        const use: BlobSide = { path, side, recordOffset: pos };
+        const uses = sidesByOid.get(oid);
+        if (uses) uses.push(use);
+        else sidesByOid.set(oid, [use]);
       }
     }
     pos = pathEnd + 1;
   }
 
-  hashBlobLines(repo, cwd, head, prefixes, lines);
-  return sha256(Buffer.concat(lines.sort(Buffer.compare)));
+  const withoutContent = hashBlobLines(repo, cwd, head, sidesByOid, lines);
+  return { digest: sha256(Buffer.concat(lines.sort(Buffer.compare))), withoutContent };
 }

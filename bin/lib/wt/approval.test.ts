@@ -29,6 +29,11 @@ const approved = approvedReview(branch, sha);
 const stale = { ...approved, newest: { revision: 2, head: "b".repeat(40) } };
 const published = { ...approved, state: "open", approved: null };
 const otherBranch = { ...approved, branch: "feat-b" };
+// A synthetic 1x1 PNG.
+const png = Buffer.from(
+  "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc0000003010100c9fe92ef0000000049454e44ae426082",
+  "hex",
+);
 
 function scenario(fn: (env: TestEnv, repo: Repo) => void): void {
   const env = makeTestEnv({ ports: false });
@@ -40,7 +45,7 @@ function scenario(fn: (env: TestEnv, repo: Repo) => void): void {
   }
 }
 
-test("approval matches added, deleted, edited and renamed paths, symlink, binary and gitlink sides", () =>
+test("approval matches added, deleted, edited and renamed paths, symlink, PNG and gitlink sides", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;
     for (const name of ["remove", "modify", "before"]) writeFileSync(join(cwd, name), name);
@@ -52,7 +57,7 @@ test("approval matches added, deleted, edited and renamed paths, symlink, binary
     renameSync(join(cwd, "before"), join(cwd, "after"));
     writeFileSync(join(cwd, "modify"), "modified");
     writeFileSync(join(cwd, "added"), "added");
-    writeFileSync(join(cwd, "binary"), Buffer.from([0, 0xff, 10, 13]));
+    writeFileSync(join(cwd, "picture.png"), png);
     symlinkSync("added", join(cwd, "link"));
     gitIn(cwd, "add", "-A");
     gitIn(cwd, "update-index", "--add", "--cacheinfo", `160000,${base},submodule`);
@@ -87,10 +92,10 @@ test("approval hashes the literal line for a single added file", () =>
     const lookup = () => readApproval(repo, branch, head, "origin/main");
     installFakeRecense(env, head, [item]);
     assert.deepEqual(lookup(), { ok: true, reviewId: item.id, revision: 1 });
-    assert.equal(
-      reviewDiffDigest(repo, base, base),
-      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    );
+    assert.deepEqual(reviewDiffDigest(repo, base, base), {
+      digest: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      withoutContent: null,
+    });
 
     for (const [diff, reason] of [
       [{ files: 0, digest }, "the approved revision shows no diff"],
@@ -142,6 +147,11 @@ test("the review digest rejects failed Git reads and malformed raw or batch outp
 test("approval refuses a waiting answer on the branch, preferring the candidate's id", () =>
   scenario((env, repo) => {
     const other = { ...published, id: anotherId, answerWaiting: true };
+    installFakeRecense(env, sha, [other]);
+    assert.deepEqual(readApproval(repo, branch, sha, "origin/main"), {
+      ok: false,
+      reason: `an owner answer is waiting in review ${other.id}`,
+    });
     for (const answerWaiting of [false, true]) {
       installFakeRecense(env, sha, [other, { ...approved, answerWaiting }]);
       assert.deepEqual(readApproval(repo, branch, sha, "origin/main"), {
@@ -151,7 +161,7 @@ test("approval refuses a waiting answer on the branch, preferring the candidate'
     }
   }));
 
-test("approval distinguishes missing CLI fields from unknown server values on any candidate", () =>
+test("approval requires the waiting state on every matching branch review and the diff on every candidate", () =>
   scenario((env, repo) => {
     const lookup = () => readApproval(repo, branch, sha, "origin/main");
     const waiting = { ...approved, answerWaiting: true };
@@ -159,17 +169,19 @@ test("approval distinguishes missing CLI fields from unknown server values on an
       if (source === "in RECENSE_BIN") process.env.RECENSE_BIN = join(env.fakeBin, "recense");
       for (const item of [
         { ...approved, answerWaiting: undefined },
+        { ...published, answerWaiting: undefined },
         { ...approved, approved: { revision: 1, head: sha } },
       ]) {
         installFakeRecense(env, sha, [waiting, item]);
         assert.throws(lookup, {
           code: 69,
-          message: `The recense ${source} is too old to report approved diffs and waiting answers; it needs 0.20.0 or later. Update it, or set RECENSE_BIN.`,
+          message: `The recense ${source} is too old to report approved diffs and waiting answers; it needs 0.20.0 or later. Update it.`,
         });
       }
     }
     for (const item of [
       { ...approved, answerWaiting: null },
+      { ...published, answerWaiting: null },
       { ...approved, approved: { ...approved.approved, diff: null } },
     ]) {
       installFakeRecense(env, sha, [approved, { ...item, id: anotherId }]);
@@ -182,15 +194,37 @@ test("approval distinguishes missing CLI fields from unknown server values on an
     }
   }));
 
-test("approval requires the local commit and its merge base only for a candidate", () =>
+test("approval refuses all-zero-file candidates before looking up the unavailable commit", () =>
   scenario((env, repo) => {
-    installFakeRecense(env, sha, [approved]);
+    installFakeRecense(env, sha, [approved, { ...approved, id: anotherId }]);
+    assert.deepEqual(readApproval(repo, branch, sha, "main"), {
+      ok: false,
+      reason: "the approved revision shows no diff",
+    });
+  }));
+
+test("an unknown waiting state takes precedence over an absent approval or unknown approved diff", () =>
+  scenario((env, repo) => {
+    const unknownWaiting = { ...published, id: anotherId, answerWaiting: null };
+    const unknownDiff = { ...approved, approved: { ...approved.approved, diff: null } };
+    for (const items of [[unknownWaiting], [unknownDiff, unknownWaiting]]) {
+      installFakeRecense(env, sha, items);
+      assert.throws(() => readApproval(repo, branch, sha, "main"), {
+        code: 69,
+        message: `recense did not report the approved diff or a waiting answer for review ${anotherId}. Update recense, and any hub it uses, to 0.20.0 or later.`,
+      });
+    }
+  }));
+
+test("approval requires the local commit and its merge base for a candidate with a diff", () =>
+  scenario((env, repo) => {
+    installFakeRecense(env, sha, [approvedReview(branch, sha, scriptedAddition.diff)]);
     assert.throws(() => readApproval(repo, branch, sha, "main"), {
       code: 69,
       message: `The commit ${sha} is not available locally. Run bin/wt fetch.`,
     });
     const head = commitFile(repo.mainRoot, "one", "one");
-    installFakeRecense(env, head, [approvedReview(branch, head)]);
+    installFakeRecense(env, head, [approvedReview(branch, head, scriptedAddition.diff)]);
     assert.throws(() => readApproval(repo, branch, head, "origin/main"), {
       code: 69,
       message: `bin/wt found no merge base of ${head} with origin/main.`,
@@ -211,16 +245,52 @@ test("approval refuses paths rejected by FilePath or strict UTF-8 decoding", () 
       installFakeRecense(env, head, [approvedReview(branch, head, scriptedAddition.diff)]);
       assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
         ok: false,
-        reason: "this commit's diff has a path recense cannot show",
+        reason: "this commit's diff cannot match a recense revision: it has a path recense cannot show",
       });
     }
+  }));
+
+test("approval names a binary or oversized side when the approved revision stored a flag", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    gitIn(cwd, "commit", "--allow-empty", "-qm", "base");
+    for (const [path, content, flag] of [
+      ["binary.dat", "binary\0data", "binary"],
+      ["large.txt", "x".repeat(1_048_577), "oversized"],
+    ] as const) {
+      const base = gitIn(cwd, "rev-parse", "HEAD");
+      gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+      const head = commitFile(cwd, path, content);
+      const digest = createHash("sha256").update(`${path}\tnew\t${flag}\n`).digest("hex");
+      installFakeRecense(env, head, [approvedReview(branch, head, { files: 1, digest })]);
+      assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+        ok: false,
+        reason: `this commit's diff cannot match a recense revision: recense stores ${path} without its content`,
+      });
+      assert.deepEqual(reviewDiffDigest(repo, base, head), {
+        digest: fixtureReviewDiff(cwd, base, head).digest,
+        withoutContent: path,
+      });
+    }
+  }));
+
+test("the first flagged path follows diff-tree order when a blob occurs under multiple extensions", () =>
+  scenario((_env, repo) => {
+    const cwd = repo.mainRoot;
+    const base = commitFile(cwd, "b.svg", "old\0side");
+    rmSync(join(cwd, "b.svg"));
+    writeFileSync(join(cwd, "a.PNG"), png);
+    writeFileSync(join(cwd, "c.bin"), png);
+    gitIn(cwd, "add", "-A");
+    gitIn(cwd, "commit", "-qm", "shared blob");
+    assert.equal(reviewDiffDigest(repo, base, gitIn(cwd, "rev-parse", "HEAD"))?.withoutContent, "b.svg");
   }));
 
 test("approval reports the first applicable reason", () =>
   scenario((env, repo) => {
     for (const [items, reason] of [
       [[otherBranch, published, stale], "a newer revision was published after the approval"],
-      [[{ ...published, answerWaiting: undefined, newest: { head: sha, revision: 1 } }], "published, not approved"],
+      [[{ ...published, newest: { head: sha, revision: 1 } }], "published, not approved"],
       [[otherBranch, published], "published, not approved"],
       [[{ ...approved, state: "settled" }], "published, not approved"],
       [[otherBranch, { ...approved, branch: null }], "the review of this commit names another branch"],
@@ -298,7 +368,7 @@ test("approval maps old recense, timeout and other failures to dependency errors
       if (source === "in RECENSE_BIN") process.env.RECENSE_BIN = join(env.fakeBin, "recense");
       assert.throws(lookup, {
         code: 69,
-        message: `The recense ${source} is too old to report approvals; it needs 0.8.0 or later. Update it, or set RECENSE_BIN.`,
+        message: `The recense ${source} is too old to report approvals; it needs 0.20.0 or later. Update it.`,
       });
     }
     installFake(env, "recense", [{ code: 124 }]);
