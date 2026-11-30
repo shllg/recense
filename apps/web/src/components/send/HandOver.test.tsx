@@ -118,7 +118,7 @@ test("the desktop status says an agent is waiting without a resume action or an 
   expect(screen.queryByRole("button", { name: "How to resume" })).toBeNull();
   expect(screen.queryByText(command)).toBeNull();
   expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
-  expect(screen.getByRole("region", { name: "Send and approve" }).children).toHaveLength(1);
+  expect(screen.getByRole("region", { name: "Send feedback" }).children).toHaveLength(1);
   expect(
     within(await openActions())
       .getByRole("menuitem", { name: "How to resume" })
@@ -132,7 +132,7 @@ test("the desktop status opens the resume command in a dialog and Close returns 
   expect(trigger.parentElement?.textContent).toBe("No agent waiting · How to resume");
   expect(trigger.getAttribute("type")).toBe("button");
   expect(screen.queryByText(command)).toBeNull();
-  expect(screen.getByRole("region", { name: "Send and approve" }).children).toHaveLength(1);
+  expect(screen.getByRole("region", { name: "Send feedback" }).children).toHaveLength(1);
   const dialog = within(openResume());
   expect(dialog.getByText("No agent is waiting. recense keeps this until an agent picks it up.")).toBeTruthy();
   expect(dialog.getByText(command)).toBeTruthy();

@@ -24,6 +24,7 @@ import {
   useShortcutRunner,
 } from "./lib/use-shortcut.tsx";
 import { createWebRouter } from "./router.tsx";
+import { selectReviewAction } from "./test/review-actions.ts";
 
 const ids = [
   "11111111-1111-4111-8111-111111111111",
@@ -931,7 +932,8 @@ test("? lists all commands, their effective keys, fixed keys and settings link",
 test.each(["Instructions", "Filter reviews", "Comment"])("letters and ? keep typing in %s", async (name) => {
   const history = mount();
   await ready();
-  if (name === "Comment") fireEvent.click(screen.getByRole("button", { name: "Comment on review" }));
+  if (name === "Instructions") press("s");
+  if (name === "Comment") await selectReviewAction("Comment on review");
   const field = await screen.findByRole<HTMLInputElement | HTMLTextAreaElement>("textbox", { name });
   act(() => field.focus());
   for (const key of ["j", "v", "?"]) {
@@ -946,7 +948,7 @@ test.each(["Instructions", "Filter reviews", "Comment"])("letters and ? keep typ
 test.each(["ctrlKey", "metaKey"])("%s+Enter still saves a comment", async (modifier) => {
   mount();
   await ready();
-  fireEvent.click(screen.getByRole("button", { name: "Comment on review" }));
+  await selectReviewAction("Comment on review");
   const field = await screen.findByRole("textbox", { name: "Comment" });
   fireEvent.change(field, { target: { value: "A synthetic comment" } });
   press("Enter", { [modifier]: true }, field);

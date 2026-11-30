@@ -336,7 +336,7 @@ test.each([390, 834, 1440])("renders real content and stays read-only at %ipx", 
   expect(diffScroll.hasAttribute("data-diff-scroll")).toBe(true);
   for (const cls of ["relative", "h-[70dvh]", "min-w-0", "overflow-y-auto"])
     expect(diffScroll.classList.contains(cls), `Diff scroller needs ${cls}`).toBe(true);
-  const send = screen.getByRole("region", { name: "Send and approve" });
+  const send = screen.getByRole("region", { name: width < 768 ? "Send and approve" : "Send feedback" });
   for (const button of within(send).getAllByRole("button", { name: /Send|Approve/ })) {
     expect((button as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(button);

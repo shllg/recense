@@ -6,6 +6,7 @@ import { createRef, type ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { relativeTime, wakeTime } from "../../lib/time.ts";
 import type { DiffCounts } from "../diff/presentation.ts";
+import { ReviewFacts } from "./ReviewFacts.tsx";
 import { ReviewHeader } from "./ReviewHeader.tsx";
 
 const clients: QueryClient[] = [];
@@ -123,16 +124,7 @@ test.each([false, true])("review totals show immediately from all topic groups (
 test("review totals become complete when the missing file's parsed counts arrive", () => {
   const missing = { ...countedFile, id: crypto.randomUUID(), path: "missing.ts", counts: undefined };
   const header = (counts: ReadonlyMap<string, DiffCounts>) => (
-    <ReviewHeader
-      review={review}
-      revision={{ ...revision, files: [countedFile, missing] }}
-      counts={counts}
-      seq={2}
-      ready={2}
-      phone={false}
-      titleRef={null}
-      onRevisionChange={vi.fn()}
-    />
+    <ReviewFacts review={review} revision={{ ...revision, files: [countedFile, missing] }} counts={counts} />
   );
   const { rerender } = render(header(new Map()));
   expect(screen.getByText("≥")).toBeTruthy();
@@ -183,16 +175,19 @@ function mount({
   const onRevisionChange = vi.fn();
   const titleRef = createRef<HTMLHeadingElement>();
   const header = (title: string) => (
-    <ReviewHeader
-      review={{ ...metadata, title }}
-      revision={loaded}
-      counts={new Map()}
-      seq={seq}
-      ready={metadata.newestRevision}
-      phone={phone}
-      titleRef={titleRef}
-      onRevisionChange={onRevisionChange}
-    />
+    <>
+      <ReviewHeader
+        review={{ ...metadata, title }}
+        revision={loaded}
+        counts={new Map()}
+        seq={seq}
+        ready={metadata.newestRevision}
+        phone={phone}
+        titleRef={titleRef}
+        onRevisionChange={onRevisionChange}
+      />
+      {!phone && <ReviewFacts review={metadata} revision={loaded} counts={new Map()} />}
+    </>
   );
   const result = render(header(title));
   return { ...result, onRevisionChange, titleRef, rerenderTitle: (title: string) => result.rerender(header(title)) };
@@ -250,14 +245,14 @@ test("phone keeps a focusable level-one heading with one full-title button and a
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-test("tablet and desktop keep the full wrapping heading without a title menu", () => {
+test("tablet and desktop keep the truncated heading and full title without a title menu", () => {
   const { titleRef } = mount({ phone: false, title: longTitle });
   const heading = screen.getByRole("heading", { level: 1, name: titleName });
   expect(titleRef.current).toBe(heading);
   expect(heading.getAttribute("tabindex")).toBe("-1");
   expect(heading.textContent).toBe(longTitle);
-  expect(heading.classList.contains("text-pretty")).toBe(true);
-  expect(heading.classList.contains("wrap-anywhere")).toBe(true);
+  expect(heading.classList.contains("truncate")).toBe(true);
+  expect(heading.title).toBe(longTitle);
   expect(within(heading).queryByRole("button")).toBeNull();
   fireEvent.pointerDown(heading, { button: 0, pointerType: "mouse" });
   fireEvent.click(heading);
@@ -271,40 +266,26 @@ test("off the phone the header has no pane, width or text controls", () => {
   for (const role of ["radiogroup", "group"]) expect(screen.queryByRole(role, { name: "Panes" })).toBeNull();
   for (const name of ["Split", "Tabs", "Reading width", "Text size", "Width", "Text", "View"])
     expect(screen.queryByRole("button", { name })).toBeNull();
-  expect(screen.getByRole("link", { name: "Download" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Comment on review" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment on review" })).toBeNull();
 });
 
-test("an opening-card context row is above the title with origin, breadcrumb, badges and all safe links in order", () => {
-  const { container } = mount({
+test("the header puts agent status and state after the title and facts follow in their own line", () => {
+  mount({
     metadata: contextReview,
     loaded: { ...linkedRevision, writeup: { sections: [], area: "Requests" } },
   });
-  const origin = screen.getByText("Workshop");
-  const row = origin.parentElement as HTMLElement;
-  const nav = within(row).getByRole("navigation", { name: "Breadcrumb" });
-  const trigger = within(row).getByRole("button", { name: "Links (3)" });
-  expect(container.firstElementChild?.firstElementChild).toBe(row);
-  const titleRow = screen.getByRole("heading", { level: 1 }).parentElement;
-  expect(row.nextElementSibling).toBe(titleRow);
-  expect(titleRow?.nextElementSibling).toBe(screen.getByText("topic/synthetic").parentElement);
-  expect([...row.children].filter((child) => child.getAttribute("aria-hidden") !== "true")).toEqual([
-    origin,
-    nav,
+  const header = screen.getByRole("region", { name: "Review header" });
+  expect([...header.children].slice(0, 5)).toEqual([
+    screen.getByRole("heading", { level: 1 }),
+    screen.getByText("Agent waiting").parentElement,
     screen.getByText("Retired"),
     screen.getByText("Snoozed until it changes"),
-    screen.getByText("Agent waiting").parentElement,
-    trigger,
+    screen.getByRole("button", { name: "Revision 2 of 2" }),
   ]);
-  for (const item of [
-    nav,
-    screen.getByText("Retired"),
-    screen.getByText("Snoozed until it changes"),
-    screen.getByText("Agent waiting").parentElement,
-  ]) {
-    expect(item?.previousElementSibling?.textContent).toBe("\u00a0·");
-    expect(item?.previousElementSibling?.getAttribute("aria-hidden")).toBe("true");
-  }
+  const facts = within(screen.getByRole("region", { name: "Review facts" }));
+  const nav = facts.getByRole("navigation", { name: "Breadcrumb" });
+  const trigger = facts.getByRole("button", { name: "Links (3)" });
   expect(
     within(nav)
       .getAllByRole("listitem")
@@ -330,29 +311,6 @@ test("an opening-card context row is above the title with origin, breadcrumb, ba
   expect(screen.queryByText("Unsafe")).toBeNull();
 });
 
-test("a plain review combines context below the title and has one fewer row than on the phone", () => {
-  const { container, unmount } = mount({ metadata: contextReview, loaded: linkedRevision });
-  const titleRow = screen.getByRole("heading", { level: 1 }).parentElement;
-  const origin = screen.getByText("Workshop");
-  const row = origin.parentElement as HTMLElement;
-  expect(titleRow?.nextElementSibling).toBe(row);
-  expect(row.nextElementSibling).toBe(screen.getByText("topic/synthetic").parentElement);
-  expect([...row.children].filter((child) => child.getAttribute("aria-hidden") !== "true")).toEqual([
-    origin,
-    screen.getByText("Garden"),
-    screen.getByText("Retired"),
-    screen.getByText("Snoozed until it changes"),
-    screen.getByText("Agent waiting").parentElement,
-    screen.getByRole("button", { name: "Links (3)" }),
-  ]);
-  expect(screen.queryByRole("list", { name: "Links" })).toBeNull();
-  expect(screen.getAllByRole("button", { name: "Links (3)" })).toHaveLength(1);
-  const rows = container.firstElementChild?.children.length;
-  unmount();
-  const phone = mount({ metadata: contextReview, loaded: linkedRevision, phone: true });
-  expect(phone.container.firstElementChild?.children.length).toBe((rows ?? 0) + 1);
-});
-
 test.each([false, true])("off the phone a separator sticks to the item before it (opening card %s)", (openingCard) => {
   mount({
     metadata: { ...contextReview, project: "Garden with a long project name" },
@@ -363,7 +321,7 @@ test.each([false, true])("off the phone a separator sticks to the item before it
   });
   const origin = screen.getByText("Workshop");
   const row = origin.parentElement as HTMLElement;
-  expect(row.tagName).toBe("DIV");
+  expect(row).toBe(screen.getByRole("region", { name: "Review facts" }));
   expect(row.classList.contains("flex")).toBe(false);
   expect(row.classList.contains("flex-wrap")).toBe(false);
   expect([...row.classList].some((name) => name.startsWith("gap-"))).toBe(false);
@@ -374,7 +332,7 @@ test.each([false, true])("off the phone a separator sticks to the item before it
   expect(dot.classList.contains("align-middle")).toBe(true);
   expect(dot.nextSibling?.textContent?.startsWith("\u00a0")).toBe(true);
   const separators = [...row.querySelectorAll('span[aria-hidden="true"]')].filter((span) => span.textContent !== "");
-  expect(separators).toHaveLength(openingCard ? 5 : 4);
+  expect(separators).toHaveLength(openingCard ? 7 : 6);
   for (const separator of separators) {
     expect(separator.textContent).toMatch(/^\u00a0[·›]$/);
     if (separator.textContent === "\u00a0·") expect(separator.classList.contains("text-line-strong")).toBe(true);
@@ -383,7 +341,7 @@ test.each([false, true])("off the phone a separator sticks to the item before it
   }
   const trigger = within(row).getByRole("button", { name: "Links (3)" });
   expect(trigger.getAttribute("type")).toBe("button");
-  expect(trigger.previousElementSibling).toBe(screen.getByText("Agent waiting").parentElement);
+  expect(trigger.previousElementSibling?.previousElementSibling).toBe(screen.getByText("1 doc"));
   expect(trigger.previousSibling?.nodeType).toBe(Node.TEXT_NODE);
   expect(trigger.previousSibling?.textContent).toBe(" ");
   for (const name of ["inline-flex", "max-w-full", "align-middle", "text-12", "leading-[1.2]", "border-line-1"])
@@ -409,7 +367,7 @@ test.each([false, true])(
     expect(screen.queryByRole("list", { name: "Links" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Links \(/ })).toBeNull();
     const titleRow = screen.getByRole("heading", { level: 1 }).parentElement;
-    expect(openingCard ? row.nextElementSibling : row.previousElementSibling).toBe(titleRow);
+    expect(titleRow?.contains(row)).toBe(false);
   },
 );
 
@@ -654,11 +612,8 @@ test.each(
 test("a null project adds no metadata or separator after the machine", () => {
   mount({ metadata: { ...review, project: null } });
   const meta = screen.getByText("Workshop").parentElement;
-  expect(
-    Array.from(meta?.querySelectorAll('[dir="auto"]') ?? []).filter(
-      (element) => element !== screen.getByText("Workshop"),
-    ),
-  ).toHaveLength(0);
+  expect(screen.queryByText("Orchard")).toBeNull();
+  expect(screen.getByText("Workshop").nextElementSibling?.nextElementSibling).toBe(screen.getByText("topic/synthetic"));
   const count = meta?.children.length;
   cleanup();
   mount({ metadata: { ...review, project: "Orchard" } });
@@ -737,7 +692,7 @@ test.each([1, 8])("%s links collapse into one button after the context badges of
   const trigger = within(row).getByRole("button", { name: `Links (${count})` });
   expect(screen.getAllByRole("button", { name: /^Links \(/ })).toEqual([trigger]);
   expect(screen.queryByRole("list", { name: "Links" })).toBeNull();
-  expect(trigger.previousElementSibling).toBe(screen.getByText("Agent waiting").parentElement);
+  expect(trigger.previousElementSibling?.previousElementSibling).toBe(screen.getByText("1 doc"));
   expect(row.lastElementChild).toBe(trigger);
   expect(within(trigger).getByText("Links")).toBeTruthy();
   expect(within(trigger).getByText(String(count))).toBeTruthy();
@@ -891,10 +846,10 @@ test("header title, origin, branch, commits, doc count and focus ref use loaded 
   expect(screen.getByText("Workshop")).toBeTruthy();
   expect(screen.getByText("topic/synthetic")).toBeTruthy();
   expect(screen.getByText("abcdef1 → 1234567")).toBeTruthy();
-  expect(screen.getByText("1 doc · no code changes")).toBeTruthy();
+  expect(screen.getByText("1 doc")).toBeTruthy();
   expect(screen.queryByText("Open")).toBeNull();
   expect(screen.getByText("Agent waiting")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Comment on review" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Comment on review" })).toBeNull();
 });
 
 test.each([
@@ -926,10 +881,12 @@ test.each([false, true])("a timed snooze is a pill in the wrapping meta line (ph
   for (const name of ["rounded-full", "bg-state-snoozed-bg", "text-state-snoozed-fg", "whitespace-nowrap", "shrink-0"])
     expect(pill.classList.contains(name)).toBe(true);
   expect(pill.querySelector("svg.lucide-bell-off")).not.toBeNull();
-  expect(pill.previousElementSibling?.textContent).toBe(phone ? "·" : "\u00a0·");
-  expect(pill.previousElementSibling?.getAttribute("aria-hidden")).toBe("true");
-  expect(pill.nextElementSibling?.nextElementSibling?.textContent).toBe("Agent waiting");
-  expect(pill.parentElement).toBe(screen.getByText("Workshop").parentElement);
+  if (phone) {
+    expect(pill.previousElementSibling?.textContent).toBe("·");
+    expect(pill.previousElementSibling?.getAttribute("aria-hidden")).toBe("true");
+    expect(pill.nextElementSibling?.nextElementSibling?.textContent).toBe("Agent waiting");
+    expect(pill.parentElement).toBe(screen.getByText("Workshop").parentElement);
+  } else expect(pill.previousElementSibling).toBe(screen.getByText("Agent waiting").parentElement);
   expect(pill.parentElement?.classList.contains("flex-wrap")).toBe(phone);
 });
 
@@ -975,7 +932,8 @@ test.each([0, 1, 2])("docs-only metadata has the correct label for %s docs", (co
       docs: Array.from({ length: count }, (_, n) => ({ kind: "markdown" as const, path: `doc-${n}.md`, blocks: [] })),
     },
   });
-  expect(screen.getByText(`${count} ${count === 1 ? "doc" : "docs"} · no code changes`)).toBeTruthy();
+  expect(screen.getByText("no code changes")).toBeTruthy();
+  expect(!!screen.queryByText(`${count} ${count === 1 ? "doc" : "docs"}`)).toBe(count > 0);
 });
 
 test("a revision with files does not claim no code changes", () => {
@@ -1114,17 +1072,17 @@ test("phone with a branch keeps the meta row without the picker", () => {
   expect(within(metaRow).queryByText(/of 2/)).toBeNull();
 });
 
-test.each([2, 1])("off the phone the picker stays in the meta row with its full text (seq %s)", (seq) => {
+test.each([2, 1])("off the phone the picker stays in the header line with its full text (seq %s)", (seq) => {
   mount({ seq });
   const picker = screen.getByRole("button", { name: seq === 1 ? "Revision 1, 2 is newer" : "Revision 2 of 2" });
   expect(picker.textContent).toContain("Revision");
   expect(picker.textContent).toContain(seq === 1 ? "· 2 is newer" : "of 2");
   const metaRow = screen.getByText("topic/synthetic").parentElement as HTMLElement;
-  expect(metaRow.contains(picker)).toBe(true);
+  expect(metaRow.contains(picker)).toBe(false);
   const titleRow = screen.getByRole("heading", { level: 1 }).parentElement as HTMLElement;
-  expect(titleRow.contains(picker)).toBe(false);
-  expect(titleRow.classList.contains("flex-wrap")).toBe(true);
-  expect(titleRow.classList.contains("items-start")).toBe(true);
+  expect(titleRow.contains(picker)).toBe(true);
+  expect(titleRow.classList.contains("flex-wrap")).toBe(false);
+  expect(titleRow.classList.contains("items-center")).toBe(true);
 });
 
 test("the phone picker opens the same newest-first menu", async () => {
@@ -1161,7 +1119,8 @@ test.each([false, true])("the breadcrumb shows project and explicit area above t
   }
   expect(within(nav).getByText("›").getAttribute("aria-hidden")).toBe("true");
   expect(
-    nav.compareDocumentPosition(screen.getByRole("heading", { level: 1 })) & Node.DOCUMENT_POSITION_FOLLOWING,
+    nav.compareDocumentPosition(screen.getByRole("heading", { level: 1 })) &
+      (phone ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING),
   ).toBeTruthy();
   expect(screen.getAllByText("Garden")).toHaveLength(1);
 });
@@ -1245,7 +1204,7 @@ test.each(
   expect(within(nav).getByText(area).classList.contains("wrap-anywhere")).toBe(true);
   expect(within(nav).getByText(area).classList.contains("overflow-hidden")).toBe(phone);
   if (!phone)
-    expect(within(nav).getByText(area).closest("div")?.classList.contains("[clip-path:inset(-4px)]")).toBe(true);
+    expect(within(nav).getByText(area).closest("section")?.classList.contains("[clip-path:inset(-4px)]")).toBe(true);
 });
 
 test.each(
@@ -1266,12 +1225,13 @@ test.each(
   expect(label.getAttribute("dir")).toBe("auto");
   expect(label.classList.contains("wrap-anywhere")).toBe(true);
   expect(label.classList.contains("overflow-hidden")).toBe(phone);
-  if (!phone) expect(label.closest("div")?.classList.contains("[clip-path:inset(-4px)]")).toBe(true);
+  if (!phone) expect(label.closest("section")?.classList.contains("[clip-path:inset(-4px)]")).toBe(true);
   expect(within(breadcrumb).getAllByRole("listitem")).toHaveLength(1);
   const originRow = screen.getByText("Workshop").parentElement;
   expect(originRow?.contains(label)).toBe(!phone);
   const titleRow = screen.getByRole("heading", { level: 1 }).parentElement;
-  expect(phone ? breadcrumb.nextElementSibling : originRow?.nextElementSibling).toBe(titleRow);
+  if (phone) expect(breadcrumb.nextElementSibling).toBe(titleRow);
+  else expect(titleRow?.contains(breadcrumb)).toBe(false);
   if (!phone) expect(within(breadcrumb).queryByRole("link")).toBeNull();
   expect(document.querySelector("img")).toBeNull();
 });
@@ -1286,24 +1246,28 @@ test.each([false, true])(
       links: [{ kind: "pr", label: "PR #7", url: "https://github.com/example/garden/pull/7" }],
     };
     const header = (shown?: RevisionView) => (
-      <ReviewHeader
-        review={{ ...review, project: "Garden" }}
-        revision={shown}
-        counts={new Map()}
-        seq={shown?.seq ?? 1}
-        ready={2}
-        phone={phone}
-        titleRef={null}
-        onRevisionChange={vi.fn()}
-      />
+      <>
+        <ReviewHeader
+          review={{ ...review, project: "Garden" }}
+          revision={shown}
+          counts={new Map()}
+          seq={shown?.seq ?? 1}
+          ready={2}
+          phone={phone}
+          titleRef={null}
+          onRevisionChange={vi.fn()}
+        />
+        {!phone && <ReviewFacts review={{ ...review, project: "Garden" }} revision={shown} counts={new Map()} />}
+      </>
     );
     const expectLegacy = () => {
       expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
       expect(screen.getByText("Workshop").parentElement?.contains(screen.getByText("Garden"))).toBe(true);
       expect(screen.queryByText("src/cli")).toBeNull();
-      expect(screen.getByRole("heading", { level: 1 }).parentElement?.nextElementSibling).toBe(
-        screen.getByText("Workshop").parentElement,
-      );
+      if (phone)
+        expect(screen.getByRole("heading", { level: 1 }).parentElement?.nextElementSibling).toBe(
+          screen.getByText("Workshop").parentElement,
+        );
       const links = phone
         ? screen.queryByRole("list", { name: "Links" })
         : screen.queryByRole("button", { name: "Links (1)" });
@@ -1345,7 +1309,7 @@ test.each([false, true])(
       expect(within(breadcrumb).queryByRole("link")).toBeNull();
       const trigger = screen.getByRole("button", { name: "Links (1)" });
       expect(originRow?.contains(trigger)).toBe(true);
-      expect(originRow?.nextElementSibling).toBe(titleRow);
+      expect(titleRow?.contains(originRow)).toBe(false);
       await expectLinks();
     }
     rerender(header(legacy));

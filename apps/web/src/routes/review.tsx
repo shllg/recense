@@ -1,7 +1,7 @@
 import { type ReviewView, type RevisionView, reviewDownloadPath } from "@recense/contract";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useRouter } from "@tanstack/react-router";
-import { X } from "lucide-react";
+import { FileDown, Info, MessageSquarePlus, X } from "lucide-react";
 import {
   type ComponentProps,
   type MouseEvent,
@@ -42,12 +42,14 @@ import type { HtmlNavigation } from "../components/reading/HtmlDocFrame.tsx";
 import { ReadingFoldContext } from "../components/reading/ReadingGroup.tsx";
 import { Writeup } from "../components/reading/Writeup.tsx";
 import { DownloadDialog } from "../components/review/DownloadDialog.tsx";
+import { ReviewFacts } from "../components/review/ReviewFacts.tsx";
 import { ReviewHeader } from "../components/review/ReviewHeader.tsx";
 import { SendBar } from "../components/send/SendBar.tsx";
 import { threadCounts } from "../components/status/ThreadStateBadge.tsx";
 import { Composer } from "../components/threads/Composer.tsx";
 import { ThreadList } from "../components/threads/ThreadList.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { Dialog } from "../components/ui/Dialog.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
@@ -116,6 +118,7 @@ function Reading({
   headingTarget,
   visit,
   depthSlot,
+  facts,
 }: {
   reviewId: string;
   revision: RevisionView;
@@ -144,6 +147,7 @@ function Reading({
   returning: boolean;
   headingTarget?: string;
   visit: unknown;
+  facts?: ReactNode;
   depthSlot?: HTMLElement | null;
 }) {
   useReadingPosition({
@@ -206,6 +210,7 @@ function Reading({
     );
   return (
     <Writeup
+      facts={facts}
       depthSlot={depthSlot}
       {...props}
       writeup={revision.writeup}
@@ -359,6 +364,9 @@ function LoadedReview({
   }, []);
   const [currentTopic, setCurrentTopic] = useState<string>();
   const revision = useViewedRevision(review.id, query.data);
+  const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const onDownload =
     revision && (downloadDocChoices(revision).length > 0 || downloadHasComments(revision) || downloadHasDiff(revision))
@@ -909,6 +917,23 @@ function LoadedReview({
   return (
     <DiffWorkersHold value={holdDiffWorkers}>
       {diffWorkers}
+      {layout !== "phone" && !blocked && (
+        <Dialog
+          title="Review details"
+          description={review.title}
+          open={detailsOpen}
+          onOpenChange={setDetailsOpen}
+          returnFocus={actionsTrigger}
+          preferReturnFocus
+          actions={
+            <Button data-autofocus onClick={() => setDetailsOpen(false)}>
+              Close
+            </Button>
+          }
+        >
+          <ReviewFacts review={review} revision={revision} counts={diffCounts} details />
+        </Dialog>
+      )}
       {revision && !blocked && (
         <DownloadDialog
           key={`${review.id}:${seq}`}
@@ -916,7 +941,7 @@ function LoadedReview({
           revision={revision}
           open={downloadOpen}
           onOpenChange={setDownloadOpen}
-          returnFocus={downloadReturnFocus}
+          returnFocus={layout === "phone" ? downloadReturnFocus : actionsTrigger}
         />
       )}
       <div className="contents" onClickCapture={followReadingLink} onAuxClickCapture={followReadingLink}>
@@ -964,6 +989,29 @@ function LoadedReview({
             <SendBar
               key={review.id}
               noticeContainer={noticeSlot}
+              headerActions={layout !== "phone" ? headerActions : undefined}
+              actionsTrigger={layout !== "phone" ? actionsTrigger : undefined}
+              leadingItems={
+                layout !== "phone"
+                  ? [
+                      {
+                        label: "Comment on review",
+                        icon: MessageSquarePlus,
+                        disabled: !revision,
+                        opensDialog: true,
+                        onSelect: commentOnReview,
+                      },
+                      {
+                        label: "Download…",
+                        icon: FileDown,
+                        disabled: !revision,
+                        opensDialog: true,
+                        onSelect: () => setDownloadOpen(true),
+                      },
+                      { label: "Review details…", icon: Info, opensDialog: true, onSelect: () => setDetailsOpen(true) },
+                    ]
+                  : undefined
+              }
               reviewId={review.id}
               revision={revision?.seq}
               newestRevision={ready}
@@ -1018,8 +1066,7 @@ function LoadedReview({
                   titleRef={titleRef}
                   depthSlot={layout === "phone" && tab === "writeup" ? setDepthSlot : undefined}
                   onRevisionChange={setRevision}
-                  onCommentReview={commentOnReview}
-                  onDownload={onDownload}
+                  actionsSlot={setHeaderActions}
                 />
               )}
             </>
@@ -1073,6 +1120,9 @@ function LoadedReview({
                       />
                     ) : (
                       <Reading
+                        facts={
+                          layout !== "phone" && <ReviewFacts review={review} revision={revision} counts={diffCounts} />
+                        }
                         depthSlot={depthSlot}
                         key={`${seq}:${readingTab}`}
                         reviewId={review.id}

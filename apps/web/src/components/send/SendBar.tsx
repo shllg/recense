@@ -1,6 +1,15 @@
 import { DEFAULT_MODE, type GoMode, LIMITS } from "@recense/contract";
-import { Check, Pencil, Send } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Check, Pencil, Send, X } from "lucide-react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
 import { plural } from "../../lib/count.ts";
@@ -24,6 +33,8 @@ import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { inputClass, inputSizes } from "../ui/field.tsx";
 import { Icon } from "../ui/Icon.tsx";
+import { IconButton } from "../ui/IconButton.tsx";
+import type { MenuItem } from "../ui/Menu.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Textarea } from "../ui/Textarea.tsx";
 import { useToast } from "../ui/Toast.tsx";
@@ -43,6 +54,9 @@ export function SendBar({
   agent,
   phone = false,
   noticeContainer,
+  headerActions,
+  leadingItems,
+  actionsTrigger,
 }: {
   reviewId: string;
   revision: number | undefined;
@@ -55,6 +69,9 @@ export function SendBar({
   /** Whether an agent waits, and when one last picked up or was released. Without it the bar says nothing about the agent. */
   agent?: SendAgent;
   phone?: boolean;
+  headerActions?: HTMLElement | null;
+  leadingItems?: MenuItem[];
+  actionsTrigger?: RefObject<HTMLButtonElement | null>;
   noticeContainer?: HTMLElement | null;
 }) {
   const readOnly = useReadOnlyReview();
@@ -84,6 +101,8 @@ export function SendBar({
     agentNow.current = agent;
   });
   const sendTrigger = useRef<HTMLButtonElement>(null);
+  const slot = !phone && headerActions;
+  const [opened, setOpened] = useState(false);
   const desktopInstructions = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const field = desktopInstructions.current;
@@ -96,15 +115,18 @@ export function SendBar({
     field.style.height = `${field.scrollHeight + border}px`;
   }, [instruction, phone]);
   const focusDesktop = useRef(false);
-  const sheetFormRef = useCallback((node: HTMLFormElement | null) => {
+  const formRef = useCallback((node: HTMLFormElement | null) => {
     if (!node) return;
-    const dialog = node.closest('[role="dialog"]');
-    // Capture focus before removing the portal, when activeElement still names its control.
+    const surface = node.closest('[role="dialog"]') ?? node;
+    // Capture focus before the sheet or bar unmounts, while its control is still active.
     return () => {
-      focusDesktop.current = dialog?.contains(document.activeElement) ?? false;
+      focusDesktop.current = surface.contains(document.activeElement);
     };
   }, []);
   const mutation = useReviewMutation(reviewId);
+  const empty = unsentCount === 0 && instruction.length === 0;
+  const showBar = !slot || !empty || opened || !!mutation.error;
+  const canClose = !!slot && empty && (opened || !!mutation.error);
   const sending = mutation.isPending || reviewSending;
   useEffect(() => {
     if (phone) {
@@ -112,12 +134,12 @@ export function SendBar({
       return;
     }
     if (sheetState !== "closed") setSheetState("closed");
-    const field = desktopInstructions.current;
-    if (focusDesktop.current && field && !sending) {
+    const control = showBar ? desktopInstructions.current : sendTrigger.current;
+    if (focusDesktop.current && control && !sending) {
       focusDesktop.current = false;
-      if (document.activeElement === document.body) field.focus();
+      if (document.activeElement === document.body) (control.disabled ? actionsTrigger?.current : control)?.focus();
     }
-  }, [phone, sheetState, sending]);
+  }, [phone, sheetState, sending, showBar, actionsTrigger]);
   const toast = useToast();
   const formId = useId();
   const blocked = useId();
@@ -143,16 +165,27 @@ export function SendBar({
     readOnly || sending || commentSaving || unsavedCount > 0 || revision === undefined || !!olderReason || retired;
   const approveDisabled = disabled || unsentCount > 0 || approved;
   const instructionsDisabled = readOnly || sending;
-  useShortcut(
-    "review.instructions",
-    () => {
-      const field = desktopInstructions.current;
-      if (!field || field.disabled) return false;
-      field.focus();
-      return true;
-    },
-    { enabled: !instructionsDisabled },
-  );
+  const focusOnOpen = useRef(false);
+  const focusInstructions = () => {
+    if (instructionsDisabled || phone) return false;
+    if (slot) setOpened(true);
+    if (desktopInstructions.current) desktopInstructions.current.focus();
+    else focusOnOpen.current = true;
+    return true;
+  };
+  useLayoutEffect(() => {
+    if (showBar && focusOnOpen.current) {
+      focusOnOpen.current = false;
+      desktopInstructions.current?.focus();
+    }
+  }, [showBar]);
+  const closeBar = () => {
+    if (mutation.error) mutation.reset();
+    setOpened(false);
+    if (sendTrigger.current?.disabled) actionsTrigger?.current?.focus();
+    else sendTrigger.current?.focus();
+  };
+  useShortcut("review.instructions", focusInstructions, { enabled: !instructionsDisabled && !phone });
   useShortcut(
     "review.approve",
     () => {
@@ -182,10 +215,9 @@ export function SendBar({
   const statusRef = useRef<HTMLDivElement>(null);
   const noticeReturnFocus = useCallback(() => {
     const control = desktopInstructions.current ?? sendTrigger.current;
-    return control && !control.disabled ? control : statusRef.current;
-  }, []);
-  // After this dialog's approval the trigger is disabled: focus goes to the bar's status, not to the
-  // page. Set in the same update that closes the dialog, because the cached `approved` arrives later.
+    return control && !control.disabled ? control : (statusRef.current ?? actionsTrigger?.current ?? null);
+  }, [actionsTrigger]);
+  // After approval, return to the status or header Send. The cached approval may arrive after the dialog closes.
   const [approvedHere, setApprovedHere] = useState(false);
   const unsavedReason = unsavedCount
     ? unsavedCount === 1
@@ -246,6 +278,7 @@ export function SendBar({
       }
       if (!mounted.current) return;
       if (kind === "go") {
+        setOpened(false);
         setSheetState((state) => (state === "open" ? "closing" : state));
       } else {
         setApprovedHere(true);
@@ -255,7 +288,7 @@ export function SendBar({
     } catch {
       // The mutation retains the error for the inline alert.
     } finally {
-      if (kind === "go" && desktopInstructions.current) focusDesktop.current = true;
+      if (kind === "go" && !phone) focusDesktop.current = true;
       submitting.current = false;
       finishReviewSend(reviewId);
     }
@@ -322,6 +355,8 @@ export function SendBar({
       lifecycle={lifecycle}
       unsentCount={unsentCount}
       phone={phone}
+      leadingItems={leadingItems}
+      triggerRef={actionsTrigger}
       howToResume={
         !phone && agent ? { disabled: !canResume || sending, onSelect: () => setResumeOpen(true) } : undefined
       }
@@ -379,21 +414,50 @@ export function SendBar({
       )}
     </div>
   );
-  return (
-    <section aria-label="Send and approve" className="shrink-0 border-t border-line-1 bg-surface">
-      {noticeContainer &&
-        (!phone || sheetState === "closed") &&
-        createPortal(
-          <SentNotice
-            reviewId={reviewId}
-            agent={
-              agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision: 0 }
-            }
-            phone={phone}
-            returnFocus={noticeReturnFocus}
-          />,
-          noticeContainer,
+  const desktopActions = (
+    <>
+      <div className="flex shrink-0 items-center gap-2">
+        {actions}
+        {approveButton}
+        {unsentCount > 0 && (
+          <span hidden={!!slot} id={sendCountId} className="tabular-nums text-fg-3 [font:var(--type-meta)]">
+            {unsentCount} to send
+          </span>
         )}
+        <Button
+          ref={sendTrigger}
+          type={slot ? "button" : "submit"}
+          onClick={
+            slot
+              ? () => {
+                  if (!showBar || sendReason) focusInstructions();
+                  else void submit("go");
+                }
+              : undefined
+          }
+          variant="send"
+          icon={Send}
+          disabled={disabled || (!slot && !!sendReason)}
+          loading={sending}
+          aria-describedby={[describedBy, unsentCount > 0 && sendCountId].filter(Boolean).join(" ") || undefined}
+          title={[unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined}
+        >
+          Send
+        </Button>
+      </div>
+      <div hidden>
+        {approveBlocked && approvalReason}
+        {reason}
+        {olderMessage}
+        {slot && unavailable && <span id={revisionStatus}>{unavailable}</span>}
+      </div>
+    </>
+  );
+  const bar = showBar && (
+    <section
+      aria-label={phone ? "Send and approve" : "Send feedback"}
+      className="shrink-0 border-t border-line-1 bg-surface"
+    >
       {readOnly && <p className="px-4 pt-2 text-13 text-fg-3">This is a sample. Nothing is sent.</p>}
       {phone ? (
         <div className="flex min-h-13 flex-nowrap items-center gap-[0.625rem] py-1.5 pr-[0.625rem] pl-[0.875rem]">
@@ -465,7 +529,7 @@ export function SendBar({
               }
             >
               <form
-                ref={sheetFormRef}
+                ref={formRef}
                 id={formId}
                 className="space-y-4"
                 onKeyDown={(event) => {
@@ -498,6 +562,7 @@ export function SendBar({
         </div>
       ) : (
         <form
+          ref={formRef}
           className="flex min-h-(--sendbar-h) items-center gap-2.5 py-2 pr-3 pl-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -525,6 +590,12 @@ export function SendBar({
                 value={instruction}
                 onChange={(event) => changeInstruction(event.target.value)}
                 onKeyDown={(event) => {
+                  if (event.key === "Escape" && canClose && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeBar();
+                    return;
+                  }
                   if (
                     event.key !== "Enter" ||
                     !(event.metaKey || event.ctrlKey) ||
@@ -540,33 +611,49 @@ export function SendBar({
             </div>
             <ModePicker value={mode} onChange={changeMode} disabled={sending || readOnly} />
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {actions}
-            {approveButton}
-            {unsentCount > 0 && (
-              <span id={sendCountId} className="tabular-nums text-fg-3 [font:var(--type-meta)]">
-                {unsentCount} to send
-              </span>
-            )}
-            <Button
-              type="submit"
-              variant="send"
-              icon={Send}
-              disabled={disabled || !!sendReason}
-              loading={sending}
-              aria-describedby={[describedBy, unsentCount > 0 && sendCountId].filter(Boolean).join(" ") || undefined}
-              title={[unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined}
-            >
-              Send
-            </Button>
-          </div>
-          <div hidden>
-            {approveBlocked && approvalReason}
-            {reason}
-            {olderMessage}
-          </div>
+          {!slot && desktopActions}
+          {canClose && <IconButton label="Close" icon={X} onClick={closeBar} />}
         </form>
       )}
+      {(!phone || !sheetOpen) &&
+        ((!slot && unavailable) ||
+          (phone && (approveBlocked || olderReason || unsavedReason || retiredReason)) ||
+          (mutation.error && !confirmApprove)) && (
+          <div className="space-y-1 px-4 pb-2">
+            {!slot && unavailable && (
+              <p
+                id={revisionStatus}
+                role={revisionError ? "alert" : "status"}
+                className="m-0 text-fg-3 [font:var(--type-meta)]"
+              >
+                {unavailable}
+              </p>
+            )}
+            {phone && approveBlocked && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{approvalReason}</p>}
+            {phone && (unsavedReason || retiredReason) && reason}
+            {phone && olderReason && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{olderMessage}</p>}
+            {!confirmApprove && feedback}
+          </div>
+        )}
+    </section>
+  );
+  return (
+    <>
+      {slot && createPortal(desktopActions, slot)}
+      {noticeContainer &&
+        (!phone || sheetState === "closed") &&
+        createPortal(
+          <SentNotice
+            reviewId={reviewId}
+            agent={
+              agent ?? { agentWaiting: false, pendingSend: true, pickedUpAt: null, releasedAt: null, newestRevision: 0 }
+            }
+            phone={phone}
+            returnFocus={noticeReturnFocus}
+          />,
+          noticeContainer,
+        )}
+      {bar}
       {!phone && agent && (
         <ResumeDialog
           reviewId={reviewId}
@@ -574,12 +661,12 @@ export function SendBar({
           lifecycle={lifecycle}
           open={resumeOpen}
           onOpenChange={setResumeOpen}
-          returnFocus={statusRef}
+          returnFocus={actionsTrigger ?? statusRef}
         />
       )}
       <Dialog
         open={confirmApprove}
-        returnFocus={approvedHere ? statusRef : approveTrigger}
+        returnFocus={approvedHere ? (showBar ? statusRef : sendTrigger) : approveTrigger}
         preferReturnFocus={approvedHere}
         onOpenChange={(open) => {
           if (!open && !sending) setConfirmApprove(false);
@@ -599,26 +686,6 @@ export function SendBar({
       >
         {feedback && <div className="mt-2">{feedback}</div>}
       </Dialog>
-      {(!phone || !sheetOpen) &&
-        (unavailable ||
-          (phone && (approveBlocked || olderReason || unsavedReason || retiredReason)) ||
-          (mutation.error && !confirmApprove)) && (
-          <div className="space-y-1 px-4 pb-2">
-            {unavailable && (
-              <p
-                id={revisionStatus}
-                role={revisionError ? "alert" : "status"}
-                className="m-0 text-fg-3 [font:var(--type-meta)]"
-              >
-                {unavailable}
-              </p>
-            )}
-            {phone && approveBlocked && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{approvalReason}</p>}
-            {phone && (unsavedReason || retiredReason) && reason}
-            {phone && olderReason && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{olderMessage}</p>}
-            {!confirmApprove && feedback}
-          </div>
-        )}
-    </section>
+    </>
   );
 }

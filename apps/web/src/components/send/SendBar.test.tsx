@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ComponentProps, type ReactNode, StrictMode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { clearDraft, instructionKey, saveDraft } from "../../lib/drafts.ts";
 import { getHandoffNotice } from "../../lib/handoff-notices.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { SendBar } from "./SendBar.tsx";
@@ -22,15 +23,18 @@ afterEach(() => {
   client.clear();
   vi.unstubAllGlobals();
 });
-function Bar(props: ComponentProps<typeof SendBar>) {
+type BarProps = ComponentProps<typeof SendBar> & { withHeader?: boolean };
+function Bar({ withHeader, ...props }: BarProps) {
+  const [header, setHeader] = useState<HTMLElement | null>(null);
   const [main, setMain] = useState<HTMLElement | null>(null);
   return (
     <main ref={setMain}>
-      <SendBar noticeContainer={main} {...props} />
+      {withHeader && <section aria-label="Review header" ref={setHeader} />}
+      <SendBar noticeContainer={main} headerActions={header} {...props} />
     </main>
   );
 }
-function mount(props: Partial<ComponentProps<typeof SendBar>> = {}) {
+function mount(props: Partial<BarProps> = {}) {
   return render(<Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} {...props} />, {
     wrapper: ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>
@@ -102,7 +106,7 @@ test("a Sent dialog renders only into the supplied container", async () => {
 
 test.each([0, 1, 2, 3])("desktop count %s keeps disabled reasons in descriptions and titles", (unsentCount) => {
   mount({ unsentCount });
-  const bar = within(screen.getByRole("region", { name: "Send and approve" }));
+  const bar = within(screen.getByRole("region", { name: "Send feedback" }));
   expect(
     bar.getByText(
       unsentCount ? `${unsentCount} unsent ${unsentCount === 1 ? "comment" : "comments"}` : "No unsent comments",
@@ -480,7 +484,7 @@ test("a newer revision arriving while the phone sheet is open blocks its footer 
 
 test("desktop reasons stay hidden but describe the buttons and appear in their titles without adding a row", () => {
   const { rerender } = mount();
-  const bar = screen.getByRole("region", { name: "Send and approve" });
+  const bar = screen.getByRole("region", { name: "Send feedback" });
   const reason = screen.getByText("Write a comment or an instruction first.");
   expect(reason.closest("[hidden]")).toBeTruthy();
   expect(screen.queryByText("Revision 3")).toBeNull();
@@ -821,7 +825,7 @@ test.each([false, true])("a retired review disables Send and Approve with the re
 
 test.each([false, true])("the actions menu sits beside Approve and Send (phone %s)", (phone) => {
   mount({ phone, lifecycle: { ...retiredLifecycle, state: "open" } });
-  const bar = within(screen.getByRole("region", { name: "Send and approve" }));
+  const bar = within(screen.getByRole("region", { name: phone ? "Send and approve" : "Send feedback" }));
   const names = bar.getAllByRole("button").map((node) => node.getAttribute("aria-label") ?? node.textContent ?? "");
   expect(names.filter((name) => /More review actions|Approve|^Send/.test(name))).toEqual(
     phone ? ["More review actions", "Approve", "Send"] : ["More review actions", "Approve revision 3", "Send"],
@@ -831,4 +835,56 @@ test.each([false, true])("the actions menu sits beside Approve and Send (phone %
 test("without a lifecycle the bar has no actions menu", () => {
   mount();
   expect(screen.queryByRole("button", { name: "More review actions" })).toBeNull();
+});
+
+test("a header slot keeps the empty Send bar off screen, and restores focus on Close, Escape and Send", async () => {
+  mount({ withHeader: true });
+  const header = screen.getByRole("region", { name: "Review header" });
+  const send = within(header).getByRole<HTMLButtonElement>("button", { name: "Send" });
+  const bar = () => screen.queryByRole("region", { name: "Send feedback" });
+  expect(bar()).toBeNull();
+  expect(send.disabled).toBe(false);
+  for (const close of ["Close", "Escape"]) {
+    fireEvent.click(send);
+    expect(document.activeElement).toBe(input());
+    fireEvent.click(send);
+    expect(document.activeElement).toBe(input());
+    expect(fetchMock).not.toHaveBeenCalled();
+    if (close === "Close") fireEvent.click(button("Close"));
+    else fireEvent.keyDown(input(), { key: "Escape" });
+    expect(bar()).toBeNull();
+    expect(document.activeElement).toBe(send);
+  }
+  fireEvent.click(send);
+  fireEvent.change(input(), { target: { value: "Check the seed." } });
+  expect(bar()?.contains(send)).toBe(false);
+  fireEvent.click(send);
+  await closeSent();
+  expectSend({ revision: 3, kind: "go", mode: "fix-clear", instruction: "Check the seed." });
+  expect(bar()).toBeNull();
+  expect(document.activeElement).toBe(send);
+});
+
+test("an unsent comment or a stored draft reveals the bar and a failed header Send stays visible", async () => {
+  const props = { reviewId, revision: 3, newestRevision: 3, withHeader: true };
+  const { rerender } = mount(props);
+  const header = screen.getByRole("region", { name: "Review header" });
+  const bar = () => screen.queryByRole("region", { name: "Send feedback" });
+  const send = within(header).getByRole("button", { name: "Send" });
+  expect(bar()).toBeNull();
+  act(() => saveDraft(instructionKey(reviewId), "Restored"));
+  expect(input().value).toBe("Restored");
+  act(() => input().focus());
+  act(() => clearDraft(instructionKey(reviewId)));
+  expect(bar()).toBeNull();
+  expect(document.activeElement).toBe(send);
+  rerender(<Bar {...props} unsentCount={1} />);
+  expect(bar()?.textContent).toContain("1 unsent comment");
+  fetchMock.mockRejectedValueOnce(new Error("Synthetic failure"));
+  fireEvent.click(send);
+  const alert = await screen.findByRole("alert");
+  expect(bar()?.contains(alert)).toBe(true);
+  rerender(<Bar {...props} unsentCount={0} />);
+  expect(bar()?.contains(alert)).toBe(true);
+  expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });

@@ -39,6 +39,7 @@ export function Writeup({
   phone = false,
   visible = true,
   depthSlot,
+  facts,
   onCurrentTopic,
   onNote,
   code,
@@ -54,6 +55,7 @@ export function Writeup({
   search?: ReviewSearch;
   phone?: boolean;
   visible?: boolean;
+  facts?: ReactNode;
   depthSlot?: HTMLElement | null;
   onCurrentTopic?: (slug: string | undefined) => void;
   onNote?: (id: string) => void;
@@ -589,6 +591,7 @@ export function Writeup({
           groups={groups}
           files={files}
           onNote={onNote}
+          footer={{ group: groups.find((group) => group.key === "tldr")?.key ?? groups[0]?.key, content: facts }}
           lead={
             status !== undefined && (
               <p className="em-needs-status" data-state={openNeeds ? "open" : "clear"}>

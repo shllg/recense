@@ -32,6 +32,7 @@ import * as readingPosition from "./lib/reading-position.ts";
 import { cancelThreadActionFocus } from "./lib/thread-action-focus.ts";
 import * as webRouter from "./router.tsx";
 import { validateReviewSearch } from "./router.tsx";
+import { selectReviewAction } from "./test/review-actions.ts";
 
 const loading = vi.hoisted(() => ({
   ready: undefined as Promise<void> | undefined,
@@ -1729,7 +1730,7 @@ test.each([1280, 768, 390])("Comment on review opens and saves Whole review at %
     fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Comment on review" }));
     await screen.findByRole("dialog", { name: "New comment" });
-  } else fireEvent.click(screen.getByRole("button", { name: "Comment on review" }));
+  } else await selectReviewAction("Comment on review");
   expect(await screen.findByText("Whole review")).toBeTruthy();
   const input = screen.getByRole("textbox", { name: "Comment" });
   await waitFor(() => expect(document.activeElement).toBe(input));
@@ -1949,7 +1950,8 @@ test.each(["Comment on review", "Comment on block"])("fix1 %s scrolls its own co
   const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   mount();
   await screen.findByRole("heading", { name: "Topic 1: Plant a seed" });
-  fireEvent.click(screen.getByRole("button", { name: action }));
+  if (action === "Comment on review") await selectReviewAction(action);
+  else fireEvent.click(screen.getByRole("button", { name: action }));
   const editor = await screen.findByRole("textbox", { name: "Comment" });
   const call = scroll.mock.instances.findIndex((node) => {
     const element = node as HTMLElement;
@@ -1968,7 +1970,7 @@ test.each(["Comment on review", "Comment on block"])("fix1 %s scrolls its own co
 test("fix1 blank Comment on review cancellation leaves no draft or editor after a tab switch", async () => {
   mount();
   await screen.findByRole("heading", { name: "Topic 1: Plant a seed" });
-  fireEvent.click(screen.getByRole("button", { name: "Comment on review" }));
+  await selectReviewAction("Comment on review");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(localStorage.getItem(draftKey(id, { kind: "review" }))).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
@@ -2486,7 +2488,7 @@ test.each(["Comment on review", "Comment on file", "input", "textarea"])(
     expect(scroll).not.toHaveBeenCalled();
     let newer: HTMLElement;
     if (destination === "Comment on review") {
-      fireEvent.click(screen.getByRole("button", { name: destination }));
+      await selectReviewAction(destination);
       newer = await within(screen.getByTestId("reading-pane")).findByRole("textbox", { name: "Comment" });
     } else if (destination === "Comment on file") {
       fireEvent.click(diff.getByRole("button", { name: destination }));
@@ -2611,7 +2613,7 @@ test.each([false, true])(
 
     let newer: HTMLElement | undefined;
     if (newerComposer) {
-      fireEvent.click(screen.getByRole("button", { name: "Comment on review" }));
+      await selectReviewAction("Comment on review");
       newer = await within(screen.getByTestId("reading-pane")).findByRole("textbox", { name: "Comment" });
       expect(document.activeElement).toBe(newer);
     }
@@ -4663,4 +4665,84 @@ test.each([1280, 390])("Code at %s px isolates hostile titles as text", async (p
       : screen.getByRole("region", { name: `Code: ${hostile}` });
   expect(panel.querySelector("bdi")?.textContent).toBe(hostile);
   expect(panel.querySelector("script, img, [onerror]")).toBeNull();
+});
+
+test.each([1280, 768, 390])("review facts finish the opening card only off the phone at %s px", async (pixels) => {
+  width = pixels;
+  const project = "<img onerror=alert(1)>";
+  const branch = "<script>synthetic</script>";
+  const label = "<img src=x onerror=alert(1)>";
+  currentReview.project = project;
+  currentReview.branch = branch;
+  currentReview.related = [
+    { id: "22222222-2222-4222-8222-222222222222", role: "intent", state: "approved", title: "Garden intent" },
+  ];
+  currentRevision.links = [{ url: "https://example.test/plan", label }];
+  currentRevision.base = "a".repeat(40);
+  currentRevision.head = "worktree";
+  currentRevision.files = revision.files.map((file) => ({
+    ...file,
+    flag: null,
+    counts: { additions: 5, deletions: 2 },
+  }));
+  currentRevision.writeup = RenderedWriteup.parse(
+    await renderWriteup(
+      {
+        overview: "Garden changes.",
+        tldr: "Plant bulbs.",
+        whyItMatters: "Spring flowers.",
+        area: "Bulbs",
+        decisions: "",
+        topics: {},
+      },
+      [],
+    ),
+  );
+  mount();
+  await screen.findByText("Spring flowers.");
+  if (pixels === 390) {
+    expect(screen.queryByRole("region", { name: "Review facts" })).toBeNull();
+    expect(screen.getByText(branch)).toBeTruthy();
+    return;
+  }
+  const line = screen.getByRole("region", { name: "Review facts" });
+  expect(line.closest('[data-reading-section="tldr"]')?.lastElementChild).toBe(line);
+  expect(line.previousElementSibling?.textContent).toContain("Spring flowers.");
+  expect(line.closest("[data-block-id], [data-topic-part]")).toBeNull();
+  const facts = within(line);
+  const values = [
+    "Workshop",
+    project,
+    "Bulbs",
+    branch,
+    "aaaaaaa → working tree",
+    "+5",
+    "−2",
+    "1 file",
+    "2 docs",
+    "Garden intent",
+    "Links",
+  ];
+  const nodes = values.map((value) => facts.getByText(value));
+  for (const [i, node] of nodes.slice(1).entries())
+    expect((nodes[i]?.compareDocumentPosition(node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(facts.getByText(branch).getAttribute("dir")).toBe("auto");
+  const selection = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(facts.getByText(branch));
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  fireEvent.mouseUp(line);
+  expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+  fireEvent.keyDown(facts.getByRole("button", { name: "Links (1)" }), { key: "ArrowDown" });
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getByText(label).getAttribute("dir")).toBe("auto");
+  expect(line.querySelector("img,script")).toBeNull();
+  expect(menu.getByRole("menuitem").querySelector("img,script")).toBeNull();
+});
+
+test("a writeup without TL;DR places the review facts in its first group", async () => {
+  mount();
+  const line = await screen.findByRole("region", { name: "Review facts" });
+  expect(document.querySelector("[data-reading-section]")?.lastElementChild).toBe(line);
 });

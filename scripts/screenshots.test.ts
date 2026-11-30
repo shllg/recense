@@ -353,12 +353,14 @@ test("the screenshot runner's selectors and stored values match the app's source
     /\blayout\s*\.\s*pane\s*=\s*\{\s*\.\.\.\s*\(\s*layout\s*\.\s*pane\s*\?\?\s*\{\s*\}\s*\)\s*,\s*desktop\s*:\s*"split"\s*\}\s*;?/,
   );
 
-  assert.match(sendBar, /<section\b(?:[^<>{}]|\{[^{}]*\})*?\saria-label="Send and approve"/);
-  assert(sendBar.includes("{unsentCount} to send"));
-  assert.match(sendBar, /<Button\b(?:[^<>{}]|\{[^{}]*\})*?\stype="submit"(?:[^<>{}]|\{[^{}]*\})*>\s*Send\s*<\/Button>/);
-  assert(runner.includes("section[aria-label=\"Send and approve\"]"));
-  assert(runner.includes("3 to send"));
-  assert(runner.includes("button[type=\"submit\"]"));
+  const header = readFileSync(new URL("../apps/web/src/components/review/ReviewHeader.tsx", import.meta.url), "utf8");
+  assert(header.includes('aria-label="Review header"'));
+  assert(sendBar.includes('aria-label={phone ? "Send and approve" : "Send feedback"}'));
+  assert(sendBar.includes("createPortal(desktopActions, slot)"));
+  assert(sendBar.includes('`${unsentCount} unsent ${plural(unsentCount, "comment")}`'));
+  assert(runner.includes('section[aria-label="Send feedback"]'));
+  assert(runner.includes("sendBar}?.innerText.includes('3 unsent comments')"));
+  assert(runner.includes('[aria-label="Review header"] button'));
   assert(runner.includes("=== 'Send'"));
 
   assert.match(reader, /<dl\s+className="(?:[^"]*\s)?em-needs-you(?:\s[^"]*)?"/);

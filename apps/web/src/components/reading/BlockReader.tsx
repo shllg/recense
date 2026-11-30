@@ -103,8 +103,10 @@ export function BlockReader({
   files = emptyFiles,
   onNote,
   lead,
+  footer,
 }: ReaderProps & {
   groups: ReaderGroup[];
+  footer?: { group: string | undefined; content: ReactNode };
   lead?: ReactNode;
   files?: RevisionView["files"];
   onNote?: (id: string) => void;
@@ -503,6 +505,7 @@ export function BlockReader({
               ),
             )}
             {group.files}
+            {footer?.group === group.key && footer.content}
           </ReadingGroup>
         </Fragment>
       ))}

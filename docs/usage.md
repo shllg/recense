@@ -372,8 +372,8 @@ pick how the agent should act on them.
 
 ![The Comments tab with three unsent comments and the Send button](images/send-desktop.png)
 
-Download (on a phone: in the menu) saves the revision on screen as one HTML file that opens offline
-in any browser, so you can send it to someone who cannot reach recense. A code review's file holds
+On every screen, choose Download in the review's ⋯ menu to save the current revision as one HTML
+file that opens offline in any browser, so you can send it to someone who cannot reach recense. A code review's file holds
 its writeup; a published doc's file holds that doc. Tick Code diff to add each topic's changed files
 and their added and removed lines after the writeup. You can tick docs to add them. With any doc
 ticked, the download is a ZIP holding the writeup file (or the pub's base doc) and one HTML file

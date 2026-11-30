@@ -688,3 +688,27 @@ test("move choices truncate long names, keep Current visible and wrap the dialog
   expect(heading.textContent).toBe(`Move “${name}” to a group`);
   expect(heading.classList.contains("[overflow-wrap:anywhere]")).toBe(true);
 });
+
+test("leading review actions precede the lifecycle items and retain their availability", async () => {
+  const select = vi.fn();
+  mount({
+    leadingItems: [
+      { label: "Comment on review", disabled: true },
+      { label: "Download…", opensDialog: true, onSelect: select },
+      { label: "Review details…" },
+    ],
+  });
+  openMenu();
+  const menu = await screen.findByRole("menu");
+  const items = within(menu).getAllByRole("menuitem");
+  expect(items.slice(0, 4).map((item) => item.textContent)).toEqual([
+    "Comment on review",
+    "Download…",
+    "Review details…",
+    "Snooze",
+  ]);
+  expect(items[0]?.getAttribute("aria-disabled")).toBe("true");
+  expect(items[2]?.nextElementSibling?.getAttribute("role")).toBe("separator");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Download…" }));
+  await waitFor(() => expect(select).toHaveBeenCalledOnce());
+});

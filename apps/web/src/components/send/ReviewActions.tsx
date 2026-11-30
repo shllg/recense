@@ -448,11 +448,21 @@ export function ReviewActionDialogs({
 }
 
 /** The "More review actions" menu beside Approve, and the dialogs it opens. */
-export function ReviewActions({ phone, ...options }: ReviewActionsOptions & { phone: boolean }) {
+export function ReviewActions({
+  phone,
+  leadingItems,
+  triggerRef,
+  ...options
+}: ReviewActionsOptions & {
+  phone: boolean;
+  leadingItems?: MenuItem[];
+  triggerRef?: RefObject<HTMLButtonElement | null>;
+}) {
   const actions = useReviewActions(options);
   const { pending, busy, deleted, open, togglePin } = actions;
   const { state } = options.lifecycle;
-  const trigger = useRef<HTMLButtonElement>(null);
+  const localTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = triggerRef ?? localTrigger;
   useShortcut(
     "review.snooze",
     () => {
@@ -493,7 +503,7 @@ export function ReviewActions({ phone, ...options }: ReviewActionsOptions & { ph
             }}
           />
         }
-        items={actions.items}
+        items={leadingItems?.length ? [...leadingItems, { separator: true }, ...actions.items] : actions.items}
       />
       <ReviewActionDialogs actions={actions} returnFocus={trigger} />
     </>

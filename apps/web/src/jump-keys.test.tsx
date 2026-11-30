@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { jumpCommands } from "./lib/shortcuts.ts";
+import { selectReviewAction } from "./test/review-actions.ts";
 
 const id = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
 function activeItems(count: number): InboxItem[] {
@@ -658,7 +659,7 @@ test("Alt+0 stays in the inbox search field", async () => {
 test("Alt+digit stays in the real comment composer on a review", async () => {
   const history = mount(`/r/${id(1)}`);
   await ready();
-  fireEvent.click(await screen.findByRole("button", { name: "Comment on review" }));
+  await selectReviewAction("Comment on review");
   const input = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
   expect(input.tagName).toBe("TEXTAREA");
   act(() => input.focus());
