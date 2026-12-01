@@ -57,7 +57,6 @@ export async function prepareImport(
     renderedBytes += bytes;
     if (renderedBytes > LIMITS.importRenderedBytes) throw new ApiError("too_large");
   };
-  const place = importPlacements();
   const placements: ImportPlacement[] = [];
   const changedBlocks: (typeof changedTable.$inferInsert)[] = [];
 
@@ -82,6 +81,7 @@ export async function prepareImport(
     }
     return sizes;
   });
+  const place = importPlacements(sizes);
   const staged = new Map<string, number>();
   const holds: string[] = [];
   const current = new Map<string, Buffer>();

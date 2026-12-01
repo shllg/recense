@@ -2122,7 +2122,8 @@ All ids are unique across the bundle and all references except `review.intentRev
 thread’s creation placement from its target, refusing an unplaceable original target with
 `400 invalid_request`, then carries it through every later revision as publish does.
 Because re-rendering no longer produces verdict blocks, the hub places a thread targeting a stored
-verdict block against the rendered writeup the bundle carries for its creation revision. If the
+verdict block against the rendered writeup the bundle carries for its creation revision. If that
+blob exceeds `renderedBytesPerRevision`, the hub refuses the import with `413 too_large`. If the
 block or quote is missing there, the hub refuses the import with `400 invalid_request`. The thread
 keeps that location and range on every later imported revision. The hub stores and serves its own
 re-rendered writeup for each revision.

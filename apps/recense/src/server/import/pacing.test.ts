@@ -164,7 +164,7 @@ test("import-placement-copy: each distinct payload copy yields before the next",
   if (!execute) throw new Error("Missing executor");
   const writeup = input.writeups[0];
   if (!writeup) throw new Error("Missing synthetic writeup");
-  const rows = await importPlacements()(
+  const rows = await importPlacements(new Map())(
     revision,
     { renderedBlob: writeup.renderedBlob, docBlobs: new Map() },
     async (hash) => {

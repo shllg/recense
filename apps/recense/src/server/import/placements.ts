@@ -81,7 +81,7 @@ async function runPlacementJob(
 }
 
 /** Sequential replay, with the same last-successful anchor and carried identity as thread creation. */
-export function importPlacements() {
+export function importPlacements(sizes: ReadonlyMap<string, number>) {
   const active = new Map<string, State>();
   let previous: ImportRevisionIndex | undefined;
   let cachedDocs = new Map<string, EncodedPlacementDoc>();
@@ -188,9 +188,14 @@ export function importPlacements() {
             carried: state.carried,
           });
         } else {
-          const original = revision.writeups[0];
-          if (!original) throw new ApiError("invalid_request");
-          storedWriteup ??= await loadParsed(original.renderedBlob, "writeup");
+          if (!storedWriteup) {
+            const original = revision.writeups[0];
+            if (!original) throw new ApiError("invalid_request");
+            const size = sizes.get(original.renderedBlob);
+            if (size === undefined) throw new ApiError("blob_missing");
+            if (size > LIMITS.renderedBytesPerRevision) throw new ApiError("too_large");
+            storedWriteup = await loadParsed(original.renderedBlob, "writeup");
+          }
           charge(storedWriteup.textBytes);
           verdictThreads.push({ id, target, last: null, renames: [] });
           nextCarried.set(id, state.carried);
