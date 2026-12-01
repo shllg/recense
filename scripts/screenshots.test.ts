@@ -43,7 +43,7 @@ import {
   sealedOrigin,
   socketAllowed,
 } from "./screenshots/safety.ts";
-import { captureLightTwin, captureView, LIGHT_VIEWS } from "./screenshots/themes.ts";
+import { assertLightShots, captureLightTwin, captureView, LIGHT_VIEWS } from "./screenshots/themes.ts";
 
 test("child environments contain only the allowlist and never inherit parent values", () => {
   const root = "/tmp/recense-screenshots-synthetic";
@@ -656,6 +656,49 @@ test("a stored theme prevents the light twin from taking a shot", async () => {
   await assert.rejects(captureLightTwin(new Page(fake.browser, "page"), "review-phone", shots), /stored theme/);
   assert.deepEqual(fake.sent.map(({ method }) => method), ["Runtime.evaluate"]);
   assert.deepEqual(shots, {});
+});
+
+function completeShots(): Record<string, Buffer> {
+  const names = [
+    "send-desktop.png", "inbox-desktop.png", "inbox-phone.png", "review-desktop.png", "review-phone.png", "doc-desktop.png",
+    "inbox-phone-light.png", "review-desktop-light.png", "review-phone-light.png",
+  ];
+  return Object.fromEntries(names.map((name) => [name, Buffer.alloc(0)]));
+}
+
+test("the light shot check accepts the six dark shots and three light twins", () => {
+  assert.doesNotThrow(() => assertLightShots(completeShots()));
+});
+
+test("the light shot check names each missing light twin and dark shot", () => {
+  const shots = completeShots();
+  delete shots["inbox-phone-light.png"];
+  assert.throws(() => assertLightShots(shots), /missing inbox-phone-light\.png/);
+
+  const missingDark = completeShots();
+  delete missingDark["review-phone.png"];
+  assert.throws(() => assertLightShots(missingDark), /missing review-phone\.png/);
+
+  delete shots["review-phone.png"];
+  assert.throws(() => assertLightShots(shots), (error) => {
+    assert(error instanceof Error);
+    assert.match(error.message, /missing inbox-phone-light\.png/);
+    assert.match(error.message, /missing review-phone\.png/);
+    return true;
+  });
+});
+
+test("the light shot check names unexpected light shots", () => {
+  const shots = completeShots();
+  shots["doc-desktop-light.png"] = Buffer.alloc(0);
+  assert.throws(() => assertLightShots(shots), /unexpected doc-desktop-light\.png/);
+});
+
+test("the runner checks light shots before writing images", () => {
+  const runner = readFileSync(new URL("./screenshots.ts", import.meta.url), "utf8");
+  assert.match(runner, /import\s*\{[^}]*\bassertLightShots\b[^}]*\}\s*from\s*"\.\/screenshots\/themes\.ts"/);
+  const check = runner.indexOf("assertLightShots(shots)");
+  assert(check >= 0 && check < runner.indexOf("writeImages("));
 });
 
 test("the light views in the runner match the manifest and their dark twins", () => {

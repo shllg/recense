@@ -11,7 +11,7 @@ import { writeImages } from "./screenshots/images.ts";
 import { type Page, PHONE } from "./screenshots/browser.ts";
 import { type ScreenshotDemo, startSealedDemo } from "./screenshots/demo.ts";
 import { assertOutputFolder, canonicalPath, filterPng } from "./screenshots/safety.ts";
-import { captureView } from "./screenshots/themes.ts";
+import { assertLightShots, captureView } from "./screenshots/themes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const checkout = resolve(here, "..");
@@ -162,6 +162,7 @@ async function capture(
   await captureView(desktop, "doc-desktop", shots);
 
   browser.check();
+  assertLightShots(shots);
   // Filter every picture first, then replace the whole set or nothing (see images.ts).
   const filtered = Object.entries(shots).map(([name, bytes]) => [name, filterPng(bytes)] as const);
   assertOutputFolder(out, realStateDirs, canonicalPath);

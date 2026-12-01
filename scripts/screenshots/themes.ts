@@ -2,6 +2,22 @@ import type { ColorScheme, Page } from "./browser.ts";
 
 export const LIGHT_VIEWS: ReadonlySet<string> = new Set(["review-desktop", "review-phone", "inbox-phone"]);
 
+export function assertLightShots(shots: Readonly<Record<string, Buffer>>): void {
+  const problems: string[] = [];
+  const lightSuffix = "-light.png";
+  for (const view of LIGHT_VIEWS) {
+    for (const name of [`${view}.png`, `${view}${lightSuffix}`]) {
+      if (!Object.hasOwn(shots, name)) problems.push(`missing ${name}`);
+    }
+  }
+  for (const name of Object.keys(shots)) {
+    if (name.endsWith(lightSuffix) && !LIGHT_VIEWS.has(name.slice(0, -lightSuffix.length))) {
+      problems.push(`unexpected ${name}`);
+    }
+  }
+  if (problems.length) throw new Error(`Invalid screenshot set: ${problems.join(", ")}`);
+}
+
 async function settleScheme(page: Page, view: string, scheme: ColorScheme): Promise<void> {
   await page.colorScheme(scheme);
   await page.waitFor(`matchMedia("(prefers-color-scheme: ${scheme})").matches`, `${view} to match ${scheme}`);
