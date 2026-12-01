@@ -7,6 +7,7 @@ import { type Element as HappyElement, PropertySymbol } from "happy-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor } from "../../lib/selection.ts";
+import { CommentSurface } from "../../test/comment-surface.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { BlockReader, type ReaderGroup } from "./BlockReader.tsx";
 import { DIAGRAM_DRAW_TIMEOUT_MS } from "./MermaidBlock.tsx";
@@ -119,7 +120,7 @@ function mount(readerGroups = groups) {
       </ToastProvider>
     </QueryClientProvider>
   );
-  const result = render(ui(readerGroups));
+  const result = render(ui(readerGroups), { wrapper: CommentSurface });
   return {
     ...result,
     replace: (next: ReaderGroup[], id = reviewId, revision = 1) => result.rerender(ui(next, id, revision)),
@@ -698,7 +699,7 @@ test.each(["click", "Enter", " "])(
     const selection = window.getSelection();
     selection?.addRange(range);
     fireEvent.mouseUp(node.parentElement as HTMLElement);
-    expect(button("Comment on selection")).toBeTruthy();
+    expect(button("Comment")).toBeTruthy();
     expect(selection?.isCollapsed).toBe(false);
     const image = button("Open screenshot: Before");
     if (activation === "click") fireEvent.click(image);
@@ -709,7 +710,7 @@ test.each(["click", "Enter", " "])(
     expect(within(dialog()).getByRole("heading", { name: "Before" })).toBeTruthy();
     expect(selection?.rangeCount).toBe(0);
     expect(selection?.isCollapsed).toBe(true);
-    expect(container.textContent).not.toContain("Comment on selection");
+    expect(container.querySelector('[aria-label="Comment actions"]')).toBeNull();
   },
 );
 

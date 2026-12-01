@@ -1235,7 +1235,7 @@ test("HTML doc messages navigate with history and fragment hand-off, and old win
   const { frame: second } = prepareFrame(otherHtmlDoc.path);
   frameMessage(first, { type: "recense:navigate", path: gardenDoc.path, fragment: "" });
   frameMessage(first, { type: "recense:anchor", quote: "seed", prefix: "", suffix: "" });
-  expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   expect(searchParams(history).get("doc")).toBe(otherHtmlDoc.path);
   act(() => history.back());
   await screen.findByRole("heading", { name: "seed.html" });
@@ -2075,7 +2075,7 @@ test("fix1 a removed phone selection prompt returns focus to the reading pane", 
   selection.addRange(range);
   fireEvent.mouseUp(text);
   selection.removeAllRanges();
-  const prompt = screen.getByRole("button", { name: "Comment on selection" });
+  const prompt = screen.getByRole("button", { name: "Comment" });
   act(() => prompt.focus());
   fireEvent.click(prompt);
   const sheet = await screen.findByRole("dialog", { name: "New comment" });
@@ -3885,7 +3885,7 @@ test.each([390, 1280])("C3 HTML selection draft survives drawer close and Back a
   const { frame } = prepareFrame("seed.html");
   frameMessage(frame, { type: "recense:ready" });
   frameMessage(frame, { type: "recense:anchor", quote: "A seed", prefix: "", suffix: "" });
-  fireEvent.click(await screen.findByRole("button", { name: "Comment on selection" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
   fireEvent.change(await screen.findByRole("textbox", { name: "Comment" }), { target: { value: "Keep this draft" } });
   // A phone composer is its own sheet above the Comments sheet.
   if (pixels === 390)
@@ -4080,7 +4080,7 @@ test.each(["Contents", "restore"])(
     frameMessage(frame, { type: "recense:ready" });
     frameMessage(frame, { type: "recense:position", heading: 1, fraction: 0.4 });
     frameMessage(frame, { type: "recense:anchor", quote: "seed", prefix: "", suffix: "" });
-    expect(screen.getByRole("button", { name: "Comment on selection" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
     post.mockClear();
     // No load event: the replacement document's bridge runs before its resources finish loading.
     frameMessage(frame, { type: "recense:ready" });
@@ -4090,7 +4090,7 @@ test.each(["Contents", "restore"])(
     frameMessage(frame, { type: "recense:navigate", path: "water.md", fragment: "" });
     frameMessage(frame, { type: "recense:ready" });
     expect(screen.getByText("This doc navigated away.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
     expect(searchParams(history).get("doc")).toBe("seed.html");
     if (kind === "Contents") {
       fireEvent.click(
@@ -4733,7 +4733,7 @@ test.each([1280, 768, 390])("review facts finish the opening card only off the p
   selection?.removeAllRanges();
   selection?.addRange(range);
   fireEvent.mouseUp(line);
-  expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   fireEvent.keyDown(facts.getByRole("button", { name: "Links (1)" }), { key: "ArrowDown" });
   const menu = within(await screen.findByRole("menu"));
   expect(menu.getByText(label).getAttribute("dir")).toBe("auto");

@@ -1,4 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+
 import { ok } from "node:assert/strict";
 import type { RenderedBlock, RevisionView, Target, ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ import { claimDraft } from "./lib/composer-owner.ts";
 import { clearDraftIfUnchanged, draftKey, hasDraft, isDraftSaving, loadDraft, saveDraft } from "./lib/drafts.ts";
 import { setChangeLevel } from "./lib/layout-store.ts";
 import { setThemePick } from "./lib/theme.ts";
+import { CommentSurface } from "./test/comment-surface.tsx";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const target: Target = { kind: "writeup-span", blockId: "overview-12345678", quote: "seed", prefix: "", suffix: "" };
@@ -182,7 +184,7 @@ test.each(["writeup", "markdown"])(
     expect(selection.toString()).toBe("sprout");
     expect(tapped()).toBe(overlays[0]);
     fireEvent.mouseUp(second);
-    const prompt = screen.getByRole("button", { name: "Comment on selection" });
+    const prompt = screen.getByRole("button", { name: "Comment" });
     fireEvent.pointerDown(prompt, { pointerType: "touch" });
     tap(prompt);
     expect(selection.toString()).toBe("sprout");
@@ -348,10 +350,10 @@ test.each(["mouseup", "keyup"])("collapsing a selection on %s retires its commen
   selection.removeAllRanges();
   selection.addRange(range);
   fireEvent.mouseUp(paragraph);
-  expect(screen.getByRole("button", { name: "Comment on selection" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
   selection.collapse(text, 0);
   fireEvent(paragraph, new Event(event, { bubbles: true }));
-  expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
   selection.removeAllRanges();
@@ -377,7 +379,7 @@ test.each(["mouseup", "keyup"])(
     selection.removeAllRanges();
     selection.addRange(range);
     fireEvent.mouseUp(paragraph);
-    const prompt = screen.getByRole("button", { name: "Comment on selection" });
+    const prompt = screen.getByRole("button", { name: "Comment" });
     selection.collapse(text, 0);
     fireEvent(prompt, new Event(event, { bubbles: true }));
     expect(prompt.isConnected).toBe(true);
@@ -399,7 +401,9 @@ let fetchMock: ReturnType<typeof vi.fn>;
 function mount(ui: ReactNode) {
   return render(
     <QueryClientProvider client={client}>
-      <ToastProvider>{ui}</ToastProvider>
+      <ToastProvider>
+        <CommentSurface>{ui}</CommentSurface>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -1019,7 +1023,7 @@ test("empty diagrams have no comment control and long selections explain the lim
   selection.addRange(range);
   fireEvent.mouseUp(required(node.parentElement));
   expect(screen.getByText("Select at most 2000 characters.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   selection.removeAllRanges();
 });
 
@@ -1081,7 +1085,9 @@ test.each(["paragraph", "diagram"] as const)("opening a %s composer claims its r
     selection.removeAllRanges();
   }
   fireEvent.click(
-    within(reader).getByRole("button", { name: kind === "diagram" ? "Comment on diagram" : "Comment on selection" }),
+    kind === "diagram"
+      ? within(reader).getByRole("button", { name: "Comment on diagram" })
+      : screen.getByRole("button", { name: "Comment" }),
   );
   const editor = within(reader).getByLabelText("Comment");
   expect(document.activeElement).toBe(editor);

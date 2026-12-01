@@ -71,7 +71,7 @@ export function ThreadList({
         <div className="space-y-1">
           <p>No comments yet.</p>
           <p className="text-fg-3 [font:var(--type-meta)]">
-            Select text in the writeup or a doc, or click a line in the diff.
+            Pick a paragraph or select text in the writeup or a doc, or click a line in the diff.
           </p>
         </div>
       )}

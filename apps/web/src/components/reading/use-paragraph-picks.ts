@@ -1,0 +1,143 @@
+import { type RefObject, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { isReadingFocusMove } from "../../lib/reading-focus.ts";
+import { hasOpenOverlay } from "../../lib/shortcuts.ts";
+
+export const hiddenByFold = "[hidden], details:not([open]) > :not(summary)";
+const pickable = "[data-pick-block]";
+const interactive =
+  "a, button, summary, form, input, select, textarea, label, iframe, [contenteditable], [role=button], [role=link], .recense-term, .emend-term, [tabindex]:not([data-pick-block]):not([tabindex='-1'])";
+
+export function useParagraphPicks(
+  root: RefObject<HTMLElement | null>,
+  bar: RefObject<HTMLElement | null>,
+  readOnly: boolean,
+  onPick: (id: string) => void,
+  clearPick: () => void,
+  onEscape: () => boolean,
+) {
+  const pick = useEffectEvent(onPick);
+  const clear = useEffectEvent(clearPick);
+  const cancelOffer = useEffectEvent(onEscape);
+  const last = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    const reader = root.current;
+    if (!reader || readOnly) return;
+    let stop: HTMLElement | undefined;
+    let touch: { id: number; block?: HTMLElement } | undefined;
+    let pointerFocus = false;
+    const visible = () =>
+      [...reader.querySelectorAll<HTMLElement>(pickable)].filter((el) => !reader.contains(el.closest(hiddenByFold)));
+    const setStop = (next?: HTMLElement) => {
+      if (stop === next) return;
+      stop?.removeAttribute("tabindex");
+      stop = next;
+      if (stop) stop.tabIndex = 0;
+    };
+    const sync = () => {
+      const blocks = visible();
+      const previous = blocks.find((el) => el.dataset.pickBlock === last.current);
+      if (stop?.hasAttribute("data-picked") && !previous) clear();
+      setStop(previous ?? blocks[0]);
+    };
+    const choose = (block: HTMLElement) => {
+      const id = block.dataset.pickBlock;
+      if (!id) return;
+      setStop(block);
+      last.current = id;
+      pick(id);
+    };
+    const blockAt = (target: EventTarget | null) => {
+      if (!(target instanceof Element) || target.closest(interactive)) return;
+      const block = target.closest<HTMLElement>(pickable);
+      if (block && reader.contains(block) && !block.closest(hiddenByFold)) return block;
+    };
+    const down = (event: PointerEvent) => {
+      pointerFocus = true;
+      touch =
+        event.button === 0 && (event.pointerType === "touch" || event.pointerType === "pen")
+          ? { id: event.pointerId, block: blockAt(event.target) }
+          : undefined;
+    };
+    const cancelTouch = () => {
+      touch = undefined;
+    };
+    const up = (event: PointerEvent) => {
+      const tap = touch;
+      cancelTouch();
+      if (event.target instanceof Node && bar.current?.contains(event.target)) return;
+      if ((event.pointerType === "touch" || event.pointerType === "pen") && (!tap || tap.id !== event.pointerId))
+        return;
+      if (tap?.block && blockAt(event.target) === tap.block && window.getSelection()?.isCollapsed !== false)
+        choose(tap.block);
+      else clear();
+    };
+    const keyboard = () => {
+      pointerFocus = false;
+    };
+    const focus = (event: FocusEvent) => {
+      const el = event.target;
+      if (
+        !pointerFocus &&
+        el instanceof HTMLElement &&
+        el.matches(pickable) &&
+        el.matches(":focus-visible") &&
+        !isReadingFocusMove(el)
+      ) {
+        if (window.getSelection()?.isCollapsed === false) window.getSelection()?.removeAllRanges();
+        choose(el);
+      }
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (
+        !["ArrowUp", "ArrowDown", "Escape"].includes(event.key) ||
+        (event.target instanceof Element && event.target.closest("form")) ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        hasOpenOverlay() ||
+        reader.querySelector("[data-reading-thread-popover]")
+      )
+        return;
+      if (event.key === "Escape") {
+        if (cancelOffer()) event.preventDefault();
+        return;
+      }
+      if (!(event.target instanceof HTMLElement) || !event.target.matches(pickable)) return;
+      const blocks = visible();
+      const index = blocks.indexOf(event.target);
+      if (index < 0) return;
+      event.preventDefault();
+      const next = blocks[index + (event.key === "ArrowDown" ? 1 : -1)] ?? event.target;
+      window.getSelection()?.removeAllRanges();
+      choose(next);
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: "nearest", behavior: "instant" });
+    };
+    sync();
+    const folds = new MutationObserver(sync);
+    folds.observe(reader, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["hidden", "open", "data-pick-block"],
+    });
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal, capture: true };
+    document.addEventListener("pointerdown", down, options);
+    document.addEventListener("pointercancel", cancelTouch, options);
+    document.addEventListener("scroll", cancelTouch, options);
+    document.addEventListener("pointerup", up, options);
+    document.addEventListener("keydown", keyboard, options);
+    reader.addEventListener("focusin", focus, options);
+    // Let composers and other inner layers consume their local keys first.
+    reader.addEventListener("keydown", keydown, { signal: listeners.signal });
+    return () => {
+      folds.disconnect();
+      listeners.abort();
+      setStop();
+    };
+  }, [root, bar, readOnly]);
+}

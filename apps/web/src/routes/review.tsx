@@ -54,6 +54,7 @@ import { IconButton } from "../components/ui/IconButton.tsx";
 import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
 import { type CodeFocus, resolveCodeFocus, sameCodeFocus } from "../lib/code-focus.ts";
+import { CommentOfferProvider } from "../lib/comment-offer.tsx";
 import { claimDraft } from "../lib/composer-owner.ts";
 import { useDiffCounts } from "../lib/diff-counts.ts";
 import type { NavigateDiff } from "../lib/diff-navigation.ts";
@@ -1329,7 +1330,9 @@ export function ReviewPage() {
     content = <BinNotice reviewId={reviewId} />;
   else if (query.data)
     content = (
-      <LoadedReview key={reviewId} routeId={reviewId} review={query.data} published={published} titleRef={titleRef} />
+      <CommentOfferProvider key={reviewId}>
+        <LoadedReview routeId={reviewId} review={query.data} published={published} titleRef={titleRef} />
+      </CommentOfferProvider>
     );
   else
     content = (

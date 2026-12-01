@@ -662,6 +662,7 @@ reads the approval window and the approval cap on review reads, still without qu
 | `file.toggleViewed` | `v` |
 | `thread.next` | `.` |
 | `thread.previous` | `,` |
+| `thread.comment` | `c` |
 | `review.instructions` | `s` |
 | `review.approve` | `shift+a` |
 | `review.snooze` | `z` |
@@ -1326,12 +1327,12 @@ navigating to another doc under the current doc's key still returns 404 and trig
 Other frame messages carry ready notifications, proposed quotes, quote highlights and thread
 scroll requests; saving a comment requires the reviewer's explicit action.
 When its selection can no longer take a comment, the frame sends the strict message
-`{ type: "recense:deselect" }` with no other fields, and the parent hides the Comment on selection button.
-The parent hides the button and sends the strict message `{ type: "recense:clear-selection" }` with no
-other fields when the reviewer presses or taps the app outside both the doc frame and the Comment on
-selection button (even before the frame's first quote arrives), moves focus to a text field in the app,
-or selects text in the app while the button shows. The bridge removes the frame's selection on receipt,
-and a touch scroll sends nothing.
+`{ type: "recense:deselect" }` with no other fields, and the parent hides the comment bar.
+The parent hides the bar and sends the strict message `{ type: "recense:clear-selection" }` with no
+other fields when the reviewer presses or taps the app outside both the doc frame and the comment
+bar (even before the frame's first quote arrives), moves focus to a text field in the app,
+or selects text in the app while the bar shows. Cancel and Comment also send this message.
+The bridge clears the frame selection on receipt. A touch scroll sends nothing.
 
 After each `recense:ready`, the parent sends `recense:layout` first, before highlights, doc paths or
 position restore. The message schema accepts exactly two strict shapes, with no extra fields:

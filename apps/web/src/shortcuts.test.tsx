@@ -911,6 +911,83 @@ test("disabled approval and unavailable snooze decline", async () => {
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(writes()).toHaveLength(0);
 });
+test.each([390, 820, 1280])("a Markdown doc pick occupies the bottom slot at %i px", async (pixels) => {
+  width = pixels;
+  const block = {
+    id: "doc-12345678-87654321",
+    section: "doc-12345678",
+    kind: "paragraph" as const,
+    text: "Markdown seeds",
+    html: "<p>Markdown seeds</p>",
+  };
+  revision.docs = [{ kind: "markdown", path: "plan.md", blocks: [block] }];
+  mount(`/r/${ids[0]}?tab=docs&doc=plan.md`);
+  const paragraph = await screen.findByText(block.text);
+  const tabs = screen.queryByRole("navigation", { name: "Review tabs" });
+  const send = screen.queryByRole("region", { name: pixels === 390 ? "Send and approve" : "Send feedback" });
+  if (pixels === 390) expect(send).toBeTruthy();
+  else expect(send).toBeNull();
+  fireEvent.pointerDown(paragraph, { pointerType: "touch" });
+  fireEvent.pointerUp(paragraph, { pointerType: "touch" });
+  const bar = screen.getByRole("region", { name: "Comment actions" });
+  expect(within(bar).getByText("1 paragraph picked")).toBeTruthy();
+  expect(within(bar).getByText(block.text)).toBeTruthy();
+  if (pixels === 390) {
+    expect(send?.hidden).toBe(true);
+    expect(bar.nextElementSibling).toBe(send);
+    expect(send?.nextElementSibling).toBe(tabs);
+  }
+  if (pixels === 820) {
+    press("5");
+    await waitFor(() => expect(bar.isConnected).toBe(false));
+    expect(press("c").defaultPrevented).toBe(false);
+  } else {
+    fireEvent.click(within(bar).getByRole("button", { name: "Cancel" }));
+    expect(bar.isConnected).toBe(false);
+  }
+});
+test.each(["pick", "selection"])(
+  "C opens a %s in the shared bar and preserves the mounted Send draft",
+  async (kind) => {
+    const block = {
+      id: "overview-12345678",
+      section: "overview",
+      kind: "paragraph" as const,
+      text: "Plant seeds",
+      html: "<p>Plant seeds</p>",
+    };
+    revision.writeup.sections = [{ key: "overview", label: "Overview", topic: null, blocks: [block] }];
+    mount();
+    const paragraph = await screen.findByText(block.text);
+    expect(press("c").defaultPrevented).toBe(false);
+    press("s");
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Instructions" });
+    fireEvent.change(field, { target: { value: "Keep these instructions" } });
+    const send = screen.getByRole("region", { name: "Send feedback" });
+    if (kind === "pick") {
+      fireEvent.pointerDown(paragraph, { pointerType: "touch" });
+      fireEvent.pointerUp(paragraph, { pointerType: "touch" });
+    } else {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      range.setStart(paragraph.firstChild ?? paragraph, 6);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      fireEvent.mouseUp(paragraph);
+    }
+    expect(screen.getByRole("region", { name: "Comment actions" })).toBeTruthy();
+    expect(send.hidden && send.isConnected).toBe(true);
+    expect(press("c").defaultPrevented).toBe(true);
+    expect(screen.getByRole("textbox", { name: "Comment" }).closest("form")?.querySelector("mark")?.textContent).toBe(
+      kind === "pick" ? block.text : "seeds",
+    );
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Send feedback" })).toBe(send);
+    expect(screen.getByRole("textbox", { name: "Instructions" })).toBe(field);
+    expect(field.value).toBe("Keep these instructions");
+    fireEvent.change(field, { target: { value: "" } });
+  },
+);
 test("? lists all commands, their effective keys, fixed keys and settings link", async () => {
   settings.keys.commands["inbox.next"].value = "x";
   settings.keys.commands["inbox.previous"].value = null;
@@ -1042,6 +1119,7 @@ test("settings source, config errors and clashes use the shared labels", async (
   settings.keys.fileError = true;
   await openSettings();
   expect(row("shortcuts.show").getByText("Default.")).toBeTruthy();
+  expect(row("thread.comment").getByText("c")).toBeTruthy();
   expect(row("inbox.previous").getByText("From the config file.")).toBeTruthy();
   expect(row("inbox.next").getByText("Set here.")).toBeTruthy();
   expect(

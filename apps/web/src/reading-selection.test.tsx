@@ -1,4 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+
 import { ok } from "node:assert/strict";
 import type { RenderedBlock } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,6 +10,7 @@ import { BlockReader, type ReaderGroup } from "./components/reading/BlockReader.
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { draftKey } from "./lib/drafts.ts";
 import { revealReadingTarget } from "./lib/reading-reveal.ts";
+import { CommentSurface } from "./test/comment-surface.tsx";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const block: RenderedBlock = {
@@ -28,7 +30,9 @@ let fetchMock: ReturnType<typeof vi.fn>;
 function mount(ui: ReactNode) {
   return render(
     <QueryClientProvider client={client}>
-      <ToastProvider>{ui}</ToastProvider>
+      <ToastProvider>
+        <CommentSurface>{ui}</CommentSurface>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -49,7 +53,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-const promptName = { name: "Comment on selection" };
+const promptName = { name: "Comment" };
 function touchReader(groups: ReaderGroup[] = [{ key: "overview", blocks: [block, second] }]) {
   const view = mount(
     <div>
@@ -246,4 +250,120 @@ test("a mouse drag across paragraphs flashes no error until the button is releas
   fireEvent.pointerUp(required(paragraphs[1]), { pointerType: "mouse" });
   fireEvent.mouseUp(required(paragraphs[1]));
   expect(screen.getByText("Select text within one paragraph")).toBeTruthy();
+  expect(screen.queryByRole("button", promptName)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  expect(window.getSelection()?.isCollapsed).toBe(true);
+});
+
+function tap(element: Element, pointerType = "touch") {
+  fireEvent.pointerDown(element, { button: 0, pointerType });
+  fireEvent.pointerUp(element, { button: 0, pointerType });
+}
+
+test.each([undefined, "docs/seed.md"])(
+  "a pick and a selection share the bar and keep the icon's anchor (path %s)",
+  async (path) => {
+    const { paragraphs, reveal } = touchReader([{ key: "overview", blocks: [block], path }]);
+    const paragraph = required(paragraphs[0]);
+    const wrapper = required(paragraph.closest("[data-pick-block]"));
+    const icon = screen.getByRole("button", { name: "Comment on block" });
+    expect(icon.tabIndex).toBe(-1);
+    tap(paragraph);
+    expect(wrapper.getAttribute("aria-current")).toBe("true");
+    const bar = screen.getByRole("region", { name: "Comment actions" });
+    expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+    expect(bar.querySelector("bdi")?.textContent).toBe("seed");
+    expect(bar.querySelector("bdi")?.dir).toBe("auto");
+    expect(screen.getByRole("group", { name: "Paragraphs" }).contains(bar)).toBe(false);
+
+    const { selection } = reveal();
+    expect(bar.querySelector("bdi")?.textContent).toBe("ee");
+    expect(screen.getByText("Text selected")).toBeTruthy();
+    expect(wrapper.hasAttribute("data-picked")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(selection.isCollapsed).toBe(true);
+    expect(bar.isConnected).toBe(false);
+
+    vi.useRealTimers();
+    const save = async (count: number) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Review these seeds" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull());
+      expect(fetchMock).toHaveBeenCalledTimes(count);
+      return JSON.parse(fetchMock.mock.calls[count - 1]?.[1]?.body).target;
+    };
+    tap(paragraph, "pen");
+    fireEvent.click(screen.getByRole("button", promptName));
+    expect(wrapper.hasAttribute("data-picked")).toBe(false);
+    expect(wrapper.hasAttribute("data-commenting")).toBe(true);
+    const pickedTarget = await save(1);
+    fireEvent.click(icon);
+    expect(await save(2)).toEqual(pickedTarget);
+    expect(pickedTarget).toEqual({
+      ...(path ? { kind: "doc-span", path } : { kind: "writeup-span" }),
+      blockId: block.id,
+      quote: block.text,
+      prefix: "",
+      suffix: "",
+    });
+  },
+);
+
+test("taps move or clear the pick and leave links, scrolling and mouse input alone", () => {
+  const linked = { ...second, text: "plant seeds", html: '<p>plant <a href="#seeds">seeds</a></p>' };
+  const { paragraphs, getByTestId } = touchReader([{ key: "overview", blocks: [block, linked] }]);
+  const [first, next] = [required(paragraphs[0]), required(paragraphs[1])];
+  const picked = () => document.querySelector("[data-picked]");
+  tap(first);
+  expect(picked()?.contains(first)).toBe(true);
+  tap(next, "pen");
+  expect(picked()?.contains(next)).toBe(true);
+  tap(screen.getByRole("link", { name: "seeds" }));
+  expect(picked()).toBeNull();
+  const link = screen.getByRole("link", { name: "seeds" });
+  expect(fireEvent.click(link)).toBe(true);
+  tap(first);
+  tap(getByTestId("outside"));
+  expect(picked()).toBeNull();
+  fireEvent.pointerDown(first, { pointerType: "touch" });
+  fireEvent.scroll(document);
+  fireEvent.pointerUp(first, { pointerType: "touch" });
+  expect(picked()).toBeNull();
+  fireEvent.pointerDown(first, { pointerType: "mouse" });
+  act(() => first.closest<HTMLElement>("[data-pick-block]")?.focus());
+  fireEvent.pointerUp(first, { pointerType: "mouse" });
+  fireEvent.click(first);
+  expect(picked()).toBeNull();
+  tap(first);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(picked()).toBeNull();
+});
+
+test("keyboard focus picks the roving paragraph, arrows skip headings, and Escape keeps focus", () => {
+  const heading = { ...block, id: "overview-00000000", kind: "heading" as const, html: "<h2>Grow</h2>" };
+  const { paragraphs, reveal } = touchReader([{ key: "overview", blocks: [block, heading, second] }]);
+  const first = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  const next = required(paragraphs[1]?.closest<HTMLElement>("[data-pick-block]"));
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  expect(first.tabIndex).toBe(0);
+  expect(next.hasAttribute("tabindex")).toBe(false);
+  act(() => first.focus());
+  expect(first.hasAttribute("data-picked")).toBe(true);
+  expect(fireEvent.keyDown(first, { key: "ArrowDown" })).toBe(false);
+  expect(document.activeElement).toBe(next);
+  expect(next.getAttribute("aria-current")).toBe("true");
+  expect(first.hasAttribute("tabindex")).toBe(false);
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest", behavior: "instant" });
+  expect(fireEvent.keyDown(next, { key: "Escape" })).toBe(false);
+  expect(document.activeElement).toBe(next);
+  expect(next.tabIndex).toBe(0);
+  expect(next.hasAttribute("data-picked")).toBe(false);
+  expect(fireEvent.keyDown(next, { key: "ArrowUp" })).toBe(false);
+  expect(document.activeElement).toBe(first);
+  const { selection } = reveal();
+  expect(first.hasAttribute("data-picked")).toBe(false);
+  expect(fireEvent.keyDown(first, { key: "Escape" })).toBe(false);
+  expect(selection.isCollapsed).toBe(true);
+  expect(screen.queryByRole("button", promptName)).toBeNull();
 });

@@ -1,6 +1,6 @@
 import { type DocHeading, type HtmlDocChanges, type HtmlSpanTarget, RepoUrl } from "@recense/contract";
-import { TextSelect } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
 import { draftKey, listDrafts, subscribeDrafts } from "../../lib/drafts.ts";
 import {
@@ -108,7 +108,7 @@ export function HtmlDocFrame({
   ) as ReturnType<typeof listDrafts>;
   const frame = useRef<HTMLIFrameElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const selectionPrompt = useRef<HTMLDivElement>(null);
+  const { offer, propose, dismiss, bar } = useCommentSurface(root);
   const loads = useRef(0);
   const gone = useRef(false);
   const [away, setAway] = useState(false);
@@ -117,8 +117,7 @@ export function HtmlDocFrame({
   const readyNow = useRef(false);
   const repoSent = useRef(false);
   const [ready, setReady] = useState(0);
-  const [selectionTarget, setSelectionTarget] = useState<HtmlSpanTarget | null>(null);
-  const hasSelectionTarget = selectionTarget !== null;
+  const hasSelectionTarget = offer?.kind === "selection";
   const [formTarget, setFormTarget] = useState<HtmlSpanTarget | null>(null);
   const composing = formTarget !== null;
   const [show, setShow] = useState<HtmlNavigation>();
@@ -127,18 +126,21 @@ export function HtmlDocFrame({
   const closeGallery = useCallback(() => setGallery(null), []);
   const lastScroll = useRef<HtmlNavigation | undefined>(undefined);
   // A parent-requested src change mounts a fresh window and starts its load baseline.
-  const mountFrame = useCallback((element: HTMLIFrameElement | null) => {
-    frame.current = element;
-    if (element) {
-      setSelectionTarget(null);
-      setGallery(null);
-      setDiagramJob(null);
-      loads.current = 0;
-      gone.current = false;
-      readyNow.current = false;
-      repoSent.current = false;
-    }
-  }, []);
+  const mountFrame = useCallback(
+    (element: HTMLIFrameElement | null) => {
+      frame.current = element;
+      if (element) {
+        dismiss();
+        setGallery(null);
+        setDiagramJob(null);
+        loads.current = 0;
+        gone.current = false;
+        readyNow.current = false;
+        repoSent.current = false;
+      }
+    },
+    [dismiss],
+  );
   useEffect(() => {
     if (!docNavigation) return;
     setSrc(frameSrc(docNavigation.fragment));
@@ -193,19 +195,19 @@ export function HtmlDocFrame({
     if (readyNow.current && !gone.current) frame.current?.contentWindow?.postMessage(message, "*");
   }, []);
   const retireSelection = useCallback(() => {
-    setSelectionTarget(null);
+    dismiss();
     post({ type: "recense:clear-selection" });
-  }, [post]);
+  }, [post, dismiss]);
   useEffect(() => {
     if (readOnly) return;
     // A touch selection may still be settling in the frame before its first anchor arrives.
     const onPointerUp = (event: PointerEvent) => {
-      if (event.target instanceof Node && selectionPrompt.current?.contains(event.target)) return;
+      if (event.target instanceof Node && bar.current?.contains(event.target)) return;
       retireSelection();
     };
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target;
-      if (!(target instanceof HTMLElement) || selectionPrompt.current?.contains(target)) return;
+      if (!(target instanceof HTMLElement) || bar.current?.contains(target)) return;
       if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
@@ -220,18 +222,20 @@ export function HtmlDocFrame({
       document.removeEventListener("pointerup", onPointerUp, true);
       document.removeEventListener("focusin", onFocusIn, true);
     };
-  }, [readOnly, retireSelection]);
+  }, [readOnly, retireSelection, bar]);
   useEffect(() => {
     if (readOnly || !hasSelectionTarget) return;
     const onSelectionChange = () => {
       if (document.activeElement === frame.current) return;
       const selection = document.getSelection();
-      if (selection && !selection.isCollapsed && !selectionPrompt.current?.contains(selection.anchorNode))
-        retireSelection();
+      if (selection && !selection.isCollapsed && !bar.current?.contains(selection.anchorNode)) retireSelection();
     };
     document.addEventListener("selectionchange", onSelectionChange);
     return () => document.removeEventListener("selectionchange", onSelectionChange);
-  }, [readOnly, hasSelectionTarget, retireSelection]);
+  }, [readOnly, hasSelectionTarget, retireSelection, bar]);
+  useLayoutEffect(() => {
+    if (hasSelectionTarget && (readOnly || composerOpen || (composing && commentsOpen))) retireSelection();
+  }, [hasSelectionTarget, readOnly, composerOpen, composing, commentsOpen, retireSelection]);
   const markAway = useCallback(() => {
     gone.current = true;
     readyNow.current = false;
@@ -239,8 +243,8 @@ export function HtmlDocFrame({
     setGallery(null);
     setDiagramJob(null);
     setReady(0);
-    setSelectionTarget(null);
-  }, []);
+    dismiss();
+  }, [dismiss]);
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       if (gone.current || !frame.current?.contentWindow || event.source !== frame.current.contentWindow) return;
@@ -288,10 +292,21 @@ export function HtmlDocFrame({
           index: kept.indexOf(clicked),
         });
       } else if (parsed.data.type === "recense:navigate") onNavigate?.(parsed.data);
-      else if (parsed.data.type === "recense:deselect") setSelectionTarget(null);
+      else if (parsed.data.type === "recense:deselect") dismiss();
       else if (!readOnly && !composerOpen && !(composing && commentsOpen)) {
         const { quote, prefix, suffix } = parsed.data;
-        setSelectionTarget({ kind: "html-span", path, quote, prefix, suffix });
+        const target: HtmlSpanTarget = { kind: "html-span", path, quote, prefix, suffix };
+        propose({
+          kind: "selection",
+          quote,
+          cancel: retireSelection,
+          comment: () => {
+            claimDraft(draftKey(reviewId, target), "reading");
+            setFormTarget(target);
+            retireSelection();
+            onCommentsOpenChange(true);
+          },
+        });
       }
     };
     window.addEventListener("message", receive);
@@ -310,6 +325,11 @@ export function HtmlDocFrame({
     reading,
     onPosition,
     markAway,
+    propose,
+    dismiss,
+    retireSelection,
+    reviewId,
+    onCommentsOpenChange,
   ]);
   useEffect(() => {
     if (!ready) return;
@@ -404,7 +424,7 @@ export function HtmlDocFrame({
   }, [ready, show, placed, reading]);
   const close = () => {
     setFormTarget(null);
-    setSelectionTarget(null);
+    dismiss();
   };
   return (
     <div ref={root} tabIndex={-1} className="em-html-doc" id={`html-doc-${path}`}>
@@ -480,7 +500,7 @@ export function HtmlDocFrame({
               onClick={() => {
                 if (draft.target?.kind !== "html-span") return;
                 setFormTarget(draft.target);
-                setSelectionTarget(null);
+                dismiss();
                 claimDraft(draft.key, "reading");
               }}
             >
@@ -499,23 +519,6 @@ export function HtmlDocFrame({
           />
         )}
       </Sheet>
-      {!readOnly && selectionTarget && !composerOpen && !(composing && commentsOpen) && (
-        <div ref={selectionPrompt} className="em-html-selection">
-          <Button
-            variant="primary"
-            size="sm"
-            icon={TextSelect}
-            onClick={() => {
-              claimDraft(draftKey(reviewId, selectionTarget), "reading");
-              setFormTarget(selectionTarget);
-              setSelectionTarget(null);
-              onCommentsOpenChange(true);
-            }}
-          >
-            Comment on selection
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

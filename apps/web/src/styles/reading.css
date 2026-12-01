@@ -350,7 +350,7 @@
     outline-offset: 4px;
   }
   .em-reading-block__comment {
-    display: block;
+    display: none;
     width: fit-content;
     position: absolute;
     left: calc(-1 * var(--reading-comment-offset) - var(--reading-inset));
@@ -359,14 +359,14 @@
   .em-reading-block:has(> .em-reading-block__marker) > .em-reading-block__comment {
     top: calc(2px + 1.25rem + var(--space-1-5));
   }
-  @media (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) {
     .em-reading-block__comment {
+      display: block;
       opacity: 0;
       transition: opacity var(--dur-1);
     }
     .em-reading-block:hover .em-reading-block__comment,
-    .em-reading-block:focus-within .em-reading-block__comment,
-    .em-reading-block[data-commenting] .em-reading-block__comment {
+    .em-reading-block:focus-within .em-reading-block__comment {
       opacity: 1;
     }
   }
@@ -893,6 +893,12 @@
       0 0 0 4px var(--bg-reading-card),
       0 0 0 5px var(--border-1);
   }
+  .em-reading-block[data-picked] {
+    background: color-mix(in oklch, var(--fg-reading) 5%, transparent);
+  }
+  .em-reading-block[data-pick-block]:focus-visible {
+    box-shadow: var(--focus-ring);
+  }
   :is(.em-writeup-callout, .em-writeup-example) .em-prose:has(> table) {
     overflow-x: auto;
   }
@@ -955,11 +961,5 @@
   }
   .em-html-doc {
     flex-direction: column;
-  }
-  .em-html-selection {
-    position: absolute;
-    bottom: 12px;
-    left: 12px;
-    z-index: 1;
   }
 }

@@ -47,6 +47,7 @@ export const shortcutLabels: Record<ShortcutCommand, string> = {
   "file.toggleViewed": "Mark the current file viewed or not viewed",
   "thread.next": "Next comment",
   "thread.previous": "Previous comment",
+  "thread.comment": "Comment on the picked paragraph or selection",
   "review.instructions": "Write the Send instructions",
   "review.approve": "Approve",
   "review.snooze": "Snooze",

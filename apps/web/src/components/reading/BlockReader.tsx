@@ -1,6 +1,16 @@
 import type { CheckedKind, NeedsYouKind, RenderedBlock, RevisionView, Target, TopicMeta } from "@recense/contract";
-import { TextSelect } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey } from "../../lib/drafts.ts";
 import { useLayout } from "../../lib/layout.ts";
@@ -8,7 +18,6 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
 import { Composer } from "../threads/Composer.tsx";
-import { Button } from "../ui/Button.tsx";
 import { useAgentNoteRefs } from "./agent-note-refs.ts";
 import { Block } from "./Block.tsx";
 import type { ThreadJump } from "./BlockThreads.tsx";
@@ -16,11 +25,19 @@ import { Lightbox } from "./Lightbox.tsx";
 import { ReadingGroup } from "./ReadingGroup.tsx";
 import { ReadingThreads } from "./ReadingThreads.tsx";
 import { type LightboxItem, useScreenshots } from "./screenshots.ts";
+import { hiddenByFold, useParagraphPicks } from "./use-paragraph-picks.ts";
 import { useReaderThreads } from "./use-reader-threads.ts";
 import { WriteupDetails } from "./WriteupDetails.tsx";
 
 const emptyFiles: RevisionView["files"] = [];
-const hiddenByFold = "[hidden], details:not([open]) > :not(summary)";
+function paragraphTarget(block: RenderedBlock, path?: string) {
+  if (block.kind === "heading") return;
+  const anchor = blockAnchor(block);
+  if (!anchor.quote) return;
+  return path === undefined
+    ? { kind: "writeup-span" as const, ...anchor }
+    : { kind: "doc-span" as const, path, ...anchor };
+}
 
 export type ReaderProps = {
   reviewId: string;
@@ -115,22 +132,14 @@ export function BlockReader({
   const headingBase = useId();
   const root = useRef<HTMLDivElement>(null);
   useAgentNoteRefs(root, groups, files, onNote);
-  const selectionPrompt = useRef<HTMLDivElement>(null);
+  const { offer, propose, dismiss, bar, guardUntil, mouseHeld } = useCommentSurface(root);
   const editorWrapper = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
-  // A press on the prompt: the target latched at pointerdown, and until when selection changes are ignored
-  // (Infinity while the pointer is down, then 600 ms past its release).
-  const latched = useRef<Target | null>(null);
-  const guardUntil = useRef(0);
-  const mouseHeld = useRef(false);
-  const [selectionTarget, setSelectionTarget] = useState<Target | null>(null);
-  const hasSelectionTarget = selectionTarget !== null;
   const [formTarget, setFormTarget] = useState<Target | null>(null);
   const composing = formTarget !== null;
-  const [error, setError] = useState("");
   const phone = useLayout() === "phone";
   const screenshotOpener = useRef<HTMLElement | null>(null);
-  const screenshotBlocks = useMemo(
+  const blocksById = useMemo(
     () =>
       new Map(
         groups.flatMap((group) => groupBlocks(group).map((block) => [block.id, { block, path: group.path }] as const)),
@@ -139,14 +148,9 @@ export function BlockReader({
   );
   const { gallery, closeGallery } = useScreenshots(
     root,
-    () => {
-      latched.current = null;
-      guardUntil.current = 0;
-      setSelectionTarget(null);
-      setError("");
-    },
+    () => dismiss(),
     (blockId) => {
-      const block = screenshotBlocks.get(blockId)?.block;
+      const block = blocksById.get(blockId)?.block;
       return block?.kind === "diagram" ? (block.source ?? block.text) : undefined;
     },
   );
@@ -163,43 +167,28 @@ export function BlockReader({
         : null);
     claimDraft(draftKey(reviewId, next), "reading");
     setFormTarget(next);
-    setSelectionTarget(null);
-    setError("");
+    dismiss();
   };
   const close = () => {
-    latched.current = null;
     setFormTarget(null);
-    setSelectionTarget(null);
-    setError("");
+    dismiss();
     // On phones Sheet restores focus after its focus trap unmounts.
     if (!phone && screenshotOpener.current?.isConnected) screenshotOpener.current.focus({ preventScroll: true });
   };
-  useEffect(() => {
-    if (!selectionTarget) latched.current = null;
-  }, [selectionTarget]);
   const changes = new Map(changedBlocks.map((block) => [block.blockId, block.revision]));
   const latestChange = (blocks: RenderedBlock[]) =>
     blocks.reduce((latest, block) => Math.max(latest, changes.get(block.id) ?? 0), 0) || undefined;
-  const targets = useMemo(
-    () => new Map(groups.flatMap((group) => groupBlocks(group).map((block) => [block.id, group.path] as const))),
-    [groups],
-  );
   const screenshotTarget = (item: LightboxItem): Target | undefined => {
-    const entry = screenshotBlocks.get(item.blockId);
-    if (!entry || entry.block.kind === "heading") return;
-    const anchor = blockAnchor(entry.block);
-    if (!anchor.quote) return;
-    return entry.path === undefined
-      ? { kind: "writeup-span", ...anchor }
-      : { kind: "doc-span", path: entry.path, ...anchor };
+    const entry = blocksById.get(item.blockId);
+    return entry && paragraphTarget(entry.block, entry.path);
   };
   const blockThreads = useMemo(() => {
     const byBlock = new Map<string, RevisionView["threads"]>();
     for (const thread of threads) {
       if (thread.placement.status !== "placed") continue;
       const location = thread.placement.location;
-      if (!("blockId" in location) || !targets.has(location.blockId)) continue;
-      const path = targets.get(location.blockId);
+      if (!("blockId" in location) || !blocksById.has(location.blockId)) continue;
+      const path = blocksById.get(location.blockId)?.path;
       if (
         path === undefined ? location.kind !== "writeup-span" : location.kind !== "doc-span" || location.path !== path
       )
@@ -209,7 +198,7 @@ export function BlockReader({
       byBlock.set(location.blockId, group);
     }
     return byBlock;
-  }, [threads, targets]);
+  }, [threads, blocksById]);
   const topicThreads = useMemo(() => {
     const byTopic = new Map<string, RevisionView["threads"]>();
     for (const thread of threads) {
@@ -231,98 +220,93 @@ export function BlockReader({
     threadJump,
     composing: composing || !!resumedBlockId,
   });
+  const hasSelectionOffer = offer?.kind === "selection";
   useEffect(() => {
-    if (readOnly || !composing || !hasSelectionTarget || !root.current) return;
+    if (!composing || !hasSelectionOffer || !root.current) return;
     const observer = new MutationObserver(() => {
-      if (!editorWrapper.current?.closest(hiddenByFold)) {
-        setSelectionTarget(null);
-        setError("");
-      }
+      if (!editorWrapper.current?.closest(hiddenByFold)) dismiss("selection");
     });
     observer.observe(root.current, { subtree: true, attributes: true, attributeFilter: ["hidden", "open"] });
     return () => observer.disconnect();
-  }, [readOnly, composing, hasSelectionTarget]);
+  }, [composing, hasSelectionOffer, dismiss]);
+  const cancelSelection = () => {
+    window.getSelection()?.removeAllRanges();
+    dismiss();
+  };
+  useParagraphPicks(
+    root,
+    bar,
+    readOnly,
+    (id) => {
+      const entry = blocksById.get(id);
+      const target = entry && paragraphTarget(entry.block, entry.path);
+      if (target)
+        propose({
+          kind: "pick",
+          blockId: id,
+          quote: target.quote,
+          cancel: dismiss,
+          comment: () => openComposer(target),
+        });
+    },
+    () => dismiss("pick"),
+    () => {
+      if (!offer) return false;
+      offer.cancel();
+      return true;
+    },
+  );
+  const capture = useEffectEvent((event?: Event) => {
+    const reader = root.current;
+    if (!reader || reader.closest("[hidden], [inert]")) return;
+    if (event?.target instanceof Node && bar.current?.contains(event.target)) return;
+    if (!event && (mouseHeld.current || Date.now() < guardUntil.current)) return;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || (composing && !editorWrapper.current?.closest(hiddenByFold))) {
+      dismiss("selection");
+      return;
+    }
+    const anchor = selectionToAnchor(selection, reader);
+    if ("error" in anchor) {
+      if (anchor.error === "cross-block" || anchor.error === "too-long") {
+        propose({
+          kind: "selection",
+          quote: "",
+          error:
+            anchor.error === "cross-block" ? "Select text within one paragraph" : "Select at most 2000 characters.",
+          cancel: cancelSelection,
+        });
+      } else dismiss();
+      return;
+    }
+    const path = "blockId" in anchor ? blocksById.get(anchor.blockId)?.path : undefined;
+    const target: Target =
+      "slug" in anchor
+        ? { kind: "topic", ...anchor }
+        : path === undefined
+          ? { kind: "writeup-span", ...anchor }
+          : { kind: "doc-span", path, ...anchor };
+    propose({ kind: "selection", quote: anchor.quote, comment: () => openComposer(target), cancel: cancelSelection });
+  });
   useEffect(() => {
-    const capture = (event?: Event) => {
-      if (readOnly || !root.current) return;
-      if (composing && !editorWrapper.current?.closest(hiddenByFold)) {
-        setSelectionTarget(null);
-        setError("");
-        return;
-      }
-      if (event?.target instanceof Node && selectionPrompt.current?.contains(event.target)) return;
-      const selection = window.getSelection();
-      if (!event) {
-        // A settled selectionchange (touch selection, handle drag, shift-arrows). A press on the prompt may
-        // collapse the selection first; the guard ignores that. A selection outside the reader retires the prompt.
-        if (mouseHeld.current || Date.now() < guardUntil.current) return;
-        if (
-          selection &&
-          !selection.isCollapsed &&
-          !(root.current.contains(selection.anchorNode) && root.current.contains(selection.focusNode))
-        ) {
-          setSelectionTarget(null);
-          setError("");
-          return;
-        }
-      }
-      if (!selection || selection.isCollapsed) {
-        setSelectionTarget(null);
-        setError("");
-        return;
-      }
-      const anchor = selectionToAnchor(selection, root.current);
-      if ("error" in anchor) {
-        setSelectionTarget(null);
-        setError(
-          anchor.error === "cross-block"
-            ? "Select text within one paragraph"
-            : anchor.error === "too-long"
-              ? "Select at most 2000 characters."
-              : "",
-        );
-        return;
-      }
-      if ("slug" in anchor) setSelectionTarget({ kind: "topic", ...anchor });
-      else {
-        const path = targets.get(anchor.blockId);
-        setSelectionTarget(
-          path === undefined ? { kind: "writeup-span", ...anchor } : { kind: "doc-span", path, ...anchor },
-        );
-      }
-      setError("");
-    };
+    if (readOnly) return;
     const element = root.current;
-    document.addEventListener("mouseup", capture);
-    element?.addEventListener("keyup", capture);
     let timer = 0;
-    const onSelectionChange = () => {
-      // The mouseup path handles mouse selections once the button is released.
+    const changed = () => {
       if (mouseHeld.current || Date.now() < guardUntil.current) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => capture(), 200);
     };
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.pointerType === "mouse") mouseHeld.current = true;
-    };
-    const onPointerEnd = () => {
-      mouseHeld.current = false;
-      if (guardUntil.current === Number.POSITIVE_INFINITY) guardUntil.current = Date.now() + 600;
-    };
-    document.addEventListener("selectionchange", onSelectionChange);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("pointerup", onPointerEnd, true);
-    document.addEventListener("pointercancel", onPointerEnd, true);
+    document.addEventListener("selectionchange", changed);
+    document.addEventListener("mouseup", capture);
+    element?.addEventListener("keyup", capture);
     return () => {
       window.clearTimeout(timer);
-      document.removeEventListener("selectionchange", onSelectionChange);
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("pointerup", onPointerEnd, true);
-      document.removeEventListener("pointercancel", onPointerEnd, true);
+      document.removeEventListener("selectionchange", changed);
       document.removeEventListener("mouseup", capture);
       element?.removeEventListener("keyup", capture);
     };
-  }, [readOnly, composing, targets]);
+  }, [readOnly, mouseHeld, guardUntil]);
   const composer = !readOnly && formTarget && (
     <Composer
       reviewId={reviewId}
@@ -344,27 +328,25 @@ export function BlockReader({
     />
   );
   const renderBlocks = (blocks: RenderedBlock[], path?: string, presentation?: ReaderGroup["presentation"]) =>
-    blocks.map((block, index) => (
-      <Block
-        key={block.id}
-        block={block}
-        drift={presentation === "decisions" && /^drift:/i.test(block.text.trimStart())}
-        changedIn={presentation === "newInRevision" ? undefined : changes.get(block.id)}
-        continuesChange={index > 0 && changes.get(blocks[index - 1]?.id ?? "") === changes.get(block.id)}
-        commenting={
-          resumedBlockId === block.id || (!!formTarget && "blockId" in formTarget && formTarget.blockId === block.id)
-        }
-        onComment={() => {
-          const anchor = blockAnchor(block);
-          if (!anchor.quote) return;
-          openComposer(
-            path === undefined ? { kind: "writeup-span", ...anchor } : { kind: "doc-span", path, ...anchor },
-          );
-        }}
-      >
-        {formTarget && "blockId" in formTarget && formTarget.blockId === block.id && composer}
-      </Block>
-    ));
+    blocks.map((block, index) => {
+      const target = !readOnly && paragraphTarget(block, path);
+      return (
+        <Block
+          key={block.id}
+          block={block}
+          drift={presentation === "decisions" && /^drift:/i.test(block.text.trimStart())}
+          changedIn={presentation === "newInRevision" ? undefined : changes.get(block.id)}
+          continuesChange={index > 0 && changes.get(blocks[index - 1]?.id ?? "") === changes.get(block.id)}
+          commenting={
+            resumedBlockId === block.id || (!!formTarget && "blockId" in formTarget && formTarget.blockId === block.id)
+          }
+          picked={offer?.kind === "pick" && offer.blockId === block.id}
+          onComment={target ? () => openComposer(target) : undefined}
+        >
+          {formTarget && "blockId" in formTarget && formTarget.blockId === block.id && composer}
+        </Block>
+      );
+    });
   const renderProofsOrBlocks = (
     { proofs, blocks }: Pick<ReaderFact, "proofs" | "blocks">,
     path?: string,
@@ -397,7 +379,14 @@ export function BlockReader({
     detailStart > 0 &&
     groups.slice(0, detailStart).some((group) => group.layer === "decide" || group.layer === "frame");
   return (
-    <div ref={root} tabIndex={-1} className="em-reading-column pt-4 pb-8 md:pt-7 md:pb-[72px]">
+    // biome-ignore lint/a11y/useSemanticElements: Reading groups contain prose and nested interactive controls.
+    <div
+      role="group"
+      aria-label="Paragraphs"
+      ref={root}
+      tabIndex={-1}
+      className="em-reading-column pt-4 pb-8 md:pt-7 md:pb-[72px]"
+    >
       {lead}
       {groups.map((group, index) => (
         <Fragment key={`${reviewId}:${revision}:${group.key}`}>
@@ -517,41 +506,6 @@ export function BlockReader({
         changedBlocks={changedBlocks}
         topics={topics}
       />
-      {!readOnly && (error || selectionTarget) && (
-        <div
-          ref={selectionPrompt}
-          className="sticky bottom-0 z-1 space-y-3 rounded-lg border border-line-2 bg-raised p-3 shadow-2"
-          // A non-selectable bar keeps a tap here from collapsing the text selection on iOS.
-          style={{
-            userSelect: "none",
-            WebkitUserSelect: "none",
-            WebkitTouchCallout: "none",
-            touchAction: "manipulation",
-          }}
-        >
-          {error && <p role="status">{error}</p>}
-          {selectionTarget && (
-            <Button
-              variant="primary"
-              size="sm"
-              icon={TextSelect}
-              // Keep the selection and its native handles: a press here must not move focus or collapse it.
-              onPointerDown={(event) => {
-                event.preventDefault();
-                latched.current = selectionTarget;
-                guardUntil.current = Number.POSITIVE_INFINITY;
-              }}
-              onClick={() => {
-                const latch = Date.now() < guardUntil.current ? latched.current : null;
-                latched.current = null;
-                openComposer(latch ?? selectionTarget);
-              }}
-            >
-              Comment on selection
-            </Button>
-          )}
-        </div>
-      )}
       {gallery && (
         <Lightbox
           gallery={gallery}
