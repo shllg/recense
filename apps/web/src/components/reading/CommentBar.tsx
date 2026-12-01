@@ -1,7 +1,8 @@
 import { MessageSquarePlus } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
 import { plural } from "../../lib/count.ts";
+import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { useShortcut } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
 
@@ -11,6 +12,10 @@ export function CommentBar() {
     meta: { bar, guardUntil },
   } = useCommentOffers();
   const latched = useRef<typeof offer>(null);
+  const latest = useRef(offer);
+  useLayoutEffect(() => {
+    latest.current = offer;
+  });
   const owner = offer?.owner;
   // A frame can withdraw an offer even while a button is held.
   // biome-ignore lint/correctness/useExhaustiveDependencies: A press belongs to this uninterrupted offer from one surface.
@@ -30,6 +35,30 @@ export function CommentBar() {
     },
     { when: () => !!offer?.comment },
   );
+  // Esc clears a selection offer even when focus rests on the page body after a mouse selection.
+  const hasOffer = !!offer;
+  useEffect(() => {
+    if (!hasOffer) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        hasOpenOverlay() ||
+        (event.target instanceof Element &&
+          event.target.closest("form, input, textarea, select, [contenteditable]:not([contenteditable=false])"))
+      )
+        return;
+      event.preventDefault();
+      latest.current?.cancel();
+    };
+    document.addEventListener("keydown", onEscape);
+    return () => document.removeEventListener("keydown", onEscape);
+  }, [hasOffer]);
   if (!offer) return null;
   const words = offer.quote.trim().split(/\s+/, 13);
   const preview = words.length > 12 ? `${words.slice(0, 12).join(" ")}…` : offer.quote;
