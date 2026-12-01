@@ -1397,9 +1397,9 @@ including a modified click or a middle click, sends
 `{ type: "recense:issue", number }` with only an integer from 1 through 9999999. The parent opens
 its own `repoUrl/issues/<number>` in a new tab with `noopener,noreferrer`.
 
-After ready and whenever an HTML doc's `changes` differs, the parent sends
-`{ type: "recense:changed", parts: number, marks: { index: number, revision: number }[] }`.
-Absent `changes` sends nothing. The bridge accepts only its parent and exactly these keys;
+After ready and whenever an HTML doc's `changes` or the device's Changes level differs, the parent sends
+`{ type: "recense:changed", parts: number, marks: { index: number, revision: number }[], level?: "full" | "quiet" | "off" }`.
+An absent `level` means `"full"`. Absent `changes` sends nothing. The bridge accepts only its parent and these keys;
 `parts` must be an integer from 0 through 10000, and `marks` an array of at most `parts` plain
 objects with exactly `index` and `revision`. Indexes must be integers in `[0, parts)`, strictly
 increasing; revisions must be positive safe integers. An invalid message is ignored whole.
@@ -1412,9 +1412,23 @@ that contains it, including itself. A part with no widget targets itself. Consec
 the same target form a block. The block takes the highest revision among its marked parts.
 Consecutive marked blocks of the same revision form a run.
 
-Each visible run gets one 2 px violet bar spanning its visible targets. The bar sits 12 px to
-the left of the leftmost visible flow edge, down to the space available at the document's left
-edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
+In Full, each visible run gets one 2 px violet bar spanning its visible targets. In Quiet the
+bar is 1 px wide at 55% opacity. Hovering over a target with a fine pointer, focusing within
+it or tapping it shows a 16 px tall revision label with an opaque background in the overlay at
+the run's top edge, inside the viewport. The label hides when the fine pointer or focus leaves
+the run, on a tap elsewhere, on frame window blur and on `recense:clear-selection`. Interactive controls
+and taps ending a text selection keep their usual behaviour. Quiet gives assistive technology
+`Changed in revision N` through `aria-description` on the run's label site and adds no element
+to the doc's content. The doc's own description comes first. The bridge restores the original
+attribute when it replaces or clears the marks. Off retains the marks and draws nothing.
+
+Switching levels holds the text nearest the reading line, or the element at the line when no text
+is near. A shift inside a scrollable pane scrolls that pane. A shift of the pane itself scrolls
+the document. The bridge then re-aims a live `recense:goto` pin at the measured heading and
+fraction. It reports that position in `recense:position` and uses it for later layout changes.
+
+The bar sits 12 px to the left of the leftmost visible flow edge, down to the space available at the
+document's left edge. Lists, quotes, figures, fieldsets and details use the outer container's left edge. When
 content scrolls past a pane's left edge, the gap starts at that edge. When `checkVisibility`
 is available, a target under `opacity: 0` or `visibility: hidden` draws no bar. Without it,
 such a target still draws a bar if its client rect is visible within its panes.
@@ -1429,7 +1443,7 @@ position. The bridge finds panes when marks apply and after a theme change. For 
 target it keeps the panes for both source and rendered host. When the diagram arrives or returns
 to source, the bridge selects its pane and places its run's label again. Other runs keep their labels.
 
-The first target visible within its panes anchors the label. If all targets are clipped, the
+In Full, the first target visible within its panes anchors the label. If all targets are clipped, the
 first laid-out target anchors it. If all are hidden, the first target anchors it. The label is
 the anchor's first child. A `details` anchor takes the label inside its first direct `summary`
 if it has one. A marked `table`, `thead`, `tbody`, `tfoot` or `tr` uses the first laid-out
@@ -1453,9 +1467,10 @@ If either ResizeObserver or requestAnimationFrame is unavailable, the marks stil
 
 Both looks use inline important styles and a fixed palette from the last applied `recense:theme`
 mode, defaulting to light (also for custom pages and light-only docs). Light uses line
-`oklch(0.6 0.16 295)`, label background `oklch(0.97 0.02 295)` and text `oklch(0.44 0.14 295)`.
-Dark uses `oklch(0.7 0.13 295)` for line and text and `oklch(0.6 0.16 295 / 0.14)` for the
-background. A doc's own CSS or markup can still hide marks or show look-alike
+`oklch(0.6 0.16 295)`, label background `oklch(0.97 0.02 295)` in both Full and Quiet, and
+text `oklch(0.44 0.14 295)`. Dark uses `oklch(0.7 0.13 295)` for line and text,
+`oklch(0.6 0.16 295 / 0.14)` for the Full label background and opaque `oklch(0.26 0.04 295)`
+for the Quiet overlay label. A doc's own CSS or markup can still hide marks or show look-alike
 ones, so marks are a reading aid, not proof.
 
 HTML diagrams use `<pre class="mermaid">` in both recense's look and custom pages. Only

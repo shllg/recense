@@ -1,17 +1,23 @@
 import {
   body,
   bounds,
+  createRange,
   documentElement,
+  dom,
   elementCall,
   elementValue,
+  getComputedStyle,
   integer,
   laidOut,
   localName,
   namespace,
   nodeType,
   post,
+  rangeCall,
+  read,
   renderedParent,
   scroller,
+  styleCall,
 } from "./dom.ts";
 import { headings } from "./headings.ts";
 
@@ -35,8 +41,9 @@ export const scrollTo = (top: number, container: Node = scroller()) =>
     top,
     behavior: "instant",
   });
+const readingLine = () => Math.round(window.innerHeight / 4);
 function measure(previous?: View): View {
-  const line = Math.round(window.innerHeight / 4);
+  const line = readingLine();
   const bodyElement = body();
   const end =
     Math.max(
@@ -246,5 +253,101 @@ export function holdPosition(change: () => void, changed = true) {
   change();
   if (held && held.heading !== null)
     goTo({ ...held, heading: held.heading, label: (headings[held.heading] as (typeof headings)[number]).label });
+  schedulePosition();
+}
+
+function textAtRow(y: number) {
+  const proto = window.Document.prototype;
+  for (const x of [0.5, 0.25, 0.75]) {
+    const left = window.innerWidth * x;
+    let range: Range | null = null;
+    if (typeof proto.caretPositionFromPoint === "function") {
+      const caret = dom(proto, "caretPositionFromPoint", document, left, y);
+      if (!caret) continue;
+      const node = read(window.CaretPosition.prototype, "offsetNode", caret);
+      if (nodeType(node) !== 3) continue;
+      range = createRange();
+      rangeCall("setStart", range, node, read(window.CaretPosition.prototype, "offset", caret));
+      rangeCall("collapse", range, true);
+    } else if (typeof proto.caretRangeFromPoint === "function") {
+      range = dom(proto, "caretRangeFromPoint", document, left, y);
+    }
+    if (!range) continue;
+    const node = read(window.Range.prototype, "startContainer", range);
+    if (nodeType(node) !== 3 || dom(window.Node.prototype, "getRootNode", node) !== document) continue;
+    const rect = rangeCall("getBoundingClientRect", range);
+    if (rect.height > 0 && rect.top - rect.height <= y && rect.bottom + rect.height >= y)
+      return { range, node, top: rect.top };
+  }
+}
+
+function textAtReadingLine() {
+  const line = readingLine();
+  let anchor = textAtRow(line);
+  // At most 25 rows × 3 caret calls, probing above first at each distance.
+  for (let distance = 8; !anchor && distance <= 96; distance += 8)
+    anchor = textAtRow(line - distance) ?? textAtRow(line + distance);
+  return anchor;
+}
+
+function readingAnchor(root: Element, isLabelHost: (element: Element) => boolean) {
+  const text = textAtReadingLine();
+  if (text)
+    return { node: text.node, top: text.top, currentTop: () => rangeCall("getBoundingClientRect", text.range).top };
+  const line = readingLine();
+  for (const x of [0.5, 0.25, 0.75]) {
+    const element = dom(window.Document.prototype, "elementFromPoint", document, window.innerWidth * x, line);
+    if (
+      element &&
+      element !== root &&
+      element !== body() &&
+      dom(window.Node.prototype, "getRootNode", element) === document &&
+      !isLabelHost(element)
+    )
+      return { node: element, top: bounds(element).top, currentTop: () => bounds(element).top };
+  }
+}
+
+// Hold the same text or element across the insertion or removal of in-flow labels.
+export function holdTextPosition(change: () => void, isLabelHost: (element: Element) => boolean) {
+  const root = documentElement();
+  if (!root || !laidOut(root)) return holdPosition(change);
+  if (pinnedPosition && !samePosition(position(measure()), landing as Position)) releasePin();
+  const anchor = readingAnchor(root, isLabelHost);
+  if (anchor) {
+    const scrollRoot = scroller();
+    const ancestors = new Map<Element, number>();
+    for (let node = renderedParent(anchor.node); node; node = renderedParent(node)) {
+      if (node instanceof window.Element) ancestors.set(node, bounds(node).top);
+      if (node === scrollRoot) break;
+    }
+    change();
+    // Each ancestor corrects only the shift inside its box. Measure again after each scroll.
+    for (const [node, top] of ancestors) {
+      const shift = anchor.currentTop() - anchor.top;
+      if (shift === 0) break;
+      const boxShift = () => (node === scrollRoot ? 0 : bounds(node).top - top);
+      const own = shift - boxShift();
+      if (own === 0) continue;
+      if (node !== scrollRoot) {
+        const overflowY = styleCall("getPropertyValue", getComputedStyle.call(window, node), "overflow-y");
+        if (!["auto", "scroll", "overlay"].includes(overflowY)) continue;
+      }
+      const before = elementValue("scrollTop", node);
+      scrollTo(before + own, node);
+      const after = elementValue("scrollTop", node);
+      const moved = after - before;
+      if (moved === 0) continue;
+      const rest = anchor.currentTop() - anchor.top - boxShift();
+      if (rest === 0) continue;
+      // Viewport pixels per scroll pixel, using the distance the box actually scrolled.
+      const ratio = (own - rest) / moved;
+      if (ratio > 0 && Number.isFinite(ratio)) scrollTo(after + rest / ratio, node);
+    }
+  } else change();
+  if (pinnedPosition) {
+    landing = position(measure());
+    pinnedPosition = landing;
+  }
   schedulePosition();
 }

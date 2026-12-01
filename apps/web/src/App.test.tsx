@@ -3670,6 +3670,7 @@ test("pane defaults and choices are independent across desktop, tablet and phone
     expect(menu.getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual([
       "Panes",
       "Reading width",
+      "Changes",
       "Writeup and docs",
       "Code in diffs",
     ]);
@@ -3824,6 +3825,15 @@ test.each([1280, 900, 390])("text menu changes validated app variables at %s px"
   expect(root?.style.getPropertyValue("--reader-code-size")).toBe("13px");
   fireEvent.keyDown(screen.getByRole("button", { name: size < 768 ? "More" : "View" }), { key: "ArrowDown" });
   const menu = within(await screen.findByRole("menu", { name: size < 768 ? "More" : "View" }));
+  const changes = within(menu.getByRole("group", { name: "Changes" }));
+  expect(changes.getByRole("menuitemradio", { name: "Full", checked: true })).toBeTruthy();
+  for (const name of ["Quiet", "Off", "Full"]) {
+    const choice = changes.getByRole("menuitemradio", { name });
+    if (size === 390) expect(choice.classList.contains("min-h-(--touch-min)")).toBe(true);
+    fireEvent.click(choice);
+    expect(changes.getByRole("menuitemradio", { name, checked: true })).toBe(choice);
+    expect(layoutStore.getSnapshot().changes).toBe(name.toLowerCase());
+  }
   fireEvent.click(menu.getByRole("menuitemradio", { name: "18 px" }));
   expect(root?.style.getPropertyValue("--reader-prose-size")).toBe("18px");
   const code = within(menu.getByRole("group", { name: "Code in diffs" }));

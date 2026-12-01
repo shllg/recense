@@ -1,6 +1,14 @@
 import { resolveDocLink } from "../../../../../../packages/core/src/links.ts";
 import { startGlossary } from "./card.ts";
-import { changed, onChangeLayout, onChangeScroll } from "./changes.ts";
+import {
+  changed,
+  hideQuietLabel,
+  onChangeFocus,
+  onChangeLayout,
+  onChangePointer,
+  onChangeScroll,
+  resumeChangeFocus,
+} from "./changes.ts";
 import { diagrams } from "./diagram-source.ts";
 import { checkDiagramModes, placeDiagram, scanDiagrams } from "./diagrams.ts";
 import {
@@ -71,6 +79,7 @@ listen(window, "message", (event) => {
     for (const path of data.paths) if (typeof path === "string") docs.add(path);
   } else if (data.type === "recense:highlight" && Array.isArray(data.anchors)) highlight(data.anchors);
   else if (data.type === "recense:clear-selection") {
+    hideQuietLabel();
     const selection = dom(window.Document.prototype, "getSelection", document);
     if (selection) dom(window.Selection.prototype, "removeAllRanges", selection);
   } else if (data.type === "recense:scroll" && typeof data.threadId === "string") {
@@ -85,6 +94,11 @@ listen(window, "message", (event) => {
   }
 });
 listen(document, "mouseup", capture);
+for (const type of ["pointerdown", "pointerover", "pointerout", "pointerup"] as const)
+  listen(document, type, onChangePointer, { capture: true, passive: true });
+for (const type of ["pointercancel", "click", "keydown"] as const) listen(document, type, resumeChangeFocus, true);
+for (const type of ["focusin", "focusout"] as const) listen(document, type, onChangeFocus, true);
+listen(window, "blur", hideQuietLabel);
 listen(document, "keyup", capture);
 // Touch selections fire no mouseup or keyup; selectionchange covers them and handle drags.
 let settle = 0;

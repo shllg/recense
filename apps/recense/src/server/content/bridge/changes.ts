@@ -1,3 +1,4 @@
+import type { ChangeLevel } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
 import { type Diagram, diagrams } from "./diagram-source.ts";
 import {
@@ -12,6 +13,7 @@ import {
   integer,
   laidOut,
   localName,
+  matchMedia,
   nodeValue,
   ResizeObserverClass,
   read,
@@ -23,7 +25,7 @@ import {
   write,
 } from "./dom.ts";
 import { parts } from "./headings.ts";
-import { holdPosition } from "./position.ts";
+import { holdPosition, holdTextPosition } from "./position.ts";
 
 type Mark = { index: number; revision: number };
 type Target = {
@@ -36,8 +38,10 @@ type Run = {
   revision: number;
   targets: Target[];
   label?: HTMLElement;
+  description?: Description;
   bar?: HTMLElement;
 };
+type Description = { site: Element; original: string | null; runs: Set<Run> };
 type Pane = { x: boolean; y: boolean; parent: Element | null };
 type Computed = (el: Element) => CSSStyleDeclaration;
 
@@ -52,12 +56,29 @@ function memoize<T>(measure: (el: Element) => T) {
   };
 }
 const palettes = {
-  light: { line: "oklch(0.6 0.16 295)", background: "oklch(0.97 0.02 295)", color: "oklch(0.44 0.14 295)" },
-  dark: { line: "oklch(0.7 0.13 295)", background: "oklch(0.6 0.16 295 / 0.14)", color: "oklch(0.7 0.13 295)" },
+  light: {
+    line: "oklch(0.6 0.16 295)",
+    background: "oklch(0.97 0.02 295)",
+    quietBackground: "oklch(0.97 0.02 295)",
+    color: "oklch(0.44 0.14 295)",
+  },
+  dark: {
+    line: "oklch(0.7 0.13 295)",
+    background: "oklch(0.6 0.16 295 / 0.14)",
+    quietBackground: "oklch(0.26 0.04 295)",
+    color: "oklch(0.7 0.13 295)",
+  },
 };
 let themeMode = "light";
+const palette = () => (themeMode === "dark" ? palettes.dark : palettes.light);
 let keptMarks: Mark[] = [];
+let level: ChangeLevel = "full";
 let runs: Run[] = [];
+const quietTargets = new Map<Element, Run>();
+const descriptions = new Map<Element, Description>();
+let activeBlock: Element | null = null;
+let touchFocus = false;
+let quietLabel: HTMLElement | undefined;
 const markedDiagrams = new Map<Diagram, { run: Run; target: Target; alternatePane: Element | null }>();
 const panes = new Map<Element, Pane>();
 const observed = new Map<Element, number>();
@@ -172,6 +193,7 @@ function changeRuns(computed: Computed) {
       pane: diagram?.host ? hostPane : prePane,
     };
     run.targets.push(target);
+    if (level === "quiet") quietTargets.set(element, run);
     if (diagram) markedDiagrams.set(diagram, { run, target, alternatePane: diagram.host ? prePane : hostPane });
   }
   return result;
@@ -216,17 +238,10 @@ function labelParent(el: Element, view: ReturnType<typeof geometry>) {
   return el;
 }
 
-const hiddenText = {
-  position: "absolute",
-  width: "1px",
-  height: "1px",
-  overflow: "hidden",
-  clip: "rect(0 0 0 0)",
-  "white-space": "nowrap",
-};
-function labelSpan(revision: number) {
+const revisionText = ({ revision }: Run) => `Changed in revision ${revision}`;
+function labelSpan(run: Run) {
   const label = createElement("span");
-  const { background, color } = themeMode === "dark" ? palettes.dark : palettes.light;
+  const { background, color } = palette();
   important(label, {
     display: "inline-flex",
     position: "relative",
@@ -249,16 +264,40 @@ function labelSpan(revision: number) {
   });
   const visible = createElement("span");
   elementCall("setAttribute", visible, "aria-hidden", "true");
-  write(window.Element.prototype, "textContent", visible, `Changed in rev ${revision}`);
+  write(window.Element.prototype, "textContent", visible, `Changed in rev ${run.revision}`);
   dom(window.Node.prototype, "appendChild", label, historyIcon());
   dom(window.Node.prototype, "appendChild", label, visible);
   const accessible = createElement("span");
-  important(accessible, hiddenText);
-  write(window.Element.prototype, "textContent", accessible, `Changed in revision ${revision}`);
+  write(window.Element.prototype, "textContent", accessible, revisionText(run));
+  important(accessible, {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    overflow: "hidden",
+    clip: "rect(0 0 0 0)",
+    "white-space": "nowrap",
+  });
   dom(window.Node.prototype, "appendChild", label, accessible);
   return label;
 }
 
+// A details part and its summary can put two runs' descriptions on the same element.
+function writeDescription({ site, original, runs }: Description) {
+  const value = runs.size ? [original, ...Array.from(runs, revisionText)].filter(Boolean).join(". ") : original;
+  if (value === null) elementCall("removeAttribute", site, "aria-description");
+  else elementCall("setAttribute", site, "aria-description", value);
+}
+function clearLabel(run: Run) {
+  const description = run.description;
+  if (description) {
+    description.runs.delete(run);
+    writeDescription(description);
+    if (!description.runs.size) descriptions.delete(description.site);
+    run.description = undefined;
+  }
+  if (run.label) elementCall("remove", run.label);
+  run.label = undefined;
+}
 function placeLabels(batch: Run[]) {
   const view = geometry();
   const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
@@ -266,15 +305,30 @@ function placeLabels(batch: Run[]) {
     const visible = run.targets.find(({ element, pane }) => view.visibleRect(element, pane));
     const anchor = visible ?? run.targets.find(({ element }) => view.laidOut(element)) ?? (run.targets[0] as Target);
     const parent = labelParent(anchor.element, view);
-    const fallback = visible && anchor.changedParts.find((part) => part !== parent && view.laidOut(part));
+    const fallback =
+      visible && level === "full"
+        ? anchor.changedParts.find((part) => part !== parent && view.laidOut(part))
+        : undefined;
     return { run, visible, parent, margin: margin(parent), fallback, fallbackMargin: margin(fallback) };
   });
   for (const { run, parent, margin } of placements) {
     if (!parent) continue;
+    if (level === "quiet") {
+      const description = descriptions.get(parent) ?? {
+        site: parent,
+        original: elementCall("getAttribute", parent, "aria-description"),
+        runs: new Set<Run>(),
+      };
+      description.runs.add(run);
+      descriptions.set(parent, description);
+      run.description = description;
+      writeDescription(description);
+      continue;
+    }
     const host = createElement("div");
     important(host, { all: "initial", display: "block", margin });
     const shadow = elementCall("attachShadow", host, { mode: "closed" });
-    dom(window.Node.prototype, "appendChild", shadow, labelSpan(run.revision));
+    dom(window.Node.prototype, "appendChild", shadow, labelSpan(run));
     elementCall("prepend", parent, host);
     run.label = host;
   }
@@ -352,11 +406,91 @@ function runBounds(run: Run, view: ReturnType<typeof geometry>) {
   if (top !== Infinity) return { left, top, bottom };
 }
 
+// Keep the transient label in the existing bar overlay, outside the document's selectable text.
+function placeQuietLabel() {
+  if (!quietLabel || !overlay) return;
+  const bar = activeBlock && quietTargets.get(activeBlock)?.bar;
+  const box = bar && bounds(bar);
+  if (!box || box.bottom <= 0 || box.top >= window.innerHeight) {
+    important(quietLabel, { display: "none" });
+    return;
+  }
+  important(quietLabel, { display: "inline-flex" });
+  const origin = bounds(overlay.host);
+  const label = bounds(quietLabel);
+  const left = Math.max(0, Math.min(box.right, window.innerWidth - label.width));
+  const top = Math.max(0, Math.min(box.top - label.height, window.innerHeight - label.height));
+  important(quietLabel, { left: `${left - origin.left}px`, top: `${top - origin.top}px` });
+}
+
+function quietBlock(target: EventTarget | null) {
+  let element = target instanceof window.Element ? target : null;
+  while (element && !quietTargets.has(element)) element = parentOf(element);
+  return element;
+}
+
+function showQuietLabel(block: Element | null) {
+  const previous = activeBlock && quietTargets.get(activeBlock);
+  const run = block && quietTargets.get(block);
+  activeBlock = block;
+  if (previous === run) return;
+  if (quietLabel) elementCall("remove", quietLabel);
+  quietLabel = undefined;
+  if (!run || !overlay) return;
+  quietLabel = labelSpan(run);
+  important(quietLabel, {
+    position: "absolute",
+    height: "16px",
+    "pointer-events": "none",
+    background: palette().quietBackground,
+  });
+  dom(window.Node.prototype, "appendChild", overlay.shadow, quietLabel);
+  placeQuietLabel();
+}
+
+export const hideQuietLabel = () => showQuietLabel(null);
+export const resumeChangeFocus = () => {
+  touchFocus = false;
+};
+export function onChangeFocus(event: FocusEvent) {
+  if (level === "quiet" && !touchFocus)
+    showQuietLabel(
+      quietBlock(event.type === "focusout" ? event.relatedTarget : read(window.Event.prototype, "target", event)),
+    );
+}
+
+export function onChangePointer(event: PointerEvent) {
+  if (level !== "quiet" || !quietTargets.size) return;
+  const tapPointer = event.pointerType === "touch" || event.pointerType === "pen";
+  if (event.type === "pointerdown") {
+    touchFocus = tapPointer || matchMedia.call(window, "(hover: none)").matches;
+    return;
+  }
+  const target = read(window.Event.prototype, "target", event);
+  if (event.type === "pointerup") {
+    if (event.button !== 0) return;
+    if (!tapPointer && !matchMedia.call(window, "(hover: none)").matches) return;
+    touchFocus = true;
+    if (
+      target instanceof window.Element &&
+      elementCall("closest", target, "a, button, summary, input, select, textarea, [contenteditable], [role=button]")
+    ) {
+      if (quietBlock(target) !== activeBlock) hideQuietLabel();
+      return;
+    }
+    const selection = dom(window.Document.prototype, "getSelection", document);
+    if (selection && !read(window.Selection.prototype, "isCollapsed", selection)) return;
+  } else if (event.pointerType === "touch" || !matchMedia.call(window, "(hover: hover) and (pointer: fine)").matches)
+    return;
+  showQuietLabel(quietBlock(event.type === "pointerout" ? event.relatedTarget : target));
+}
+
 function redraw() {
   if (!overlay || !runs.length) return;
   const origin = bounds(overlay.host);
   const pageLeft = -window.scrollX;
-  const line = (themeMode === "dark" ? palettes.dark : palettes.light).line;
+  const { line } = palette();
+  const width = level === "quiet" ? 1 : 2;
   const view = geometry();
   for (const { run, box } of runs.map((run) => ({ run, box: runBounds(run, view) }))) {
     if (!box) {
@@ -366,15 +500,22 @@ function redraw() {
     }
     if (!run.bar) {
       run.bar = createElement("div");
-      important(run.bar, { position: "absolute", width: "2px", background: line, "pointer-events": "none" });
+      important(run.bar, {
+        position: "absolute",
+        width: `${width}px`,
+        background: line,
+        "pointer-events": "none",
+      });
+      if (level === "quiet") important(run.bar, { opacity: "0.55" });
       dom(window.Node.prototype, "appendChild", overlay.shadow, run.bar);
     }
     important(run.bar, {
-      left: `${Math.max(pageLeft, box.left - 14) - origin.left}px`,
+      left: `${Math.max(pageLeft, box.left - 12 - width) - origin.left}px`,
       top: `${box.top - origin.top}px`,
       height: `${Math.max(0, box.bottom - box.top)}px`,
     });
   }
+  placeQuietLabel();
 }
 function scheduleRedraw() {
   if (!observer || !runs.length || framePending) return;
@@ -390,6 +531,7 @@ export function onChangeLayout() {
 export function onChangeScroll(event: Event) {
   const target = read(window.Event.prototype, "target", event);
   if (target instanceof window.Element && target !== scroller()) scheduleRedraw();
+  else placeQuietLabel();
 }
 // Targets can share a pane, and a target can itself clip another target.
 // Follow a pane's parent only when it first gains or finally loses an observer.
@@ -409,16 +551,17 @@ function observe(el: Element | null, delta: 1 | -1) {
   }
 }
 function applyChanged() {
+  for (const run of runs) clearLabel(run);
   if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
   observed.clear();
-  for (const { label } of runs) {
-    if (label) elementCall("remove", label);
-  }
   if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
+  quietTargets.clear();
+  activeBlock = null;
+  quietLabel = undefined;
   runs = [];
   markedDiagrams.clear();
   panes.clear();
-  if (!keptMarks.length) return;
+  if (!keptMarks.length || level === "off") return;
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
   placeLabels(runs);
   overlay ??= createOverlay();
@@ -443,13 +586,17 @@ export function diagramChanged(diagram: Diagram) {
     const { run, target } = marked;
     const previous = target.element;
     const previousPane = target.pane;
-    if (run.label) elementCall("remove", run.label);
-    run.label = undefined;
+    clearLabel(run);
     target.element = element;
     target.pane = marked.alternatePane;
     marked.alternatePane = previousPane;
     if (target.flow === previous) target.flow = element;
     placeLabels([run]);
+    if (level === "quiet") {
+      quietTargets.delete(previous);
+      quietTargets.set(element, run);
+      if (activeBlock === previous) activeBlock = element;
+    }
     observe(element, 1);
     observe(target.pane, 1);
     observe(previous, -1);
@@ -459,9 +606,12 @@ export function diagramChanged(diagram: Diagram) {
 }
 export function changed(data: Record<string, unknown>) {
   const keys = Reflect.ownKeys(data);
+  const hasLevel = Object.hasOwn(data, "level");
+  const next = hasLevel ? data.level : "full";
   if (
-    keys.length !== 3 ||
-    keys.some((key) => !(["type", "parts", "marks"] as PropertyKey[]).includes(key)) ||
+    keys.length !== (hasLevel ? 4 : 3) ||
+    keys.some((key) => !(["type", "parts", "marks", "level"] as PropertyKey[]).includes(key)) ||
+    (next !== "full" && next !== "quiet" && next !== "off") ||
     !integer(data.parts) ||
     data.parts < 0 ||
     data.parts > FRAME_LIMITS.htmlPartsPerDoc ||
@@ -489,7 +639,10 @@ export function changed(data: Record<string, unknown>) {
     previous = mark.index;
   }
   keptMarks = data.parts === parts.length ? (data.marks as Mark[]) : [];
-  holdPosition(applyChanged);
+  const switching = level !== next;
+  level = next;
+  if (switching) holdTextPosition(applyChanged, (element) => runs.some((run) => run.label === element));
+  else holdPosition(applyChanged);
 }
 export function changeThemeMode(mode: string) {
   if (themeMode !== mode) {

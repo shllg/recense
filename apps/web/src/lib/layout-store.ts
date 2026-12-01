@@ -1,5 +1,11 @@
-import { z } from "@recense/contract/browser";
+import { ChangeLevel, z } from "@recense/contract";
 import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { applyAnchor, findAnchor } from "./reading-position.ts";
+
+export type { ChangeLevel };
+export { ChangeLevel as changeLevelSchema };
+export const changeLevelLabels = { full: "Full", quiet: "Quiet", off: "Off" } satisfies Record<ChangeLevel, string>;
 
 export const layoutKey = "recense.layout.v1";
 export const tabsDefaultKey = "recense.layout.tabs-default";
@@ -14,6 +20,7 @@ export const layoutSchema = z.object({
     .object({ desktop: paneChoice.catch("tabs"), tablet: paneChoice.catch("tabs") })
     .catch({ desktop: "tabs", tablet: "tabs" }),
   readingWidth: readingWidthSchema.catch("narrow"),
+  changes: ChangeLevel.catch("full"),
   hideResolved: z.boolean().catch(false),
   diffStyle: z.enum(["split", "unified"]).catch("split"),
   fileOrder: z.enum(["topics", "path"]).catch("topics"),
@@ -80,8 +87,19 @@ export function createLayoutStore() {
     snapshot = parse(saved);
   }
   const listeners = new Set<() => void>();
+  // Full snapshot reads can see a storage write before its event. Publish the level
+  // to reading blocks only when their subscribers are notified together.
+  let publishedLevel = snapshot.changes;
   const notify = () => {
     for (const listener of listeners) listener();
+  };
+  const publish = () => {
+    const update = () => {
+      publishedLevel = snapshot.changes;
+      notify();
+    };
+    if (listeners.size && snapshot.changes !== publishedLevel) holdReadingPosition(update);
+    else update();
   };
   const persist = () => {
     try {
@@ -114,10 +132,6 @@ export function createLayoutStore() {
     }
     return snapshot;
   };
-  const reconcile = () => {
-    const previous = snapshot;
-    if (getSnapshot() !== previous) notify();
-  };
   const onStorage = (event: StorageEvent) => {
     if (event.key !== null && event.key !== layoutKey) return;
     try {
@@ -125,22 +139,33 @@ export function createLayoutStore() {
     } catch {
       return;
     }
-    getSnapshot();
     // A render may already have refreshed the cache before this event was delivered.
-    notify();
+    getSnapshot();
+    publish();
   };
+  function subscribe(listener: () => void, refresh: boolean) {
+    const first = listeners.size === 0;
+    if (first) window.addEventListener("storage", onStorage);
+    listeners.add(listener);
+    // The first subscriber catches writes while disconnected. Full snapshots also
+    // reconcile on each subscription to catch writes since their render-time storage read.
+    if (first || refresh) {
+      const previous = snapshot;
+      getSnapshot();
+      const missedLevel = first && publishedLevel !== snapshot.changes;
+      if (missedLevel) publishedLevel = snapshot.changes;
+      if (missedLevel || previous !== snapshot) notify();
+    }
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+    };
+  }
   return {
     getSnapshot,
-    subscribe(listener: () => void) {
-      if (listeners.size === 0) window.addEventListener("storage", onStorage);
-      listeners.add(listener);
-      // Catch writes that happened between the render's first read and subscription.
-      reconcile();
-      return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) window.removeEventListener("storage", onStorage);
-      };
-    },
+    getChangeLevel: () => (listeners.size ? publishedLevel : snapshot.changes),
+    subscribe: (listener: () => void) => subscribe(listener, true),
+    subscribeLevel: (listener: () => void) => subscribe(listener, false),
     update(patch: LayoutPatch) {
       const next = { ...getSnapshot(), ...patch };
       next.inboxWidth = Math.min(520, Math.max(220, next.inboxWidth));
@@ -151,7 +176,7 @@ export function createLayoutStore() {
         codePx: Math.round(Math.min(15, Math.max(12, next.codePx))),
       });
       persist();
-      notify();
+      publish();
     },
   };
 }
@@ -159,4 +184,28 @@ export function createLayoutStore() {
 export const layoutStore = createLayoutStore();
 export function useLayoutPreferences() {
   return useSyncExternalStore(layoutStore.subscribe, layoutStore.getSnapshot, () => defaultLayout);
+}
+
+export function useChangeLevel() {
+  return useSyncExternalStore(layoutStore.subscribeLevel, layoutStore.getChangeLevel, () => defaultLayout.changes);
+}
+
+function holdReadingPosition(update: () => void) {
+  const scroller = document.querySelector<HTMLElement>("[data-reading-scroll]");
+  // Heading IDs inside prose can resemble app IDs. Anchor on the app's own leaf blocks or frame.
+  // Use cards on a comments-only surface; an HTML frame's container can itself contain cards.
+  const blocks = '[data-block-id][id^="block-"], .em-html-doc[id^="html-doc-"]';
+  const selector = scroller?.querySelector(blocks) ? blocks : 'article[id^="thread-"]';
+  const anchor = scroller && findAnchor(scroller, selector);
+  if (!anchor || !scroller) {
+    update();
+    return;
+  }
+  flushSync(update);
+  applyAnchor(scroller, anchor, undefined, selector);
+}
+
+export function setChangeLevel(changes: ChangeLevel) {
+  if (changes === layoutStore.getSnapshot().changes) return;
+  layoutStore.update({ changes });
 }

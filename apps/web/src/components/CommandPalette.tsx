@@ -7,6 +7,13 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { inboxQuery, serverNow } from "../api/queries.ts";
 import { fuzzyMatch } from "../lib/fuzzy-match.ts";
 import { matchInboxItems } from "../lib/inbox-list.ts";
+import {
+  type ChangeLevel,
+  changeLevelLabels,
+  changeLevelSchema,
+  setChangeLevel,
+  useChangeLevel,
+} from "../lib/layout-store.ts";
 import { hasOpenOverlay, keyLabel, shortcutGroups, shortcutLabels } from "../lib/shortcuts.ts";
 import { useShortcut, useShortcutKeys, useShortcutRunner } from "../lib/use-shortcut.tsx";
 import { useVisualViewportInset } from "../lib/visual-viewport.ts";
@@ -19,6 +26,7 @@ const BIDI_CONTROL = /\p{Bidi_Control}/gu;
 
 type PaletteRow = { score: number } & (
   | { key: `command:${ShortcutCommand}`; command: ShortcutCommand }
+  | { key: `view:${ChangeLevel}`; level: ChangeLevel; label: string }
   | { key: `item:${string}`; item: InboxItem; done: boolean }
 );
 type RowKey = PaletteRow["key"];
@@ -35,6 +43,14 @@ function matchingGroups(query: string, items: ReturnType<typeof matchInboxItems>
       .toSorted((a, b) => b.score - a.score);
     return { label: group.label, rows, score: rows[0]?.score ?? 0 };
   });
+  const view = changeLevelSchema.options
+    .flatMap<PaletteRow>((level) => {
+      const label = `Changes: ${changeLevelLabels[level]}`;
+      const score = fuzzyMatch(query, label);
+      return score === null ? [] : [{ key: `view:${level}`, level, label, score }];
+    })
+    .toSorted((a, b) => b.score - a.score);
+  groups.push({ label: "View", rows: view, score: view[0]?.score ?? 0 });
   if (items.length > 0) {
     groups.push({
       label: "Reviews and pubs",
@@ -43,6 +59,19 @@ function matchingGroups(query: string, items: ReturnType<typeof matchInboxItems>
     });
   }
   return groups.filter((group) => group.rows.length > 0).toSorted((a, b) => b.score - a.score);
+}
+
+// If the opener disappears, focus its card's first header or footer control. Fall back to the card or main region.
+function focusFallback(region: HTMLElement | null) {
+  if (!region?.isConnected) return;
+  const control = region.matches("[data-thread-card]")
+    ? region.querySelector<HTMLElement>(
+        ":scope > :is(header, footer) :is(a[href], button:not([disabled]), [tabindex]:not([tabindex='-1']))",
+      )
+    : null;
+  const target = control ?? region;
+  if (target === region && !region.hasAttribute("tabindex")) region.tabIndex = -1;
+  target.focus({ preventScroll: true });
 }
 
 export function CommandPalette() {
@@ -55,6 +84,8 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const listbox = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  // The comment card or reading region the palette opened over; focus goes there when the opener is gone.
+  const region = useRef<HTMLElement | null>(null);
   const pending = useRef<PendingTarget | null>(null);
   const armed = useRef<RowKey | null>(null);
   const id = useId();
@@ -63,6 +94,7 @@ export function CommandPalette() {
   const navigate = useNavigate();
   const { data } = useQuery({ ...inboxQuery(), enabled: open, subscribed: open });
   const keys = useShortcutKeys();
+  const changeLevel = useChangeLevel();
   const runner = useShortcutRunner();
   const available = runner.available();
   // Large inboxes match on each keystroke; selection changes must not repeat that work.
@@ -72,7 +104,8 @@ export function CommandPalette() {
   );
   const groups = matchingGroups(query, matches);
   const rows = new Map(groups.flatMap((group) => group.rows.map((row) => [row.key, row] as const)));
-  const isAvailable = (row: PaletteRow) => ("command" in row ? available.has(row.command) : !row.item.movedTo);
+  const isAvailable = (row: PaletteRow) =>
+    "command" in row ? available.has(row.command) : !("item" in row && row.item.movedTo);
   const selectable = [...rows.values()].filter(isAvailable).map((row) => row.key);
   const active = selected === null ? (selectable[0] ?? null) : selectable.includes(selected) ? selected : null;
   const activeId = active ? rowId(active) : undefined;
@@ -97,7 +130,13 @@ export function CommandPalette() {
 
   function choose(key: RowKey) {
     const row = rows.get(key);
-    if (!row || ("command" in row ? !runner.available().has(row.command) : row.item.movedTo)) return;
+    if (!row) return;
+    if ("level" in row) {
+      setChangeLevel(row.level);
+      changeOpen(false);
+      return;
+    }
+    if ("command" in row ? !runner.available().has(row.command) : row.item.movedTo) return;
     pending.current =
       "command" in row ? { command: row.command } : { reviewId: row.item.id, rev: row.item.newestRevision };
     changeOpen(false);
@@ -119,11 +158,13 @@ export function CommandPalette() {
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            region.current = opener.current?.closest<HTMLElement>("[data-thread-card], main") ?? null;
             input.current?.focus();
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+            else focusFallback(region.current);
             // Focus-dependent handlers need the opener back; dialogs must start after this modal layer unmounts.
             const target = pending.current;
             pending.current = null;
@@ -235,7 +276,7 @@ export function CommandPalette() {
                     onClick={() => choose(row.key)}
                     className={cn(
                       "flex w-full items-center gap-2.5 rounded-[6px] border-0 px-2.5 text-left font-sans text-13 font-medium leading-(--lh-snug) font-[450] text-fg-1 aria-disabled:opacity-45",
-                      "command" in row ? "h-8 [@media(pointer:coarse)]:h-11" : "min-h-11 py-1.5",
+                      "item" in row ? "min-h-11 py-1.5" : "h-8 [@media(pointer:coarse)]:h-11",
                       row.key === active ? "bg-hover" : "bg-transparent",
                       isAvailable(row) && "hover:bg-hover",
                     )}
@@ -246,6 +287,11 @@ export function CommandPalette() {
                         {keys[row.command] !== null && (
                           <Kbd className="ml-auto shrink-0">{keyLabel(keys[row.command])}</Kbd>
                         )}
+                      </>
+                    ) : "level" in row ? (
+                      <>
+                        <span>{row.label}</span>
+                        {row.level === changeLevel && <span className="ml-auto text-fg-3">Current</span>}
                       </>
                     ) : (
                       <span className="min-w-0 flex-1">

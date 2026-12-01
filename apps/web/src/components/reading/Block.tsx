@@ -1,11 +1,35 @@
 import type { RenderedBlock } from "@recense/contract";
 import { MessageSquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
+import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { blockAnchor } from "../../lib/selection.ts";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { BlockView } from "./BlockView.tsx";
+import { QuietChangeLabel } from "./QuietChangeLabel.tsx";
+
+function BlockChange({ revision, continues }: { revision: number; continues: boolean }) {
+  const level = useChangeLevel();
+  if (level === "off") return null;
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={`em-reading-block__change absolute bg-changed-line ${level === "quiet" ? "w-px opacity-55" : "w-0.5"}`}
+      />
+      {level === "quiet" ? (
+        <QuietChangeLabel revision={revision} />
+      ) : (
+        !continues && (
+          <div className="em-reading-block__marker mb-1.5 flex">
+            <ChangedMarker revision={revision} />
+          </div>
+        )
+      )}
+    </>
+  );
+}
 
 export function Block({
   block,
@@ -32,16 +56,7 @@ export function Block({
       data-commenting={commenting ? "" : undefined}
       data-change-continuation={changedIn !== undefined && continuesChange ? "" : undefined}
     >
-      {changedIn !== undefined && (
-        <>
-          <span aria-hidden="true" className="em-reading-block__change absolute w-0.5 bg-changed-line" />
-          {!continuesChange && (
-            <div className="em-reading-block__marker mb-1.5 flex">
-              <ChangedMarker revision={changedIn} />
-            </div>
-          )}
-        </>
-      )}
+      {changedIn !== undefined && <BlockChange revision={changedIn} continues={continuesChange} />}
       <BlockView block={block} />
       {!readOnly && block.kind !== "heading" && blockAnchor(block).quote !== "" && (
         <span className="em-reading-block__comment">

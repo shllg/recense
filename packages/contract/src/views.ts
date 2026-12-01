@@ -323,6 +323,10 @@ const contentUrl = z.string().refine((url) => {
     return false;
   }
 }, "expected a percent-encoded content path");
+/** Per-device presentation sent to an HTML doc alongside its revision marks. */
+export const ChangeLevel = z.enum(["full", "quiet", "off"]);
+export type ChangeLevel = z.infer<typeof ChangeLevel>;
+
 export const HtmlDocChanges = z
   .object({
     parts: z.int().nonnegative().max(LIMITS.htmlPartsPerDoc),

@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BlockReader } from "./components/reading/BlockReader.tsx";
 import { DocView } from "./components/reading/DocView.tsx";
+import { QuietChangeLabel } from "./components/reading/QuietChangeLabel.tsx";
 import { Writeup } from "./components/reading/Writeup.tsx";
 import { SendBar } from "./components/send/SendBar.tsx";
 import { Composer } from "./components/threads/Composer.tsx";
@@ -17,6 +18,7 @@ import { ThreadList } from "./components/threads/ThreadList.tsx";
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { claimDraft } from "./lib/composer-owner.ts";
 import { clearDraftIfUnchanged, draftKey, hasDraft, isDraftSaving, loadDraft, saveDraft } from "./lib/drafts.ts";
+import { setChangeLevel } from "./lib/layout-store.ts";
 import { setThemePick } from "./lib/theme.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -109,6 +111,222 @@ test("changed runs restart for each group and subsection", () => {
   expect(within(screen.getByText("Details", { selector: "summary" })).getAllByText("Changed in rev 2")).toHaveLength(1);
   expect(container.querySelectorAll(".bg-changed-line")).toHaveLength(4);
   expect(container.querySelector("[data-change-continuation]")).toBeNull();
+  const details = required(container.querySelector("details"));
+  const summary = required(details.querySelector("summary"));
+  act(() => setChangeLevel("quiet"));
+  expect(details.open).toBe(false);
+  expect(within(summary).getByText("Changed in revision 2")).toBeTruthy();
+  expect(within(summary).queryByText("Changed in rev 2")).toBeNull();
+  act(() => setChangeLevel("off"));
+  expect(details.open).toBe(false);
+  expect(within(summary).queryByText(/Changed in/)).toBeNull();
+});
+
+function mountChangedReader(surface: string, blocks: RenderedBlock[]) {
+  const props = {
+    reviewId: id,
+    revision: 2,
+    changedBlocks: blocks.map(({ id }) => ({ blockId: id, revision: 2 })),
+    threads: [],
+  };
+  const doc = { path: "seed.md", kind: "markdown" as const, blocks };
+  return mount(
+    surface === "writeup" ? (
+      <Writeup {...props} writeup={{ sections: [{ key: "overview", label: "Overview", topic: null, blocks }] }} />
+    ) : (
+      <DocView
+        {...props}
+        docs={[doc]}
+        openDoc={doc}
+        search={{ tab: "docs", doc: doc.path }}
+        targeted={false}
+        onOpenDoc={() => {}}
+      />
+    ),
+  );
+}
+
+test.each(["writeup", "markdown"])(
+  "%s switches all change marks in place and reveals Quiet labels by touch",
+  (surface) => {
+    const blocks = [block, { ...block, id: "overview-22222222", text: "sprout", html: "<p>sprout</p>" }];
+    const { container } = mountChangedReader(surface, blocks);
+    const all = (selector: string) => container.querySelectorAll(selector);
+    expect(all(".em-reading-block__change.w-0\\.5")).toHaveLength(2);
+    expect(all(".em-reading-block__marker")).toHaveLength(1);
+    act(() => setChangeLevel("quiet"));
+    expect(all(".em-reading-block__change.w-px.opacity-55")).toHaveLength(2);
+    expect(all(".em-reading-block__marker")).toHaveLength(0);
+    const overlays = all(".em-reading-block__overlay");
+    expect(overlays).toHaveLength(2);
+    expect(screen.getAllByText("Changed in revision 2")).toHaveLength(2);
+    const tap = (element: Element) => fireEvent.pointerUp(element, { pointerType: "touch" });
+    const tapped = () => container.querySelector(".em-reading-block__overlay[data-tapped]");
+    const first = screen.getByText("seed");
+    const second = screen.getByText("sprout");
+    expect(tapped()).toBeNull();
+    tap(first);
+    expect(tapped()).toBe(overlays[0]);
+    tap(second);
+    expect(tapped()).toBe(overlays[1]);
+    tap(document.body);
+    expect(tapped()).toBeNull();
+    tap(first);
+    const button = required(second.closest(".em-reading-block")?.querySelector("button"));
+    tap(button);
+    expect(tapped()).toBeNull();
+    tap(first);
+    const selection = required(document.getSelection());
+    selection.selectAllChildren(second);
+    tap(second);
+    expect(selection.toString()).toBe("sprout");
+    expect(tapped()).toBe(overlays[0]);
+    fireEvent.mouseUp(second);
+    const prompt = screen.getByRole("button", { name: "Comment on selection" });
+    fireEvent.pointerDown(prompt, { pointerType: "touch" });
+    tap(prompt);
+    expect(selection.toString()).toBe("sprout");
+    expect(tapped()).toBeNull();
+    tap(second);
+    expect(tapped()).toBeNull();
+    selection.removeAllRanges();
+    act(() => setChangeLevel("off"));
+    expect(all(".em-reading-block__change, .em-reading-block__marker, .em-reading-block__overlay")).toHaveLength(0);
+    expect(screen.queryByText(/Changed in/)).toBeNull();
+    act(() => setChangeLevel("quiet"));
+    expect(tapped()).toBeNull();
+    act(() => setChangeLevel("full"));
+    expect(all(".em-reading-block__marker")).toHaveLength(1);
+  },
+);
+
+test("a fine hovering pen reveals the Quiet label, and touch hover leaves it hidden", () => {
+  const { container } = mountChangedReader("writeup", [block]);
+  act(() => setChangeLevel("quiet"));
+  const target = screen.getByText("seed");
+  const label = required(container.querySelector(".em-reading-block__overlay"));
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = matchMedia(query);
+    Object.defineProperty(media, "matches", { value: query === "(hover: hover) and (pointer: fine)" });
+    return media;
+  });
+  fireEvent.pointerOver(target, { pointerType: "touch" });
+  expect(label.hasAttribute("data-hovered")).toBe(false);
+  fireEvent.pointerOver(target, { pointerType: "pen" });
+  expect(label.hasAttribute("data-hovered")).toBe(true);
+  fireEvent.pointerOut(target, { pointerType: "pen" });
+  expect(label.hasAttribute("data-hovered")).toBe(false);
+  fireEvent.pointerDown(target, { pointerType: "pen" });
+  fireEvent.pointerUp(target, { pointerType: "pen" });
+  expect(label.hasAttribute("data-tapped")).toBe(true);
+});
+
+test.each(["writeup", "markdown"])(
+  "%s keeps a Quiet label for a link inside its block and hides it for other controls",
+  (surface) => {
+    const { container } = mountChangedReader(surface, [
+      { ...block, text: "seed link", html: '<p>seed <a href="#seed">link</a></p>' },
+      { ...block, id: "overview-22222222", text: "sprout", html: "<p>sprout</p>" },
+    ]);
+    act(() => setChangeLevel("quiet"));
+    const [first, second] = container.querySelectorAll<HTMLElement>(".em-reading-block");
+    const link = screen.getByRole("link", { name: "link" });
+    const button = within(required(second)).getByRole("button", { name: "Comment on block" });
+    const shown = () =>
+      container.querySelectorAll(".em-reading-block__overlay:is([data-tapped], [data-focused], [data-hovered])");
+    const tap = (target: HTMLElement) => {
+      fireEvent.pointerDown(target, { pointerType: "touch" });
+      fireEvent.pointerUp(target, { pointerType: "touch" });
+      target.focus();
+    };
+    tap(link);
+    expect(shown()).toHaveLength(0);
+    tap(screen.getByText("seed"));
+    const label = required(first?.querySelector(".em-reading-block__overlay"));
+    tap(link);
+    expect(Array.from(shown())).toEqual([label]);
+    tap(button);
+    expect(shown()).toHaveLength(0);
+    fireEvent.click(button);
+    expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
+  },
+);
+
+test.each(["tap", "focus", "hover"])(
+  "a Quiet label shown by %s stays below the sticky headers while its tall block scrolls",
+  async (input) => {
+    const { container } = mount(
+      <div data-reading-scroll>
+        <div className="em-review-tabs" />
+        <div className="em-doc-bar" />
+        <div className="em-reading-block">
+          <QuietChangeLabel revision={2} />
+          <p>Reading</p>
+        </div>
+        <div className="em-reading-block">
+          <QuietChangeLabel revision={2} />
+          <p>Later</p>
+        </div>
+      </div>,
+    );
+    const query = (selector: string) => required(container.querySelector<HTMLElement>(selector));
+    const rect = (top: number, height: number) => new DOMRect(0, top, 390, height);
+    const scroller = query("[data-reading-scroll]");
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(rect(20, 700));
+    vi.spyOn(query(".em-review-tabs"), "getBoundingClientRect").mockReturnValue(rect(20, 40));
+    const bar = vi.spyOn(query(".em-doc-bar"), "getBoundingClientRect").mockReturnValue(rect(60, 48));
+    const block = vi
+      .spyOn(query(".em-reading-block"), "getBoundingClientRect")
+      .mockImplementation(() => rect(200 - scroller.scrollTop, 1000));
+    const label = query(".em-reading-block__overlay");
+    const measured = vi.spyOn(label, "getBoundingClientRect").mockReturnValue(rect(0, 16));
+    const hidden = vi.spyOn(query(".em-reading-block:last-child .em-reading-block__overlay"), "getBoundingClientRect");
+    const target = query("p");
+    if (input === "tap") fireEvent.pointerUp(target, { pointerType: "touch" });
+    if (input === "focus") fireEvent.focusIn(target);
+    if (input === "hover") {
+      const media = window.matchMedia("(hover: hover) and (pointer: fine)");
+      vi.spyOn(media, "matches", "get").mockReturnValue(true);
+      vi.spyOn(window, "matchMedia").mockReturnValue(media);
+      fireEvent.pointerOver(target, { pointerType: "mouse" });
+    }
+    expect(measured).toHaveBeenCalledOnce();
+    expect(label.style.translate).toBe("");
+    scroller.scrollTop = 300;
+    fireEvent.scroll(scroller);
+    fireEvent.scroll(scroller);
+    expect(block).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    // The label's unshifted top is now -116px. A 224px shift puts it at the doc bar's bottom.
+    expect(label.style.translate).toBe("0 224px");
+    expect(measured).toHaveBeenCalledTimes(2);
+    bar.mockReturnValue(rect(0, 0));
+    fireEvent.scroll(scroller);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(label.style.translate).toBe("0 176px");
+    expect(hidden).not.toHaveBeenCalled();
+  },
+);
+
+test("scrolling measures no Quiet labels when none are shown, including a dismissal before the frame", async () => {
+  const { container } = mount(
+    <div className="em-reading-block">
+      <QuietChangeLabel revision={2} />
+      <p>Reading</p>
+    </div>,
+  );
+  const label = required(container.querySelector(".em-reading-block__overlay"));
+  const measured = vi.spyOn(label, "getBoundingClientRect");
+  fireEvent.scroll(document);
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(measured).not.toHaveBeenCalled();
+  fireEvent.pointerUp(screen.getByText("Reading"), { pointerType: "touch" });
+  expect(measured).toHaveBeenCalledOnce();
+  fireEvent.scroll(document);
+  fireEvent.pointerUp(document.body, { pointerType: "touch" });
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(measured).toHaveBeenCalledTimes(1);
 });
 
 test.each(["mouseup", "keyup"])("collapsing a selection on %s retires its comment prompt", (event) => {
@@ -209,6 +427,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  document.getSelection()?.removeAllRanges();
   client.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -697,6 +916,13 @@ test("thread groups are ordered, unplaced quotes link to their original revision
   ]);
   const changed = screen.getByRole("link", { name: "Changed in revision 3" });
   expect(changed.getAttribute("href")).toContain(`#block-${block.id}`);
+  act(() => setChangeLevel("quiet"));
+  expect(screen.getByRole("link", { name: "Changed in revision 3" })).toBe(changed);
+  expect(changed.querySelector("svg")).toBeTruthy();
+  expect(within(changed).queryByText("Changed in rev 3")).toBeNull();
+  act(() => setChangeLevel("off"));
+  expect(screen.queryByRole("link", { name: "Changed in revision 3" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Show in place" })).toBeTruthy();
   const unplaced = screen.getByRole("region", { name: "Unplaced" });
   expect(within(unplaced).getByText("seed")).toBeTruthy();
   expect(within(unplaced).getByRole("link", { name: "revision 1" }).getAttribute("href")).toContain("rev=1");

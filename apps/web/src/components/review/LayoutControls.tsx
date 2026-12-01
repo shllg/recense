@@ -1,6 +1,13 @@
 import { Columns2, Files, PanelsTopLeft } from "lucide-react";
 import { useLayout } from "../../lib/layout.ts";
-import { type LayoutPreferences, layoutStore, useLayoutPreferences } from "../../lib/layout-store.ts";
+import {
+  changeLevelLabels,
+  changeLevelSchema,
+  type LayoutPreferences,
+  layoutStore,
+  setChangeLevel,
+  useLayoutPreferences,
+} from "../../lib/layout-store.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { Menu, type MenuItem } from "../ui/Menu.tsx";
@@ -32,6 +39,24 @@ export function textSizeItems(preferences: LayoutPreferences): MenuItem[] {
           if (codePx === 12 || codePx === 13 || codePx === 14 || codePx === 15) layoutStore.update({ codePx });
         },
         items: [12, 13, 14, 15].map((size) => ({ value: String(size), label: `${size} px` })),
+      },
+    },
+  ];
+}
+
+export function changesItems(preferences: LayoutPreferences): MenuItem[] {
+  return [
+    { heading: "Changes" },
+    {
+      radioGroup: {
+        label: "Changes",
+        segmented: true,
+        value: preferences.changes,
+        onValueChange: (value) => {
+          const level = changeLevelSchema.safeParse(value);
+          if (level.success) setChangeLevel(level.data);
+        },
+        items: changeLevelSchema.options.map((value) => ({ value, label: changeLevelLabels[value] })),
       },
     },
   ];
@@ -103,7 +128,12 @@ export function ViewMenu() {
     <Menu
       label="View"
       trigger={<IconButton label="View" icon={PanelsTopLeft} />}
-      items={[...paneItems(preferences, layout), ...readingWidthItems(preferences), ...textSizeItems(preferences)]}
+      items={[
+        ...paneItems(preferences, layout),
+        ...readingWidthItems(preferences),
+        ...changesItems(preferences),
+        ...textSizeItems(preferences),
+      ]}
     />
   );
 }

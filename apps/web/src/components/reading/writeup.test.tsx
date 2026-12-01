@@ -13,6 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { renderWriteup } from "../../../../../packages/core/src/render/writeup.ts";
 import type { CodeFocus } from "../../lib/code-focus.ts";
+import { setChangeLevel } from "../../lib/layout-store.ts";
 import { ReadOnlyReview } from "../../lib/read-only-review.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor } from "../../lib/selection.ts";
@@ -916,6 +917,12 @@ test.each(["critical", "review", "skim", undefined] as const)(
     expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(within(header).getByText("Changed in rev 3")).toBeTruthy();
     expect(within(header).queryByText("Changed in rev 2")).toBeNull();
+    act(() => setChangeLevel("quiet"));
+    expect(within(header).getByText("Changed in revision 3")).toBeTruthy();
+    expect(within(header).queryByText("Changed in rev 3")).toBeNull();
+    act(() => setChangeLevel("off"));
+    expect(within(header).queryByText(/Changed in/)).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(document.getElementById(button.getAttribute("aria-controls") ?? "")?.hasAttribute("hidden")).toBe(true);
   },
 );
@@ -1040,6 +1047,12 @@ test("a glossary shows an entry's change only while folded", async () => {
 
   fireEvent.click(summary);
   await waitFor(() => expect(within(summary).getByText("Changed in rev 2")).toBeTruthy());
+  expect(glossary.open).toBe(false);
+  act(() => setChangeLevel("quiet"));
+  expect(within(summary).getByText("Changed in revision 2")).toBeTruthy();
+  expect(within(summary).queryByText("Changed in rev 2")).toBeNull();
+  act(() => setChangeLevel("off"));
+  expect(within(summary).queryByText(/Changed in/)).toBeNull();
   expect(glossary.open).toBe(false);
 });
 
@@ -2823,6 +2836,11 @@ test("revision news folds after four lines and suppresses only its own changed m
   expect(card.textContent).not.toContain("Changed in rev");
   expect(card.querySelector(".em-reading-block__change")).toBeNull();
   expect(container.querySelector('[data-reading-section="tldr"]')?.textContent).toContain("Changed in rev 2");
+  for (const level of ["quiet", "off"] as const) {
+    act(() => setChangeLevel(level));
+    expect(container.querySelector(".em-writeup-news")).toBe(card);
+    expect(visible?.children).toHaveLength(4);
+  }
   const summary = fold?.querySelector("summary");
   if (!summary) throw new Error("Missing revision news fold");
   fireEvent.click(summary);

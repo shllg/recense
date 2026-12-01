@@ -1,7 +1,16 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createLayoutStore, defaultLayout, layoutKey, type ReadingWidth, tabsDefaultKey } from "./layout-store.ts";
+import {
+  createLayoutStore,
+  defaultLayout,
+  layoutKey,
+  layoutStore,
+  type ReadingWidth,
+  setChangeLevel,
+  tabsDefaultKey,
+  useChangeLevel,
+} from "./layout-store.ts";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
@@ -15,6 +24,7 @@ test("defaults include independent pane choices and D.4's 13px code size", () =>
     readingShare: 0.42,
     pane: { desktop: "tabs", tablet: "tabs" },
     readingWidth: "narrow",
+    changes: "full",
     hideResolved: false,
     diffStyle: "split",
     fileOrder: "topics",
@@ -28,6 +38,89 @@ test("defaults include independent pane choices and D.4's 13px code size", () =>
   expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}")).toMatchObject({ codePx: 13, codeSize: 12 });
   expect(createLayoutStore().getSnapshot().codePx).toBe(13);
 });
+
+test("the change level persists independently of the other layout choices", () => {
+  const store = createLayoutStore();
+  store.update({ changes: "quiet", wrap: true });
+  expect(createLayoutStore().getSnapshot()).toMatchObject({ changes: "quiet", wrap: true });
+  localStorage.setItem(layoutKey, JSON.stringify({ changes: "invalid", wrap: true }));
+  expect(createLayoutStore().getSnapshot()).toMatchObject({ changes: "full", wrap: true });
+});
+
+function ChangeLevelReader({ onRender }: { onRender: () => void }) {
+  const level = useChangeLevel();
+  onRender();
+  return (
+    <div data-reading-scroll>
+      <div id="block-seed" data-block-id="seed">
+        {level}
+      </div>
+    </div>
+  );
+}
+
+function Level() {
+  return <output>{useChangeLevel()}</output>;
+}
+
+test.each([1, 64])(
+  "%i level subscribers share storage reads on mount, local update and cross-tab notification",
+  (count) => {
+    localStorage.setItem(layoutKey, JSON.stringify({ changes: "off" }));
+    const getItem = vi.spyOn(localStorage, "getItem");
+    const ids = Array.from({ length: count }, (_, index) => `block-${index}`);
+    render(ids.map((id) => <Level key={id} />));
+    expect(screen.getAllByText("off")).toHaveLength(count);
+    expect(getItem).toHaveBeenCalledTimes(1);
+    getItem.mockClear();
+    act(() => setChangeLevel("quiet"));
+    expect(screen.getAllByText("quiet")).toHaveLength(count);
+    expect(getItem.mock.calls.length).toBeLessThanOrEqual(2);
+    getItem.mockClear();
+    act(() => {
+      localStorage.removeItem(layoutKey);
+      window.dispatchEvent(new StorageEvent("storage", { key: layoutKey, storageArea: localStorage }));
+    });
+    expect(screen.getAllByText("full")).toHaveLength(count);
+    expect(getItem).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["local", "storage", "storage after a snapshot read"])(
+  "%s change levels keep the subscriber's reading anchor",
+  (source) => {
+    const rendered = vi.fn();
+    const view = render(<ChangeLevelReader onRender={rendered} />);
+    const block = screen.getByText("full");
+    const pane = block.parentElement as HTMLElement;
+    pane.scrollTop = 180;
+    vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => {
+      // In-flow labels above this paragraph occupy 40px in Full.
+      return new DOMRect(0, (block.textContent === "full" ? 160 : 120) - pane.scrollTop, 200, 50);
+    });
+    rendered.mockClear();
+    act(() => layoutStore.update({ wrap: true }));
+    expect(rendered).not.toHaveBeenCalled();
+    for (const level of ["quiet", "off", "full"] as const) {
+      act(() => {
+        if (source === "local") setChangeLevel(level);
+        else {
+          localStorage.setItem(layoutKey, JSON.stringify({ ...layoutStore.getSnapshot(), changes: level }));
+          if (source === "storage after a snapshot read") {
+            expect(layoutStore.getSnapshot().changes).toBe(level);
+            // A full-layout consumer can subscribe between its render and the storage event.
+            const unsubscribe = layoutStore.subscribe(() => {});
+            expect(layoutStore.getChangeLevel()).toBe(block.textContent);
+            unsubscribe();
+          }
+          window.dispatchEvent(new StorageEvent("storage", { key: layoutKey, storageArea: localStorage }));
+        }
+      });
+      expect(view.getByText(level)).toBe(block);
+      expect(Math.abs(block.getBoundingClientRect().top + 20)).toBeLessThanOrEqual(1);
+    }
+  },
+);
 
 test("empty storage starts at Narrow, persists it and returns to Narrow after removal", () => {
   const store = createLayoutStore();

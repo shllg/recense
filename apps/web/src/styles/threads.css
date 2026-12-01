@@ -134,6 +134,18 @@
     border-bottom: 1px solid var(--border-1);
     background: var(--bg-sunken);
   }
+  @media (any-pointer: coarse) {
+    .em-card__head:has(> .em-thread__changed) {
+      min-height: calc(var(--touch-min) + 1px);
+    }
+    .em-thread__changed {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      align-self: stretch;
+      min-width: var(--touch-min);
+    }
+  }
   .em-card__target {
     flex: 1;
     min-width: 0;

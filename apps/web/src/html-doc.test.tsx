@@ -186,17 +186,23 @@ test.each([false, true])("HTML changes are posted only when supplied and after r
   expect(post).not.toHaveBeenCalled();
   fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data: { type: "recense:ready" } }));
   const messages = () => post.mock.calls.filter(([data]) => data.type === "recense:changed");
-  expect(messages()).toEqual(supplied ? [[{ type: "recense:changed", ...changes }, "*"]] : []);
+  expect(messages()).toEqual(supplied ? [[{ type: "recense:changed", ...changes, level: "full" }, "*"]] : []);
   if (!supplied) return;
-  expect(ParentToFrame.parse(messages()[0]?.[0])).toEqual({ type: "recense:changed", ...changes });
+  expect(ParentToFrame.parse(messages()[0]?.[0])).toEqual({ type: "recense:changed", ...changes, level: "full" });
   view.rerender(content({ parts: 3, marks: [{ index: 1, revision: 2 }] }));
   expect(messages()).toHaveLength(1);
+  for (const level of ["quiet", "off", "full"] as const) {
+    act(() => layoutStore.update({ changes: level }));
+    expect(frameByTitle()).toBe(frame);
+    expect(messages().at(-1)).toEqual([{ type: "recense:changed", ...changes, level }, "*"]);
+  }
   view.rerender(content({ parts: 3, marks: [] }));
-  expect(messages()).toHaveLength(2);
-  expect(messages().at(-1)).toEqual([{ type: "recense:changed", parts: 3, marks: [] }, "*"]);
+  expect(messages()).toHaveLength(5);
+  expect(messages().at(-1)).toEqual([{ type: "recense:changed", parts: 3, marks: [], level: "full" }, "*"]);
   fireEvent.load(frame);
+  act(() => layoutStore.update({ changes: "off" }));
   view.rerender(content(changes));
-  expect(messages()).toHaveLength(2);
+  expect(messages()).toHaveLength(5);
 });
 
 test.each(

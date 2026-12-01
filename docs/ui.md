@@ -59,7 +59,7 @@ differs from a principle, that rule describes today's code and stays until an is
      (`VISION.md`). Agent state is one word, a mark and a time. No motion that never ends.
    - Check: after five seconds, nothing on screen moves without the reader's action.
 9. **Configurable within guarantees.**
-   - Rule: the default theme is the product. Few settings: theme, text size, width, density.
+   - Rule: the default theme is the product. Few settings: theme, text size, width, density and Changes level.
      Themes change semantic tokens only; contrast is checked when a theme loads; density changes
      chrome, never reading text or touch targets.
    - Check: every theme passes the readability pairs; tap targets stay 40 px or more at every
@@ -85,7 +85,7 @@ differs from a principle, that rule describes today's code and stays until an is
 6. **The page never moves under the reader.** No live update switches the revision, takes focus
    or shifts the pane being read.
 7. **Nothing essential hides behind hover.** Focus reveals it too; touch screens always show it.
-8. **Choices stay in the browser**: pane mode, widths, text sizes, diff layout, wrap, agent notes,
+8. **Choices stay in the browser**: pane mode, widths, text sizes, Changes level, diff layout, wrap, agent notes,
    resolved threads, file order, topic details and inbox collapse in `localStorage` key
    `recense.layout.v1` (`lib/layout-store.ts`), with the Tabs move marked in
    `recense.layout.tabs-default`; the theme in `recense.theme`, an own theme's text in
@@ -316,12 +316,16 @@ States. A part that can be in one of these states shows it:
   you, each 1 px `--border-1` on `--bg-reading-card` with a 3 px left bar (Needs you
   `--needs-you`, New `--changed-line`). New shows four lines, then "and N more" in a fold. Needs you
   holds at most four lines and a status line. A writeup without the field shows neither card.
-- Changes since an earlier revision show as `ChangedMarker` ("Changed in rev N", "revision N" for
+- Changes defaults to Full. Changes since an earlier revision show as `ChangedMarker` ("Changed in rev N", "revision N" for
   screen readers) with a violet line. A closed Details or glossary fold whose block changed shows
   the marker in its summary until it opens. HTML docs draw the same 2 px violet line 12 px left
   of the text, with one unbroken bar per run. A box counts as one widget only when the doc marks
   it with `data-recense-widget`. A change inside it puts one bar beside the whole box. The same label
   sits at the top of the changed block, 6 px above its text or 14 px above the text of an h2, h3 or h4.
+  Quiet halves the bar width to 1 px at 55% opacity and reveals the label on hover or tap. In the
+  reading column, keyboard focus also reveals it. Closed summaries and comment cards show only the
+  History icon, with the revision available to screen readers. Off hides all change marks and
+  restores Show in place on comment cards. The New in this revision card appears at every level.
 - Callouts (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`): notes in `--info-fg` on
   `--bg-sunken`, orange warnings in `--warning-fg` on `--warning-bg` (`styles/prose.css`). The label
   comes from `::before`, never text, so block ids stay.
@@ -393,7 +397,7 @@ Below 768 px; check at 390×844.
   the on-screen keyboard (`--keyboard-inset`), so the keyboard never covers the field.
 - The More menu holds what desktop bars hold. Update items come first when an update waits. On a
   review: on the Diff tab the file list, then Refresh, Search reviews and commands, Copy link,
-  Comment on review, Download, text sizes, Long lines, on the Diff tab Agent notes, then Inbox,
+  Comment on review, Download, text sizes, Changes, Long lines, on the Diff tab Agent notes, then Inbox,
   Devices, Settings. Elsewhere: Refresh, Search, Devices, Settings, Pair a device. Every desktop
   action has a phone place, except Panes, Reading width, Split or Unified, resize handles, inbox
   collapse, the pin drag grip and Review details. The phone header shows the review details.

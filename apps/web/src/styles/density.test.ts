@@ -78,3 +78,14 @@ test.each(["Button", "IconButton"])("%s sizes keep horizontal dimensions indepen
   // Density changes button heights, not widths.
   expect(sizes).not.toMatch(/\b(w|px|gap|size)-\d/);
 });
+
+// Guarantees the rule's text only: on coarse pointers the head holding the change link is at least
+// --touch-min tall inside the card's own box (no pseudo-element the card could clip), and the link
+// stretches over that height with a --touch-min minimum width. The browser hit-test proves the rest.
+test("a comment card's change link fills a touch-min target inside its header on coarse pointers", () => {
+  const threads = readFileSync(new URL("./threads.css", import.meta.url), "utf8");
+  expect(threads).not.toMatch(/\.em-thread__changed::after/);
+  expect(threads).toMatch(
+    /@media \(any-pointer: coarse\)\s*\{\s*\.em-card__head:has\(> \.em-thread__changed\)\s*\{\s*min-height: calc\(var\(--touch-min\) \+ 1px\);\s*\}\s*\.em-thread__changed\s*\{[^}]*align-self: stretch;[^}]*min-width: var\(--touch-min\);/,
+  );
+});
