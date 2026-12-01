@@ -286,6 +286,10 @@
   .em-doc-view :is([id], h1, h2, h3, h4, h5, h6) {
     scroll-margin-top: calc(var(--reading-tabs-height, 0px) + var(--doc-bar-height));
   }
+  .em-doc-view [data-pick-block] {
+    /* 4px focus ring plus 2px air below the sticky bars */
+    scroll-margin-top: calc(var(--reading-tabs-height, 0px) + var(--doc-bar-height) + 6px);
+  }
   .em-doc-row {
     scroll-margin-top: var(--reading-tabs-height, 0px);
   }

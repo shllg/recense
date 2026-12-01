@@ -126,7 +126,8 @@
     grid-row: 1;
   }
   .em-outline-layout .em-reading-group,
-  .em-outline-layout [id] {
+  .em-outline-layout [id],
+  .em-outline-layout [data-pick-block] {
     scroll-margin-top: calc(var(--reading-sticky-top) + 14px);
   }
   .em-doc-body:has(> .em-dash-rail) {
