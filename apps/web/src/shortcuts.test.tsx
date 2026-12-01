@@ -998,23 +998,25 @@ test("at 390 px a keyboard pick survives the Tab walk through a writeup link to 
   expect(document.activeElement).toBe(editor);
 });
 
-test("C on a link inside the picked paragraph passes through after a cancelled pointer press", async () => {
+test("C on a link comments on the shown pick after a cancelled pointer press", async () => {
   const { link, bar } = await pickLinkedParagraph();
   fireEvent.pointerDown(link, { pointerType: "mouse" });
   act(() => link.focus());
   fireEvent.pointerCancel(link, { pointerType: "mouse" });
-  expect(press("c", {}, link).defaultPrevented).toBe(false);
-  expect(bar.isConnected).toBe(true);
-  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  expect(press("c", {}, link).defaultPrevented).toBe(true);
+  expect(bar.isConnected).toBe(false);
+  expect(screen.getByRole("textbox", { name: "Comment" }).closest("form")?.querySelector("mark")?.textContent).toBe(
+    linkedParagraph.text,
+  );
 });
 
 test.each([
   { kind: "pick", method: "C", focus: "paragraph", close: "Escape" },
   { kind: "pick", method: "Comment", focus: "paragraph", close: "Cancel" },
   { kind: "selection", method: "C", focus: "paragraph", close: "Cancel" },
-  { kind: "selection", method: "C", focus: "body", close: "Escape" },
+  { kind: "selection", method: "C", focus: "reader", close: "Escape" },
 ])(
-  "$method opens a $kind, preserves the Send draft and restores paragraph navigation on $close",
+  "$method opens a $kind with $focus focus, preserves the Send draft and restores paragraph navigation on $close",
   async ({ kind, method, focus, close }) => {
     const block = {
       id: "overview-12345678",
@@ -1045,7 +1047,11 @@ test.each([
       act(() => first.focus());
       expect(press("ArrowDown", {}, first).defaultPrevented).toBe(true);
       expect(document.activeElement).toBe(picked);
-    } else act(() => field.blur());
+    } else {
+      const reader = screen.getByRole("group", { name: "Paragraphs" });
+      expect(reader.tabIndex).toBe(-1);
+      act(() => reader.focus());
+    }
     if (kind === "selection") {
       const range = document.createRange();
       range.selectNodeContents(paragraph);
@@ -1056,8 +1062,8 @@ test.each([
     }
     expect(screen.getByRole("region", { name: "Comment actions" })).toBeTruthy();
     expect(send.hidden && send.isConnected).toBe(true);
-    if (method === "C")
-      expect(press("c", {}, focus === "paragraph" ? picked : document.body).defaultPrevented).toBe(true);
+    if (focus === "reader") expect(document.activeElement).toBe(screen.getByRole("group", { name: "Paragraphs" }));
+    if (method === "C") expect(press("c", {}, document.activeElement as HTMLElement).defaultPrevented).toBe(true);
     else {
       const comment = screen.getByRole("button", { name: "Comment" });
       act(() => comment.focus());

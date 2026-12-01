@@ -1348,10 +1348,13 @@ exactly once in the normalized doc text, counting overlaps. Otherwise the bridge
 asks the reviewer to select a longer passage and offers Cancel. A selection replaces a pick.
 `{ type: "recense:unpick" }` withdraws only the sending frame's ordinary `recense:pick` offer.
 `{ type: "recense:comment" }` invokes Comment on that frame's current offer and opens the composer.
-The bridge sends it on the configured shortcut when focus is on the picked element, or on the
-frame's body with a text selection.
 Both messages carry only their type. The parent accepts these messages only after the current
 frame is ready. The reviewer saves the comment in the app.
+
+The frame's configured shortcut comments on its current pick or text selection, even after focus
+moves to a link. Keyboard focus can pick a paragraph inside a form or overlay. For other focus
+targets, entering a field, form, open dialog, open native popover, glossary card, or element with
+the role `dialog`, `alertdialog` or `menu` ends the offer. Escape stays with the focused overlay.
 
 When its selection can no longer take a comment, the frame sends `{ type: "recense:deselect" }`
 with no other fields to withdraw its selection offer. The frame sends the same message to withdraw
@@ -1360,7 +1363,10 @@ The parent hides the bar and sends the strict message `{ type: "recense:clear-se
 other fields when the reviewer presses or taps the app outside both the doc frame and the comment
 bar (even before the frame's first quote arrives), moves focus into a field or form in the app
 or into a thread popover or open overlay while an offer shows,
-or selects text in the app while the bar shows. Cancel and Comment also send this message.
+or selects text in the app while the bar shows. If another offer arrives while app focus is in
+one of those fields, forms, popovers or overlays, the parent sends `recense:clear-selection`
+again. Elsewhere in the app the configured shortcut comments on the shown offer.
+Cancel and Comment also send `recense:clear-selection`.
 The bridge clears both the selection and the paragraph pick on receipt, without reporting an unpick.
 A touch scroll sends nothing.
 

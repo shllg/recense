@@ -13,6 +13,7 @@ import {
   post,
   rangeCall,
   read,
+  requestAnimationFrame,
   shown,
   textData,
   write,
@@ -40,6 +41,7 @@ let lastPick: HTMLElement | undefined;
 let picked: { element: HTMLElement; ambiguous: boolean } | undefined;
 let pointerFocus = false;
 let styled = false;
+let syncPending = false;
 
 function validKey(value: unknown): value is Key {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -123,6 +125,15 @@ export function syncStop() {
   setStop(lastPick && visible(lastPick) ? lastPick : candidates.find(visible));
 }
 
+function scheduleSyncStop() {
+  if (!enabled || syncPending) return;
+  syncPending = true;
+  requestAnimationFrame.call(window, () => {
+    syncPending = false;
+    syncStop();
+  });
+}
+
 export function commenting(data: Record<string, unknown>) {
   if (Object.keys(data).length !== 3 || typeof data.enabled !== "boolean" || (data.key !== null && !validKey(data.key)))
     return;
@@ -201,6 +212,20 @@ function matchesKey(event: KeyboardEvent, key: Key) {
   return event.key.toLowerCase() === key.key;
 }
 
+function inOverlay(element: Element) {
+  if (
+    element === card?.host ||
+    elementCall("closest", element, "dialog[open],[role=dialog],[role=alertdialog],[role=menu]")
+  )
+    return true;
+  if (!elementCall("closest", element, "[popover]")) return false;
+  try {
+    return !!elementCall("closest", element, ":popover-open");
+  } catch {
+    return false;
+  }
+}
+
 function keydown(event: KeyboardEvent) {
   pointerFocus = false;
   if (!enabled || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -213,7 +238,7 @@ function keydown(event: KeyboardEvent) {
     return;
   const selected = hasSelection();
   const focus = documentValue("activeElement");
-  const canComment = (picked && !picked.ambiguous && focus === picked.element) || (selected && focus === body());
+  const canComment = (picked && !picked.ambiguous) || selected;
   if (key && !event.repeat && canComment && matchesKey(event, key)) {
     // A touch selection can still be waiting for its debounced selectionchange.
     if (selected && !captureSelection(event)) return;
@@ -223,6 +248,7 @@ function keydown(event: KeyboardEvent) {
   }
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
   if (event.key === "Escape" && (picked || selected)) {
+    if (focus && inOverlay(focus)) return;
     clearPick(true);
     if (selected) {
       clearSelection();
@@ -260,23 +286,31 @@ export function listenForPicks() {
   listen(document, "focusin", (event) => {
     if (!enabled) return;
     const target = read(window.Event.prototype, "target", event);
-    if (
-      target === card?.host ||
-      (target instanceof window.Element &&
-        elementCall("closest", target, `${editable},form,dialog[open],[role=dialog],[role=alertdialog],[role=menu]`))
-    ) {
+    if (!(target instanceof window.Element)) return;
+    if (target instanceof window.HTMLElement && candidates.includes(target)) {
+      if (pointerFocus || target !== stop) return;
+      if (hasSelection()) clearSelection();
+      choose(target);
+    } else if (elementCall("closest", target, `${editable},form`) || inOverlay(target)) {
       clearPick(true);
       if (hasSelection()) {
         clearSelection();
         post({ type: "recense:deselect" });
       }
-      return;
     }
-    if (pointerFocus || !stop || target !== stop) return;
-    if (hasSelection()) clearSelection();
-    choose(stop);
   });
   listen(document, "keydown", keydown);
   listen(document, "toggle", syncStop, true);
   listen(window, "resize", syncStop);
+  for (const type of [
+    "change",
+    "input",
+    "click",
+    "transitionend",
+    "transitioncancel",
+    "animationend",
+    "animationcancel",
+  ] as const)
+    listen(document, type, scheduleSyncStop, true);
+  listen(window, "hashchange", scheduleSyncStop, true);
 }

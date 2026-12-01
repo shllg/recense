@@ -293,7 +293,12 @@ export function HtmlDocFrame({
       else if (!readyNow.current) return;
       else if (parsed.data.type === "recense:deselect") dismiss("selection");
       else if (parsed.data.type === "recense:unpick") dismiss("pick");
-      else if (!readOnly && !composerOpen && !(composing && commentsOpen)) {
+      else if (!readOnly) {
+        if (parsed.data.type !== "recense:comment" && focusEndsCommentOffer(document.activeElement)) {
+          retireSelection();
+          return;
+        }
+        if (composerOpen || (composing && commentsOpen)) return;
         if (parsed.data.type === "recense:comment") {
           currentOffer()?.comment?.();
           return;

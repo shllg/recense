@@ -13,7 +13,6 @@ import { focusReadingTarget } from "./reading-focus.ts";
 
 type Offer = {
   quote: string;
-  paragraph?: HTMLElement | null;
   cancel: () => void;
   returnFocus: () => HTMLElement | null;
 } & (

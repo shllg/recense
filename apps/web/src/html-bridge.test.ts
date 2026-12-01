@@ -1223,7 +1223,7 @@ test("a paragraph under a focusable main picks except on a focusable descendant"
   }
 });
 
-test("frame links keep the offer and pass the comment key through", async () => {
+test("the frame comment key acts on a pick from a link and on a mouse selection in the focused Tab stop", async () => {
   const b = bridge('<p>Seeds</p><a href="#next">Next</a><input>');
   try {
     const doc = b.window.document;
@@ -1242,29 +1242,84 @@ test("frame links keep the offer and pass the comment key through", async () => 
     expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
     link.focus();
     expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
-    expect(press()).toBe(false);
-    expect(b.post).not.toHaveBeenCalled();
-    paragraph.focus();
     expect(press()).toBe(true);
     expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:comment" }, "*");
-    paragraph.blur();
-    expect(press()).toBe(false);
     field.focus();
     expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
     expect(b.post).toHaveBeenLastCalledWith({ type: "recense:unpick" }, "*");
+    paragraph.focus();
     const selection = b.window.getSelection();
     selection?.selectAllChildren(paragraph);
-    doc.dispatchEvent(new b.window.Event("mouseup"));
+    paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { bubbles: true, pointerType: "mouse" }));
+    paragraph.dispatchEvent(new b.window.MouseEvent("mouseup", { bubbles: true }));
+    expect(doc.activeElement).toBe(paragraph);
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
+    expect(b.post.mock.lastCall?.[0]).toMatchObject({ type: "recense:anchor", quote: "Seeds" });
+    expect(press()).toBe(true);
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:comment" }, "*");
     link.focus();
-    expect(press()).toBe(false);
-    expect(b.post).not.toHaveBeenCalled();
-    link.blur();
-    expect(doc.activeElement).toBe(doc.body);
     expect(press()).toBe(true);
     expect(b.post).toHaveBeenLastCalledWith({ type: "recense:comment" }, "*");
     field.focus();
     expect(selection?.isCollapsed).toBe(true);
     expect(b.post).toHaveBeenLastCalledWith({ type: "recense:deselect" }, "*");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("Tab and ArrowDown pick paragraphs inside a form and a dialog", async () => {
+  const b = bridge('<form><p>Seeds</p></form><section role="dialog"><p>Roots</p><button>Close</button></section>');
+  try {
+    const doc = b.window.document;
+    const [seeds, roots] = doc.querySelectorAll("p");
+    if (!seeds || !roots) throw new Error("Missing paragraphs");
+    b.message(enablePicks);
+    expect(seeds.tabIndex).toBe(0);
+    seeds.focus();
+    expect(b.post.mock.lastCall?.[0]).toMatchObject({ type: "recense:pick", quote: "Seeds" });
+    seeds.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(doc.activeElement).toBe(roots);
+    expect(b.post.mock.lastCall?.[0]).toMatchObject({ type: "recense:pick", quote: "Roots" });
+    const escapeKey = new b.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    roots.dispatchEvent(escapeKey);
+    expect(escapeKey.defaultPrevented).toBe(false);
+    expect(roots.hasAttribute("data-recense-picked")).toBe(true);
+    doc.querySelector("button")?.focus();
+    expect(b.post.mock.lastCall?.[0]).toEqual({ type: "recense:unpick" });
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("focus in an open native popover retires the offer and leaves Escape to the popover", async () => {
+  const b = bridge("<p>Seeds</p><div popover><button>Close</button></div>");
+  try {
+    const doc = b.window.document;
+    const paragraph = doc.querySelector("p");
+    const button = doc.querySelector("button");
+    const popover = doc.querySelector("[popover]");
+    if (!paragraph || !button || !popover) throw new Error("Missing focus targets");
+    // happy-dom has no native popover state. Supply that pseudo-class through its selector engine.
+    const proto = b.window.Element.prototype;
+    const closest = proto.closest;
+    vi.spyOn(proto, "closest").mockImplementation(function (this: Element, selector: string) {
+      return closest.call(this, selector === ":popover-open" ? "[data-open-popover]" : selector);
+    });
+    b.message(enablePicks);
+    paragraph.focus();
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    popover.setAttribute("data-open-popover", "");
+    button.focus();
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
+    expect(b.post.mock.lastCall?.[0]).toEqual({ type: "recense:unpick" });
+    const pressEscape = () =>
+      button.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(pressEscape()).toBe(true);
+    const selection = b.window.getSelection();
+    selection?.selectAllChildren(paragraph);
+    expect(pressEscape()).toBe(true);
+    expect(selection?.isCollapsed).toBe(false);
   } finally {
     await b.window.happyDOM.close();
   }
@@ -1282,6 +1337,58 @@ test("enabling paragraph picks sets a Tab stop without observing candidate sizes
     b.window.dispatchEvent(new b.window.Event("resize"));
     expect(roots.tabIndex).toBe(0);
     expect(observe).not.toHaveBeenCalled();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a checkbox change moves the Tab stop off the paragraph hidden by :checked", async () => {
+  const b = bridge('<style>input:checked + p { display: none }</style><input type="checkbox"><p>Seeds</p><p>Roots</p>');
+  try {
+    const doc = b.window.document;
+    const checkbox = doc.querySelector("input");
+    const [seeds, roots] = doc.querySelectorAll("p");
+    if (!checkbox || !seeds || !roots) throw new Error("Missing checkbox or paragraphs");
+    b.message(enablePicks);
+    expect(seeds.tabIndex).toBe(0);
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new b.window.Event("change"));
+    expect(seeds.hasAttribute("tabindex")).toBe(true);
+    await new Promise((resolve) => b.window.requestAnimationFrame(resolve));
+    expect(seeds.checkVisibility()).toBe(false);
+    expect([...doc.querySelectorAll('[tabindex="0"]')]).toEqual([roots]);
+    expect(roots.checkVisibility()).toBe(true);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("CSS hiding the Tab stop gets one deferred sync per event burst and no resize observer", async () => {
+  const pending: (() => void)[] = [];
+  const observer = vi.fn();
+  const b = bridge('<style>[tabindex="0"] { display: none }</style><p>Seeds</p><p>Roots</p>', true, (window) => {
+    Object.defineProperty(window, "requestAnimationFrame", { value: (callback: () => void) => pending.push(callback) });
+    Object.defineProperty(window, "ResizeObserver", { value: observer });
+  });
+  try {
+    const doc = b.window.document;
+    const [seeds, roots] = doc.querySelectorAll("p");
+    if (!seeds || !roots) throw new Error("Missing paragraphs");
+    b.message(enablePicks);
+    expect(seeds.tabIndex).toBe(0);
+    doc.dispatchEvent(new b.window.Event("change"));
+    expect(pending).toHaveLength(1);
+    pending.shift()?.();
+    expect(roots.tabIndex).toBe(0);
+    expect(pending).toHaveLength(0);
+    for (const type of ["click", "input", "transitionend", "transitioncancel", "animationend", "animationcancel"])
+      seeds.dispatchEvent(new b.window.Event(type));
+    b.window.dispatchEvent(new b.window.Event("hashchange"));
+    expect(pending).toHaveLength(1);
+    pending.shift()?.();
+    expect(seeds.tabIndex).toBe(0);
+    expect(pending).toHaveLength(0);
+    expect(observer).not.toHaveBeenCalled();
   } finally {
     await b.window.happyDOM.close();
   }

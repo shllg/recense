@@ -1,6 +1,6 @@
 import { MessageSquarePlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { useCommentOffers } from "../../lib/comment-offer.tsx";
+import { focusEndsCommentOffer, useCommentOffers } from "../../lib/comment-offer.tsx";
 import { plural } from "../../lib/count.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { useShortcut } from "../../lib/use-shortcut.tsx";
@@ -33,14 +33,7 @@ export function CommentBar() {
       offer.comment();
       return true;
     },
-    {
-      when: () => {
-        const focus = document.activeElement;
-        return (
-          !!offer?.comment && (focus === document.body || focus === offer.paragraph || !!bar.current?.contains(focus))
-        );
-      },
-    },
+    { when: () => !!offer?.comment && !focusEndsCommentOffer(document.activeElement) },
   );
   // Esc clears a selection offer even when focus rests on the page body after a mouse selection.
   const hasOffer = !!offer;

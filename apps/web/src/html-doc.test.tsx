@@ -843,7 +843,7 @@ test.each(["recense:pick", "recense:anchor"])(
   },
 );
 
-test("a late frame pick keeps C on the focused app control and enables it in the bar", () => {
+test("C on an ordinary app control comments on the shown frame pick", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   const router = createWebRouter(createMemoryHistory({ initialEntries: ["/"] }));
   render(
@@ -865,11 +865,8 @@ test("a late frame pick keeps C on the focused app control and enables it in the
   const control = screen.getByRole("button", { name: "Open panel" });
   act(() => control.focus());
   message({ type: "recense:pick", ...anchor });
-  expect(fireEvent.keyDown(control, { key: "c" })).toBe(true);
-  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
-  const comment = screen.getByRole("button", { name: "Comment" });
-  act(() => comment.focus());
-  expect(fireEvent.keyDown(comment, { key: "c" })).toBe(false);
+  expect(fireEvent.keyDown(control, { key: "c" })).toBe(false);
+  expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
 });
 
@@ -1258,7 +1255,7 @@ describe("pressing Comment", () => {
   });
 
   test.each(["recense:anchor", "recense:pick"])(
-    "keyboard focus keeps %s on an intervening app button and retires it in a text field",
+    "keyboard focus keeps %s on an intervening app button and retires even a late offer in a text field",
     (type) => {
       const { frame, message, post } = mount();
       message({ type: "recense:ready" });
@@ -1274,6 +1271,11 @@ describe("pressing Comment", () => {
       const field = render(<input aria-label="Search documents" />).getByRole("textbox", { name: "Search documents" });
       act(() => field.focus());
       expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+      expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
+      post.mockClear();
+      message({ type, ...anchor });
+      expect(document.activeElement).toBe(field);
+      expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
       expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
     },
   );

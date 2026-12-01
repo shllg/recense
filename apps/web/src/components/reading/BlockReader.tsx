@@ -238,7 +238,6 @@ export function BlockReader({
       if (target)
         propose({
           kind: "pick",
-          paragraph: block,
           blockId: id,
           quote: target.quote,
           cancel: dismiss,
@@ -291,7 +290,6 @@ export function BlockReader({
           : { kind: "doc-span", path, ...anchor };
     propose({
       kind: "selection",
-      paragraph: block,
       quote: anchor.quote,
       comment: () => {
         selection.removeAllRanges();
