@@ -950,6 +950,7 @@ test.each([
   { kind: "pick", method: "C", close: "Escape" },
   { kind: "pick", method: "Comment", close: "Cancel" },
   { kind: "selection", method: "C", close: "Cancel" },
+  { kind: "selection", method: "C", close: "Escape" },
 ])(
   "$method opens a $kind, preserves the Send draft and restores paragraph navigation on $close",
   async ({ kind, method, close }) => {
@@ -1007,6 +1008,9 @@ test.each([
     expect(document.activeElement).toBe(picked);
     expect(picked.tabIndex).toBe(0);
     expect(first.hasAttribute("tabindex")).toBe(false);
+    if (close === "Escape") fireEvent.keyUp(picked, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+    expect(picked.hasAttribute("data-picked")).toBe(false);
     expect(press("ArrowUp", {}, picked).defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(first);
     fireEvent.change(field, { target: { value: "" } });

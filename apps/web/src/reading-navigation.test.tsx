@@ -2063,12 +2063,16 @@ test.each(["Cancel", "Save comment"])("fix1 Resume then %s closes replies in bot
   expect(localStorage.getItem(draftKey(id, target, id))).toBe(action === "Cancel" ? "A reply in two panes" : null);
 });
 
-test("fix1 a removed phone selection prompt returns focus to the reading pane", async () => {
+test.each(["open", "closed"])("closing a phone selection composer restores focus with Details %s", async (fold) => {
   width = 390;
   mount();
-  const text = await screen.findByText("Keep growing");
+  const pane = await screen.findByTestId("reading-pane");
+  fireEvent.click(await within(pane).findByText("Details"));
+  const text = within(pane).getByText("Keep growing");
+  const block = text.closest<HTMLElement>("[data-pick-block]");
+  const details = text.closest("details");
   const selection = window.getSelection();
-  if (!selection || !text.firstChild) throw new Error("Missing synthetic selection");
+  if (!block || !details?.open || !selection || !text.firstChild) throw new Error("Missing visible paragraph");
   const range = document.createRange();
   range.selectNodeContents(text.firstChild);
   selection.removeAllRanges();
@@ -2080,8 +2084,12 @@ test("fix1 a removed phone selection prompt returns focus to the reading pane", 
   fireEvent.click(prompt);
   const sheet = await screen.findByRole("dialog", { name: "New comment" });
   expect(prompt.isConnected).toBe(false);
+  if (fold === "closed") details.open = false;
   fireEvent.keyDown(within(sheet).getByRole("textbox", { name: "Comment" }), { key: "Escape" });
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("reading-pane")));
+  await waitFor(() => expect(document.activeElement).toBe(fold === "open" ? block : pane));
+  if (fold === "open") expect(block.tabIndex).toBe(0);
+  expect(block.hasAttribute("data-picked")).toBe(false);
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
 });
 
 test("R8 Files in diff expands a collapsed topic before scrolling, including a repeated link intent", async () => {

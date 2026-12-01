@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { type ComponentProps, type ReactNode, type RefObject, useCallback, useRef, useState } from "react";
+import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { useVisualViewportInset } from "../../lib/visual-viewport.ts";
 import { IconButton } from "./IconButton.tsx";
 import { isToastInteraction, overlayClass } from "./overlay.ts";
@@ -89,7 +90,7 @@ export function Sheet({
             const target = returnFocus?.() ?? opener.current;
             if (!trigger && target?.isConnected) {
               event.preventDefault();
-              target.focus({ preventScroll: true });
+              focusReadingTarget(target);
             }
             onClosed?.();
           }}

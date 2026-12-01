@@ -299,6 +299,8 @@ test.each([undefined, "docs/seed.md"])(
     expect(wrapper.hasAttribute("data-commenting")).toBe(true);
     const pickedTarget = await save(1);
     await waitFor(() => expect(document.activeElement === wrapper).toBe(true));
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+    expect(wrapper.hasAttribute("data-picked")).toBe(false);
     fireEvent.click(icon);
     expect(await save(2)).toEqual(pickedTarget);
     expect(pickedTarget).toEqual({

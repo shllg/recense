@@ -169,12 +169,6 @@ export function BlockReader({
     setFormTarget(next);
     dismiss();
   };
-  const close = () => {
-    setFormTarget(null);
-    dismiss();
-    // On phones Sheet restores focus after its focus trap unmounts.
-    if (!phone && opener.current?.isConnected) focusReadingTarget(opener.current);
-  };
   const changes = new Map(changedBlocks.map((block) => [block.blockId, block.revision]));
   const latestChange = (blocks: RenderedBlock[]) =>
     blocks.reduce((latest, block) => Math.max(latest, changes.get(block.id) ?? 0), 0) || undefined;
@@ -296,8 +290,8 @@ export function BlockReader({
       kind: "selection",
       quote: anchor.quote,
       comment: () => {
-        if (block?.dataset.pickBlock) rememberStop(block);
-        else if (block) block.tabIndex = -1;
+        selection.removeAllRanges();
+        if (block && !block.dataset.pickBlock) block.tabIndex = -1;
         openComposer(target, block ?? reader);
       },
       cancel: cancelSelection,
@@ -322,6 +316,20 @@ export function BlockReader({
       element?.removeEventListener("keyup", capture);
     };
   }, [readOnly, mouseHeld, guardUntil]);
+  const returnFocus = () => {
+    const from = opener.current;
+    if (from?.isConnected && !from.closest(hiddenByFold)) {
+      if (from.dataset.pickBlock) rememberStop(from);
+      return from;
+    }
+    return root.current?.closest<HTMLElement>("[data-reading-scroll]") ?? root.current;
+  };
+  const close = () => {
+    setFormTarget(null);
+    dismiss();
+    // On phones Sheet restores focus after its focus trap unmounts.
+    if (!phone) focusReadingTarget(returnFocus());
+  };
   const composer = !readOnly && formTarget && (
     <Composer
       reviewId={reviewId}
@@ -330,11 +338,7 @@ export function BlockReader({
       topics={topics}
       onSaved={close}
       onCancel={close}
-      returnFocus={() =>
-        opener.current?.isConnected
-          ? opener.current
-          : (root.current?.closest<HTMLElement>("[data-reading-scroll]") ?? root.current)
-      }
+      returnFocus={returnFocus}
       wrap={(editor) => (
         <div ref={editorWrapper} className="mt-3">
           {editor}
