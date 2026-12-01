@@ -41,10 +41,10 @@ with the reviewer's session can send instructions to the waiting agent in the re
   `allow-same-origin`, `allow-top-navigation`, `allow-popups` or `allow-forms`.
 - The content path never reads cookies. Its key names one HTML doc of one revision, and it serves
   only that doc and its listed assets (one exception: `api-and-auth.md`).
-- Frame messages: the parent accepts a message only when `event.source` is that frame's
-  `contentWindow` and it parses with the contract's limits. After ready, `recense:commenting` turns
-  picks on and names the comment key. A selection (`recense:anchor`) or pick (`recense:pick`) is a
-  proposed anchor, shown to and saved only by the reviewer; `recense:unpick` withdraws a pick.
+- Frame messages: require the frame's `contentWindow` as source and parse with contract limits.
+  After ready, `recense:commenting` enables picks and names the key. `recense:anchor` and
+  `recense:pick` propose anchors that only the reviewer saves. `recense:ambiguous` carries nothing
+  and asks for a longer passage. `recense:unpick` withdraws a pick.
   `recense:comment` carries nothing and opens the composer only for the parent's own offer from
   that frame. `recense:clear-selection` clears both. The parent posts only that doc's quotes into
   the frame, never comment bodies. A link to another doc arrives as `recense:navigate`; the parent

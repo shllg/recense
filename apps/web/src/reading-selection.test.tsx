@@ -298,6 +298,7 @@ test.each([undefined, "docs/seed.md"])(
     expect(wrapper.hasAttribute("data-picked")).toBe(false);
     expect(wrapper.hasAttribute("data-commenting")).toBe(true);
     const pickedTarget = await save(1);
+    await waitFor(() => expect(document.activeElement === wrapper).toBe(true));
     fireEvent.click(icon);
     expect(await save(2)).toEqual(pickedTarget);
     expect(pickedTarget).toEqual({
@@ -338,6 +339,49 @@ test("taps move or clear the pick and leave links, scrolling and mouse input alo
   tap(first);
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(picked()).toBeNull();
+});
+
+test("a paragraph under a focusable main picks except on a focusable descendant", () => {
+  const inner = {
+    ...block,
+    text: "control text",
+    html: '<p><b tabindex="0"><i tabindex="-2">control</i></b> <span tabindex="-2">text</span></p>',
+  };
+  const { container } = mount(
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: reproduce a focusable ancestor of the reader.
+    <main tabIndex={0}>
+      <BlockReader
+        reviewId={id}
+        revision={1}
+        changedBlocks={[]}
+        threads={[]}
+        groups={[{ key: "overview", blocks: [inner] }]}
+      />
+    </main>,
+  );
+  tap(screen.getByText("control"));
+  expect(container.querySelector("[data-picked]")).toBeNull();
+  tap(screen.getByText("text"));
+  expect(container.querySelector("[data-picked]")?.textContent).toContain(inner.text);
+});
+
+test("Escape on the body clears the selection offer after text fields and open layers have kept it", () => {
+  const { reveal, container } = touchReader();
+  const { selection, prompt } = reveal();
+  const field = container.appendChild(document.createElement("input"));
+  field.focus();
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+  expect(prompt.isConnected).toBe(true);
+  field.blur();
+  expect(document.activeElement).toBe(document.body);
+  const layer = container.appendChild(document.createElement("div"));
+  layer.setAttribute("role", "dialog");
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+  expect(prompt.isConnected).toBe(true);
+  layer.remove();
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+  expect(selection.isCollapsed).toBe(true);
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
 });
 
 test("keyboard focus picks the roving paragraph, arrows skip headings, and Escape keeps focus", () => {

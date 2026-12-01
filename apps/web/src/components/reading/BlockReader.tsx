@@ -15,6 +15,7 @@ import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey } from "../../lib/drafts.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
 import { Composer } from "../threads/Composer.tsx";
@@ -24,6 +25,7 @@ import type { ThreadJump } from "./BlockThreads.tsx";
 import { Lightbox } from "./Lightbox.tsx";
 import { ReadingGroup } from "./ReadingGroup.tsx";
 import { ReadingThreads } from "./ReadingThreads.tsx";
+import { threadAtPoint } from "./reader-thread-ranges.ts";
 import { type LightboxItem, useScreenshots } from "./screenshots.ts";
 import { hiddenByFold, useParagraphPicks } from "./use-paragraph-picks.ts";
 import { useReaderThreads } from "./use-reader-threads.ts";
@@ -138,7 +140,6 @@ export function BlockReader({
   const [formTarget, setFormTarget] = useState<Target | null>(null);
   const composing = formTarget !== null;
   const phone = useLayout() === "phone";
-  const screenshotOpener = useRef<HTMLElement | null>(null);
   const blocksById = useMemo(
     () =>
       new Map(
@@ -159,7 +160,6 @@ export function BlockReader({
   const openComposer = (next: Target, from?: HTMLElement) => {
     if (readOnly) return;
     readingThreads.close();
-    screenshotOpener.current = from ?? null;
     opener.current =
       from ??
       (document.activeElement instanceof HTMLElement && root.current?.contains(document.activeElement)
@@ -173,7 +173,7 @@ export function BlockReader({
     setFormTarget(null);
     dismiss();
     // On phones Sheet restores focus after its focus trap unmounts.
-    if (!phone && screenshotOpener.current?.isConnected) screenshotOpener.current.focus({ preventScroll: true });
+    if (!phone && opener.current?.isConnected) focusReadingTarget(opener.current);
   };
   const changes = new Map(changedBlocks.map((block) => [block.blockId, block.revision]));
   const latestChange = (blocks: RenderedBlock[]) =>
@@ -233,12 +233,13 @@ export function BlockReader({
     window.getSelection()?.removeAllRanges();
     dismiss();
   };
-  useParagraphPicks(
+  const rememberStop = useParagraphPicks(
     root,
     bar,
     readOnly,
-    (id) => {
-      const entry = blocksById.get(id);
+    (block) => {
+      const id = block.dataset.pickBlock;
+      const entry = id && blocksById.get(id);
       const target = entry && paragraphTarget(entry.block, entry.path);
       if (target)
         propose({
@@ -246,9 +247,10 @@ export function BlockReader({
           blockId: id,
           quote: target.quote,
           cancel: dismiss,
-          comment: () => openComposer(target),
+          comment: () => openComposer(target, block),
         });
     },
+    (event) => !!threadAtPoint(readingThreads.entries, event),
     () => dismiss("pick"),
     () => {
       if (!offer) return false;
@@ -286,7 +288,20 @@ export function BlockReader({
         : path === undefined
           ? { kind: "writeup-span", ...anchor }
           : { kind: "doc-span", path, ...anchor };
-    propose({ kind: "selection", quote: anchor.quote, comment: () => openComposer(target), cancel: cancelSelection });
+    const node = selection.getRangeAt(0).startContainer;
+    const block = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
+      ".em-reading-block, [data-topic-part]",
+    );
+    propose({
+      kind: "selection",
+      quote: anchor.quote,
+      comment: () => {
+        if (block?.dataset.pickBlock) rememberStop(block);
+        else if (block) block.tabIndex = -1;
+        openComposer(target, block ?? reader);
+      },
+      cancel: cancelSelection,
+    });
   });
   useEffect(() => {
     if (readOnly) return;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { FilePath, type HtmlDocChanges, LIMITS, SHORTCUT_DEFAULTS, type ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { HtmlDocFrame } from "./components/reading/HtmlDocFrame.tsx";
 import { DIAGRAM_DRAW_TIMEOUT_MS } from "./components/reading/MermaidBlock.tsx";
@@ -30,7 +30,7 @@ const thread: ThreadView = {
   placement: { status: "placed", location: { kind: "html-span", path, start: 4, end: 9 } },
   comments: [{ id, author: "user", body: "Private synthetic comment", sent: true, sentOn: 1 }],
 };
-const keyC = { key: "c", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
+const keyC = { key: "c", mod: false, altKey: false, shiftKey: false };
 const commenting = (wide: boolean) => ({ type: "recense:commenting", enabled: true, key: wide ? keyC : null });
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -355,9 +355,10 @@ function FrameContent({
   colorScheme?: "light";
 }) {
   const [open, setOpen] = useState(values.length > 0);
+  const commentsButton = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
+      <button ref={commentsButton} type="button" onClick={() => setOpen(true)}>
         Open panel
       </button>
       <HtmlDocFrame
@@ -373,6 +374,7 @@ function FrameContent({
         navigation={navigation}
         docNavigation={docNavigation}
         commentsOpen={open}
+        returnFocus={() => commentsButton.current}
         onCommentsOpenChange={setOpen}
       />
     </>
@@ -893,6 +895,60 @@ test.each(["button", "frame"])("Comment from the %s opens a draft for the picked
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+test.each([true, false].flatMap((wide) => ["Cancel", "Escape", "Save"].map((close) => ({ wide, close }))))(
+  "$close in a frame composer restores focus to Comments or its opener (wide=$wide)",
+  async ({ wide, close }) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: wide, addEventListener() {}, removeEventListener() {} }));
+    const { message } = mount();
+    const opener = screen.getByRole("button", { name: "Open panel" });
+    message({ type: "recense:ready" });
+    message({ type: "recense:pick", ...anchor });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    const editor = screen.getByRole("textbox", { name: "Comment" });
+    act(() => editor.focus());
+    if (close === "Escape") fireEvent.keyDown(editor, { key: "Escape" });
+    else if (close === "Save") {
+      fireEvent.change(editor, { target: { value: "Review these seeds" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+    } else fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(editor.isConnected).toBe(false);
+      const sheet = screen.queryByRole("dialog", { name: "Comments" });
+      expect(document.activeElement === opener || sheet?.contains(document.activeElement)).toBe(true);
+    });
+  },
+);
+
+test("only a strict ambiguity message from the current ready frame replaces Comment with Cancel", () => {
+  const { message, post, fragment } = mount();
+  const ambiguous = { type: "recense:ambiguous" };
+  const error = "This text appears more than once. Select a longer passage.";
+  message(ambiguous);
+  expect(screen.queryByText(error)).toBeNull();
+  message({ type: "recense:ready" });
+  message({ type: "recense:pick", ...anchor });
+  message(ambiguous, window);
+  message({ ...ambiguous, quote: "extra" });
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  message(ambiguous);
+  expect(screen.getByText(error)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+  message({ type: "recense:comment" });
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(post).toHaveBeenLastCalledWith({ type: "recense:clear-selection" }, "*");
+  expect(screen.queryByText(error)).toBeNull();
+  fragment("seeds");
+  const next = frameByTitle() as HTMLIFrameElement;
+  Object.defineProperty(next, "contentWindow", { value: { postMessage: vi.fn() } });
+  fireEvent.load(next);
+  message({ type: "recense:ready" }, next.contentWindow);
+  message(ambiguous);
+  expect(screen.queryByText(error)).toBeNull();
+  message(ambiguous, next.contentWindow);
+  expect(screen.getByText(error)).toBeTruthy();
+});
+
 test("frame comment messages enforce exact fields and span limits", () => {
   const valid = commenting(true);
   for (const message of [valid, { ...valid, key: null }, { ...valid, enabled: false }])
@@ -903,6 +959,7 @@ test("frame comment messages enforce exact fields and span limits", () => {
     { ...valid, key: { ...keyC, extra: 1 } },
     { ...valid, key: { ...keyC, key: "C" } },
     { ...valid, key: { ...keyC, altKey: 0 } },
+    { ...valid, key: { key: "c", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false } },
   ])
     expect(ParentToFrame.safeParse(message).success).toBe(false);
   for (const invalid of [

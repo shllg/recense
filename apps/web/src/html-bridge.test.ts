@@ -1100,7 +1100,7 @@ test.each(["pin", "root", "nested", "top"])(
   },
 );
 
-const commentKey = { key: "c", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
+const commentKey = { key: "c", shiftKey: false, altKey: false, mod: false };
 const enablePicks = { type: "recense:commenting", enabled: true, key: commentKey };
 
 test("only an enabled pen or touch picks the innermost paragraph, using selection offsets", async () => {
@@ -1122,7 +1122,8 @@ test("only an enabled pen or touch picks the innermost paragraph, using selectio
       { ...enablePicks, extra: true },
       { ...enablePicks, key: { ...commentKey, key: "C" } },
       { ...enablePicks, key: { ...commentKey, extra: true } },
-      { ...enablePicks, key: { ...commentKey, ctrlKey: 0 } },
+      { ...enablePicks, key: { ...commentKey, mod: 0 } },
+      { ...enablePicks, key: { key: "c", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false } },
     ])
       b.message(data);
     tap("b");
@@ -1152,6 +1153,71 @@ test("only an enabled pen or touch picks the innermost paragraph, using selectio
     expect(doc.querySelector("[tabindex]")).toBeNull();
     tap("b");
     expect(b.post.mock.calls.filter(([data]) => data.type === "recense:pick")).toEqual([]);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("only uniquely placeable picks and selections leave a repeated table", async () => {
+  const html = `<main tabindex="0"><table><tbody><tr>${"<td>seed</td>".repeat(40)}<td>pear</td></tr></tbody></table></main>`;
+  const b = bridge(html);
+  try {
+    const doc = b.window.document;
+    const cells = doc.querySelectorAll("td");
+    const repeated = cells[18];
+    // Both cells say "seed". Only the final one's suffix begins with "pear".
+    const unique = cells[39];
+    if (!repeated || !unique) throw new Error("Missing table cells");
+    const tap = (cell: Element) =>
+      cell.dispatchEvent(new b.window.PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+    const range = doc.createRange();
+    b.message(enablePicks);
+    for (const type of ["recense:pick", "recense:anchor"]) {
+      b.post.mockClear();
+      if (type === "recense:pick") tap(unique);
+      else {
+        range.selectNodeContents(unique);
+        b.select(range);
+      }
+      const proposal = b.post.mock.calls.find(([message]) => message.type === type)?.[0];
+      expect(proposal?.quote).toBe("seed");
+      expect(placeHtmlSpan(docText(html), { ...proposal, kind: "html-span", path: "seeds.html" })).toEqual({
+        status: "placed",
+        location: { kind: "html-span", path: "seeds.html", start: 156, end: 160 },
+      });
+      b.post.mockClear();
+      if (type === "recense:pick") {
+        tap(repeated);
+        repeated.dispatchEvent(new b.window.MouseEvent("mouseup", { bubbles: true }));
+      } else {
+        range.selectNodeContents(repeated);
+        b.select(range);
+        expect(b.window.getSelection()?.toString()).toBe("seed");
+      }
+      expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:ambiguous" }, "*");
+      expect(doc.querySelector("[data-recense-picked]")).toBeNull();
+    }
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a paragraph under a focusable main picks except on a focusable descendant", async () => {
+  const b = bridge(
+    '<main tabindex="0"><p><b tabindex="0"><i tabindex="-2">control</i></b><span tabindex="-2">text</span></p></main>',
+  );
+  try {
+    const doc = b.window.document;
+    b.message(enablePicks);
+    const tap = (selector: string) =>
+      doc
+        .querySelector(selector)
+        ?.dispatchEvent(new b.window.PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+    b.post.mockClear();
+    tap("i");
+    expect(b.post).not.toHaveBeenCalled();
+    tap("span");
+    expect(doc.querySelector("[data-recense-picked]")).toBe(doc.querySelector("p"));
   } finally {
     await b.window.happyDOM.close();
   }
@@ -1197,11 +1263,13 @@ test("paragraph focus roves, and only the configured key comments on a real pick
     expect(scroll).toHaveBeenCalledWith({ block: "nearest", behavior: "instant" });
     expect(press("ArrowUp")).toBe(true);
     checked(first);
-    b.message({ ...enablePicks, key: { ...commentKey, key: "r", ctrlKey: true } });
+    for (const options of [{ ctrlKey: true }, { metaKey: true }, { metaKey: true, ctrlKey: true }])
+      expect(press("c", options)).toBe(false);
+    b.message({ ...enablePicks, key: { ...commentKey, key: "r", mod: true } });
     b.post.mockClear();
     for (const options of [
       {},
-      { metaKey: true },
+      { metaKey: true, ctrlKey: true },
       { ctrlKey: true, shiftKey: true },
       { ctrlKey: true, isComposing: true },
     ])
@@ -1211,15 +1279,24 @@ test("paragraph focus roves, and only the configured key comments on a real pick
     expect(b.post).not.toHaveBeenCalled();
     expect(press("r", { ctrlKey: true })).toBe(true);
     expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:comment" }, "*");
+    b.post.mockClear();
+    expect(press("r", { metaKey: true })).toBe(true);
+    expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:comment" }, "*");
     b.message({ ...enablePicks, key: null });
     expect(press("r", { ctrlKey: true })).toBe(false);
+    b.message({ ...enablePicks, key: { ...commentKey, key: "2", mod: true } });
+    expect(press("é", { metaKey: true, code: "Digit2" })).toBe(true);
+    expect(press("2", { ctrlKey: true, code: "Numpad2" })).toBe(false);
+    const altGraph = vi.spyOn(b.window.KeyboardEvent.prototype, "getModifierState").mockReturnValue(true);
+    expect(press("é", { ctrlKey: true, code: "Digit2" })).toBe(false);
+    altGraph.mockRestore();
     b.message({ ...enablePicks, key: { ...commentKey, key: "2", altKey: true } });
     expect(press("™", { altKey: true, code: "Digit2" })).toBe(true);
     expect(press("2", { altKey: true, code: "Numpad2" })).toBe(false);
     b.message({ ...enablePicks, key: { ...commentKey, key: "?", shiftKey: null } });
     expect(press("?", { shiftKey: true })).toBe(true);
     expect(press("?", { metaKey: true })).toBe(false);
-    b.message({ ...enablePicks, key: { ...commentKey, key: "r", ctrlKey: true } });
+    b.message({ ...enablePicks, key: { ...commentKey, key: "r", mod: true } });
     expect(press("Escape")).toBe(true);
     expect(doc.activeElement).toBe(first);
     expect(doc.querySelector("[data-recense-picked]")).toBeNull();

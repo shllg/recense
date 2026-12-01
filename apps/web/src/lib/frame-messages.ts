@@ -104,17 +104,17 @@ const commentKey = empty
       .length(1)
       .regex(/^[!-~]$/)
       .refine((key) => key === key.toLowerCase()),
-    ctrlKey: modifier,
-    metaKey: modifier,
+    mod: modifier,
     altKey: modifier,
     shiftKey: modifier.nullable(),
   })
-  .refine((key) => key.shiftKey !== null || (!/[a-z]/.test(key.key) && !key.ctrlKey && !key.metaKey && !key.altKey));
+  .refine((key) => key.shiftKey !== null || (!/[a-z]/.test(key.key) && !key.mod && !key.altKey));
 export type FrameCommentKey = typeof commentKey._output;
 
 export const FrameToParent = span
   .extend({ type: literal("recense:anchor") })
   .or(span.extend({ type: literal("recense:pick") }))
+  .or(empty.extend({ type: literal("recense:ambiguous") }))
   .or(empty.extend({ type: literal("recense:unpick") }))
   .or(empty.extend({ type: literal("recense:comment") }))
   .or(empty.extend({ type: literal("recense:ready") }))

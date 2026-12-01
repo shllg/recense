@@ -1331,16 +1331,21 @@ After layout on each ready, and whenever the setting changes, the parent sends
 `{ type: "recense:commenting", enabled: boolean, key }`. The bridge starts disabled.
 Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
 Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
-from `!` to `~`, with letters lowercase), and booleans `ctrlKey`, `metaKey`, `altKey` and
-`shiftKey`. For an unmodified punctuation or digit binding, `shiftKey` can be null to match
+from `!` to `~`, with letters lowercase), and booleans `mod`, `altKey` and `shiftKey`.
+`mod: true` requires exactly one of Ctrl and Meta on every platform. With `mod: false`, both
+must be released. For an unmodified punctuation or digit binding, `shiftKey` can be null to match
 the produced character with either Shift state. Modified digits match the digit row when the
-browser supplies a key code. The bridge ignores a message with extra or invalid fields in full.
+browser supplies a key code. AltGraph prevents a Mod-digit match. The bridge ignores a message
+with extra or invalid fields in full.
 
 A selection proposes `{ type: "recense:anchor", quote, prefix, suffix }`. A touch, pen or
 keyboard paragraph pick proposes `{ type: "recense:pick", quote, prefix, suffix }` with the same
 normalized text and limits (2000 UTF-16 units for the quote, 32 on either side). Longer
 paragraphs end the quote before a split surrogate pair and take the suffix from that boundary.
-Both strict messages offer Comment in the app. A selection replaces a pick.
+Both strict messages offer Comment in the app when the prefix, quote and suffix together occur
+exactly once in the normalized doc text, counting overlaps. Otherwise the bridge sends only
+`{ type: "recense:ambiguous" }`, clears its pick tint and preserves the text selection. The bar
+asks the reviewer to select a longer passage and offers Cancel. A selection replaces a pick.
 `{ type: "recense:unpick" }` withdraws only the sending frame's pick.
 `{ type: "recense:comment" }` invokes Comment on that frame's current offer and opens the composer.
 Both messages carry only their type. The parent accepts these messages only after the current

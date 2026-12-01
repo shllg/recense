@@ -30,15 +30,14 @@ const interactive = [
   "[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem]",
   "[role=menuitemradio],[role=menuitemcheckbox],[role=slider],[role=spinbutton],[role=textbox],[role=combobox]",
 ].join(",");
-const modifiers = ["ctrlKey", "metaKey", "altKey"] as const;
-type Key = Record<(typeof modifiers)[number], boolean> & { key: string; shiftKey: boolean | null };
+type Key = { key: string; mod: boolean; altKey: boolean; shiftKey: boolean | null };
 let enabled = false;
 let key: Key | null = null;
 let candidates: HTMLElement[] = [];
 const authorTabIndex = new Map<HTMLElement, string>();
 let stop: HTMLElement | undefined;
 let lastPick: HTMLElement | undefined;
-let picked: HTMLElement | undefined;
+let picked: { element: HTMLElement; ambiguous: boolean } | undefined;
 let pointerFocus = false;
 let styled = false;
 
@@ -46,14 +45,15 @@ function validKey(value: unknown): value is Key {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const fields = value as Record<string, unknown>;
   return (
-    Object.keys(fields).length === 5 &&
+    Object.keys(fields).length === 4 &&
     typeof fields.key === "string" &&
     fields.key.length === 1 &&
     /^[!-~]$/.test(fields.key) &&
     fields.key === fields.key.toLowerCase() &&
-    modifiers.every((name) => typeof fields[name] === "boolean") &&
+    typeof fields.mod === "boolean" &&
+    typeof fields.altKey === "boolean" &&
     (typeof fields.shiftKey === "boolean" ||
-      (fields.shiftKey === null && !/[a-z]/.test(fields.key) && modifiers.every((name) => !fields[name])))
+      (fields.shiftKey === null && !/[a-z]/.test(fields.key) && !fields.mod && !fields.altKey))
   );
 }
 
@@ -83,9 +83,16 @@ function setStop(next?: HTMLElement) {
 
 export function clearPick(notify = false) {
   if (!picked) return;
-  elementCall("removeAttribute", picked, "data-recense-picked");
+  elementCall("removeAttribute", picked.element, "data-recense-picked");
+  if (notify) post({ type: picked.ambiguous ? "recense:deselect" : "recense:unpick" });
   picked = undefined;
-  if (notify) post({ type: "recense:unpick" });
+}
+
+export function captureSelection(event?: Event) {
+  if (hasSelection()) clearPick(true);
+  // A compatibility mouseup or keyup after a pick has no selection to withdraw.
+  else if (picked) return;
+  return capture(event);
 }
 
 function stylePicks() {
@@ -112,7 +119,7 @@ function visible(element: HTMLElement) {
 }
 function syncStop() {
   if (!enabled) return;
-  if (picked && !visible(picked)) clearPick(true);
+  if (picked && !visible(picked.element)) clearPick(true);
   setStop(lastPick && visible(lastPick) ? lastPick : candidates.find(visible));
 }
 
@@ -146,26 +153,30 @@ export function commenting(data: Record<string, unknown>) {
 function choose(element: HTMLElement) {
   const range = createRange();
   rangeCall("selectNodeContents", range, element);
-  if (!proposeQuote(range, "recense:pick")) return;
-  if (picked !== element) clearPick();
-  picked = element;
+  const proposal = proposeQuote(range, "recense:pick");
+  if (!proposal) return;
+  clearPick();
+  picked = { element, ambiguous: proposal === "recense:ambiguous" };
   lastPick = element;
   setStop(element);
-  elementCall("setAttribute", element, "data-recense-picked", "");
+  if (!picked.ambiguous) elementCall("setAttribute", element, "data-recense-picked", "");
 }
 
 function tapTarget(event: PointerEvent) {
   const path = dom(window.Event.prototype, "composedPath", event);
   const target = path[0];
   if (!(target instanceof window.Element) || diagrams.some(({ host }) => host && path.includes(host))) return;
+  const candidate = elementCall("closest", target, paragraphs) as HTMLElement | null;
+  if (!candidate || !candidates.includes(candidate)) return;
+  let inside = true;
   for (const node of path) {
     if (node instanceof window.ShadowRoot || node === card?.host) return;
     if (!(node instanceof window.Element)) continue;
     if (termMarks.has(node) || elementCall("matches", node, `${interactive},${headings}`)) return;
-    if (node !== stop && elementCall("matches", node, "[tabindex]:not([tabindex='-1'])")) return;
+    if (node === candidate) inside = false;
+    if (inside && Number.parseInt(elementCall("getAttribute", node, "tabindex") ?? "", 10) >= 0) return;
   }
-  const candidate = elementCall("closest", target, paragraphs) as HTMLElement | null;
-  if (candidate && candidates.includes(candidate)) return candidate;
+  return candidate;
 }
 function pointerUp(event: PointerEvent) {
   if (
@@ -181,10 +192,10 @@ function pointerUp(event: PointerEvent) {
 }
 
 function matchesKey(event: KeyboardEvent, key: Key) {
-  if (modifiers.some((name) => key[name] !== event[name]) || (key.shiftKey !== null && key.shiftKey !== event.shiftKey))
-    return false;
-  if ((key.altKey || key.ctrlKey || key.metaKey) && /[0-9]/.test(key.key)) {
-    if (!key.altKey && dom(window.KeyboardEvent.prototype, "getModifierState", event, "AltGraph")) return false;
+  if (event.altKey !== key.altKey || (key.shiftKey !== null && event.shiftKey !== key.shiftKey)) return false;
+  if (key.mod ? event.ctrlKey === event.metaKey : event.ctrlKey || event.metaKey) return false;
+  if ((key.altKey || key.mod) && /[0-9]/.test(key.key)) {
+    if (key.mod && dom(window.KeyboardEvent.prototype, "getModifierState", event, "AltGraph")) return false;
     if (event.code) return event.code === `Digit${key.key}`;
   }
   return event.key.toLowerCase() === key.key;
@@ -201,12 +212,9 @@ function keydown(event: KeyboardEvent) {
   )
     return;
   const selected = hasSelection();
-  if (key && !event.repeat && (picked || selected) && matchesKey(event, key)) {
+  if (key && !event.repeat && ((picked && !picked.ambiguous) || selected) && matchesKey(event, key)) {
     // A touch selection can still be waiting for its debounced selectionchange.
-    if (selected) {
-      clearPick(true);
-      capture(event);
-    }
+    if (selected && !captureSelection(event)) return;
     post({ type: "recense:comment" });
     dom(window.Event.prototype, "preventDefault", event);
     return;

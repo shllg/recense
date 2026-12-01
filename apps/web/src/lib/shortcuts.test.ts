@@ -3,7 +3,6 @@ import {
   ariaKeyShortcuts,
   captureShortcut,
   digitOf,
-  frameCommentKey,
   hasOpenOverlay,
   ignoreShortcut,
   jumpBadge,
@@ -12,6 +11,7 @@ import {
   keyCaps,
   keyLabel,
   matchesShortcut,
+  parseShortcut,
 } from "./shortcuts.ts";
 
 const key = (value: string, options: KeyboardEventInit = {}) =>
@@ -87,14 +87,14 @@ test.each(["Enter", " ", "ArrowLeft", "PageUp", "PageDown", "Home", "End", "F1",
     expect(captureShortcut(key(typed))).toEqual({ error: "Use a letter, a digit or a punctuation key." });
   },
 );
-test("frame shortcuts resolve Mod for the platform and preserve produced punctuation and digits", () => {
-  const plain = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
-  expect(frameCommentKey(null)).toBeNull();
-  expect(frameCommentKey("c")).toEqual({ ...plain, key: "c" });
-  expect(frameCommentKey("mod+shift+r", "MacIntel")).toEqual({ ...plain, key: "r", metaKey: true, shiftKey: true });
-  expect(frameCommentKey("mod+2", "Linux")).toEqual({ ...plain, key: "2", ctrlKey: true });
-  expect(frameCommentKey("alt+2")).toEqual({ ...plain, key: "2", altKey: true });
-  for (const key of ["?", "+", "2"]) expect(frameCommentKey(key)).toEqual({ ...plain, key, shiftKey: null });
+test("parsed shortcuts preserve Mod and match bare punctuation and digits by character", () => {
+  const plain = { altKey: false, mod: false, shiftKey: false };
+  expect(parseShortcut(null)).toBeNull();
+  expect(parseShortcut("c")).toEqual({ ...plain, key: "c" });
+  expect(parseShortcut("mod+shift+r")).toEqual({ ...plain, key: "r", mod: true, shiftKey: true });
+  expect(parseShortcut("mod+2")).toEqual({ ...plain, key: "2", mod: true });
+  expect(parseShortcut("alt+2")).toEqual({ ...plain, key: "2", altKey: true });
+  for (const key of ["?", "+", "2"]) expect(parseShortcut(key)).toEqual({ ...plain, key, shiftKey: null });
 });
 
 test("key labels use the platform and preserve punctuation", () => {

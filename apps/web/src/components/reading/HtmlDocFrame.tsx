@@ -15,7 +15,7 @@ import { useLayoutPreferences } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { loadReadingPosition, saveReadingPosition } from "../../lib/reading-position.ts";
-import { frameCommentKey } from "../../lib/shortcuts.ts";
+import { parseShortcut } from "../../lib/shortcuts.ts";
 import { pickedTheme, themeColors, useResolvedTheme, useThemeState } from "../../lib/theme.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { useShortcutKeys } from "../../lib/use-shortcut.tsx";
@@ -305,6 +305,15 @@ export function HtmlDocFrame({
           currentOffer()?.comment?.();
           return;
         }
+        if (parsed.data.type === "recense:ambiguous") {
+          propose({
+            kind: "selection",
+            quote: "",
+            error: "This text appears more than once. Select a longer passage.",
+            cancel: retireSelection,
+          });
+          return;
+        }
         const { quote, prefix, suffix } = parsed.data;
         const target: HtmlSpanTarget = { kind: "html-span", path, quote, prefix, suffix };
         propose({
@@ -353,7 +362,7 @@ export function HtmlDocFrame({
     if (ready && recenseLook) post({ type: "recense:theme", mode, ...JSON.parse(colors) });
   }, [ready, recenseLook, mode, colors, post]);
   useEffect(() => {
-    if (ready) post({ type: "recense:commenting", enabled: !readOnly, key: frameCommentKey(commentBinding) });
+    if (ready) post({ type: "recense:commenting", enabled: !readOnly, key: parseShortcut(commentBinding) });
   }, [ready, readOnly, commentBinding, post]);
   useEffect(() => {
     if (!ready || !readyNow.current || gone.current || repoSent.current || !checkedRepoUrl) return;

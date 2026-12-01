@@ -946,9 +946,13 @@ test.each([390, 820, 1280])("a Markdown doc pick occupies the bottom slot at %i 
     expect(bar.isConnected).toBe(false);
   }
 });
-test.each(["pick", "selection"])(
-  "C opens a %s in the shared bar and preserves the mounted Send draft",
-  async (kind) => {
+test.each([
+  { kind: "pick", method: "C", close: "Escape" },
+  { kind: "pick", method: "Comment", close: "Cancel" },
+  { kind: "selection", method: "C", close: "Cancel" },
+])(
+  "$method opens a $kind, preserves the Send draft and restores paragraph navigation on $close",
+  async ({ kind, method, close }) => {
     const block = {
       id: "overview-12345678",
       section: "overview",
@@ -956,7 +960,14 @@ test.each(["pick", "selection"])(
       text: "Plant seeds",
       html: "<p>Plant seeds</p>",
     };
-    revision.writeup.sections = [{ key: "overview", label: "Overview", topic: null, blocks: [block] }];
+    revision.writeup.sections = [
+      {
+        key: "overview",
+        label: "Overview",
+        topic: null,
+        blocks: [{ ...block, id: "overview-00000000", text: "First", html: "<p>First</p>" }, block],
+      },
+    ];
     mount();
     const paragraph = await screen.findByText(block.text);
     expect(press("c").defaultPrevented).toBe(false);
@@ -964,9 +975,13 @@ test.each(["pick", "selection"])(
     const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Instructions" });
     fireEvent.change(field, { target: { value: "Keep these instructions" } });
     const send = screen.getByRole("region", { name: "Send feedback" });
+    const first = screen.getByText("First").closest<HTMLElement>("[data-pick-block]");
+    const picked = paragraph.closest<HTMLElement>("[data-pick-block]");
+    if (!first || !picked) throw new Error("Missing pickable paragraph");
     if (kind === "pick") {
-      fireEvent.pointerDown(paragraph, { pointerType: "touch" });
-      fireEvent.pointerUp(paragraph, { pointerType: "touch" });
+      act(() => first.focus());
+      expect(press("ArrowDown", {}, first).defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(picked);
     } else {
       const range = document.createRange();
       range.selectNodeContents(paragraph);
@@ -977,7 +992,8 @@ test.each(["pick", "selection"])(
     }
     expect(screen.getByRole("region", { name: "Comment actions" })).toBeTruthy();
     expect(send.hidden && send.isConnected).toBe(true);
-    expect(press("c").defaultPrevented).toBe(true);
+    if (method === "C") expect(press("c", {}, kind === "pick" ? picked : document.body).defaultPrevented).toBe(true);
+    else fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     expect(screen.getByRole("textbox", { name: "Comment" }).closest("form")?.querySelector("mark")?.textContent).toBe(
       kind === "pick" ? block.text : "seeds",
     );
@@ -985,6 +1001,14 @@ test.each(["pick", "selection"])(
     expect(screen.getByRole("region", { name: "Send feedback" })).toBe(send);
     expect(screen.getByRole("textbox", { name: "Instructions" })).toBe(field);
     expect(field.value).toBe("Keep these instructions");
+    const editor = screen.getByRole("textbox", { name: "Comment" });
+    if (close === "Escape") fireEvent.keyDown(editor, { key: "Escape" });
+    else fireEvent.click(within(editor.closest("form") as HTMLFormElement).getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(picked);
+    expect(picked.tabIndex).toBe(0);
+    expect(first.hasAttribute("tabindex")).toBe(false);
+    expect(press("ArrowUp", {}, picked).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
     fireEvent.change(field, { target: { value: "" } });
   },
 );

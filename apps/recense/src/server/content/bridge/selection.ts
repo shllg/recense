@@ -155,7 +155,15 @@ export function capture(event?: Event) {
     !dom(window.Node.prototype, "contains", body(), read(window.Range.prototype, "endContainer", range))
   )
     return deselect();
-  if (!proposeQuote(range, "recense:anchor")) deselect();
+  const proposal = proposeQuote(range, "recense:anchor");
+  if (!proposal) deselect();
+  return proposal === "recense:anchor";
+}
+
+// HTML placement counts overlapping occurrences of the context-qualified quote.
+function uniqueOffset(text: string, pattern: string) {
+  const first = text.indexOf(pattern);
+  return first >= 0 && text.indexOf(pattern, first + 1) < 0 ? first : -1;
 }
 
 export function proposeQuote(range: Range, type: "recense:pick" | "recense:anchor") {
@@ -178,14 +186,15 @@ export function proposeQuote(range: Range, type: "recense:pick" | "recense:ancho
     if (/[\uD800-\uDBFF]/.test(value.text.charAt(end - 1)) && /[\uDC00-\uDFFF]/.test(value.text.charAt(end))) end--;
   }
   const quote = value.text.slice(start, end);
-  if (!quote || quote.length > FRAME_LIMITS.quoteChars) return false;
-  post({
-    type,
-    quote,
-    prefix: value.text.slice(Math.max(0, start - FRAME_LIMITS.prefixSuffixChars), start),
-    suffix: value.text.slice(end, end + FRAME_LIMITS.prefixSuffixChars),
-  });
-  return true;
+  if (!quote || quote.length > FRAME_LIMITS.quoteChars) return;
+  const prefix = value.text.slice(Math.max(0, start - FRAME_LIMITS.prefixSuffixChars), start);
+  const suffix = value.text.slice(end, end + FRAME_LIMITS.prefixSuffixChars);
+  if (uniqueOffset(value.text, prefix + quote + suffix) < 0) {
+    post({ type: "recense:ambiguous" });
+    return "recense:ambiguous";
+  }
+  post({ type, quote, prefix, suffix });
+  return type;
 }
 export let lastAnchors: Anchor[] | undefined;
 export function highlight(anchors: Anchor[]) {
@@ -208,8 +217,8 @@ export function highlight(anchors: Anchor[]) {
     )
       continue;
     const pattern = anchor.prefix + anchor.quote + anchor.suffix;
-    const found = value.text.indexOf(pattern);
-    if (found < 0 || value.text.indexOf(pattern, found + 1) >= 0) continue;
+    const found = uniqueOffset(value.text, pattern);
+    if (found < 0) continue;
     const start = found + anchor.prefix.length;
     const range = value.range(start, start + anchor.quote.length);
     if (!range) continue;

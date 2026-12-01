@@ -1,55 +1,65 @@
-import { type RefObject, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { type RefObject, useCallback, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { isReadingFocusMove } from "../../lib/reading-focus.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 
 export const hiddenByFold = "[hidden], details:not([open]) > :not(summary)";
 const pickable = "[data-pick-block]";
 const interactive =
-  "a, button, summary, form, input, select, textarea, label, iframe, [contenteditable], [role=button], [role=link], .recense-term, .emend-term, [tabindex]:not([data-pick-block]):not([tabindex='-1'])";
+  "a, button, summary, form, input, select, textarea, label, iframe, [contenteditable], [role=button], [role=link], .recense-term, .emend-term";
 
 export function useParagraphPicks(
   root: RefObject<HTMLElement | null>,
   bar: RefObject<HTMLElement | null>,
   readOnly: boolean,
-  onPick: (id: string) => void,
+  onPick: (block: HTMLElement) => void,
+  hitsThread: (event: PointerEvent) => boolean,
   clearPick: () => void,
   onEscape: () => boolean,
 ) {
   const pick = useEffectEvent(onPick);
+  const onPassage = useEffectEvent(hitsThread);
   const clear = useEffectEvent(clearPick);
   const cancelOffer = useEffectEvent(onEscape);
   const last = useRef<string>(undefined);
+  const stop = useRef<HTMLElement>(undefined);
+  const setStop = useCallback((next?: HTMLElement) => {
+    if (stop.current === next) return;
+    stop.current?.removeAttribute("tabindex");
+    stop.current = next;
+    if (next) next.tabIndex = 0;
+  }, []);
+  const rememberStop = useCallback(
+    (block: HTMLElement) => {
+      last.current = block.dataset.pickBlock;
+      setStop(block);
+    },
+    [setStop],
+  );
   useLayoutEffect(() => {
     const reader = root.current;
     if (!reader || readOnly) return;
-    let stop: HTMLElement | undefined;
     let touch: { id: number; block?: HTMLElement } | undefined;
     let pointerFocus = false;
     const visible = () =>
       [...reader.querySelectorAll<HTMLElement>(pickable)].filter((el) => !reader.contains(el.closest(hiddenByFold)));
-    const setStop = (next?: HTMLElement) => {
-      if (stop === next) return;
-      stop?.removeAttribute("tabindex");
-      stop = next;
-      if (stop) stop.tabIndex = 0;
-    };
     const sync = () => {
       const blocks = visible();
       const previous = blocks.find((el) => el.dataset.pickBlock === last.current);
-      if (stop?.hasAttribute("data-picked") && !previous) clear();
+      if (stop.current?.hasAttribute("data-picked") && !previous) clear();
       setStop(previous ?? blocks[0]);
     };
     const choose = (block: HTMLElement) => {
-      const id = block.dataset.pickBlock;
-      if (!id) return;
-      setStop(block);
-      last.current = id;
-      pick(id);
+      rememberStop(block);
+      pick(block);
     };
     const blockAt = (target: EventTarget | null) => {
       if (!(target instanceof Element) || target.closest(interactive)) return;
       const block = target.closest<HTMLElement>(pickable);
-      if (block && reader.contains(block) && !block.closest(hiddenByFold)) return block;
+      if (!block || !reader.contains(block) || block.closest(hiddenByFold)) return;
+      for (let node: Element | null = target; node && node !== block; node = node.parentElement) {
+        if (Number.parseInt(node.getAttribute("tabindex") ?? "", 10) >= 0) return;
+      }
+      return block;
     };
     const down = (event: PointerEvent) => {
       pointerFocus = true;
@@ -67,7 +77,12 @@ export function useParagraphPicks(
       if (event.target instanceof Node && bar.current?.contains(event.target)) return;
       if ((event.pointerType === "touch" || event.pointerType === "pen") && (!tap || tap.id !== event.pointerId))
         return;
-      if (tap?.block && blockAt(event.target) === tap.block && window.getSelection()?.isCollapsed !== false)
+      if (
+        tap?.block &&
+        blockAt(event.target) === tap.block &&
+        window.getSelection()?.isCollapsed !== false &&
+        !onPassage(event)
+      )
         choose(tap.block);
       else clear();
     };
@@ -139,5 +154,6 @@ export function useParagraphPicks(
       listeners.abort();
       setStop();
     };
-  }, [root, bar, readOnly]);
+  }, [root, bar, readOnly, setStop, rememberStop]);
+  return rememberStop;
 }

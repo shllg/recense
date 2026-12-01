@@ -32,9 +32,9 @@ import { glossary, markTerms, readGlossary } from "./glossary.ts";
 import { collectStructure } from "./headings.ts";
 import { imageGallery } from "./images.ts";
 import { issueLinks, linkIssues } from "./issues.ts";
-import { clearPick, commenting, listenForPicks } from "./pick.ts";
+import { captureSelection, clearPick, commenting, listenForPicks } from "./pick.ts";
 import { goTo, holdPosition, onScroll, releasePin, schedulePosition, scroll, scrollTo } from "./position.ts";
-import { capture, clearSelection, hasSelection, highlight, ranges } from "./selection.ts";
+import { clearSelection, highlight, ranges } from "./selection.ts";
 import { theme } from "./theme.ts";
 
 addLayoutFallback();
@@ -96,10 +96,6 @@ listen(window, "message", (event) => {
   }
 });
 listenForPicks();
-function captureSelection(event?: Event) {
-  if (hasSelection()) clearPick(true);
-  capture(event);
-}
 listen(document, "mouseup", captureSelection);
 for (const type of ["pointerdown", "pointerover", "pointerout", "pointerup"] as const)
   listen(document, type, onChangePointer, { capture: true, passive: true });

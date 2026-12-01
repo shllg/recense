@@ -14,6 +14,7 @@ import { applyAnchor, findAnchor } from "../../lib/reading-position.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
+import { CommentSurface } from "../../test/comment-surface.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { BlockReader, type ReaderGroup } from "./BlockReader.tsx";
 
@@ -139,7 +140,7 @@ function mount(
         <ToastProvider>
           <div data-reading-scroll>
             {options.entry && <ReadingMemory entry={options.entry} />}
-            {children}
+            <CommentSurface>{children}</CommentSurface>
           </div>
         </ToastProvider>
       </QueryClientProvider>
@@ -206,6 +207,21 @@ test("a tinted point opens the shortest overlapping passage and ignores outside,
   fireEvent.click(text, { clientX: 60, clientY: 110 });
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
 });
+test("tapping the highlighted range opens its thread and clears a previous paragraph pick", () => {
+  const passage = mount().getByText("seed");
+  const tap = (x: number, y: number) => {
+    const point = { pointerType: "touch", clientX: x, clientY: y };
+    fireEvent.pointerDown(passage, point);
+    fireEvent.pointerUp(passage, point);
+    fireEvent.click(passage, point);
+  };
+  tap(20, 20);
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  tap(60, 110);
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+});
+
 test.each([false, true])("continuation clicks cannot step through a newly opened thread with phone=%s", (isPhone) => {
   phone = isPhone;
   const view = mount([

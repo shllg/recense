@@ -114,14 +114,11 @@ type KeyEvent = Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" |
   getModifierState?: (key: "AltGraph") => boolean;
 };
 
-export function frameCommentKey(binding: KeyBinding, platform = navigator.platform): FrameCommentKey | null {
+export function parseShortcut(binding: KeyBinding): FrameCommentKey | null {
   if (binding === null) return null;
-  const mod = binding.startsWith("mod+");
-  const mac = /Mac|iPhone|iPad|iPod/.test(platform);
   return {
     key: binding.slice(-1),
-    ctrlKey: mod && !mac,
-    metaKey: mod && mac,
+    mod: binding.startsWith("mod+"),
     altKey: binding.startsWith("alt+"),
     // For bare punctuation and digits the produced character decides, on every keyboard layout.
     shiftKey: binding.length === 1 && !/[a-z]/.test(binding) ? null : binding.includes("shift+"),
@@ -140,22 +137,13 @@ function altGraph(event: KeyEvent) {
 function altDigit(event: KeyEvent) {
   return event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && digitOf(event) !== undefined;
 }
-export function matchesShortcut(event: KeyEvent, key: KeyBinding) {
-  if (key === null) return false;
-  if (/^alt\+[0-9]$/.test(key)) return altDigit(event) && digitOf(event) === key.slice(-1);
-  if (event.altKey) return false;
-  if (/^mod\+[0-9]$/.test(key))
-    return event.ctrlKey !== event.metaKey && !event.shiftKey && !altGraph(event) && digitOf(event) === key.slice(-1);
-  if (key.startsWith("mod+"))
-    return (
-      event.ctrlKey !== event.metaKey &&
-      event.shiftKey === key.startsWith("mod+shift+") &&
-      event.key.toLowerCase() === key.slice(-1)
-    );
-  if (event.ctrlKey || event.metaKey) return false;
-  if (/^(shift\+)?[a-z]$/.test(key))
-    return event.key.toLowerCase() === key.slice(-1) && event.shiftKey === key.startsWith("shift+");
-  return event.key === key;
+export function matchesShortcut(event: KeyEvent, binding: KeyBinding) {
+  const key = parseShortcut(binding);
+  if (!key || event.altKey !== key.altKey || (key.shiftKey !== null && event.shiftKey !== key.shiftKey)) return false;
+  if (key.mod ? event.ctrlKey === event.metaKey : event.ctrlKey || event.metaKey) return false;
+  if ((key.mod || key.altKey) && /[0-9]/.test(key.key))
+    return !(key.mod && altGraph(event)) && digitOf(event) === key.key;
+  return event.key.toLowerCase() === key.key;
 }
 
 export function captureShortcut(event: KeyEvent): { key?: string; error?: string } {
