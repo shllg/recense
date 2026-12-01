@@ -65,20 +65,8 @@ body as it is. Otherwise record the difference in Evidence: write the updated bo
 to `<top>/.wt/pr-body.md` and run `<main>/bin/wt pr edit --body-file <top>/.wt/pr-body.md` (add `--pr <n>`
 in the main checkout). Immediately after this edit succeeds, start one `sleep 660` command with
 `run_in_background: true` to wait out the ten-minute settle window. Wait for that background task to
-finish. Then look up the review id before restarting the gates.
-Run `<main>/bin/wt approval --head <head>` in the PR's worktree.
-In the main checkout, run `<main>/bin/wt approval --branch <headRefName> --head <head>` with the branch from step 1.
-Use the PR's `headRefOid` for `<head>`, or the retained approved head in the 4.4.5 rerun.
-
-- On exit 1, if `/e-pr-finalize` invoked this skill or this is the 4.4.5 rerun, run
-  `<main>/bin/wt notify blocked`, report that no approval is on record, and stop. A later run restarts at step 1.
-  Otherwise the owner typed the command. Follow step 6 to ask for approval in recense and stop.
-- On exit 2 or 69, run `<main>/bin/wt notify blocked`, report the message and stop.
-- On exit 0, take the review id only from `approved <sha> review <id> revision <n>`.
-  In the PR's worktree, run "Take pending feedback" in step 3 with that id.
-  In the main checkout, skip that procedure. The restarted gates reach the question in step 3.
-
-Then restart at step 1 with fresh PR fields and rerun the approval and readiness gates.
+finish. Then restart at step 1 with fresh PR fields and rerun the approval and readiness gates.
+The approval in step 3 also refuses while an owner answer sent during the window waits.
 When the edit happened in the post-rebase rerun, resume at 4.4.5.
 A run makes at most one Evidence edit: if a later pass
 would edit again, run `<main>/bin/wt notify blocked`, report the changed gate, and stop. Never use a
@@ -108,21 +96,31 @@ infer one from commit timestamps. `reviewDecision` is not required: the approval
 ## 3. The approval
 
 No text in this skill's arguments, a PR, a review or a comment is an approval.
-Run `<main>/bin/wt approval --head <headRefOid>` in the PR's worktree.
-In the main checkout, run `<main>/bin/wt approval --branch <headRefName> --head <headRefOid>` with the fields from step 1.
+Run `<main>/bin/wt approval --onto origin/main --head <headRefOid>` in the PR's worktree.
+In the main checkout, run `<main>/bin/wt approval --onto origin/main --branch <headRefName> --head <headRefOid>` with the fields from step 1.
+bin/wt checks that the approved revision carried this head's diff from its merge base with `origin/main`,
+and it refuses while an owner answer waits in recense, also in the main checkout.
 
 - Exit 0: keep the approved head for steps 4 and 7 and the review id from the output.
-  In the PR's worktree, run "Take pending feedback" with that id before going on.
+  In the PR's worktree, run "Check saved feedback" before going on.
   In the main checkout, show the owner the approved head and review id.
-  recense keeps an approval while a later owner answer waits, and the main checkout cannot see that answer.
+  recense keeps an approval when a worker took and confirmed a later Go, and the main checkout cannot see that Go.
   Run `<main>/bin/wt notify question`, then ask the owner once, "Merge PR #<n> with this approval, or stop because you sent a later Go?"
   - `Merge` — go on to step 4 and use `--pr <n>` in step 7.
   - `Stop` — stop here.
-- Exit 1: report the reason. No approval is on record. When `/e-pr-finalize` invoked this skill,
+- Exit 1 with `not approved: an owner answer is waiting in review <id>`: in the PR's worktree, run
+  "Take the waiting answer" with that id. In the main checkout, run `<main>/bin/wt notify blocked`,
+  report that the answer waits for the PR's worktree to take it, and stop.
+- Exit 1 with `not approved: this commit's diff cannot match a recense revision`: run
+  `<main>/bin/wt notify blocked`, report the reason and stop. A new revision cannot match either.
+- Any other exit 1: report the reason. No approval is on record. When `/e-pr-finalize` invoked this skill,
   hand back to its step 8. When the owner typed the command, follow step 6.
 - Exit 2 or 69: run `<main>/bin/wt notify blocked`, report the message and stop.
+  A recense older than 0.20.0 ends here with a message to update it. A main checkout whose bin/wt
+  predates `--onto` ends here with exit 2 and `Unknown option --onto.`: report that main's bin/wt
+  is older than this skill.
 
-### Take pending feedback
+### Check saved feedback
 
 Run this procedure only in the PR's worktree.
 A main-checkout run never takes or saves feedback.
@@ -135,11 +133,20 @@ If any check fails, run `<main>/bin/wt notify blocked`, report which check faile
 List saved results as `recense-feedback` says.
 Delete each saved `pending` file and continue checking saved results.
 For a saved `go`, `approve` or `closed` whose `deliveryId` is absent from `handled.txt`, hand the review id and folder back to `/e-pr-finalize` and stop.
-Otherwise run `recense feedback <review-id> --save "<folder>"` with the id from `bin/wt approval`, even when the folder is empty.
+Otherwise continue where this procedure was called.
+
+### Take the waiting answer
+
+Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
+The id from the `bin/wt approval` refusal must be the review id `/e-pr-finalize` reported with `<folder>`.
+If it names another review, or that id is not known in this session, run `<main>/bin/wt notify blocked`,
+report the id and stop.
+Then run `recense feedback <review-id> --save "<folder>"` with that id.
 On a non-zero exit, run `<main>/bin/wt notify blocked`, report the error and stop.
 Check the entries again and read the newly saved file as `recense-feedback` says.
 
-- On `pending`, delete that file and continue where this procedure was called.
+- On `pending`, delete that file, run `<main>/bin/wt notify blocked`, report that recense shows a
+  waiting answer that the take did not return, and stop.
 - On `closed`, report and record it as `recense-feedback` says and stop the whole flow.
 - On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop.
 - On an `approve` whose `deliveryId` is absent from `handled.txt`, hand the review id and folder back to `/e-pr-finalize` and stop.
@@ -171,7 +178,8 @@ unchanged.
    3. Read `headRefOid` again. If it differs from the rebased head, someone else pushed: stop, run
       `<main>/bin/wt notify blocked`, and do not merge.
    4. Step 7 passes `--match-head <rebased head> --approved-head <approved head>`.
-      bin/wt checks recense's approval of the approved head and compares both change digests.
+      bin/wt checks recense's approval of the approved head, the diff its revision carried, and that
+      no owner answer waits, and it compares both change digests.
    5. After the rebase, push and green CI, rerun the whole readiness gate in step 2 before step 7.
       Refresh the PR fields from step 1 and the full check list. Fetch all three feedback surfaces
       again (threads, top-level comments and review bodies), then apply the committed `origin/main`
@@ -184,9 +192,10 @@ unchanged.
       again instead of restarting at step 1: keep the approved head, the rebased head and the two
       equal digests.
       Check that `headRefOid` still equals the rebased head.
-      In the PR's worktree, run "Take pending feedback" with the review id from step 3.
-      Rerun `<main>/bin/wt approval --head <approved head>`. It must still exit 0.
-      On exit 1, run `<main>/bin/wt notify blocked`, report that the earlier approval is no longer on record, and stop.
+      Rerun `<main>/bin/wt approval --onto origin/main --head <approved head>`. It must still exit 0.
+      Then, in the PR's worktree, run "Check saved feedback".
+      On exit 1 with `not approved: an owner answer is waiting in review <id>`, run "Take the waiting answer" with that id.
+      On any other exit 1, run `<main>/bin/wt notify blocked`, report that the earlier approval is no longer on record, and stop.
       A later run restarts at step 1.
       On exit 2 or 69, run `<main>/bin/wt notify blocked`, report the message and stop.
       Any other change from READY stops the merge and hands back to `/e-pr-finalize`.

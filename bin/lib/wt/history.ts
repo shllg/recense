@@ -26,15 +26,16 @@ import {
   commitSha,
   isFixerBranch,
   issueFromBranch,
+  type Onto,
+  ontoFlag,
   parseFlags,
   refName,
   textArg,
   WtError,
 } from "./validate.ts";
 
+export type { Onto } from "./validate.ts";
 export { changeDigest };
-
-export type Onto = "origin/main" | "main";
 
 export interface RebaseResult {
   result: "up-to-date" | "rebased" | "restacked";
@@ -424,7 +425,7 @@ export function land(
   }
   requirePublic(() => checkPublicChange(top, main, tree, { root: repo.mainRoot, requireTerms: true }));
   const approved = approvedHead ?? matchHead;
-  const approval = readApproval(repo, branch, approved);
+  const approval = readApproval(repo, branch, approved, "main");
   if (!approval.ok) throw new WtError(1, `recense shows no approval of ${approved} on ${branch}: ${approval.reason}.`);
   if (
     approved !== matchHead &&
@@ -463,12 +464,6 @@ export function land(
 
 // ---------------------------------------------------------------------------------------------
 // Commands
-
-function ontoFlag(value: string | boolean | undefined): Onto {
-  if (value === undefined) return "origin/main";
-  if (value === "origin/main" || value === "main") return value;
-  throw new WtError(2, "--onto must be origin/main or main.");
-}
 
 /** Replaces C0 controls, DEL and C1 controls (U+0080 to U+009F): a path must not steer a terminal. */
 function printable(path: string): string {

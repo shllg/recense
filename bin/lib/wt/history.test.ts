@@ -10,6 +10,7 @@ import {
   approvedReview,
   commitFile,
   type Fixture,
+  fixtureReviewDiff,
   gitIn,
   installFakeRecense,
   makeFixture,
@@ -882,7 +883,7 @@ test("land makes one signed commit on main", () =>
     commitFile(wt, "a.txt", "a\n");
     commitFile(wt, "b.txt", "b\n");
     const head = commitFile(wt, "a.txt", "a2\n");
-    installFakeRecense(env, head, [approvedReview("feat-a", head)]);
+    installFakeRecense(env, head, [approvedReview("feat-a", head, fixtureReviewDiff(wt, "main", head))]);
     const wtRepo = resolveRepo(wt);
     const oldMain = gitIn(fx.main, "rev-parse", "main");
     const originMain = gitIn(fx.origin, "rev-parse", "main");
@@ -919,6 +920,26 @@ test("land refuses an unapproved head before writing backup refs or a commit", (
     assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
   }));
 
+test("land refuses a waiting answer or an approved revision without a diff before changing refs", () =>
+  scenario(({ env, fx, repo }) => {
+    const wt = worktree(repo, "feat-a");
+    const head = commitFile(wt, "a.txt", "review me\n");
+    const main = gitIn(fx.main, "rev-parse", "main");
+    const item = approvedReview("feat-a", head, fixtureReviewDiff(wt, "main", head));
+    for (const [review, reason] of [
+      [{ ...item, answerWaiting: true }, `an owner answer is waiting in review ${item.id}`],
+      [approvedReview("feat-a", head), "the approved revision shows no diff"],
+    ] as const) {
+      installFakeRecense(env, head, [review]);
+      assert.throws(() => land(resolveRepo(wt), wt, "feat: a", "", head), {
+        code: 1,
+        message: `recense shows no approval of ${head} on feat-a: ${reason}.`,
+      });
+      assert.equal(gitIn(wt, "for-each-ref", "refs/wt-backup/"), "");
+      assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
+    }
+  }));
+
 for (const override of ["refs/replace", "info/grafts"]) {
   for (const changed of [false, true]) {
     const outcome = changed ? "refuses the changed replay" : "lands the original rebased tree";
@@ -926,7 +947,8 @@ for (const override of ["refs/replace", "info/grafts"]) {
       scenario(async ({ env, fx, repo }) => {
         const wt = worktree(repo, "feat-a");
         const approved = commitFile(wt, "feature.txt", "reviewed\n");
-        installFakeRecense(env, approved, [approvedReview("feat-a", approved)]);
+        const item = approvedReview("feat-a", approved, fixtureReviewDiff(wt, "main", approved));
+        installFakeRecense(env, approved, [item]);
         const main = commitFile(fx.main, "other.txt", "main advanced\n");
         gitIn(wt, "rebase", "main");
         const replay = gitIn(wt, "rev-parse", "HEAD");
@@ -955,6 +977,15 @@ for (const override of ["refs/replace", "info/grafts"]) {
           assert.equal(gitIn(wt, "count-objects", "-v"), objects);
           assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
         } else {
+          const wrong = approvedReview("feat-a", approved, { ...item.approved.diff, digest: "0".repeat(64) });
+          installFakeRecense(env, approved, [wrong]);
+          assert.throws(invoke, {
+            code: 1,
+            message: `recense shows no approval of ${approved} on feat-a: the approved revision shows a different diff than this commit has against main.`,
+          });
+          assert.equal(gitIn(wt, "for-each-ref", "refs/wt-backup/"), "");
+          assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
+          installFakeRecense(env, approved, [item]);
           const out = await capture(invoke);
           assert.ok(out.endsWith(`landed ${gitIn(fx.main, "rev-parse", "main")}\n`));
           assert.equal(gitIn(fx.main, "rev-parse", "main^{tree}"), originalTree);
@@ -1006,7 +1037,7 @@ test("land accepts an ordinary branch starting with recense-fix-", () =>
     const branch = "recense-fix-login-typo";
     const wt = worktree(repo, branch);
     const head = commitFile(wt, "a.txt", "a\n");
-    installFakeRecense(env, head, [approvedReview(branch, head)]);
+    installFakeRecense(env, head, [approvedReview(branch, head, fixtureReviewDiff(wt, "main", head))]);
     const { commit } = land(resolveRepo(wt), wt, "fix: login typo", "", head);
     assert.equal(gitIn(fx.main, "rev-parse", "main"), commit);
   }));
@@ -1054,7 +1085,7 @@ test("land refuses when the main checkout has overlapping uncommitted work", () 
   scenario(({ env, fx, repo }) => {
     const wt = worktree(repo, "feat-a");
     const head = commitFile(wt, "README.md", "from branch\n");
-    installFakeRecense(env, head, [approvedReview("feat-a", head)]);
+    installFakeRecense(env, head, [approvedReview("feat-a", head, fixtureReviewDiff(wt, "main", head))]);
     writeFileSync(join(fx.main, "README.md"), "mine\n");
     const main = gitIn(fx.main, "rev-parse", "main");
     assert.throws(
@@ -1112,7 +1143,7 @@ test("land lands a change to former trusted paths without any prompt", () =>
     const wt = worktree(repo, "feat-a");
     commitFile(wt, "bin/x", "x\n");
     const tip = commitFile(wt, ".claude/skills/y/SKILL.md", "y\n");
-    installFakeRecense(env, tip, [approvedReview("feat-a", tip)]);
+    installFakeRecense(env, tip, [approvedReview("feat-a", tip, fixtureReviewDiff(wt, "main", tip))]);
     const { commit } = land(resolveRepo(wt), wt, "feat: a", "", tip);
     assert.equal(gitIn(fx.main, "rev-parse", "main"), commit);
   }));
@@ -1222,7 +1253,7 @@ test("land lands only the approved head and refuses any other HEAD", () =>
     assert.equal(gitIn(wt, "for-each-ref", "refs/wt-backup/"), "");
     assert.equal(readRegistry(repo).worktrees["feat-a"]?.landedAs, undefined);
     // With the right head, the landed tree is that commit's tree.
-    installFakeRecense(env, current, [approvedReview("feat-a", current)]);
+    installFakeRecense(env, current, [approvedReview("feat-a", current, fixtureReviewDiff(wt, "main", current))]);
     const { commit } = land(wtRepo, wt, "feat: a", "", current);
     assert.equal(gitIn(fx.main, "rev-parse", `${commit}^{tree}`), gitIn(wt, "rev-parse", "HEAD^{tree}"));
   }));
@@ -1258,7 +1289,7 @@ test("a failed signature in land names the backups and changes nothing", () =>
   scenario(({ env, fx, repo }) => {
     const wt = worktree(repo, "feat-a");
     const head = commitFile(wt, "a.txt", "a\n");
-    installFakeRecense(env, head, [approvedReview("feat-a", head)]);
+    installFakeRecense(env, head, [approvedReview("feat-a", head, fixtureReviewDiff(wt, "main", head))]);
     gitIn(wt, "config", "user.signingkey", join(env.root, "no-such-key"));
     const main = gitIn(fx.main, "rev-parse", "main");
     assert.throws(
@@ -1322,7 +1353,7 @@ test("land prints its backups, then landed <sha> as the last line", () =>
   scenario(async ({ env, fx, repo }) => {
     const wt = worktree(repo, "feat-a");
     const head = commitFile(wt, "a.txt", "a\n");
-    installFakeRecense(env, head, [approvedReview("feat-a", head)]);
+    installFakeRecense(env, head, [approvedReview("feat-a", head, fixtureReviewDiff(wt, "main", head))]);
     const bodyFile = join(env.root, "body.md");
     writeFileSync(bodyFile, "Body.\n");
     const wtRepo = resolveRepo(wt);
@@ -1458,7 +1489,7 @@ test("land accepts prose mentioning an issue without a closing instruction", () 
   scenario(({ env, fx, repo }) => {
     const wt = worktree(repo, "feat-a");
     const head = commitFile(wt, "a.txt", "a\n");
-    installFakeRecense(env, head, [approvedReview("feat-a", head)]);
+    installFakeRecense(env, head, [approvedReview("feat-a", head, fixtureReviewDiff(wt, "main", head))]);
     const { commit } = land(resolveRepo(wt), wt, "Fixes see #9", "Body", head);
     assert.equal(gitIn(fx.main, "rev-parse", "main"), commit);
     assert.equal(gitIn(fx.main, "log", "-1", "--format=%s", commit), "Fixes see #9");

@@ -369,12 +369,17 @@ List the current ids in the local hand-off writeup as in step 8.3.
   step 8.3 says, from a `.wt/bundle-diff.json` whose `head` equals that commit. Run
   `<main>/bin/wt notify review-ready` and wait again.
 - `approve`: read the PR again with `gh pr view --repo github.com/<owner>/<name> <n> --json headRefOid,isDraft`.
-  Run `<main>/bin/wt approval --head <headRefOid>` in its worktree.
+  Run `<main>/bin/wt approval --onto origin/main --head <headRefOid>` in its worktree.
   - Exit 0, the PR is not a draft, and the mode in `.wt/worktree.json` is `github`: run
     `/e-pr-merge`, passing the literal review folder `<top>/.wt/review` as a locator.
     `/e-pr-merge` checks the approval itself. Do not ask. Approval does not authorize anything else.
   - Exit 0 on a draft PR: report the approval and stop. Marking it ready is the owner's step.
-  - Exit 1: report the reason and republish the current head as a new revision for a new approval.
+  - Exit 1 with `not approved: an owner answer is waiting in review <id>`: when `<id>` is the review
+    published in step 8, wait again as step 8.6 says and act on that answer. Otherwise run
+    `<main>/bin/wt notify blocked`, report the id and stop.
+  - Exit 1 with `not approved: this commit's diff cannot match a recense revision`: run
+    `<main>/bin/wt notify blocked`, report the reason and stop. A new revision cannot match either.
+  - Any other exit 1: report the reason and republish the current head as a new revision for a new approval.
     Carry the bundle summary and reasons for that head as step 8.3 says, from a
     `.wt/bundle-diff.json` whose `head` equals that head.
   - Exit 2 or 69: run `<main>/bin/wt notify blocked`, report the message and stop.

@@ -3,9 +3,10 @@ import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CommandTable } from "./command.ts";
 import { repoDiagnostic } from "./diagnostics.ts";
+import { reviewDiffDigest } from "./digest.ts";
 import { run } from "./proc.ts";
-import { git, linkedTop, listGitWorktrees, type Repo } from "./repo.ts";
-import { branchName, commitSha, parseFlags, WtError } from "./validate.ts";
+import { git, gitTry, linkedTop, listGitWorktrees, type Repo } from "./repo.ts";
+import { branchName, commitSha, type Onto, ontoFlag, parseFlags, WtError } from "./validate.ts";
 
 function worktreeRoots(repo: Repo): string[] {
   try {
@@ -129,12 +130,19 @@ export function assertRecenseEnv(roots: string[]): void {
   }
 }
 
+interface ReviewDiff {
+  files: number;
+  digest: string;
+}
+
 interface Revision {
+  diff?: ReviewDiff | null;
   revision: number;
   head: string | null;
 }
 
 interface Review {
+  answerWaiting?: boolean | null;
   id: string;
   state: string;
   branch: string | null;
@@ -149,6 +157,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isReviewDiff(value: unknown): value is ReviewDiff | null {
+  return (
+    value === null ||
+    (isRecord(value) &&
+      typeof value.files === "number" &&
+      Number.isSafeInteger(value.files) &&
+      value.files >= 0 &&
+      value.files <= 10_000 &&
+      typeof value.digest === "string" &&
+      /^[0-9a-f]{64}$/.test(value.digest))
+  );
+}
+
 function isRevision(value: unknown): value is Revision | null {
   return (
     value === null ||
@@ -156,7 +177,8 @@ function isRevision(value: unknown): value is Revision | null {
       typeof value.revision === "number" &&
       Number.isSafeInteger(value.revision) &&
       value.revision > 0 &&
-      (value.head === null || typeof value.head === "string"))
+      (value.head === null || typeof value.head === "string") &&
+      (!("diff" in value) || isReviewDiff(value.diff)))
   );
 }
 
@@ -167,6 +189,7 @@ function isReview(value: unknown): value is Review {
     UUID.test(value.id) &&
     (value.branch === null || typeof value.branch === "string") &&
     typeof value.state === "string" &&
+    (!("answerWaiting" in value) || value.answerWaiting === null || typeof value.answerWaiting === "boolean") &&
     isRevision(value.newest) &&
     isRevision(value.approved)
   );
@@ -188,7 +211,20 @@ function parseReviews(stdout: string): Review[] {
 
 type Approval = { ok: true; reviewId: string; revision: number } | { ok: false; reason: string };
 
-export function readApproval(repo: Repo, branch: string, sha: string): Approval {
+function unreportedReview(id: string): WtError {
+  return new WtError(
+    69,
+    `recense did not report the approved diff or a waiting answer for review ${id}: its server or hub predates 0.20.0, or this is a local copy of a review that moved to a hub. Update recense, or check the review on its hub.`,
+  );
+}
+
+function quotedPath(path: string): string {
+  const ascii = path.replace(/[^\x20-\x7e]|["`]/gu, "?");
+  const shortened = ascii.length > 120 ? `${ascii.slice(0, 117)}...` : ascii;
+  return `"${shortened}"`;
+}
+
+export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto): Approval {
   commitSha(sha);
   const roots = worktreeRoots(repo);
   const program = recenseProgram(roots);
@@ -202,7 +238,7 @@ export function readApproval(repo: Repo, branch: string, sha: string): Approval 
       const source = process.env.RECENSE_BIN ? "in RECENSE_BIN" : "on PATH";
       throw new WtError(
         69,
-        `The recense ${source} is too old to report approvals; it needs 0.8.0 or later. Update it, or set RECENSE_BIN.`,
+        `The recense ${source} is too old to report approvals; it needs 0.20.0 or later. Update it.`,
       );
     }
     const first = repoDiagnostic(repo, stderr).split("\n", 1)[0] ?? "";
@@ -211,25 +247,68 @@ export function readApproval(repo: Repo, branch: string, sha: string): Approval 
 
   const matches = parseReviews(stdout).filter((r) => r.approved?.head === sha || r.newest?.head === sha);
   const onBranch = matches.filter((r) => r.branch === branch);
-  for (const { id, state, approved, newest } of onBranch) {
-    if (state === "approved" && approved?.head === sha && newest?.revision === approved.revision) {
-      return { ok: true, reviewId: id, revision: approved.revision };
+  const candidates = onBranch.filter(
+    (r): r is Review & { approved: Revision } =>
+      r.state === "approved" && r.approved?.head === sha && r.newest?.revision === r.approved.revision,
+  );
+  if (onBranch.some((r) => r.answerWaiting === undefined) || candidates.some((r) => r.approved.diff === undefined)) {
+    const source = process.env.RECENSE_BIN ? "in RECENSE_BIN" : "on PATH";
+    throw new WtError(
+      69,
+      `The recense ${source} is too old to report approved diffs and waiting answers; it needs 0.20.0 or later. Update it.`,
+    );
+  }
+  const waiting = candidates.find((r) => r.answerWaiting) ?? onBranch.find((r) => r.answerWaiting);
+  if (waiting) return { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` };
+  const unknownWaiting = onBranch.find((r) => r.answerWaiting === null);
+  if (unknownWaiting) throw unreportedReview(unknownWaiting.id);
+
+  if (!candidates.length) {
+    if (
+      onBranch.some(({ approved, newest }) => approved?.head === sha && newest && newest.revision > approved.revision)
+    ) {
+      return { ok: false, reason: "a newer revision was published after the approval" };
     }
+    if (onBranch.some((r) => r.newest?.head === sha)) return { ok: false, reason: "published, not approved" };
+    if (matches.length && !onBranch.length)
+      return { ok: false, reason: "the review of this commit names another branch" };
+    return { ok: false, reason: "no review of this commit" };
   }
-  if (
-    onBranch.some(({ approved, newest }) => approved?.head === sha && newest && newest.revision > approved.revision)
-  ) {
-    return { ok: false, reason: "a newer revision was published after the approval" };
-  }
-  if (onBranch.some((r) => r.newest?.head === sha)) return { ok: false, reason: "published, not approved" };
-  if (matches.length && !onBranch.length)
-    return { ok: false, reason: "the review of this commit names another branch" };
-  return { ok: false, reason: "no review of this commit" };
+
+  const unknownDiff = candidates.find((r) => r.approved.diff === null);
+  if (unknownDiff) throw unreportedReview(unknownDiff.id);
+  const withFiles = candidates.filter((r) => r.approved.diff && r.approved.diff.files > 0);
+  if (!withFiles.length) return { ok: false, reason: "the approved revision shows no diff" };
+
+  const cwd = repo.callerTop ?? repo.mainRoot;
+  const commit = gitTry(repo, ["cat-file", "-t", sha], { cwd });
+  if (commit.code !== 0 || commit.stdout !== "commit")
+    throw new WtError(69, `The commit ${sha} is not available locally. Run bin/wt fetch.`);
+  const baseRef = onto === "main" ? "refs/heads/main" : "refs/remotes/origin/main";
+  const base = gitTry(repo, ["merge-base", baseRef, sha], { cwd });
+  if (base.code !== 0 || !/^[0-9a-f]{40}$/.test(base.stdout))
+    throw new WtError(69, `bin/wt found no merge base of ${sha} with ${onto}.`);
+
+  const expected = reviewDiffDigest(repo, base.stdout, sha);
+  if (expected === null)
+    return {
+      ok: false,
+      reason: "this commit's diff cannot match a recense revision: it has a path recense cannot show",
+    };
+  const match = withFiles.find((r) => r.approved.diff?.digest === expected.digest);
+  if (match) return { ok: true, reviewId: match.id, revision: match.approved.revision };
+  if (expected.withoutContent !== null)
+    return {
+      ok: false,
+      reason: `this commit's diff cannot match a recense revision: ${quotedPath(expected.withoutContent)} is binary or large, and recense may record it without its bytes`,
+    };
+  return { ok: false, reason: `the approved revision shows a different diff than this commit has against ${onto}` };
 }
 
 export const commands: CommandTable = {
   approval: ({ repo, args }) => {
-    const { flags } = parseFlags(args, { branch: "string", head: "string" });
+    const { flags } = parseFlags(args, { branch: "string", head: "string", onto: "string" });
+    const onto = ontoFlag(flags.onto);
     let branch: string;
     let sha: string;
     if (repo.callerTop === repo.mainRoot) {
@@ -245,7 +324,7 @@ export const commands: CommandTable = {
       branch = repo.callerBranch;
       sha = typeof flags.head === "string" ? flags.head : git(repo, ["rev-parse", "HEAD"], { cwd: top });
     }
-    const result = readApproval(repo, branch, sha);
+    const result = readApproval(repo, branch, sha, onto);
     if (!result.ok) {
       process.stdout.write(`not approved: ${result.reason}\n`);
       return 1;
