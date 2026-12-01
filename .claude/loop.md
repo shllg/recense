@@ -157,9 +157,10 @@ Use the survey's PR `items` when matching workers and claims.
 Free slots: three minus the workers (rows with an `issue` field). A worker waiting on the owner's
 review still holds its slot, so open reviews never pile up past three.
 
-For each free slot, take the next `pickable` issue from `bin/wt issues` in its order (bugs first,
-then `P0`, `P1`, `P2`, then the oldest). Skip an issue the journal still holds: a `started` line
-without `merged`, or a `spawn-failed` line the owner has not cleared.
+For each free slot, take the next `pickable` issue from `bin/wt issues` in its order (`P0`, `P1`,
+`P2`; within a priority, issues `ready` for more than seven days first, then bugs, improvements,
+features and unlabelled issues, each oldest `ready` first). Skip an issue the journal still
+holds: a `started` line without `merged`, or a `spawn-failed` line the owner has not cleared.
 
 1. **Collision check.** Read the candidate with `<main>/bin/wt issue show <n>` and each active
    worker's issue with `<main>/bin/wt issue show <n> --taken`, never the files in its worktree. A

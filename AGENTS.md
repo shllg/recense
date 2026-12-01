@@ -14,12 +14,13 @@ it is not. `docs/architecture.md` describes how it is built.
 
 ## What to do next
 
-New work comes as GitHub issues. `bin/wt issues` prints the queue in pick order: bugs first, then
-`P0`, `P1`, `P2`, then the oldest. Only an issue the owner labelled `ready`, with no open blocker, is
-picked up. A bare `/loop` or `/loop /e-loop` in the main checkout works the queue
-(`.claude/loop.md`); `/e-issue` files new issues. When asked "what now?", "what's next?" or
-similar, give the next pickable issue. When none is pickable, say so and point to the plan; do not
-invent work.
+New work comes as GitHub issues. `bin/wt issues` prints the queue in pick order: `P0`, `P1`, `P2`.
+Within a priority, an issue `ready` for more than seven days comes first, oldest first; then bugs,
+improvements, features and unlabelled issues, each oldest `ready` first. Only an issue the owner
+labelled `ready`, with no open blocker, is picked up. A bare `/loop` or `/loop /e-loop` in the main
+checkout works the queue (`.claude/loop.md`); `/e-issue` files new issues. When asked "what now?",
+"what's next?" or similar, give the next pickable issue. When none is pickable, say so and point to
+the plan; do not invent work.
 
 ## Layout
 

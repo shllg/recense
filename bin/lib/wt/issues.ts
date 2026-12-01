@@ -423,19 +423,26 @@ export function evaluateIssue(
   };
   return { row, readyAt: approval.readyAt, titleOwned: approval.titleOwned };
 }
-export function scanIssues(repo: Repo): IssueRow[] {
+
+const OVERDUE_MS = 7 * 24 * 60 * 60 * 1000;
+const kindRank = { bug: 0, improvement: 1, feature: 2, "-": 3 };
+
+export function scanIssues(repo: Repo, now: number = Date.now()): IssueRow[] {
   const fetched = pages(repo, QUERY, "issues");
   const claims = takenClaims(repo);
   return fetched
-    .map(({ data, owner, label }) => ({
-      row: evaluateIssue(data, owner, claims, label).row,
-      createdAt: date(data.createdAt),
-    }))
+    .map(({ data, owner, label }) => {
+      const { row, readyAt } = evaluateIssue(data, owner, claims, label);
+      const createdAt = date(data.createdAt);
+      const waitStart = readyAt === null ? createdAt : date(readyAt);
+      return { row, waitStart, overdue: now - waitStart > OVERDUE_MS };
+    })
     .sort(
       (a, b) =>
-        Number(b.row.kind === "bug") - Number(a.row.kind === "bug") ||
         a.row.priority.localeCompare(b.row.priority) ||
-        a.createdAt - b.createdAt ||
+        Number(b.overdue) - Number(a.overdue) ||
+        (a.overdue ? 0 : kindRank[a.row.kind] - kindRank[b.row.kind]) ||
+        a.waitStart - b.waitStart ||
         a.row.number - b.row.number,
     )
     .map(({ row }) => ({

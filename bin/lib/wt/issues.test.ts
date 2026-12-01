@@ -65,7 +65,7 @@ test("issues trust only the latest ready event, then blockers, then taken branch
         readyIssue(6, { blockedBy: { nodes: [{ number: 90, state: "CLOSED" }], pageInfo: { hasNextPage: false } } }),
       ]),
     );
-    const rows = scanIssues(repo);
+    const rows = scanIssues(repo).sort((a, b) => a.number - b.number);
     assert.deepEqual(
       rows.map((r) => r.status),
       ["untrusted", "blocked", "pickable", "untrusted", "untrusted", "pickable"],
@@ -130,47 +130,104 @@ test("issues detect local, registered, live origin, and PR heads with an exact i
     assert.ok(calls.some((c) => c.some((a) => a.includes("closingIssuesReferences"))));
   }));
 
-test("issues order bugs first, then priority, age and number and tidy terminal titles", () =>
+function queuedIssue(number: number, readyAt: string, ...names: string[]) {
+  return readyIssue(number, {
+    labels: labels(...names),
+    timelineItems: timeline(issueEvent("owner", "LabeledEvent", readyAt)),
+  });
+}
+
+test("issues order by priority, overdue wait, fresh kind, ready time and number, and tidy terminal titles", () =>
   scenario(async ({ env, fx, repo }) => {
-    const old = "2025-01-01T00:00:00Z";
+    const now = Date.parse("2026-01-20T00:00:00Z");
     installFake(
       env,
       "gh",
       issueRules([
-        readyIssue(8, { labels: labels("P2"), createdAt: old }),
-        readyIssue(7, { labels: labels("improvement") }),
-        readyIssue(6, { labels: labels("feature", "P1"), createdAt: old }),
-        readyIssue(5, { labels: labels("feature", "P0") }),
-        readyIssue(4, { labels: labels("bug", "P2"), title: "Bad\u001b title\u0085\u2028here" }),
-        readyIssue(3, { labels: labels("bug", "P1"), createdAt: old }),
-        readyIssue(2, { labels: labels("bug"), createdAt: old }),
-        readyIssue(1, { labels: labels("bug", "P0") }),
+        { ...queuedIssue(11, "2026-01-04T00:00:00Z", "bug", "P2"), title: "Bad\u001b title\u0085\u2028here" },
+        queuedIssue(10, "2026-01-16T00:00:00Z"),
+        { ...queuedIssue(3, "2026-01-19T00:00:00Z", "feature"), createdAt: "2025-01-01T00:00:00Z" },
+        queuedIssue(2, "2026-01-19T00:00:00Z", "feature"),
+        queuedIssue(4, "2026-01-17T00:00:00Z", "feature"),
+        queuedIssue(5, "2026-01-18T00:00:00Z", "improvement"),
+        queuedIssue(6, "2026-01-19T00:00:00Z", "bug"),
+        queuedIssue(7, "2026-01-06T00:00:00Z", "bug", "P1"),
+        queuedIssue(8, "2026-01-04T00:00:00Z", "feature", "P1"),
+        queuedIssue(9, "2026-01-16T00:00:00Z", "feature", "P0"),
+        queuedIssue(1, "2026-01-18T00:00:00Z", "bug", "P0"),
       ]),
     );
-    const rows = scanIssues(repo);
+    const rows = scanIssues(repo, now);
     assert.deepEqual(
       rows.map((r) => r.number),
-      [1, 2, 3, 4, 5, 6, 7, 8],
+      [1, 9, 8, 7, 6, 5, 4, 2, 3, 10, 11],
     );
-    assert.equal(rows[6]?.kind, "improvement");
-    assert.equal(rows[7]?.kind, "-");
-    assert.equal(rows[6]?.priority, "P1");
+    assert.equal(rows[5]?.kind, "improvement");
+    assert.equal(rows[9]?.kind, "-");
+    assert.equal(rows[5]?.priority, "P1");
+    const cliRows = scanIssues(repo);
+    const expectedCliOrder = [9, 1, 8, 7, 10, 4, 5, 2, 3, 6, 11];
+    assert.deepEqual(
+      cliRows.map((r) => r.number),
+      expectedCliOrder,
+    );
     const out = await runWt(join(fx.main, "bin/wt"), ["issues"], { cwd: fx.main });
     assert.equal(out.code, 0, out.stderr);
-    assert.equal(out.stdout, `${formatIssues(rows)}\n`);
+    assert.equal(out.stdout, `${formatIssues(cliRows)}\n`);
     assert.match(out.stdout, /^#1 {2}bug {2}P0 {2}pickable {2}Fix review pane/m);
     assert.doesNotMatch(out.stdout, /[^\P{Cc}\n]|[\p{Zl}\p{Zp}]/u);
     const json = await runWt(join(fx.main, "bin/wt"), ["issues", "--json"], { cwd: fx.main });
     assert.equal(json.code, 0, json.stderr);
+    const jsonRows: { number: number }[] = JSON.parse(json.stdout);
     assert.deepEqual(
-      JSON.parse(json.stdout),
-      rows.map((row) =>
+      jsonRows.map((r) => r.number),
+      expectedCliOrder,
+    );
+    assert.deepEqual(
+      jsonRows,
+      cliRows.map((row) =>
         row.status === "untrusted" ? { number: row.number, status: row.status, reason: row.reason, title: null } : row,
       ),
     );
     assert.deepEqual(
       Object.keys(rows[0] ?? {}).sort(),
       ["number", "title", "url", "kind", "priority", "status", "reason", "blockedBy", "branch"].sort(),
+    );
+  }));
+
+test("issues use creation time for queue order when the ready event is missing", () =>
+  scenario(({ env, repo }) => {
+    installFake(
+      env,
+      "gh",
+      issueRules([
+        readyIssue(1, { createdAt: "2026-01-08T00:00:00Z", timelineItems: timeline() }),
+        queuedIssue(2, "2026-01-12T00:00:00Z"),
+        queuedIssue(3, "2026-01-04T00:00:00Z"),
+      ]),
+    );
+    const rows = scanIssues(repo, Date.parse("2026-01-20T00:00:00Z"));
+    assert.deepEqual(
+      rows.map((r) => r.number),
+      [3, 1, 2],
+    );
+  }));
+
+test("issues become overdue one millisecond after seven days ready", () =>
+  scenario(({ env, repo }) => {
+    installFake(
+      env,
+      "gh",
+      issueRules([
+        queuedIssue(1, "2026-01-19T00:00:00Z", "bug"),
+        queuedIssue(2, "2026-01-13T00:00:00Z", "feature"),
+        queuedIssue(3, "2026-01-12T23:59:59.999Z", "feature"),
+      ]),
+    );
+    const rows = scanIssues(repo, Date.parse("2026-01-20T00:00:00Z"));
+    assert.deepEqual(
+      rows.map((r) => r.number),
+      [3, 1, 2],
     );
   }));
 
