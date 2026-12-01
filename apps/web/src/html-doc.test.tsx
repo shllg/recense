@@ -2,7 +2,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FilePath, type HtmlDocChanges, LIMITS, type ThreadView } from "@recense/contract";
+import { FilePath, type HtmlDocChanges, LIMITS, SHORTCUT_DEFAULTS, type ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
@@ -13,6 +13,7 @@ import * as mermaidColors from "./components/reading/mermaid-colors.ts";
 import { draftKey } from "./lib/drafts.ts";
 import { type DocNavigation, FrameToParent, ParentToFrame } from "./lib/frame-messages.ts";
 import { defaultLayout, type LayoutPreferences, layoutStore } from "./lib/layout-store.ts";
+import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { selectCustomTheme, setThemePick, startThemeSync, themeColors } from "./lib/theme.ts";
 import { CommentSurface } from "./test/comment-surface.tsx";
 import { customTheme } from "./test/themes.ts";
@@ -29,6 +30,8 @@ const thread: ThreadView = {
   placement: { status: "placed", location: { kind: "html-span", path, start: 4, end: 9 } },
   comments: [{ id, author: "user", body: "Private synthetic comment", sent: true, sentOn: 1 }],
 };
+const keyC = { key: "c", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false };
+const commenting = (wide: boolean) => ({ type: "recense:commenting", enabled: true, key: wide ? keyC : null });
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -37,6 +40,7 @@ beforeEach(() => {
   layoutStore.update(defaultLayout);
   window.dispatchEvent(new StorageEvent("storage", { key: null }));
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  client.setQueryDefaults(["settings"], { enabled: false });
   fetchMock = vi.fn(async () => Response.json({ threadId: id, commentId: id }, { status: 201 }));
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -295,13 +299,17 @@ test.each(
   expect(post.mock.calls).toEqual([
     [layoutMessage(initialWide), "*"],
     ...(look === "recense" ? [[{ type: "recense:theme", mode: "light", scales: {}, tokens: {} }, "*"]] : []),
+    [commenting(initialWide), "*"],
     [{ type: "recense:highlight", anchors: [] }, "*"],
     [{ type: "recense:docs", paths: [path] }, "*"],
     [{ type: "recense:goto", heading: 0, label: "Part", fraction: 0.5 }, "*"],
   ]);
   post.mockClear();
   resize(!initialWide);
-  expect(post.mock.calls).toEqual([[layoutMessage(!initialWide), "*"]]);
+  expect(post.mock.calls).toEqual([
+    [layoutMessage(!initialWide), "*"],
+    [commenting(!initialWide), "*"],
+  ]);
   fireEvent.load(frame);
   post.mockClear();
   resize(initialWide);
@@ -319,6 +327,7 @@ test.each(
   expect(nextPost.mock.calls).toEqual([
     [layoutMessage(!initialWide), "*"],
     ...(look === "recense" ? [[{ type: "recense:theme", mode: "light", scales: {}, tokens: {} }, "*"]] : []),
+    [commenting(!initialWide), "*"],
     [{ type: "recense:highlight", anchors: [] }, "*"],
     [{ type: "recense:docs", paths: [path] }, "*"],
     [{ type: "recense:goto", heading: 0, label: "Part", fraction: 0.5 }, "*"],
@@ -517,6 +526,7 @@ test.each(["custom", undefined] as const)("%s look never receives colours or the
   view.message({ type: "recense:ready" });
   expect(view.post.mock.calls.map(([message]) => message.type)).toEqual([
     "recense:layout",
+    "recense:commenting",
     "recense:highlight",
     "recense:docs",
   ]);
@@ -751,6 +761,159 @@ test("closed strict message schemas enforce every contract limit", () => {
     expect(FrameToParent.safeParse({ type: "recense:navigate", path: "other.html", fragment }).success).toBe(true);
 });
 
+test("commenting follows the binding and read-only state of a ready frame", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const ui = (readOnly: boolean) => (
+    <QueryClientProvider client={client}>
+      <ReadOnlyReview value={readOnly}>
+        <FrameContent values={[]} />
+      </ReadOnlyReview>
+    </QueryClientProvider>
+  );
+  const view = render(ui(false), { wrapper: CommentSurface });
+  const frame = frameByTitle();
+  const post = vi.fn();
+  Object.defineProperty(frame, "contentWindow", { value: { postMessage: post } });
+  const message = (data: unknown) =>
+    fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+  message({ type: "recense:ready" });
+  expect(post).toHaveBeenCalledWith(commenting(true), "*");
+  post.mockClear();
+  const setKey = (value: string | null) =>
+    act(() => {
+      const commands = Object.fromEntries(
+        Object.entries(SHORTCUT_DEFAULTS).map(([name, key]) => [name, { value: key }]),
+      );
+      client.setQueryData(["settings"], { keys: { commands: { ...commands, "thread.comment": { value } } } });
+    });
+  setKey("shift+r");
+  const rebound = { ...commenting(true), key: { ...keyC, key: "r", shiftKey: true } };
+  await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(rebound, "*"));
+  message({ type: "recense:pick", ...anchor });
+  view.rerender(ui(true));
+  expect(post).toHaveBeenCalledWith({ ...rebound, enabled: false }, "*");
+  message({ type: "recense:pick", ...anchor });
+  message({ type: "recense:comment" });
+  expect(screen.queryByText("1 paragraph picked")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  setKey(null);
+  await waitFor(() => expect(post).toHaveBeenCalledWith({ ...rebound, enabled: false, key: null }, "*"));
+});
+
+test("only the ready frame can propose, withdraw or act on its current offer", () => {
+  const { frame, message, post } = mount();
+  const pick = { type: "recense:pick", ...anchor };
+  const unpick = { type: "recense:unpick" };
+  const comment = { type: "recense:comment" };
+  const button = () => screen.queryByRole("button", { name: "Comment" });
+  const composer = () => screen.queryByRole("textbox", { name: "Comment" });
+  fireEvent.load(frame);
+  for (const data of [pick, unpick, comment]) message(data);
+  expect(button()).toBeNull();
+  expect(composer()).toBeNull();
+  message({ type: "recense:ready" });
+  message(comment);
+  message(pick, window);
+  message({ ...pick, extra: true });
+  expect(button()).toBeNull();
+  expect(composer()).toBeNull();
+  message(pick);
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  expect(screen.getByText(anchor.quote, { selector: "bdi" })).toBeTruthy();
+  for (const data of [unpick, comment]) {
+    message(data, window);
+    message({ ...data, extra: true });
+  }
+  message({ type: "recense:deselect" });
+  expect(button()).toBeTruthy();
+  expect(composer()).toBeNull();
+  message(unpick);
+  expect(button()).toBeNull();
+  message({ type: "recense:anchor", ...anchor });
+  message(unpick);
+  expect(screen.getByText("Text selected")).toBeTruthy();
+  message(pick);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(post).toHaveBeenLastCalledWith({ type: "recense:clear-selection" }, "*");
+  expect(button()).toBeNull();
+  message(pick);
+  fireEvent.pointerUp(document.body, { pointerType: "touch" });
+  expect(button()).toBeNull();
+  message(pick);
+  fireEvent.load(frame);
+  for (const data of [pick, unpick, comment]) message(data);
+  expect(button()).toBeNull();
+  expect(composer()).toBeNull();
+});
+
+test("a second ready frame cannot use or withdraw the first frame's offer", () => {
+  render(
+    <QueryClientProvider client={client}>
+      <FrameContent values={[]} />
+      <HtmlDocFrame
+        reviewId={id}
+        revision={2}
+        changedBlocks={[]}
+        path="other.html"
+        contentUrl="/content/sample/other.html"
+        threads={[]}
+      />
+    </QueryClientProvider>,
+    { wrapper: CommentSurface },
+  );
+  const first = frameByTitle();
+  const second = screen.getByTitle("other.html") as HTMLIFrameElement;
+  const message = (frame: HTMLIFrameElement, data: unknown) =>
+    fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+  for (const frame of [first, second]) {
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage: vi.fn() } });
+    message(frame, { type: "recense:ready" });
+  }
+  message(first, { type: "recense:pick", ...anchor });
+  message(second, { type: "recense:comment" });
+  message(second, { type: "recense:unpick" });
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  message(first, { type: "recense:comment" });
+  expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
+});
+
+test.each(["button", "frame"])("Comment from the %s opens a draft for the picked HTML span", (method) => {
+  const { message, post } = mount();
+  message({ type: "recense:ready" });
+  act(() => {
+    message({ type: "recense:pick", ...anchor });
+    if (method === "frame") message({ type: "recense:comment" });
+  });
+  if (method === "button") fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  expect(post).toHaveBeenCalledWith({ type: "recense:clear-selection" }, "*");
+  expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Picked passage" } });
+  expect(localStorage.getItem(draftKey(id, thread.target))).toBe("Picked passage");
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test("frame comment messages enforce exact fields and span limits", () => {
+  const valid = commenting(true);
+  for (const message of [valid, { ...valid, key: null }, { ...valid, enabled: false }])
+    expect(ParentToFrame.parse(message)).toEqual(message);
+  for (const message of [
+    { ...valid, extra: 1 },
+    { ...valid, enabled: 1 },
+    { ...valid, key: { ...keyC, extra: 1 } },
+    { ...valid, key: { ...keyC, key: "C" } },
+    { ...valid, key: { ...keyC, altKey: 0 } },
+  ])
+    expect(ParentToFrame.safeParse(message).success).toBe(false);
+  for (const invalid of [
+    { quote: "" },
+    { quote: "x".repeat(2001) },
+    { prefix: "x".repeat(33) },
+    { suffix: "x".repeat(33) },
+  ])
+    expect(FrameToParent.safeParse({ type: "recense:pick", ...anchor, ...invalid }).success).toBe(false);
+});
+
 test("layout messages accept exactly the legacy shape or all three valid preferences", () => {
   const full = { type: "recense:layout", wide: true, width: "comfortable", prose: 16, code: 13 };
   for (const wide of [true, false]) {
@@ -806,6 +969,7 @@ test("the drawer includes this doc's unplaced threads without offering a frame j
 test("parent fragment changes and Reload establish fresh baselines; unexpected loads still lock the frame", () => {
   const { fragment: navigateFragment, frame, message } = mount();
   fireEvent.load(frame);
+  message({ type: "recense:ready" });
   message({ type: "recense:anchor", ...anchor });
   expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
   const original = frame;
@@ -857,6 +1021,7 @@ test.each([false, true])("opening a doc fragment replaces an earlier thread scro
 });
 test("only this frame proposes anchors; composer freezes the quote and only reviewer save creates a thread", async () => {
   const { frame, message } = mount();
+  message({ type: "recense:ready" });
   message({ type: "recense:anchor", ...anchor }, window);
   message({ type: "recense:anchor", ...anchor, quote: "x".repeat(2001) });
   expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
@@ -896,6 +1061,7 @@ test("the frame selection uses the shared bar and Cancel clears it in the frame"
 
 test("only the current frame can retire its selection prompt", () => {
   const { message } = mount();
+  message({ type: "recense:ready" });
   message({ type: "recense:anchor", ...anchor });
   const prompt = screen.getByRole("button", { name: "Comment" });
   message({ type: "recense:deselect" }, window);
@@ -1023,6 +1189,7 @@ describe("pressing Comment", () => {
 
   test("Cancel retires the selection prompt until the frame proposes a new anchor", () => {
     const { message } = mount();
+    message({ type: "recense:ready" });
     message({ type: "recense:anchor", ...anchor });
     openSelection();
     expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
@@ -1050,6 +1217,7 @@ describe("pressing Comment", () => {
         }
         expect(screen.queryByRole("dialog", { name: "Comments" })).toBeNull();
       };
+      message({ type: "recense:ready" });
       message({ type: "recense:anchor", ...anchor });
       openSelection();
       fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Keep this draft" } });
@@ -1073,6 +1241,7 @@ describe("pressing Comment", () => {
 
   test("a frame deselection during a press immediately hides the button", () => {
     const { message } = mount();
+    message({ type: "recense:ready" });
     message({ type: "recense:anchor", ...anchor });
     fireEvent.pointerDown(screen.getByRole("button", { name: "Comment" }), mouse);
     message({ type: "recense:deselect" });

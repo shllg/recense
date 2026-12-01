@@ -11,7 +11,7 @@ import {
 } from "react";
 
 type Offer = { quote: string; cancel: () => void } & (
-  | { kind: "pick"; blockId: string; comment: () => void; error?: never }
+  | { kind: "pick"; blockId?: string; comment: () => void; error?: never }
   | { kind: "selection"; error?: never; comment: () => void }
   | { kind: "selection"; error: string; comment?: never }
 );
@@ -19,25 +19,39 @@ type Surface = RefObject<HTMLElement | null>;
 type OwnedOffer = Offer & { owner: Surface };
 type CommentOffers = {
   state: { offer: OwnedOffer | null };
-  actions: { show: (offer: OwnedOffer) => void; clear: (owner: Surface, kind?: Offer["kind"]) => void };
+  actions: {
+    current: () => OwnedOffer | null;
+    show: (offer: OwnedOffer) => void;
+    clear: (owner: Surface, kind?: Offer["kind"]) => void;
+  };
   meta: { bar: RefObject<HTMLElement | null>; guardUntil: RefObject<number>; mouseHeld: RefObject<boolean> };
 };
 
 // Read-only samples render the same readers outside a review.
 const CommentContext = createContext<CommentOffers>({
   state: { offer: null },
-  actions: { show() {}, clear() {} },
+  actions: { current: () => null, show() {}, clear() {} },
   meta: { bar: { current: null }, guardUntil: { current: 0 }, mouseHeld: { current: false } },
 });
 
 export function CommentOfferProvider({ children }: { children: ReactNode }) {
-  const [offer, show] = useState<OwnedOffer | null>(null);
+  const [offer, setOffer] = useState<OwnedOffer | null>(null);
+  // Frame messages can arrive back to back before React renders the next bar.
+  const latest = useRef<OwnedOffer | null>(null);
+  const current = useCallback(() => latest.current, []);
+  const show = useCallback((next: OwnedOffer | null) => {
+    latest.current = next;
+    setOffer(next);
+  }, []);
   const bar = useRef<HTMLElement>(null);
   const guardUntil = useRef(0);
   const mouseHeld = useRef(false);
-  const clear = useCallback((owner: Surface, kind?: Offer["kind"]) => {
-    show((current) => (current?.owner === owner && (!kind || current.kind === kind) ? null : current));
-  }, []);
+  const clear = useCallback(
+    (owner: Surface, kind?: Offer["kind"]) => {
+      if (latest.current?.owner === owner && (!kind || latest.current.kind === kind)) show(null);
+    },
+    [show],
+  );
   useEffect(() => {
     const down = (event: PointerEvent) => {
       mouseHeld.current = event.pointerType === "mouse";
@@ -56,7 +70,9 @@ export function CommentOfferProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   return (
-    <CommentContext value={{ state: { offer }, actions: { show, clear }, meta: { bar, guardUntil, mouseHeld } }}>
+    <CommentContext
+      value={{ state: { offer }, actions: { current, show, clear }, meta: { bar, guardUntil, mouseHeld } }}
+    >
       {children}
     </CommentContext>
   );
@@ -70,7 +86,11 @@ export function useCommentSurface(owner: Surface) {
     actions,
     meta,
   } = useCommentOffers();
-  const { show, clear } = actions;
+  const { current, show, clear } = actions;
+  const currentOffer = useCallback(() => {
+    const value = current();
+    return value?.owner === owner ? value : null;
+  }, [current, owner]);
   const dismiss = useCallback((kind?: Offer["kind"]) => clear(owner, kind), [owner, clear]);
   const propose = useCallback(
     (next: Offer) => {
@@ -90,5 +110,5 @@ export function useCommentSurface(owner: Surface) {
       dismiss();
     };
   }, [owner, dismiss]);
-  return { offer: offer?.owner === owner ? offer : null, propose, dismiss, ...meta };
+  return { offer: offer?.owner === owner ? offer : null, currentOffer, propose, dismiss, ...meta };
 }

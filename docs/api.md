@@ -1326,13 +1326,34 @@ no further messages or commands are accepted until a parent-initiated reload or 
 navigating to another doc under the current doc's key still returns 404 and triggers that state.
 Other frame messages carry ready notifications, proposed quotes, quote highlights and thread
 scroll requests; saving a comment requires the reviewer's explicit action.
+
+After layout on each ready, and whenever the setting changes, the parent sends
+`{ type: "recense:commenting", enabled: boolean, key }`. The bridge starts disabled.
+Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
+Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
+from `!` to `~`, with letters lowercase), and booleans `ctrlKey`, `metaKey`, `altKey` and
+`shiftKey`. For an unmodified punctuation or digit binding, `shiftKey` can be null to match
+the produced character with either Shift state. Modified digits match the digit row when the
+browser supplies a key code. The bridge ignores a message with extra or invalid fields in full.
+
+A selection proposes `{ type: "recense:anchor", quote, prefix, suffix }`. A touch, pen or
+keyboard paragraph pick proposes `{ type: "recense:pick", quote, prefix, suffix }` with the same
+normalized text and limits (2000 UTF-16 units for the quote, 32 on either side). Longer
+paragraphs end the quote before a split surrogate pair and take the suffix from that boundary.
+Both strict messages offer Comment in the app. A selection replaces a pick.
+`{ type: "recense:unpick" }` withdraws only the sending frame's pick.
+`{ type: "recense:comment" }` invokes Comment on that frame's current offer and opens the composer.
+Both messages carry only their type. The parent accepts these messages only after the current
+frame is ready. The reviewer saves the comment in the app.
+
 When its selection can no longer take a comment, the frame sends the strict message
-`{ type: "recense:deselect" }` with no other fields, and the parent hides the comment bar.
+`{ type: "recense:deselect" }` with no other fields, and the parent withdraws that frame's selection offer.
 The parent hides the bar and sends the strict message `{ type: "recense:clear-selection" }` with no
 other fields when the reviewer presses or taps the app outside both the doc frame and the comment
 bar (even before the frame's first quote arrives), moves focus to a text field in the app,
 or selects text in the app while the bar shows. Cancel and Comment also send this message.
-The bridge clears the frame selection on receipt. A touch scroll sends nothing.
+The bridge clears both the selection and the paragraph pick on receipt, without reporting an unpick.
+A touch scroll sends nothing.
 
 After each `recense:ready`, the parent sends `recense:layout` first, before highlights, doc paths or
 position restore. The message schema accepts exactly two strict shapes, with no extra fields:

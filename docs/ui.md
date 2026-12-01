@@ -344,6 +344,9 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 - Writeup, Markdown docs and comment bodies arrive as sanitized HTML; only `BlockView.tsx` puts
   them on the page. HTML docs show only in their sandboxed frame; Mermaid draws in its own
   frames.
+- In an HTML doc, a tap or keyboard focus picks a paragraph inside the frame. The bridge tints
+  it with 5 % of its text colour. The same comment bar outside the frame quotes its first words.
+  Links and controls keep their own tap actions.
 - App CSS never reaches into a frame. An HTML pub gets recense's look by default; only
   `<meta name="recense-look" content="custom">` opts out. A doc in recense's look gets
   `styles/pub.css` (built into `pub-frame.css` from the same tokens) and follows the Light, Dark
@@ -363,7 +366,7 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 - A composite widget is one tab stop with arrow keys: Tabs, SegmentedControl and RadioGroup
   (arrows, Home, End), Menu. A resize handle is `role="separator"` with `aria-valuenow`: Left and
   Right move 16 px, 64 px with Shift; Home and End go to the limits; Enter resets.
-- The pickable paragraphs in a reader share one Tab stop. Keyboard focus picks the paragraph and keeps
+- The pickable paragraphs in a reader or HTML doc frame share one Tab stop. Keyboard focus picks the paragraph and keeps
   the focus ring. Up and Down move the pick and focus. C comments on the pick or text selection.
   Esc clears it and leaves focus in place.
 - Overlays keep focus inside. A Dialog focuses its `data-autofocus` button, a Sheet its content or

@@ -15,8 +15,10 @@ import { useLayoutPreferences } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { loadReadingPosition, saveReadingPosition } from "../../lib/reading-position.ts";
+import { frameCommentKey } from "../../lib/shortcuts.ts";
 import { pickedTheme, themeColors, useResolvedTheme, useThemeState } from "../../lib/theme.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
+import { useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -75,6 +77,8 @@ export function HtmlDocFrame({
   const checkedRepoUrl = parsedRepo.success ? parsedRepo.data : undefined;
   const readOnly = useReadOnlyReview();
   const phone = useLayout() === "phone";
+  const binding = useShortcutKeys()["thread.comment"];
+  const commentBinding = phone ? null : binding;
   const wide = useMedia("(min-width: 768px)");
   const { readingWidth, proseSize, codePx, changes: level } = useLayoutPreferences();
   const recenseLook = look === "recense";
@@ -108,7 +112,7 @@ export function HtmlDocFrame({
   ) as ReturnType<typeof listDrafts>;
   const frame = useRef<HTMLIFrameElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const { offer, propose, dismiss, bar } = useCommentSurface(root);
+  const { offer, currentOffer, propose, dismiss, bar } = useCommentSurface(root);
   const loads = useRef(0);
   const gone = useRef(false);
   const [away, setAway] = useState(false);
@@ -117,7 +121,7 @@ export function HtmlDocFrame({
   const readyNow = useRef(false);
   const repoSent = useRef(false);
   const [ready, setReady] = useState(0);
-  const hasSelectionTarget = offer?.kind === "selection";
+  const hasOffer = offer !== null;
   const [formTarget, setFormTarget] = useState<HtmlSpanTarget | null>(null);
   const composing = formTarget !== null;
   const [show, setShow] = useState<HtmlNavigation>();
@@ -202,7 +206,8 @@ export function HtmlDocFrame({
     if (readOnly) return;
     // A touch selection may still be settling in the frame before its first anchor arrives.
     const onPointerUp = (event: PointerEvent) => {
-      if (event.target instanceof Node && bar.current?.contains(event.target)) return;
+      if (event.target === frame.current || (event.target instanceof Node && bar.current?.contains(event.target)))
+        return;
       retireSelection();
     };
     const onFocusIn = (event: FocusEvent) => {
@@ -224,7 +229,7 @@ export function HtmlDocFrame({
     };
   }, [readOnly, retireSelection, bar]);
   useEffect(() => {
-    if (readOnly || !hasSelectionTarget) return;
+    if (readOnly || !hasOffer) return;
     const onSelectionChange = () => {
       if (document.activeElement === frame.current) return;
       const selection = document.getSelection();
@@ -232,10 +237,10 @@ export function HtmlDocFrame({
     };
     document.addEventListener("selectionchange", onSelectionChange);
     return () => document.removeEventListener("selectionchange", onSelectionChange);
-  }, [readOnly, hasSelectionTarget, retireSelection, bar]);
+  }, [readOnly, hasOffer, retireSelection, bar]);
   useLayoutEffect(() => {
-    if (hasSelectionTarget && (readOnly || composerOpen || (composing && commentsOpen))) retireSelection();
-  }, [hasSelectionTarget, readOnly, composerOpen, composing, commentsOpen, retireSelection]);
+    if (hasOffer && (readOnly || composerOpen || (composing && commentsOpen))) retireSelection();
+  }, [hasOffer, readOnly, composerOpen, composing, commentsOpen, retireSelection]);
   const markAway = useCallback(() => {
     gone.current = true;
     readyNow.current = false;
@@ -292,12 +297,18 @@ export function HtmlDocFrame({
           index: kept.indexOf(clicked),
         });
       } else if (parsed.data.type === "recense:navigate") onNavigate?.(parsed.data);
-      else if (parsed.data.type === "recense:deselect") dismiss();
+      else if (!readyNow.current) return;
+      else if (parsed.data.type === "recense:deselect") dismiss("selection");
+      else if (parsed.data.type === "recense:unpick") dismiss("pick");
       else if (!readOnly && !composerOpen && !(composing && commentsOpen)) {
+        if (parsed.data.type === "recense:comment") {
+          currentOffer()?.comment?.();
+          return;
+        }
         const { quote, prefix, suffix } = parsed.data;
         const target: HtmlSpanTarget = { kind: "html-span", path, quote, prefix, suffix };
         propose({
-          kind: "selection",
+          kind: parsed.data.type === "recense:pick" ? "pick" : "selection",
           quote,
           cancel: retireSelection,
           comment: () => {
@@ -325,6 +336,7 @@ export function HtmlDocFrame({
     reading,
     onPosition,
     markAway,
+    currentOffer,
     propose,
     dismiss,
     retireSelection,
@@ -340,6 +352,9 @@ export function HtmlDocFrame({
   useEffect(() => {
     if (ready && recenseLook) post({ type: "recense:theme", mode, ...JSON.parse(colors) });
   }, [ready, recenseLook, mode, colors, post]);
+  useEffect(() => {
+    if (ready) post({ type: "recense:commenting", enabled: !readOnly, key: frameCommentKey(commentBinding) });
+  }, [ready, readOnly, commentBinding, post]);
   useEffect(() => {
     if (!ready || !readyNow.current || gone.current || repoSent.current || !checkedRepoUrl) return;
     post({ type: "recense:repo", url: checkedRepoUrl });

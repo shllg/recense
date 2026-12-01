@@ -32,8 +32,9 @@ import { glossary, markTerms, readGlossary } from "./glossary.ts";
 import { collectStructure } from "./headings.ts";
 import { imageGallery } from "./images.ts";
 import { issueLinks, linkIssues } from "./issues.ts";
+import { clearPick, commenting, listenForPicks } from "./pick.ts";
 import { goTo, holdPosition, onScroll, releasePin, schedulePosition, scroll, scrollTo } from "./position.ts";
-import { capture, highlight, ranges } from "./selection.ts";
+import { capture, clearSelection, hasSelection, highlight, ranges } from "./selection.ts";
 import { theme } from "./theme.ts";
 
 addLayoutFallback();
@@ -71,6 +72,7 @@ listen(window, "message", (event) => {
     }, changed);
   } else if (data.type === "recense:changed") changed(data);
   else if (data.type === "recense:diagram") placeDiagram(data);
+  else if (data.type === "recense:commenting") commenting(data);
   else if (data.type === "recense:theme") theme(data);
   else if (data.type === "recense:goto") goTo(data);
   else if (data.type === "recense:repo") linkIssues(data);
@@ -78,10 +80,10 @@ listen(window, "message", (event) => {
     docs.clear();
     for (const path of data.paths) if (typeof path === "string") docs.add(path);
   } else if (data.type === "recense:highlight" && Array.isArray(data.anchors)) highlight(data.anchors);
-  else if (data.type === "recense:clear-selection") {
+  else if (data.type === "recense:clear-selection" && Object.keys(data).length === 1) {
     hideQuietLabel();
-    const selection = dom(window.Document.prototype, "getSelection", document);
-    if (selection) dom(window.Selection.prototype, "removeAllRanges", selection);
+    clearPick();
+    clearSelection();
   } else if (data.type === "recense:scroll" && typeof data.threadId === "string") {
     const range = ranges.get(data.threadId);
     if (range) {
@@ -93,18 +95,23 @@ listen(window, "message", (event) => {
     }
   }
 });
-listen(document, "mouseup", capture);
+listenForPicks();
+function captureSelection(event?: Event) {
+  if (hasSelection()) clearPick(true);
+  capture(event);
+}
+listen(document, "mouseup", captureSelection);
 for (const type of ["pointerdown", "pointerover", "pointerout", "pointerup"] as const)
   listen(document, type, onChangePointer, { capture: true, passive: true });
 for (const type of ["pointercancel", "click", "keydown"] as const) listen(document, type, resumeChangeFocus, true);
 for (const type of ["focusin", "focusout"] as const) listen(document, type, onChangeFocus, true);
 listen(window, "blur", hideQuietLabel);
-listen(document, "keyup", capture);
+listen(document, "keyup", captureSelection);
 // Touch selections fire no mouseup or keyup; selectionchange covers them and handle drags.
 let settle = 0;
 listen(document, "selectionchange", () => {
   window.clearTimeout(settle);
-  settle = window.setTimeout(capture, 200);
+  settle = window.setTimeout(captureSelection, 200);
 });
 function fragmentTarget(fragment: string, link: Element) {
   const root = dom(window.Node.prototype, "getRootNode", link);

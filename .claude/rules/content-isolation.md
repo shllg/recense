@@ -42,10 +42,13 @@ with the reviewer's session can send instructions to the waiting agent in the re
 - The content path never reads cookies. Its key names one HTML doc of one revision, and it serves
   only that doc and its listed assets (one exception: `api-and-auth.md`).
 - Frame messages: the parent accepts a message only when `event.source` is that frame's
-  `contentWindow` and it parses with the contract's limits. A proposed anchor is shown to the
-  reviewer and saved only by the reviewer. The parent posts only that doc's quotes into the
-  frame, never comment bodies. A link to another doc arrives as `recense:navigate`; the parent opens
-  only a doc of the same revision, in that doc's own section. No doc script runs, so only recense's
+  `contentWindow` and it parses with the contract's limits. After ready, `recense:commenting` enables
+  picks and supplies the comment key. A selection (`recense:anchor`) or paragraph pick
+  (`recense:pick`) proposes an anchor shown to and saved only by the reviewer. `recense:unpick`
+  withdraws that frame's pick. `recense:comment` carries no payload and opens the composer
+  only for the parent's current offer from that frame. `recense:clear-selection` clears both.
+  The parent posts only that doc's quotes into the frame, never comment bodies. A link to another
+  doc arrives as `recense:navigate`; the parent opens only a doc of the same revision, in that doc's own section. No doc script runs, so only recense's
   own code can send. After a load the parent did not cause, the parent accepts nothing from the
   frame until it reloads it. `doc-navigation.md` adds `recense:goto` and `recense:position`.
 - A doc's own scripts never run: no inline script, event handler, `javascript:` URL or script

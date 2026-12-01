@@ -54,6 +54,9 @@ to it. Any change here needs `recense-security-reviewer`.
   one of two fixed start tags, never writes the raw query and never overrides a light-only doc.
   The bridge validates every key and value and ignores the whole message on any invalid entry; it
   sets only `data-theme` on the root and one constructed stylesheet in layer `recense`.
+- When commenting is enabled, the bridge may set `tabindex="0"` on one paragraph candidate
+  and `data-recense-picked` on the element it picked. It tracks both elements itself. One
+  constructed pick stylesheet in layer `recense` gives the pick its tint and keyboard focus ring.
 - Diagrams: after ready, the bridge sends `recense:diagrams` with only the text of HTML
   `pre.mermaid` elements and of HTML `pre` elements whose only element child is a
   `code.language-mermaid` (at most 50, each up to 50,000 characters, 1,000,000 in all), a mode and a

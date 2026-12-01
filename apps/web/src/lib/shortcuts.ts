@@ -1,5 +1,7 @@
 import { type KeyBinding, SHORTCUT_DEFAULTS, type ShortcutCommand } from "@recense/contract";
 
+import type { FrameCommentKey } from "./frame-messages.ts";
+
 export const shortcutCommands = Object.keys(SHORTCUT_DEFAULTS) as ShortcutCommand[];
 export const jumpCommands: ShortcutCommand[] = [
   "inbox.jump1",
@@ -111,6 +113,20 @@ type KeyEvent = Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" |
   code?: string;
   getModifierState?: (key: "AltGraph") => boolean;
 };
+
+export function frameCommentKey(binding: KeyBinding, platform = navigator.platform): FrameCommentKey | null {
+  if (binding === null) return null;
+  const mod = binding.startsWith("mod+");
+  const mac = /Mac|iPhone|iPad|iPod/.test(platform);
+  return {
+    key: binding.slice(-1),
+    ctrlKey: mod && !mac,
+    metaKey: mod && mac,
+    altKey: binding.startsWith("alt+"),
+    // For bare punctuation and digits the produced character decides, on every keyboard layout.
+    shiftKey: binding.length === 1 && !/[a-z]/.test(binding) ? null : binding.includes("shift+"),
+  };
+}
 
 export function digitOf(event: Pick<KeyEvent, "key" | "code">): string | undefined {
   if (event.code) return event.code.length === 6 && /^Digit[0-9]$/.test(event.code) ? event.code.slice(-1) : undefined;

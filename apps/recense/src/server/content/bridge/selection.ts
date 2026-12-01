@@ -117,11 +117,20 @@ function model() {
   }
   return { text, range, boundary };
 }
+const getSelection = () => dom(window.Document.prototype, "getSelection", document);
+export function hasSelection() {
+  const selection = getSelection();
+  return !!selection && !read(window.Selection.prototype, "isCollapsed", selection);
+}
+export function clearSelection() {
+  const selection = getSelection();
+  if (selection) dom(window.Selection.prototype, "removeAllRanges", selection);
+}
 const deselect = () => post({ type: "recense:deselect" });
 export function capture(event?: Event) {
   // The glossary card is recense's own: events and selections inside it never become comment anchors.
   if (card && event && dom(window.Event.prototype, "composedPath", event).includes(card.host)) return;
-  const selection = dom(window.Document.prototype, "getSelection", document);
+  const selection = getSelection();
   if (
     !selection ||
     read(window.Selection.prototype, "isCollapsed", selection) ||
@@ -146,6 +155,10 @@ export function capture(event?: Event) {
     !dom(window.Node.prototype, "contains", body(), read(window.Range.prototype, "endContainer", range))
   )
     return deselect();
+  if (!proposeQuote(range, "recense:anchor")) deselect();
+}
+
+export function proposeQuote(range: Range, type: "recense:pick" | "recense:anchor") {
   const value = model();
   let start = value.boundary(
     read(window.Range.prototype, "startContainer", range),
@@ -160,14 +173,19 @@ export function capture(event?: Event) {
   const selected = value.text.slice(start, end);
   start += selected.length - selected.trimStart().length;
   end -= selected.length - selected.trimEnd().length;
+  if (type === "recense:pick" && end - start > FRAME_LIMITS.quoteChars) {
+    end = start + FRAME_LIMITS.quoteChars;
+    if (/[\uD800-\uDBFF]/.test(value.text.charAt(end - 1)) && /[\uDC00-\uDFFF]/.test(value.text.charAt(end))) end--;
+  }
   const quote = value.text.slice(start, end);
-  if (!quote || quote.length > FRAME_LIMITS.quoteChars) return deselect();
+  if (!quote || quote.length > FRAME_LIMITS.quoteChars) return false;
   post({
-    type: "recense:anchor",
+    type,
     quote,
     prefix: value.text.slice(Math.max(0, start - FRAME_LIMITS.prefixSuffixChars), start),
     suffix: value.text.slice(end, end + FRAME_LIMITS.prefixSuffixChars),
   });
+  return true;
 }
 export let lastAnchors: Anchor[] | undefined;
 export function highlight(anchors: Anchor[]) {
