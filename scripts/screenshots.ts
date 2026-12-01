@@ -4,14 +4,13 @@
 // the CLI, and a Chromium profile. No child inherits the parent environment, the browser reaches
 // only the sealed origin, and the real recense server and state are never touched. The guards live in
 // ./screenshots/safety.ts and are covered by scripts/screenshots.test.ts.
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { writeImages } from "./screenshots/images.ts";
 import { type Page, PHONE } from "./screenshots/browser.ts";
 import { type ScreenshotDemo, startSealedDemo } from "./screenshots/demo.ts";
-import { assertOutputFolder, canonicalPath, filterPng } from "./screenshots/safety.ts";
-import { assertLightShots, captureView } from "./screenshots/themes.ts";
+import { writeShotSet } from "./screenshots/images.ts";
+import { captureView } from "./screenshots/themes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const checkout = resolve(here, "..");
@@ -162,13 +161,7 @@ async function capture(
   await captureView(desktop, "doc-desktop", shots);
 
   browser.check();
-  assertLightShots(shots);
-  // Filter every picture first, then replace the whole set or nothing (see images.ts).
-  const filtered = Object.entries(shots).map(([name, bytes]) => [name, filterPng(bytes)] as const);
-  assertOutputFolder(out, realStateDirs, canonicalPath);
-  mkdirSync(out, { recursive: true });
-  assertOutputFolder(out, realStateDirs, canonicalPath);
-  writeImages(out, filtered);
+  writeShotSet(out, shots, realStateDirs);
   console.log(`Wrote ${Object.keys(shots).length} screenshots to ${out}`);
   await browser.close();
 }

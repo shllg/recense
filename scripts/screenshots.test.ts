@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { BLOCK_SOCKETS, Browser, DESKTOP, Page, PHONE, SOCKET_BLOCKED_URLS } from "./screenshots/browser.ts";
 import { applyFixture, MAIN_TOPICS, mainWriteup } from "./screenshots/content.ts";
-import { writeImages } from "./screenshots/images.ts";
+import { writeImages, writeShotSet } from "./screenshots/images.ts";
 import {
   acceptsLoopbackConnection,
   assertInsideRoot,
@@ -334,7 +334,7 @@ test("the output folder may not overlap real state, also through a symlink", (t)
 });
 
 function runnerSource(): string {
-  return ["./screenshots.ts", "./screenshots/demo.ts", "./screenshots/sealed.ts"]
+  return ["./screenshots.ts", "./screenshots/demo.ts", "./screenshots/sealed.ts", "./screenshots/images.ts"]
     .map((file) => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
 }
 
@@ -663,7 +663,12 @@ function completeShots(): Record<string, Buffer> {
     "send-desktop.png", "inbox-desktop.png", "inbox-phone.png", "review-desktop.png", "review-phone.png", "doc-desktop.png",
     "inbox-phone-light.png", "review-desktop-light.png", "review-phone-light.png",
   ];
-  return Object.fromEntries(names.map((name) => [name, Buffer.alloc(0)]));
+  // One opaque black pixel.
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  return Object.fromEntries(names.map((name) => [name, png]));
 }
 
 test("the light shot check accepts the six dark shots and three light twins", () => {
@@ -694,11 +699,37 @@ test("the light shot check names unexpected light shots", () => {
   assert.throws(() => assertLightShots(shots), /unexpected doc-desktop-light\.png/);
 });
 
-test("the runner checks light shots before writing images", () => {
+function shotSetPaths(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "recense-shot-set-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return { root, out: join(root, "images"), realStateDirs: [join(root, "state")] };
+}
+
+for (const missing of ["inbox-phone-light.png", "review-phone.png"]) {
+  test(`writeShotSet leaves the output folder uncreated when ${missing} is missing`, (t) => {
+    const { root, out, realStateDirs } = shotSetPaths(t);
+    const shots = completeShots();
+    delete shots[missing];
+    assert.throws(() => writeShotSet(out, shots, realStateDirs), {
+      message: `Invalid screenshot set: missing ${missing}`,
+    });
+    assert.deepEqual(readdirSync(root), []);
+  });
+}
+
+test("writeShotSet writes exactly the six dark shots and three light twins", (t) => {
+  const { out, realStateDirs } = shotSetPaths(t);
+  const shots = completeShots();
+  const names = Object.keys(shots).sort();
+  writeShotSet(out, shots, realStateDirs);
+  assert.deepEqual(readdirSync(out).sort(), names);
+  for (const name of names) assert.deepEqual(readFileSync(join(out, name)), shots[name]);
+});
+
+test("the runner delegates screenshot output to writeShotSet", () => {
   const runner = readFileSync(new URL("./screenshots.ts", import.meta.url), "utf8");
-  assert.match(runner, /import\s*\{[^}]*\bassertLightShots\b[^}]*\}\s*from\s*"\.\/screenshots\/themes\.ts"/);
-  const check = runner.indexOf("assertLightShots(shots)");
-  assert(check >= 0 && check < runner.indexOf("writeImages("));
+  assert.match(runner, /\bwriteShotSet\s*\(/);
+  assert.doesNotMatch(runner, /import\s*\{[^}]*\bwriteImages\b[^}]*\}\s*from\s*["']\.\/screenshots\/images\.ts["']/);
 });
 
 test("the light views in the runner match the manifest and their dark twins", () => {
