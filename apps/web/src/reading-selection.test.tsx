@@ -313,6 +313,24 @@ test.each([undefined, "docs/seed.md"])(
   },
 );
 
+test("a pending save from a paragraph pick keeps focus in the field the reviewer moved to", async () => {
+  vi.useRealTimers();
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const { paragraphs, container } = touchReader();
+  const otherField = container.appendChild(document.createElement("input"));
+  tap(required(paragraphs[0]));
+  fireEvent.click(screen.getByRole("button", promptName));
+  const editor = screen.getByRole("textbox", { name: "Comment" });
+  fireEvent.change(editor, { target: { value: "Review these seeds" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  act(() => otherField.focus());
+  await act(async () => pending.resolve(Response.json({ threadId: id, commentId: id }, { status: 201 })));
+  await waitFor(() => expect(editor.isConnected).toBe(false));
+  expect(document.activeElement).toBe(otherField);
+});
+
 test("taps move or clear the pick and leave links, scrolling and mouse input alone", () => {
   const linked = { ...second, text: "plant seeds", html: '<p>plant <a href="#seeds">seeds</a></p>' };
   const { paragraphs, getByTestId } = touchReader([{ key: "overview", blocks: [block, linked] }]);

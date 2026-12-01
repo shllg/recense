@@ -1346,13 +1346,14 @@ Both strict messages offer Comment in the app when the prefix, quote and suffix 
 exactly once in the normalized doc text, counting overlaps. Otherwise the bridge sends only
 `{ type: "recense:ambiguous" }`, clears its pick tint and preserves the text selection. The bar
 asks the reviewer to select a longer passage and offers Cancel. A selection replaces a pick.
-`{ type: "recense:unpick" }` withdraws only the sending frame's pick.
+`{ type: "recense:unpick" }` withdraws only the sending frame's ordinary `recense:pick` offer.
 `{ type: "recense:comment" }` invokes Comment on that frame's current offer and opens the composer.
 Both messages carry only their type. The parent accepts these messages only after the current
 frame is ready. The reviewer saves the comment in the app.
 
-When its selection can no longer take a comment, the frame sends the strict message
-`{ type: "recense:deselect" }` with no other fields, and the parent withdraws that frame's selection offer.
+When its selection can no longer take a comment, the frame sends `{ type: "recense:deselect" }`
+with no other fields to withdraw its selection offer. The frame sends the same message to withdraw
+the error offer after `recense:ambiguous`, whether a paragraph pick or a text selection caused it.
 The parent hides the bar and sends the strict message `{ type: "recense:clear-selection" }` with no
 other fields when the reviewer presses or taps the app outside both the doc frame and the comment
 bar (even before the frame's first quote arrives), moves focus to a text field in the app,

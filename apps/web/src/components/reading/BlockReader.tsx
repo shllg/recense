@@ -18,7 +18,7 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
-import { Composer } from "../threads/Composer.tsx";
+import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
 import { useAgentNoteRefs } from "./agent-note-refs.ts";
 import { Block } from "./Block.tsx";
 import type { ThreadJump } from "./BlockThreads.tsx";
@@ -328,7 +328,7 @@ export function BlockReader({
     setFormTarget(null);
     dismiss();
     // On phones Sheet restores focus after its focus trap unmounts.
-    if (!phone) focusReadingTarget(returnFocus());
+    if (!phone && canRestoreInlineFocus(editorWrapper.current)) focusReadingTarget(returnFocus());
   };
   const composer = !readOnly && formTarget && (
     <Composer
