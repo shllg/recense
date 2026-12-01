@@ -26,7 +26,7 @@ import {
   saveDraft,
   subscribeDrafts,
 } from "../../lib/drafts.ts";
-import { hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
+import { hidesThreadQuote, hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
 import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
@@ -149,8 +149,7 @@ export function ThreadCard({
   const resolved = thread.state === "resolved";
   const collapsed = collapse && resolved;
   const hiddenLocation = location?.kind === "writeup-span" && hidesWriteupBlock(location.blockId);
-  const hideQuote =
-    hiddenLocation || (thread.target.kind === "writeup-span" && hidesWriteupBlock(thread.target.blockId));
+  const hideQuote = hidesThreadQuote(thread.target, thread.placement);
   const quote = hideQuote ? null : "quote" in thread.target ? (
     <p className={`em-thread-quote${replyInFooter ? " line-clamp-2" : ""}`}>
       <mark>{thread.target.quote}</mark>
@@ -306,6 +305,7 @@ export function ThreadCard({
                   reviewId={reviewId}
                   revision={revision}
                   target={thread.target}
+                  placement={thread.placement}
                   topics={topics}
                   threadId={thread.id}
                   onSaved={closeReply}
@@ -423,6 +423,7 @@ function Comment({
             reviewId={reviewId}
             revision={revision}
             target={thread.target}
+            placement={thread.placement}
             topics={topics}
             commentId={comment.id}
             onCancel={() => {
