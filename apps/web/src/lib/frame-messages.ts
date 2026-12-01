@@ -97,8 +97,26 @@ const gallery = empty
   .refine(
     ({ images }) => images.reduce((total, image) => total + image.path.length + image.caption.length, 0) <= 1_000_000,
   );
+const modifier = FileView.shape.hasOld;
+const commentKey = empty
+  .extend({
+    key: FileView.shape.mediaType
+      .length(1)
+      .regex(/^[!-~]$/)
+      .refine((key) => key === key.toLowerCase()),
+    mod: modifier,
+    altKey: modifier,
+    shiftKey: modifier.nullable(),
+  })
+  .refine((key) => key.shiftKey !== null || (!/[a-z]/.test(key.key) && !key.mod && !key.altKey));
+export type FrameCommentKey = typeof commentKey._output;
+
 export const FrameToParent = span
   .extend({ type: literal("recense:anchor") })
+  .or(span.extend({ type: literal("recense:pick") }))
+  .or(empty.extend({ type: literal("recense:ambiguous") }))
+  .or(empty.extend({ type: literal("recense:unpick") }))
+  .or(empty.extend({ type: literal("recense:comment") }))
   .or(empty.extend({ type: literal("recense:ready") }))
   .or(empty.extend({ type: literal("recense:deselect") }))
   .or(empty.extend({ type: literal("recense:issue"), number: ThreadView.shape.createdOn.max(ISSUE_REFS.maxNumber) }))
@@ -116,6 +134,7 @@ export type DocNavigation = Extract<typeof FrameToParent._output, { type: "recen
 export const ParentToFrame = empty
   .extend({ type: literal("recense:highlight"), anchors: span.extend({ threadId }).array() })
   .or(empty.extend({ type: literal("recense:clear-selection") }))
+  .or(empty.extend({ type: literal("recense:commenting"), enabled: modifier, key: commentKey.nullable() }))
   .or(empty.extend({ type: literal("recense:repo"), url: RepoUrl }))
   .or(HtmlDocChanges.safeExtend({ type: literal("recense:changed"), level: ChangeLevel.optional() }).strict())
   .or(diagramResult.extend(diagramAddress))

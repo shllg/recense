@@ -252,12 +252,13 @@ test("approved review limits include both bounds and reject invalid values", () 
 
 test("comment stepping defaults, enum order and documented commands agree", () => {
   const commands = Object.keys(SHORTCUT_DEFAULTS);
-  expect(commands.slice(commands.indexOf("file.toggleViewed") + 1, commands.indexOf("file.toggleViewed") + 3)).toEqual([
+  expect(commands.slice(commands.indexOf("file.toggleViewed") + 1, commands.indexOf("file.toggleViewed") + 4)).toEqual([
     "thread.next",
     "thread.previous",
+    "thread.comment",
   ]);
   expect(ShortcutCommand.options).toEqual(commands);
-  expect(SHORTCUT_DEFAULTS).toMatchObject({ "thread.next": ".", "thread.previous": "," });
+  expect(SHORTCUT_DEFAULTS).toMatchObject({ "thread.next": ".", "thread.previous": ",", "thread.comment": "c" });
   const api = readFileSync(new URL("../../../docs/api.md", import.meta.url), "utf8");
   for (const [command, key] of Object.entries(SHORTCUT_DEFAULTS)) {
     expect(api).toContain(`| \`${command}\` | \`${key}\` |`);

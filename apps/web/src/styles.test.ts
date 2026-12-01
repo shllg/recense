@@ -82,8 +82,11 @@ test("a hovered or focused source line number keeps the opaque surface under its
   }
 });
 
-test("a picked reading block has an offset outline and keeps its reading background", () => {
+test("a reading block with an open composer keeps its offset outline", () => {
   const css = readFileSync(join(webSource, "styles/reading.css"), "utf8");
+  expect(declarationsFor(css, ".em-reading-block[data-picked]")).toMatch(
+    /background: color-mix\(in oklch, var\(--fg-reading\) 5%, transparent\);/,
+  );
   const rule = declarationsFor(css, ".em-reading-block[data-commenting]");
   expect(rule).toContain("outline: 1px solid var(--mark-line);");
   expect(rule).toContain("outline-offset: 4px;");

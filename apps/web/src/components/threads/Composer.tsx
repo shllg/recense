@@ -22,9 +22,9 @@ import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 
-function canRestoreInlineFocus(form: HTMLFormElement | null | undefined) {
+export function canRestoreInlineFocus(composer: HTMLElement | null | undefined) {
   const active = document.activeElement;
-  return !active || active === document.body || !!form?.contains(active);
+  return !active || active === document.body || !!composer?.contains(active);
 }
 
 export function Composer(props: Parameters<typeof WritableComposer>[0]) {

@@ -1,5 +1,7 @@
 import { type KeyBinding, SHORTCUT_DEFAULTS, type ShortcutCommand } from "@recense/contract";
 
+import type { FrameCommentKey } from "./frame-messages.ts";
+
 export const shortcutCommands = Object.keys(SHORTCUT_DEFAULTS) as ShortcutCommand[];
 export const jumpCommands: ShortcutCommand[] = [
   "inbox.jump1",
@@ -47,6 +49,7 @@ export const shortcutLabels: Record<ShortcutCommand, string> = {
   "file.toggleViewed": "Mark the current file viewed or not viewed",
   "thread.next": "Next comment",
   "thread.previous": "Previous comment",
+  "thread.comment": "Comment on the picked paragraph or selection",
   "review.instructions": "Write the Send instructions",
   "review.approve": "Approve",
   "review.snooze": "Snooze",
@@ -111,6 +114,17 @@ type KeyEvent = Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" |
   getModifierState?: (key: "AltGraph") => boolean;
 };
 
+export function parseShortcut(binding: KeyBinding): FrameCommentKey | null {
+  if (binding === null) return null;
+  return {
+    key: binding.slice(-1),
+    mod: binding.startsWith("mod+"),
+    altKey: binding.startsWith("alt+"),
+    // For bare punctuation and digits the produced character decides, on every keyboard layout.
+    shiftKey: binding.length === 1 && !/[a-z]/.test(binding) ? null : binding.includes("shift+"),
+  };
+}
+
 export function digitOf(event: Pick<KeyEvent, "key" | "code">): string | undefined {
   if (event.code) return event.code.length === 6 && /^Digit[0-9]$/.test(event.code) ? event.code.slice(-1) : undefined;
   return event.key.length === 1 && /^[0-9]$/.test(event.key) ? event.key : undefined;
@@ -123,22 +137,13 @@ function altGraph(event: KeyEvent) {
 function altDigit(event: KeyEvent) {
   return event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && digitOf(event) !== undefined;
 }
-export function matchesShortcut(event: KeyEvent, key: KeyBinding) {
-  if (key === null) return false;
-  if (/^alt\+[0-9]$/.test(key)) return altDigit(event) && digitOf(event) === key.slice(-1);
-  if (event.altKey) return false;
-  if (/^mod\+[0-9]$/.test(key))
-    return event.ctrlKey !== event.metaKey && !event.shiftKey && !altGraph(event) && digitOf(event) === key.slice(-1);
-  if (key.startsWith("mod+"))
-    return (
-      event.ctrlKey !== event.metaKey &&
-      event.shiftKey === key.startsWith("mod+shift+") &&
-      event.key.toLowerCase() === key.slice(-1)
-    );
-  if (event.ctrlKey || event.metaKey) return false;
-  if (/^(shift\+)?[a-z]$/.test(key))
-    return event.key.toLowerCase() === key.slice(-1) && event.shiftKey === key.startsWith("shift+");
-  return event.key === key;
+export function matchesShortcut(event: KeyEvent, binding: KeyBinding) {
+  const key = parseShortcut(binding);
+  if (!key || event.altKey !== key.altKey || (key.shiftKey !== null && event.shiftKey !== key.shiftKey)) return false;
+  if (key.mod ? event.ctrlKey === event.metaKey : event.ctrlKey || event.metaKey) return false;
+  if ((key.mod || key.altKey) && /[0-9]/.test(key.key))
+    return !(key.mod && altGraph(event)) && digitOf(event) === key.key;
+  return event.key.toLowerCase() === key.key;
 }
 
 export function captureShortcut(event: KeyEvent): { key?: string; error?: string } {

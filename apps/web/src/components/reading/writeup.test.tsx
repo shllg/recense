@@ -1,4 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+
 import {
   type FileView,
   OTHER_TOPIC,
@@ -17,6 +18,7 @@ import { setChangeLevel } from "../../lib/layout-store.ts";
 import { ReadOnlyReview } from "../../lib/read-only-review.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor } from "../../lib/selection.ts";
+import { CommentSurface } from "../../test/comment-surface.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { BlockReader } from "./BlockReader.tsx";
 import { BlockView } from "./BlockView.tsx";
@@ -82,7 +84,9 @@ let fetchMock: ReturnType<typeof vi.fn>;
 function mount(ui: React.ReactNode) {
   return render(
     <QueryClientProvider client={client}>
-      <ToastProvider>{ui}</ToastProvider>
+      <ToastProvider>
+        <CommentSurface>{ui}</CommentSurface>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -264,7 +268,7 @@ test.each(["title", "summary"] as const)("mouse selection on the topic %s saves 
   const { element } = selectTopic(container, part);
   expect(element.hasAttribute("data-block-id")).toBe(false);
   fireEvent.mouseUp(element);
-  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
   expect(await saveTopicComment()).toEqual({
     kind: "topic",
     slug: topic.slug,
@@ -297,9 +301,9 @@ test.each(["title", "summary"] as const)(
     const { container } = topicReader();
     const { node, selection } = selectTopic(container, part);
     document.dispatchEvent(new Event("selectionchange"));
-    expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
     act(() => void vi.advanceTimersByTime(250));
-    const prompt = screen.getByRole("button", { name: "Comment on selection" });
+    const prompt = screen.getByRole("button", { name: "Comment" });
     expect(fireEvent.pointerDown(prompt, { pointerType: "touch" })).toBe(false);
     selection.collapse(node, 0);
     document.dispatchEvent(new Event("selectionchange"));
@@ -336,7 +340,7 @@ test.each(["paragraph", "summary"])("selection from a topic title to a %s report
   selection.addRange(range);
   fireEvent.mouseUp(element);
   expect(screen.getByText("Select text within one paragraph").getAttribute("role")).toBe("status");
-  expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
 });
 
 test("blast radius text has no comment anchor", () => {
@@ -348,7 +352,7 @@ test("blast radius text has no comment anchor", () => {
   range.selectNodeContents(blast);
   window.getSelection()?.addRange(range);
   fireEvent.mouseUp(blast);
-  expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
 });
 
 test("whole-topic and quoted threads share the title chip when folded and both count", () => {
@@ -658,7 +662,7 @@ test.each(["writeup", "doc"])(
     range.setEnd(text, 5);
     window.getSelection()?.addRange(range);
     fireEvent.mouseUp(button);
-    expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
     fireEvent.click(button);
     expect(container.querySelectorAll("[data-commenting]")).toHaveLength(1);
     expect(changed?.hasAttribute("data-commenting")).toBe(true);

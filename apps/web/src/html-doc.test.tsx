@@ -1,18 +1,25 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FilePath, type HtmlDocChanges, LIMITS, type ThreadView } from "@recense/contract";
+import { FilePath, type HtmlDocChanges, LIMITS, SHORTCUT_DEFAULTS, type ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterContextProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { HtmlDocFrame } from "./components/reading/HtmlDocFrame.tsx";
 import { DIAGRAM_DRAW_TIMEOUT_MS } from "./components/reading/MermaidBlock.tsx";
 import * as mermaidColors from "./components/reading/mermaid-colors.ts";
+import * as commentOffers from "./lib/comment-offer.tsx";
 import { draftKey } from "./lib/drafts.ts";
 import { type DocNavigation, FrameToParent, ParentToFrame } from "./lib/frame-messages.ts";
 import { defaultLayout, type LayoutPreferences, layoutStore } from "./lib/layout-store.ts";
+import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { selectCustomTheme, setThemePick, startThemeSync, themeColors } from "./lib/theme.ts";
+import { ShortcutProvider } from "./lib/use-shortcut.tsx";
+import { createWebRouter } from "./router.tsx";
+import { CommentSurface } from "./test/comment-surface.tsx";
 import { customTheme } from "./test/themes.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -27,6 +34,8 @@ const thread: ThreadView = {
   placement: { status: "placed", location: { kind: "html-span", path, start: 4, end: 9 } },
   comments: [{ id, author: "user", body: "Private synthetic comment", sent: true, sentOn: 1 }],
 };
+const keyC = { key: "c", mod: false, altKey: false, shiftKey: false };
+const commenting = (wide: boolean) => ({ type: "recense:commenting", enabled: true, key: wide ? keyC : null });
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -35,6 +44,7 @@ beforeEach(() => {
   layoutStore.update(defaultLayout);
   window.dispatchEvent(new StorageEvent("storage", { key: null }));
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  client.setQueryDefaults(["settings"], { enabled: false });
   fetchMock = vi.fn(async () => Response.json({ threadId: id, commentId: id }, { status: 201 }));
   vi.stubGlobal("fetch", fetchMock);
 });
@@ -293,13 +303,17 @@ test.each(
   expect(post.mock.calls).toEqual([
     [layoutMessage(initialWide), "*"],
     ...(look === "recense" ? [[{ type: "recense:theme", mode: "light", scales: {}, tokens: {} }, "*"]] : []),
+    [commenting(initialWide), "*"],
     [{ type: "recense:highlight", anchors: [] }, "*"],
     [{ type: "recense:docs", paths: [path] }, "*"],
     [{ type: "recense:goto", heading: 0, label: "Part", fraction: 0.5 }, "*"],
   ]);
   post.mockClear();
   resize(!initialWide);
-  expect(post.mock.calls).toEqual([[layoutMessage(!initialWide), "*"]]);
+  expect(post.mock.calls).toEqual([
+    [layoutMessage(!initialWide), "*"],
+    [commenting(!initialWide), "*"],
+  ]);
   fireEvent.load(frame);
   post.mockClear();
   resize(initialWide);
@@ -317,6 +331,7 @@ test.each(
   expect(nextPost.mock.calls).toEqual([
     [layoutMessage(!initialWide), "*"],
     ...(look === "recense" ? [[{ type: "recense:theme", mode: "light", scales: {}, tokens: {} }, "*"]] : []),
+    [commenting(!initialWide), "*"],
     [{ type: "recense:highlight", anchors: [] }, "*"],
     [{ type: "recense:docs", paths: [path] }, "*"],
     [{ type: "recense:goto", heading: 0, label: "Part", fraction: 0.5 }, "*"],
@@ -344,9 +359,10 @@ function FrameContent({
   colorScheme?: "light";
 }) {
   const [open, setOpen] = useState(values.length > 0);
+  const commentsButton = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
+      <button ref={commentsButton} type="button" onClick={() => setOpen(true)}>
         Open panel
       </button>
       <HtmlDocFrame
@@ -362,6 +378,7 @@ function FrameContent({
         navigation={navigation}
         docNavigation={docNavigation}
         commentsOpen={open}
+        returnFocus={() => commentsButton.current}
         onCommentsOpenChange={setOpen}
       />
     </>
@@ -386,7 +403,7 @@ function mount(
       />
     </QueryClientProvider>
   );
-  const view = render(ui(threads));
+  const view = render(ui(threads), { wrapper: CommentSurface });
   const frame = view.container.querySelector("iframe");
   if (!frame) throw new Error("Missing frame");
   const post = vi.fn();
@@ -515,6 +532,7 @@ test.each(["custom", undefined] as const)("%s look never receives colours or the
   view.message({ type: "recense:ready" });
   expect(view.post.mock.calls.map(([message]) => message.type)).toEqual([
     "recense:layout",
+    "recense:commenting",
     "recense:highlight",
     "recense:docs",
   ]);
@@ -749,6 +767,282 @@ test("closed strict message schemas enforce every contract limit", () => {
     expect(FrameToParent.safeParse({ type: "recense:navigate", path: "other.html", fragment }).success).toBe(true);
 });
 
+test("commenting follows the binding and read-only state of a ready frame", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const ui = (readOnly: boolean) => (
+    <QueryClientProvider client={client}>
+      <ReadOnlyReview value={readOnly}>
+        <FrameContent values={[]} />
+      </ReadOnlyReview>
+    </QueryClientProvider>
+  );
+  const view = render(ui(false), { wrapper: CommentSurface });
+  const frame = frameByTitle();
+  const post = vi.fn();
+  Object.defineProperty(frame, "contentWindow", { value: { postMessage: post } });
+  const message = (data: unknown) =>
+    fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+  message({ type: "recense:ready" });
+  expect(post).toHaveBeenCalledWith(commenting(true), "*");
+  post.mockClear();
+  const setKey = (value: string | null) =>
+    act(() => {
+      const commands = Object.fromEntries(
+        Object.entries(SHORTCUT_DEFAULTS).map(([name, key]) => [name, { value: key }]),
+      );
+      client.setQueryData(["settings"], { keys: { commands: { ...commands, "thread.comment": { value } } } });
+    });
+  setKey("shift+r");
+  const rebound = { ...commenting(true), key: { ...keyC, key: "r", shiftKey: true } };
+  await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(rebound, "*"));
+  message({ type: "recense:pick", ...anchor });
+  view.rerender(ui(true));
+  expect(post).toHaveBeenCalledWith({ ...rebound, enabled: false }, "*");
+  message({ type: "recense:pick", ...anchor });
+  message({ type: "recense:comment" });
+  expect(screen.queryByText("1 paragraph picked")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  setKey(null);
+  await waitFor(() => expect(post).toHaveBeenCalledWith({ ...rebound, enabled: false, key: null }, "*"));
+});
+
+test("replacing the offer context's dismiss action preserves the ready frame and its load count", () => {
+  const useSurface = commentOffers.useCommentSurface;
+  const replacement = vi.fn<ReturnType<typeof useSurface>["dismiss"]>();
+  let replace = false;
+  vi.spyOn(commentOffers, "useCommentSurface").mockImplementation((owner) => {
+    const surface = useSurface(owner);
+    return replace ? { ...surface, dismiss: replacement.mockImplementation(surface.dismiss) } : surface;
+  });
+  const view = mount();
+  fireEvent.load(view.frame);
+  view.message({ type: "recense:ready" });
+  replace = true;
+  view.update([]);
+  expect(replacement).not.toHaveBeenCalled();
+  view.message({ type: "recense:pick", ...anchor });
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  fireEvent.load(view.frame);
+  expect(screen.getByText("This doc navigated away.")).toBeTruthy();
+  replacement.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: `Reload ${path}` }));
+  expect(frameByTitle()).not.toBe(view.frame);
+  expect(replacement).toHaveBeenCalledOnce();
+});
+
+test.each(["recense:pick", "recense:anchor"])(
+  "withdrawing %s while Cancel has focus returns to the HTML doc wrapper",
+  (type) => {
+    const { frame, message } = mount();
+    message({ type: "recense:ready" });
+    message({ type, ...anchor });
+    act(() => screen.getByRole("button", { name: "Cancel" }).focus());
+    message({ type: type === "recense:pick" ? "recense:unpick" : "recense:deselect" });
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+    expect(document.activeElement).toBe(frame.closest(".em-html-doc"));
+  },
+);
+
+test("C on an ordinary app control comments on the shown frame pick", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const router = createWebRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  render(
+    <QueryClientProvider client={client}>
+      <RouterContextProvider router={router}>
+        <ShortcutProvider>
+          <CommentSurface>
+            <FrameContent values={[]} />
+          </CommentSurface>
+        </ShortcutProvider>
+      </RouterContextProvider>
+    </QueryClientProvider>,
+  );
+  const frame = frameByTitle();
+  Object.defineProperty(frame, "contentWindow", { value: { postMessage: vi.fn() } });
+  const message = (data: unknown) =>
+    fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+  message({ type: "recense:ready" });
+  const control = screen.getByRole("button", { name: "Open panel" });
+  act(() => control.focus());
+  message({ type: "recense:pick", ...anchor });
+  expect(fireEvent.keyDown(control, { key: "c" })).toBe(false);
+  expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
+});
+
+test("only the ready frame can propose, withdraw or act on its current offer", () => {
+  const { frame, message, post } = mount();
+  const pick = { type: "recense:pick", ...anchor };
+  const unpick = { type: "recense:unpick" };
+  const comment = { type: "recense:comment" };
+  const button = () => screen.queryByRole("button", { name: "Comment" });
+  const composer = () => screen.queryByRole("textbox", { name: "Comment" });
+  fireEvent.load(frame);
+  for (const data of [pick, unpick, comment]) message(data);
+  expect(button()).toBeNull();
+  expect(composer()).toBeNull();
+  message({ type: "recense:ready" });
+  message(comment);
+  message(pick, window);
+  message({ ...pick, extra: true });
+  expect(button()).toBeNull();
+  expect(composer()).toBeNull();
+  message(pick);
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  expect(screen.getByText(anchor.quote, { selector: "bdi" })).toBeTruthy();
+  for (const data of [unpick, comment]) {
+    message(data, window);
+    message({ ...data, extra: true });
+  }
+  message({ type: "recense:deselect" });
+  expect(button()).toBeTruthy();
+  expect(composer()).toBeNull();
+  message(unpick);
+  expect(button()).toBeNull();
+  message({ type: "recense:anchor", ...anchor });
+  message(unpick);
+  expect(screen.getByText("Text selected")).toBeTruthy();
+  message(pick);
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(frame.closest(".em-html-doc"));
+  expect(document.activeElement).not.toBe(document.body);
+  expect(post).toHaveBeenLastCalledWith({ type: "recense:clear-selection" }, "*");
+  expect(button()).toBeNull();
+  message(pick);
+  fireEvent.pointerUp(document.body, { pointerType: "touch" });
+  expect(button()).toBeNull();
+  message(pick);
+  fireEvent.load(frame);
+  for (const data of [pick, unpick, comment]) message(data);
+  expect(button()).toBeNull();
+  expect(composer()).toBeNull();
+});
+
+test("a second ready frame cannot use or withdraw the first frame's offer", () => {
+  render(
+    <QueryClientProvider client={client}>
+      <FrameContent values={[]} />
+      <HtmlDocFrame
+        reviewId={id}
+        revision={2}
+        changedBlocks={[]}
+        path="other.html"
+        contentUrl="/content/sample/other.html"
+        threads={[]}
+      />
+    </QueryClientProvider>,
+    { wrapper: CommentSurface },
+  );
+  const first = frameByTitle();
+  const second = screen.getByTitle("other.html") as HTMLIFrameElement;
+  const message = (frame: HTMLIFrameElement, data: unknown) =>
+    fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+  for (const frame of [first, second]) {
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage: vi.fn() } });
+    message(frame, { type: "recense:ready" });
+  }
+  message(first, { type: "recense:pick", ...anchor });
+  message(second, { type: "recense:comment" });
+  message(second, { type: "recense:unpick" });
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  message(first, { type: "recense:comment" });
+  expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
+});
+
+test.each(["button", "frame"])("Comment from the %s opens a draft for the picked HTML span", (method) => {
+  const { message, post } = mount();
+  message({ type: "recense:ready" });
+  act(() => {
+    message({ type: "recense:pick", ...anchor });
+    if (method === "frame") message({ type: "recense:comment" });
+  });
+  if (method === "button") fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  expect(post).toHaveBeenCalledWith({ type: "recense:clear-selection" }, "*");
+  expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Picked passage" } });
+  expect(localStorage.getItem(draftKey(id, thread.target))).toBe("Picked passage");
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test.each([true, false].flatMap((wide) => ["Cancel", "Escape", "Save"].map((close) => ({ wide, close }))))(
+  "$close in a frame composer restores focus to Comments or its opener (wide=$wide)",
+  async ({ wide, close }) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: wide, addEventListener() {}, removeEventListener() {} }));
+    const { message } = mount();
+    const opener = screen.getByRole("button", { name: "Open panel" });
+    message({ type: "recense:ready" });
+    message({ type: "recense:pick", ...anchor });
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    const editor = screen.getByRole("textbox", { name: "Comment" });
+    act(() => editor.focus());
+    if (close === "Escape") fireEvent.keyDown(editor, { key: "Escape" });
+    else if (close === "Save") {
+      fireEvent.change(editor, { target: { value: "Review these seeds" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+    } else fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(editor.isConnected).toBe(false);
+      const sheet = screen.queryByRole("dialog", { name: "Comments" });
+      expect(document.activeElement === opener || sheet?.contains(document.activeElement)).toBe(true);
+    });
+  },
+);
+
+test("only a strict ambiguity message from the current ready frame replaces Comment with Cancel", () => {
+  const { message, post, fragment } = mount();
+  const ambiguous = { type: "recense:ambiguous" };
+  const error = "This text appears more than once. Select a longer passage.";
+  message(ambiguous);
+  expect(screen.queryByText(error)).toBeNull();
+  message({ type: "recense:ready" });
+  message({ type: "recense:pick", ...anchor });
+  message(ambiguous, window);
+  message({ ...ambiguous, quote: "extra" });
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  message(ambiguous);
+  expect(screen.getByText(error)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+  message({ type: "recense:comment" });
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(post).toHaveBeenLastCalledWith({ type: "recense:clear-selection" }, "*");
+  expect(screen.queryByText(error)).toBeNull();
+  fragment("seeds");
+  const next = frameByTitle() as HTMLIFrameElement;
+  Object.defineProperty(next, "contentWindow", { value: { postMessage: vi.fn() } });
+  fireEvent.load(next);
+  message({ type: "recense:ready" }, next.contentWindow);
+  message(ambiguous);
+  expect(screen.queryByText(error)).toBeNull();
+  message(ambiguous, next.contentWindow);
+  expect(screen.getByText(error)).toBeTruthy();
+});
+
+test("frame comment messages enforce exact fields and span limits", () => {
+  const valid = commenting(true);
+  for (const message of [valid, { ...valid, key: null }, { ...valid, enabled: false }])
+    expect(ParentToFrame.parse(message)).toEqual(message);
+  for (const message of [
+    { ...valid, extra: 1 },
+    { ...valid, enabled: 1 },
+    { ...valid, key: { ...keyC, extra: 1 } },
+    { ...valid, key: { ...keyC, key: "C" } },
+    { ...valid, key: { ...keyC, altKey: 0 } },
+    { ...valid, key: { key: "c", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false } },
+  ])
+    expect(ParentToFrame.safeParse(message).success).toBe(false);
+  for (const invalid of [
+    { quote: "" },
+    { quote: "x".repeat(2001) },
+    { prefix: "x".repeat(33) },
+    { suffix: "x".repeat(33) },
+  ])
+    expect(FrameToParent.safeParse({ type: "recense:pick", ...anchor, ...invalid }).success).toBe(false);
+});
+
 test("layout messages accept exactly the legacy shape or all three valid preferences", () => {
   const full = { type: "recense:layout", wide: true, width: "comfortable", prose: 16, code: 13 };
   for (const wide of [true, false]) {
@@ -804,12 +1098,13 @@ test("the drawer includes this doc's unplaced threads without offering a frame j
 test("parent fragment changes and Reload establish fresh baselines; unexpected loads still lock the frame", () => {
   const { fragment: navigateFragment, frame, message } = mount();
   fireEvent.load(frame);
+  message({ type: "recense:ready" });
   message({ type: "recense:anchor", ...anchor });
-  expect(screen.getByText("Comment on selection")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
   const original = frame;
   for (const fragment of ["first", "second", "second"]) {
     navigateFragment(fragment);
-    expect(screen.queryByText("Comment on selection")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
     const target = frameByTitle() as HTMLIFrameElement;
     const post = vi.fn();
     Object.defineProperty(target, "contentWindow", { value: { postMessage: post } });
@@ -823,7 +1118,7 @@ test("parent fragment changes and Reload establish fresh baselines; unexpected l
     window,
     new MessageEvent("message", { source: original.contentWindow, data: { type: "recense:anchor", ...anchor } }),
   );
-  expect(screen.queryByText("Comment on selection")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   const target = frameByTitle() as HTMLIFrameElement;
   fireEvent.load(target);
   expect(screen.getByText("This doc navigated away.")).toBeTruthy();
@@ -855,16 +1150,17 @@ test.each([false, true])("opening a doc fragment replaces an earlier thread scro
 });
 test("only this frame proposes anchors; composer freezes the quote and only reviewer save creates a thread", async () => {
   const { frame, message } = mount();
+  message({ type: "recense:ready" });
   message({ type: "recense:anchor", ...anchor }, window);
   message({ type: "recense:anchor", ...anchor, quote: "x".repeat(2001) });
-  expect(screen.queryByText("Comment on selection")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   message({ type: "recense:anchor", ...anchor });
   expect(fetchMock).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Comment on selection"));
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
   expect(screen.getByText("seeds").tagName).toBe("MARK");
   message({ type: "recense:anchor", ...anchor, quote: "replacement" });
   expect(screen.queryByText("replacement")).toBeNull();
-  expect(screen.queryByText("Comment on selection")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   message({ type: "recense:deselect" });
   fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Please explain" } });
   expect(localStorage.getItem(draftKey(id, thread.target))).toBe("Please explain");
@@ -877,17 +1173,33 @@ test("only this frame proposes anchors; composer freezes the quote and only revi
   );
   expect(frame.isConnected).toBe(true);
 });
+test("the frame selection uses the shared bar and Cancel clears it in the frame", () => {
+  const { frame, message, post } = mount();
+  message({ type: "recense:ready" });
+  message({ type: "recense:anchor", ...anchor });
+  const bar = screen.getByRole("region", { name: "Comment actions" });
+  expect(bar.querySelector("bdi")?.textContent).toBe(anchor.quote);
+  expect(screen.getByText("Text selected")).toBeTruthy();
+  expect(frame.closest(".em-html-doc")?.contains(bar)).toBe(false);
+  expect(document.querySelector(".em-html-selection")).toBeNull();
+  post.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
+  expect(bar.isConnected).toBe(false);
+});
+
 test("only the current frame can retire its selection prompt", () => {
   const { message } = mount();
+  message({ type: "recense:ready" });
   message({ type: "recense:anchor", ...anchor });
-  const prompt = screen.getByRole("button", { name: "Comment on selection" });
+  const prompt = screen.getByRole("button", { name: "Comment" });
   message({ type: "recense:deselect" }, window);
   expect(prompt.isConnected).toBe(true);
   message({ type: "recense:deselect" });
-  expect(screen.queryByText("Comment on selection")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
 });
 
-describe("pressing Comment on selection", () => {
+describe("pressing Comment", () => {
   const mouse = { pointerType: "mouse", button: 0 };
   const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
@@ -899,7 +1211,7 @@ describe("pressing Comment on selection", () => {
   });
 
   function pressSelection() {
-    const prompt = screen.getByRole("button", { name: "Comment on selection" });
+    const prompt = screen.getByRole("button", { name: "Comment" });
     fireEvent.pointerDown(prompt, mouse);
     advance(120);
     fireEvent.pointerUp(prompt, mouse);
@@ -916,7 +1228,7 @@ describe("pressing Comment on selection", () => {
     message({ type: "recense:ready" });
     message({ type: "recense:anchor", ...anchor });
     post.mockClear();
-    const prompt = screen.getByRole("button", { name: "Comment on selection" });
+    const prompt = screen.getByRole("button", { name: "Comment" });
     const touch = { pointerType: "touch" };
     fireEvent.pointerDown(document.body, touch);
     advance(120);
@@ -928,7 +1240,7 @@ describe("pressing Comment on selection", () => {
     advance(120);
     expect(prompt.isConnected).toBe(true);
     fireEvent.pointerUp(document.body, mouse);
-    expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
     fireEvent.mouseUp(document.body);
     fireEvent.click(document.body);
     expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
@@ -938,38 +1250,42 @@ describe("pressing Comment on selection", () => {
     const button = pressSelection();
     expect(post).not.toHaveBeenCalled();
     fireEvent.click(button);
+    expect(post).toHaveBeenCalledWith({ type: "recense:clear-selection" }, "*");
     expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
   });
 
-  test("keyboard focus keeps the selection on buttons and clears it in a text field", () => {
-    const { message, post } = mount();
-    message({ type: "recense:ready" });
-    message({ type: "recense:anchor", ...anchor });
-    post.mockClear();
-    const prompt = screen.getByRole("button", { name: "Comment on selection" });
-    const input = document.createElement("input");
-    document.body.append(input);
-    try {
-      fireEvent.focusIn(screen.getByRole("button", { name: "Open panel" }));
+  test.each(["recense:anchor", "recense:pick"])(
+    "keyboard focus keeps %s on an intervening app button and retires even a late offer in a text field",
+    (type) => {
+      const { frame, message, post } = mount();
+      message({ type: "recense:ready" });
+      message({ type, ...anchor });
+      post.mockClear();
+      const prompt = screen.getByRole("button", { name: "Comment" });
+      act(() => frame.focus());
+      act(() => screen.getByRole("button", { name: "Open panel" }).focus());
+      expect(prompt.isConnected).toBe(true);
+      act(() => prompt.focus());
       expect(prompt.isConnected).toBe(true);
       expect(post).not.toHaveBeenCalled();
-      fireEvent.focusIn(prompt);
-      expect(prompt.isConnected).toBe(true);
-      expect(post).not.toHaveBeenCalled();
-      fireEvent.focusIn(input);
-      expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+      const field = render(<input aria-label="Search documents" />).getByRole("textbox", { name: "Search documents" });
+      act(() => field.focus());
+      expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
       expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
-    } finally {
-      input.remove();
-    }
-  });
+      post.mockClear();
+      message({ type, ...anchor });
+      expect(document.activeElement).toBe(field);
+      expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+      expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
+    },
+  );
 
   test("selecting text in the app clears the frame selection once focus leaves the frame", () => {
     const { frame, message, post } = mount();
     message({ type: "recense:ready" });
     message({ type: "recense:anchor", ...anchor });
     post.mockClear();
-    const prompt = screen.getByRole("button", { name: "Comment on selection" });
+    const prompt = screen.getByRole("button", { name: "Comment" });
     const appText = screen.getByRole("button", { name: "Open panel" });
     const selection = document.getSelection();
     try {
@@ -983,7 +1299,7 @@ describe("pressing Comment on selection", () => {
 
       frame.blur();
       fireEvent(document, new Event("selectionchange"));
-      expect(screen.queryByRole("button", { name: "Comment on selection" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
       expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
     } finally {
       selection?.removeAllRanges();
@@ -1005,13 +1321,15 @@ describe("pressing Comment on selection", () => {
 
   test("Cancel retires the selection prompt until the frame proposes a new anchor", () => {
     const { message } = mount();
+    message({ type: "recense:ready" });
     message({ type: "recense:anchor", ...anchor });
     openSelection();
     expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByText("Comment on selection")).toBeNull();
+    expect(screen.queryByText("Comment", { selector: "button" })).toBeNull();
     message({ type: "recense:anchor", ...anchor, quote: "roots" });
-    expect(screen.getByText("Comment on selection")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
   });
 
   test.each(["Escape", "Close", "outside press"])(
@@ -1030,18 +1348,21 @@ describe("pressing Comment on selection", () => {
           fireEvent.click(document.body);
         }
         expect(screen.queryByRole("dialog", { name: "Comments" })).toBeNull();
+        // Let the sheet return focus to its opener before selecting the next passage in the frame.
+        advance(1);
       };
+      message({ type: "recense:ready" });
       message({ type: "recense:anchor", ...anchor });
       openSelection();
       fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Keep this draft" } });
       closePanel();
       const next = { type: "recense:anchor", ...anchor, quote: "roots" };
       message(next);
-      const offeredSelection = !!screen.queryByRole("button", { name: "Comment on selection" });
+      const offeredSelection = !!screen.queryByRole("button", { name: "Comment" });
       fireEvent.click(screen.getByRole("button", { name: "Open panel" }));
       const draft = screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Comment" })?.value;
       expect({ offeredSelection, draft }).toEqual({ offeredSelection: true, draft: "Keep this draft" });
-      expect(screen.queryByText("Comment on selection")).toBeNull();
+      expect(screen.queryByText("Comment", { selector: "button" })).toBeNull();
       expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
       closePanel();
       message(next);
@@ -1054,10 +1375,11 @@ describe("pressing Comment on selection", () => {
 
   test("a frame deselection during a press immediately hides the button", () => {
     const { message } = mount();
+    message({ type: "recense:ready" });
     message({ type: "recense:anchor", ...anchor });
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Comment on selection" }), mouse);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Comment" }), mouse);
     message({ type: "recense:deselect" });
-    expect(screen.queryByText("Comment on selection")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   });
 });
 test("ready and changed threads post only placed anchors for this doc; Show in doc scrolls", () => {
@@ -1100,14 +1422,14 @@ test("a second load permanently stops messages and anchors until explicit Reload
   fireEvent.click(screen.getByText("Show in doc"));
   update([]);
   expect(post).not.toHaveBeenCalled();
-  expect(screen.queryByText("Comment on selection")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   fireEvent.click(screen.getByText(`Reload ${path}`));
   const next = container.querySelector("iframe");
   expect(next).not.toBe(frame);
   expect(next?.getAttribute("src")).toBe(doc.contentUrl);
   expect(screen.queryByText("This doc navigated away.")).toBeNull();
   message({ type: "recense:anchor", ...anchor });
-  expect(screen.queryByText("Comment on selection")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
 });
 test("HTML cards use placement order", () => {
   const late = {

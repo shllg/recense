@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { clearDraft, draftKey, editDraftKey, saveDraft } from "../../lib/drafts.ts";
+import { CommentSurface } from "../../test/comment-surface.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { DashOutline } from "./DashOutline.tsx";
 import { DocView } from "./DocView.tsx";
@@ -131,7 +132,7 @@ function mount(overrides: Partial<React.ComponentProps<typeof Writeup>> = {}, vi
       </ToastProvider>
     </QueryClientProvider>
   );
-  const view = render(ui(overrides, visible));
+  const view = render(ui(overrides, visible), { wrapper: CommentSurface });
   return { ...view, rerender: (props = overrides, shown = visible) => view.rerender(ui(props, shown)) };
 }
 function flushFrames() {
@@ -258,7 +259,7 @@ test("dash outline expands only on hover or visible keyboard focus and overlays 
   expect(outline).toContain("@media (pointer: coarse)");
   expect(outline).toContain("min-height: 44px;");
   expect(outline).toMatch(
-    /\.em-outline-layout \.em-reading-group,\s*\.em-outline-layout \[id\]\s*\{\s*scroll-margin-top: calc\(var\(--reading-sticky-top\) \+ 14px\);/,
+    /\.em-outline-layout \.em-reading-group,\s*\.em-outline-layout \[id\],\s*\.em-outline-layout \[data-pick-block\]\s*\{\s*scroll-margin-top: calc\(var\(--reading-sticky-top\) \+ 14px\);/,
   );
 });
 
@@ -679,7 +680,7 @@ test("selection commenting uses the same anchor and closes the thread popover", 
   window.getSelection()?.removeAllRanges();
   window.getSelection()?.addRange(range);
   fireEvent.mouseUp(content);
-  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
   expect(screen.getByRole("textbox")).toBeTruthy();
   expect(document.getElementById(`thread-${thread.id}`)).toBeNull();
   window.getSelection()?.removeAllRanges();

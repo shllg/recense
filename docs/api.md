@@ -662,6 +662,7 @@ reads the approval window and the approval cap on review reads, still without qu
 | `file.toggleViewed` | `v` |
 | `thread.next` | `.` |
 | `thread.previous` | `,` |
+| `thread.comment` | `c` |
 | `review.instructions` | `s` |
 | `review.approve` | `shift+a` |
 | `review.snooze` | `z` |
@@ -1325,13 +1326,53 @@ no further messages or commands are accepted until a parent-initiated reload or 
 navigating to another doc under the current doc's key still returns 404 and triggers that state.
 Other frame messages carry ready notifications, proposed quotes, quote highlights and thread
 scroll requests; saving a comment requires the reviewer's explicit action.
-When its selection can no longer take a comment, the frame sends the strict message
-`{ type: "recense:deselect" }` with no other fields, and the parent hides the Comment on selection button.
-The parent hides the button and sends the strict message `{ type: "recense:clear-selection" }` with no
-other fields when the reviewer presses or taps the app outside both the doc frame and the Comment on
-selection button (even before the frame's first quote arrives), moves focus to a text field in the app,
-or selects text in the app while the button shows. The bridge removes the frame's selection on receipt,
-and a touch scroll sends nothing.
+
+After layout on each ready, and whenever the setting changes, the parent sends
+`{ type: "recense:commenting", enabled: boolean, key }`. The bridge starts disabled.
+Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
+Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
+from `!` to `~`, with letters lowercase), and booleans `mod`, `altKey` and `shiftKey`.
+`mod: true` requires exactly one of Ctrl and Meta on every platform. With `mod: false`, both
+must be released. For an unmodified punctuation or digit binding, `shiftKey` can be null to match
+the produced character with either Shift state. Modified digits match the digit row when the
+browser supplies a key code. AltGraph prevents a Mod-digit match. The bridge ignores a message
+with extra or invalid fields in full.
+
+A selection proposes `{ type: "recense:anchor", quote, prefix, suffix }`. A touch, pen or
+keyboard paragraph pick proposes `{ type: "recense:pick", quote, prefix, suffix }` with the same
+normalized text and limits (2000 UTF-16 units for the quote, 32 on either side). Longer
+paragraphs end the quote before a split surrogate pair and take the suffix from that boundary.
+Both strict messages offer Comment in the app when the prefix, quote and suffix together occur
+exactly once in the normalized doc text, counting overlaps. Otherwise the bridge sends only
+`{ type: "recense:ambiguous" }`, clears its pick tint and preserves the text selection. The bar
+asks the reviewer to select a longer passage and offers Cancel. A selection replaces a pick.
+`{ type: "recense:unpick" }` withdraws only the sending frame's ordinary `recense:pick` offer.
+`{ type: "recense:comment" }` invokes Comment on that frame's current offer and opens the composer.
+Both messages carry only their type. The parent accepts these messages only after the current
+frame is ready. The reviewer saves the comment in the app.
+
+In the frame, keyboard focus on the paragraph Tab stop proposes a pick. Up and Down move the pick
+only from that stop. Moving focus elsewhere leaves the pick in place. The comment key opens the
+composer for the focused pick, or for a selection with focus on the body, a pickable paragraph or
+an element containing the whole range. Escape withdraws that offer and still reaches the browser.
+Doc fields and the glossary card keep their keys, as does a widget when a key starts inside its
+open shadow tree. With a closed shadow root on a paragraph or selection container, the frame
+cannot distinguish focus inside the root from focus on its host. The bridge checks the visible
+Tab stop on frame focus and before Tab or Shift+Tab moves focus.
+
+When its selection can no longer take a comment, the frame sends `{ type: "recense:deselect" }`
+with no other fields to withdraw its selection offer. The frame sends the same message to withdraw
+the error offer after `recense:ambiguous`, whether a paragraph pick or a text selection caused it.
+The parent hides the bar and sends the strict message `{ type: "recense:clear-selection" }` with no
+other fields when the reviewer presses or taps the app outside both the doc frame and the comment
+bar (even before the frame's first quote arrives), moves focus into a field or form in the app
+or into a thread popover or open overlay while an offer shows,
+or selects text in the app while the bar shows. If another offer arrives while app focus is in
+one of those fields, forms, popovers or overlays, the parent sends `recense:clear-selection`
+again. Elsewhere in the app the configured shortcut comments on the shown offer.
+Cancel and Comment also send `recense:clear-selection`.
+The bridge clears both the selection and the paragraph pick on receipt, without reporting an unpick.
+A touch scroll sends nothing.
 
 After each `recense:ready`, the parent sends `recense:layout` first, before highlights, doc paths or
 position restore. The message schema accepts exactly two strict shapes, with no extra fields:

@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
+import { useCommentOffers } from "../../lib/comment-offer.tsx";
 import { plural } from "../../lib/count.ts";
 import {
   beginReviewSend,
@@ -126,6 +127,9 @@ export function SendBar({
     };
   }, []);
   const mutation = useReviewMutation(reviewId);
+  const {
+    state: { offer },
+  } = useCommentOffers();
   const empty = unsentCount === 0 && instruction.length === 0;
   const showBar = !slot || !empty || opened || !!mutation.error;
   const canClose = !!slot && empty && (opened || !!mutation.error);
@@ -171,16 +175,17 @@ export function SendBar({
   const focusInstructions = () => {
     if (instructionsDisabled || phone) return false;
     if (slot) setOpened(true);
-    if (desktopInstructions.current) desktopInstructions.current.focus();
+    if (offer) offer.cancel();
+    if (!offer && desktopInstructions.current) desktopInstructions.current.focus();
     else focusOnOpen.current = true;
     return true;
   };
   useLayoutEffect(() => {
-    if (showBar && focusOnOpen.current) {
+    if (!offer && showBar && focusOnOpen.current) {
       focusOnOpen.current = false;
       desktopInstructions.current?.focus();
     }
-  }, [showBar]);
+  }, [showBar, offer]);
   const closeBar = () => {
     if (mutation.error) mutation.reset();
     setOpened(false);
@@ -458,6 +463,7 @@ export function SendBar({
   );
   const bar = showBar && (
     <section
+      hidden={!!offer}
       aria-label={phone ? "Send and approve" : "Send feedback"}
       className="shrink-0 border-t border-line-1 bg-surface"
     >

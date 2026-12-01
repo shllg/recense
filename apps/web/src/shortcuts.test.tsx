@@ -911,6 +911,186 @@ test("disabled approval and unavailable snooze decline", async () => {
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(writes()).toHaveLength(0);
 });
+test.each([390, 820, 1280])("a Markdown doc pick occupies the bottom slot at %i px", async (pixels) => {
+  width = pixels;
+  const block = {
+    id: "doc-12345678-87654321",
+    section: "doc-12345678",
+    kind: "paragraph" as const,
+    text: "Markdown seeds",
+    html: "<p>Markdown seeds</p>",
+  };
+  revision.docs = [{ kind: "markdown", path: "plan.md", blocks: [block] }];
+  mount(`/r/${ids[0]}?tab=docs&doc=plan.md`);
+  const paragraph = await screen.findByText(block.text);
+  const tabs = screen.queryByRole("navigation", { name: "Review tabs" });
+  const send = screen.queryByRole("region", { name: pixels === 390 ? "Send and approve" : "Send feedback" });
+  if (pixels === 390) {
+    const stop = paragraph.closest<HTMLElement>("[data-pick-block]");
+    if (!stop || !tabs || !send) throw new Error("Missing phone controls");
+    act(() => stop.focus());
+    expect(send.hidden).toBe(true);
+    for (const name of ["Cancel", "Comment"]) {
+      act(() => screen.getByRole("button", { name }).focus());
+      expect(send.hidden).toBe(true);
+    }
+    act(() => within(tabs).getByRole("link", { name: "Docs" }).focus());
+    expect(send.hidden).toBe(true);
+    press("Escape", {}, within(tabs).getByRole("link", { name: "Docs" }));
+    expect(screen.getByRole("region", { name: "Send and approve" })).toBe(send);
+    act(() => stop.focus());
+    expect(send.hidden).toBe(true);
+    const field = render(<input aria-label="Search passages" />).getByRole("textbox", { name: "Search passages" });
+    act(() => field.focus());
+    expect(screen.getByRole("region", { name: "Send and approve" })).toBe(send);
+  } else expect(send).toBeNull();
+  fireEvent.pointerDown(paragraph, { pointerType: "touch" });
+  fireEvent.pointerUp(paragraph, { pointerType: "touch" });
+  const bar = screen.getByRole("region", { name: "Comment actions" });
+  expect(within(bar).getByText("1 paragraph picked")).toBeTruthy();
+  expect(within(bar).getByText(block.text)).toBeTruthy();
+  if (pixels === 390) {
+    expect(send?.hidden).toBe(true);
+    expect(bar.nextElementSibling).toBe(send);
+    expect(send?.nextElementSibling).toBe(tabs);
+  }
+  if (pixels === 820) {
+    press("5");
+    await waitFor(() => expect(bar.isConnected).toBe(false));
+    expect(press("c").defaultPrevented).toBe(false);
+  } else {
+    fireEvent.click(within(bar).getByRole("button", { name: "Cancel" }));
+    expect(bar.isConnected).toBe(false);
+    if (pixels === 390) expect(send?.hidden).toBe(false);
+  }
+});
+const linkedParagraph = {
+  id: "overview-12345678",
+  section: "overview",
+  kind: "paragraph" as const,
+  text: "Plant seeds",
+  html: '<p>Plant <a href="#seeds">seeds</a></p>',
+};
+async function pickLinkedParagraph() {
+  revision.writeup.sections[0]?.blocks.push(linkedParagraph);
+  mount();
+  const link = await screen.findByRole("link", { name: "seeds" });
+  const paragraph = link.closest<HTMLElement>("[data-pick-block]");
+  if (!paragraph) throw new Error("Missing pickable paragraph");
+  act(() => paragraph.focus());
+  return { link, paragraph, bar: screen.getByRole("region", { name: "Comment actions" }) };
+}
+test("at 390 px a keyboard pick survives the Tab walk through a writeup link to Comment", async () => {
+  width = 390;
+  const { link, paragraph } = await pickLinkedParagraph();
+  const comment = screen.getByRole("button", { name: "Comment" });
+  // happy-dom leaves Tab traversal and a button's keyboard-generated click to the test.
+  for (const next of [link, screen.getByRole("button", { name: "Cancel" }), comment]) {
+    expect(press("Tab", {}, document.activeElement as HTMLElement).defaultPrevented).toBe(false);
+    act(() => next.focus());
+    expect(paragraph.hasAttribute("data-picked")).toBe(true);
+    expect(screen.queryByRole("region", { name: "Send and approve" })).toBeNull();
+  }
+  expect(press("Enter", {}, comment).defaultPrevented).toBe(false);
+  fireEvent.click(comment, { detail: 0 });
+  const editor = await screen.findByRole("textbox", { name: "Comment" });
+  expect(editor.closest("form")?.querySelector("mark")?.textContent).toBe(linkedParagraph.text);
+  expect(document.activeElement).toBe(editor);
+});
+
+test("C on a link comments on the shown pick after a cancelled pointer press", async () => {
+  const { link, bar } = await pickLinkedParagraph();
+  fireEvent.pointerDown(link, { pointerType: "mouse" });
+  act(() => link.focus());
+  fireEvent.pointerCancel(link, { pointerType: "mouse" });
+  expect(press("c", {}, link).defaultPrevented).toBe(true);
+  expect(bar.isConnected).toBe(false);
+  expect(screen.getByRole("textbox", { name: "Comment" }).closest("form")?.querySelector("mark")?.textContent).toBe(
+    linkedParagraph.text,
+  );
+});
+
+test.each([
+  { kind: "pick", method: "C", focus: "paragraph", close: "Escape" },
+  { kind: "pick", method: "Comment", focus: "paragraph", close: "Cancel" },
+  { kind: "selection", method: "C", focus: "paragraph", close: "Cancel" },
+  { kind: "selection", method: "C", focus: "reader", close: "Escape" },
+])(
+  "$method opens a $kind with $focus focus, preserves the Send draft and restores paragraph navigation on $close",
+  async ({ kind, method, focus, close }) => {
+    const block = {
+      id: "overview-12345678",
+      section: "overview",
+      kind: "paragraph" as const,
+      text: "Plant seeds",
+      html: "<p>Plant seeds</p>",
+    };
+    revision.writeup.sections = [
+      {
+        key: "overview",
+        label: "Overview",
+        topic: null,
+        blocks: [{ ...block, id: "overview-00000000", text: "First", html: "<p>First</p>" }, block],
+      },
+    ];
+    mount();
+    const paragraph = await screen.findByText(block.text);
+    expect(press("c").defaultPrevented).toBe(false);
+    press("s");
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Instructions" });
+    fireEvent.change(field, { target: { value: "Keep these instructions" } });
+    const send = screen.getByRole("region", { name: "Send feedback" });
+    const first = screen.getByText("First").closest<HTMLElement>("[data-pick-block]");
+    const picked = paragraph.closest<HTMLElement>("[data-pick-block]");
+    if (!first || !picked) throw new Error("Missing pickable paragraph");
+    if (focus === "paragraph") {
+      act(() => first.focus());
+      expect(press("ArrowDown", {}, first).defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(picked);
+    } else {
+      const reader = screen.getByRole("group", { name: "Paragraphs" });
+      expect(reader.tabIndex).toBe(-1);
+      act(() => reader.focus());
+    }
+    if (kind === "selection") {
+      const range = document.createRange();
+      range.selectNodeContents(paragraph);
+      range.setStart(paragraph.firstChild ?? paragraph, 6);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      fireEvent.mouseUp(paragraph);
+    }
+    expect(screen.getByRole("region", { name: "Comment actions" })).toBeTruthy();
+    expect(send.hidden && send.isConnected).toBe(true);
+    if (focus === "reader") expect(document.activeElement).toBe(screen.getByRole("group", { name: "Paragraphs" }));
+    if (method === "C") expect(press("c", {}, document.activeElement as HTMLElement).defaultPrevented).toBe(true);
+    else {
+      const comment = screen.getByRole("button", { name: "Comment" });
+      act(() => comment.focus());
+      fireEvent.click(comment);
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Comment" }));
+    }
+    expect(screen.getByRole("textbox", { name: "Comment" }).closest("form")?.querySelector("mark")?.textContent).toBe(
+      kind === "pick" ? block.text : "seeds",
+    );
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Send feedback" })).toBe(send);
+    expect(screen.getByRole("textbox", { name: "Instructions" })).toBe(field);
+    expect(field.value).toBe("Keep these instructions");
+    const editor = screen.getByRole("textbox", { name: "Comment" });
+    if (close === "Escape") fireEvent.keyDown(editor, { key: "Escape" });
+    else fireEvent.click(within(editor.closest("form") as HTMLFormElement).getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(picked);
+    expect(picked.tabIndex).toBe(0);
+    expect(first.hasAttribute("tabindex")).toBe(false);
+    if (close === "Escape") fireEvent.keyUp(picked, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+    expect(picked.hasAttribute("data-picked")).toBe(false);
+    expect(press("ArrowUp", {}, picked).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+    fireEvent.change(field, { target: { value: "" } });
+  },
+);
 test("? lists all commands, their effective keys, fixed keys and settings link", async () => {
   settings.keys.commands["inbox.next"].value = "x";
   settings.keys.commands["inbox.previous"].value = null;
@@ -1042,6 +1222,7 @@ test("settings source, config errors and clashes use the shared labels", async (
   settings.keys.fileError = true;
   await openSettings();
   expect(row("shortcuts.show").getByText("Default.")).toBeTruthy();
+  expect(row("thread.comment").getByText("c")).toBeTruthy();
   expect(row("inbox.previous").getByText("From the config file.")).toBeTruthy();
   expect(row("inbox.next").getByText("Set here.")).toBeTruthy();
   expect(
@@ -1218,9 +1399,17 @@ test("period and comma step through visible reader comments and leave reply typi
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   mount();
   await ready();
-  press(",");
+  const paragraph = screen.getByText(block.text).closest<HTMLElement>("[data-pick-block]");
+  if (!paragraph) throw new Error("Missing paragraph");
+  act(() => paragraph.focus());
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  press(",", {}, paragraph);
   const last = await screen.findByRole("dialog", { name: "Comment thread" });
   expect(within(last).getByText("2 of 2")).toBeTruthy();
+  expect(document.activeElement).toBe(last);
+  expect(press("c", {}, last).defaultPrevented).toBe(false);
+  expect(last.isConnected).toBe(true);
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
   fireEvent.click(within(last).getByRole("button", { name: "Close" }));
   press(".");
   const dialog = await screen.findByRole("dialog", { name: "Comment thread" });

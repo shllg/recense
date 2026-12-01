@@ -11,6 +11,7 @@ import {
   keyCaps,
   keyLabel,
   matchesShortcut,
+  parseShortcut,
 } from "./shortcuts.ts";
 
 const key = (value: string, options: KeyboardEventInit = {}) =>
@@ -86,6 +87,16 @@ test.each(["Enter", " ", "ArrowLeft", "PageUp", "PageDown", "Home", "End", "F1",
     expect(captureShortcut(key(typed))).toEqual({ error: "Use a letter, a digit or a punctuation key." });
   },
 );
+test("parsed shortcuts preserve Mod and match bare punctuation and digits by character", () => {
+  const plain = { altKey: false, mod: false, shiftKey: false };
+  expect(parseShortcut(null)).toBeNull();
+  expect(parseShortcut("c")).toEqual({ ...plain, key: "c" });
+  expect(parseShortcut("mod+shift+r")).toEqual({ ...plain, key: "r", mod: true, shiftKey: true });
+  expect(parseShortcut("mod+2")).toEqual({ ...plain, key: "2", mod: true });
+  expect(parseShortcut("alt+2")).toEqual({ ...plain, key: "2", altKey: true });
+  for (const key of ["?", "+", "2"]) expect(parseShortcut(key)).toEqual({ ...plain, key, shiftKey: null });
+});
+
 test("key labels use the platform and preserve punctuation", () => {
   expect(keyLabel("mod+shift+p", "MacIntel")).toBe("⌘⇧P");
   expect(keyLabel("mod+k", "MacIntel")).toBe("⌘K");

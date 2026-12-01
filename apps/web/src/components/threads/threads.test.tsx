@@ -491,7 +491,9 @@ test("Comments groups follow place order, retain state badges, hide empties and 
   expect(screen.queryByRole("checkbox", { name: "Hide resolved" })).toBeNull();
   expect(screen.getByText("No comments yet.")).toBeTruthy();
   expect(screen.queryByText("Select text to comment.")).toBeNull();
-  expect(screen.getByText("Select text in the writeup or a doc, or click a line in the diff.")).toBeTruthy();
+  expect(
+    screen.getByText("Pick a paragraph or select text in the writeup or a doc, or click a line in the diff."),
+  ).toBeTruthy();
 });
 test.each(["review-12345678", "overview-12345678"])(
   "Comments change markers link to the visible target for %s",

@@ -1042,7 +1042,7 @@ test("review route saves a selected doc span, refreshes its thread, sends it, th
   selection.removeAllRanges();
   selection.addRange(range);
   fireEvent.mouseUp(paragraph);
-  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
   fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Explain the seed" } });
   fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull());
@@ -1108,7 +1108,7 @@ function selectSeed() {
   selection.addRange(range);
   fireEvent.mouseUp(paragraph);
   selection.removeAllRanges();
-  fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
 }
 test("reload discovers drafts without a supplied target; Resume restores text and scrolls, Discard removes", async () => {
   withDraftBlock();

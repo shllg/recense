@@ -1,4 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+
 import { ok } from "node:assert/strict";
 import type { RenderedBlock } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,6 +10,7 @@ import { BlockReader, type ReaderGroup } from "./components/reading/BlockReader.
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { draftKey } from "./lib/drafts.ts";
 import { revealReadingTarget } from "./lib/reading-reveal.ts";
+import { CommentSurface } from "./test/comment-surface.tsx";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const block: RenderedBlock = {
@@ -28,7 +30,9 @@ let fetchMock: ReturnType<typeof vi.fn>;
 function mount(ui: ReactNode) {
   return render(
     <QueryClientProvider client={client}>
-      <ToastProvider>{ui}</ToastProvider>
+      <ToastProvider>
+        <CommentSurface>{ui}</CommentSurface>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -49,7 +53,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-const promptName = { name: "Comment on selection" };
+const promptName = { name: "Comment" };
 function touchReader(groups: ReaderGroup[] = [{ key: "overview", blocks: [block, second] }]) {
   const view = mount(
     <div>
@@ -246,4 +250,258 @@ test("a mouse drag across paragraphs flashes no error until the button is releas
   fireEvent.pointerUp(required(paragraphs[1]), { pointerType: "mouse" });
   fireEvent.mouseUp(required(paragraphs[1]));
   expect(screen.getByText("Select text within one paragraph")).toBeTruthy();
+  expect(screen.queryByRole("button", promptName)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  expect(window.getSelection()?.isCollapsed).toBe(true);
+});
+
+function tap(element: Element, pointerType = "touch") {
+  fireEvent.pointerDown(element, { button: 0, pointerType });
+  fireEvent.pointerUp(element, { button: 0, pointerType });
+}
+
+test.each([undefined, "docs/seed.md"])(
+  "a pick and a selection share the bar and keep the icon's anchor (path %s)",
+  async (path) => {
+    const { paragraphs, reveal } = touchReader([{ key: "overview", blocks: [block], path }]);
+    const paragraph = required(paragraphs[0]);
+    const wrapper = required(paragraph.closest("[data-pick-block]"));
+    const icon = screen.getByRole("button", { name: "Comment on block" });
+    expect(icon.tabIndex).toBe(-1);
+    tap(paragraph);
+    expect(wrapper.getAttribute("aria-current")).toBe("true");
+    const bar = screen.getByRole("region", { name: "Comment actions" });
+    expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+    expect(bar.querySelector("bdi")?.textContent).toBe("seed");
+    expect(bar.querySelector("bdi")?.dir).toBe("auto");
+    expect(screen.getByRole("group", { name: "Paragraphs" }).contains(bar)).toBe(false);
+
+    const { selection } = reveal();
+    expect(bar.querySelector("bdi")?.textContent).toBe("ee");
+    expect(screen.getByText("Text selected")).toBeTruthy();
+    expect(wrapper.hasAttribute("data-picked")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(selection.isCollapsed).toBe(true);
+    expect(bar.isConnected).toBe(false);
+
+    vi.useRealTimers();
+    const save = async (count: number) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Review these seeds" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull());
+      expect(fetchMock).toHaveBeenCalledTimes(count);
+      return JSON.parse(fetchMock.mock.calls[count - 1]?.[1]?.body).target;
+    };
+    tap(paragraph, "pen");
+    fireEvent.click(screen.getByRole("button", promptName));
+    expect(wrapper.hasAttribute("data-picked")).toBe(false);
+    expect(wrapper.hasAttribute("data-commenting")).toBe(true);
+    const pickedTarget = await save(1);
+    await waitFor(() => expect(document.activeElement === wrapper).toBe(true));
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+    expect(wrapper.hasAttribute("data-picked")).toBe(false);
+    fireEvent.click(icon);
+    expect(await save(2)).toEqual(pickedTarget);
+    expect(pickedTarget).toEqual({
+      ...(path ? { kind: "doc-span", path } : { kind: "writeup-span" }),
+      blockId: block.id,
+      quote: block.text,
+      prefix: "",
+      suffix: "",
+    });
+  },
+);
+
+test("a pending save from a paragraph pick keeps focus in the field the reviewer moved to", async () => {
+  vi.useRealTimers();
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  const { paragraphs, container } = touchReader();
+  const otherField = container.appendChild(document.createElement("input"));
+  tap(required(paragraphs[0]));
+  fireEvent.click(screen.getByRole("button", promptName));
+  const editor = screen.getByRole("textbox", { name: "Comment" });
+  fireEvent.change(editor, { target: { value: "Review these seeds" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  act(() => otherField.focus());
+  await act(async () => pending.resolve(Response.json({ threadId: id, commentId: id }, { status: 201 })));
+  await waitFor(() => expect(editor.isConnected).toBe(false));
+  expect(document.activeElement).toBe(otherField);
+});
+
+test("taps move or clear the pick and leave links, scrolling and mouse input alone", () => {
+  const linked = { ...second, text: "plant seeds", html: '<p>plant <a href="#seeds">seeds</a></p>' };
+  const { paragraphs, getByTestId } = touchReader([{ key: "overview", blocks: [block, linked] }]);
+  const [first, next] = [required(paragraphs[0]), required(paragraphs[1])];
+  const picked = () => document.querySelector("[data-picked]");
+  tap(first);
+  expect(picked()?.contains(first)).toBe(true);
+  tap(next, "pen");
+  expect(picked()?.contains(next)).toBe(true);
+  const link = screen.getByRole("link", { name: "seeds" });
+  act(() => link.focus());
+  expect(picked()?.contains(next)).toBe(true);
+  tap(link);
+  expect(picked()).toBeNull();
+  expect(fireEvent.click(link)).toBe(true);
+  tap(first);
+  tap(getByTestId("outside"));
+  expect(picked()).toBeNull();
+  fireEvent.pointerDown(first, { pointerType: "touch" });
+  fireEvent.scroll(document);
+  fireEvent.pointerUp(first, { pointerType: "touch" });
+  expect(picked()).toBeNull();
+  fireEvent.pointerDown(first, { pointerType: "mouse" });
+  act(() => first.closest<HTMLElement>("[data-pick-block]")?.focus());
+  fireEvent.pointerUp(first, { pointerType: "mouse" });
+  fireEvent.click(first);
+  expect(picked()).toBeNull();
+  tap(first);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(picked()).toBeNull();
+});
+
+test("a paragraph under a focusable main picks except on a focusable descendant", () => {
+  const inner = {
+    ...block,
+    text: "control text",
+    html: '<p><b tabindex="0"><i tabindex="-2">control</i></b> <span tabindex="-2">text</span></p>',
+  };
+  const { container } = mount(
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: reproduce a focusable ancestor of the reader.
+    <main tabIndex={0}>
+      <BlockReader
+        reviewId={id}
+        revision={1}
+        changedBlocks={[]}
+        threads={[]}
+        groups={[{ key: "overview", blocks: [inner] }]}
+      />
+    </main>,
+  );
+  tap(screen.getByText("control"));
+  expect(container.querySelector("[data-picked]")).toBeNull();
+  tap(screen.getByText("text"));
+  expect(container.querySelector("[data-picked]")?.textContent).toContain(inner.text);
+});
+
+test("fields and overlays retire a selection on focus, and Escape on body clears its own offer", () => {
+  const { reveal, container } = touchReader();
+  const { selection, prompt } = reveal();
+  const field = container.appendChild(document.createElement("input"));
+  act(() => field.focus());
+  expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+  expect(prompt.isConnected).toBe(false);
+  expect(document.activeElement).toBe(field);
+  field.blur();
+  expect(document.activeElement).toBe(document.body);
+  const second = reveal();
+  const layer = container.appendChild(document.createElement("div"));
+  layer.setAttribute("role", "dialog");
+  layer.tabIndex = -1;
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+  expect(second.prompt.isConnected).toBe(true);
+  act(() => layer.focus());
+  expect(second.prompt.isConnected).toBe(false);
+  layer.remove();
+  reveal();
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
+  expect(selection.isCollapsed).toBe(true);
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+});
+
+test("a mouse press on Comment keeps the keyboard pick when the paragraph blurs to body", () => {
+  const { paragraphs } = touchReader();
+  const first = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  act(() => first.focus());
+  expect(first.hasAttribute("data-picked")).toBe(true);
+  const comment = screen.getByRole("button", promptName);
+  fireEvent.pointerDown(comment, { pointerType: "mouse" });
+  // Safari blurs the paragraph without focusing the pressed button (relatedTarget is null).
+  act(() => first.blur());
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.pointerUp(comment, { pointerType: "mouse" });
+  fireEvent.click(comment);
+  const editor = screen.getByRole("textbox", { name: "Comment" });
+  expect(editor.closest("form")?.querySelector("mark")?.textContent).toBe(block.text);
+});
+
+test.each(["pick", "selection"])("Cancel in the bar restores the %s's paragraph as the roving stop", (kind) => {
+  const { paragraphs, select } = touchReader();
+  const first = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  const second = required(paragraphs[1]?.closest<HTMLElement>("[data-pick-block]"));
+  if (kind === "pick") {
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+  } else {
+    select(required(paragraphs[1]?.firstChild), 1, 3);
+    fireEvent.mouseUp(second);
+  }
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(second);
+  expect(second.tabIndex).toBe(0);
+  expect(first.hasAttribute("tabindex")).toBe(false);
+  expect(second.hasAttribute("data-picked")).toBe(false);
+  expect(window.getSelection()?.isCollapsed).toBe(true);
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  fireEvent.keyDown(second, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(first);
+});
+
+test("Cancel in the bar restores the reading pane when the selected block has folded", () => {
+  const { container, paragraphs, reveal } = touchReader();
+  container.dataset.readingScroll = "";
+  container.tabIndex = -1;
+  reveal();
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]")).hidden = true;
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(container);
+});
+
+test("folding a keyboard pick while Cancel has focus restores the reading pane", async () => {
+  vi.useRealTimers();
+  const { container, paragraphs } = touchReader();
+  container.dataset.readingScroll = "";
+  container.tabIndex = -1;
+  const block = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  act(() => block.focus());
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  block.hidden = true;
+  await waitFor(() => expect(cancel.isConnected).toBe(false));
+  expect(document.activeElement).toBe(container);
+});
+
+test("keyboard focus picks the roving paragraph, arrows skip headings, and Escape keeps focus", () => {
+  const heading = { ...block, id: "overview-00000000", kind: "heading" as const, html: "<h2>Grow</h2>" };
+  const { paragraphs, reveal } = touchReader([{ key: "overview", blocks: [block, heading, second] }]);
+  const first = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  const next = required(paragraphs[1]?.closest<HTMLElement>("[data-pick-block]"));
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  expect(first.tabIndex).toBe(0);
+  expect(next.hasAttribute("tabindex")).toBe(false);
+  act(() => first.focus());
+  expect(first.hasAttribute("data-picked")).toBe(true);
+  expect(fireEvent.keyDown(first, { key: "ArrowDown" })).toBe(false);
+  expect(document.activeElement).toBe(next);
+  expect(next.getAttribute("aria-current")).toBe("true");
+  expect(first.hasAttribute("tabindex")).toBe(false);
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest", behavior: "instant" });
+  expect(fireEvent.keyDown(next, { key: "Escape" })).toBe(false);
+  expect(document.activeElement).toBe(next);
+  expect(next.tabIndex).toBe(0);
+  expect(next.hasAttribute("data-picked")).toBe(false);
+  expect(fireEvent.keyDown(next, { key: "ArrowUp" })).toBe(false);
+  expect(document.activeElement).toBe(first);
+  const { selection } = reveal();
+  expect(first.hasAttribute("data-picked")).toBe(false);
+  expect(fireEvent.keyDown(first, { key: "Escape" })).toBe(false);
+  expect(selection.isCollapsed).toBe(true);
+  expect(screen.queryByRole("button", promptName)).toBeNull();
 });

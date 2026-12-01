@@ -84,7 +84,8 @@ differs from a principle, that rule describes today's code and stays until an is
    `document.scrollingElement.scrollHeight <= innerHeight`; the top bar never moves.
 6. **The page never moves under the reader.** No live update switches the revision, takes focus
    or shifts the pane being read.
-7. **Nothing essential hides behind hover.** Focus reveals it too; touch screens always show it.
+7. **Nothing essential hides behind hover.** Keyboard focus reveals the action. On touch, tapping a paragraph
+   picks it and the bottom bar offers Comment.
 8. **Choices stay in the browser**: pane mode, widths, text sizes, Changes level, diff layout, wrap, agent notes,
    resolved threads, file order, topic details and inbox collapse in `localStorage` key
    `recense.layout.v1` (`lib/layout-store.ts`), with the Tabs move marked in
@@ -142,8 +143,8 @@ differs from a principle, that rule describes today's code and stays until an is
 - Reading column (`.em-reading-column`): View → Reading width offers Narrow 56ch (the default for
   a browser with nothing stored), Comfortable 1024 px and Wide 1248 px. A stored layout keeps its
   width. A layout saved without a valid width reads as Comfortable. From 768 px a 56 px left
-  gutter holds the block comment button and change bars, right padding 32–56 px; below 768 px,
-  40 px each side. HTML docs in recense's look follow the same measure and text sizes.
+  gutter holds change bars and, with a fine hovering pointer, the block comment button. Right padding
+  is 32–56 px. Below 768 px, both sides have 40 px of padding. HTML docs in recense's look follow the same measure and text sizes.
 - No sideways page scroll: `scrollWidth <= innerWidth`. Code, tables, diffs and long paths scroll
   or truncate inside their own box.
 - Density: a theme picks compact, regular or roomy; `<html data-density>` sets `--density` to
@@ -278,7 +279,7 @@ included, needs the owner's approval.
 States. A part that can be in one of these states shows it:
 
 - **Empty:** an `--fg-3` sentence naming what is empty, plus the next step or a way out: "No
-  comments yet." with "Select text in the writeup or a doc, or click a line in the diff.".
+  comments yet." with "Pick a paragraph or select text in the writeup or a doc, or click a line in the diff.".
 - **Loading:** a `role="status"` line "Loading <thing>…" where the content will appear. A waiting
   button uses `loading` (spinner, `aria-busy`, inactive). No skeletons, no page-wide spinner.
 - **Error:** a `role="alert"` sentence "Could not <verb> <thing>." with **Retry** or "Try again."
@@ -296,7 +297,8 @@ States. A part that can be in one of these states shows it:
   `--fg-1` underline; a phone tab `aria-current="page"` and a 2 px `--fg-1` top bar; an
   inbox row `aria-current="page"` and `--bg-active`; a segment `aria-checked` and `--bg-raised`;
   a toggle IconButton `aria-pressed` or `aria-expanded` and `--bg-active`; a menu choice a check.
-- A picked reading block has a `--mark-line` outline around its existing background.
+- A picked reading block has a 5 % tint of `--fg-reading`. The block with an open composer has a
+  `--mark-line` outline.
   Active and selected source lines use `--fg-1` for the line number and its bar.
   Commented source lines use `--mark-line` for the bar.
 - Browser-selected text uses `--fg-inverse` on `--bg-inverse`.
@@ -342,6 +344,9 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 - Writeup, Markdown docs and comment bodies arrive as sanitized HTML; only `BlockView.tsx` puts
   them on the page. HTML docs show only in their sandboxed frame; Mermaid draws in its own
   frames.
+- In an HTML doc, a tap or keyboard focus picks a paragraph inside the frame. The bridge tints
+  it with 5 % of its text colour. The same comment bar outside the frame quotes its first words.
+  Links and controls keep their own tap actions.
 - App CSS never reaches into a frame. An HTML pub gets recense's look by default; only
   `<meta name="recense-look" content="custom">` opts out. A doc in recense's look gets
   `styles/pub.css` (built into `pub-frame.css` from the same tokens) and follows the Light, Dark
@@ -361,6 +366,19 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 - A composite widget is one tab stop with arrow keys: Tabs, SegmentedControl and RadioGroup
   (arrows, Home, End), Menu. A resize handle is `role="separator"` with `aria-valuenow`: Left and
   Right move 16 px, 64 px with Shift; Home and End go to the limits; Enter resets.
+- The pickable paragraphs in a reader or HTML doc frame share one Tab stop. Keyboard focus picks the paragraph and keeps
+  the focus ring. Up and Down move the pick and focus. Tab through links, thread marks or Contents
+  to reach the comment bar. In the app, C comments on the shown offer even after focus moves to a
+  link or the reading pane. Focus entering an app field, form, thread popover or open overlay ends the offer.
+  In an HTML doc frame, moving focus away leaves the pick in place. C comments on the focused pick,
+  or on a selection with focus on the body, a pickable paragraph or an element holding the whole
+  selection. Esc clears the same offer and still reaches the doc. Doc fields, the glossary card and
+  controls inside an open shadow tree keep their keys. With a closed shadow root on a paragraph or
+  the element holding a selection, the frame cannot tell focus inside the root from focus on its host.
+  Up and Down move the pick only from the paragraph Tab stop. The frame checks that stop when it
+  gains focus and before Tab or Shift+Tab moves focus.
+  If the bar closes with focus still in it, focus returns to the passage, the reading pane for a
+  folded passage, or the HTML doc wrapper.
 - Overlays keep focus inside. A Dialog focuses its `data-autofocus` button, a Sheet its content or
   `initialFocus`. Escape closes the innermost layer only (composer, popover, menu, sheet, dialog).
   On close focus returns to the opener or a named fallback, never to `<body>`.
@@ -370,8 +388,8 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   `ShortcutProvider` is the only global command listener. The command then shows in the `?`
   dialog and in Settings → Keyboard shortcuts, where it can be changed or turned off.
 - `?` lists the bindings. Defaults include j/k next and previous review, 1–5 tabs, n/p file,
-  v viewed, `.`/`,` thread, s instructions, Shift+A approve, z snooze, Shift+P pin, Alt+1 to
-  Alt+0 inbox rows, Ctrl or ⌘+Shift+P the palette.
+  v viewed, `.`/`,` thread, c comment on the pick or selection, s instructions, Shift+A approve, z snooze,
+  Shift+P pin, Alt+1 to Alt+0 inbox rows, Ctrl or ⌘+Shift+P the palette.
 - The palette ("Search reviews and commands") lists commands and a "Reviews and pubs" group;
   done items rank below the rest.
 - Shortcuts never fire in a text field, a select or contenteditable, with Alt (except Alt+digit,
@@ -393,6 +411,11 @@ Below 768 px; check at 390×844.
 - The Send bar sits above the tabs: unsent count and revision, Approve and Send at `lg`. Send
   opens the bottom sheet "Send feedback": mode cards, instructions and a full-width button that
   names the count and the revision.
+- Paragraphs have no gutter comment icon. Tap a paragraph to pick it, or select text. The comment
+  bar takes the Send bar's place, quotes the passage, and offers Cancel and Comment with a fixed
+  minimum button height of 44 px at every density. With a keyboard, Tab through intervening links
+  and controls to Comment and press Enter. Focus entering a field, form, thread popover or open
+  overlay in the app ends the offer and brings back the Send bar.
 - A new comment's composer opens in a bottom sheet; a reply stays inline. Bottom sheets sit above
   the on-screen keyboard (`--keyboard-inset`), so the keyboard never covers the field.
 - The More menu holds what desktop bars hold. Update items come first when an update waits. On a
@@ -411,7 +434,7 @@ Below 768 px; check at 390×844.
   already at 16 px or more sets `data-own-size`. The page stays zoomable.
 - Top bar, tab bar and bottom and full sheets pad with `env(safe-area-inset-*)`; nothing tappable
   sits under the home indicator.
-- Shortcuts are off; nothing depends on one. What waits for hover on a fine pointer shows always.
+- Shortcuts are off; nothing depends on one. Actions revealed by hover have a touch equivalent.
 
 ## 9. Motion
 

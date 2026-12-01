@@ -10,6 +10,7 @@ import {
 import { useLayout } from "../../lib/layout.ts";
 import { defaultLayout, layoutStore, useLayoutPreferences } from "../../lib/layout-store.ts";
 import { ReviewBlocked } from "../../lib/use-shortcut.tsx";
+import { CommentBar } from "../reading/CommentBar.tsx";
 import { clampWidth, RESIZE_HANDLE_WIDTH, ResizeHandle } from "./ResizeHandle.tsx";
 
 const ReadingHandleContext = createContext<(handle: boolean) => void>(() => {});
@@ -198,6 +199,7 @@ export function Panes({
               </section>
             )}
           </div>
+          <CommentBar />
           {sendBar}
           {layout === "phone" && phoneTabs}
         </div>

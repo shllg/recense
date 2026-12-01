@@ -2,8 +2,6 @@ import type { RenderedBlock } from "@recense/contract";
 import { MessageSquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useChangeLevel } from "../../lib/layout-store.ts";
-import { useReadOnlyReview } from "../../lib/read-only-review.ts";
-import { blockAnchor } from "../../lib/selection.ts";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { BlockView } from "./BlockView.tsx";
@@ -37,6 +35,7 @@ export function Block({
   changedIn,
   continuesChange,
   commenting,
+  picked,
   onComment,
   children,
 }: {
@@ -45,22 +44,26 @@ export function Block({
   changedIn?: number;
   continuesChange: boolean;
   commenting: boolean;
-  onComment: () => void;
+  picked: boolean;
+  onComment?: () => void;
   children?: ReactNode;
 }) {
-  const readOnly = useReadOnlyReview();
   return (
     <div
       className="em-reading-block relative rounded-sm"
+      data-pick-block={onComment ? block.id : undefined}
+      data-picked={picked ? "" : undefined}
+      aria-current={picked || undefined}
       data-drift={drift ? "" : undefined}
       data-commenting={commenting ? "" : undefined}
       data-change-continuation={changedIn !== undefined && continuesChange ? "" : undefined}
     >
       {changedIn !== undefined && <BlockChange revision={changedIn} continues={continuesChange} />}
       <BlockView block={block} />
-      {!readOnly && block.kind !== "heading" && blockAnchor(block).quote !== "" && (
+      {onComment && (
         <span className="em-reading-block__comment">
           <IconButton
+            tabIndex={-1}
             icon={MessageSquarePlus}
             label={block.kind === "chart" || block.kind === "diagram" ? `Comment on ${block.kind}` : "Comment on block"}
             size="sm"
