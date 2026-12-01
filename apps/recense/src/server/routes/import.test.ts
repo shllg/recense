@@ -830,12 +830,39 @@ test("a round trip recomputes a verdict-only writeup as empty", async () => {
   }
 });
 
-test("import keeps a stored verdict comment on its hidden block across revisions", async () => {
+const verdictQuote = "Synthetic verdict reason";
+const verdictPrefix = "Skim. ";
+async function verdictBundle(markdown = verdictPrefix + verdictQuote) {
   const input = ImportBundle.parse(await bundle(f));
   const hidden = required(input.threads[0]);
-  const quote = "Synthetic verdict reason";
-  const blockId = "review-12345678";
-  hidden.target = { kind: "writeup-span", blockId, quote, prefix: "", suffix: "" };
+  const blocks = await core.renderMarkdown(markdown, "review");
+  const target = {
+    kind: "writeup-span" as const,
+    blockId: required(blocks[0]).id,
+    quote: verdictQuote,
+    prefix: verdictPrefix,
+    suffix: "",
+  };
+  hidden.target = target;
+  for (const [i, row] of input.writeups.entries()) {
+    const source: WriteupInput = {
+      overview: i === 0 ? verdictQuote : "Updated overview",
+      review: { level: "skim", reason: verdictQuote },
+      tldr: "",
+      decisions: null,
+      topics: {},
+    };
+    row.sourceBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+    const stored = await core.renderWriteup(source, []);
+    if (row.revisionId === hidden.createdRevisionId)
+      stored.sections.push({ key: "review", label: "Review", topic: null, blocks });
+    row.renderedBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(stored)), "application/json");
+  }
+  return { input, hidden, target };
+}
+
+test("import keeps a stored verdict comment on its hidden block across revisions", async () => {
+  const { input, hidden, target } = await verdictBundle();
   const later = {
     ...hidden,
     id: randomUUID(),
@@ -844,30 +871,27 @@ test("import keeps a stored verdict comment on its hidden block across revisions
   };
   input.threads.push(later);
   required(input.comments[2]).threadId = later.id;
-  for (const [i, row] of input.writeups.entries()) {
-    const source: WriteupInput = {
-      overview: i === 0 ? quote : "Updated overview",
-      review: { level: "skim", reason: quote },
-      tldr: "",
-      decisions: null,
-      topics: {},
-    };
-    row.sourceBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(source)), "application/json");
-  }
   const execute = vi.fn(executeWork);
   f.deps.publishExecutor = execute;
   expect((await f.importRequest("/import", input)).status).toBe(201);
   expect(execute.mock.calls.flatMap(([job]) => (job.kind === "place" ? [job.threads.map((t) => t.id)] : []))).toEqual([
+    [hidden.id],
     [later.id],
   ]);
-  expect(execute.mock.calls.some(([job]) => job.kind === "placement-doc")).toBe(false);
+  expect(execute.mock.calls.filter(([job]) => job.kind === "placement-doc")).toHaveLength(1);
   for (const { seq } of input.revisions) {
     const view = RevisionView.parse(
       await (await f.request(`/reviews/${input.review.id}/revisions/${seq}`, "GET")).json(),
     );
+    expect(view.writeup.sections.some((section) => section.key === "review")).toBe(false);
     expect(view.threads.find((t) => t.id === hidden.id)?.placement).toEqual({
       status: "placed",
-      location: { kind: "writeup-span", blockId, start: 0, end: quote.length },
+      location: {
+        kind: "writeup-span",
+        blockId: target.blockId,
+        start: verdictPrefix.length,
+        end: verdictPrefix.length + verdictQuote.length,
+      },
     });
   }
   const response = await f.request(`/reviews/${input.review.id}/revisions/2/download?comments=1`, "GET");
@@ -875,8 +899,22 @@ test("import keeps a stored verdict comment on its hidden block across revisions
   const html = await response.text();
   expect(html).toContain("First feedback");
   expect(html).toContain("The writeup no longer shows the text this comment is on.");
-  expect(html).not.toContain(quote);
+  expect(html).not.toContain(verdictQuote);
 });
+
+test.each(["missing block", "missing quote", "missing diagram quote"])(
+  "import refuses a stored verdict target with a %s",
+  async (missing) => {
+    const { input, hidden, target } = await verdictBundle(
+      missing === "missing diagram quote" ? "```mermaid\nflowchart LR\nA --> B\n```" : undefined,
+    );
+    hidden.target =
+      missing === "missing block" ? { ...target, blockId: "review-00000000" } : { ...target, quote: "Absent quote" };
+    const before = await snapshot(f);
+    await error(await f.importRequest("/import", input), 400, "invalid_request");
+    expect(await snapshot(f)).toEqual(before);
+  },
+);
 
 test("a source blob with a hostile link or repoUrl is refused", async () => {
   for (const extra of [{ links: [{ url: "javascript:alert(1)", label: "x" }] }, { repoUrl: "http://github.com/o/r" }]) {

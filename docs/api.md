@@ -2074,8 +2074,8 @@ changed-block rows after rendering; derived storage bytes require the hub's comp
 `importPlacementBytes` (1073741824, 1 GiB) bounds placement inputs and repeated text work.
 Document and writeup input bytes are charged each time they are parsed, plus their text's UTF-8
 bytes once per relevant span thread per revision, including cache hits. Markdown and writeup
-placement parse hub-rendered blocks and count their combined text; HTML uses source bytes and
-extracted text. Parsed content is reused by format and blob hash, retaining at most content used
+placement count the combined text of the rendered blocks sent to the worker. HTML placement uses
+source bytes and extracted text. Parsed content is reused by format and blob hash, retaining at most content used
 by the current and previous revision. Each lines thread charges the UTF-8 bytes of its next
 side on every revision, and its previous side only when the two hashes differ, matching the
 equal-hash placement shortcut. Each unique side buffer read/transferred per revision is also
@@ -2121,8 +2121,11 @@ This value is stored on the copied review; a copy whose stored project is null l
 All ids are unique across the bundle and all references except `review.intentReviewId` stay within it. The hub computes each
 thread’s creation placement from its target, refusing an unplaceable original target with
 `400 invalid_request`, then carries it through every later revision as publish does.
-A thread targeting a stored verdict block keeps that place on its creation revision and every later
-imported revision because re-rendering no longer produces verdict blocks.
+Because re-rendering no longer produces verdict blocks, the hub places a thread targeting a stored
+verdict block against the rendered writeup the bundle carries for its creation revision. If the
+block or quote is missing there, the hub refuses the import with `400 invalid_request`. The thread
+keeps that location and range on every later imported revision. The hub stores and serves its own
+re-rendered writeup for each revision.
 Changed blocks are computed from consecutive hub renderings, with fresh row ids. Asset parent ids must name an HTML doc in the same revision.
 A diff never receives a rendered doc blob even when its path matches a Markdown doc. Existing non-review ids
 anywhere on the hub give `400 invalid_request`; no partial copy is written. Paths, topics, files,

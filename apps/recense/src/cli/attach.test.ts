@@ -174,18 +174,19 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     const view = RevisionView.parse(await (await local.request(path)).json());
     const target = await storeVerdictBlock(local, local.ownerId, reviewId, view.writeup);
     await feedback(f, reviewId, target);
+    const origin = RevisionView.parse(await (await local.request(path)).json());
+    expect(origin.threads).toHaveLength(1);
+    expect(origin.threads[0]?.placement).toMatchObject({
+      status: "placed",
+      location: { kind: "writeup-span", blockId: target.blockId },
+    });
     const attached = await f.command(["attach", f.pairing.url]);
     expect(attached.code, attached.text).toBe(0);
     expect(attached.text).toContain("copied 1 reviews, skipped 0.");
     const headers = await hubReviewerHeaders(f);
     const url = `${f.hub.url}/api/v1${path}`;
     const copied = RevisionView.parse(await (await fetch(url, { headers })).json());
-    expect(copied.threads.map((thread) => thread.placement)).toEqual([
-      {
-        status: "placed",
-        location: { kind: "writeup-span", blockId: target.blockId, start: 0, end: target.quote.length },
-      },
-    ]);
+    expect(copied.threads.map((thread) => thread.placement)).toEqual(origin.threads.map((thread) => thread.placement));
     const download = await fetch(`${url}/download?comments=1`, { headers });
     expect(download.status).toBe(200);
     const html = await download.text();
