@@ -1,4 +1,6 @@
 // Deterministic gzip budgets for each route's static-import closure.
+// New and raised ceilings cover 110% of measured bytes, rounded up to a multiple of 1,000.
+import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,16 +75,69 @@ export function measureBundles(dist: string, manifest: Manifest, budgets: Budget
   });
 }
 
-export function checkBundles(sizes: BundleSize[]): string {
-  const exceeded = sizes.filter((size) => size.gzipBytes > size.budget);
-  if (exceeded.length)
-    throw new Error(exceeded.map((s) => `${s.route}: ${s.gzipBytes} gzip bytes exceeds budget ${s.budget}`).join("\n"));
+export function suggestedCeiling(gzipBytes: number): number {
+  return Math.ceil((gzipBytes * 11) / 10_000) * 1000;
+}
+
+export function checkBundles(sizes: BundleSize[], mainBudgets: Record<string, number>): string {
+  const errors: string[] = [];
+  for (const { route, gzipBytes, budget } of sizes) {
+    const suggested = suggestedCeiling(gzipBytes);
+    if (gzipBytes > budget) {
+      errors.push(`${route}: ${gzipBytes} gzip bytes exceeds budget ${budget}; set it to at least ${suggested}`);
+      continue;
+    }
+    if (budget >= suggested) continue;
+    const mainCeiling = Object.hasOwn(mainBudgets, route) ? mainBudgets[route] : undefined;
+    if (mainCeiling !== undefined && budget <= mainCeiling) continue;
+    const change = mainCeiling === undefined
+      ? `new ceiling ${budget} leaves`
+      : `ceiling ${budget} is raised from ${mainCeiling} but leaves`;
+    errors.push(
+      `${route}: ${change} less than ten percent above ${gzipBytes} gzip bytes; set it to at least ${suggested}`,
+    );
+  }
+  if (errors.length) throw new Error(errors.join("\n"));
   return `Bundles: ${sizes.map((s) => `${s.route} ${s.gzipBytes}/${s.budget} gzip bytes`).join(", ")}`;
+}
+
+export function mainBudgets(root: string): Record<string, number> {
+  function git(...args: string[]): string {
+    return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  }
+  function tryGit(...args: string[]): string | null {
+    try {
+      return git(...args);
+    } catch {
+      return null;
+    }
+  }
+  const ref = ["origin/main", "main"].find((ref) => tryGit("rev-parse", "--verify", "--quiet", `${ref}^{commit}`));
+  if (!ref) throw new Error("cannot find origin/main or main to compare ceilings with");
+  const base = tryGit("merge-base", ref, "HEAD")?.trim();
+  if (!base) throw new Error(`cannot find the merge base of HEAD and ${ref}`);
+  const path = `${base}:apps/web/bundle-budget.json`;
+  if (tryGit("cat-file", "-e", path) === null) return {};
+  const blob = git("cat-file", "blob", path);
+  let budgets: unknown;
+  try {
+    budgets = JSON.parse(blob);
+  } catch {
+    budgets = null;
+  }
+  if (!budgets || typeof budgets !== "object" || Array.isArray(budgets))
+    throw new Error(`main's bundle-budget.json at ${base.slice(0, 7)} is not valid JSON`);
+  return Object.fromEntries(
+    Object.entries(budgets)
+      .filter(([, budget]) => Number.isSafeInteger(budget?.gzipBytes) && budget.gzipBytes >= 0)
+      .map(([route, budget]) => [route, budget.gzipBytes]),
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const web = resolve(dirname(fileURLToPath(import.meta.url)), "../apps/web");
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const web = join(root, "apps/web");
     console.log(
       checkBundles(
         measureBundles(
@@ -90,6 +145,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
           JSON.parse(readFileSync(join(web, "dist/.vite/manifest.json"), "utf8")),
           JSON.parse(readFileSync(join(web, "bundle-budget.json"), "utf8")),
         ),
+        mainBudgets(root),
       ),
     );
   } catch (error) {

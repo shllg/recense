@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { type Budgets, checkBundles, measureBundles } from "./check-bundle.ts";
+import { type Budgets, checkBundles, mainBudgets, measureBundles, suggestedCeiling } from "./check-bundle.ts";
 
 test("static closure deduplicates shared chunks and excludes dynamic imports and CSS", (t) => {
   const dist = mkdtempSync(join(tmpdir(), "recense-bundle-test-"));
@@ -25,9 +26,10 @@ test("static closure deduplicates shared chunks and excludes dynamic imports and
   };
   const sizes = measureBundles(dist, manifest, { inbox: { roots: ["entry", "app"], gzipBytes: expected } });
   assert.equal(sizes[0].gzipBytes, expected);
-  assert.match(checkBundles(sizes), new RegExp(`inbox ${expected}/${expected}`));
+  assert.match(checkBundles(sizes, { inbox: expected }), new RegExp(`inbox ${expected}/${expected}`));
+  const over = measureBundles(dist, manifest, { inbox: { roots: ["entry", "app"], gzipBytes: expected - 1 } });
   assert.throws(
-    () => checkBundles(measureBundles(dist, manifest, { inbox: { roots: ["entry", "app"], gzipBytes: expected - 1 } })),
+    () => checkBundles(over, { inbox: expected - 1 }),
     new RegExp(`inbox: ${expected} gzip bytes exceeds budget ${expected - 1}`),
   );
   assert.throws(
@@ -50,11 +52,14 @@ test("worker assets of imported chunks count once and their growth fails the rou
   const sizes = measureBundles(dist, manifest, budgets);
   assert.deepEqual(sizes[0].files, Object.keys(files).sort());
   assert.equal(sizes[0].gzipBytes, expected);
-  assert.doesNotThrow(() => checkBundles(sizes));
+  assert.doesNotThrow(() => checkBundles(sizes, { review: expected }));
   writeFileSync(join(dist, "worker.js"), Array.from({ length: 1000 }, (_, i) => `postMessage("synthetic-${i}");`).join("\n"));
   const grown = measureBundles(dist, manifest, budgets);
   assert(grown[0].gzipBytes > expected);
-  assert.throws(() => checkBundles(grown), new RegExp(`review: ${grown[0].gzipBytes} gzip bytes exceeds budget ${expected}`));
+  assert.throws(
+    () => checkBundles(grown, { review: expected }),
+    new RegExp(`review: ${grown[0].gzipBytes} gzip bytes exceeds budget ${expected}`),
+  );
 });
 
 test("index roots count classic scripts, deduplicate files and exclude module and non-script types", (t) => {
@@ -161,4 +166,138 @@ test("committed budget roots name existing web source files", () => {
       assert(statSync(join(web, root)).isFile(), root);
     }
   }
+});
+
+test("suggested ceiling adds ten percent and rounds up to a multiple of 1,000 bytes", () => {
+  assert.equal(suggestedCeiling(341172), 376000);
+  assert.equal(suggestedCeiling(10000), 11000);
+  assert.equal(suggestedCeiling(10001), 12000);
+  assert.equal(suggestedCeiling(0), 0);
+});
+
+test("a raised ceiling must reach the suggestion and may exceed it", () => {
+  const size = { route: "review", gzipBytes: 10001, budget: 11999, files: [] };
+  const main = { review: 10000 };
+  assert.throws(() => checkBundles([size], main), {
+    message: "review: ceiling 11999 is raised from 10000 but leaves less than ten percent above 10001 gzip bytes; set it to at least 12000",
+  });
+  for (const budget of [12000, 12001])
+    assert.doesNotThrow(() => checkBundles([{ ...size, budget }], main));
+});
+
+test("unchanged and lowered ceilings can have little headroom", () => {
+  const sizes = [
+    { route: "entry", gzipBytes: 10000, budget: 10001, files: [] },
+    { route: "inbox", gzipBytes: 10000, budget: 10001, files: [] },
+  ];
+  assert.doesNotThrow(() => checkBundles(sizes, { entry: 10001, inbox: 11000 }));
+});
+
+test("a new route must reach the suggested ceiling", () => {
+  const size = { route: "inbox", gzipBytes: 10000, budget: 10999, files: [] };
+  assert.throws(() => checkBundles([size], {}), {
+    message: "inbox: new ceiling 10999 leaves less than ten percent above 10000 gzip bytes; set it to at least 11000",
+  });
+  assert.doesNotThrow(() => checkBundles([{ ...size, budget: 11000 }], {}));
+});
+
+test("errors have one line per failing route and exceeding a raised ceiling takes precedence", () => {
+  const sizes = [
+    { route: "review", gzipBytes: 10001, budget: 10000, files: [] },
+    { route: "entry", gzipBytes: 2000, budget: 2000, files: [] },
+  ];
+  assert.throws(() => checkBundles(sizes, { review: 9000 }), {
+    message: [
+      "review: 10001 gzip bytes exceeds budget 10000; set it to at least 12000",
+      "entry: new ceiling 2000 leaves less than ten percent above 2000 gzip bytes; set it to at least 3000",
+    ].join("\n"),
+  });
+});
+
+function gitRepo(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "recense-bundle-repo-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    PATH: process.env.PATH,
+    HOME: root,
+    LC_ALL: "C",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  // mainBudgets runs git with the inherited environment.
+  t.mock.property(process, "env", { ...env, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT });
+  function git(...args: string[]) {
+    return execFileSync("git", [
+      "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args,
+    ], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  }
+  function commitBudget(json: string) {
+    mkdirSync(join(root, "apps/web"), { recursive: true });
+    writeFileSync(join(root, "apps/web/bundle-budget.json"), json);
+    git("add", "apps/web/bundle-budget.json");
+    git("commit", "-m", "set ceilings");
+  }
+  git("init", "-b", "main");
+  return { root, git, commitBudget };
+}
+
+test("mainBudgets reads ceilings at the branch point when main and the branch both advance", (t) => {
+  const { root, git, commitBudget } = gitRepo(t);
+  commitBudget('{"entry":{"gzipBytes":1000}}');
+  git("branch", "feature");
+  commitBudget('{"entry":{"gzipBytes":2000}}');
+  git("switch", "feature");
+  commitBudget('{"entry":{"gzipBytes":3000}}');
+  assert.deepEqual(mainBudgets(root), { entry: 1000 });
+});
+
+test("mainBudgets prefers origin/main over local main", (t) => {
+  const { root, git, commitBudget } = gitRepo(t);
+  commitBudget('{"entry":{"gzipBytes":1000}}');
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  commitBudget('{"entry":{"gzipBytes":2000}}');
+  git("switch", "-c", "feature");
+  assert.deepEqual(mainBudgets(root), { entry: 1000 });
+});
+
+test("mainBudgets returns no ceilings when the merge base predates the budget file", (t) => {
+  const { root, git, commitBudget } = gitRepo(t);
+  git("commit", "--allow-empty", "-m", "start");
+  git("switch", "-c", "feature");
+  commitBudget('{"entry":{"gzipBytes":1000}}');
+  assert.deepEqual(mainBudgets(root), {});
+});
+
+test("mainBudgets reports a missing main ref", (t) => {
+  const { root, git } = gitRepo(t);
+  git("switch", "-c", "feature");
+  git("commit", "--allow-empty", "-m", "start");
+  assert.throws(() => mainBudgets(root), { message: "cannot find origin/main or main to compare ceilings with" });
+});
+
+test("mainBudgets reports unrelated histories", (t) => {
+  const { root, git } = gitRepo(t);
+  git("commit", "--allow-empty", "-m", "main root");
+  git("switch", "--orphan", "feature");
+  git("commit", "--allow-empty", "-m", "feature root");
+  assert.throws(() => mainBudgets(root), { message: "cannot find the merge base of HEAD and main" });
+});
+
+test("mainBudgets names the base commit for malformed JSON or a non-object root", (t) => {
+  const { root, git, commitBudget } = gitRepo(t);
+  for (const json of ["{", "[]", "null", "42"]) {
+    commitBudget(json);
+    const base = git("rev-parse", "HEAD").slice(0, 7);
+    assert.throws(() => mainBudgets(root), { message: `main's bundle-budget.json at ${base} is not valid JSON` });
+  }
+});
+
+test("mainBudgets keeps only safe non-negative integer ceilings", (t) => {
+  const { root, commitBudget } = gitRepo(t);
+  commitBudget(JSON.stringify({
+    entry: { gzipBytes: 0 }, review: { gzipBytes: 2000 }, missing: {}, empty: null,
+    negative: { gzipBytes: -1 }, fractional: { gzipBytes: 1.5 }, string: { gzipBytes: "2" },
+    unsafe: { gzipBytes: Number.MAX_SAFE_INTEGER + 1 },
+  }));
+  assert.deepEqual(mainBudgets(root), { entry: 0, review: 2000 });
 });
