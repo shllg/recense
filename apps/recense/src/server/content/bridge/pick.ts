@@ -7,15 +7,12 @@ import {
   documentValue,
   dom,
   elementCall,
-  elementValue,
   htmlElement,
   listen,
-  localName,
   nodeType,
   post,
   rangeCall,
   read,
-  requestAnimationFrame,
   shown,
   textData,
   write,
@@ -43,7 +40,6 @@ let lastPick: HTMLElement | undefined;
 let picked: { element: HTMLElement; ambiguous: boolean } | undefined;
 let pointerFocus = false;
 let styled = false;
-let syncPending = false;
 
 function validKey(value: unknown): value is Key {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -92,7 +88,27 @@ export function clearPick(notify = false) {
   picked = undefined;
 }
 
+function isCandidate(focus: Element | null): focus is HTMLElement {
+  return focus instanceof window.HTMLElement && candidates.includes(focus);
+}
+
+function ownsSelectionFocus(focus: Element | null) {
+  return !!focus && (focus === body() || isCandidate(focus) || hasSelection(focus));
+}
+
+function inFieldOrCard(event: Event) {
+  return dom(window.Event.prototype, "composedPath", event).some(
+    (node) => node === card?.host || (node instanceof window.Element && elementCall("matches", node, editable)),
+  );
+}
+
 export function captureSelection(event?: Event) {
+  if (
+    enabled &&
+    event?.type === "keyup" &&
+    (inFieldOrCard(event) || !ownsSelectionFocus(documentValue("activeElement")))
+  )
+    return;
   if (hasSelection()) clearPick(true);
   // A compatibility mouseup or keyup after a pick has no selection to withdraw.
   else if (picked) return;
@@ -125,15 +141,6 @@ export function syncStop() {
   if (!enabled) return;
   if (picked && !visible(picked.element)) clearPick(true);
   setStop(lastPick && visible(lastPick) ? lastPick : candidates.find(visible));
-}
-
-function scheduleSyncStop() {
-  if (!enabled || syncPending) return;
-  syncPending = true;
-  requestAnimationFrame.call(window, () => {
-    syncPending = false;
-    syncStop();
-  });
 }
 
 export function commenting(data: Record<string, unknown>) {
@@ -214,62 +221,18 @@ function matchesKey(event: KeyboardEvent, key: Key) {
   return event.key.toLowerCase() === key.key;
 }
 
-function closestSupported(element: Element, selector: string) {
-  try {
-    return elementCall("closest", element, selector);
-  } catch {
-    return null;
-  }
-}
-
-function inOverlay(element: Element) {
-  return (
-    element === card?.host ||
-    elementCall("closest", element, "dialog[open],[role=dialog],[role=alertdialog],[role=menu]") ||
-    closestSupported(element, ":popover-open")
-  );
-}
-
-function browserHandlesEscape(element: Element) {
-  return (
-    closestSupported(element, "dialog:modal") ||
-    closestSupported(element, ':popover-open:is([popover=""],[popover="auto" i],[popover="hint" i])')
-  );
-}
-
-function focusInsideShadow(focus: Element | null) {
-  if (!focus) return false;
-  const root = elementValue("shadowRoot", focus);
-  if (root) return !!read(window.ShadowRoot.prototype, "activeElement", root);
-  // Focus inside a closed tree is retargeted to its host, even if the host cannot itself take focus.
-  return (
-    focus instanceof window.HTMLElement &&
-    focus !== body() &&
-    !elementCall("hasAttribute", focus, "tabindex") &&
-    read(window.HTMLElement.prototype, "tabIndex", focus) < 0 &&
-    (localName(focus).includes("-") ||
-      elementCall(
-        "matches",
-        focus,
-        "article,aside,blockquote,div,footer,h1,h2,h3,h4,h5,h6,header,main,nav,p,section,span",
-      ))
-  );
-}
-
 function keydown(event: KeyboardEvent) {
   pointerFocus = false;
   if (!enabled || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-  const focus = documentValue("activeElement");
-  if (focusInsideShadow(focus)) return;
-  const path = dom(window.Event.prototype, "composedPath", event);
-  if (
-    path.some(
-      (node) => node === card?.host || (node instanceof window.Element && elementCall("matches", node, editable)),
-    )
-  )
+  if (event.key === "Tab") {
+    if (!event.ctrlKey && !event.altKey && !event.metaKey) syncStop();
     return;
-  const selected = hasSelection();
-  const canComment = (picked && !picked.ambiguous) || selected;
+  }
+  if (inFieldOrCard(event)) return;
+  const focus = documentValue("activeElement");
+  const focusedPick = picked?.element === focus ? picked : undefined;
+  const selected = hasSelection() && ownsSelectionFocus(focus);
+  const canComment = (focusedPick && !focusedPick.ambiguous) || selected;
   if (key && !event.repeat && canComment && matchesKey(event, key)) {
     // A touch selection can still be waiting for its debounced selectionchange.
     if (selected && !captureSelection(event)) return;
@@ -278,29 +241,26 @@ function keydown(event: KeyboardEvent) {
     return;
   }
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-  if (event.key === "Escape" && (picked || selected)) {
-    if (focus && browserHandlesEscape(focus)) return;
+  if (event.key === "Escape" && (focusedPick || selected)) {
     clearPick(true);
     if (selected) {
       clearSelection();
       post({ type: "recense:deselect" });
     }
-  } else if (
-    stop &&
-    (path[0] === stop || (picked && (path[0] === body() || path[0] === document))) &&
-    (event.key === "ArrowUp" || event.key === "ArrowDown")
-  ) {
+    return;
+  }
+  if ((event.key === "ArrowUp" || event.key === "ArrowDown") && isCandidate(focus)) {
     const step = event.key === "ArrowDown" ? 1 : -1;
-    let index = candidates.indexOf(stop) + step;
+    let index = candidates.indexOf(focus) + step;
     while (candidates[index] && !visible(candidates[index] as HTMLElement)) index += step;
-    const next = candidates[index] ?? stop;
+    const next = candidates[index] ?? focus;
     if (selected) clearSelection();
     setStop(next);
     if (focus === next) choose(next);
     else dom(window.HTMLElement.prototype, "focus", next, { preventScroll: true });
     elementCall("scrollIntoView", next, { block: "nearest", behavior: "instant" });
-  } else return;
-  dom(window.Event.prototype, "preventDefault", event);
+    dom(window.Event.prototype, "preventDefault", event);
+  }
 }
 
 export function listenForPicks() {
@@ -315,26 +275,12 @@ export function listenForPicks() {
     );
   listen(document, "pointerup", pointerUp);
   listen(document, "focusin", (event) => {
-    if (!enabled) return;
-    const target = read(window.Event.prototype, "target", event);
-    if (!(target instanceof window.Element)) return;
-    const inShadow = focusInsideShadow(documentValue("activeElement"));
-    if (!inShadow && target instanceof window.HTMLElement && candidates.includes(target)) {
-      if (pointerFocus || target !== stop) return;
-      if (hasSelection()) clearSelection();
-      choose(target);
-    } else if (inShadow || elementCall("closest", target, `${editable},form`) || inOverlay(target)) {
-      clearPick(true);
-      if (hasSelection()) {
-        clearSelection();
-        post({ type: "recense:deselect" });
-      }
-    }
+    if (!enabled || pointerFocus || !stop || read(window.Event.prototype, "target", event) !== stop) return;
+    if (hasSelection()) clearSelection();
+    choose(stop);
   });
   listen(document, "keydown", keydown);
   listen(document, "toggle", syncStop, true);
   listen(window, "resize", syncStop);
-  // Only defer a sync for events that moving tabindex cannot itself trigger.
-  for (const type of ["change", "input", "click"] as const) listen(document, type, scheduleSyncStop, true);
-  listen(window, "hashchange", scheduleSyncStop, true);
+  listen(window, "focus", syncStop);
 }

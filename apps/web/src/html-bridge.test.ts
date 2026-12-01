@@ -1223,117 +1223,99 @@ test("a paragraph under a focusable main picks except on a focusable descendant"
   }
 });
 
-test("the frame comment key acts on a pick from a link and on a mouse selection in the focused Tab stop", async () => {
-  const b = bridge('<p>Seeds</p><a href="#next">Next</a><input>');
+function frameKey(
+  window: Window,
+  key: string,
+  modifiers: Pick<KeyboardEventInit, "shiftKey" | "ctrlKey" | "altKey" | "metaKey"> = {},
+) {
+  const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers });
+  window.document.activeElement?.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test.each([
+  { focusOn: "body", ownsSelection: true },
+  { focusOn: "p", ownsSelection: true },
+  { focusOn: "div", ownsSelection: true },
+  { focusOn: "button", ownsSelection: false },
+  { focusOn: "a", ownsSelection: false },
+] as const)("C and Escape on a mouse selection with focus on $focusOn", async ({ focusOn, ownsSelection }) => {
+  const b = bridge('<div tabindex="-1"><p><a href="#next">Seeds</a> grow</p></div><button>Next</button>');
   try {
     const doc = b.window.document;
+    const focus = doc.querySelector(focusOn);
     const paragraph = doc.querySelector("p");
-    const link = doc.querySelector("a");
-    const field = doc.querySelector("input");
-    if (!paragraph || !link || !field) throw new Error("Missing focus targets");
-    const press = () => {
-      b.post.mockClear();
-      const event = new b.window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true });
-      doc.activeElement?.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
+    if (!focus || !paragraph) throw new Error("Missing focus target or passage");
     b.message(enablePicks);
-    paragraph.focus();
-    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
-    link.focus();
-    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
-    expect(press()).toBe(true);
-    expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:comment" }, "*");
-    field.focus();
+    if (focus !== doc.body) focus.focus();
+    const range = doc.createRange();
+    range.selectNodeContents(paragraph);
+    expect(b.select(range)).toMatchObject({ type: "recense:anchor", quote: "Seeds grow" });
+    expect(doc.activeElement).toBe(focus);
     expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
-    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:unpick" }, "*");
-    paragraph.focus();
-    const selection = b.window.getSelection();
-    selection?.selectAllChildren(paragraph);
-    paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { bubbles: true, pointerType: "mouse" }));
-    paragraph.dispatchEvent(new b.window.MouseEvent("mouseup", { bubbles: true }));
-    expect(doc.activeElement).toBe(paragraph);
-    expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
-    expect(b.post.mock.lastCall?.[0]).toMatchObject({ type: "recense:anchor", quote: "Seeds" });
-    expect(press()).toBe(true);
-    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:comment" }, "*");
-    link.focus();
-    expect(press()).toBe(true);
-    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:comment" }, "*");
-    field.focus();
-    expect(selection?.isCollapsed).toBe(true);
-    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:deselect" }, "*");
+    b.post.mockClear();
+    expect(frameKey(b.window, "c")).toBe(ownsSelection);
+    if (ownsSelection) expect(b.post).toHaveBeenLastCalledWith({ type: "recense:comment" }, "*");
+    else expect(b.post).not.toHaveBeenCalled();
+    b.post.mockClear();
+    expect(frameKey(b.window, "Escape")).toBe(false);
+    expect(b.window.getSelection()?.isCollapsed).toBe(ownsSelection);
+    if (ownsSelection) expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:deselect" }, "*");
+    else expect(b.post).not.toHaveBeenCalled();
   } finally {
     await b.window.happyDOM.close();
   }
 });
 
 test.each([
-  { mode: "closed", control: "textarea" },
-  { mode: "closed", control: "button" },
-  { mode: "open", control: "button" },
-] as const)(
-  "focus in a $mode shadow $control retires the offer and keeps the widget's keys",
-  async ({ mode, control }) => {
-    const b = bridge("<p>Seeds</p><div></div>");
-    try {
-      const doc = b.window.document;
-      const paragraph = doc.querySelector("p");
-      const host = doc.querySelector("div");
-      if (!paragraph || !host) throw new Error("Missing paragraph or shadow host");
-      if (mode === "open") host.tabIndex = 0;
-      const root = host.attachShadow({ mode });
-      const inner = doc.createElement(control);
-      root.append(inner);
-      b.message(enablePicks);
-      paragraph.focus();
-      expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
-      const selection = b.window.getSelection();
-      selection?.selectAllChildren(paragraph);
-      b.post.mockClear();
-      inner.focus();
-      expect(doc.activeElement).toBe(host);
-      expect(root.activeElement).toBe(inner);
-      expect(b.post.mock.calls.map(([message]) => message.type)).toEqual(["recense:unpick", "recense:deselect"]);
-      expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
-      expect(selection?.isCollapsed).toBe(true);
-
-      // Keep a fresh selection actionable so a key interception would have an observable effect.
-      selection?.selectAllChildren(paragraph);
-      b.post.mockClear();
-      // At document scope browsers expose only the closed host in the event path.
-      const target = mode === "closed" ? host : inner;
-      for (const key of ["c", "Escape", "ArrowUp", "ArrowDown"])
-        expect(
-          target.dispatchEvent(
-            new b.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, composed: true }),
-          ),
-        ).toBe(true);
-      expect(b.post).not.toHaveBeenCalled();
-      expect(selection?.isCollapsed).toBe(false);
-      expect(doc.activeElement).toBe(host);
-    } finally {
-      await b.window.happyDOM.close();
-    }
+  { widget: "closed shadow textarea", markup: '<div tabindex="0"></div>' },
+  {
+    widget: "scroll container",
+    markup: '<div style="overflow:auto;height:20px"><div style="height:100px">More</div></div>',
   },
-);
-
-test("C comments on a selection with focus on its light-DOM tabindex=-1 wrapper", async () => {
-  const b = bridge('<div tabindex="-1"><p>Seeds</p></div>');
+  { widget: "popover button", markup: "<div popover><button>Close</button></div>" },
+])("a $widget keeps its keys and leaves the paragraph picked", async ({ widget, markup }) => {
+  const b = bridge(`<p>Seeds</p><p>Roots</p>${markup}`);
   try {
     const doc = b.window.document;
-    const wrapper = doc.querySelector("div");
     const paragraph = doc.querySelector("p");
-    if (!wrapper || !paragraph) throw new Error("Missing reading passage");
+    const host = doc.querySelector("div");
+    if (!paragraph || !host) throw new Error("Missing paragraph or widget");
     b.message(enablePicks);
-    wrapper.focus();
-    const range = doc.createRange();
-    range.selectNodeContents(paragraph);
-    expect(b.select(range)).toMatchObject({ type: "recense:anchor", quote: "Seeds" });
-    expect(doc.activeElement).toBe(wrapper);
-    const key = new b.window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true });
-    expect(wrapper.dispatchEvent(key)).toBe(false);
-    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:comment" }, "*");
+    paragraph.focus();
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    b.post.mockClear();
+    if (widget === "closed shadow textarea") {
+      const root = host.attachShadow({ mode: "closed" });
+      const field = doc.createElement("textarea");
+      root.append(field);
+      field.focus();
+      expect(root.activeElement).toBe(field);
+      expect(doc.activeElement).toBe(host);
+    } else if (widget === "scroll container") {
+      expect(host.hasAttribute("tabindex")).toBe(false);
+      host.focus();
+      expect(doc.activeElement).toBe(host);
+    } else {
+      const button = doc.querySelector("button");
+      if (!button) throw new Error("Missing popover button");
+      button.focus();
+      expect(doc.activeElement).toBe(button);
+    }
+    const focus = doc.activeElement;
+    // In a closed root, the host is what the document sees for a key event.
+    for (const key of ["c", "Escape", "ArrowUp", "ArrowDown"]) expect(frameKey(b.window, key)).toBe(false);
+    expect(doc.activeElement).toBe(focus);
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    expect(b.post).not.toHaveBeenCalled();
+    // A pending selection elsewhere in the doc does not give the widget's keys to the bridge.
+    b.window.getSelection()?.selectAllChildren(paragraph);
+    expect(frameKey(b.window, "c")).toBe(false);
+    focus?.dispatchEvent(new b.window.KeyboardEvent("keyup", { key: "c", bubbles: true }));
+    expect(frameKey(b.window, "Escape")).toBe(false);
+    expect(b.window.getSelection()?.isCollapsed).toBe(false);
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    expect(b.post).not.toHaveBeenCalled();
   } finally {
     await b.window.happyDOM.close();
   }
@@ -1352,65 +1334,30 @@ test("Tab and ArrowDown pick paragraphs inside a form and a dialog", async () =>
     seeds.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(doc.activeElement).toBe(roots);
     expect(b.post.mock.lastCall?.[0]).toMatchObject({ type: "recense:pick", quote: "Roots" });
+    b.post.mockClear();
     doc.querySelector("button")?.focus();
-    expect(b.post.mock.lastCall?.[0]).toEqual({ type: "recense:unpick" });
+    expect(roots.hasAttribute("data-recense-picked")).toBe(true);
+    expect(b.post).not.toHaveBeenCalled();
   } finally {
     await b.window.happyDOM.close();
   }
 });
 
-test.each([
-  { layer: 'section role="dialog"', nativeEscape: false },
-  { layer: "dialog open", nativeEscape: false },
-  { layer: "dialog open data-modal", nativeEscape: true },
-  { layer: 'div popover="manual" data-open-popover', nativeEscape: false },
-  { layer: 'div popover="auto" data-open-popover', nativeEscape: true },
-  { layer: 'div popover="hint" data-open-popover', nativeEscape: true },
-  { layer: "div popover data-open-popover", nativeEscape: true },
-])(
-  "Escape on a paragraph inside <$layer> yields to native dismissal=$nativeEscape",
-  async ({ layer, nativeEscape }) => {
-    const b = bridge(`<${layer}><p>Seeds</p><button>Close</button></${layer.split(" ")[0]}>`);
-    // happy-dom lacks the native top-layer pseudo-classes.
-    const proto = b.window.Element.prototype;
-    const closest = proto.closest;
-    const layerState = vi.spyOn(proto, "closest").mockImplementation(function (this: Element, selector: string) {
-      return closest.call(
-        this,
-        selector.replace(":popover-open", "[data-open-popover]").replace(":modal", "[data-modal]"),
-      );
-    });
+test.each(['section role="dialog"', "dialog open", 'dialog open closedby="any"'])(
+  "Escape clears the focused pick inside <%s> and preserves browser dismissal",
+  async (layer) => {
+    const b = bridge(`<${layer}><p>Seeds</p></${layer.split(" ")[0]}>`);
     try {
-      const doc = b.window.document;
-      const paragraph = doc.querySelector("p");
-      const button = doc.querySelector("button");
-      if (!paragraph || !button) throw new Error("Missing focus targets");
+      const paragraph = b.window.document.querySelector("p");
+      if (!paragraph) throw new Error("Missing paragraph");
       b.message(enablePicks);
       paragraph.focus();
       expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
-      const pressEscape = () =>
-        doc.activeElement?.dispatchEvent(
-          new b.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-        );
       b.post.mockClear();
-      expect(pressEscape()).toBe(nativeEscape);
-      expect(paragraph.hasAttribute("data-recense-picked")).toBe(nativeEscape);
-      if (nativeEscape) expect(b.post).not.toHaveBeenCalled();
-      else {
-        expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:unpick" }, "*");
-        paragraph.blur();
-        paragraph.focus();
-      }
-      b.post.mockClear();
-      button.focus();
+      expect(frameKey(b.window, "Escape")).toBe(false);
       expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
-      expect(b.post.mock.lastCall?.[0]).toEqual({ type: "recense:unpick" });
-      const selection = b.window.getSelection();
-      selection?.selectAllChildren(paragraph);
-      expect(pressEscape()).toBe(nativeEscape);
-      expect(selection?.isCollapsed).toBe(!nativeEscape);
+      expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:unpick" }, "*");
     } finally {
-      layerState.mockRestore();
       await b.window.happyDOM.close();
     }
   },
@@ -1433,55 +1380,71 @@ test("enabling paragraph picks sets a Tab stop without observing candidate sizes
   }
 });
 
-test("a checkbox change moves the Tab stop off the paragraph hidden by :checked", async () => {
-  const b = bridge('<style>input:checked + p { display: none }</style><input type="checkbox"><p>Seeds</p><p>Roots</p>');
+test.each([false, true])("Tab (shift=%s) moves the stop after a checkbox visibility transition", async (shiftKey) => {
+  const b = bridge(
+    '<style>input:checked + p { visibility:hidden; transition:visibility .4s }</style><input type="checkbox"><p>Seeds</p><p>Roots</p>',
+  );
   try {
     const doc = b.window.document;
     const checkbox = doc.querySelector("input");
     const [seeds, roots] = doc.querySelectorAll("p");
     if (!checkbox || !seeds || !roots) throw new Error("Missing checkbox or paragraphs");
     b.message(enablePicks);
-    expect(seeds.tabIndex).toBe(0);
+    checkbox.focus();
     checkbox.checked = true;
-    checkbox.dispatchEvent(new b.window.Event("change"));
-    expect(seeds.hasAttribute("tabindex")).toBe(true);
+    checkbox.dispatchEvent(new b.window.Event("change", { bubbles: true }));
+    seeds.dispatchEvent(new b.window.Event("transitionend", { bubbles: true }));
     await new Promise((resolve) => b.window.requestAnimationFrame(resolve));
-    expect(seeds.checkVisibility()).toBe(false);
+    expect(b.window.getComputedStyle(seeds).visibility).toBe("hidden");
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }])
+      expect(frameKey(b.window, "Tab", modifier)).toBe(false);
+    expect(seeds.tabIndex).toBe(0);
+    expect(frameKey(b.window, "Tab", { shiftKey })).toBe(false);
     expect([...doc.querySelectorAll('[tabindex="0"]')]).toEqual([roots]);
-    expect(roots.checkVisibility()).toBe(true);
+    expect(doc.activeElement).toBe(checkbox);
   } finally {
     await b.window.happyDOM.close();
   }
 });
 
-test("a click moves a CSS-hidden Tab stop once and subsequent motion events schedule no sync", async () => {
-  const pending: (() => void)[] = [];
+test("CSS animating the Tab stop only resyncs on Tab, window focus, toggle or resize", async () => {
+  const frame = vi.fn();
   const observer = vi.fn();
-  const b = bridge('<style>[tabindex="0"] { display: none }</style><p>Seeds</p><p>Roots</p>', true, (window) => {
-    Object.defineProperty(window, "requestAnimationFrame", { value: (callback: () => void) => pending.push(callback) });
-    Object.defineProperty(window, "ResizeObserver", { value: observer });
-  });
+  const b = bridge(
+    '<style>@keyframes hide {to {visibility:hidden}} [tabindex="0"] {visibility:hidden;animation:hide 1ms forwards}</style><p>Seeds</p><p>Roots</p>',
+    true,
+    (window) => {
+      Object.defineProperty(window, "requestAnimationFrame", { value: frame });
+      Object.defineProperty(window, "ResizeObserver", { value: observer });
+    },
+  );
   try {
     const doc = b.window.document;
     const [seeds, roots] = doc.querySelectorAll("p");
     if (!seeds || !roots) throw new Error("Missing paragraphs");
     b.message(enablePicks);
     expect(seeds.tabIndex).toBe(0);
-    seeds.dispatchEvent(new b.window.Event("click"));
-    expect(pending).toHaveLength(1);
-    pending.shift()?.();
-    expect(roots.tabIndex).toBe(0);
-    expect(pending).toHaveLength(0);
-    for (const type of ["transitionend", "transitioncancel", "animationend", "animationcancel"])
-      roots.dispatchEvent(new b.window.Event(type));
-    expect(pending).toHaveLength(0);
-    expect(roots.tabIndex).toBe(0);
-    seeds.dispatchEvent(new b.window.Event("input"));
+    for (const type of [
+      "click",
+      "input",
+      "change",
+      "transitionend",
+      "transitioncancel",
+      "animationend",
+      "animationcancel",
+    ])
+      seeds.dispatchEvent(new b.window.Event(type, { bubbles: true }));
     b.window.dispatchEvent(new b.window.Event("hashchange"));
-    expect(pending).toHaveLength(1);
-    pending.shift()?.();
     expect(seeds.tabIndex).toBe(0);
-    expect(pending).toHaveLength(0);
+    expect(frameKey(b.window, "Tab")).toBe(false);
+    expect(roots.tabIndex).toBe(0);
+    b.window.dispatchEvent(new b.window.Event("focus"));
+    expect(seeds.tabIndex).toBe(0);
+    seeds.dispatchEvent(new b.window.Event("toggle"));
+    expect(roots.tabIndex).toBe(0);
+    b.window.dispatchEvent(new b.window.Event("resize"));
+    expect(seeds.tabIndex).toBe(0);
+    expect(frame).not.toHaveBeenCalled();
     expect(observer).not.toHaveBeenCalled();
   } finally {
     await b.window.happyDOM.close();
@@ -1587,7 +1550,7 @@ test("paragraph focus roves, and only the configured key comments on a real pick
     expect(press("?", { shiftKey: true })).toBe(true);
     expect(press("?", { metaKey: true })).toBe(false);
     b.message({ ...enablePicks, key: { ...commentKey, key: "r", mod: true } });
-    expect(press("Escape")).toBe(true);
+    expect(press("Escape")).toBe(false);
     expect(doc.activeElement).toBe(first);
     expect(doc.querySelector("[data-recense-picked]")).toBeNull();
     expect(press("r", { ctrlKey: true })).toBe(false);
@@ -1604,7 +1567,7 @@ test("paragraph focus roves, and only the configured key comments on a real pick
       "recense:comment",
     ]);
     expect(doc.querySelector("[data-recense-picked]")).toBeNull();
-    expect(press("Escape")).toBe(true);
+    expect(press("Escape")).toBe(false);
     expect(selection?.isCollapsed).toBe(true);
     b.message({ ...enablePicks, enabled: false });
     expect(first.hasAttribute("tabindex")).toBe(false);

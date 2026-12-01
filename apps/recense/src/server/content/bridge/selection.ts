@@ -118,9 +118,13 @@ function model() {
   return { text, range, boundary };
 }
 const getSelection = () => dom(window.Document.prototype, "getSelection", document);
-export function hasSelection() {
+export function hasSelection(within?: Element) {
   const selection = getSelection();
-  return !!selection && !read(window.Selection.prototype, "isCollapsed", selection);
+  if (!selection || read(window.Selection.prototype, "isCollapsed", selection)) return false;
+  if (!within) return true;
+  if (read(window.Selection.prototype, "rangeCount", selection) !== 1) return false;
+  const range = dom(window.Selection.prototype, "getRangeAt", selection, 0);
+  return dom(window.Node.prototype, "contains", within, read(window.Range.prototype, "commonAncestorContainer", range));
 }
 export function clearSelection() {
   const selection = getSelection();

@@ -1351,13 +1351,13 @@ asks the reviewer to select a longer passage and offers Cancel. A selection repl
 Both messages carry only their type. The parent accepts these messages only after the current
 frame is ready. The reviewer saves the comment in the app.
 
-The frame's configured shortcut comments on its current pick or text selection, even after focus
-moves to a link. Keyboard focus can pick a paragraph inside a form or overlay. For other focus
-targets, entering a field, form, open dialog, open native popover, glossary card, or element with
-the role `dialog`, `alertdialog` or `menu` ends the offer. Focus inside a doc widget's shadow tree
-also ends the offer and leaves key handling to the widget. Escape goes to the browser when focus
-is inside a modal dialog or an open light-dismiss popover (`auto` or `hint`). Elsewhere in the doc
-it clears the pick or selection.
+In the frame, keyboard focus on the paragraph Tab stop proposes a pick. Moving focus elsewhere
+in the doc leaves the pick in place. The configured comment key acts on the focused pick, or on
+a text selection when focus is on the body, a pickable paragraph or an element containing the
+whole range. With the same focus, Escape withdraws the pick or selection and leaves the browser's
+default action available. Up and Down move the pick from a focused pickable paragraph. Other
+focus targets keep their keys. The bridge checks the visible Tab stop when the frame gains focus
+and synchronously on Tab or Shift+Tab, before the browser moves focus.
 
 When its selection can no longer take a comment, the frame sends `{ type: "recense:deselect" }`
 with no other fields to withdraw its selection offer. The frame sends the same message to withdraw
