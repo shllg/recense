@@ -925,8 +925,18 @@ test.each([390, 820, 1280])("a Markdown doc pick occupies the bottom slot at %i 
   const paragraph = await screen.findByText(block.text);
   const tabs = screen.queryByRole("navigation", { name: "Review tabs" });
   const send = screen.queryByRole("region", { name: pixels === 390 ? "Send and approve" : "Send feedback" });
-  if (pixels === 390) expect(send).toBeTruthy();
-  else expect(send).toBeNull();
+  if (pixels === 390) {
+    const stop = paragraph.closest<HTMLElement>("[data-pick-block]");
+    if (!stop || !tabs || !send) throw new Error("Missing phone controls");
+    act(() => stop.focus());
+    expect(send.hidden).toBe(true);
+    for (const name of ["Cancel", "Comment"]) {
+      act(() => screen.getByRole("button", { name }).focus());
+      expect(send.hidden).toBe(true);
+    }
+    act(() => within(tabs).getByRole("link", { name: "Docs" }).focus());
+    expect(screen.getByRole("region", { name: "Send and approve" })).toBe(send);
+  } else expect(send).toBeNull();
   fireEvent.pointerDown(paragraph, { pointerType: "touch" });
   fireEvent.pointerUp(paragraph, { pointerType: "touch" });
   const bar = screen.getByRole("region", { name: "Comment actions" });
@@ -1324,9 +1334,17 @@ test("period and comma step through visible reader comments and leave reply typi
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   mount();
   await ready();
-  press(",");
+  const paragraph = screen.getByText(block.text).closest<HTMLElement>("[data-pick-block]");
+  if (!paragraph) throw new Error("Missing paragraph");
+  act(() => paragraph.focus());
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  press(",", {}, paragraph);
   const last = await screen.findByRole("dialog", { name: "Comment thread" });
   expect(within(last).getByText("2 of 2")).toBeTruthy();
+  expect(document.activeElement).toBe(last);
+  expect(press("c", {}, last).defaultPrevented).toBe(false);
+  expect(last.isConnected).toBe(true);
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
   fireEvent.click(within(last).getByRole("button", { name: "Close" }));
   press(".");
   const dialog = await screen.findByRole("dialog", { name: "Comment thread" });

@@ -242,6 +242,7 @@ export function BlockReader({
           quote: target.quote,
           cancel: dismiss,
           comment: () => openComposer(target, block),
+          returnFocus: () => readingTarget(block),
         });
     },
     (event) => !!threadAtPoint(readingThreads.entries, event),
@@ -263,6 +264,10 @@ export function BlockReader({
       return;
     }
     const anchor = selectionToAnchor(selection, reader);
+    const node = selection.rangeCount ? selection.getRangeAt(0).startContainer : null;
+    const block = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(
+      ".em-reading-block, [data-topic-part]",
+    );
     if ("error" in anchor) {
       if (anchor.error === "cross-block" || anchor.error === "too-long") {
         propose({
@@ -271,6 +276,7 @@ export function BlockReader({
           error:
             anchor.error === "cross-block" ? "Select text within one paragraph" : "Select at most 2000 characters.",
           cancel: cancelSelection,
+          returnFocus: () => readingTarget(block),
         });
       } else dismiss();
       return;
@@ -282,19 +288,15 @@ export function BlockReader({
         : path === undefined
           ? { kind: "writeup-span", ...anchor }
           : { kind: "doc-span", path, ...anchor };
-    const node = selection.getRangeAt(0).startContainer;
-    const block = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
-      ".em-reading-block, [data-topic-part]",
-    );
     propose({
       kind: "selection",
       quote: anchor.quote,
       comment: () => {
         selection.removeAllRanges();
-        if (block && !block.dataset.pickBlock) block.tabIndex = -1;
         openComposer(target, block ?? reader);
       },
       cancel: cancelSelection,
+      returnFocus: () => readingTarget(block),
     });
   });
   useEffect(() => {
@@ -316,14 +318,15 @@ export function BlockReader({
       element?.removeEventListener("keyup", capture);
     };
   }, [readOnly, mouseHeld, guardUntil]);
-  const returnFocus = () => {
-    const from = opener.current;
+  function readingTarget(from?: HTMLElement | null) {
     if (from?.isConnected && !from.closest(hiddenByFold)) {
       if (from.dataset.pickBlock) rememberStop(from);
+      else if (from.tabIndex < 0 && !from.hasAttribute("tabindex")) from.tabIndex = -1;
       return from;
     }
     return root.current?.closest<HTMLElement>("[data-reading-scroll]") ?? root.current;
-  };
+  }
+  const returnFocus = () => readingTarget(opener.current);
   const close = () => {
     setFormTarget(null);
     dismiss();

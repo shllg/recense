@@ -121,6 +121,40 @@ function bridge(html: string, prepare?: (window: Window) => void) {
   return { window, post, pixels, media, shadows, highlights, message, jobs, result };
 }
 
+test("the paragraph stop follows a Mermaid source as its diagram hides and reveals it", () => {
+  const b = bridge(
+    '<pre class="mermaid" style="display:inline">graph LR</pre><p>First</p><p style="display:none">Hidden</p><p>Last</p>',
+  );
+  const doc = b.window.document;
+  const pre = doc.querySelector("pre");
+  const [first, , last] = doc.querySelectorAll("p");
+  if (!pre || !first || !last) throw new Error("Missing paragraphs");
+  const stop = () => doc.querySelector('[tabindex="0"]');
+  const arrow = (key: string) =>
+    doc.activeElement?.dispatchEvent(new b.window.KeyboardEvent("keydown", { key, bubbles: true }));
+  b.message({ type: "recense:commenting", enabled: true, key: null });
+  expect(stop()).toBe(pre);
+  pre.focus();
+  expect(pre.hasAttribute("data-recense-picked")).toBe(true);
+  b.message(b.result);
+  expect(stop()).toBe(first);
+  expect(doc.querySelector("[data-recense-picked]")).toBeNull();
+  expect(b.post).toHaveBeenCalledWith({ type: "recense:unpick" }, "*");
+  b.message({
+    type: "recense:highlight",
+    anchors: [{ threadId: "source", quote: "graph LR", prefix: "", suffix: "" }],
+  });
+  expect(stop()).toBe(pre);
+  b.message({ type: "recense:highlight", anchors: [] });
+  first.focus();
+  arrow("ArrowUp");
+  expect(doc.activeElement).toBe(first);
+  arrow("ArrowDown");
+  expect(doc.activeElement).toBe(last);
+  arrow("ArrowUp");
+  expect(doc.activeElement).toBe(first);
+});
+
 test("bridge diagram limits stay in parity with message schemas", () => {
   for (const [name, value] of Object.entries({
     DIAGRAM_SOURCE_MAX,

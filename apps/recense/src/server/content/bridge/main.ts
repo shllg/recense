@@ -32,7 +32,7 @@ import { glossary, markTerms, readGlossary } from "./glossary.ts";
 import { collectStructure } from "./headings.ts";
 import { imageGallery } from "./images.ts";
 import { issueLinks, linkIssues } from "./issues.ts";
-import { captureSelection, clearPick, commenting, listenForPicks } from "./pick.ts";
+import { captureSelection, clearPick, commenting, listenForPicks, syncStop } from "./pick.ts";
 import { goTo, holdPosition, onScroll, releasePin, schedulePosition, scroll, scrollTo } from "./position.ts";
 import { clearSelection, highlight, ranges } from "./selection.ts";
 import { theme } from "./theme.ts";
@@ -71,16 +71,20 @@ listen(window, "message", (event) => {
       for (const [name, value] of attributes) elementCall("setAttribute", root, name, value);
     }, changed);
   } else if (data.type === "recense:changed") changed(data);
-  else if (data.type === "recense:diagram") placeDiagram(data);
-  else if (data.type === "recense:commenting") commenting(data);
+  else if (data.type === "recense:diagram") {
+    placeDiagram(data);
+    syncStop();
+  } else if (data.type === "recense:commenting") commenting(data);
   else if (data.type === "recense:theme") theme(data);
   else if (data.type === "recense:goto") goTo(data);
   else if (data.type === "recense:repo") linkIssues(data);
   else if (data.type === "recense:docs" && Array.isArray(data.paths)) {
     docs.clear();
     for (const path of data.paths) if (typeof path === "string") docs.add(path);
-  } else if (data.type === "recense:highlight" && Array.isArray(data.anchors)) highlight(data.anchors);
-  else if (data.type === "recense:clear-selection" && Object.keys(data).length === 1) {
+  } else if (data.type === "recense:highlight" && Array.isArray(data.anchors)) {
+    highlight(data.anchors);
+    syncStop();
+  } else if (data.type === "recense:clear-selection" && Object.keys(data).length === 1) {
     hideQuietLabel();
     clearPick();
     clearSelection();

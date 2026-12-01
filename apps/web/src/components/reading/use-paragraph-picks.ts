@@ -40,6 +40,7 @@ export function useParagraphPicks(
     if (!reader || readOnly) return;
     let touch: { id: number; block?: HTMLElement } | undefined;
     let pointerFocus = false;
+    let keyboardPick: HTMLElement | undefined;
     const visible = () =>
       [...reader.querySelectorAll<HTMLElement>(pickable)].filter((el) => !reader.contains(el.closest(hiddenByFold)));
     const sync = () => {
@@ -48,7 +49,8 @@ export function useParagraphPicks(
       if (stop.current?.hasAttribute("data-picked") && !previous) clear();
       setStop(previous ?? blocks[0]);
     };
-    const choose = (block: HTMLElement) => {
+    const choose = (block: HTMLElement, keyboard: boolean) => {
+      keyboardPick = keyboard ? block : undefined;
       rememberStop(block);
       pick(block);
     };
@@ -83,7 +85,7 @@ export function useParagraphPicks(
         window.getSelection()?.isCollapsed !== false &&
         !onPassage(event)
       )
-        choose(tap.block);
+        choose(tap.block, false);
       else clear();
     };
     const keyboard = () => {
@@ -99,8 +101,14 @@ export function useParagraphPicks(
         !isReadingFocusMove(el)
       ) {
         if (window.getSelection()?.isCollapsed === false) window.getSelection()?.removeAllRanges();
-        choose(el);
+        choose(el, true);
       }
+    };
+    const leave = (event: FocusEvent) => {
+      if (pointerFocus || !keyboardPick || event.relatedTarget === keyboardPick) return;
+      if (event.relatedTarget instanceof Node && bar.current?.contains(event.relatedTarget)) return;
+      keyboardPick = undefined;
+      clear();
     };
     const keydown = (event: KeyboardEvent) => {
       if (
@@ -127,7 +135,7 @@ export function useParagraphPicks(
       event.preventDefault();
       const next = blocks[index + (event.key === "ArrowDown" ? 1 : -1)] ?? event.target;
       window.getSelection()?.removeAllRanges();
-      choose(next);
+      choose(next, true);
       next.focus({ preventScroll: true });
       next.scrollIntoView({ block: "nearest", behavior: "instant" });
     };
@@ -147,6 +155,7 @@ export function useParagraphPicks(
     document.addEventListener("pointerup", up, options);
     document.addEventListener("keydown", keyboard, options);
     reader.addEventListener("focusin", focus, options);
+    document.addEventListener("focusout", leave, options);
     // Let composers and other inner layers consume their local keys first.
     reader.addEventListener("keydown", keydown, { signal: listeners.signal });
     return () => {

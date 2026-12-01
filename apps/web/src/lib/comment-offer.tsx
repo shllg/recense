@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { focusReadingTarget } from "./reading-focus.ts";
 
 type Offer = { quote: string; cancel: () => void } & (
   | { kind: "pick"; blockId?: string; comment: () => void; error?: never }
@@ -92,11 +93,21 @@ export function useCommentSurface(owner: Surface) {
     return value?.owner === owner ? value : null;
   }, [current, owner]);
   const dismiss = useCallback((kind?: Offer["kind"]) => clear(owner, kind), [owner, clear]);
+  const { bar } = meta;
   const propose = useCallback(
-    (next: Offer) => {
-      if (owner.current && !owner.current.closest("[hidden], [inert]")) show({ ...next, owner });
+    (next: Offer & { returnFocus: () => HTMLElement | null }) => {
+      if (!owner.current || owner.current.closest("[hidden], [inert]")) return;
+      show({
+        ...next,
+        owner,
+        cancel: () => {
+          const leavingBar = bar.current?.contains(document.activeElement);
+          next.cancel();
+          if (leavingBar) focusReadingTarget(next.returnFocus());
+        },
+      });
     },
-    [owner, show],
+    [bar, owner, show],
   );
   useLayoutEffect(() => {
     // The tablet Diff tab hides its reading pane without unmounting the reader.

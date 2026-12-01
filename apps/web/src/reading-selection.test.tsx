@@ -340,9 +340,11 @@ test("taps move or clear the pick and leave links, scrolling and mouse input alo
   expect(picked()?.contains(first)).toBe(true);
   tap(next, "pen");
   expect(picked()?.contains(next)).toBe(true);
-  tap(screen.getByRole("link", { name: "seeds" }));
-  expect(picked()).toBeNull();
   const link = screen.getByRole("link", { name: "seeds" });
+  act(() => link.focus());
+  expect(picked()?.contains(next)).toBe(true);
+  tap(link);
+  expect(picked()).toBeNull();
   expect(fireEvent.click(link)).toBe(true);
   tap(first);
   tap(getByTestId("outside"));
@@ -402,6 +404,58 @@ test("Escape on the body clears the selection offer after text fields and open l
   expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
   expect(selection.isCollapsed).toBe(true);
   expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+});
+
+test("a mouse press on Comment keeps the keyboard pick when the paragraph blurs to body", () => {
+  const { paragraphs } = touchReader();
+  const first = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  act(() => first.focus());
+  expect(first.hasAttribute("data-picked")).toBe(true);
+  const comment = screen.getByRole("button", promptName);
+  fireEvent.pointerDown(comment, { pointerType: "mouse" });
+  // Safari blurs the paragraph without focusing the pressed button (relatedTarget is null).
+  act(() => first.blur());
+  expect(document.activeElement).toBe(document.body);
+  fireEvent.pointerUp(comment, { pointerType: "mouse" });
+  fireEvent.click(comment);
+  const editor = screen.getByRole("textbox", { name: "Comment" });
+  expect(editor.closest("form")?.querySelector("mark")?.textContent).toBe(block.text);
+});
+
+test.each(["pick", "selection"])("Cancel in the bar restores the %s's paragraph as the roving stop", (kind) => {
+  const { paragraphs, select } = touchReader();
+  const first = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  const second = required(paragraphs[1]?.closest<HTMLElement>("[data-pick-block]"));
+  if (kind === "pick") {
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+  } else {
+    select(required(paragraphs[1]?.firstChild), 1, 3);
+    fireEvent.mouseUp(second);
+  }
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(second);
+  expect(second.tabIndex).toBe(0);
+  expect(first.hasAttribute("tabindex")).toBe(false);
+  expect(second.hasAttribute("data-picked")).toBe(false);
+  expect(window.getSelection()?.isCollapsed).toBe(true);
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  fireEvent.keyDown(second, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(first);
+});
+
+test("Cancel in the bar restores the reading pane when the selected block has folded", () => {
+  const { container, paragraphs, reveal } = touchReader();
+  container.dataset.readingScroll = "";
+  container.tabIndex = -1;
+  reveal();
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]")).hidden = true;
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(container);
 });
 
 test("keyboard focus picks the roving paragraph, arrows skip headings, and Escape keeps focus", () => {

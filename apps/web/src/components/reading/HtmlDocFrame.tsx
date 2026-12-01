@@ -129,22 +129,23 @@ export function HtmlDocFrame({
   const [diagramJob, setDiagramJob] = useState<DiagramJob | null>(null);
   const closeGallery = useCallback(() => setGallery(null), []);
   const lastScroll = useRef<HtmlNavigation | undefined>(undefined);
+  const latestDismiss = useRef(dismiss);
+  useLayoutEffect(() => {
+    latestDismiss.current = dismiss;
+  }, [dismiss]);
   // A parent-requested src change mounts a fresh window and starts its load baseline.
-  const mountFrame = useCallback(
-    (element: HTMLIFrameElement | null) => {
-      frame.current = element;
-      if (element) {
-        dismiss();
-        setGallery(null);
-        setDiagramJob(null);
-        loads.current = 0;
-        gone.current = false;
-        readyNow.current = false;
-        repoSent.current = false;
-      }
-    },
-    [dismiss],
-  );
+  const mountFrame = useCallback((element: HTMLIFrameElement | null) => {
+    frame.current = element;
+    if (element) {
+      latestDismiss.current();
+      setGallery(null);
+      setDiagramJob(null);
+      loads.current = 0;
+      gone.current = false;
+      readyNow.current = false;
+      repoSent.current = false;
+    }
+  }, []);
   useEffect(() => {
     if (!docNavigation) return;
     setSrc(frameSrc(docNavigation.fragment));
@@ -205,29 +206,26 @@ export function HtmlDocFrame({
   useEffect(() => {
     if (readOnly) return;
     // A touch selection may still be settling in the frame before its first anchor arrives.
-    const onPointerUp = (event: PointerEvent) => {
+    const outsideFrameAndBar = (event: Event) => {
       if (event.target === frame.current || (event.target instanceof Node && bar.current?.contains(event.target)))
         return;
       retireSelection();
     };
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target;
-      if (!(target instanceof HTMLElement) || bar.current?.contains(target)) return;
       if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target.isContentEditable
+        currentOffer() ||
+        (target instanceof HTMLElement && (target.matches("input,textarea,select") || target.isContentEditable))
       )
-        retireSelection();
+        outsideFrameAndBar(event);
     };
-    document.addEventListener("pointerup", onPointerUp, true);
+    document.addEventListener("pointerup", outsideFrameAndBar, true);
     document.addEventListener("focusin", onFocusIn, true);
     return () => {
-      document.removeEventListener("pointerup", onPointerUp, true);
+      document.removeEventListener("pointerup", outsideFrameAndBar, true);
       document.removeEventListener("focusin", onFocusIn, true);
     };
-  }, [readOnly, retireSelection, bar]);
+  }, [readOnly, retireSelection, currentOffer, bar]);
   useEffect(() => {
     if (readOnly || !hasOffer) return;
     const onSelectionChange = () => {
@@ -311,6 +309,7 @@ export function HtmlDocFrame({
             quote: "",
             error: "This text appears more than once. Select a longer passage.",
             cancel: retireSelection,
+            returnFocus: () => root.current,
           });
           return;
         }
@@ -326,6 +325,7 @@ export function HtmlDocFrame({
             retireSelection();
             onCommentsOpenChange(true);
           },
+          returnFocus: () => root.current,
         });
       }
     };

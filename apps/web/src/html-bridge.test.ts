@@ -1223,6 +1223,62 @@ test("a paragraph under a focusable main picks except on a focusable descendant"
   }
 });
 
+test("moving focus to a frame link withdraws a keyboard pick but preserves a touch pick", async () => {
+  const b = bridge('<p>Seeds</p><a href="#next">Next</a>');
+  try {
+    const doc = b.window.document;
+    const paragraph = doc.querySelector("p");
+    const link = doc.querySelector("a");
+    if (!paragraph || !link) throw new Error("Missing paragraph or link");
+    b.message(enablePicks);
+    paragraph.focus();
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    link.focus();
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:unpick" }, "*");
+    const hasFocus = vi.spyOn(b.window.Document.prototype, "hasFocus");
+    // Both an in-frame blur and Tab out of the sandbox have a null related target.
+    for (const inFrame of [false, true]) {
+      hasFocus.mockReturnValue(inFrame);
+      paragraph.focus();
+      paragraph.blur();
+      await new Promise<void>((resolve) => b.window.setTimeout(resolve, 0));
+      expect(paragraph.hasAttribute("data-recense-picked")).toBe(!inFrame);
+    }
+    paragraph.focus();
+    paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+    link.focus();
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("mouse release in the frame clears a keyboard pick and lets a mouse selection replace it", async () => {
+  const b = bridge("<p>Seeds</p><h2>Next</h2>");
+  try {
+    const doc = b.window.document;
+    const paragraph = doc.querySelector("p");
+    const heading = doc.querySelector("h2");
+    if (!paragraph || !heading) throw new Error("Missing paragraph or heading");
+    b.message(enablePicks);
+    for (const select of [false, true]) {
+      paragraph.focus();
+      expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+      if (select) b.window.getSelection()?.selectAllChildren(heading);
+      b.post.mockClear();
+      heading.dispatchEvent(new b.window.PointerEvent("pointerup", { bubbles: true, pointerType: "mouse" }));
+      expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
+      expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:unpick" }, "*");
+      heading.dispatchEvent(new b.window.MouseEvent("mouseup", { bubbles: true }));
+      expect(b.post.mock.lastCall?.[0].type).toBe(select ? "recense:anchor" : "recense:deselect");
+      paragraph.blur();
+    }
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
 test("paragraph focus roves, and only the configured key comments on a real pick or selection", async () => {
   const b = bridge(
     '<body><h2 data-recense-picked tabindex="0">Title</h2><p>First</p><p tabindex="3">Next <input></p><p> </p>',

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { HtmlDocFrame } from "./components/reading/HtmlDocFrame.tsx";
 import { DIAGRAM_DRAW_TIMEOUT_MS } from "./components/reading/MermaidBlock.tsx";
 import * as mermaidColors from "./components/reading/mermaid-colors.ts";
+import * as commentOffers from "./lib/comment-offer.tsx";
 import { draftKey } from "./lib/drafts.ts";
 import { type DocNavigation, FrameToParent, ParentToFrame } from "./lib/frame-messages.ts";
 import { defaultLayout, type LayoutPreferences, layoutStore } from "./lib/layout-store.ts";
@@ -802,6 +803,30 @@ test("commenting follows the binding and read-only state of a ready frame", asyn
   await waitFor(() => expect(post).toHaveBeenCalledWith({ ...rebound, enabled: false, key: null }, "*"));
 });
 
+test("replacing the offer context's dismiss action preserves the ready frame and its load count", () => {
+  const useSurface = commentOffers.useCommentSurface;
+  const replacement = vi.fn<ReturnType<typeof useSurface>["dismiss"]>();
+  let replace = false;
+  vi.spyOn(commentOffers, "useCommentSurface").mockImplementation((owner) => {
+    const surface = useSurface(owner);
+    return replace ? { ...surface, dismiss: replacement.mockImplementation(surface.dismiss) } : surface;
+  });
+  const view = mount();
+  fireEvent.load(view.frame);
+  view.message({ type: "recense:ready" });
+  replace = true;
+  view.update([]);
+  expect(replacement).not.toHaveBeenCalled();
+  view.message({ type: "recense:pick", ...anchor });
+  expect(screen.getByText("1 paragraph picked")).toBeTruthy();
+  fireEvent.load(view.frame);
+  expect(screen.getByText("This doc navigated away.")).toBeTruthy();
+  replacement.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: `Reload ${path}` }));
+  expect(frameByTitle()).not.toBe(view.frame);
+  expect(replacement).toHaveBeenCalledOnce();
+});
+
 test("only the ready frame can propose, withdraw or act on its current offer", () => {
   const { frame, message, post } = mount();
   const pick = { type: "recense:pick", ...anchor };
@@ -835,7 +860,11 @@ test("only the ready frame can propose, withdraw or act on its current offer", (
   message(unpick);
   expect(screen.getByText("Text selected")).toBeTruthy();
   message(pick);
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(frame.closest(".em-html-doc"));
+  expect(document.activeElement).not.toBe(document.body);
   expect(post).toHaveBeenLastCalledWith({ type: "recense:clear-selection" }, "*");
   expect(button()).toBeNull();
   message(pick);
@@ -1182,28 +1211,23 @@ describe("pressing Comment", () => {
     expect(screen.getByText(anchor.quote, { selector: "mark" })).toBeTruthy();
   });
 
-  test("keyboard focus keeps the selection on buttons and clears it in a text field", () => {
-    const { message, post } = mount();
-    message({ type: "recense:ready" });
-    message({ type: "recense:anchor", ...anchor });
-    post.mockClear();
-    const prompt = screen.getByRole("button", { name: "Comment" });
-    const input = document.createElement("input");
-    document.body.append(input);
-    try {
-      fireEvent.focusIn(screen.getByRole("button", { name: "Open panel" }));
+  test.each(["recense:anchor", "recense:pick"])(
+    "keyboard focus keeps %s in the frame and bar and clears it on an app button",
+    (type) => {
+      const { frame, message, post } = mount();
+      message({ type: "recense:ready" });
+      message({ type, ...anchor });
+      post.mockClear();
+      const prompt = screen.getByRole("button", { name: "Comment" });
+      act(() => frame.focus());
+      act(() => prompt.focus());
       expect(prompt.isConnected).toBe(true);
       expect(post).not.toHaveBeenCalled();
-      fireEvent.focusIn(prompt);
-      expect(prompt.isConnected).toBe(true);
-      expect(post).not.toHaveBeenCalled();
-      fireEvent.focusIn(input);
+      act(() => screen.getByRole("button", { name: "Open panel" }).focus());
       expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
       expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
-    } finally {
-      input.remove();
-    }
-  });
+    },
+  );
 
   test("selecting text in the app clears the frame selection once focus leaves the frame", () => {
     const { frame, message, post } = mount();
@@ -1273,6 +1297,8 @@ describe("pressing Comment", () => {
           fireEvent.click(document.body);
         }
         expect(screen.queryByRole("dialog", { name: "Comments" })).toBeNull();
+        // Let the sheet return focus to its opener before selecting the next passage in the frame.
+        advance(1);
       };
       message({ type: "recense:ready" });
       message({ type: "recense:anchor", ...anchor });
