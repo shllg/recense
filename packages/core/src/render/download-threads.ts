@@ -1,4 +1,12 @@
-import type { Outcome, Placement, Target, ThreadState, TopicMeta, UnplacedReason } from "@recense/contract";
+import {
+  hidesWriteupBlock,
+  type Outcome,
+  type Placement,
+  type Target,
+  type ThreadState,
+  type TopicMeta,
+  type UnplacedReason,
+} from "@recense/contract";
 import type { DownloadDiffFile, DownloadDiffReveal } from "./download-diff.ts";
 
 export type DownloadComment = {
@@ -37,6 +45,8 @@ export type FileThreads = {
   lines: Map<number, DownloadThread[]>;
   /** Diff file index to whole-file threads and end lines on each side. */
   diff: Map<number, DiffThreads>;
+  /** Threads placed on writeup blocks the reader hides. */
+  hidden: DownloadThread[];
   /** Threads with no place in this file's content. */
   end: DownloadThread[];
 };
@@ -49,6 +59,7 @@ export type DiffThreads = {
 export type DownloadFile = { kind: "writeup" } | { kind: "markdown" | "source" | "html"; path: string };
 
 // Same sentences as the thread card in the app.
+const hiddenNote = "The writeup no longer shows the text this comment is on.";
 const reasons: Record<UnplacedReason, string> = {
   "block-gone": "The block this comment was on is gone.",
   ambiguous: "The quoted text now appears more than once.",
@@ -64,6 +75,7 @@ const emptyThreads = (): FileThreads => ({
   topics: new Map(),
   lines: new Map(),
   diff: new Map(),
+  hidden: [],
   end: [],
 });
 function push<K>(map: Map<K, DownloadThread[]>, key: K, thread: DownloadThread) {
@@ -134,21 +146,30 @@ export function routeDownloadThreads(input: {
   for (const item of input.threads) {
     const comments = item.comments.filter((comment) => !(comment.author === "user" && !comment.sent));
     if (!comments.length) continue;
-    const target = item.target;
+    const { target, placement } = item;
+    const hiddenTarget = target.kind === "writeup-span" && hidesWriteupBlock(target.blockId);
+    const hiddenPlace =
+      placement.status === "placed" &&
+      placement.location.kind === "writeup-span" &&
+      hidesWriteupBlock(placement.location.blockId);
     const thread: DownloadThread = { where: "", state: item.state, comments };
     order.set(thread, count++);
-    if (target.kind === "writeup-span" || target.kind === "doc-span" || target.kind === "html-span")
+    if (
+      !hiddenTarget &&
+      !hiddenPlace &&
+      (target.kind === "writeup-span" || target.kind === "doc-span" || target.kind === "html-span")
+    )
       thread.quote = target.quote;
     else if (target.kind === "lines" || target.kind === "source-lines") thread.lines = target.lines;
 
-    if (item.placement.status === "unplaced") {
+    if (placement.status === "unplaced") {
       thread.where = whereLabel(target, titles);
-      const reason = reasons[item.placement.reason];
+      const reason = hiddenTarget ? hiddenNote : reasons[placement.reason];
       thread.note = item.createdOn === input.seq ? reason : `${reason} Made on revision ${item.createdOn}.`;
       home.end.push(thread);
       continue;
     }
-    const location = item.placement.location;
+    const location = placement.location;
     thread.where = whereLabel(location, titles);
     const writeupBase = input.base.kind === "writeup";
     switch (location.kind) {
@@ -160,7 +181,10 @@ export function routeDownloadThreads(input: {
         else home.end.push(thread);
         break;
       case "writeup-span":
-        if (writeupBase) push(base.blocks, location.blockId, thread);
+        if (hiddenPlace) {
+          thread.note = hiddenNote;
+          (writeupBase ? base.hidden : home.end).push(thread);
+        } else if (writeupBase) push(base.blocks, location.blockId, thread);
         else home.end.push(thread);
         break;
       case "doc-span": {

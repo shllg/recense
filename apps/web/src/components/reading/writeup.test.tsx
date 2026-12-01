@@ -1586,6 +1586,7 @@ test.each(["sent", "resolved"] as const)("comments on hidden writeup text stay v
   expect(cards[0]?.id).toBe(`thread-${verdictThread.id}`);
   expect(within(hiddenComments).getByText("The writeup no longer shows the text this comment is on.")).toBeTruthy();
   expect(within(hiddenComments).getByText("A synthetic verdict question")).toBeTruthy();
+  expect(container.textContent).not.toContain(review.text);
   expect(hiddenComments.querySelector(`#thread-${overviewThread.id}`)).toBeNull();
   expect(container.querySelector("#block-review-12345678")).toBeNull();
 

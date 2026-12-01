@@ -416,6 +416,9 @@ Where a thread goes, by its placement on this revision:
 - Whole-review threads: a list at the top of the base file, or in `comments.html` for an HTML pub.
 - Topic threads: in the topic's section of a code review's writeup.
 - Writeup threads: right after their block in the writeup.
+- A thread placed on a verdict block an older revision stored goes in "Comments on hidden text"
+  after the writeup. Its note says "The writeup no longer shows the text this comment is on."
+  A thread whose target or placement is a hidden writeup block never shows its quote, wherever it lands.
 - Markdown doc threads: right after their block, in the file of that doc when it is selected
   (or is the pub's base doc).
 - Source doc threads: after their last line, in the file of that doc when it is selected (or
@@ -2117,8 +2120,10 @@ This value is stored on the copied review; a copy whose stored project is null l
 
 All ids are unique across the bundle and all references except `review.intentReviewId` stay within it. The hub computes each
 thread’s creation placement from its target, refusing an unplaceable original target with
-`400 invalid_request`, then carries it through every later revision as publish does. Changed
-blocks are computed from consecutive hub renderings, with fresh row ids. Asset parent ids must name an HTML doc in the same revision.
+`400 invalid_request`, then carries it through every later revision as publish does.
+A thread targeting a stored verdict block keeps that place on its creation revision and every later
+imported revision because re-rendering no longer produces verdict blocks.
+Changed blocks are computed from consecutive hub renderings, with fresh row ids. Asset parent ids must name an HTML doc in the same revision.
 A diff never receives a rendered doc blob even when its path matches a Markdown doc. Existing non-review ids
 anywhere on the hub give `400 invalid_request`; no partial copy is written. Paths, topics, files,
 writeup source, comment bodies, instructions, blocks and content sizes use the existing publish
@@ -2437,7 +2442,7 @@ required for level `topics` and refused for the other levels; it holds 1–`topi
 topic slugs. `reason` is Markdown with non-whitespace text and counts toward the byte limits.
 recense no longer checks it against the declared topics or their attention, renders no Review
 section for it, and leaves out the Review section an older revision stored, in the app and in
-the writeup download.
+the writeup download. Both keep comments on a stored verdict without showing its text.
 `checked` accepts nonblank Markdown or a list of 1–`checkedItems` (12) items.
 `CheckedItem = { kind: CheckedKind, text: string }`, with `CheckedKind = "ran" | "read" | "reasoned"`.
 Ran names a command or test run against the reviewed revision and what it showed. Read records

@@ -66,6 +66,22 @@ function card(thread = base) {
   return <ThreadCard reviewId={id} revision={2} thread={thread} changedBlocks={[]} />;
 }
 
+test.each([
+  ["review-12345678", "overview-12345678"],
+  ["overview-12345678", "review-12345678"],
+])("omits the quote for a thread from %s placed on %s", (source, blockId) => {
+  const { container } = mount(
+    card({
+      ...base,
+      target: { ...target, blockId: source },
+      placement: { status: "placed", location: { kind: "writeup-span", blockId, start: 0, end: 4 } },
+    }),
+  );
+  expect(container.querySelector(".em-thread-quote")).toBeNull();
+  expect(screen.queryByText(target.quote)).toBeNull();
+  expect(screen.getByText("A synthetic comment")).toBeTruthy();
+});
+
 test.each(["unsent", "open", "sent", "answered", "resolved"] as const)(
   "%s cards share the head, body, footer and state pill",
   (state) => {

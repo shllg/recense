@@ -1,4 +1,5 @@
 import {
+  hidesWriteupBlock,
   type ImportBundle,
   type ImportRevisionIndex,
   isRenderedHtmlDoc,
@@ -123,10 +124,25 @@ export function importPlacements() {
     const docs: Extract<Work, { kind: "place" }>["docs"] = new Map();
     const workThreads: Extract<Work, { kind: "place" }>["threads"] = [];
     const nextCarried = new Map<string, Carried>();
+    const rows: ImportPlacement[] = [];
     let writeup: Awaited<ReturnType<typeof loadParsed>> | undefined;
     for (const [id, state] of active) {
       checkImportSignal(signal);
       const { target } = state.thread;
+      // Verdict blocks are no longer rendered. The placer would refuse the target or move it to unrelated text.
+      if (target.kind === "writeup-span" && hidesWriteupBlock(target.blockId)) {
+        state.last = { kind: "writeup-span", blockId: target.blockId, start: 0, end: target.quote.length };
+        rows.push({
+          reviewId: state.thread.reviewId,
+          threadId: id,
+          revisionId: revision.row.id,
+          status: "placed",
+          location: state.last,
+          reason: null,
+          carried: state.carried,
+        });
+        continue;
+      }
       const steps = !created.has(id) && (target.kind === "lines" || target.kind === "file") ? [transition] : [];
       const mapped = state.carried.path === null ? null : steps[0]?.get(state.carried.path);
       const next = { ...state.carried, path: mapped === undefined ? state.carried.path : mapped };
@@ -181,6 +197,7 @@ export function importPlacements() {
       }
       workThreads.push({ id, target, last, topicAnchor: state.topicAnchor, renames: steps, carried: state.carried });
     }
+    if (!workThreads.length) return rows;
     const work: Work = {
       kind: "place",
       writeup: null,
@@ -225,9 +242,8 @@ export function importPlacements() {
       if (error instanceof WorkTimeout) throw new ApiError("too_large", "placement_timeout");
       throw new ApiError("invalid_request", "placement_failed");
     }
-    if (result.kind !== "place" || result.placements.length !== active.size)
+    if (result.kind !== "place" || result.placements.length !== workThreads.length)
       throw new ApiError("invalid_request", "placement_failed");
-    const rows: ImportPlacement[] = [];
     for (const { id, placement } of result.placements) {
       const state = active.get(id),
         carried = nextCarried.get(id);

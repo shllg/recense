@@ -1,5 +1,6 @@
 import {
   type CheckedKind,
+  HIDDEN_WRITEUP_SECTIONS,
   LIMITS,
   type NeedsYouKind,
   OTHER_TOPIC,
@@ -628,13 +629,15 @@ async function threadParts(
   const ctx: ThreadContext = { threads, emitted: new Set(), state };
   const top = await threadSection("Comments on the whole review", threads.top, ctx);
   const content = await build(ctx);
+  const tail = await threadSection("Comments on hidden text", threads.hidden, ctx, true);
   const other = fileThreads(threads).filter((thread) => !ctx.emitted.has(thread));
-  const tail = await threadSection("Other comments", other, ctx, true);
+  tail.push(...(await threadSection("Other comments", other, ctx, true)));
   top.unshift(...copiedReviewNote(ctx));
   return { top, content, tail };
 }
 function fileThreads(threads: FileThreads): DownloadThread[] {
   return [
+    ...threads.hidden,
     ...threads.end,
     ...[...threads.blocks.values(), ...threads.topics.values(), ...threads.lines.values()].flat(),
     ...[...threads.diff.values()].flatMap((file) => [
@@ -891,7 +894,7 @@ export async function buildWriteupDownload(
   const content = await withThreads(input.threads, state, async (ctx) => {
     for (const section of input.writeup.sections) {
       // Older revisions stored a verdict section; recense shows it nowhere.
-      if (section.key === "review") continue;
+      if (HIDDEN_WRITEUP_SECTIONS.has(section.key)) continue;
       if (section.key === "newInRevision" && input.details.seq < 2) continue;
       if (section.key === "checked" && input.writeup.checked !== undefined) {
         const proofs = checkedProofs(input.writeup.checked, section.blocks);

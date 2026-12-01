@@ -830,6 +830,54 @@ test("a round trip recomputes a verdict-only writeup as empty", async () => {
   }
 });
 
+test("import keeps a stored verdict comment on its hidden block across revisions", async () => {
+  const input = ImportBundle.parse(await bundle(f));
+  const hidden = required(input.threads[0]);
+  const quote = "Synthetic verdict reason";
+  const blockId = "review-12345678";
+  hidden.target = { kind: "writeup-span", blockId, quote, prefix: "", suffix: "" };
+  const later = {
+    ...hidden,
+    id: randomUUID(),
+    createdRevisionId: required(input.revisions[1]).id,
+    target: { kind: "review" as const },
+  };
+  input.threads.push(later);
+  required(input.comments[2]).threadId = later.id;
+  for (const [i, row] of input.writeups.entries()) {
+    const source: WriteupInput = {
+      overview: i === 0 ? quote : "Updated overview",
+      review: { level: "skim", reason: quote },
+      tldr: "",
+      decisions: null,
+      topics: {},
+    };
+    row.sourceBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+  }
+  const execute = vi.fn(executeWork);
+  f.deps.publishExecutor = execute;
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  expect(execute.mock.calls.flatMap(([job]) => (job.kind === "place" ? [job.threads.map((t) => t.id)] : []))).toEqual([
+    [later.id],
+  ]);
+  expect(execute.mock.calls.some(([job]) => job.kind === "placement-doc")).toBe(false);
+  for (const { seq } of input.revisions) {
+    const view = RevisionView.parse(
+      await (await f.request(`/reviews/${input.review.id}/revisions/${seq}`, "GET")).json(),
+    );
+    expect(view.threads.find((t) => t.id === hidden.id)?.placement).toEqual({
+      status: "placed",
+      location: { kind: "writeup-span", blockId, start: 0, end: quote.length },
+    });
+  }
+  const response = await f.request(`/reviews/${input.review.id}/revisions/2/download?comments=1`, "GET");
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain("First feedback");
+  expect(html).toContain("The writeup no longer shows the text this comment is on.");
+  expect(html).not.toContain(quote);
+});
+
 test("a source blob with a hostile link or repoUrl is refused", async () => {
   for (const extra of [{ links: [{ url: "javascript:alert(1)", label: "x" }] }, { repoUrl: "http://github.com/o/r" }]) {
     const input = await bundle(f);

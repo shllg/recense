@@ -274,6 +274,55 @@ test("omits stored verdict sections and places Topics after Checked", async () =
   expect(html).not.toContain("Read everything.");
 });
 
+test("shows a comment on a stored verdict after the writeup without quoting the verdict", async () => {
+  const quote = "Stored verdict reason";
+  const blockId = "review-12345678";
+  const { base: threads } = routeDownloadThreads({
+    threads: [
+      {
+        target: { kind: "writeup-span", blockId, quote, prefix: "", suffix: "" },
+        placement: { status: "placed", location: { kind: "writeup-span", blockId, start: 0, end: quote.length } },
+        state: "sent",
+        createdOn: 1,
+        comments: sampleThread("Keep this comment").comments,
+      },
+    ],
+    seq: details.seq,
+    topics: [],
+    base: { kind: "writeup" },
+    docs: [],
+    importedAt: 0,
+  });
+  const html = await buildWriteupDownload({
+    title: "Synthetic review",
+    details,
+    topics: [],
+    resolveMedia: async () => null,
+    writeup: {
+      sections: [
+        {
+          key: "review",
+          label: "Review",
+          topic: null,
+          blocks: [{ ...block(`<p>${quote}</p>`), id: blockId, section: "review", text: quote }],
+        },
+      ],
+    },
+    threads,
+  });
+  expect(html).toContain("This review was copied from another machine");
+  expect(html).toContain("Comments on hidden text");
+  expect(html).toContain("The writeup no longer shows the text this comment is on.");
+  expect(html).toContain("Keep this comment");
+  expect(html).not.toContain("Other comments");
+  expect(html).not.toContain(quote);
+
+  const omitted = await buildOmittedDownload({ title: "Omitted", threads });
+  expect(omitted).toContain("Comments on this doc");
+  expect(omitted).toContain("Keep this comment");
+  expect(omitted).not.toContain(quote);
+});
+
 test.each([undefined, "dark", "light"] as const)("drops active hostile block HTML with theme=%s", async (theme) => {
   const html = await render(
     [
@@ -2537,6 +2586,7 @@ const emptyThreads = (over: Partial<FileThreads> = {}): FileThreads => ({
   topics: new Map(),
   lines: new Map(),
   diff: new Map(),
+  hidden: [],
   end: [],
   ...over,
 });
