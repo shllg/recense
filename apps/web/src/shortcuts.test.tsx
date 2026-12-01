@@ -935,6 +935,13 @@ test.each([390, 820, 1280])("a Markdown doc pick occupies the bottom slot at %i 
       expect(send.hidden).toBe(true);
     }
     act(() => within(tabs).getByRole("link", { name: "Docs" }).focus());
+    expect(send.hidden).toBe(true);
+    press("Escape", {}, within(tabs).getByRole("link", { name: "Docs" }));
+    expect(screen.getByRole("region", { name: "Send and approve" })).toBe(send);
+    act(() => stop.focus());
+    expect(send.hidden).toBe(true);
+    const field = render(<input aria-label="Search passages" />).getByRole("textbox", { name: "Search passages" });
+    act(() => field.focus());
     expect(screen.getByRole("region", { name: "Send and approve" })).toBe(send);
   } else expect(send).toBeNull();
   fireEvent.pointerDown(paragraph, { pointerType: "touch" });
@@ -954,16 +961,61 @@ test.each([390, 820, 1280])("a Markdown doc pick occupies the bottom slot at %i 
   } else {
     fireEvent.click(within(bar).getByRole("button", { name: "Cancel" }));
     expect(bar.isConnected).toBe(false);
+    if (pixels === 390) expect(send?.hidden).toBe(false);
   }
 });
+const linkedParagraph = {
+  id: "overview-12345678",
+  section: "overview",
+  kind: "paragraph" as const,
+  text: "Plant seeds",
+  html: '<p>Plant <a href="#seeds">seeds</a></p>',
+};
+async function pickLinkedParagraph() {
+  revision.writeup.sections[0]?.blocks.push(linkedParagraph);
+  mount();
+  const link = await screen.findByRole("link", { name: "seeds" });
+  const paragraph = link.closest<HTMLElement>("[data-pick-block]");
+  if (!paragraph) throw new Error("Missing pickable paragraph");
+  act(() => paragraph.focus());
+  return { link, paragraph, bar: screen.getByRole("region", { name: "Comment actions" }) };
+}
+test("at 390 px a keyboard pick survives the Tab walk through a writeup link to Comment", async () => {
+  width = 390;
+  const { link, paragraph } = await pickLinkedParagraph();
+  const comment = screen.getByRole("button", { name: "Comment" });
+  // happy-dom leaves Tab traversal and a button's keyboard-generated click to the test.
+  for (const next of [link, screen.getByRole("button", { name: "Cancel" }), comment]) {
+    expect(press("Tab", {}, document.activeElement as HTMLElement).defaultPrevented).toBe(false);
+    act(() => next.focus());
+    expect(paragraph.hasAttribute("data-picked")).toBe(true);
+    expect(screen.queryByRole("region", { name: "Send and approve" })).toBeNull();
+  }
+  expect(press("Enter", {}, comment).defaultPrevented).toBe(false);
+  fireEvent.click(comment, { detail: 0 });
+  const editor = await screen.findByRole("textbox", { name: "Comment" });
+  expect(editor.closest("form")?.querySelector("mark")?.textContent).toBe(linkedParagraph.text);
+  expect(document.activeElement).toBe(editor);
+});
+
+test("C on a link inside the picked paragraph passes through after a cancelled pointer press", async () => {
+  const { link, bar } = await pickLinkedParagraph();
+  fireEvent.pointerDown(link, { pointerType: "mouse" });
+  act(() => link.focus());
+  fireEvent.pointerCancel(link, { pointerType: "mouse" });
+  expect(press("c", {}, link).defaultPrevented).toBe(false);
+  expect(bar.isConnected).toBe(true);
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+});
+
 test.each([
-  { kind: "pick", method: "C", close: "Escape" },
-  { kind: "pick", method: "Comment", close: "Cancel" },
-  { kind: "selection", method: "C", close: "Cancel" },
-  { kind: "selection", method: "C", close: "Escape" },
+  { kind: "pick", method: "C", focus: "paragraph", close: "Escape" },
+  { kind: "pick", method: "Comment", focus: "paragraph", close: "Cancel" },
+  { kind: "selection", method: "C", focus: "paragraph", close: "Cancel" },
+  { kind: "selection", method: "C", focus: "body", close: "Escape" },
 ])(
   "$method opens a $kind, preserves the Send draft and restores paragraph navigation on $close",
-  async ({ kind, method, close }) => {
+  async ({ kind, method, focus, close }) => {
     const block = {
       id: "overview-12345678",
       section: "overview",
@@ -989,11 +1041,12 @@ test.each([
     const first = screen.getByText("First").closest<HTMLElement>("[data-pick-block]");
     const picked = paragraph.closest<HTMLElement>("[data-pick-block]");
     if (!first || !picked) throw new Error("Missing pickable paragraph");
-    if (kind === "pick") {
+    if (focus === "paragraph") {
       act(() => first.focus());
       expect(press("ArrowDown", {}, first).defaultPrevented).toBe(true);
       expect(document.activeElement).toBe(picked);
-    } else {
+    } else act(() => field.blur());
+    if (kind === "selection") {
       const range = document.createRange();
       range.selectNodeContents(paragraph);
       range.setStart(paragraph.firstChild ?? paragraph, 6);
@@ -1003,8 +1056,14 @@ test.each([
     }
     expect(screen.getByRole("region", { name: "Comment actions" })).toBeTruthy();
     expect(send.hidden && send.isConnected).toBe(true);
-    if (method === "C") expect(press("c", {}, kind === "pick" ? picked : document.body).defaultPrevented).toBe(true);
-    else fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    if (method === "C")
+      expect(press("c", {}, focus === "paragraph" ? picked : document.body).defaultPrevented).toBe(true);
+    else {
+      const comment = screen.getByRole("button", { name: "Comment" });
+      act(() => comment.focus());
+      fireEvent.click(comment);
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Comment" }));
+    }
     expect(screen.getByRole("textbox", { name: "Comment" }).closest("form")?.querySelector("mark")?.textContent).toBe(
       kind === "pick" ? block.text : "seeds",
     );

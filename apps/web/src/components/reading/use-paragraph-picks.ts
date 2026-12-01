@@ -1,4 +1,5 @@
 import { type RefObject, useCallback, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { focusEndsCommentOffer } from "../../lib/comment-offer.tsx";
 import { isReadingFocusMove } from "../../lib/reading-focus.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 
@@ -40,7 +41,6 @@ export function useParagraphPicks(
     if (!reader || readOnly) return;
     let touch: { id: number; block?: HTMLElement } | undefined;
     let pointerFocus = false;
-    let keyboardPick: HTMLElement | undefined;
     const visible = () =>
       [...reader.querySelectorAll<HTMLElement>(pickable)].filter((el) => !reader.contains(el.closest(hiddenByFold)));
     const sync = () => {
@@ -49,8 +49,7 @@ export function useParagraphPicks(
       if (stop.current?.hasAttribute("data-picked") && !previous) clear();
       setStop(previous ?? blocks[0]);
     };
-    const choose = (block: HTMLElement, keyboard: boolean) => {
-      keyboardPick = keyboard ? block : undefined;
+    const choose = (block: HTMLElement) => {
       rememberStop(block);
       pick(block);
     };
@@ -85,7 +84,7 @@ export function useParagraphPicks(
         window.getSelection()?.isCollapsed !== false &&
         !onPassage(event)
       )
-        choose(tap.block, false);
+        choose(tap.block);
       else clear();
     };
     const keyboard = () => {
@@ -93,22 +92,21 @@ export function useParagraphPicks(
     };
     const focus = (event: FocusEvent) => {
       const el = event.target;
+      if (focusEndsCommentOffer(el)) {
+        cancelOffer();
+        return;
+      }
       if (
         !pointerFocus &&
         el instanceof HTMLElement &&
+        reader.contains(el) &&
         el.matches(pickable) &&
         el.matches(":focus-visible") &&
         !isReadingFocusMove(el)
       ) {
         if (window.getSelection()?.isCollapsed === false) window.getSelection()?.removeAllRanges();
-        choose(el, true);
+        choose(el);
       }
-    };
-    const leave = (event: FocusEvent) => {
-      if (pointerFocus || !keyboardPick || event.relatedTarget === keyboardPick) return;
-      if (event.relatedTarget instanceof Node && bar.current?.contains(event.relatedTarget)) return;
-      keyboardPick = undefined;
-      clear();
     };
     const keydown = (event: KeyboardEvent) => {
       if (
@@ -135,7 +133,7 @@ export function useParagraphPicks(
       event.preventDefault();
       const next = blocks[index + (event.key === "ArrowDown" ? 1 : -1)] ?? event.target;
       window.getSelection()?.removeAllRanges();
-      choose(next, true);
+      choose(next);
       next.focus({ preventScroll: true });
       next.scrollIntoView({ block: "nearest", behavior: "instant" });
     };
@@ -154,8 +152,7 @@ export function useParagraphPicks(
     document.addEventListener("scroll", cancelTouch, options);
     document.addEventListener("pointerup", up, options);
     document.addEventListener("keydown", keyboard, options);
-    reader.addEventListener("focusin", focus, options);
-    document.addEventListener("focusout", leave, options);
+    document.addEventListener("focusin", focus, options);
     // Let composers and other inner layers consume their local keys first.
     reader.addEventListener("keydown", keydown, { signal: listeners.signal });
     return () => {

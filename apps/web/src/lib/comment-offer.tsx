@@ -11,12 +11,29 @@ import {
 } from "react";
 import { focusReadingTarget } from "./reading-focus.ts";
 
-type Offer = { quote: string; cancel: () => void } & (
+type Offer = {
+  quote: string;
+  paragraph?: HTMLElement | null;
+  cancel: () => void;
+  returnFocus: () => HTMLElement | null;
+} & (
   | { kind: "pick"; blockId?: string; comment: () => void; error?: never }
   | { kind: "selection"; error?: never; comment: () => void }
   | { kind: "selection"; error: string; comment?: never }
 );
 type Surface = RefObject<HTMLElement | null>;
+
+export function focusEndsCommentOffer(target: EventTarget | null, hasOffer = true) {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    !!target.closest("form, input, textarea, select, [contenteditable]:not([contenteditable=false])") ||
+    (hasOffer &&
+      !!target.closest(
+        "[data-reading-thread-popover], :is([role=dialog], [role=alertdialog], [role=menu]):not([data-state=closed])",
+      ))
+  );
+}
+
 type OwnedOffer = Offer & { owner: Surface };
 type CommentOffers = {
   state: { offer: OwnedOffer | null };
@@ -45,14 +62,24 @@ export function CommentOfferProvider({ children }: { children: ReactNode }) {
     setOffer(next);
   }, []);
   const bar = useRef<HTMLElement>(null);
+  const pendingReturn = useRef<Offer["returnFocus"] | null>(null);
   const guardUntil = useRef(0);
   const mouseHeld = useRef(false);
   const clear = useCallback(
     (owner: Surface, kind?: Offer["kind"]) => {
-      if (latest.current?.owner === owner && (!kind || latest.current.kind === kind)) show(null);
+      const previous = latest.current;
+      if (previous?.owner !== owner || (kind && previous.kind !== kind)) return;
+      if (bar.current?.contains(document.activeElement)) pendingReturn.current = previous.returnFocus;
+      show(null);
     },
     [show],
   );
+  useLayoutEffect(() => {
+    const restore = pendingReturn.current;
+    pendingReturn.current = null;
+    // The bar has unmounted. A composer or another control may already have taken focus.
+    if (!offer && restore && document.activeElement === document.body) focusReadingTarget(restore());
+  }, [offer]);
   useEffect(() => {
     const down = (event: PointerEvent) => {
       mouseHeld.current = event.pointerType === "mouse";
@@ -93,21 +120,12 @@ export function useCommentSurface(owner: Surface) {
     return value?.owner === owner ? value : null;
   }, [current, owner]);
   const dismiss = useCallback((kind?: Offer["kind"]) => clear(owner, kind), [owner, clear]);
-  const { bar } = meta;
   const propose = useCallback(
-    (next: Offer & { returnFocus: () => HTMLElement | null }) => {
+    (next: Offer) => {
       if (!owner.current || owner.current.closest("[hidden], [inert]")) return;
-      show({
-        ...next,
-        owner,
-        cancel: () => {
-          const leavingBar = bar.current?.contains(document.activeElement);
-          next.cancel();
-          if (leavingBar) focusReadingTarget(next.returnFocus());
-        },
-      });
+      show({ ...next, owner });
     },
-    [bar, owner, show],
+    [owner, show],
   );
   useLayoutEffect(() => {
     // The tablet Diff tab hides its reading pane without unmounting the reader.

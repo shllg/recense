@@ -1,6 +1,6 @@
 import { type DocHeading, type HtmlDocChanges, type HtmlSpanTarget, RepoUrl } from "@recense/contract";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useCommentSurface } from "../../lib/comment-offer.tsx";
+import { focusEndsCommentOffer, useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
 import { draftKey, listDrafts, subscribeDrafts } from "../../lib/drafts.ts";
 import {
@@ -212,12 +212,7 @@ export function HtmlDocFrame({
       retireSelection();
     };
     const onFocusIn = (event: FocusEvent) => {
-      const target = event.target;
-      if (
-        currentOffer() ||
-        (target instanceof HTMLElement && (target.matches("input,textarea,select") || target.isContentEditable))
-      )
-        outsideFrameAndBar(event);
+      if (focusEndsCommentOffer(event.target, !!currentOffer())) outsideFrameAndBar(event);
     };
     document.addEventListener("pointerup", outsideFrameAndBar, true);
     document.addEventListener("focusin", onFocusIn, true);

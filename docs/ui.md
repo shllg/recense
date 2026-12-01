@@ -367,8 +367,12 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   (arrows, Home, End), Menu. A resize handle is `role="separator"` with `aria-valuenow`: Left and
   Right move 16 px, 64 px with Shift; Home and End go to the limits; Enter resets.
 - The pickable paragraphs in a reader or HTML doc frame share one Tab stop. Keyboard focus picks the paragraph and keeps
-  the focus ring. Up and Down move the pick and focus. C comments on the pick or text selection.
-  Esc clears it and leaves focus in place.
+  the focus ring. Up and Down move the pick and focus. Tab through links, thread marks or Contents
+  to reach the comment bar. The pick or selection stays available until focus enters a field,
+  form, thread popover or open overlay. C comments with focus on the offered paragraph, in the bar
+  or on the page body. Inside an HTML doc frame, C works on the focused pick or with a text
+  selection and focus on the body. Esc clears the offer. If the bar closes with focus still in it,
+  focus returns to the passage, the reading pane for a folded passage, or the HTML doc wrapper.
 - Overlays keep focus inside. A Dialog focuses its `data-autofocus` button, a Sheet its content or
   `initialFocus`. Escape closes the innermost layer only (composer, popover, menu, sheet, dialog).
   On close focus returns to the opener or a named fallback, never to `<body>`.
@@ -403,7 +407,8 @@ Below 768 px; check at 390×844.
   names the count and the revision.
 - Paragraphs have no gutter comment icon. Tap a paragraph to pick it, or select text. The comment
   bar takes the Send bar's place, quotes the passage, and offers Cancel and Comment with a fixed
-  minimum button height of 44 px at every density.
+  minimum button height of 44 px at every density. With a keyboard, Tab through intervening links
+  and controls to Comment and press Enter. Ending the offer brings back the Send bar.
 - A new comment's composer opens in a bottom sheet; a reply stays inline. Bottom sheets sit above
   the on-screen keyboard (`--keyboard-inset`), so the keyboard never covers the field.
 - The More menu holds what desktop bars hold. Update items come first when an update waits. On a

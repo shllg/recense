@@ -1348,6 +1348,8 @@ exactly once in the normalized doc text, counting overlaps. Otherwise the bridge
 asks the reviewer to select a longer passage and offers Cancel. A selection replaces a pick.
 `{ type: "recense:unpick" }` withdraws only the sending frame's ordinary `recense:pick` offer.
 `{ type: "recense:comment" }` invokes Comment on that frame's current offer and opens the composer.
+The bridge sends it on the configured shortcut when focus is on the picked element, or on the
+frame's body with a text selection.
 Both messages carry only their type. The parent accepts these messages only after the current
 frame is ready. The reviewer saves the comment in the app.
 
@@ -1356,7 +1358,8 @@ with no other fields to withdraw its selection offer. The frame sends the same m
 the error offer after `recense:ambiguous`, whether a paragraph pick or a text selection caused it.
 The parent hides the bar and sends the strict message `{ type: "recense:clear-selection" }` with no
 other fields when the reviewer presses or taps the app outside both the doc frame and the comment
-bar (even before the frame's first quote arrives), moves focus to a text field in the app,
+bar (even before the frame's first quote arrives), moves focus into a field or form in the app
+or into a thread popover or open overlay while an offer shows,
 or selects text in the app while the bar shows. Cancel and Comment also send this message.
 The bridge clears both the selection and the paragraph pick on receipt, without reporting an unpick.
 A touch scroll sends nothing.

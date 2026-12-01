@@ -387,20 +387,26 @@ test("a paragraph under a focusable main picks except on a focusable descendant"
   expect(container.querySelector("[data-picked]")?.textContent).toContain(inner.text);
 });
 
-test("Escape on the body clears the selection offer after text fields and open layers have kept it", () => {
+test("fields and overlays retire a selection on focus, and Escape on body clears its own offer", () => {
   const { reveal, container } = touchReader();
   const { selection, prompt } = reveal();
   const field = container.appendChild(document.createElement("input"));
-  field.focus();
+  act(() => field.focus());
   expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
-  expect(prompt.isConnected).toBe(true);
+  expect(prompt.isConnected).toBe(false);
+  expect(document.activeElement).toBe(field);
   field.blur();
   expect(document.activeElement).toBe(document.body);
+  const second = reveal();
   const layer = container.appendChild(document.createElement("div"));
   layer.setAttribute("role", "dialog");
+  layer.tabIndex = -1;
   expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
-  expect(prompt.isConnected).toBe(true);
+  expect(second.prompt.isConnected).toBe(true);
+  act(() => layer.focus());
+  expect(second.prompt.isConnected).toBe(false);
   layer.remove();
+  reveal();
   expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(false);
   expect(selection.isCollapsed).toBe(true);
   expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
@@ -455,6 +461,20 @@ test("Cancel in the bar restores the reading pane when the selected block has fo
   act(() => cancel.focus());
   required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]")).hidden = true;
   fireEvent.click(cancel);
+  expect(document.activeElement).toBe(container);
+});
+
+test("folding a keyboard pick while Cancel has focus restores the reading pane", async () => {
+  vi.useRealTimers();
+  const { container, paragraphs } = touchReader();
+  container.dataset.readingScroll = "";
+  container.tabIndex = -1;
+  const block = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  act(() => block.focus());
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  block.hidden = true;
+  await waitFor(() => expect(cancel.isConnected).toBe(false));
   expect(document.activeElement).toBe(container);
 });
 

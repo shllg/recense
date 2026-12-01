@@ -11,7 +11,6 @@ import {
   listen,
   nodeType,
   post,
-  ResizeObserverClass,
   rangeCall,
   read,
   shown,
@@ -38,8 +37,7 @@ let candidates: HTMLElement[] = [];
 const authorTabIndex = new Map<HTMLElement, string>();
 let stop: HTMLElement | undefined;
 let lastPick: HTMLElement | undefined;
-let picked: { element: HTMLElement; ambiguous: boolean; keyboard: boolean } | undefined;
-let layoutObserver: ResizeObserver | undefined;
+let picked: { element: HTMLElement; ambiguous: boolean } | undefined;
 let pointerFocus = false;
 let styled = false;
 
@@ -132,7 +130,6 @@ export function commenting(data: Record<string, unknown>) {
   if (enabled === data.enabled) return;
   enabled = data.enabled;
   if (!enabled) {
-    if (layoutObserver) dom(ResizeObserverClass.prototype, "disconnect", layoutObserver);
     clearPick();
     setStop();
     for (const [element, value] of authorTabIndex) elementCall("setAttribute", element, "tabindex", value);
@@ -142,9 +139,7 @@ export function commenting(data: Record<string, unknown>) {
   for (const marked of dom(window.Document.prototype, "querySelectorAll", document, "[data-recense-picked]"))
     elementCall("removeAttribute", marked, "data-recense-picked");
   candidates = collectCandidates();
-  if (typeof ResizeObserverClass === "function") layoutObserver ??= new ResizeObserverClass(syncStop);
   for (const element of candidates) {
-    if (layoutObserver) dom(ResizeObserverClass.prototype, "observe", layoutObserver, element);
     const value = elementCall("getAttribute", element, "tabindex");
     if (value !== null) {
       authorTabIndex.set(element, value);
@@ -155,14 +150,14 @@ export function commenting(data: Record<string, unknown>) {
   syncStop();
 }
 
-function choose(element: HTMLElement, keyboard: boolean) {
+function choose(element: HTMLElement) {
   if (!visible(element)) return;
   const range = createRange();
   rangeCall("selectNodeContents", range, element);
   const proposal = proposeQuote(range, "recense:pick");
   if (!proposal) return;
   clearPick();
-  picked = { element, ambiguous: proposal === "recense:ambiguous", keyboard };
+  picked = { element, ambiguous: proposal === "recense:ambiguous" };
   lastPick = element;
   setStop(element);
   if (!picked.ambiguous) elementCall("setAttribute", element, "data-recense-picked", "");
@@ -192,7 +187,7 @@ function pointerUp(event: PointerEvent) {
   }
   if (event.button !== 0 || (event.pointerType !== "pen" && event.pointerType !== "touch") || hasSelection()) return;
   const candidate = tapTarget(event);
-  if (candidate) choose(candidate, false);
+  if (candidate) choose(candidate);
   else clearPick(true);
 }
 
@@ -217,7 +212,9 @@ function keydown(event: KeyboardEvent) {
   )
     return;
   const selected = hasSelection();
-  if (key && !event.repeat && ((picked && !picked.ambiguous) || selected) && matchesKey(event, key)) {
+  const focus = documentValue("activeElement");
+  const canComment = (picked && !picked.ambiguous && focus === picked.element) || (selected && focus === body());
+  if (key && !event.repeat && canComment && matchesKey(event, key)) {
     // A touch selection can still be waiting for its debounced selectionchange.
     if (selected && !captureSelection(event)) return;
     post({ type: "recense:comment" });
@@ -242,7 +239,7 @@ function keydown(event: KeyboardEvent) {
     const next = candidates[index] ?? stop;
     if (selected) clearSelection();
     setStop(next);
-    if (documentValue("activeElement") === next) choose(next, true);
+    if (focus === next) choose(next);
     else dom(window.HTMLElement.prototype, "focus", next, { preventScroll: true });
     elementCall("scrollIntoView", next, { block: "nearest", behavior: "instant" });
   } else return;
@@ -261,21 +258,23 @@ export function listenForPicks() {
     );
   listen(document, "pointerup", pointerUp);
   listen(document, "focusin", (event) => {
-    if (read(window.Event.prototype, "target", event) !== stop) {
-      if (picked?.keyboard) clearPick(true);
+    if (!enabled) return;
+    const target = read(window.Event.prototype, "target", event);
+    if (
+      target === card?.host ||
+      (target instanceof window.Element &&
+        elementCall("closest", target, `${editable},form,dialog[open],[role=dialog],[role=alertdialog],[role=menu]`))
+    ) {
+      clearPick(true);
+      if (hasSelection()) {
+        clearSelection();
+        post({ type: "recense:deselect" });
+      }
       return;
     }
-    if (!enabled || pointerFocus || !stop) return;
+    if (pointerFocus || !stop || target !== stop) return;
     if (hasSelection()) clearSelection();
-    choose(stop, true);
-  });
-  listen(document, "focusout", (event) => {
-    const leaving = picked;
-    if (!leaving?.keyboard || event.relatedTarget) return;
-    // Across the sandbox boundary only the parent knows whether focus landed in the comment bar.
-    window.setTimeout(() => {
-      if (picked === leaving && dom(window.Document.prototype, "hasFocus", document)) clearPick(true);
-    }, 0);
+    choose(stop);
   });
   listen(document, "keydown", keydown);
   listen(document, "toggle", syncStop, true);

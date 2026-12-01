@@ -33,7 +33,14 @@ export function CommentBar() {
       offer.comment();
       return true;
     },
-    { when: () => !!offer?.comment },
+    {
+      when: () => {
+        const focus = document.activeElement;
+        return (
+          !!offer?.comment && (focus === document.body || focus === offer.paragraph || !!bar.current?.contains(focus))
+        );
+      },
+    },
   );
   // Esc clears a selection offer even when focus rests on the page body after a mouse selection.
   const hasOffer = !!offer;

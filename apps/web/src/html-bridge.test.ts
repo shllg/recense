@@ -1223,32 +1223,65 @@ test("a paragraph under a focusable main picks except on a focusable descendant"
   }
 });
 
-test("moving focus to a frame link withdraws a keyboard pick but preserves a touch pick", async () => {
-  const b = bridge('<p>Seeds</p><a href="#next">Next</a>');
+test("frame links keep the offer and pass the comment key through", async () => {
+  const b = bridge('<p>Seeds</p><a href="#next">Next</a><input>');
   try {
     const doc = b.window.document;
     const paragraph = doc.querySelector("p");
     const link = doc.querySelector("a");
-    if (!paragraph || !link) throw new Error("Missing paragraph or link");
+    const field = doc.querySelector("input");
+    if (!paragraph || !link || !field) throw new Error("Missing focus targets");
+    const press = () => {
+      b.post.mockClear();
+      const event = new b.window.KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true });
+      doc.activeElement?.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
     b.message(enablePicks);
     paragraph.focus();
     expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
     link.focus();
+    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    expect(press()).toBe(false);
+    expect(b.post).not.toHaveBeenCalled();
+    paragraph.focus();
+    expect(press()).toBe(true);
+    expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:comment" }, "*");
+    paragraph.blur();
+    expect(press()).toBe(false);
+    field.focus();
     expect(paragraph.hasAttribute("data-recense-picked")).toBe(false);
     expect(b.post).toHaveBeenLastCalledWith({ type: "recense:unpick" }, "*");
-    const hasFocus = vi.spyOn(b.window.Document.prototype, "hasFocus");
-    // Both an in-frame blur and Tab out of the sandbox have a null related target.
-    for (const inFrame of [false, true]) {
-      hasFocus.mockReturnValue(inFrame);
-      paragraph.focus();
-      paragraph.blur();
-      await new Promise<void>((resolve) => b.window.setTimeout(resolve, 0));
-      expect(paragraph.hasAttribute("data-recense-picked")).toBe(!inFrame);
-    }
-    paragraph.focus();
-    paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { bubbles: true, pointerType: "touch" }));
+    const selection = b.window.getSelection();
+    selection?.selectAllChildren(paragraph);
+    doc.dispatchEvent(new b.window.Event("mouseup"));
     link.focus();
-    expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    expect(press()).toBe(false);
+    expect(b.post).not.toHaveBeenCalled();
+    link.blur();
+    expect(doc.activeElement).toBe(doc.body);
+    expect(press()).toBe(true);
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:comment" }, "*");
+    field.focus();
+    expect(selection?.isCollapsed).toBe(true);
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:deselect" }, "*");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("enabling paragraph picks sets a Tab stop without observing candidate sizes", async () => {
+  const b = bridge("<p>Seeds</p><p>Roots</p>");
+  try {
+    const observe = vi.spyOn(b.window.ResizeObserver.prototype, "observe");
+    b.message(enablePicks);
+    const [seeds, roots] = b.window.document.querySelectorAll("p");
+    if (!seeds || !roots) throw new Error("Missing paragraphs");
+    expect(seeds.tabIndex).toBe(0);
+    seeds.hidden = true;
+    b.window.dispatchEvent(new b.window.Event("resize"));
+    expect(roots.tabIndex).toBe(0);
+    expect(observe).not.toHaveBeenCalled();
   } finally {
     await b.window.happyDOM.close();
   }

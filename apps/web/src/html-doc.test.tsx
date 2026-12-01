@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { FilePath, type HtmlDocChanges, LIMITS, SHORTCUT_DEFAULTS, type ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterContextProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -16,6 +17,8 @@ import { type DocNavigation, FrameToParent, ParentToFrame } from "./lib/frame-me
 import { defaultLayout, type LayoutPreferences, layoutStore } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { selectCustomTheme, setThemePick, startThemeSync, themeColors } from "./lib/theme.ts";
+import { ShortcutProvider } from "./lib/use-shortcut.tsx";
+import { createWebRouter } from "./router.tsx";
 import { CommentSurface } from "./test/comment-surface.tsx";
 import { customTheme } from "./test/themes.ts";
 
@@ -827,6 +830,49 @@ test("replacing the offer context's dismiss action preserves the ready frame and
   expect(replacement).toHaveBeenCalledOnce();
 });
 
+test.each(["recense:pick", "recense:anchor"])(
+  "withdrawing %s while Cancel has focus returns to the HTML doc wrapper",
+  (type) => {
+    const { frame, message } = mount();
+    message({ type: "recense:ready" });
+    message({ type, ...anchor });
+    act(() => screen.getByRole("button", { name: "Cancel" }).focus());
+    message({ type: type === "recense:pick" ? "recense:unpick" : "recense:deselect" });
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+    expect(document.activeElement).toBe(frame.closest(".em-html-doc"));
+  },
+);
+
+test("a late frame pick keeps C on the focused app control and enables it in the bar", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const router = createWebRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  render(
+    <QueryClientProvider client={client}>
+      <RouterContextProvider router={router}>
+        <ShortcutProvider>
+          <CommentSurface>
+            <FrameContent values={[]} />
+          </CommentSurface>
+        </ShortcutProvider>
+      </RouterContextProvider>
+    </QueryClientProvider>,
+  );
+  const frame = frameByTitle();
+  Object.defineProperty(frame, "contentWindow", { value: { postMessage: vi.fn() } });
+  const message = (data: unknown) =>
+    fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+  message({ type: "recense:ready" });
+  const control = screen.getByRole("button", { name: "Open panel" });
+  act(() => control.focus());
+  message({ type: "recense:pick", ...anchor });
+  expect(fireEvent.keyDown(control, { key: "c" })).toBe(true);
+  expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  const comment = screen.getByRole("button", { name: "Comment" });
+  act(() => comment.focus());
+  expect(fireEvent.keyDown(comment, { key: "c" })).toBe(false);
+  expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
+});
+
 test("only the ready frame can propose, withdraw or act on its current offer", () => {
   const { frame, message, post } = mount();
   const pick = { type: "recense:pick", ...anchor };
@@ -1212,7 +1258,7 @@ describe("pressing Comment", () => {
   });
 
   test.each(["recense:anchor", "recense:pick"])(
-    "keyboard focus keeps %s in the frame and bar and clears it on an app button",
+    "keyboard focus keeps %s on an intervening app button and retires it in a text field",
     (type) => {
       const { frame, message, post } = mount();
       message({ type: "recense:ready" });
@@ -1220,10 +1266,13 @@ describe("pressing Comment", () => {
       post.mockClear();
       const prompt = screen.getByRole("button", { name: "Comment" });
       act(() => frame.focus());
+      act(() => screen.getByRole("button", { name: "Open panel" }).focus());
+      expect(prompt.isConnected).toBe(true);
       act(() => prompt.focus());
       expect(prompt.isConnected).toBe(true);
       expect(post).not.toHaveBeenCalled();
-      act(() => screen.getByRole("button", { name: "Open panel" }).focus());
+      const field = render(<input aria-label="Search documents" />).getByRole("textbox", { name: "Search documents" });
+      act(() => field.focus());
       expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
       expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:clear-selection" }, "*");
     },
