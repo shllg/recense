@@ -14,6 +14,7 @@ type Handler = (params: Json, sessionId: string | undefined) => void;
 
 export const DESKTOP = { width: 1600, height: 1000, scale: 2, mobile: false } as const;
 export const PHONE = { width: 390, height: 844, scale: 3, mobile: true } as const;
+export type ColorScheme = "dark" | "light";
 export interface Viewport { width: number; height: number; scale: number; mobile: boolean }
 export interface VanishedRequestEvent {
   readonly kind: "gone" | "invalid-interception";
@@ -583,11 +584,15 @@ export class Page {
       mobile: viewport.mobile,
     });
     await this.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+    await this.colorScheme("dark");
     if (viewport.mobile) {
       await this.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
       await this.send("Emulation.setEmitTouchEventsForMouse", { enabled: true, configuration: "mobile" });
     }
+  }
+
+  async colorScheme(scheme: ColorScheme): Promise<void> {
+    await this.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
   }
 
   async goto(url: string): Promise<void> {

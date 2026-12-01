@@ -16,6 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { BLOCK_SOCKETS, Browser, DESKTOP, Page, PHONE, SOCKET_BLOCKED_URLS } from "./screenshots/browser.ts";
 import { applyFixture, MAIN_TOPICS, mainWriteup } from "./screenshots/content.ts";
 import { writeImages } from "./screenshots/images.ts";
@@ -42,6 +43,7 @@ import {
   sealedOrigin,
   socketAllowed,
 } from "./screenshots/safety.ts";
+import { captureLightTwin, captureView, LIGHT_VIEWS } from "./screenshots/themes.ts";
 
 test("child environments contain only the allowlist and never inherit parent values", () => {
   const root = "/tmp/recense-screenshots-synthetic";
@@ -572,6 +574,102 @@ test("phone pages turn touch on and desktop pages keep the mouse", async () => {
   const desktop = fakeChromium();
   await new Page(desktop.browser, "desktop").configure(DESKTOP);
   assert(!desktop.sent.some(({ method }) => method === touchMethod));
+});
+
+test("configure emulates dark and colorScheme can switch to light", async () => {
+  const fake = fakeChromium();
+  const page = new Page(fake.browser, "page");
+  await page.configure(DESKTOP);
+  await page.colorScheme("light");
+  const media = fake.sent.filter(({ method }) => method === "Emulation.setEmulatedMedia");
+  assert.deepEqual(media.map(({ params }) => params), ["dark", "light"].map((value) => ({
+    features: [{ name: "prefers-color-scheme", value }],
+  })));
+});
+
+test("a light twin settles between dark shots on the same page", async () => {
+  const events: string[] = [];
+  let scheme = "dark";
+  let moving = false;
+  let captures = 0;
+  const evaluated = (value: unknown) => ({ result: { result: { value } } });
+  const running = (endTime: number) => ({ playState: "running", effect: { getComputedTiming: () => ({ endTime }) } });
+  const fake = fakeChromium((method, params) => {
+    if (method === "Emulation.setEmulatedMedia") {
+      scheme = (params.features as [{ value: string }])[0].value;
+      moving = true;
+      events.push(`switch ${scheme}`);
+      return;
+    }
+    if (method === "Page.captureScreenshot") {
+      const label = `shot ${++captures} ${scheme}`;
+      events.push(label);
+      return { result: { data: Buffer.from(label).toString("base64") } };
+    }
+    assert.equal(method, "Runtime.evaluate");
+    const expr = String(params.expression);
+    if (expr.includes("dataset.theme")) return evaluated(false);
+    if (expr.includes("matchMedia")) {
+      events.push(`match ${scheme}`);
+      return evaluated(runInNewContext(expr, {
+        matchMedia: (query: string) => ({ matches: query === `(prefers-color-scheme: ${scheme})` }),
+      }));
+    }
+    if (expr.includes("getAnimations")) {
+      const animations = moving ? [running(120), running(Infinity)] : [running(Infinity)];
+      const ready = runInNewContext(expr, { document: { getAnimations: () => animations } });
+      moving = false;
+      events.push(ready ? "motion settled" : "motion pending");
+      return evaluated(ready);
+    }
+    if (expr.includes("requestAnimationFrame")) return evaluated(null);
+    if (expr.includes("document.fonts.ready")) {
+      if (events.at(-1) !== "page settled") events.push("page settled");
+      return evaluated(true);
+    }
+    assert.match(expr, /iframe.*Diagram/);
+    return evaluated(0);
+  });
+  const page = new Page(fake.browser, "review");
+  const shots: Record<string, Buffer> = {};
+  await captureView(page, "review-desktop", shots);
+  await captureView(page, "doc-desktop", shots);
+  assert(fake.sent.every(({ sessionId }) => sessionId === "review"));
+  assert.deepEqual(events, [
+    "shot 1 dark", "switch light", "match light", "motion pending", "motion settled", "page settled",
+    "shot 2 light", "switch dark", "match dark", "motion pending", "motion settled", "page settled", "shot 3 dark",
+  ]);
+  assert.deepEqual(shots, {
+    "review-desktop.png": Buffer.from("shot 1 dark"),
+    "review-desktop-light.png": Buffer.from("shot 2 light"),
+    "doc-desktop.png": Buffer.from("shot 3 dark"),
+  });
+});
+
+test("a stored theme prevents the light twin from taking a shot", async () => {
+  const fake = fakeChromium((method, params) => {
+    assert.equal(method, "Runtime.evaluate");
+    const document = { documentElement: { dataset: { theme: "dark" } } };
+    return { result: { result: { value: runInNewContext(String(params.expression), { document }) } } };
+  });
+  const shots = {};
+  await assert.rejects(captureLightTwin(new Page(fake.browser, "page"), "review-phone", shots), /stored theme/);
+  assert.deepEqual(fake.sent.map(({ method }) => method), ["Runtime.evaluate"]);
+  assert.deepEqual(shots, {});
+});
+
+test("the light views in the runner match the manifest and their dark twins", () => {
+  const site = JSON.parse(readFileSync(new URL("../docs/site.json", import.meta.url), "utf8"));
+  const screenshots: { file: string; view: string; device: string; theme: string; width: number; height: number }[] =
+    site.screenshots;
+  const light = screenshots.filter(({ theme }) => theme === "light");
+  assert.deepEqual(light.map(({ view, device }) => `${view}-${device}`).sort(), [...LIGHT_VIEWS].sort());
+  for (const shot of light) {
+    const name = `images/${shot.view}-${shot.device}`;
+    assert.equal(shot.file, `${name}-light.png`);
+    const dark = screenshots.find(({ file }) => file === `${name}.png`);
+    assert.deepEqual(dark, { ...shot, theme: "dark", file: `${name}.png` });
+  }
 });
 
 test("dedicated-worker attaches and requests restart the full calm period without changing openRequests", async (t) => {

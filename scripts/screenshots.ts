@@ -11,6 +11,7 @@ import { writeImages } from "./screenshots/images.ts";
 import { type Page, PHONE } from "./screenshots/browser.ts";
 import { type ScreenshotDemo, startSealedDemo } from "./screenshots/demo.ts";
 import { assertOutputFolder, canonicalPath, filterPng } from "./screenshots/safety.ts";
+import { captureView } from "./screenshots/themes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const checkout = resolve(here, "..");
@@ -42,7 +43,7 @@ async function main(): Promise<void> {
   const shots: Record<string, Buffer> = {};
   const demo = await startSealedDemo({
     ...options, entry,
-    beforeSend: async (desktop) => { shots["send-desktop.png"] = await desktop.screenshot(); },
+    beforeSend: (desktop) => captureView(desktop, "send-desktop", shots),
   });
   try {
     await capture(demo, shots, options.out);
@@ -73,14 +74,14 @@ async function capture(
   await desktop.waitFor("document.body.innerText.includes('Release notes for 0.9')", "the inbox rows");
   await showDone(desktop);
   await desktop.settle("the inbox");
-  shots["inbox-desktop.png"] = await desktop.screenshot();
+  await captureView(desktop, "inbox-desktop", shots);
 
   const phone = await browser.newPage(PHONE);
   await phone.goto(`${origin}/`);
   await phone.waitFor("document.body.innerText.includes('Release notes for 0.9')", "the phone inbox rows");
   await showDone(phone);
   await phone.settle("the phone inbox");
-  shots["inbox-phone.png"] = await phone.screenshot();
+  await captureView(phone, "inbox-phone", shots);
 
   // Scroll a pane until the element found by `find` (a page expression) sits just below the pane's
   // sticky headers. The header height is measured in the page, never assumed.
@@ -142,11 +143,11 @@ async function capture(
   if (overflow > 0) {
     throw new Error(`The Needs you card ends ${Math.ceil(overflow)} px below the writeup pane in the review shot`);
   }
-  shots["review-desktop.png"] = await desktop.screenshot();
+  await captureView(desktop, "review-desktop", shots);
 
   await phone.goto(reviewUrl("?rev=2&tab=comments"));
   await phone.settle("the phone review");
-  shots["review-phone.png"] = await phone.screenshot();
+  await captureView(phone, "review-phone", shots);
 
   step("capturing the plan doc");
   await desktop.goto(reviewUrl(`?rev=2&tab=docs&doc=${encodeURIComponent(planPath)}`));
@@ -158,7 +159,7 @@ async function capture(
     "the Behaviour heading",
     8,
   );
-  shots["doc-desktop.png"] = await desktop.screenshot();
+  await captureView(desktop, "doc-desktop", shots);
 
   browser.check();
   // Filter every picture first, then replace the whole set or nothing (see images.ts).
