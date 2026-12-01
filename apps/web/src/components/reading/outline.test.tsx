@@ -259,7 +259,7 @@ test("dash outline expands only on hover or visible keyboard focus and overlays 
   expect(outline).toContain("@media (pointer: coarse)");
   expect(outline).toContain("min-height: 44px;");
   expect(outline).toMatch(
-    /\.em-outline-layout \.em-reading-group,\s*\.em-outline-layout \[id\]\s*\{\s*scroll-margin-top: calc\(var\(--reading-sticky-top\) \+ 14px\);/,
+    /\.em-outline-layout \.em-reading-group,\s*\.em-outline-layout \[id\],\s*\.em-outline-layout \[data-pick-block\]\s*\{\s*scroll-margin-top: calc\(var\(--reading-sticky-top\) \+ 14px\);/,
   );
 });
 

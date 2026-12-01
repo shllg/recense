@@ -161,6 +161,9 @@ test("doc headers and scroll targets leave room for tabs inside the reading pane
   expect(css).toMatch(
     /\.em-doc-view :is\(\[id\], h1, h2, h3, h4, h5, h6\)\s*\{\s*scroll-margin-top: calc\(var\(--reading-tabs-height, 0px\) \+ var\(--doc-bar-height\)\);/,
   );
+  expect(css).toMatch(
+    /\.em-doc-view \[data-pick-block\]\s*\{[^}]*scroll-margin-top: calc\(var\(--reading-tabs-height, 0px\) \+ var\(--doc-bar-height\) \+ 6px\);/,
+  );
   expect(css).not.toContain("var(--space-10) + var(--space-px)");
 });
 
