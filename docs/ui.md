@@ -370,11 +370,13 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   the focus ring. Up and Down move the pick and focus. Tab through links, thread marks or Contents
   to reach the comment bar. In the app, C comments on the shown offer even after focus moves to a
   link or the reading pane. Focus entering an app field, form, thread popover or open overlay ends the offer.
-  Inside an HTML doc frame, focus can leave a pick in place. C comments on the focused pick.
-  For a text selection, C works with focus on the body, a pickable paragraph or an element containing
-  the whole selection. Esc clears the same pick or selection and still reaches the doc. Up and Down
-  move from a focused pickable paragraph. Elsewhere the doc keeps its keys. The frame checks which
-  paragraph is visible when it gains focus and before Tab or Shift+Tab moves focus.
+  In an HTML doc frame, moving focus away leaves the pick in place. C comments on the focused pick,
+  or on a selection with focus on the body, a pickable paragraph or an element holding the whole
+  selection. Esc clears the same offer and still reaches the doc. Doc fields, the glossary card and
+  controls inside an open shadow tree keep their keys. With a closed shadow root on a paragraph or
+  the element holding a selection, the frame cannot tell focus inside the root from focus on its host.
+  Up and Down move the pick only from the paragraph Tab stop. The frame checks that stop when it
+  gains focus and before Tab or Shift+Tab moves focus.
   If the bar closes with focus still in it, focus returns to the passage, the reading pane for a
   folded passage, or the HTML doc wrapper.
 - Overlays keep focus inside. A Dialog focuses its `data-autofocus` button, a Sheet its content or

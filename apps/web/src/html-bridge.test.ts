@@ -826,6 +826,7 @@ test("glossary card events are ignored and a selection in the card retires the d
     const attach = vi.spyOn(b.window.Element.prototype, "attachShadow");
     const mark = doc.querySelector("span[aria-haspopup]");
     if (!mark?.firstChild) throw new Error("Missing glossary mark");
+    b.message(enablePicks);
     const range = doc.createRange();
     range.selectNodeContents(mark.firstChild);
     expect(b.select(range)).toMatchObject({ type: "recense:anchor", quote: "Seeds" });
@@ -843,6 +844,13 @@ test("glossary card events are ignored and a selection in the card retires the d
     expect(b.post).not.toHaveBeenCalled();
     doc.dispatchEvent(new b.window.Event("mouseup"));
     expect(b.post).toHaveBeenCalledExactlyOnceWith({ type: "recense:deselect" }, "*");
+    b.post.mockClear();
+    expect(doc.activeElement).toBe(result?.value.host);
+    expect(frameKey(b.window, "c")).toBe(false);
+    expect(selection?.toString()).toBe("Grains.");
+    expect(frameKey(b.window, "Escape")).toBe(true);
+    expect(mark.getAttribute("aria-expanded")).toBe("false");
+    expect(b.post).not.toHaveBeenCalled();
   } finally {
     vi.restoreAllMocks();
     await b.window.happyDOM.close();
@@ -1315,6 +1323,90 @@ test.each([
     expect(frameKey(b.window, "Escape")).toBe(false);
     expect(b.window.getSelection()?.isCollapsed).toBe(false);
     expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    expect(b.post).not.toHaveBeenCalled();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each(["p", "div"] as const)("keys inside an open shadow widget on a %s stay with the control", async (tag) => {
+  const b = bridge('<div tabindex="-1"><p>Seeds</p></div><p>Roots</p>');
+  try {
+    const doc = b.window.document;
+    const host = doc.querySelector(tag);
+    const paragraph = doc.querySelector("p");
+    if (!host || !paragraph) throw new Error("Missing host or passage");
+    const root = host.attachShadow({ mode: "open" });
+    const button = doc.createElement("button");
+    const field = doc.createElement("textarea");
+    root.append(doc.createElement("slot"), button, field);
+    b.message(enablePicks);
+    host.focus();
+    if (tag === "p") expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+    else {
+      const range = doc.createRange();
+      range.selectNodeContents(paragraph);
+      expect(b.select(range)).toMatchObject({ type: "recense:anchor", quote: "Seeds" });
+    }
+    b.post.mockClear();
+    for (const control of [button, field]) {
+      control.focus();
+      expect(doc.activeElement).toBe(host);
+      for (const key of ["c", "Escape", "ArrowDown", "ArrowUp"]) {
+        for (const type of ["keydown", "keyup"]) {
+          const event = new b.window.KeyboardEvent(type, { key, bubbles: true, composed: true, cancelable: true });
+          expect(control.dispatchEvent(event)).toBe(true);
+        }
+      }
+      expect(root.activeElement).toBe(control);
+      expect(b.post).not.toHaveBeenCalled();
+      if (tag === "p") expect(paragraph.hasAttribute("data-recense-picked")).toBe(true);
+      else expect(b.window.getSelection()?.toString()).toBe("Seeds");
+    }
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a focused contenteditable keeps C and Escape when it contains the selection", async () => {
+  const b = bridge('<div contenteditable="true">Seeds</div>');
+  try {
+    const field = b.window.document.querySelector("div");
+    if (!field) throw new Error("Missing field");
+    b.message(enablePicks);
+    field.focus();
+    expect(b.window.document.activeElement).toBe(field);
+    const selection = b.window.getSelection();
+    selection?.selectAllChildren(field);
+    b.post.mockClear();
+    expect(frameKey(b.window, "c")).toBe(false);
+    expect(frameKey(b.window, "Escape")).toBe(false);
+    expect(selection?.toString()).toBe("Seeds");
+    expect(b.post).not.toHaveBeenCalled();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a scrolling pre keeps its arrows while another paragraph is the Tab stop", async () => {
+  const b = bridge('<p>Seeds</p><pre style="height:16px;overflow:auto">Roots\nLeaves\nStems</pre><p>Flowers</p>');
+  try {
+    const doc = b.window.document;
+    const stop = doc.querySelector("p");
+    const pre = doc.querySelector("pre");
+    if (!stop || !pre) throw new Error("Missing stop or scrolling pre");
+    b.message(enablePicks);
+    stop.focus();
+    expect(frameKey(b.window, "ArrowDown")).toBe(true);
+    expect(doc.activeElement).toBe(pre);
+    expect(frameKey(b.window, "ArrowUp")).toBe(true);
+    expect(pre.hasAttribute("tabindex")).toBe(false);
+    b.post.mockClear();
+    pre.focus();
+    expect(doc.activeElement).toBe(pre);
+    for (const key of ["ArrowDown", "ArrowUp"]) expect(frameKey(b.window, key)).toBe(false);
+    expect(doc.activeElement).toBe(pre);
+    expect(doc.querySelector('[tabindex="0"]')).toBe(stop);
     expect(b.post).not.toHaveBeenCalled();
   } finally {
     await b.window.happyDOM.close();

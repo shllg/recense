@@ -1351,13 +1351,14 @@ asks the reviewer to select a longer passage and offers Cancel. A selection repl
 Both messages carry only their type. The parent accepts these messages only after the current
 frame is ready. The reviewer saves the comment in the app.
 
-In the frame, keyboard focus on the paragraph Tab stop proposes a pick. Moving focus elsewhere
-in the doc leaves the pick in place. The configured comment key acts on the focused pick, or on
-a text selection when focus is on the body, a pickable paragraph or an element containing the
-whole range. With the same focus, Escape withdraws the pick or selection and leaves the browser's
-default action available. Up and Down move the pick from a focused pickable paragraph. Other
-focus targets keep their keys. The bridge checks the visible Tab stop when the frame gains focus
-and synchronously on Tab or Shift+Tab, before the browser moves focus.
+In the frame, keyboard focus on the paragraph Tab stop proposes a pick. Up and Down move the pick
+only from that stop. Moving focus elsewhere leaves the pick in place. The comment key opens the
+composer for the focused pick, or for a selection with focus on the body, a pickable paragraph or
+an element containing the whole range. Escape withdraws that offer and still reaches the browser.
+Doc fields and the glossary card keep their keys, as does a widget when a key starts inside its
+open shadow tree. With a closed shadow root on a paragraph or selection container, the frame
+cannot distinguish focus inside the root from focus on its host. The bridge checks the visible
+Tab stop on frame focus and before Tab or Shift+Tab moves focus.
 
 When its selection can no longer take a comment, the frame sends `{ type: "recense:deselect" }`
 with no other fields to withdraw its selection offer. The frame sends the same message to withdraw

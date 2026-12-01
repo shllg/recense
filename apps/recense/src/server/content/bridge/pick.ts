@@ -96,19 +96,21 @@ function ownsSelectionFocus(focus: Element | null) {
   return !!focus && (focus === body() || isCandidate(focus) || hasSelection(focus));
 }
 
-function inFieldOrCard(event: Event) {
-  return dom(window.Event.prototype, "composedPath", event).some(
-    (node) => node === card?.host || (node instanceof window.Element && elementCall("matches", node, editable)),
+function allowsReadingKey(event: Event, focus: Element | null) {
+  const path = dom(window.Event.prototype, "composedPath", event);
+  return (
+    path[0] === focus &&
+    !path.some(
+      (node) => node === card?.host || (node instanceof window.Element && elementCall("matches", node, editable)),
+    )
   );
 }
 
 export function captureSelection(event?: Event) {
-  if (
-    enabled &&
-    event?.type === "keyup" &&
-    (inFieldOrCard(event) || !ownsSelectionFocus(documentValue("activeElement")))
-  )
-    return;
+  if (enabled && event?.type === "keyup") {
+    const focus = documentValue("activeElement");
+    if (!allowsReadingKey(event, focus) || !ownsSelectionFocus(focus)) return;
+  }
   if (hasSelection()) clearPick(true);
   // A compatibility mouseup or keyup after a pick has no selection to withdraw.
   else if (picked) return;
@@ -228,8 +230,8 @@ function keydown(event: KeyboardEvent) {
     if (!event.ctrlKey && !event.altKey && !event.metaKey) syncStop();
     return;
   }
-  if (inFieldOrCard(event)) return;
   const focus = documentValue("activeElement");
+  if (!allowsReadingKey(event, focus)) return;
   const focusedPick = picked?.element === focus ? picked : undefined;
   const selected = hasSelection() && ownsSelectionFocus(focus);
   const canComment = (focusedPick && !focusedPick.ambiguous) || selected;
@@ -249,11 +251,11 @@ function keydown(event: KeyboardEvent) {
     }
     return;
   }
-  if ((event.key === "ArrowUp" || event.key === "ArrowDown") && isCandidate(focus)) {
+  if ((event.key === "ArrowUp" || event.key === "ArrowDown") && stop && focus === stop) {
     const step = event.key === "ArrowDown" ? 1 : -1;
-    let index = candidates.indexOf(focus) + step;
+    let index = candidates.indexOf(stop) + step;
     while (candidates[index] && !visible(candidates[index] as HTMLElement)) index += step;
-    const next = candidates[index] ?? focus;
+    const next = candidates[index] ?? stop;
     if (selected) clearSelection();
     setStop(next);
     if (focus === next) choose(next);
