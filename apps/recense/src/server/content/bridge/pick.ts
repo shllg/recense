@@ -7,8 +7,10 @@ import {
   documentValue,
   dom,
   elementCall,
+  elementValue,
   htmlElement,
   listen,
+  localName,
   nodeType,
   post,
   rangeCall,
@@ -212,23 +214,53 @@ function matchesKey(event: KeyboardEvent, key: Key) {
   return event.key.toLowerCase() === key.key;
 }
 
-function inOverlay(element: Element) {
-  if (
-    element === card?.host ||
-    elementCall("closest", element, "dialog[open],[role=dialog],[role=alertdialog],[role=menu]")
-  )
-    return true;
-  if (!elementCall("closest", element, "[popover]")) return false;
+function closestSupported(element: Element, selector: string) {
   try {
-    return !!elementCall("closest", element, ":popover-open");
+    return elementCall("closest", element, selector);
   } catch {
-    return false;
+    return null;
   }
+}
+
+function inOverlay(element: Element) {
+  return (
+    element === card?.host ||
+    elementCall("closest", element, "dialog[open],[role=dialog],[role=alertdialog],[role=menu]") ||
+    closestSupported(element, ":popover-open")
+  );
+}
+
+function browserHandlesEscape(element: Element) {
+  return (
+    closestSupported(element, "dialog:modal") ||
+    closestSupported(element, ':popover-open:is([popover=""],[popover="auto" i],[popover="hint" i])')
+  );
+}
+
+function focusInsideShadow(focus: Element | null) {
+  if (!focus) return false;
+  const root = elementValue("shadowRoot", focus);
+  if (root) return !!read(window.ShadowRoot.prototype, "activeElement", root);
+  // Focus inside a closed tree is retargeted to its host, even if the host cannot itself take focus.
+  return (
+    focus instanceof window.HTMLElement &&
+    focus !== body() &&
+    !elementCall("hasAttribute", focus, "tabindex") &&
+    read(window.HTMLElement.prototype, "tabIndex", focus) < 0 &&
+    (localName(focus).includes("-") ||
+      elementCall(
+        "matches",
+        focus,
+        "article,aside,blockquote,div,footer,h1,h2,h3,h4,h5,h6,header,main,nav,p,section,span",
+      ))
+  );
 }
 
 function keydown(event: KeyboardEvent) {
   pointerFocus = false;
   if (!enabled || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  const focus = documentValue("activeElement");
+  if (focusInsideShadow(focus)) return;
   const path = dom(window.Event.prototype, "composedPath", event);
   if (
     path.some(
@@ -237,7 +269,6 @@ function keydown(event: KeyboardEvent) {
   )
     return;
   const selected = hasSelection();
-  const focus = documentValue("activeElement");
   const canComment = (picked && !picked.ambiguous) || selected;
   if (key && !event.repeat && canComment && matchesKey(event, key)) {
     // A touch selection can still be waiting for its debounced selectionchange.
@@ -248,7 +279,7 @@ function keydown(event: KeyboardEvent) {
   }
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
   if (event.key === "Escape" && (picked || selected)) {
-    if (focus && inOverlay(focus)) return;
+    if (focus && browserHandlesEscape(focus)) return;
     clearPick(true);
     if (selected) {
       clearSelection();
@@ -287,11 +318,12 @@ export function listenForPicks() {
     if (!enabled) return;
     const target = read(window.Event.prototype, "target", event);
     if (!(target instanceof window.Element)) return;
-    if (target instanceof window.HTMLElement && candidates.includes(target)) {
+    const inShadow = focusInsideShadow(documentValue("activeElement"));
+    if (!inShadow && target instanceof window.HTMLElement && candidates.includes(target)) {
       if (pointerFocus || target !== stop) return;
       if (hasSelection()) clearSelection();
       choose(target);
-    } else if (elementCall("closest", target, `${editable},form`) || inOverlay(target)) {
+    } else if (inShadow || elementCall("closest", target, `${editable},form`) || inOverlay(target)) {
       clearPick(true);
       if (hasSelection()) {
         clearSelection();
@@ -302,15 +334,7 @@ export function listenForPicks() {
   listen(document, "keydown", keydown);
   listen(document, "toggle", syncStop, true);
   listen(window, "resize", syncStop);
-  for (const type of [
-    "change",
-    "input",
-    "click",
-    "transitionend",
-    "transitioncancel",
-    "animationend",
-    "animationcancel",
-  ] as const)
-    listen(document, type, scheduleSyncStop, true);
+  // Only defer a sync for events that moving tabindex cannot itself trigger.
+  for (const type of ["change", "input", "click"] as const) listen(document, type, scheduleSyncStop, true);
   listen(window, "hashchange", scheduleSyncStop, true);
 }

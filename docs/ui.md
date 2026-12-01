@@ -371,9 +371,11 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   to reach the comment bar. C comments on the shown offer even after focus moves to a link or the
   reading pane. Focus entering a field, form, thread popover or open overlay ends the offer.
   Inside an HTML doc frame, the comment key acts on the current pick or text selection. Keyboard
-  focus can pick a paragraph inside a form, dialog, menu or native popover. Esc clears the offer
-  unless focus is inside an overlay, where the layer handles Esc. If the bar closes with focus still in it,
-  focus returns to the passage, the reading pane for a folded passage, or the HTML doc wrapper.
+  focus can pick a paragraph inside a form, dialog, menu or native popover. Focus inside a doc
+  widget's shadow tree ends the offer and leaves the keys to the widget. Esc goes to a focused
+  modal dialog or light-dismiss popover. Elsewhere in the doc it clears the pick or selection.
+  If the bar closes with focus still in it, focus returns to the passage, the reading pane for a
+  folded passage, or the HTML doc wrapper.
 - Overlays keep focus inside. A Dialog focuses its `data-autofocus` button, a Sheet its content or
   `initialFocus`. Escape closes the innermost layer only (composer, popover, menu, sheet, dialog).
   On close focus returns to the opener or a named fallback, never to `<body>`.

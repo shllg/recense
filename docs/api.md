@@ -1354,7 +1354,10 @@ frame is ready. The reviewer saves the comment in the app.
 The frame's configured shortcut comments on its current pick or text selection, even after focus
 moves to a link. Keyboard focus can pick a paragraph inside a form or overlay. For other focus
 targets, entering a field, form, open dialog, open native popover, glossary card, or element with
-the role `dialog`, `alertdialog` or `menu` ends the offer. Escape stays with the focused overlay.
+the role `dialog`, `alertdialog` or `menu` ends the offer. Focus inside a doc widget's shadow tree
+also ends the offer and leaves key handling to the widget. Escape goes to the browser when focus
+is inside a modal dialog or an open light-dismiss popover (`auto` or `hint`). Elsewhere in the doc
+it clears the pick or selection.
 
 When its selection can no longer take a comment, the frame sends `{ type: "recense:deselect" }`
 with no other fields to withdraw its selection offer. The frame sends the same message to withdraw
