@@ -86,6 +86,30 @@
       "theme": "dark",
       "width": 1170,
       "height": 2532
+    },
+    {
+      "file": "images/review-desktop-light.png",
+      "view": "review",
+      "device": "desktop",
+      "theme": "light",
+      "width": 3200,
+      "height": 2000
+    },
+    {
+      "file": "images/review-phone-light.png",
+      "view": "review",
+      "device": "phone",
+      "theme": "light",
+      "width": 1170,
+      "height": 2532
+    },
+    {
+      "file": "images/inbox-phone-light.png",
+      "view": "inbox",
+      "device": "phone",
+      "theme": "light",
+      "width": 1170,
+      "height": 2532
     }
   ]
 }

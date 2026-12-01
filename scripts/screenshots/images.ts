@@ -1,8 +1,23 @@
 // Writes a set of images into a folder all-or-nothing: either every target is replaced or every
 // target is as it was, and no temporary or backup file stays behind.
 import { randomUUID } from "node:crypto";
-import { lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { assertOutputFolder, canonicalPath, filterPng } from "./safety.ts";
+import { assertLightShots } from "./themes.ts";
+
+export function writeShotSet(
+  out: string,
+  shots: Readonly<Record<string, Buffer>>,
+  realStateDirs: readonly string[],
+): void {
+  assertLightShots(shots);
+  const filtered = Object.entries(shots).map(([name, bytes]) => [name, filterPng(bytes)] as const);
+  assertOutputFolder(out, realStateDirs, canonicalPath);
+  mkdirSync(out, { recursive: true });
+  assertOutputFolder(out, realStateDirs, canonicalPath);
+  writeImages(out, filtered);
+}
 
 export interface ImageOps {
   rename: (from: string, to: string) => void;
