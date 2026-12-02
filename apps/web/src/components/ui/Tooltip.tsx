@@ -36,7 +36,8 @@ export function Tooltip({ content, kbd, side = "top", open, children }: TooltipP
         <Primitive.Content
           side={side}
           sideOffset={6}
-          className="z-(--z-tooltip) flex animate-[em-tooltip_var(--dur-1)_var(--ease-out)] max-w-(--radix-tooltip-content-available-width) items-center gap-1.5 [overflow-wrap:anywhere] rounded-sm bg-inverse px-2 py-1 font-sans text-12 font-normal leading-(--lh-snug) text-fg-inverse data-[side=bottom]:[--tooltip-offset:-2px]"
+          collisionPadding={8}
+          className="z-(--z-tooltip) flex animate-[em-tooltip_var(--dur-1)_var(--ease-out)] max-w-[min(var(--radix-tooltip-content-available-width),24rem)] items-center gap-1.5 [overflow-wrap:anywhere] rounded-sm bg-inverse px-2 py-1 font-sans text-12 font-normal leading-(--lh-snug) text-fg-inverse data-[side=bottom]:[--tooltip-offset:-2px]"
         >
           {content}
           {kbd && !children.props.disabled && (
