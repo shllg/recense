@@ -4,10 +4,12 @@ import { draftKey, editDraftKey } from "../../lib/drafts.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
+import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Composer } from "../threads/Composer.tsx";
 import { canReplyToThread, ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
+import { Tooltip } from "../ui/Tooltip.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { passageRect, type ReaderThread, visibleReadingArea } from "./reader-thread-ranges.ts";
 import type { useReaderThreads } from "./use-reader-threads.ts";
@@ -22,6 +24,7 @@ export function ReadingThreads({
   root: RefObject<HTMLDivElement | null>;
 }) {
   const readOnly = useReadOnlyReview();
+  const hint = useShortcutHints();
   const phone = useLayout() === "phone";
   const { openEntry, popover, chips, chipsRef, index, total, step, close } = state;
   const [position, setPosition] = useState({ top: 0, maxHeight: 400 });
@@ -87,17 +90,36 @@ export function ReadingThreads({
       window.removeEventListener("resize", measure);
     };
   }, [openEntry, phone, popover, root, chips]);
+  function stepButton(direction: -1 | 1) {
+    const previous = direction === -1;
+    const label = previous ? "Previous" : "Next";
+    const disabled = previous ? index <= 0 : index >= total - 1;
+    const key = disabled || phone ? {} : hint(previous ? "thread.previous" : "thread.next");
+    const button = (
+      <Button
+        size="sm"
+        disabled={disabled}
+        onClick={() => step(direction)}
+        aria-keyshortcuts={key["aria-keyshortcuts"]}
+      >
+        {label}
+      </Button>
+    );
+    return phone ? (
+      button
+    ) : (
+      <Tooltip content={`${label} comment`} kbd={key.kbd}>
+        {button}
+      </Tooltip>
+    );
+  }
   const stepper = (
     <nav ref={navigation} className="flex items-center gap-2" aria-label="Comment navigation">
-      <Button size="sm" disabled={index <= 0} onClick={() => step(-1)}>
-        Previous
-      </Button>
+      {stepButton(-1)}
       <span role="status" className="whitespace-nowrap text-13">
         {index + 1} of {total}
       </span>
-      <Button size="sm" disabled={index >= total - 1} onClick={() => step(1)}>
-        Next
-      </Button>
+      {stepButton(1)}
       {!phone && (
         <Button size="sm" onClick={() => close(true)}>
           Close

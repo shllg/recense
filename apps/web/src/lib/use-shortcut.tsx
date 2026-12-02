@@ -83,6 +83,13 @@ export function useRunShortcut() {
   return (command: ShortcutCommand) => runShortcut(registry.entries, command);
 }
 
+export function useShortcutRegistered(command: ShortcutCommand) {
+  const registry = useContext(Shortcuts) ?? emptyRegistry;
+  return useSyncExternalStore(registry.subscribe, () =>
+    [...registry.entries].some((entry) => entry.command === command),
+  );
+}
+
 export function useShortcutRunner() {
   const registry = useContext(Shortcuts) ?? emptyRegistry;
   useSyncExternalStore(registry.subscribe, registry.getSnapshot);

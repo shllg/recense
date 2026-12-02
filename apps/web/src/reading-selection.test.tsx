@@ -115,6 +115,20 @@ test("the Comment tooltip names the current offer and its key", () => {
   expect(screen.getByRole("tooltip").textContent).toBe("Comment on the selected textC");
 });
 
+test.each(["hover", "focus"])("one Escape cancels the offer with the Comment tooltip open on %s", (trigger) => {
+  const { reveal, settle } = touchReader();
+  const { prompt, selection } = reveal();
+  if (trigger === "focus") act(() => prompt.focus());
+  else {
+    fireEvent.pointerMove(prompt, { pointerType: "mouse" });
+    settle(350);
+  }
+  expect(screen.getByRole("tooltip").textContent).toBe("Comment on the selected textC");
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  expect(selection.isCollapsed).toBe(true);
+});
+
 test("a selection outside the reader retires a visible prompt", () => {
   const { getByTestId, reveal, select, changed, settle } = touchReader();
   reveal();

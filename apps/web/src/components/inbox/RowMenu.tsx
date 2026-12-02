@@ -19,7 +19,7 @@ import { removeReviewQueries } from "../../api/mutations.ts";
 import { inboxQuery } from "../../api/queries.ts";
 import { isReviewSending, subscribeDrafts } from "../../lib/drafts.ts";
 import { useLayout } from "../../lib/layout.ts";
-import { useShortcutHints } from "../../lib/use-shortcut.tsx";
+import { useShortcutHints, useShortcutRegistered } from "../../lib/use-shortcut.tsx";
 import { ResumeDialog, showsHandOver } from "../send/HandOver.tsx";
 import { ReviewActionDialogs, useReviewActions } from "../send/ReviewActions.tsx";
 import { AnchoredMenu, type MenuItem } from "../ui/Menu.tsx";
@@ -190,9 +190,14 @@ function RowActions({
     if (resume && !canResume) setResume(null);
   }, [resume, canResume]);
   const hint = useShortcutHints();
+  const snoozeRegistered = useShortcutRegistered("review.snooze");
+  const pinRegistered = useShortcutRegistered("review.pin");
+  const openReview = reviewId === item.id && !phone;
   const actions = useReviewActions({
-    keyLabels:
-      reviewId !== item.id || phone ? undefined : { snooze: hint("review.snooze").kbd, pin: hint("review.pin").kbd },
+    keyLabels: {
+      snooze: openReview && snoozeRegistered ? hint("review.snooze").kbd : undefined,
+      pin: openReview && pinRegistered ? hint("review.pin").kbd : undefined,
+    },
     reviewId: item.id,
     lifecycle: {
       title: item.title,

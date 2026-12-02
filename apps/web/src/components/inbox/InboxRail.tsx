@@ -5,7 +5,7 @@ import { PanelLeftOpen } from "lucide-react";
 import type { Ref } from "react";
 import { inboxQuery, serverNow } from "../../api/queries.ts";
 import { inboxSections, inboxSequence } from "../../lib/inbox-list.ts";
-import { ariaKeyShortcuts, jumpBadge, jumpCommands } from "../../lib/shortcuts.ts";
+import { jumpBadge, jumpCommands, shortcutHint } from "../../lib/shortcuts.ts";
 import { useJumpShortcuts, useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { OriginBadge } from "../status/OriginBadge.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -52,13 +52,14 @@ export function InboxRail({ onShow, showRef }: { onShow: () => void; showRef?: R
 function RailRow({ review, binding: key }: { review: InboxItem; binding: string | null }) {
   const menuTrigger = useRowMenuTrigger(review, { side: "right" });
   const badge = jumpBadge(key);
+  const hint = shortcutHint(key);
   return (
     <li>
-      <Tooltip content={review.title}>
+      <Tooltip content={review.title} kbd={hint.kbd}>
         <Link
           {...menuTrigger}
           data-row-menu={review.id}
-          aria-keyshortcuts={key === null ? undefined : ariaKeyShortcuts(key)}
+          aria-keyshortcuts={hint["aria-keyshortcuts"]}
           to="/r/$reviewId"
           params={{ reviewId: review.id }}
           search={{ rev: review.newestRevision }}

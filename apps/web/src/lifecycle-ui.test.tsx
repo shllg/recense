@@ -1014,7 +1014,11 @@ test("a delete event for the open review shows the deleted page with a link to t
   });
   await screen.findByText("This review was deleted or never existed.");
   expect(screen.queryByText("Could not load this review.")).toBeNull();
-  fireEvent.click(screen.getByRole("link", { name: "Back to the inbox" }));
+  const back = screen.getByRole("link", { name: "Back to the inbox" });
+  expect(back.getAttribute("aria-keyshortcuts")).toBe("U");
+  act(() => back.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Back to the inboxU");
+  fireEvent.click(back);
   await waitFor(() => expect(history.location.pathname).toBe("/"));
 });
 
@@ -1024,7 +1028,10 @@ test("a review in the bin shows a notice, and Restore loads the review again", a
   await screen.findByText("This review is in the bin.");
   expect(screen.queryByText("This review was deleted or never existed.")).toBeNull();
   expect(screen.getByRole("link", { name: "Open the bin" }).getAttribute("href")).toBe("/settings");
-  expect(screen.getByRole("link", { name: "Back to the inbox" })).toBeTruthy();
+  const back = screen.getByRole("link", { name: "Back to the inbox" });
+  expect(back.getAttribute("aria-keyshortcuts")).toBe("U");
+  act(() => back.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Back to the inboxU");
   fireEvent.click(screen.getByRole("button", { name: "Restore" }));
   await screen.findByRole("heading", { name: "Synthetic review", level: 1 });
   expect(

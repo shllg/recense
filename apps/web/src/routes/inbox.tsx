@@ -32,7 +32,7 @@ import {
 } from "../lib/inbox-list.ts";
 import { type InboxSurface, useInboxScroll, useInboxView } from "../lib/inbox-view.tsx";
 import { useLayout } from "../lib/layout.ts";
-import { ariaKeyShortcuts, jumpBadge, jumpCommands } from "../lib/shortcuts.ts";
+import { jumpCommands } from "../lib/shortcuts.ts";
 import { useJumpShortcuts, useShortcut, useShortcutHints, useShortcutKeys } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
@@ -329,8 +329,7 @@ export function Inbox({
                       now={now}
                       onOpen={onOpen}
                       highlight={highlighted.has(review.id)}
-                      jump={jumpBadge(binding)}
-                      keyShortcuts={binding === null ? undefined : ariaKeyShortcuts(binding)}
+                      jumpBinding={binding}
                     />
                   );
                 });

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ComponentProps, type ReactNode, StrictMode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { clearDraft, instructionKey, saveDraft } from "../../lib/drafts.ts";
+import { clearDraft, draftKey, instructionKey, saveDraft } from "../../lib/drafts.ts";
 import { getHandoffNotice } from "../../lib/handoff-notices.ts";
 import { ShortcutHintKeys, useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
@@ -889,6 +889,40 @@ test("without a lifecycle the bar has no actions menu", () => {
   expect(screen.queryByRole("button", { name: "More review actions" })).toBeNull();
 });
 
+test("header Send shows the instructions key only while it focuses Instructions", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+          <Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} withHeader />
+        </ShortcutHintKeys>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  const send = button("Send");
+  act(() => send.focus());
+  expect(send.getAttribute("aria-keyshortcuts")).toBe("S");
+  expect(send.hasAttribute("title")).toBe(false);
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.S");
+  fireEvent.click(send);
+  expect(document.activeElement).toBe(input());
+  fireEvent.change(input(), { target: { value: "Review these changes." } });
+  const submit = button("Send");
+  act(() => submit.focus());
+  expect(submit.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(submit.hasAttribute("title")).toBe(false);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+test("an unsaved comment keeps its reason in the disabled header Send's native tooltip", () => {
+  saveDraft(draftKey(reviewId, { kind: "review" }), "Draft comment");
+  mount({ withHeader: true });
+  const send = button("Send");
+  expect(send.disabled).toBe(true);
+  expect(send.title).toBe("1 unsaved comment: save or discard it first.");
+  expect(send.hasAttribute("aria-keyshortcuts")).toBe(false);
+});
+
 test("a header slot keeps the empty Send bar off screen, and restores focus on Close, Escape and Send", async () => {
   mount({ withHeader: true });
   const header = screen.getByRole("region", { name: "Review header" });
@@ -909,12 +943,13 @@ test("a header slot keeps the empty Send bar off screen, and restores focus on C
   }
   fireEvent.click(send);
   fireEvent.change(input(), { target: { value: "Check the seed." } });
-  expect(bar()?.contains(send)).toBe(false);
-  fireEvent.click(send);
+  const submit = within(header).getByRole("button", { name: "Send" });
+  expect(bar()?.contains(submit)).toBe(false);
+  fireEvent.click(submit);
   await closeSent();
   expectSend({ revision: 3, kind: "go", mode: "fix-clear", instruction: "Check the seed." });
   expect(bar()).toBeNull();
-  expect(document.activeElement).toBe(send);
+  expect(document.activeElement).toBe(within(header).getByRole("button", { name: "Send" }));
 });
 
 test("clearing a restored draft keeps Instructions focused until Close", () => {
@@ -955,18 +990,18 @@ test("an unsent comment or a stored draft reveals the bar and a failed header Se
   const { rerender } = mount(props);
   const header = screen.getByRole("region", { name: "Review header" });
   const bar = () => screen.queryByRole("region", { name: "Send feedback" });
-  const send = within(header).getByRole("button", { name: "Send" });
+  const send = () => within(header).getByRole("button", { name: "Send" });
   expect(bar()).toBeNull();
   act(() => saveDraft(instructionKey(reviewId), "Restored"));
   expect(input().value).toBe("Restored");
   act(() => screen.getByRole("combobox", { name: "Mode" }).focus());
   act(() => clearDraft(instructionKey(reviewId)));
   expect(bar()).toBeNull();
-  expect(document.activeElement).toBe(send);
+  expect(document.activeElement).toBe(send());
   rerender(<Bar {...props} unsentCount={1} />);
   expect(bar()?.textContent).toContain("1 unsent comment");
   fetchMock.mockRejectedValueOnce(new Error("Synthetic failure"));
-  fireEvent.click(send);
+  fireEvent.click(send());
   const alert = await screen.findByRole("alert");
   expect(bar()?.contains(alert)).toBe(true);
   rerender(<Bar {...props} unsentCount={0} />);

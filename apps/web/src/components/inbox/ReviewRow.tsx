@@ -1,7 +1,8 @@
-import type { InboxItem } from "@recense/contract";
+import type { InboxItem, KeyBinding } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
 import { Ellipsis, GripVertical, MessageSquare, Pencil, Pin } from "lucide-react";
 import { plural } from "../../lib/count.ts";
+import { jumpBadge, shortcutHint } from "../../lib/shortcuts.ts";
 import { relativeTime, wakeHasPassed, wakeTime } from "../../lib/time.ts";
 import { useRowSwipe } from "../../lib/use-row-swipe.ts";
 import { agentDotClasses, agentStatusOf, agentStatusText } from "../status/AgentStatus.tsx";
@@ -9,6 +10,7 @@ import { OriginBadge } from "../status/OriginBadge.tsx";
 import { StateBadge } from "../status/StateBadge.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
+import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn } from "../ui/utils.ts";
 import { usePinList } from "./PinOrder.tsx";
 import { useRowMenu, useRowMenuTrigger } from "./RowMenu.tsx";
@@ -32,17 +34,17 @@ export function ReviewRow({
   onOpen,
   highlight = false,
   pinned = false,
-  jump,
-  keyShortcuts,
+  jumpBinding,
 }: {
   review: InboxItem;
   now: number;
   onOpen?: () => void;
   highlight?: boolean;
   pinned?: boolean;
-  jump?: string;
-  keyShortcuts?: string;
+  jumpBinding: KeyBinding;
 }) {
+  const jump = jumpBadge(jumpBinding);
+  const hint = shortcutHint(jumpBinding);
   const openMenu = useRowMenu();
   const pinOrder = usePinList();
   const pinDragging = pinOrder?.state.draggingId === review.id;
@@ -55,13 +57,15 @@ export function ReviewRow({
     <>
       <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 text-11 leading-[1.2] text-fg-3">
         {jump && !review.movedTo && (
-          <span
-            aria-hidden="true"
-            data-jump-number
-            className="inline-grid h-[14px] min-w-[14px] shrink-0 place-items-center rounded-[3px] border border-line-2 px-[3px] font-mono text-[10px] font-medium leading-none text-fg-3 tabular-nums"
-          >
-            {jump}
-          </span>
+          <Tooltip content={review.kind === "publish" ? "Open this pub" : "Open this review"} kbd={hint.kbd}>
+            <span
+              aria-hidden="true"
+              data-jump-number
+              className="inline-grid h-[14px] min-w-[14px] shrink-0 place-items-center rounded-[3px] border border-line-2 px-[3px] font-mono text-[10px] font-medium leading-none text-fg-3 tabular-nums"
+            >
+              {jump}
+            </span>
+          </Tooltip>
         )}
         <span aria-hidden="true" className="inline-flex [&>span]:size-[7px] [&>span]:opacity-85">
           <OriginBadge origin={review.origin} dot />
@@ -178,7 +182,7 @@ export function ReviewRow({
           {...swipe.handlers}
           data-inbox-row={review.id}
           data-row-menu={review.id}
-          aria-keyshortcuts={keyShortcuts}
+          aria-keyshortcuts={hint["aria-keyshortcuts"]}
           to="/r/$reviewId"
           params={{ reviewId: review.id }}
           search={{ rev: review.newestRevision }}

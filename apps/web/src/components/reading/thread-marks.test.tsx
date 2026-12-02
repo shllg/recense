@@ -1,7 +1,7 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { RenderedBlock, ThreadView } from "@recense/contract";
+import { type RenderedBlock, SHORTCUT_DEFAULTS, type ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type Element as HappyElement, PropertySymbol } from "happy-dom";
@@ -14,6 +14,7 @@ import { applyAnchor, findAnchor } from "../../lib/reading-position.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
+import { ShortcutHintKeys } from "../../lib/use-shortcut.tsx";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { BlockReader, type ReaderGroup } from "./BlockReader.tsx";
@@ -140,7 +141,9 @@ function mount(
         <ToastProvider>
           <div data-reading-scroll>
             {options.entry && <ReadingMemory entry={options.entry} />}
-            <CommentSurface>{children}</CommentSurface>
+            <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+              <CommentSurface>{children}</CommentSurface>
+            </ShortcutHintKeys>
           </div>
         </ToastProvider>
       </QueryClientProvider>
@@ -242,7 +245,7 @@ test.each([false, true])("continuation clicks cannot step through a newly opened
   fireEvent.click(previous, { detail: 2 });
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
   // Keyboard activation dispatches a click with detail 0.
-  fireEvent.click(next, { detail: 0 });
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Next" }), { detail: 0 });
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${second.id}`);
 });
 test.each([false, true])("a double-click started on Next steps twice with phone=%s", (isPhone) => {
@@ -307,6 +310,25 @@ test("stepping follows range order with disabled ends and one dialog", () => {
   expect(within(dialog()).getByRole("button", { name: "Next" }).hasAttribute("disabled")).toBe(true);
   fireEvent.click(within(dialog()).getByRole("button", { name: "Previous" }));
   expect(within(dialog()).getByText("1 of 2")).toBeTruthy();
+});
+test.each([
+  ["Previous", 1, ","],
+  ["Next", 0, "."],
+] as const)("%s shows its shortcut only while it can step", async (name, index, key) => {
+  mount([thread, second]);
+  fireEvent.click(chip(2));
+  if (index === 1) fireEvent.click(within(dialog()).getByRole("button", { name: "Next" }));
+  const button = within(dialog()).getByRole("button", { name });
+  expect(button.getAttribute("aria-keyshortcuts")).toBe(key);
+  act(() => button.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe(`${name} comment${key}`);
+  fireEvent.click(button);
+  const disabled = within(dialog()).getByRole<HTMLButtonElement>("button", { name });
+  expect(disabled.disabled).toBe(true);
+  expect(disabled.hasAttribute("aria-keyshortcuts")).toBe(false);
+  if (!disabled.parentElement) throw new Error("Missing disabled button wrapper");
+  fireEvent.pointerMove(disabled.parentElement, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toBe(`${name} comment`);
 });
 test("a jump opens even a resolved thread and removing its data closes the dialog", () => {
   const view = mount([{ ...thread, state: "resolved" }], undefined, thread.id);

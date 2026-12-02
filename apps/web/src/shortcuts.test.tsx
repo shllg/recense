@@ -597,6 +597,16 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
     clientHeight: { value: 400, configurable: true },
   });
   const scroll = vi.spyOn(pane, "scrollTo").mockImplementation(() => {});
+  // Both headers are visible. V follows the scroll position even when the other mark has focus.
+  position = -100;
+  const firstMark = within(first).getByRole("button", { name: "Mark a.txt as viewed" });
+  const secondMark = within(second).getByRole("button", { name: "Mark b.txt as viewed" });
+  for (const mark of [firstMark, secondMark]) expect(mark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  act(() => secondMark.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Mark as viewed");
+  fireEvent.pointerMove(firstMark, { pointerType: "mouse" });
+  await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Mark as viewedV"));
+  act(() => secondMark.blur());
   // Content above the first file fills the viewport: only n has a destination.
   position = 450;
   expect(press("p").defaultPrevented).toBe(false);

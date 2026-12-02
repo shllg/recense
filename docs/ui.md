@@ -403,9 +403,10 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   handler that cannot act returns `false`.
 - A key shown in the UI comes from the current binding through `keyLabel`; never write a
   changeable key into a label. When a shortcut presses a control, its Tooltip says what it does
-  in a few words, then shows the key. Set `aria-keyshortcuts` on that control. A menu row shows
-  its key at the right only when the key acts on the same review. A field that a key only focuses
-  gets `aria-keyshortcuts` and no Tooltip. An off key or a disabled control shows no key.
+  in a few words, then shows the key. Set `aria-keyshortcuts` when the key acts on the control while it has
+  focus. A menu row shows its key at the right only when the key acts on the same review. A field
+  that a key only focuses gets `aria-keyshortcuts` and no Tooltip. An off key or a disabled
+  control shows no key.
 - Announce without moving focus: `role="status"` for changes,
   `role="alert"` for failures.
 

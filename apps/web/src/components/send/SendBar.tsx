@@ -420,6 +420,33 @@ export function SendBar({
       )}
     </div>
   );
+  const opensInstructions = !!slot && (!showBar || !!sendReason);
+  const showInstructionsTooltip = opensInstructions && !disabled;
+  const sendHint = showInstructionsTooltip && !instructionsDisabled ? hint("review.instructions") : {};
+  const sendDescription = [unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined;
+  const sendButton = (
+    <Button
+      ref={sendTrigger}
+      type={slot ? "button" : "submit"}
+      onClick={
+        slot
+          ? () => {
+              if (opensInstructions) focusInstructions();
+              else void submit("go");
+            }
+          : undefined
+      }
+      variant="send"
+      icon={Send}
+      disabled={disabled || (!slot && !!sendReason)}
+      loading={sending}
+      aria-describedby={[describedBy, unsentCount > 0 && sendCountId].filter(Boolean).join(" ") || undefined}
+      aria-keyshortcuts={sendHint["aria-keyshortcuts"]}
+      title={showInstructionsTooltip ? undefined : sendDescription}
+    >
+      Send
+    </Button>
+  );
   const desktopActions = (
     <>
       <div className="flex shrink-0 items-center gap-2">
@@ -436,26 +463,13 @@ export function SendBar({
             {unsentCount} to send
           </span>
         )}
-        <Button
-          ref={sendTrigger}
-          type={slot ? "button" : "submit"}
-          onClick={
-            slot
-              ? () => {
-                  if (!showBar || sendReason) focusInstructions();
-                  else void submit("go");
-                }
-              : undefined
-          }
-          variant="send"
-          icon={Send}
-          disabled={disabled || (!slot && !!sendReason)}
-          loading={sending}
-          aria-describedby={[describedBy, unsentCount > 0 && sendCountId].filter(Boolean).join(" ") || undefined}
-          title={[unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined}
-        >
-          Send
-        </Button>
+        {showInstructionsTooltip ? (
+          <Tooltip content={sendDescription ?? "Write instructions for the agent"} kbd={sendHint.kbd}>
+            {sendButton}
+          </Tooltip>
+        ) : (
+          sendButton
+        )}
       </div>
       <div hidden>
         {approveBlocked && approvalReason}

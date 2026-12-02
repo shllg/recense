@@ -18,13 +18,15 @@ export interface TooltipProps {
   kbd?: string;
   side?: "top" | "bottom";
   open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onEscapeKeyDown?: ComponentProps<typeof Primitive.Content>["onEscapeKeyDown"];
   children: ReactElement<{ disabled?: boolean }>;
 }
 
-export function Tooltip({ content, kbd, side = "top", open, children }: TooltipProps) {
+export function Tooltip({ content, kbd, side = "top", open, onOpenChange, onEscapeKeyDown, children }: TooltipProps) {
   const providerPresent = useContext(ProviderPresent);
   const tooltip = (
-    <Primitive.Root open={open} delayDuration={350}>
+    <Primitive.Root open={open} onOpenChange={onOpenChange} delayDuration={350}>
       <Primitive.Trigger asChild>
         {children.props.disabled ? (
           <span className="inline-flex cursor-not-allowed [&>button]:pointer-events-none">{children}</span>
@@ -34,6 +36,7 @@ export function Tooltip({ content, kbd, side = "top", open, children }: TooltipP
       </Primitive.Trigger>
       <Primitive.Portal>
         <Primitive.Content
+          onEscapeKeyDown={onEscapeKeyDown}
           side={side}
           sideOffset={6}
           collisionPadding={8}

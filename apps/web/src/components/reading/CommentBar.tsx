@@ -1,5 +1,5 @@
 import { MessageSquarePlus } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { focusEndsCommentOffer, useCommentOffers } from "../../lib/comment-offer.tsx";
 import { plural } from "../../lib/count.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
@@ -39,28 +39,28 @@ export function CommentBar() {
   );
   // Esc clears a selection offer even when focus rests on the page body after a mouse selection.
   const hasOffer = !!offer;
+  const onEscape = useCallback((event: KeyboardEvent) => {
+    if (
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      hasOpenOverlay() ||
+      (event.target instanceof Element &&
+        event.target.closest("form, input, textarea, select, [contenteditable]:not([contenteditable=false])"))
+    )
+      return;
+    event.preventDefault();
+    latest.current?.cancel();
+  }, []);
   useEffect(() => {
     if (!hasOffer) return;
-    const onEscape = (event: KeyboardEvent) => {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.shiftKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.metaKey ||
-        hasOpenOverlay() ||
-        (event.target instanceof Element &&
-          event.target.closest("form, input, textarea, select, [contenteditable]:not([contenteditable=false])"))
-      )
-        return;
-      event.preventDefault();
-      latest.current?.cancel();
-    };
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
-  }, [hasOffer]);
+  }, [hasOffer, onEscape]);
   if (!offer) return null;
   const commentHint = hint("thread.comment");
   const words = offer.quote.trim().split(/\s+/, 13);
@@ -97,6 +97,7 @@ export function CommentBar() {
         <Tooltip
           content={offer.kind === "pick" ? "Comment on the picked paragraph" : "Comment on the selected text"}
           kbd={commentHint.kbd}
+          onEscapeKeyDown={onEscape}
         >
           <Button
             aria-keyshortcuts={commentHint["aria-keyshortcuts"]}

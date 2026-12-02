@@ -54,6 +54,7 @@ import { IconButton } from "../components/ui/IconButton.tsx";
 import type { MenuOrigin } from "../components/ui/menu-origin.ts";
 import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
+import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { type CodeFocus, resolveCodeFocus, sameCodeFocus } from "../lib/code-focus.ts";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
 import { claimDraft } from "../lib/composer-owner.ts";
@@ -80,6 +81,7 @@ import {
   useReadingPosition,
 } from "../lib/use-reading-position.ts";
 import { type ReadingEntry, useReadingTrail } from "../lib/use-reading-trail.ts";
+import { useShortcutHints } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 import { type ReviewSearch, validateReviewSearch } from "../router.tsx";
 
@@ -1282,6 +1284,25 @@ function LoadedReview({
   );
   return <TopicProgress value={topicProgress}>{page}</TopicProgress>;
 }
+
+function BackToInbox() {
+  const phone = useLayout() === "phone";
+  const hint = useShortcutHints();
+  const back = hint("inbox.back");
+  const link = (
+    <Link to="/" aria-keyshortcuts={back["aria-keyshortcuts"]}>
+      Back to the inbox
+    </Link>
+  );
+  return phone ? (
+    link
+  ) : (
+    <Tooltip content="Back to the inbox" kbd={back.kbd}>
+      {link}
+    </Tooltip>
+  );
+}
+
 /** A review in the bin keeps its address: say so, and offer Restore, the bin and the inbox. */
 function BinNotice({ reviewId }: { reviewId: string }) {
   const client = useQueryClient();
@@ -1315,7 +1336,7 @@ function BinNotice({ reviewId }: { reviewId: string }) {
           Restore
         </Button>
         <Link to="/settings">Open the bin</Link>
-        <Link to="/">Back to the inbox</Link>
+        <BackToInbox />
       </div>
     </main>
   );
@@ -1346,7 +1367,7 @@ export function ReviewPage() {
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
         <div className="p-5">
           <p role="status">This review was deleted or never existed.</p>
-          <Link to="/">Back to the inbox</Link>
+          <BackToInbox />
         </div>
       </main>
     );

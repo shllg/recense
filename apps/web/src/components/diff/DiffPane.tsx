@@ -149,7 +149,7 @@ export function DiffPane({
       lastReachedFile.current = null;
     });
   }, []);
-  const currentFile = () => {
+  const currentFile = (intent: "shortcut" | "hint" = "shortcut") => {
     const pane = root.current;
     const scroll = pane?.closest<HTMLElement>("[data-diff-scroll]");
     if (!pane || !scroll || pane.closest("[hidden]")) return undefined;
@@ -177,7 +177,7 @@ export function DiffPane({
       if (position <= top + 8) atTop = filePosition;
       if (visible) firstVisible ??= filePosition;
     }
-    lastReachedFile.current = null;
+    if (intent === "shortcut") lastReachedFile.current = null;
     return atTop ?? firstVisible ?? { index: -1, header: undefined, top, headerTop: top, visible: false };
   };
   const moveFile = (delta: 1 | -1) => {
@@ -196,14 +196,18 @@ export function DiffPane({
   };
   useShortcut("file.next", () => moveFile(1), { when: paneVisible });
   useShortcut("file.previous", () => moveFile(-1), { when: paneVisible });
+  const currentMark = (intent: "shortcut" | "hint" = "hint") => {
+    if (document.activeElement?.closest(".em-files-row")) return null;
+    const current = currentFile(intent);
+    if (!current?.visible) return null;
+    const mark = current.header?.querySelector<HTMLButtonElement>(".em-viewed-mark");
+    return mark && !mark.disabled ? mark : null;
+  };
   useShortcut(
     "file.toggleViewed",
     () => {
-      if (document.activeElement?.closest(".em-files-row")) return false;
-      const current = currentFile();
-      if (!current?.visible) return false;
-      const mark = current.header?.querySelector<HTMLButtonElement>(".em-viewed-mark");
-      if (!mark || mark.disabled) return false;
+      const mark = currentMark("shortcut");
+      if (!mark) return false;
       mark.click();
       return true;
     },
@@ -343,7 +347,7 @@ export function DiffPane({
   );
   const hint = useShortcutHints();
   const context = {
-    viewedKey: hint("file.toggleViewed").kbd,
+    viewedShortcut: { kbd: hint("file.toggleViewed").kbd, currentMark },
     reviewId,
     revision: revision.seq,
     threads: revision.threads,

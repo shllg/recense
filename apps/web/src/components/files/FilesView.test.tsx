@@ -193,7 +193,8 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
   });
   expect(toggle.hasAttribute("data-stale")).toBe(true);
   expect(toggle.hasAttribute("title")).toBe(false);
-  expect(toggle.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(toggle.getAttribute("aria-keyshortcuts")).toBe("V");
+  act(() => row.focus());
   fireEvent.pointerMove(toggle, { pointerType: "mouse" });
   const tooltip = await screen.findByRole("tooltip");
   expect(tooltip.textContent).toBe(`Viewed in revision 1; this revision differs. Mark ${hostile} as viewedV`);
@@ -201,6 +202,10 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
   const box = toggle.querySelector(".em-viewed-mark__box");
   const unviewed = screen.getByRole("button", { name: "Mark misc.ts as viewed" });
+  fireEvent.pointerMove(unviewed, { pointerType: "mouse" });
+  const otherTooltip = await screen.findByRole("tooltip", { name: "Mark as viewed" });
+  expect(otherTooltip.querySelector("kbd")).toBeNull();
+  expect(unviewed.getAttribute("aria-keyshortcuts")).toBe("V");
   expect(box?.childElementCount).toBe(0);
   expect(box?.querySelector("svg")).toBeNull();
   expect(box?.className).toBe(unviewed.querySelector(".em-viewed-mark__box")?.className);
@@ -286,11 +291,17 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
 test("a read-only viewed mark keeps its tooltip without a shortcut", async () => {
   render(
     <ReadOnlyReview value={true}>
-      <ViewedMark state="viewed" label="sample.ts" kbd="V" onToggle={vi.fn()} />
+      <ViewedMark
+        state="viewed"
+        label="sample.ts"
+        shortcut={{ kbd: "V", "aria-keyshortcuts": "V", currentMark: () => mark }}
+        onToggle={vi.fn()}
+      />
     </ReadOnlyReview>,
   );
   const mark = screen.getByRole<HTMLButtonElement>("button", { name: "Unmark sample.ts as viewed" });
   expect(mark.disabled).toBe(true);
+  expect(mark.hasAttribute("aria-keyshortcuts")).toBe(false);
   expect(mark.hasAttribute("title")).toBe(false);
   const wrapper = mark.parentElement;
   if (!wrapper) throw new Error("Missing disabled mark wrapper");

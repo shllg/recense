@@ -8,6 +8,7 @@ import { App } from "./App.tsx";
 import { type InboxData, inboxQuery } from "./api/queries.ts";
 import { useRowMenuTrigger } from "./components/inbox/RowMenu.tsx";
 import { beginReviewSend, finishReviewSend } from "./lib/drafts.ts";
+import { openHandoffNotice } from "./lib/handoff-notices.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { SWIPE_CLICK_WINDOW_MS, SWIPE_REVEAL_PX, SWIPE_SLOP_PX, useRowSwipe } from "./lib/use-row-swipe.ts";
 
@@ -233,6 +234,16 @@ test("an inbox menu shows shortcut keys only on the open review's row", async ()
     }
     await escapeMenu();
   }
+});
+
+test("the open review's row menu hides shortcuts while the hand-off notice blocks the review", async () => {
+  mount(`/r/${id}`);
+  await screen.findByRole("heading", { name: "Open review", level: 1 });
+  act(() => openHandoffNotice(id, { waited: false, pickedUpAt: null, newestRevision: 1 }));
+  await screen.findByRole("dialog", { name: "Sent" });
+  const menu = await rowMenu("Open review");
+  for (const name of ["Snooze", "Pin"])
+    expect(within(menu).getByRole("menuitem", { name }).querySelector("kbd")).toBeNull();
 });
 
 test("snoozing another row keeps the open review and uses its shared dialog", async () => {

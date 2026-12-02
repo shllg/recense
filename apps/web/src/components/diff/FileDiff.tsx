@@ -27,6 +27,7 @@ import { diffLoads } from "../../lib/diff-loads.ts";
 import { linesErrorMessage } from "../../lib/line-context.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useStickyHeight } from "../../lib/sticky-stack.ts";
+import type { ViewedShortcut } from "../files/ViewedMark.tsx";
 import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -258,7 +259,7 @@ export type DiffContext = {
   counts: Map<string, DiffCounts>;
   notes?: boolean;
   onParsed: (id: string, counts: DiffCounts) => void;
-  viewedKey?: string;
+  viewedShortcut?: ViewedShortcut;
   onViewed?: (paths: string[], viewed: boolean) => void;
   collapsedFiles: Set<string>;
   toggleFile: (id: string) => void;
@@ -392,7 +393,7 @@ export function FileDiff({
       style={{ minHeight: collapsed || topicCollapsed || mounted || !hasTextDiff ? undefined : height }}
     >
       <FileHeader
-        viewedKey={context.viewedKey}
+        viewedShortcut={context.viewedShortcut}
         ref={header}
         file={file}
         collapsed={collapsed}
