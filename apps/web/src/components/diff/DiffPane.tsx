@@ -154,6 +154,9 @@ export function DiffPane({
     for (const [i, file] of visibleFiles.entries()) {
       const element = document.getElementById(`diff-file-${file.id}`);
       if (!element || !pane.contains(element) || element.closest("[hidden]")) continue;
+      const section = (element.closest("[data-diff-file]") ?? element).getBoundingClientRect();
+      // Sections follow visibleFiles order, so every later file is also below the viewport.
+      if (section.top >= bottom) break;
       // Sticky headers move with the viewport. Measure their original file position below the
       // pinned toolbar/topic stack, just as the toolbar's jump does.
       const sticky = getComputedStyle(element).position === "sticky";
@@ -162,9 +165,8 @@ export function DiffPane({
         ? (scroll.querySelector("[data-diff-toolbar]")?.getBoundingClientRect().height ?? 0) +
           (topic?.getBoundingClientRect().height ?? 0)
         : 0;
-      const section = (element.closest("[data-diff-file]") ?? element).getBoundingClientRect();
       const position = (sticky ? section.top : element.getBoundingClientRect().top) - stack;
-      const visible = section.top < bottom && section.bottom > top;
+      const visible = section.bottom > top;
       const filePosition = { index: i, header: element, top, headerTop: position, visible };
       // A short file cannot always scroll to the top. Keep the keyboard destination while visible.
       if (visible && file.id === lastReachedFile.current) return filePosition;

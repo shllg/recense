@@ -652,6 +652,35 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
   expect(pane.hidden).toBe(true);
   for (const key of ["n", "p", "v"]) expect(press(key).defaultPrevented).toBe(false);
 });
+test("a scroll refresh stops measuring viewed marks at the first file below the viewport", async () => {
+  const paths = ["a.txt", "b.txt", "c.txt", "d.txt"];
+  revision.files = paths.map((path, order) => ({
+    ...(initialRevision.files[0] as RevisionView["files"][number]),
+    id: crypto.randomUUID(),
+    path,
+    order,
+  }));
+  mount(`/r/${ids[0]}?tab=diff`);
+  const scroll = await screen.findByTestId("diff-pane");
+  const second = await within(scroll).findByRole("button", { name: "Mark b.txt as viewed" });
+  scroll.getBoundingClientRect = () => new DOMRect(0, 0, 900, 400);
+  const measure = vi.fn((index: number) => new DOMRect(0, index * 400 - scroll.scrollTop, 900, 400));
+  for (const [index, path] of paths.entries()) {
+    const section = within(scroll).getByRole("region", { name: `File ${path}` });
+    section.getBoundingClientRect = () => measure(index);
+  }
+  for (const header of scroll.querySelectorAll<HTMLElement>("[data-file-header]")) header.style.position = "sticky";
+
+  await act(async () => {
+    scroll.scrollTop = 400;
+    fireEvent.scroll(scroll);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(second.getAttribute("aria-keyshortcuts")).toBe("V");
+  expect(measure).toHaveBeenCalledWith(2); // c.txt starts exactly at the viewport bottom.
+  expect(measure).not.toHaveBeenCalledWith(3);
+});
+
 test("a pane height change moves the viewed shortcut to the file at the reading line", async () => {
   const resize = stubResizeObserver();
   let firstHeight = 400;
