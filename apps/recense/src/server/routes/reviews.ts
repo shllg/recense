@@ -26,6 +26,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   max,
   ne,
@@ -757,8 +758,10 @@ async function reviewRevisions(ownerId: string, q: Queries, reviewId: string, no
     eq(deliveries.id, sends.deliveryId),
   );
   const claimed = or(isNotNull(deliveries.confirmedAt), gte(deliveries.leaseUntil, now));
-  // On the newest revision, take's byte budget decides whether a queued go shares the approval's claim.
-  const stands = and(isNull(sends.setAsideAt), or(claimed, eq(sends.revisionId, newest.id)));
+  const expired = and(isNotNull(sends.deliveryId), isNull(deliveries.confirmedAt), lt(deliveries.leaseUntil, now));
+  // Releasing an expired claim clears both deliveryId and setAsideAt before take decides again.
+  const waiting = or(and(isNull(sends.deliveryId), isNull(sends.setAsideAt)), expired);
+  const stands = or(and(claimed, isNull(sends.setAsideAt)), and(waiting, eq(sends.revisionId, newest.id)));
   const activity = await q
     .select({
       revisionId: sends.revisionId,

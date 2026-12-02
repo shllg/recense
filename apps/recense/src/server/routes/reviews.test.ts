@@ -188,13 +188,23 @@ test("a waiting approval stands after a go lease expires until take claims both"
   });
 });
 
-test("an approval stands across separate takes when the first take fits only the go", async () => {
+test.each(["initial take", "retry"])("a byte-capped %s leaves the approval for a separate take", async (attempt) => {
   // The go fits on the wire, but its envelope and history reserves fill the claim budget.
   for (const prefix of ["a", "b", "c", "d"]) await f.thread(prefix.repeat(16_520));
   await f.send();
   await f.send({ revision: 1, kind: "approve" });
   const approved = { revisions: [{ seq: 1, sends: 1, sentComments: 4, approval: "approved" }] };
   expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject(approved);
+
+  if (attempt === "retry") {
+    expect(await f.take()).toMatchObject({ kind: "go", approvalSetAside: true });
+    f.advance(contract.LEASE_SECONDS * 1000);
+    expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
+      revisions: [{ seq: 1, approval: "set-aside" }],
+    });
+    f.advance(1);
+    expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject(approved);
+  }
 
   const response = await f.request(`/reviews/${f.reviewId}/take`, "POST", { maxBytes: 67_200 }, "agent");
   expect(response.status).toBe(200);
@@ -203,6 +213,20 @@ test("an approval stands across separate takes when the first take fits only the
 
   expect(await f.take()).toMatchObject({ kind: "approve", revision: 1 });
   expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject(approved);
+});
+
+test("an expired joint claim leaves its approval set aside when a newer revision exists", async () => {
+  await f.send({ revision: 1, kind: "go", instruction: "Continue." });
+  await f.send({ revision: 1, kind: "approve" });
+  expect(await f.take()).toMatchObject({ kind: "go", approvalSetAside: true });
+  await f.revision(2);
+  f.advance(contract.LEASE_SECONDS * 1000 + 1);
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
+    revisions: [
+      { seq: 1, approval: "set-aside" },
+      { seq: 2, approval: null },
+    ],
+  });
 });
 
 test("a claimed approval on an older revision stands through the last millisecond of its lease", async () => {
@@ -246,6 +270,7 @@ test("revision history keeps set-aside approvals and approvals that stand after 
   if (feedback.kind !== "go") throw new Error("Expected feedback");
   expect(feedback.approvalSetAside).toBe(true);
   await confirmDelivery(feedback.deliveryId);
+  f.advance(contract.LEASE_SECONDS * 1000 + 1);
   expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
     revisions: [{ approval: "set-aside" }, { approval: "set-aside" }],
   });

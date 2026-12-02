@@ -1074,8 +1074,9 @@ with revisions ascending by sequence. Each `ReviewRevision` has `{ seq, createdA
 comments those Sends carried. `approval` is `"approved"` if any approval still stands. Among approvals
 that have not been set aside, one stands if it was delivered, has a live lease, or still waits on the
 newest revision. A take that claims a queued `go` Send with an approval sets that approval aside.
-An unconfirmed delivery returns to waiting when its lease expires. `"set-aside"` means each approval
-was set aside by take or waits on an older revision, which take always sets aside.
+When a delivery's lease expires unconfirmed, its approvals wait again for the next take, undoing any
+set-aside from that claim. `"set-aside"` means each approval remains set aside or waits on an older
+revision, which take always sets aside.
 `approval` is `null` when the revision had no approvals.
 When older servers omit these fields, both counts default to 0 and `approval` defaults to `null`.
 `related` defaults to `[]` for older servers; each
