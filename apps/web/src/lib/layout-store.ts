@@ -2,6 +2,7 @@ import { ChangeLevel, z } from "@recense/contract";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { applyAnchor, captureTextAnchor, findAnchor } from "./reading-position.ts";
+import { captureReadingPosition } from "./use-reading-position.ts";
 
 export type { ChangeLevel };
 export { ChangeLevel as changeLevelSchema };
@@ -225,7 +226,7 @@ function holdReadingPosition(update: () => void, preferText: boolean) {
   }
   const restoreText = preferText ? captureTextAnchor(scroller, anchor) : undefined;
   flushSync(update);
-  if (!restoreText?.()) applyAnchor(scroller, anchor, undefined, selector);
+  if (restoreText?.() || applyAnchor(scroller, anchor, undefined, selector) !== undefined) captureReadingPosition();
 }
 
 export function setChangeLevel(changes: ChangeLevel) {

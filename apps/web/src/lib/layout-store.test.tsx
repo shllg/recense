@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { mockTextRows } from "../test/text-rows.ts";
 import {
   createLayoutStore,
   defaultLayout,
@@ -174,18 +175,30 @@ describe.each(["local", "storage", "storage after a snapshot read"])("%s layout 
   });
 });
 
+test("a size change emits the capture event only after a block hold", () => {
+  render(<ReadingLayoutReader field="proseSize" />);
+  const block = screen.getByText("16");
+  const pane = block.parentElement as HTMLElement;
+  const captures: number[] = [];
+  pane.addEventListener("recense:capture-reading-position", () => captures.push(pane.scrollTop));
+  vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => {
+    const top = block.textContent === "18" ? 60 : 40;
+    return new DOMRect(0, top - pane.scrollTop, 200, 100);
+  });
+  act(() => layoutStore.update({ proseSize: 18 }));
+  expect(captures).toEqual([]);
+  pane.scrollTop = 80;
+  act(() => layoutStore.update({ proseSize: 16 }));
+  expect(captures).toEqual([60]);
+});
+
 test.each([
-  { name: "prose size", patch: { proseSize: 18 }, api: "caretPositionFromPoint", textHold: true },
-  { name: "code size", patch: { codePx: 15 }, api: "caretPositionFromPoint", textHold: true },
-  { name: "reading width", patch: { readingWidth: "wide" }, api: "caretRangeFromPoint", textHold: true },
-  { name: "missing caret API", patch: { proseSize: 18 }, api: undefined, textHold: false },
-  {
-    name: "Changes level switch",
-    patch: { changes: "off", proseSize: 18 },
-    api: "caretPositionFromPoint",
-    textHold: false,
-  },
-] as const)("uneven reflow inside a blockquote uses the expected anchor for $name", ({ patch, api, textHold }) => {
+  { name: "prose size", patch: { proseSize: 18 }, textHold: true },
+  { name: "code size", patch: { codePx: 15 }, textHold: true },
+  { name: "reading width", patch: { readingWidth: "wide" }, textHold: true },
+  { name: "unmeasurable text", patch: { proseSize: 18 }, textHold: false },
+  { name: "Changes level switch", patch: { changes: "off", proseSize: 18 }, textHold: false },
+] as const)("uneven reflow inside a blockquote uses the expected anchor for $name", ({ name, patch, textHold }) => {
   const { container } = render(
     <div data-reading-scroll>
       <blockquote id="block-quote" data-block-id="quote">
@@ -198,15 +211,14 @@ test.each([
   const block = container.querySelector("blockquote");
   const pane = block?.parentElement;
   const text = screen.getByText("Second paragraph stays short.").firstChild;
-  const popover = screen.getByText("Thread").firstChild;
-  if (!block || !pane || !text || !popover) throw new Error("Missing blockquote fixture");
+  if (!block || !pane || !text) throw new Error("Missing blockquote fixture");
   const store = createLayoutStore();
   // The first paragraph gains 120px during the update. The second keeps its 152px height.
   let firstHeight = 88;
   const unsubscribe = store.subscribe(() => {
     firstHeight = 208;
   });
-  const gap = api === "caretRangeFromPoint" ? 8 : 0;
+  const gap = name === "reading width" ? 8 : 0;
   const start = firstHeight - gap;
   pane.scrollTop = start;
   vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 100, 200, 400));
@@ -214,33 +226,19 @@ test.each([
     () => new DOMRect(40, 100 - pane.scrollTop, 200, firstHeight + 152),
   );
   const textTop = () => block.getBoundingClientRect().top + firstHeight;
-  vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
-    expect(this.startContainer).toBe(text);
-    expect(this.startOffset).toBe(4);
-    expect(this.collapsed).toBe(true);
-    return new DOMRect(90, textTop(), 0, 16);
+  mockTextRows((node) => {
+    if (name === "unmeasurable text") return [];
+    return [{ start: 0, top: node === text ? textTop() : block.getBoundingClientRect().top }];
   });
-  const caret = vi.fn((x: number, y: number) => {
-    if (y !== textTop()) return null;
-    const node = x === 140 ? popover : x === 90 ? text : null;
-    if (!node) return null;
-    if (api === "caretPositionFromPoint") return { offsetNode: node, offset: 4 };
-    const range = document.createRange();
-    range.setStart(node, 4);
-    range.collapse(true);
-    return range;
-  });
-  if (api) Object.defineProperty(document, api, { configurable: true, value: caret });
   try {
     act(() => store.update(patch));
     if (textHold) expect(textTop()).toBe(100 + gap);
     else {
-      expect(caret).not.toHaveBeenCalled();
+      if (name === "Changes level switch") expect(Range.prototype.getClientRects).not.toHaveBeenCalled();
       expect(pane.scrollTop).toBe(start * 1.5);
       expect(textTop()).toBeGreaterThan(100 + gap);
     }
   } finally {
-    if (api) Reflect.deleteProperty(document, api);
     unsubscribe();
   }
 });

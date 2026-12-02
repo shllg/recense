@@ -150,44 +150,62 @@ export function findAnchor(scroller: HTMLElement, selector: string): ReadingAnch
   return null;
 }
 
-function caretRangeAt(x: number, y: number) {
-  if (typeof document.caretPositionFromPoint !== "function") return document.caretRangeFromPoint?.(x, y);
-  const caret = document.caretPositionFromPoint(x, y);
-  if (!caret || caret.offsetNode.nodeType !== Node.TEXT_NODE) return;
+function characterOnRow(node: Text, row: DOMRect) {
   const range = document.createRange();
-  range.setStart(caret.offsetNode, caret.offset);
-  return range;
+  const middle = row.top + row.height / 2;
+  const data = node.data;
+  // Collapsed whitespace can have no rect. Probe a non-whitespace character at or after the midpoint.
+  const nonspace = /\S/gu;
+  let lo = 0;
+  let hi = data.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    nonspace.lastIndex = mid;
+    const char = nonspace.exec(data);
+    if (!char || char.index >= hi) {
+      hi = mid;
+      continue;
+    }
+    range.setStart(node, char.index);
+    range.setEnd(node, nonspace.lastIndex);
+    const rect = range.getBoundingClientRect();
+    if (rect.height > 0 && rect.top <= middle && middle < rect.bottom) return { range, node, top: rect.top };
+    if (rect.bottom <= middle) lo = nonspace.lastIndex;
+    else hi = mid;
+  }
+}
+
+function textNearLine(block: HTMLElement, line: number) {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const contents = document.createRange();
+  let nearest: ReturnType<typeof characterOnRow>;
+  const reach = 96;
+  let bestDistance = reach;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node as Text;
+    if (text.parentElement?.closest("[data-reading-thread-popover]") || !/\S/.test(text.data)) continue;
+    contents.selectNodeContents(text);
+    for (const row of contents.getClientRects()) {
+      if (row.height <= 0) continue;
+      if (row.top > line + reach) return nearest;
+      const distance = Math.max(row.top - line, line - row.bottom, 0);
+      if (distance > bestDistance || (nearest && distance === bestDistance && row.top >= nearest.top)) continue;
+      const character = characterOnRow(text, row);
+      if (!character) continue;
+      if (distance === 0) return character;
+      nearest = character;
+      bestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 /** Capture one character across a synchronous reflow. A stale range defers to the block anchor. */
 export function captureTextAnchor(scroller: HTMLElement, anchor: ReadingAnchor) {
   if (anchor.gap !== undefined || anchor.fraction <= 0 || anchor.fraction >= 1 || !appElementId(anchor.id)) return;
-  if (typeof document.caretPositionFromPoint !== "function" && typeof document.caretRangeFromPoint !== "function")
-    return;
   const block = document.getElementById(anchor.id);
   if (!block || !scroller.contains(block)) return;
-  const rect = block.getBoundingClientRect();
-  const line = readingTop(scroller);
-  const textAtRow = (y: number) => {
-    if (y < rect.top || y >= rect.bottom) return;
-    for (const fraction of [0.5, 0.25, 0.75]) {
-      const range = caretRangeAt(rect.left + rect.width * fraction, y);
-      if (!range) continue;
-      const node = range.startContainer;
-      if (
-        node.nodeType !== Node.TEXT_NODE ||
-        !block.contains(node) ||
-        node.parentElement?.closest("[data-reading-thread-popover]")
-      )
-        continue;
-      range.collapse(true);
-      const row = range.getBoundingClientRect();
-      if (row.height > 0 && row.top <= y && y <= row.bottom) return { range, node, top: row.top };
-    }
-  };
-  let text = textAtRow(line);
-  for (let distance = 8; !text && distance <= 96; distance += 8)
-    text = textAtRow(line - distance) ?? textAtRow(line + distance);
+  const text = textNearLine(block, readingTop(scroller));
   if (!text) return;
   const { range, node, top } = text;
   return () => {
@@ -200,7 +218,7 @@ export function captureTextAnchor(scroller: HTMLElement, anchor: ReadingAnchor) 
     )
       return false;
     const after = range.getBoundingClientRect();
-    if (hidden(after)) return false;
+    if (after.height <= 0) return false;
     scroller.scrollTop += after.top - top;
     return true;
   };
