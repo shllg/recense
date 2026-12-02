@@ -374,11 +374,6 @@ export function holdLayoutPosition(change: () => void) {
   }
   if (fallback && fallback.heading !== null) {
     restoreHeading(fallback);
-    // goTo cannot land on a heading hidden by the new layout. Keep it for the return.
-    if (!pinnedPosition) {
-      pinnedPosition = fallback;
-      landing = position(measure());
-    }
   }
   schedulePosition();
 }

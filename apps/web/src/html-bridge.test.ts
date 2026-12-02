@@ -651,40 +651,21 @@ test.each(["bare margin", "hidden overflow"])("layout returns to the scrolled he
   }
 });
 
-test.each(["missing", "clamped"])("layout pins a heading hidden at Wide with a %s text anchor", async (anchor) => {
-  vi.useFakeTimers();
-  const b = layoutBridge(undefined, { wideScale: 0.25 });
-  const setAttribute = b.window.Element.prototype.setAttribute;
-  const set = vi.spyOn(b.window.Element.prototype, "setAttribute").mockImplementation(function (
-    this: Element,
-    name,
-    value,
-  ) {
-    setAttribute.call(this, name, value);
-    // At Wide the document fits, so the browser clamps even without an explicit scroll.
-    if (this === b.root && name === "data-recense-width" && value === "wide") b.root.scrollTop = 0;
-  });
+test("a prose size change holds the text after Narrow hides the reading heading", async () => {
+  const b = layoutBridge();
   b.visible.mockImplementation(function (this: Element) {
-    return this !== b.headings[1] || b.root.getAttribute("data-recense-width") !== "wide";
+    return this !== b.headings[1] || b.root.getAttribute("data-recense-width") !== "narrow";
   });
   try {
     const narrow = { ...initialLayout, width: "narrow" };
-    b.message(narrow);
     b.root.scrollTop = 500;
-    if (anchor === "clamped") b.trackReadingLine();
-    b.message({ ...initialLayout, width: "wide" });
-    expect(b.root.scrollTop).toBe(0);
-    expect(b.scroll).not.toHaveBeenCalled();
-    vi.runAllTimers();
-    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:position", heading: 1, fraction: 5 / 11 }, "*");
     b.message(narrow);
-    expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
-    expect(b.root.scrollTop).toBe(500);
+    const top = b.trackReadingLine();
+    b.message({ ...narrow, prose: 18 });
+    expect(top()).toBe(100);
+    expect(b.scroll).not.toHaveBeenCalled();
   } finally {
-    set.mockRestore();
     b.restore();
-    vi.clearAllTimers();
-    vi.useRealTimers();
     await b.window.happyDOM.close();
   }
 });
