@@ -446,7 +446,7 @@ export function land(
   let recorded: boolean;
   try {
     recorded = withRegistry(repo, (r) => {
-      const entry = r.worktrees[branch];
+      const entry = Object.hasOwn(r.worktrees, branch) ? r.worktrees[branch] : undefined;
       if (!entry) return false;
       entry.landedAs = commit;
       return true;

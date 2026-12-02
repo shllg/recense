@@ -993,38 +993,40 @@ for (const outcome of ["a waiting answer", "an empty list", "a cleared approval"
     }));
 }
 
-test("land reports only the backups when the recheck refuses a branch without a registry entry", () =>
-  scenario(({ env, fx, repo }) => {
-    const branch = "feat-a";
-    const wt = worktree(repo, branch);
-    withRegistry(repo, (registry) => {
-      delete registry.worktrees[branch];
-    });
-    const head = commitFile(wt, "a.txt", "review me\n");
-    const main = gitIn(fx.main, "rev-parse", "main");
-    const item = approvedReview(branch, head, fixtureReviewDiff(wt, "main", head));
-    const ls = ["ls", "--json", "--head", head];
-    installFake(env, "recense", [
-      { match: ls, times: 1, stdout: JSON.stringify({ items: [item] }) },
-      { match: ls, stdout: JSON.stringify({ items: [] }) },
-    ]);
-    assert.throws(
-      () => land(resolveRepo(wt), wt, "feat: a", "", head),
-      (e: unknown) => {
-        assert.ok(e instanceof WtError);
-        assert.equal(e.code, 1);
-        const backups = gitIn(wt, "for-each-ref", "--format=%(refname)", "refs/wt-backup/").split("\n");
-        assert.equal(backups.length, 2);
-        assert.equal(
-          e.message,
-          `recense shows no approval of ${head} on ${branch}: no review of this commit. main did not move. backup: ${backups.join(" ")}`,
-        );
-        return true;
-      },
-    );
-    assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
-    assert.deepEqual(fakeCalls(env, "recense"), [ls, ls]);
-  }));
+for (const branch of ["feat-a", "constructor"]) {
+  test(`land reports only the backups when the recheck refuses unregistered branch ${branch}`, () =>
+    scenario(({ env, fx, repo }) => {
+      const wt = worktree(repo, branch);
+      withRegistry(repo, (registry) => {
+        delete registry.worktrees[branch];
+      });
+      const head = commitFile(wt, "a.txt", "review me\n");
+      const main = gitIn(fx.main, "rev-parse", "main");
+      const item = approvedReview(branch, head, fixtureReviewDiff(wt, "main", head));
+      const ls = ["ls", "--json", "--head", head];
+      installFake(env, "recense", [
+        { match: ls, times: 1, stdout: JSON.stringify({ items: [item] }) },
+        { match: ls, stdout: JSON.stringify({ items: [] }) },
+      ]);
+      assert.throws(
+        () => land(resolveRepo(wt), wt, "feat: a", "", head),
+        (e: unknown) => {
+          assert.ok(e instanceof WtError);
+          assert.equal(e.code, 1);
+          const backups = gitIn(wt, "for-each-ref", "--format=%(refname)", "refs/wt-backup/").split("\n");
+          assert.equal(backups.length, 2);
+          assert.equal(
+            e.message,
+            `recense shows no approval of ${head} on ${branch}: no review of this commit. main did not move. backup: ${backups.join(" ")}`,
+          );
+          return true;
+        },
+      );
+      assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
+      assert.ok(!Object.hasOwn(Object, "landedAs"));
+      assert.deepEqual(fakeCalls(env, "recense"), [ls, ls]);
+    }));
+}
 
 for (const override of ["refs/replace", "info/grafts"]) {
   for (const changed of [false, true]) {
