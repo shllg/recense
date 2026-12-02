@@ -762,12 +762,13 @@ async function reviewRevisions(ownerId: string, q: Queries, reviewId: string, no
   // Releasing an expired claim clears both deliveryId and setAsideAt before take decides again.
   const waiting = or(and(isNull(sends.deliveryId), isNull(sends.setAsideAt)), expired);
   const sendOrder = sql<number>`${sends}.rowid`;
+  // Unary + prevents the max(rowid) shortcut from walking the owner's Sends in rowid order.
   const lastQueuedGo = q
-    .select({ order: sql<number>`coalesce(max(${sendOrder}), 0)` })
+    .select({ order: sql<number>`coalesce(max(+${sendOrder}), 0)` })
     .from(sends)
     .leftJoin(deliveries, delivery)
     .where(and(reviewSends, eq(sends.kind, "go"), waiting));
-  // take cannot deliver a waiting approval ahead of a queued go. Its byte budget can admit an earlier go alone.
+  // take cannot deliver a waiting approval ahead of a queued go. An earlier queued go can still share its claim and set it aside; the next take decides.
   const stands = or(
     and(claimed, isNull(sends.setAsideAt)),
     and(waiting, eq(sends.revisionId, newest.id), gt(sendOrder, lastQueuedGo)),
@@ -788,11 +789,18 @@ async function reviewRevisions(ownerId: string, q: Queries, reviewId: string, no
   const sentComments = await q
     .select({ revisionId: sends.revisionId, count: count() })
     .from(sends)
-    .innerJoin(
-      comments,
-      and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId), eq(comments.sendId, sends.id)),
+    // Keep the review's Sends first, then look up each Send's comments by send_id.
+    .crossJoin(comments)
+    .where(
+      and(
+        reviewSends,
+        eq(sends.kind, "go"),
+        eq(comments.ownerId, ownerId),
+        eq(comments.reviewId, reviewId),
+        eq(comments.sendId, sends.id),
+        eq(comments.author, "user"),
+      ),
     )
-    .where(and(reviewSends, eq(sends.kind, "go"), eq(comments.author, "user")))
     .groupBy(sends.revisionId);
   const byRevision = new Map(activity.map((row) => [row.revisionId, row]));
   const commentCounts = new Map(sentComments.map((row) => [row.revisionId, row.count]));

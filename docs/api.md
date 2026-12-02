@@ -1076,7 +1076,7 @@ comments those Sends carried.
 `approval` is `"approved"` if any approval stands. A delivered approval or one under a live lease
 stands unless the take set it aside. A waiting approval stands only on the newest revision with no
 `go` Send queued after it in the same review. An earlier queued `go` can still share the approval's
-claim and set it aside, depending on the agent's byte budget. When an unconfirmed lease expires,
+claim and set it aside; the next take decides. When an unconfirmed lease expires,
 its Sends wait again in their original order, undoing any set-aside from that claim.
 `"set-aside"` means each approval remains set aside by a take, waits on an older revision, or waits
 ahead of a queued `go`. `approval` is `null` when the revision had no approvals.

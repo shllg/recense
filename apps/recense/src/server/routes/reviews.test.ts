@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import * as contract from "@recense/contract";
 import { blockHash } from "@recense/core";
 import { and, eq } from "drizzle-orm";
@@ -109,6 +110,42 @@ test("all three GETs parse their schemas and enforce reviewer scope and owner is
   for (const seq of ["2", "0", "bad", "1.5"])
     await error(await get(`/${f.reviewId}/revisions/${seq}`), 404, "not_found");
 });
+
+test("revision history searches within the review for queued go, activity and sent comments", async () => {
+  await f.thread();
+  await f.send();
+  await f.send({ revision: 1, kind: "approve" });
+  const plans = { queuedGo: [] as string[], activity: [] as string[], sentComments: [] as string[] };
+  const prepare = DatabaseSync.prototype.prepare;
+  vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, query: string) {
+    const statement = prepare.call(this, query);
+    if (!query.includes('group by "sends"."revision_id"')) return statement;
+    const all = statement.all.bind(statement);
+    vi.spyOn(statement, "all").mockImplementation((...params) => {
+      const rows = prepare.call(this, `EXPLAIN QUERY PLAN ${query}`).all(...params);
+      if (query.includes("count(*) filter")) {
+        const lookup = rows.find((row) => String(row.detail).startsWith("SCALAR SUBQUERY"));
+        for (const { parent, detail } of rows) {
+          const plan = parent === lookup?.id ? plans.queuedGo : plans.activity;
+          plan.push(String(detail));
+        }
+      } else if (query.includes('"comments"."send_id"')) {
+        plans.sentComments.push(...rows.map((row) => String(row.detail)));
+      }
+      return all(...params);
+    });
+    return statement;
+  });
+  expect((await get(`/${f.reviewId}`)).status).toBe(200);
+  for (const [name, plan] of Object.entries(plans)) {
+    expect(plan.length, name).toBeGreaterThan(0);
+    expect(plan, name).toContainEqual(
+      expect.stringContaining("sends_owner_review_id_unique (owner_id=? AND review_id=?)"),
+    );
+    expect(plan.join("\n"), name).not.toContain("sends_owner_idx");
+  }
+});
+
 test("revision history counts go Sends and only the user comments they carried", async () => {
   const { threadId } = await f.thread();
   await seedComments(f, threadId, 4);
