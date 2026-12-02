@@ -1,6 +1,7 @@
 import { type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerCommentRanges } from "../../lib/comment-highlights.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
+import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { ReviewBlocked, useShortcut } from "../../lib/use-shortcut.tsx";
 import type { ThreadJump } from "./BlockThreads.tsx";
 import {
@@ -170,8 +171,8 @@ export function useReaderThreads({
       setOpenId(undefined);
     };
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || !popover.current || hasOpenOverlay()) return;
-      event.preventDefault();
+      if (event.key !== "Escape" || keyAlreadyHandled(event) || !popover.current || hasOpenOverlay()) return;
+      consumeEscape(event);
       (chipsRef.current.get(openId) ?? root.current)?.focus({ preventScroll: true });
       setOpenId(undefined);
     };

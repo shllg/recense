@@ -601,12 +601,24 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
   position = -100;
   const firstMark = within(first).getByRole("button", { name: "Mark a.txt as viewed" });
   const secondMark = within(second).getByRole("button", { name: "Mark b.txt as viewed" });
-  for (const mark of [firstMark, secondMark]) expect(mark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  fireEvent.scroll(pane);
+  await waitFor(() => expect(firstMark.getAttribute("aria-keyshortcuts")).toBe("V"));
+  expect(secondMark.hasAttribute("aria-keyshortcuts")).toBe(false);
   act(() => secondMark.focus());
-  expect((await screen.findByRole("tooltip")).textContent).toBe("Mark as viewed");
-  fireEvent.pointerMove(firstMark, { pointerType: "mouse" });
-  await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Mark as viewedV"));
-  act(() => secondMark.blur());
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.textContent).toBe("Mark as viewed");
+  position = -400;
+  fireEvent(window, new Event("resize"));
+  await waitFor(() => expect(tooltip.textContent).toBe("Mark as viewedV"));
+  expect(secondMark.getAttribute("aria-keyshortcuts")).toBe("V");
+  expect(firstMark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  position = -100;
+  fireEvent.scroll(pane);
+  await waitFor(() => expect(firstMark.getAttribute("aria-keyshortcuts")).toBe("V"));
+  expect(secondMark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  act(() => firstMark.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Mark as viewedV");
+  act(() => firstMark.blur());
   // Content above the first file fills the viewport: only n has a destination.
   position = 450;
   expect(press("p").defaultPrevented).toBe(false);
@@ -991,6 +1003,15 @@ async function pickLinkedParagraph() {
   act(() => paragraph.focus());
   return { link, paragraph, bar: screen.getByRole("region", { name: "Comment actions" }) };
 }
+test("one Escape cancels a comment offer while the header Send tooltip is open", async () => {
+  const { bar } = await pickLinkedParagraph();
+  const send = screen.getByRole("button", { name: "Send" });
+  act(() => send.focus());
+  expect((await screen.findByRole("tooltip")).querySelector("kbd")?.textContent).toBe("S");
+  expect(bar.isConnected).toBe(true);
+  press("Escape", {}, send);
+  expect(bar.isConnected).toBe(false);
+});
 test("at 390 px a keyboard pick survives the Tab walk through a writeup link to Comment", async () => {
   width = 390;
   const { link, paragraph } = await pickLinkedParagraph();

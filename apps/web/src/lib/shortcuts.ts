@@ -1,6 +1,7 @@
 import { type KeyBinding, SHORTCUT_DEFAULTS, type ShortcutCommand } from "@recense/contract";
 
 import type { FrameCommentKey } from "./frame-messages.ts";
+import { keyAlreadyHandled } from "./tooltip-escape.ts";
 
 export const shortcutCommands = Object.keys(SHORTCUT_DEFAULTS) as ShortcutCommand[];
 export const jumpCommands: ShortcutCommand[] = [
@@ -177,7 +178,7 @@ export function captureShortcut(event: KeyEvent): { key?: string; error?: string
 
 export function ignoreShortcut(event: KeyboardEvent, { allowRepeat = false }: { allowRepeat?: boolean } = {}) {
   if (
-    event.defaultPrevented ||
+    keyAlreadyHandled(event) ||
     (event.repeat && !allowRepeat) ||
     event.isComposing ||
     event.keyCode === 229 ||

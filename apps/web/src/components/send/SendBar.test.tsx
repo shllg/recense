@@ -914,6 +914,19 @@ test("header Send shows the instructions key only while it focuses Instructions"
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
+test("an arriving unsent comment keeps focus on the same header Send as it switches to submit", async () => {
+  const props = { reviewId, revision: 3, newestRevision: 3, withHeader: true };
+  const { rerender } = mount(props);
+  const send = button("Send");
+  act(() => send.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.");
+  rerender(<Bar {...props} unsentCount={1} />);
+  expect(input()).toBeTruthy();
+  expect(button("Send")).toBe(send);
+  expect(document.activeElement).toBe(send);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 test("an unsaved comment keeps its reason in the disabled header Send's native tooltip", () => {
   saveDraft(draftKey(reviewId, { kind: "review" }), "Draft comment");
   mount({ withHeader: true });

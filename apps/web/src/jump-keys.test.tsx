@@ -567,6 +567,25 @@ test("numbers and jumps follow a refreshed server order", async () => {
   await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(5)}`));
 });
 
+test("a focused inbox link keeps focus when a new review takes its jump number", async () => {
+  mount();
+  await ready();
+  const link = rowLink(10);
+  expect(badge(link)).toBe("0");
+  act(() => link.focus());
+  expect(document.activeElement).toBe(link);
+
+  inbox = [...activeItems(13).slice(12), ...inbox];
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["inbox"] });
+  });
+  await waitFor(() => expect(badge(rowLink(10))).toBeUndefined());
+  expect(rowLink(10)).toBe(link);
+  expect(document.activeElement).toBe(link);
+  expect(link.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 test.each(["page", "pane", "rail"])(
   "%s keeps a jump with no row from the browser without navigating",
   async (surface) => {
@@ -591,8 +610,7 @@ test.each([
   mount(surface === "page" ? "/" : `/r/${id(2)}`);
   await ready();
   const row = rowLink(1);
-  const trigger = surface === "rail" ? row : within(row).getByText("1", { selector: "[data-jump-number]" });
-  fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+  fireEvent.pointerMove(row, { pointerType: "mouse" });
   const tooltip = await screen.findByRole("tooltip");
   expect(tooltip.textContent).toBe(`${label}Alt+1`);
   expect(tooltip.querySelector("kbd")?.textContent).toBe("Alt+1");

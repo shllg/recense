@@ -327,33 +327,35 @@ export function SendBar({
         .join(" ")
     : "Approve this revision";
   const approveButton = (
-    <Button
-      ref={approveTrigger}
-      variant="approve"
-      size={phone ? "lg" : "md"}
-      icon={Check}
-      disabled={approveDisabled}
-      aria-keyshortcuts={approveHint["aria-keyshortcuts"]}
-      aria-describedby={
-        [
-          approveBlocked && blocked,
-          (unsavedReason || retiredReason) && sendReasonId,
-          unavailable && revisionStatus,
-          olderReason && olderReasonId,
-        ]
-          .filter(Boolean)
-          .join(" ") || undefined
-      }
-      onClick={() => {
-        // Approving asks first: nothing is sent until the dialog's Approve is pressed.
-        if (submitting.current) return;
-        mutation.reset();
-        setApprovedHere(false);
-        setConfirmApprove(true);
-      }}
-    >
-      {approved ? "Approved" : phone || revision === undefined ? "Approve" : `Approve revision ${revision}`}
-    </Button>
+    <Tooltip content={phone ? undefined : approveTooltip} kbd={approveHint.kbd}>
+      <Button
+        ref={approveTrigger}
+        variant="approve"
+        size={phone ? "lg" : "md"}
+        icon={Check}
+        disabled={approveDisabled}
+        aria-keyshortcuts={approveHint["aria-keyshortcuts"]}
+        aria-describedby={
+          [
+            approveBlocked && blocked,
+            (unsavedReason || retiredReason) && sendReasonId,
+            unavailable && revisionStatus,
+            olderReason && olderReasonId,
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined
+        }
+        onClick={() => {
+          // Approving asks first: nothing is sent until the dialog's Approve is pressed.
+          if (submitting.current) return;
+          mutation.reset();
+          setApprovedHere(false);
+          setConfirmApprove(true);
+        }}
+      >
+        {approved ? "Approved" : phone || revision === undefined ? "Approve" : `Approve revision ${revision}`}
+      </Button>
+    </Tooltip>
   );
   const actions = !readOnly && lifecycle && (
     <ReviewActions
@@ -424,52 +426,42 @@ export function SendBar({
   const showInstructionsTooltip = opensInstructions && !disabled;
   const sendHint = showInstructionsTooltip && !instructionsDisabled ? hint("review.instructions") : {};
   const sendDescription = [unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined;
-  const sendButton = (
-    <Button
-      ref={sendTrigger}
-      type={slot ? "button" : "submit"}
-      onClick={
-        slot
-          ? () => {
-              if (opensInstructions) focusInstructions();
-              else void submit("go");
-            }
-          : undefined
-      }
-      variant="send"
-      icon={Send}
-      disabled={disabled || (!slot && !!sendReason)}
-      loading={sending}
-      aria-describedby={[describedBy, unsentCount > 0 && sendCountId].filter(Boolean).join(" ") || undefined}
-      aria-keyshortcuts={sendHint["aria-keyshortcuts"]}
-      title={showInstructionsTooltip ? undefined : sendDescription}
-    >
-      Send
-    </Button>
-  );
   const desktopActions = (
     <>
       <div className="flex shrink-0 items-center gap-2">
         {actions}
-        {approveTooltip ? (
-          <Tooltip content={approveTooltip} kbd={approveHint.kbd}>
-            {approveButton}
-          </Tooltip>
-        ) : (
-          approveButton
-        )}
+        {approveButton}
         {unsentCount > 0 && (
           <span hidden={!!slot} id={sendCountId} className="tabular-nums text-fg-3 [font:var(--type-meta)]">
             {unsentCount} to send
           </span>
         )}
-        {showInstructionsTooltip ? (
-          <Tooltip content={sendDescription ?? "Write instructions for the agent"} kbd={sendHint.kbd}>
-            {sendButton}
-          </Tooltip>
-        ) : (
-          sendButton
-        )}
+        <Tooltip
+          content={showInstructionsTooltip ? (sendDescription ?? "Write instructions for the agent") : undefined}
+          kbd={sendHint.kbd}
+        >
+          <Button
+            ref={sendTrigger}
+            type={slot ? "button" : "submit"}
+            onClick={
+              slot
+                ? () => {
+                    if (opensInstructions) focusInstructions();
+                    else void submit("go");
+                  }
+                : undefined
+            }
+            variant="send"
+            icon={Send}
+            disabled={disabled || (!slot && !!sendReason)}
+            loading={sending}
+            aria-describedby={[describedBy, unsentCount > 0 && sendCountId].filter(Boolean).join(" ") || undefined}
+            aria-keyshortcuts={sendHint["aria-keyshortcuts"]}
+            title={showInstructionsTooltip ? undefined : sendDescription}
+          >
+            Send
+          </Button>
+        </Tooltip>
       </div>
       <div hidden>
         {approveBlocked && approvalReason}

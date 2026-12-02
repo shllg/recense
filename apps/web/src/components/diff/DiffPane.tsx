@@ -15,8 +15,9 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { onReaderInput } from "../../lib/reader-input.ts";
 import { useTopicFolds } from "../../lib/topic-folds.ts";
 import { rankedTopics } from "../../lib/topics.ts";
-import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
+import { useShortcut } from "../../lib/use-shortcut.tsx";
 import { useViewedCollapse } from "../../lib/viewed-collapse.ts";
+import { useViewedShortcut } from "../../lib/viewed-shortcut.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useMoreMenuItems } from "../layout/more-menu.ts";
 import { Composer } from "../threads/Composer.tsx";
@@ -142,13 +143,6 @@ export function DiffPane({
     : orderedFiles;
   const visibleIds = new Set(visibleFiles.map((file) => file.id));
   const lastReachedFile = useRef<string | null>(null);
-  useEffect(() => {
-    const scroll = root.current?.closest<HTMLElement>("[data-diff-scroll]");
-    if (!scroll) return;
-    return onReaderInput(scroll, () => {
-      lastReachedFile.current = null;
-    });
-  }, []);
   const currentFile = (intent: "shortcut" | "hint" = "shortcut") => {
     const pane = root.current;
     const scroll = pane?.closest<HTMLElement>("[data-diff-scroll]");
@@ -203,6 +197,16 @@ export function DiffPane({
     const mark = current.header?.querySelector<HTMLButtonElement>(".em-viewed-mark");
     return mark && !mark.disabled ? mark : null;
   };
+  const viewedShortcut = useViewedShortcut(currentMark, root);
+  const forgetKeyboardDestination = useEffectEvent(() => {
+    if (lastReachedFile.current === null) return;
+    lastReachedFile.current = null;
+    viewedShortcut.refresh();
+  });
+  useEffect(() => {
+    const scroll = root.current?.closest<HTMLElement>("[data-diff-scroll]");
+    if (scroll) return onReaderInput(scroll, forgetKeyboardDestination);
+  }, []);
   useShortcut(
     "file.toggleViewed",
     () => {
@@ -328,6 +332,7 @@ export function DiffPane({
     cancelHold.current?.();
     cancelHold.current = holdDiffTarget(anchor);
     lastReachedFile.current = file?.id ?? null;
+    viewedShortcut.refresh();
     return true;
   };
   useLayoutEffect(() => {
@@ -345,9 +350,8 @@ export function DiffPane({
       rank,
     ]),
   );
-  const hint = useShortcutHints();
   const context = {
-    viewedShortcut: { kbd: hint("file.toggleViewed").kbd, currentMark },
+    viewedShortcut,
     reviewId,
     revision: revision.seq,
     threads: revision.threads,

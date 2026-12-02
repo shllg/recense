@@ -330,6 +330,27 @@ test.each([
   fireEvent.pointerMove(disabled.parentElement, { pointerType: "mouse" });
   expect((await screen.findByRole("tooltip")).textContent).toBe(`${name} comment`);
 });
+test("one Escape closes the comment popover with the Next tooltip open", async () => {
+  mount([thread, second]);
+  fireEvent.click(chip(2));
+  const next = within(dialog()).getByRole("button", { name: "Next" });
+  act(() => next.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Next comment.");
+  fireEvent.keyDown(next, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "Comment thread" })).toBeNull();
+  expect(document.activeElement).toBe(chip(2));
+});
+
+test("the Delete dialog takes Escape before the comment popover", async () => {
+  mount([{ ...thread, comments: thread.comments.map((comment) => ({ ...comment, sent: false, sentOn: null })) }]);
+  fireEvent.click(chip());
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Delete" }));
+  const confirm = screen.getByRole("alertdialog", { name: "Delete this comment?" });
+  fireEvent.keyDown(within(confirm).getByRole("button", { name: "Cancel" }), { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+});
+
 test("a jump opens even a resolved thread and removing its data closes the dialog", () => {
   const view = mount([{ ...thread, state: "resolved" }], undefined, thread.id);
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);

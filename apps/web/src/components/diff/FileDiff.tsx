@@ -27,7 +27,7 @@ import { diffLoads } from "../../lib/diff-loads.ts";
 import { linesErrorMessage } from "../../lib/line-context.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useStickyHeight } from "../../lib/sticky-stack.ts";
-import type { ViewedShortcut } from "../files/ViewedMark.tsx";
+import type { ViewedShortcut } from "../../lib/viewed-shortcut.ts";
 import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { Button } from "../ui/Button.tsx";

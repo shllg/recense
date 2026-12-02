@@ -11,6 +11,7 @@ import {
 } from "../../lib/handoff-notices.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { shortDate } from "../../lib/time.ts";
+import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import type { MenuOrigin } from "../ui/menu-origin.ts";
@@ -264,9 +265,9 @@ function SentNoticeDialog({ reviewId, entry, agent, phone, returnFocus }: SentNo
   }, [pickedUp, held, close]);
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.target !== document.body || hasOpenOverlay())
+      if (event.key !== "Escape" || keyAlreadyHandled(event) || event.target !== document.body || hasOpenOverlay())
         return;
-      event.preventDefault();
+      consumeEscape(event);
       close("reader");
     };
     document.addEventListener("keydown", onEscape);

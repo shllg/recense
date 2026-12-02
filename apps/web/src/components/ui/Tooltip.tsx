@@ -1,5 +1,7 @@
+import { Slot } from "@radix-ui/react-slot";
 import * as Primitive from "@radix-ui/react-tooltip";
-import { type ComponentProps, createContext, type ReactElement, type ReactNode, useContext } from "react";
+import { type ComponentProps, createContext, type ReactElement, type ReactNode, useContext, useState } from "react";
+import { recordTooltipEscape } from "../../lib/tooltip-escape.ts";
 import { Kbd } from "./Kbd.tsx";
 import "./Tooltip.css";
 
@@ -18,25 +20,42 @@ export interface TooltipProps {
   kbd?: string;
   side?: "top" | "bottom";
   open?: boolean;
-  onOpenChange?: (open: boolean) => void;
   onEscapeKeyDown?: ComponentProps<typeof Primitive.Content>["onEscapeKeyDown"];
   children: ReactElement<{ disabled?: boolean }>;
 }
 
-export function Tooltip({ content, kbd, side = "top", open, onOpenChange, onEscapeKeyDown, children }: TooltipProps) {
+// Opening a Radix tooltip dismisses its neighbors, including a tab count's own tooltip.
+function Trigger({ active, onFocus, onPointerMove, ...props }: ComponentProps<typeof Slot> & { active: boolean }) {
+  return <Slot {...props} onFocus={active ? onFocus : undefined} onPointerMove={active ? onPointerMove : undefined} />;
+}
+
+export function Tooltip({ content, kbd, side = "top", open, onEscapeKeyDown, children }: TooltipProps) {
   const providerPresent = useContext(ProviderPresent);
+  const [triggerOpen, setTriggerOpen] = useState(false);
+  const hasContent = content != null && content !== false && content !== "";
+  if (!hasContent && triggerOpen) setTriggerOpen(false);
   const tooltip = (
-    <Primitive.Root open={open} onOpenChange={onOpenChange} delayDuration={350}>
+    <Primitive.Root
+      open={hasContent && (open ?? triggerOpen)}
+      onOpenChange={(next) => setTriggerOpen(hasContent && next)}
+      delayDuration={350}
+    >
       <Primitive.Trigger asChild>
-        {children.props.disabled ? (
-          <span className="inline-flex cursor-not-allowed [&>button]:pointer-events-none">{children}</span>
-        ) : (
-          children
-        )}
+        <Trigger active={hasContent}>
+          {hasContent && children.props.disabled ? (
+            <span className="inline-flex cursor-not-allowed [&>button]:pointer-events-none">{children}</span>
+          ) : (
+            children
+          )}
+        </Trigger>
       </Primitive.Trigger>
       <Primitive.Portal>
         <Primitive.Content
-          onEscapeKeyDown={onEscapeKeyDown}
+          hideWhenDetached
+          onEscapeKeyDown={(event) => {
+            onEscapeKeyDown?.(event);
+            recordTooltipEscape(event);
+          }}
           side={side}
           sideOffset={6}
           collisionPadding={8}

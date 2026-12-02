@@ -3198,10 +3198,10 @@ test.each([1280, 390])("Comments tab counts threads and updates before the Send 
   } else {
     expect(comments.getAttribute("aria-keyshortcuts")).toBe("4");
     fireEvent.pointerMove(bubble, { pointerType: "mouse" });
-    expect((await screen.findByRole("tooltip")).textContent).toBe(
-      "Show the comments. 2 unsent, 5 not resolved, 9 threads in all4",
-    );
-    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    // Happy DOM gives the tab a zero-sized rectangle. Count the mounted tooltips regardless of placement.
+    const tooltips = await screen.findAllByRole("tooltip", { hidden: true });
+    expect(tooltips).toHaveLength(1);
+    expect(tooltips[0]?.textContent).toBe("Show the comments. 2 unsent, 5 not resolved, 9 threads in all4");
     expect(screen.getByRole("tab", { name: beforeName })).toBe(comments);
     fireEvent.pointerLeave(comments, { pointerType: "mouse" });
   }

@@ -4,6 +4,7 @@ import { draftKey, editDraftKey } from "../../lib/drafts.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
+import { keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Composer } from "../threads/Composer.tsx";
 import { canReplyToThread, ThreadCard } from "../threads/ThreadCard.tsx";
@@ -95,21 +96,16 @@ export function ReadingThreads({
     const label = previous ? "Previous" : "Next";
     const disabled = previous ? index <= 0 : index >= total - 1;
     const key = disabled || phone ? {} : hint(previous ? "thread.previous" : "thread.next");
-    const button = (
-      <Button
-        size="sm"
-        disabled={disabled}
-        onClick={() => step(direction)}
-        aria-keyshortcuts={key["aria-keyshortcuts"]}
-      >
-        {label}
-      </Button>
-    );
-    return phone ? (
-      button
-    ) : (
-      <Tooltip content={`${label} comment`} kbd={key.kbd}>
-        {button}
+    return (
+      <Tooltip content={phone ? undefined : `${label} comment`} kbd={key.kbd}>
+        <Button
+          size="sm"
+          disabled={disabled}
+          onClick={() => step(direction)}
+          aria-keyshortcuts={key["aria-keyshortcuts"]}
+        >
+          {label}
+        </Button>
       </Tooltip>
     );
   }
@@ -225,7 +221,7 @@ export function ReadingThreads({
             onKeyDown={(event) => {
               if (
                 event.key === "Escape" &&
-                !event.defaultPrevented &&
+                !keyAlreadyHandled(event.nativeEvent) &&
                 event.target instanceof Element &&
                 event.target.closest('[role="dialog"], [role="alertdialog"]') === event.currentTarget
               ) {

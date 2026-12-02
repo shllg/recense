@@ -193,7 +193,10 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
   });
   expect(toggle.hasAttribute("data-stale")).toBe(true);
   expect(toggle.hasAttribute("title")).toBe(false);
+  expect(toggle.hasAttribute("aria-keyshortcuts")).toBe(false);
+  act(() => toggle.focus());
   expect(toggle.getAttribute("aria-keyshortcuts")).toBe("V");
+  expect((await screen.findByRole("tooltip")).querySelector("kbd")?.textContent).toBe("V");
   act(() => row.focus());
   fireEvent.pointerMove(toggle, { pointerType: "mouse" });
   const tooltip = await screen.findByRole("tooltip");
@@ -202,10 +205,15 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
   const box = toggle.querySelector(".em-viewed-mark__box");
   const unviewed = screen.getByRole("button", { name: "Mark misc.ts as viewed" });
-  fireEvent.pointerMove(unviewed, { pointerType: "mouse" });
-  const otherTooltip = await screen.findByRole("tooltip", { name: "Mark as viewed" });
-  expect(otherTooltip.querySelector("kbd")).toBeNull();
+  expect(unviewed.hasAttribute("aria-keyshortcuts")).toBe(false);
+  act(() => screen.getByRole("button", { name: /^Open diff for misc.ts/ }).focus());
+  expect(tooltip.isConnected).toBe(true);
+  expect(toggle.getAttribute("aria-describedby")).toContain(tooltip.id);
+  expect(tooltip.querySelector("kbd")).toBeNull();
+  expect(toggle.hasAttribute("aria-keyshortcuts")).toBe(false);
+  act(() => unviewed.focus());
   expect(unviewed.getAttribute("aria-keyshortcuts")).toBe("V");
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Mark as viewedV");
   expect(box?.childElementCount).toBe(0);
   expect(box?.querySelector("svg")).toBeNull();
   expect(box?.className).toBe(unviewed.querySelector(".em-viewed-mark__box")?.className);
@@ -294,7 +302,8 @@ test("a read-only viewed mark keeps its tooltip without a shortcut", async () =>
       <ViewedMark
         state="viewed"
         label="sample.ts"
-        shortcut={{ kbd: "V", "aria-keyshortcuts": "V", currentMark: () => mark }}
+        fileId="sample"
+        shortcut={{ kbd: "V", "aria-keyshortcuts": "V", target: { subscribe: () => () => {}, isTarget: () => true } }}
         onToggle={vi.fn()}
       />
     </ReadOnlyReview>,

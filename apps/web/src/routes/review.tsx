@@ -1289,16 +1289,11 @@ function BackToInbox() {
   const phone = useLayout() === "phone";
   const hint = useShortcutHints();
   const back = hint("inbox.back");
-  const link = (
-    <Link to="/" aria-keyshortcuts={back["aria-keyshortcuts"]}>
-      Back to the inbox
-    </Link>
-  );
-  return phone ? (
-    link
-  ) : (
-    <Tooltip content="Back to the inbox" kbd={back.kbd}>
-      {link}
+  return (
+    <Tooltip content={phone ? undefined : "Back to the inbox"} kbd={back.kbd}>
+      <Link to="/" aria-keyshortcuts={back["aria-keyshortcuts"]}>
+        Back to the inbox
+      </Link>
     </Tooltip>
   );
 }

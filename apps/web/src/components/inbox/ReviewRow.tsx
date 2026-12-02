@@ -57,15 +57,13 @@ export function ReviewRow({
     <>
       <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 text-11 leading-[1.2] text-fg-3">
         {jump && !review.movedTo && (
-          <Tooltip content={review.kind === "publish" ? "Open this pub" : "Open this review"} kbd={hint.kbd}>
-            <span
-              aria-hidden="true"
-              data-jump-number
-              className="inline-grid h-[14px] min-w-[14px] shrink-0 place-items-center rounded-[3px] border border-line-2 px-[3px] font-mono text-[10px] font-medium leading-none text-fg-3 tabular-nums"
-            >
-              {jump}
-            </span>
-          </Tooltip>
+          <span
+            aria-hidden="true"
+            data-jump-number
+            className="inline-grid h-[14px] min-w-[14px] shrink-0 place-items-center rounded-[3px] border border-line-2 px-[3px] font-mono text-[10px] font-medium leading-none text-fg-3 tabular-nums"
+          >
+            {jump}
+          </span>
         )}
         <span aria-hidden="true" className="inline-flex [&>span]:size-[7px] [&>span]:opacity-85">
           <OriginBadge origin={review.origin} dot />
@@ -175,40 +173,42 @@ export function ReviewRow({
           {contents}
         </div>
       ) : (
-        <Link
-          ref={link}
-          draggable={pinOrder ? false : undefined}
-          {...menuTrigger}
-          {...swipe.handlers}
-          data-inbox-row={review.id}
-          data-row-menu={review.id}
-          aria-keyshortcuts={hint["aria-keyshortcuts"]}
-          to="/r/$reviewId"
-          params={{ reviewId: review.id }}
-          search={{ rev: review.newestRevision }}
-          activeOptions={{ includeSearch: false }}
-          activeProps={{ "aria-current": "page" }}
-          onClick={(event) => {
-            swipe.guardClick(event);
-            if (
-              !event.defaultPrevented &&
-              event.button === 0 &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              !event.shiftKey &&
-              !event.altKey
-            )
-              onOpen?.();
-          }}
-          className={cn(
-            className,
-            "touch-pan-y touch-pinch-zoom hover:bg-hover hover:text-fg-2 aria-[current=page]:bg-active motion-reduce:transition-none",
-            !swipe.dragging && "transition-transform duration-(--dur-2) ease-(--ease-out)",
-            looksDone(review) && doneDimmed,
-          )}
-        >
-          {contents}
-        </Link>
+        <Tooltip content={jump && (review.kind === "publish" ? "Open this pub" : "Open this review")} kbd={hint.kbd}>
+          <Link
+            ref={link}
+            draggable={pinOrder ? false : undefined}
+            {...menuTrigger}
+            {...swipe.handlers}
+            data-inbox-row={review.id}
+            data-row-menu={review.id}
+            aria-keyshortcuts={hint["aria-keyshortcuts"]}
+            to="/r/$reviewId"
+            params={{ reviewId: review.id }}
+            search={{ rev: review.newestRevision }}
+            activeOptions={{ includeSearch: false }}
+            activeProps={{ "aria-current": "page" }}
+            onClick={(event) => {
+              swipe.guardClick(event);
+              if (
+                !event.defaultPrevented &&
+                event.button === 0 &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey &&
+                !event.altKey
+              )
+                onOpen?.();
+            }}
+            className={cn(
+              className,
+              "touch-pan-y touch-pinch-zoom hover:bg-hover hover:text-fg-2 aria-[current=page]:bg-active motion-reduce:transition-none",
+              !swipe.dragging && "transition-transform duration-(--dur-2) ease-(--ease-out)",
+              looksDone(review) && doneDimmed,
+            )}
+          >
+            {contents}
+          </Link>
+        </Tooltip>
       )}
       {pinOrder?.meta.draggable && !review.movedTo && (
         <span aria-hidden="true" className="em-pin-grip pointer-events-none absolute top-2 left-0 text-fg-3">

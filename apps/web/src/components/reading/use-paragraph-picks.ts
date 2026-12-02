@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffectEvent, useLayoutEffect, useRef } 
 import { focusEndsCommentOffer } from "../../lib/comment-offer.tsx";
 import { isReadingFocusMove } from "../../lib/reading-focus.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
+import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 
 export const hiddenByFold = "[hidden], details:not([open]) > :not(summary)";
 const pickable = "[data-pick-block]";
@@ -112,7 +113,7 @@ export function useParagraphPicks(
       if (
         !["ArrowUp", "ArrowDown", "Escape"].includes(event.key) ||
         (event.target instanceof Element && event.target.closest("form")) ||
-        event.defaultPrevented ||
+        keyAlreadyHandled(event) ||
         event.isComposing ||
         event.shiftKey ||
         event.ctrlKey ||
@@ -123,7 +124,7 @@ export function useParagraphPicks(
       )
         return;
       if (event.key === "Escape") {
-        if (cancelOffer()) event.preventDefault();
+        if (cancelOffer()) consumeEscape(event);
         return;
       }
       if (!(event.target instanceof HTMLElement) || !event.target.matches(pickable)) return;
