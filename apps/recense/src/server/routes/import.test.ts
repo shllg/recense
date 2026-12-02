@@ -971,19 +971,24 @@ test("import checks the stored verdict writeup size before reading it", async ()
   }
 });
 
-test.each(["missing block", "missing quote", "missing diagram quote"])(
-  "import refuses a stored verdict target with a %s",
-  async (missing) => {
-    const { input, hidden, target } = await verdictBundle({
-      markdown: missing === "missing diagram quote" ? "```mermaid\nflowchart LR\nA --> B\n```" : undefined,
-    });
-    hidden.target =
-      missing === "missing block" ? { ...target, blockId: "review-00000000" } : { ...target, quote: "Absent quote" };
-    const before = await snapshot(f);
-    await error(await f.importRequest("/import", input), 400, "invalid_request");
-    expect(await snapshot(f)).toEqual(before);
-  },
-);
+test.each([
+  ["missing block", 1],
+  ["missing quote", 1],
+  ["missing diagram quote", 1],
+  ["missing block", 2],
+  ["missing quote", 2],
+  ["missing diagram quote", 2],
+] as const)("import refuses a stored verdict target with a %s on revision %i", async (missing, creationSeq) => {
+  const { input, hidden, target } = await verdictBundle({
+    creationSeq,
+    markdown: missing === "missing diagram quote" ? "```mermaid\nflowchart LR\nA --> B\n```" : undefined,
+  });
+  hidden.target =
+    missing === "missing block" ? { ...target, blockId: "review-00000000" } : { ...target, quote: "Absent quote" };
+  const before = await snapshot(f);
+  await error(await f.importRequest("/import", input), 400, "invalid_request");
+  expect(await snapshot(f)).toEqual(before);
+});
 
 test("a source blob with a hostile link or repoUrl is refused", async () => {
   for (const extra of [{ links: [{ url: "javascript:alert(1)", label: "x" }] }, { repoUrl: "http://github.com/o/r" }]) {
