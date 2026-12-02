@@ -309,9 +309,12 @@ States. A part that can be in one of these states shows it:
 - The writeup runs in four layers: Decide, Frame, Topics, Trail. `DepthMarker` follows the
   scroll: in the reading tab row on desktop and tablet, compact in the header on the phone. A
   layer without content shows at 0.4 opacity; the current one has `aria-current="step"`.
-- On desktop and tablet the opening card ends with a wrapping meta line in `--fg-3`. It shows the
-  machine, project and area, branch, commits, line totals, file and doc counts, related reviews
-  and Links. Review details… lists the same facts on every tab, including reviews without a writeup.
+- On desktop and tablet the opening card ends with a full-width foot. A `--border-1` hairline
+  separates the `--bg-sunken` well from the prose. The facts wrap in `--type-meta` and `--fg-2`
+  without an accent. They show the machine, project and area, branch, commits, line totals, file
+  and doc counts, related reviews and Links. Without an opening card the same well closes the
+  first group as its own bordered box. Review details… lists the same facts on every tab,
+  including reviews without a writeup.
 - The opening is one-line rows in two groups, Risk then Frame. The topic index has one line per
   topic in importance order: rank, title, risk word, summary; each line jumps to its topic.
 - Writeup cards (`.em-writeup-card`): TL;DR, New in this revision (from revision 2) and Needs

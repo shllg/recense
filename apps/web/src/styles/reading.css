@@ -560,10 +560,30 @@
   }
   .em-writeup-card {
     --reading-inset: 21px;
+    --writeup-card-pad-x: 20px;
     background: var(--bg-reading-card);
     border: 1px solid var(--border-1);
     border-radius: 12px;
-    padding: 16px 20px;
+    padding: 16px var(--writeup-card-pad-x);
+  }
+  .em-review-facts {
+    margin-top: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border-1);
+    border-radius: var(--radius-lg);
+    background: var(--bg-sunken);
+    color: var(--fg-2);
+    font: var(--type-meta);
+    line-height: 1.9;
+  }
+  .em-writeup-card:has(> .em-review-facts) {
+    padding-bottom: 0;
+  }
+  .em-writeup-card > .em-review-facts {
+    margin-inline: calc(-1 * var(--writeup-card-pad-x));
+    padding-inline: var(--writeup-card-pad-x);
+    border-width: 1px 0 0;
+    border-radius: 0 0 calc(12px - 1px) calc(12px - 1px);
   }
 
   .em-chart svg {
