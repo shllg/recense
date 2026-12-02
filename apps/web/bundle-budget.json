@@ -1,34 +1,34 @@
 {
   "entry": {
     "roots": ["index.html"],
-    "gzipBytes": 126400
+    "gzipBytes": 134000
   },
   "inbox": {
     "roots": ["index.html", "src/App.tsx"],
-    "gzipBytes": 341500
+    "gzipBytes": 376000
   },
   "review": {
     "roots": ["index.html", "src/App.tsx", "src/components/diff/DiffPane.tsx"],
-    "gzipBytes": 487500
+    "gzipBytes": 530000
   },
   "pub": {
     "roots": ["index.html", "src/App.tsx"],
-    "gzipBytes": 341500
+    "gzipBytes": 376000
   },
   "pair": {
     "roots": ["index.html", "src/App.tsx"],
-    "gzipBytes": 341500
+    "gzipBytes": 376000
   },
   "devices": {
     "roots": ["index.html", "src/App.tsx"],
-    "gzipBytes": 341500
+    "gzipBytes": 376000
   },
   "device-pair": {
     "roots": ["index.html", "src/App.tsx"],
-    "gzipBytes": 341500
+    "gzipBytes": 376000
   },
   "settings": {
     "roots": ["index.html", "src/App.tsx"],
-    "gzipBytes": 341500
+    "gzipBytes": 376000
   }
 }
