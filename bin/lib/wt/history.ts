@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { checkPublicChange } from "../../../scripts/check-public.ts";
-import { readApproval, recheckAnswer } from "./approval.ts";
+import { readApproval, recheckApproval } from "./approval.ts";
 import type { CommandTable } from "./command.ts";
 import { gitLocalDiagnostic, repoDiagnostic } from "./diagnostics.ts";
 import { changeDigest } from "./digest.ts";
@@ -443,20 +443,25 @@ export function land(
   }
   // Record the commit before main moves. The safety guard needs landedAs to be an ancestor of main, so an
   // early record can never make a cleanup delete work that did not land.
+  let recorded: boolean;
   try {
-    withRegistry(repo, (r) => {
+    recorded = withRegistry(repo, (r) => {
       const entry = r.worktrees[branch];
-      if (entry) entry.landedAs = commit;
+      if (!entry) return false;
+      entry.landedAs = commit;
+      return true;
     });
   } catch (e) {
     const why = e instanceof Error ? e.message : "unknown error";
     throw new WtError(1, `Could not record the landed commit: ${why} main did not move. backup: ${names}`);
   }
-  const unlanded = `landedAs points at the unlanded commit ${commit}; the next land replaces it. backup: ${names}`;
-  // Recheck for answers sent after the gate just before moving main, leaving only the time to start git.
+  const unlanded = recorded
+    ? `landedAs points at the unlanded commit ${commit}; the next land replaces it. backup: ${names}`
+    : `backup: ${names}`;
+  // Leave only the time to start moving main after the final approval check.
   try {
-    const answer = recheckAnswer(repo, branch, approved);
-    if (!answer.ok) throw new WtError(1, `recense shows no approval of ${approved} on ${branch}: ${answer.reason}.`);
+    const recheck = recheckApproval(repo, branch, approved, approval);
+    if (!recheck.ok) throw new WtError(1, `recense shows no approval of ${approved} on ${branch}: ${recheck.reason}.`);
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     throw new WtError(e instanceof WtError ? e.code : 1, `${why} main did not move. ${unlanded}`);

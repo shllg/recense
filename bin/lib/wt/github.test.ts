@@ -1097,23 +1097,34 @@ test("pr merge refuses a waiting answer or an approved revision without a diff",
     }
   }));
 
-for (const outcome of ["a waiting answer", "a failed lookup"]) {
+for (const outcome of ["a waiting answer", "an empty list", "a cleared approval", "a failed lookup"] as const) {
   test(`pr merge refuses ${outcome} on the final recense read`, () =>
     mscenario(({ env, fx, repo }) => {
       const item = approvedReview(BRANCH, headSha, fixtureReviewDiff(fx.main, "origin/main", headSha));
       const ls = ["ls", "--json", "--head", headSha];
-      const waiting = outcome === "a waiting answer";
+      const second = {
+        "a waiting answer": {
+          items: [{ ...item, answerWaiting: true }],
+          reason: `an owner answer is waiting in review ${item.id}`,
+        },
+        "an empty list": { items: [], reason: "no review of this commit" },
+        "a cleared approval": {
+          items: [{ ...item, state: "open", approved: null }],
+          reason: "published, not approved",
+        },
+        "a failed lookup": null,
+      }[outcome];
       installFake(env, "gh", mergeOkRules());
       installFake(env, "recense", [
         { match: ls, times: 1, stdout: JSON.stringify({ items: [item] }) },
-        waiting
-          ? { match: ls, stdout: JSON.stringify({ items: [{ ...item, answerWaiting: true }] }) }
+        second
+          ? { match: ls, stdout: JSON.stringify({ items: second.items }) }
           : { match: ls, code: 1, stderr: "lookup failed\n" },
       ]);
       assert.throws(() => prMerge(repo, MERGE_ARGS), {
-        code: waiting ? 1 : 69,
-        message: waiting
-          ? `recense shows no approval of ${headSha} on ${BRANCH}: an owner answer is waiting in review ${item.id}. Nothing was merged.`
+        code: second ? 1 : 69,
+        message: second
+          ? `recense shows no approval of ${headSha} on ${BRANCH}: ${second.reason}. Nothing was merged.`
           : "recense ls failed: lookup failed",
       });
       assert.deepEqual(mergeCalls(env), []);
