@@ -261,18 +261,19 @@ test("mainBudgets prefers origin/main over local main", (t) => {
   assert.deepEqual(mainBudgets(root), { entry: 1000 });
 });
 
-test("mainBudgets reads the first parent's ceilings after a raise at the tip of main", (t) => {
+test("mainBudgets reads the raised ceiling committed at the tip of main", (t) => {
   const { root, git, commitBudget } = gitRepo(t);
   commitBudget('{"entry":{"gzipBytes":1000}}');
   commitBudget('{"entry":{"gzipBytes":2000}}');
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  assert.deepEqual(mainBudgets(root), { entry: 1000 });
+  writeFileSync(join(root, "apps/web/bundle-budget.json"), '{"entry":{"gzipBytes":3000}}');
+  assert.deepEqual(mainBudgets(root), { entry: 2000 });
 });
 
-test("mainBudgets returns no ceilings at the root commit of main", (t) => {
+test("mainBudgets reads main's ceilings when its tip is the root commit", (t) => {
   const { root, commitBudget } = gitRepo(t);
   commitBudget('{"entry":{"gzipBytes":1000}}');
-  assert.deepEqual(mainBudgets(root), {});
+  assert.deepEqual(mainBudgets(root), { entry: 1000 });
 });
 
 test("mainBudgets uses the local main branch when a tag is also named main", (t) => {
@@ -292,6 +293,35 @@ test("mainBudgets reads the supplied repository despite an inherited GIT_DIR", (
   git("clone", "--bare", ".", other);
   commitBudget('{"entry":{"gzipBytes":2000}}');
   process.env.GIT_DIR = other;
+  assert.deepEqual(mainBudgets(root), { entry: 2000 });
+});
+
+for (const source of [".git/info/grafts", "GIT_GRAFT_FILE"]) {
+  test(`mainBudgets ignores a parent graft from ${source}`, (t) => {
+    const { root, git, commitBudget } = gitRepo(t);
+    commitBudget('{"entry":{"gzipBytes":1000}}');
+    const older = git("rev-parse", "HEAD");
+    commitBudget('{"entry":{"gzipBytes":2000}}');
+    git("switch", "-c", "feature");
+    commitBudget('{"entry":{"gzipBytes":3000}}');
+    const grafts = join(root, source === "GIT_GRAFT_FILE" ? "grafts" : source);
+    mkdirSync(join(root, ".git/info"), { recursive: true });
+    writeFileSync(grafts, `${git("rev-parse", "HEAD")} ${older}\n`);
+    if (source === "GIT_GRAFT_FILE") process.env.GIT_GRAFT_FILE = grafts;
+    assert.deepEqual(mainBudgets(root), { entry: 2000 });
+  });
+}
+
+test("mainBudgets ignores an inherited GIT_SHALLOW_FILE when finding the merge base", (t) => {
+  const { root, git, commitBudget } = gitRepo(t);
+  commitBudget('{"entry":{"gzipBytes":1000}}');
+  const base = git("rev-parse", "HEAD");
+  git("switch", "-c", "feature");
+  commitBudget('{"entry":{"gzipBytes":2000}}');
+  const shallow = join(root, "shallow");
+  // Listing HEAD too would sever the branch's link to its merge base.
+  writeFileSync(shallow, `${base}\n${git("rev-parse", "HEAD")}\n`);
+  process.env.GIT_SHALLOW_FILE = shallow;
   assert.deepEqual(mainBudgets(root), { entry: 1000 });
 });
 
@@ -301,6 +331,19 @@ test("mainBudgets returns no ceilings when the merge base predates the budget fi
   git("switch", "-c", "feature");
   commitBudget('{"entry":{"gzipBytes":1000}}');
   assert.deepEqual(mainBudgets(root), {});
+});
+
+test("mainBudgets names the merge base when its budget blob is unreadable", (t) => {
+  const { root, git, commitBudget } = gitRepo(t);
+  commitBudget('{"entry":{"gzipBytes":1000}}');
+  const base = git("rev-parse", "HEAD");
+  git("switch", "-c", "feature");
+  commitBudget('{"entry":{"gzipBytes":2000}}');
+  const blob = git("rev-parse", `${base}:apps/web/bundle-budget.json`);
+  rmSync(join(root, ".git/objects", blob.slice(0, 2), blob.slice(2)));
+  assert.throws(() => mainBudgets(root), {
+    message: new RegExp(`^cannot read main's bundle-budget\\.json at ${base.slice(0, 7)}: git cat-file failed: .+`),
+  });
 });
 
 test("mainBudgets reports a missing main ref", (t) => {
@@ -318,23 +361,23 @@ test("mainBudgets reports unrelated histories", (t) => {
   assert.throws(() => mainBudgets(root), { message: "cannot find the merge base of HEAD and main" });
 });
 
-test("mainBudgets names the parent commit for malformed JSON or a non-object root on main", (t) => {
+test("mainBudgets names the merge base for malformed JSON or a non-object root", (t) => {
   const { root, git, commitBudget } = gitRepo(t);
   for (const json of ["{", "[]", "null", "42"]) {
     commitBudget(json);
     const base = git("rev-parse", "HEAD").slice(0, 7);
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
     commitBudget("{}");
     assert.throws(() => mainBudgets(root), { message: `main's bundle-budget.json at ${base} is not valid JSON` });
   }
 });
 
 test("mainBudgets keeps only safe non-negative integer ceilings", (t) => {
-  const { root, git, commitBudget } = gitRepo(t);
+  const { root, commitBudget } = gitRepo(t);
   commitBudget(JSON.stringify({
     entry: { gzipBytes: 0 }, review: { gzipBytes: 2000 }, missing: {}, empty: null,
     negative: { gzipBytes: -1 }, fractional: { gzipBytes: 1.5 }, string: { gzipBytes: "2" },
     unsafe: { gzipBytes: Number.MAX_SAFE_INTEGER + 1 },
   }));
-  git("commit", "--allow-empty", "-m", "advance main");
   assert.deepEqual(mainBudgets(root), { entry: 0, review: 2000 });
 });

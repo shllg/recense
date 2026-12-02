@@ -102,39 +102,55 @@ export function checkBundles(sizes: BundleSize[], mainBudgets: Record<string, nu
 }
 
 export function mainBudgets(root: string): Record<string, number> {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    // Grafts still rewrite parents with replace refs disabled. Git cannot open a file below /dev/null.
+    GIT_GRAFT_FILE: "/dev/null/recense-no-grafts",
+  };
   for (const key of [
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
+    "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE",
   ]) delete env[key];
-  function git(...args: string[]): string {
-    const result = spawnSync("git", ["--no-replace-objects", "-c", "core.fsmonitor=false", "-C", root, ...args], {
+  function spawnGit(...args: string[]) {
+    return spawnSync("git", ["--no-replace-objects", "-c", "core.fsmonitor=false", "-C", root, ...args], {
       env, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, maxBuffer: 64 * 1024 * 1024, encoding: "utf8",
     });
+  }
+  function gitOutput(command: string, result: ReturnType<typeof spawnGit>): string {
     if (!result.error && result.status === 0) return result.stdout;
     const reason = result.stderr?.trim() || result.error?.message || `exit status ${result.status}`;
-    throw new Error(`git ${args[0]} failed: ${reason}`);
+    throw new Error(`git ${command} failed: ${reason}`);
   }
-  function tryGit(...args: string[]): string | null {
-    try {
-      return git(...args);
-    } catch {
-      return null;
-    }
+  function git(command: string, ...args: string[]): string {
+    return gitOutput(command, spawnGit(command, ...args));
   }
   const main = [
     { ref: "refs/remotes/origin/main", name: "origin/main" },
     { ref: "refs/heads/main", name: "main" },
-  ].find(({ ref }) => tryGit("rev-parse", "--verify", "--quiet", `${ref}^{commit}`));
+  ].find(({ ref }) => {
+    const result = spawnGit("rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+    if (!result.error && result.status === 1) return false;
+    gitOutput("rev-parse", result);
+    return true;
+  });
   if (!main) throw new Error("cannot find origin/main or main to compare ceilings with");
-  const base = tryGit("merge-base", main.ref, "HEAD")?.trim();
-  if (!base) throw new Error(`cannot find the merge base of HEAD and ${main.name}`);
-  const head = git("rev-parse", "--verify", "HEAD^{commit}").trim();
-  const commit = base === head ? tryGit("rev-parse", "--verify", "--quiet", "HEAD^1^{commit}")?.trim() : base;
-  if (!commit) return {};
-  const path = `${commit}:apps/web/bundle-budget.json`;
-  if (tryGit("cat-file", "-e", path) === null) return {};
-  const blob = git("cat-file", "blob", path);
+  const result = spawnGit("merge-base", main.ref, "HEAD");
+  if (!result.error && result.status === 1 && result.stdout === "")
+    throw new Error(`cannot find the merge base of HEAD and ${main.name}`);
+  const base = gitOutput("merge-base", result).trim();
+  const path = "apps/web/bundle-budget.json";
+  if (git("ls-tree", "-z", base, "--", path) === "") return {};
+  const source = `main's bundle-budget.json at ${base.slice(0, 7)}`;
+  let blob: string;
+  try {
+    blob = git("cat-file", "blob", `${base}:${path}`);
+  } catch (error) {
+    throw new Error(`cannot read ${source}: ${(error as Error).message}`);
+  }
   let budgets: unknown;
   try {
     budgets = JSON.parse(blob);
@@ -142,7 +158,7 @@ export function mainBudgets(root: string): Record<string, number> {
     budgets = null;
   }
   if (!budgets || typeof budgets !== "object" || Array.isArray(budgets))
-    throw new Error(`main's bundle-budget.json at ${commit.slice(0, 7)} is not valid JSON`);
+    throw new Error(`${source} is not valid JSON`);
   return Object.fromEntries(
     Object.entries(budgets)
       .filter(([, budget]) => Number.isSafeInteger(budget?.gzipBytes) && budget.gzipBytes >= 0)

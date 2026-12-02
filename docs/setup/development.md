@@ -95,9 +95,9 @@ route over its ceiling fails. A ceiling that is new or higher than main's must a
 the route's measured gzip size plus ten percent, rounded up to a multiple of 1,000 bytes; a
 ceiling that is unchanged or lower than main's only has to hold the route. Both failures name
 the ceiling to use. Main's ceilings are those at the merge base of `HEAD` with `origin/main`, or
-with `main` when `origin/main` is missing; when that merge base is `HEAD` itself, as on main,
-they are those of `HEAD`'s first parent. Missing manifest roots also fail the check. The build
-manifest stays out of the package.
+with `main` when `origin/main` is missing. On main itself that merge base is `HEAD`, so there
+only uncommitted ceiling changes count; a raise is checked on its branch or pull request before
+it lands. Missing manifest roots also fail the check. The build manifest stays out of the package.
 
 `pnpm bundle:diff` needs a clean, committed checkout. It also refuses while `apps/web` holds an `.env`
 file that git ignores, because Vite would load it into this checkout's build only. It builds this
