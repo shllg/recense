@@ -1414,8 +1414,7 @@ where it landed, even when temporarily clamped to the top because the doc fits.
 Otherwise, when any container on the rendered path of the text at the
 reading line is scrolled (a nonzero `scrollTop`), the bridge keeps that text in place.
 If the bridge cannot find the anchor or keep it in place, it returns to the previous reading
-heading and fraction and pins that target. A Changes level switch preserves this target even
-when the doc fits or ends before it can reach it.
+heading and fraction and pins that target, even when the new layout hides the heading.
 A doc with nothing scrolled and no pin stays where it is. recense's look uses these attributes
 to match the Markdown reader's layout and sizes. On phones the measure stays 68ch; sizes still
 apply. Until layout arrives, the frame's own width decides.

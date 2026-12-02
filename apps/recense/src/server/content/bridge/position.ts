@@ -80,7 +80,6 @@ let previousPosition: Position | undefined,
   lastPosted: Position | undefined,
   pinnedPosition: Position | undefined,
   landing: Position | undefined;
-let layoutFallbackPin = false;
 let remainingSamples = 0;
 let positionRequested = false;
 let scrollSeen = false;
@@ -90,7 +89,6 @@ const samePosition = (first: Position, second: Position) =>
 export const releasePin = () => {
   pinnedPosition = undefined;
   landing = undefined;
-  layoutFallbackPin = false;
 };
 function checkPosition() {
   positionTimer = undefined;
@@ -176,7 +174,7 @@ function offsetHeading(element: Node, top: number, distance: number, path: Step[
   return start - top;
 }
 
-export function goTo(data: Record<string, unknown>, fromLayoutFallback = false) {
+export function goTo(data: Record<string, unknown>) {
   if (
     !integer(data.heading) ||
     data.heading < 0 ||
@@ -228,7 +226,6 @@ export function goTo(data: Record<string, unknown>, fromLayoutFallback = false) 
     }
   }
   pinnedPosition = { heading: data.heading, fraction: data.fraction ?? 0 };
-  layoutFallbackPin = fromLayoutFallback;
   landing = position(measure());
   schedulePosition();
 }
@@ -245,14 +242,13 @@ function scrolledHeading(current: Position, root: Element) {
   if (heading && onScrolledPath(heading.element, root)) return current;
 }
 
-function restoreHeading(held: Position, fromLayoutFallback: boolean) {
-  if (held.heading !== null)
-    goTo({ ...held, label: (headings[held.heading] as (typeof headings)[number]).label }, fromLayoutFallback);
+function restoreHeading(held: Position) {
+  if (held.heading !== null) goTo({ ...held, label: (headings[held.heading] as (typeof headings)[number]).label });
 }
 
-function changeAtPosition(change: () => void, held?: Position, fromLayoutFallback = false) {
+function changeAtPosition(change: () => void, held?: Position) {
   change();
-  if (held) restoreHeading(held, fromLayoutFallback);
+  if (held) restoreHeading(held);
   schedulePosition();
 }
 
@@ -365,14 +361,25 @@ export function holdLayoutPosition(change: () => void) {
   if (!root || !laidOut(root)) return changeAtPosition(change);
   const current = position(measure());
   if (pinnedPosition) {
-    if (samePosition(current, landing as Position)) return changeAtPosition(change, pinnedPosition, layoutFallbackPin);
+    if (samePosition(current, landing as Position)) return changeAtPosition(change, pinnedPosition);
     releasePin();
   }
   const anchor = readingAnchor(root);
-  if (!anchor) return changeAtPosition(change, scrolledHeading(current, root), true);
-  if (onScrolledPath(anchor.node, scroller())) {
-    if (!holdAnchor(change, anchor)) restoreHeading(current, true);
-  } else change();
+  let fallback: Position | undefined;
+  if (anchor && onScrolledPath(anchor.node, scroller())) {
+    if (!holdAnchor(change, anchor)) fallback = current;
+  } else {
+    if (!anchor) fallback = scrolledHeading(current, root);
+    change();
+  }
+  if (fallback && fallback.heading !== null) {
+    restoreHeading(fallback);
+    // goTo cannot land on a heading hidden by the new layout. Keep it for the return.
+    if (!pinnedPosition) {
+      pinnedPosition = fallback;
+      landing = position(measure());
+    }
+  }
   schedulePosition();
 }
 
@@ -384,8 +391,7 @@ export function holdTextPosition(change: () => void, isLabelHost: (element: Elem
   holdAnchor(change, readingAnchor(root, isLabelHost));
   if (pinnedPosition) {
     landing = position(measure());
-    // A layout fallback can land against a scroll limit, short of its intended target.
-    if (!layoutFallbackPin) pinnedPosition = landing;
+    pinnedPosition = landing;
   }
   schedulePosition();
 }
