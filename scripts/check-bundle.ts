@@ -114,6 +114,7 @@ export function mainBudgets(root: string): Record<string, number> {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
     "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE",
+    "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "GIT_LITERAL_PATHSPECS",
   ]) delete env[key];
   function spawnGit(...args: string[]) {
     return spawnSync("git", ["--no-replace-objects", "-c", "core.fsmonitor=false", "-C", root, ...args], {
@@ -128,17 +129,25 @@ export function mainBudgets(root: string): Record<string, number> {
   function git(command: string, ...args: string[]): string {
     return gitOutput(command, spawnGit(command, ...args));
   }
-  const main = [
-    { ref: "refs/remotes/origin/main", name: "origin/main" },
-    { ref: "refs/heads/main", name: "main" },
-  ].find(({ ref }) => {
-    const result = spawnGit("rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
-    if (!result.error && result.status === 1) return false;
-    gitOutput("rev-parse", result);
-    return true;
-  });
-  if (!main) throw new Error("cannot find origin/main or main to compare ceilings with");
-  const result = spawnGit("merge-base", main.ref, "HEAD");
+  function resolveMain() {
+    for (const { ref, name } of [
+      { ref: "refs/remotes/origin/main", name: "origin/main" },
+      { ref: "refs/heads/main", name: "main" },
+    ]) {
+      const result = spawnGit("show-ref", "--verify", "--quiet", ref);
+      if (!result.error && result.status === 1) continue;
+      try {
+        gitOutput("show-ref", result);
+        const commit = git("rev-parse", "--verify", `${ref}^{commit}`).trim();
+        return { name, commit };
+      } catch (error) {
+        throw new Error(`cannot resolve ${name}: ${(error as Error).message}`);
+      }
+    }
+    throw new Error("cannot find origin/main or main to compare ceilings with");
+  }
+  const main = resolveMain();
+  const result = spawnGit("merge-base", main.commit, "HEAD");
   if (!result.error && result.status === 1 && result.stdout === "")
     throw new Error(`cannot find the merge base of HEAD and ${main.name}`);
   const base = gitOutput("merge-base", result).trim();

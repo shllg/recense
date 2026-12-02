@@ -286,6 +286,25 @@ test("mainBudgets uses the local main branch when a tag is also named main", (t)
   assert.deepEqual(mainBudgets(root), { entry: 1000 });
 });
 
+test("mainBudgets falls back to local main when only a tag matches the full origin/main ref", (t) => {
+  const { root, git, commitBudget } = gitRepo(t);
+  commitBudget('{"entry":{"gzipBytes":1000}}');
+  git("tag", "refs/remotes/origin/main");
+  commitBudget('{"entry":{"gzipBytes":2000}}');
+  git("switch", "-c", "feature");
+  commitBudget('{"entry":{"gzipBytes":3000}}');
+  assert.deepEqual(mainBudgets(root), { entry: 2000 });
+});
+
+test("mainBudgets reports an origin/main ref that points to a missing object", (t) => {
+  const { root, commitBudget } = gitRepo(t);
+  commitBudget('{"entry":{"gzipBytes":1000}}');
+  const origin = join(root, ".git/refs/remotes/origin");
+  mkdirSync(origin, { recursive: true });
+  writeFileSync(join(origin, "main"), `${"1".repeat(40)}\n`);
+  assert.throws(() => mainBudgets(root), { message: /^cannot resolve origin\/main: git .+/ });
+});
+
 test("mainBudgets reads the supplied repository despite an inherited GIT_DIR", (t) => {
   const { root, git, commitBudget } = gitRepo(t);
   commitBudget('{"entry":{"gzipBytes":1000}}');
@@ -294,6 +313,16 @@ test("mainBudgets reads the supplied repository despite an inherited GIT_DIR", (
   commitBudget('{"entry":{"gzipBytes":2000}}');
   process.env.GIT_DIR = other;
   assert.deepEqual(mainBudgets(root), { entry: 2000 });
+});
+
+test("mainBudgets reads the merge base's ceilings with inherited pathspec settings", (t) => {
+  const { root, git, commitBudget } = gitRepo(t);
+  commitBudget('{"entry":{"gzipBytes":1000}}');
+  git("switch", "-c", "feature");
+  commitBudget('{"entry":{"gzipBytes":2000}}');
+  process.env.GIT_GLOB_PATHSPECS = "1";
+  process.env.GIT_ICASE_PATHSPECS = "1";
+  assert.deepEqual(mainBudgets(root), { entry: 1000 });
 });
 
 for (const source of [".git/info/grafts", "GIT_GRAFT_FILE"]) {
