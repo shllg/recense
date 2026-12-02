@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative } from "node:path";
 import { test } from "node:test";
-import { assertRecenseEnv, readApproval, recenseProgram } from "./approval.ts";
+import { assertRecenseEnv, readApproval, recenseProgram, recheckApproval } from "./approval.ts";
 import { reviewDiffDigest } from "./digest.ts";
 import { runBytes } from "./proc.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
@@ -191,6 +191,56 @@ test("approval requires the waiting state on every matching branch review and th
       });
       installFakeRecense(env, sha, [item, waiting]);
       assert.deepEqual(lookup(), { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` });
+    }
+  }));
+
+test("the approval recheck needs the waiting state on the matching branch and head but skips the diff", () =>
+  scenario((env, repo) => {
+    const item = { ...approved, approved: { revision: 1, head: sha } };
+    const recheck = () => recheckApproval(repo, branch, sha, { reviewId: item.id, revision: 1 });
+    installFakeRecense(env, sha, [
+      item,
+      { ...otherBranch, answerWaiting: true },
+      { ...approvedReview(branch, "b".repeat(40)), answerWaiting: true },
+    ]);
+    assert.deepEqual(recheck(), { ok: true });
+    const other = { ...published, id: anotherId };
+    installFakeRecense(env, sha, [{ ...other, answerWaiting: true }]);
+    assert.deepEqual(recheck(), { ok: false, reason: `an owner answer is waiting in review ${anotherId}` });
+    installFakeRecense(env, sha, [{ ...other, answerWaiting: null }]);
+    assert.throws(recheck, {
+      code: 69,
+      message: `recense did not report the approved diff or a waiting answer for review ${anotherId}: its server or hub predates 0.20.0, or this is a local copy of a review that moved to a hub. Update recense, or check the review on its hub.`,
+    });
+    installFakeRecense(env, sha, [{ ...other, answerWaiting: undefined }]);
+    assert.throws(recheck, {
+      code: 69,
+      message:
+        "The recense on PATH is too old to report approved diffs and waiting answers; it needs 0.20.0 or later. Update it.",
+    });
+  }));
+
+test("the approval recheck requires the gate's review and revision", () =>
+  scenario((env, repo) => {
+    const revision = { ...approved.approved, revision: 2 };
+    const other = { ...approved, id: anotherId };
+    for (const [items, reason] of [
+      [[], "no review of this commit"],
+      [[published], "published, not approved"],
+      [[stale], "a newer revision was published after the approval"],
+      [
+        [{ ...approved, approved: revision, newest: revision }],
+        "the approved revision changed after the approval check",
+      ],
+      [[other], "no review of this commit"],
+      [[otherBranch, other], "the review of this commit names another branch"],
+      [[{ ...other, branch: "feat-b" }], "no review of this commit"],
+    ] as const) {
+      installFakeRecense(env, sha, [...items]);
+      assert.deepEqual(recheckApproval(repo, branch, sha, { reviewId: approved.id, revision: 1 }), {
+        ok: false,
+        reason,
+      });
     }
   }));
 

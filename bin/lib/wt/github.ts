@@ -8,7 +8,7 @@ import {
   readPushDestination,
   readPushRemote,
 } from "../../../scripts/check-public.ts";
-import { readApproval } from "./approval.ts";
+import { readApproval, recheckApproval } from "./approval.ts";
 import type { Command, CommandTable } from "./command.ts";
 import { gitLocalDiagnostic, repoDiagnostic } from "./diagnostics.ts";
 import { changeDigest } from "./digest.ts";
@@ -1243,6 +1243,14 @@ export function prMerge(
   requirePublicText(repo, { title: prText(pr, "title"), body: closingBody, branch });
   closingGuard(repo, branch, `${prText(pr, "title")}\n\n${closingBody}`, false);
 
+  // Leave only the time to start gh after the final approval check.
+  const recheck = recheckApproval(repo, branch, approved, approval);
+  if (!recheck.ok) {
+    throw new WtError(
+      1,
+      `recense shows no approval of ${approved} on ${branch}: ${recheck.reason}. Nothing was merged.`,
+    );
+  }
   const merge = ghTry(
     repo,
     ["pr", "merge", String(n), "--squash", "--match-head-commit", sha, `--subject=${subject}`, "--body-file", "-"],
