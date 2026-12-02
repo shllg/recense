@@ -36,6 +36,7 @@ import { inputClass, inputSizes } from "../ui/field.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import type { MenuItem } from "../ui/Menu.tsx";
+import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Textarea } from "../ui/Textarea.tsx";
 import { useToast } from "../ui/Toast.tsx";
@@ -86,7 +87,7 @@ export function SendBar({
   // The Sent dialog takes focus after the phone sheet releases it, including its exit animation.
   const [sheetState, setSheetState] = useState<"open" | "closing" | "closed">("closed");
   const sheetOpen = sheetState === "open";
-  const [resumeOpen, setResumeOpen] = useState(false);
+  const [resume, setResume] = useState<{ origin?: MenuOrigin } | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -159,8 +160,8 @@ export function SendBar({
   // A menu item runs its handler after the menu closes, and the bar can stop offering
   // "How to resume" while the dialog is open.
   useEffect(() => {
-    if (resumeOpen && !canResume) setResumeOpen(false);
-  }, [resumeOpen, canResume]);
+    if (resume && !canResume) setResume(null);
+  }, [resume, canResume]);
   const unavailable =
     revision === undefined ? (revisionError ? "Could not load this revision." : "Loading revision…") : undefined;
   const olderReason =
@@ -366,7 +367,7 @@ export function SendBar({
       leadingItems={leadingItems}
       triggerRef={actionsTrigger}
       howToResume={
-        !phone && agent ? { disabled: !canResume || sending, onSelect: () => setResumeOpen(true) } : undefined
+        !phone && agent ? { disabled: !canResume || sending, onSelect: (origin) => setResume({ origin }) } : undefined
       }
     />
   );
@@ -411,7 +412,7 @@ export function SendBar({
                     "border-0 bg-transparent p-0 text-(--fg-link) underline decoration-1 underline-offset-2 [font:inherit] enabled:hover:text-(--fg-link-hover) disabled:cursor-not-allowed disabled:opacity-48",
                     focusRing,
                   )}
-                  onClick={() => setResumeOpen(true)}
+                  onClick={() => setResume({})}
                 >
                   How to resume
                 </button>
@@ -669,8 +670,9 @@ export function SendBar({
           reviewId={reviewId}
           agent={agent}
           lifecycle={lifecycle}
-          open={resumeOpen}
-          onOpenChange={setResumeOpen}
+          open={!!resume}
+          origin={resume?.origin}
+          onOpenChange={(open) => !open && setResume(null)}
           returnFocus={actionsTrigger ?? statusRef}
         />
       )}

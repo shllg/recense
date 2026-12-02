@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { Icon, type IconComponent } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { Kbd } from "./Kbd.tsx";
+import { DIALOG_INSET, type MenuOrigin, menuOriginOf } from "./menu-origin.ts";
 import { cn, focusRing, selectionIndex } from "./utils.ts";
 
 export type MenuItem =
@@ -28,7 +29,8 @@ export type MenuItem =
       icon?: IconComponent;
       hint?: string;
       kbd?: string;
-      onSelect?: () => void;
+      /** An opensDialog item receives its menu's origin. Other items receive no argument. */
+      onSelect?: (origin?: MenuOrigin) => void;
       /** The item can open a dialog: `onSelect` then runs after the menu has closed and unmounted. */
       opensDialog?: boolean;
       disabled?: boolean;
@@ -54,6 +56,8 @@ export interface MenuProps {
  * `pointer-events: none` as the page's own and restores it when the dialog closes, which leaves the
  * page unclickable. Focus is back on the trigger by then, so the dialog records it as the element
  * to return to. Other items run `onSelect` at once, inside the user's gesture (clipboard, reload).
+ * An `opensDialog` item's `onSelect` receives the menu's origin, read when the item was picked, so
+ * its dialog can open in the menu's place.
  */
 export function Menu({ label, trigger, align = "right", size = "md", items, defaultOpen, triggerRef }: MenuProps) {
   return (
@@ -175,7 +179,7 @@ function MenuContent({
           selected.current = null;
           run?.();
         }}
-        collisionPadding={8}
+        collisionPadding={DIALOG_INSET}
         className={cn(
           "relative z-[calc(var(--z-sheet)+2)] max-h-(--radix-dropdown-menu-content-available-height) min-w-[13rem] max-w-[min(36rem,var(--radix-dropdown-menu-content-available-width))] animate-[em-fade_var(--dur-1)_var(--ease-out)] overflow-y-auto rounded-lg border border-line-1 bg-raised p-1 shadow-3",
           items.some((item) => "radioGroup" in item) && "min-w-[15rem]",
@@ -270,10 +274,13 @@ function MenuContent({
               disabled={item.disabled}
               onSelect={
                 item.opensDialog
-                  ? () => {
-                      selected.current = item.onSelect ?? null;
+                  ? (event) => {
+                      const menu =
+                        event.target instanceof Element ? event.target.closest<HTMLElement>('[role="menu"]') : null;
+                      const origin = menu ? menuOriginOf(menu) : undefined;
+                      selected.current = () => item.onSelect?.(origin);
                     }
-                  : item.onSelect
+                  : () => item.onSelect?.()
               }
               title={item.title}
               className={cn(

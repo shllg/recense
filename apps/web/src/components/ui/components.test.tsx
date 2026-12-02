@@ -9,6 +9,7 @@ import { Dialog } from "./Dialog.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { AnchoredMenu, Menu } from "./Menu.tsx";
+import type { MenuOrigin } from "./menu-origin.ts";
 import { PairingCodeInput } from "./PairingCodeInput.tsx";
 import { RadioGroup } from "./RadioGroup.tsx";
 import { SegmentedControl } from "./SegmentedControl.tsx";
@@ -23,6 +24,7 @@ import { cn } from "./utils.ts";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 function mount(children: ReactNode) {
@@ -183,8 +185,25 @@ test("Menu works without a TooltipProvider", async () => {
   fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowDown" });
   const item = await screen.findByRole("menuitem", { name: "Copy link" });
   fireEvent.click(item);
-  expect(onSelect).toHaveBeenCalledOnce();
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith();
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+});
+
+test("a dialog item receives the menu's last placement after the menu unmounts", async () => {
+  const onSelect = vi.fn(() => expect(screen.queryByRole("menu")).toBeNull());
+  mount(<Menu label="More" items={[{ label: "Rename", opensDialog: true, onSelect }]} />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowDown" });
+  const menu = await screen.findByRole("menu");
+  vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(670, 320, 220, 100));
+  const { side, align } = menu.dataset;
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename" }));
+  await waitFor(() =>
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({
+      rect: { left: 670, top: 320, right: 890, bottom: 420 },
+      side,
+      align,
+    }),
+  );
 });
 
 function RadioMenuExample({ onValueChange }: { onValueChange: (value: string) => void }) {
@@ -715,6 +734,161 @@ test("Dialog exposes alertdialog, title and description", () => {
   const dialog = screen.getByRole("alertdialog", { name: "Revoke this phone?" });
   const id = dialog.getAttribute("aria-describedby");
   expect(id && document.getElementById(id)?.textContent).toBe("It will need a new code.");
+});
+
+const menuOrigin: MenuOrigin = {
+  rect: { left: 1000, top: 600, right: 1220, bottom: 740 },
+  side: "top",
+  align: "end",
+};
+const dialogProps = {
+  title: "Rename",
+  description: "Choose a name.",
+  actions: <Button>Cancel</Button>,
+  onOpenChange: vi.fn(),
+};
+
+test("Dialog subscribes to layout changes only while open", () => {
+  const addEventListener = vi.fn();
+  const removeEventListener = vi.fn();
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener, removeEventListener }));
+  const view = mount(<Dialog {...dialogProps} origin={menuOrigin} open={false} />);
+  expect(addEventListener).not.toHaveBeenCalled();
+
+  view.rerender(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  expect(addEventListener).toHaveBeenCalledTimes(2);
+  expect(removeEventListener).not.toHaveBeenCalled();
+  view.rerender(<Dialog {...dialogProps} origin={menuOrigin} open={false} />);
+  expect(removeEventListener.mock.calls).toEqual(addEventListener.mock.calls);
+});
+
+test.each([
+  { layout: "desktop", origin: undefined },
+  { layout: "phone", origin: menuOrigin },
+])("Dialog stays centred on $layout with origin $origin", ({ layout, origin }) => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: layout === "desktop",
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  mount(<Dialog {...dialogProps} origin={origin} open />);
+  const dialog = screen.getByRole("alertdialog");
+  for (const name of ["top-1/2", "left-1/2", "-translate-x-1/2", "-translate-y-1/2"]) {
+    expect(dialog.classList.contains(name)).toBe(true);
+  }
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
+});
+
+test("an open menu Dialog takes its menu's place when leaving the phone layout and centres when returning", () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => media);
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(() => (media.matches ? 1440 : 390));
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  mount(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  const dialog = screen.getByRole("alertdialog");
+  function expectCentringClasses(centred: boolean) {
+    for (const name of ["top-1/2", "left-1/2", "-translate-x-1/2", "-translate-y-1/2"]) {
+      expect(dialog.classList.contains(name)).toBe(centred);
+    }
+  }
+  function setDesktop(matches: boolean) {
+    act(() => {
+      media.matches = matches;
+      media.dispatchEvent(new Event("change"));
+    });
+  }
+
+  expectCentringClasses(true);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
+  setDesktop(true);
+  expectCentringClasses(false);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["780px", "540px"]);
+  setDesktop(false);
+  expectCentringClasses(true);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
+});
+
+test("a desktop Dialog keeps its menu corner as its content or viewport resizes", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  let contentResized: () => void = () => {};
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(update: () => void) {
+        contentResized = update;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    },
+  );
+  const width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+  const height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  const contentHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  const view = mount(<Dialog {...dialogProps} origin={menuOrigin} open={false} />);
+  view.rerender(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  const dialog = screen.getByRole("alertdialog");
+  expect([dialog.style.left, dialog.style.top]).toEqual(["780px", "540px"]);
+  expect(observe).toHaveBeenCalledWith(dialog, { box: "border-box" });
+  for (const name of ["top-1/2", "left-1/2", "-translate-x-1/2", "-translate-y-1/2"]) {
+    expect(dialog.classList.contains(name)).toBe(false);
+  }
+  contentHeight.mockReturnValue(300);
+  act(contentResized);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["780px", "440px"]);
+  width.mockReturnValue(960);
+  height.mockReturnValue(680);
+  fireEvent(window, new Event("resize"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["512px", "372px"]);
+  view.unmount();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+
+test("a placed Dialog follows the visual viewport as it scrolls and resizes", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 100, offsetTop: 80, width: 600, height: 400 });
+  vi.stubGlobal("visualViewport", viewport);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  const view = mount(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  const dialog = screen.getByRole("alertdialog");
+  expect([dialog.style.left, dialog.style.top]).toEqual(["252px", "272px"]);
+
+  viewport.offsetLeft = 160;
+  viewport.offsetTop = 90;
+  viewport.dispatchEvent(new Event("scroll"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["312px", "282px"]);
+  viewport.width = 750;
+  viewport.height = 350;
+  viewport.dispatchEvent(new Event("resize"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["462px", "232px"]);
+
+  view.rerender(<Dialog {...dialogProps} origin={menuOrigin} open={false} />);
+  viewport.dispatchEvent(new Event("scroll"));
+  viewport.dispatchEvent(new Event("resize"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
+});
+
+test("a Dialog wider than the visual viewport stays put horizontally as the user pans", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 900, offsetTop: 500, width: 320, height: 400 });
+  vi.stubGlobal("visualViewport", viewport);
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  mount(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  const dialog = screen.getByRole("alertdialog");
+  expect([dialog.style.left, dialog.style.top]).toEqual(["780px", "540px"]);
+
+  viewport.offsetLeft = 1000;
+  viewport.offsetTop = 560;
+  viewport.dispatchEvent(new Event("scroll"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["780px", "568px"]);
 });
 
 function ControlledModalExample({

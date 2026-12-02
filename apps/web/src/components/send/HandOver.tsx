@@ -13,6 +13,7 @@ import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { shortDate } from "../../lib/time.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
+import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { ResumeCommand } from "./ResumeCommand.tsx";
 
 /** What the Send bar knows about the agent, from the review on screen. */
@@ -65,6 +66,7 @@ export function ResumeDialog({
   agent,
   lifecycle,
   open,
+  origin,
   onOpenChange,
   returnFocus,
 }: {
@@ -72,6 +74,7 @@ export function ResumeDialog({
   agent: SendAgent;
   lifecycle?: { state: string; snoozed: boolean };
   open: boolean;
+  origin?: MenuOrigin | null;
   onOpenChange: (open: boolean) => void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
@@ -80,6 +83,7 @@ export function ResumeDialog({
       title="How to resume"
       description={handOverText(agent, lifecycle)}
       open={open}
+      origin={origin}
       onOpenChange={onOpenChange}
       returnFocus={returnFocus}
       actions={

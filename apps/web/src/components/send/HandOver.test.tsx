@@ -211,6 +211,31 @@ test("the first more-actions item opens the resume dialog after the menu closes"
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+test("How to resume opens at the More review actions menu and then centred from the status link", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  mount({ agent: idle, lifecycle });
+  const trigger = screen.getByRole("button", { name: "More review actions" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(1238, 24, 32, 32));
+  const menu = await openActions();
+  vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(1050, 60, 220, 180));
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(240);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "How to resume" }));
+  await settle();
+  const placed = screen.getByRole("alertdialog", { name: "How to resume" });
+  expect([placed.style.left, placed.style.top]).toEqual(["830px", "60px"]);
+  const centringClasses = ["top-1/2", "left-1/2", "-translate-x-1/2", "-translate-y-1/2"];
+  for (const name of centringClasses) expect(placed.classList.contains(name)).toBe(false);
+
+  fireEvent.click(within(placed).getByRole("button", { name: "Close" }));
+  await settle();
+  const centred = openResume();
+  for (const name of centringClasses) expect(centred.classList.contains(name)).toBe(true);
+  expect([centred.style.left, centred.style.top]).toEqual(["", ""]);
+});
+
 test("agent wait changes preserve the focused more-actions item", async () => {
   const { update } = mount({ agent: idle, lifecycle });
   const menu = within(await openActions());

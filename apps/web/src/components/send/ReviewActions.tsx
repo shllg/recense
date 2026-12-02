@@ -30,6 +30,7 @@ import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { Menu, type MenuItem } from "../ui/Menu.tsx";
+import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { TextField } from "../ui/TextField.tsx";
 import { useToast } from "../ui/Toast.tsx";
 
@@ -44,7 +45,7 @@ export interface ReviewLifecycle {
   onDeleted: () => void;
 }
 
-type Panel = "snooze" | "retire" | "delete" | "group" | null;
+type Panel = "snooze" | "retire" | "delete" | "group";
 /** The discard button ignores presses this long after its label changed, so a late click cannot hit it. */
 const DISCARD_GUARD_MS = 1000;
 
@@ -52,12 +53,13 @@ interface ReviewActionsOptions {
   reviewId: string;
   lifecycle: ReviewLifecycle;
   unsentCount: number;
-  howToResume?: { disabled: boolean; onSelect: () => void };
+  howToResume?: { disabled: boolean; onSelect: (origin?: MenuOrigin) => void };
 }
 
 export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume }: ReviewActionsOptions) {
   const { title, state, snoozed, pinned, onDeleted } = lifecycle;
-  const [panel, setPanel] = useState<Panel>(null);
+  const [dialog, setDialog] = useState<{ panel: Panel; origin: MenuOrigin | null } | null>(null);
+  const panel = dialog?.panel ?? null;
   const [now, setNow] = useState(Date.now);
   // Retire: the unsent count when the dialog opened, and whether the server refused for new comments.
   const [openedWith, setOpenedWith] = useState(0);
@@ -83,16 +85,16 @@ export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume
       mounted.current = false;
     };
   }, []);
-  const open = (next: Exclude<Panel, null>) => {
+  const open = (next: Panel, origin?: MenuOrigin) => {
     if (deleted.current || busy.current) return;
     setGroupName("");
     setNow(Date.now());
     setConflict(false);
     setOpenedWith(unsentCount);
-    setPanel(next);
+    setDialog({ panel: next, origin: origin ?? null });
   };
   const close = () => {
-    if (!busy.current) setPanel(null);
+    if (!busy.current) setDialog(null);
   };
   const togglePin = async () => {
     if (pending || busy.current || deleted.current) return;
@@ -115,7 +117,7 @@ export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume
       if (input.action === "bin") {
         // Done: close at once, and every later press is a no-op.
         deleted.current = true;
-        if (mounted.current) setPanel(null);
+        if (mounted.current) setDialog(null);
       }
       return true;
     } catch (error) {
@@ -131,7 +133,7 @@ export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume
     const when = choice.id === "revision" ? undefined : choice.until;
     const ok = await run({ action: "snooze", body: when ? { until: when.toISOString() } : { untilRevision: true } });
     if (!ok) return;
-    if (mounted.current) setPanel(null);
+    if (mounted.current) setDialog(null);
     toast.show({
       tone: "success",
       title: when ? `Snoozed until ${wakeTime(when, Date.now())}` : "Snoozed until it changes",
@@ -173,7 +175,7 @@ export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume
     if (guarded) return;
     const ok = await run({ action: "retire", body: discard ? { discardUnsent: true } : {} });
     if (!ok) return;
-    if (mounted.current) setPanel(null);
+    if (mounted.current) setDialog(null);
     toast.show({ tone: "success", title: "Review retired" });
   };
   const remove = async () => {
@@ -187,7 +189,7 @@ export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume
     try {
       const target = create ? await createGroup.mutateAsync(groupName) : group;
       await moveGroup.mutateAsync(target?.id ?? null);
-      if (mounted.current) setPanel(null);
+      if (mounted.current) setDialog(null);
       const previous = groups.find((item) => item.id === lifecycle.groupId);
       toast.show({
         tone: "success",
@@ -220,20 +222,32 @@ export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume
       label: snoozed ? "Snooze again" : "Snooze",
       icon: AlarmClock,
       opensDialog: true,
-      onSelect: () => open("snooze"),
+      onSelect: (origin) => open("snooze", origin),
     });
     if (snoozed) items.push({ label: "Unsnooze", icon: BellOff, onSelect: () => void unsnooze() });
-    items.push({ label: "Retire", icon: Archive, opensDialog: true, onSelect: () => open("retire") });
+    items.push({ label: "Retire", icon: Archive, opensDialog: true, onSelect: (origin) => open("retire", origin) });
   }
   if (state === "settled") items.push({ label: "Reopen", icon: Undo2, onSelect: () => void reopen() });
   items.push({ label: pinned ? "Unpin" : "Pin", icon: pinned ? PinOff : Pin, onSelect: () => void togglePin() });
-  items.push({ label: "Move to group…", icon: FolderInput, opensDialog: true, onSelect: () => open("group") });
+  items.push({
+    label: "Move to group…",
+    icon: FolderInput,
+    opensDialog: true,
+    onSelect: (origin) => open("group", origin),
+  });
   items.push({ separator: true });
-  items.push({ label: "Delete", icon: Trash2, danger: true, opensDialog: true, onSelect: () => open("delete") });
+  items.push({
+    label: "Delete",
+    icon: Trash2,
+    danger: true,
+    opensDialog: true,
+    onSelect: (origin) => open("delete", origin),
+  });
   return {
     items,
     pending,
     panel,
+    origin: dialog?.origin ?? null,
     open,
     close,
     togglePin,
@@ -269,6 +283,7 @@ export function ReviewActionDialogs({
   const {
     pending,
     panel,
+    origin,
     close,
     lifecycle,
     unsentCount,
@@ -297,6 +312,7 @@ export function ReviewActionDialogs({
   return (
     <>
       <Dialog
+        origin={origin}
         open={panel === "group"}
         returnFocus={returnFocus}
         onOpenChange={(next) => !next && close()}
@@ -367,6 +383,7 @@ export function ReviewActionDialogs({
         </div>
       </Dialog>
       <Dialog
+        origin={origin}
         open={panel === "snooze"}
         returnFocus={returnFocus}
         onOpenChange={(next) => !next && close()}
@@ -396,6 +413,7 @@ export function ReviewActionDialogs({
         </div>
       </Dialog>
       <Dialog
+        origin={origin}
         open={panel === "retire"}
         returnFocus={returnFocus}
         onOpenChange={(next) => !next && close()}
@@ -429,6 +447,7 @@ export function ReviewActionDialogs({
         )}
       </Dialog>
       <Dialog
+        origin={origin}
         open={panel === "delete"}
         returnFocus={returnFocus}
         onOpenChange={(next) => !next && close()}

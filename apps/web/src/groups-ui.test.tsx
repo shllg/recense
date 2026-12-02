@@ -96,6 +96,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 function mount(path = "/") {
@@ -289,6 +290,22 @@ test("rename submits its prefilled field and delete returns members to their lis
   expect(
     fetchMock.mock.calls.some(([path, init]) => path === `/api/v1/groups/${alpha.id}` && init?.method === "DELETE"),
   ).toBe(true);
+});
+
+test.each(["Rename group…", "Delete group…"])("%s opens at the group menu", async (action) => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  mount();
+  const trigger = await screen.findByRole("button", { name: "Actions for group “Alpha”" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(518, 204, 32, 32));
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const menu = await screen.findByRole("menu");
+  vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(350, 240, 200, 80));
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: action }));
+  const dialog = await screen.findByRole("alertdialog");
+  expect([dialog.style.left, dialog.style.top]).toEqual(["110px", "240px"]);
 });
 
 test("rename errors show the server message and keep the dialog editable", async () => {

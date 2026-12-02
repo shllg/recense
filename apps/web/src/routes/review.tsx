@@ -51,6 +51,7 @@ import { ThreadList } from "../components/threads/ThreadList.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Dialog } from "../components/ui/Dialog.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
+import type { MenuOrigin } from "../components/ui/menu-origin.ts";
 import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
 import { type CodeFocus, resolveCodeFocus, sameCodeFocus } from "../lib/code-focus.ts";
@@ -382,11 +383,10 @@ function LoadedReview({
   );
   const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [downloadOpen, setDownloadOpen] = useState(false);
-  const onDownload =
+  const [dialog, setDialog] = useState<{ panel: "details" | "download"; origin?: MenuOrigin } | null>(null);
+  const openDownload =
     revision && (downloadDocChoices(revision).length > 0 || downloadHasComments(revision) || downloadHasDiff(revision))
-      ? () => setDownloadOpen(true)
+      ? (origin?: MenuOrigin) => setDialog({ panel: "download", origin })
       : undefined;
   const diffFiles = revision?.files.filter((file) => file.role === "diff") ?? [];
   const [resumed, setResumed] = useState<(SavedDraft & { tab: NonNullable<ReviewSearch["tab"]> }) | null>(null);
@@ -928,7 +928,7 @@ function LoadedReview({
       : {
           onCommentReview: revision ? commentOnReview : undefined,
           downloadHref,
-          onDownload,
+          onDownload: openDownload ? () => openDownload() : undefined,
         },
   );
   const page = (
@@ -942,12 +942,13 @@ function LoadedReview({
               {review.title}
             </span>
           }
-          open={detailsOpen}
-          onOpenChange={setDetailsOpen}
+          open={dialog?.panel === "details"}
+          origin={dialog?.origin}
+          onOpenChange={(open) => !open && setDialog(null)}
           returnFocus={layout === "phone" ? downloadReturnFocus : actionsTrigger}
           preferReturnFocus
           actions={
-            <Button data-autofocus onClick={() => setDetailsOpen(false)}>
+            <Button data-autofocus onClick={() => setDialog(null)}>
               Close
             </Button>
           }
@@ -960,8 +961,9 @@ function LoadedReview({
           key={`${review.id}:${seq}`}
           reviewId={review.id}
           revision={revision}
-          open={downloadOpen}
-          onOpenChange={setDownloadOpen}
+          open={dialog?.panel === "download"}
+          origin={dialog?.origin}
+          onOpenChange={(open) => !open && setDialog(null)}
           returnFocus={layout === "phone" ? downloadReturnFocus : actionsTrigger}
         />
       )}
@@ -1022,8 +1024,8 @@ function LoadedReview({
                         opensDialog: true,
                         onSelect: commentOnReview,
                       },
-                      onDownload
-                        ? { label: "Download…", icon: FileDown, opensDialog: true, onSelect: onDownload }
+                      openDownload
+                        ? { label: "Download…", icon: FileDown, opensDialog: true, onSelect: openDownload }
                         : {
                             label: "Download…",
                             icon: FileDown,
@@ -1034,7 +1036,12 @@ function LoadedReview({
                               </a>
                             ),
                           },
-                      { label: "Review details…", icon: Info, opensDialog: true, onSelect: () => setDetailsOpen(true) },
+                      {
+                        label: "Review details…",
+                        icon: Info,
+                        opensDialog: true,
+                        onSelect: (origin) => setDialog({ panel: "details", origin }),
+                      },
                     ]
                   : undefined
               }

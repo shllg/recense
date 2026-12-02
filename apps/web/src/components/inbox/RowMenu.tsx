@@ -22,6 +22,7 @@ import { useLayout } from "../../lib/layout.ts";
 import { ResumeDialog, showsHandOver } from "../send/HandOver.tsx";
 import { ReviewActionDialogs, useReviewActions } from "../send/ReviewActions.tsx";
 import { AnchoredMenu, type MenuItem } from "../ui/Menu.tsx";
+import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { usePinOrder } from "./PinOrder.tsx";
 
 export interface RowMenuRequest {
@@ -174,7 +175,7 @@ function RowActions({
   if (menuMoves.request !== request)
     setMenuMoves({ request, moves: request.inPinnedList ? pinOrder?.actions.movesFor(item.id) : undefined });
   const { moves } = menuMoves;
-  const [resumeOpen, setResumeOpen] = useState(false);
+  const [resume, setResume] = useState<{ origin?: MenuOrigin } | null>(null);
   const sending = useSyncExternalStore(subscribeDrafts, () => isReviewSending(item.id));
   const canResume =
     !phone &&
@@ -185,8 +186,8 @@ function RowActions({
     }) &&
     !item.agentWaiting;
   useEffect(() => {
-    if (resumeOpen && !canResume) setResumeOpen(false);
-  }, [resumeOpen, canResume]);
+    if (resume && !canResume) setResume(null);
+  }, [resume, canResume]);
   const actions = useReviewActions({
     reviewId: item.id,
     lifecycle: {
@@ -202,7 +203,7 @@ function RowActions({
       },
     },
     unsentCount: item.unsentCount,
-    howToResume: phone ? undefined : { disabled: !canResume || sending, onSelect: () => setResumeOpen(true) },
+    howToResume: phone ? undefined : { disabled: !canResume || sending, onSelect: (origin) => setResume({ origin }) },
   });
   const items = actions.items.flatMap<MenuItem>((item) => {
     if (!("label" in item) || (item.label !== "Unpin" && item.label !== "Pin")) return [item];
@@ -247,8 +248,9 @@ function RowActions({
             newestRevision: item.newestRevision,
           }}
           lifecycle={{ state: item.state, snoozed: item.snoozed }}
-          open={resumeOpen}
-          onOpenChange={setResumeOpen}
+          open={!!resume}
+          origin={resume?.origin}
+          onOpenChange={(open) => !open && setResume(null)}
           returnFocus={returnFocus}
         />
       )}

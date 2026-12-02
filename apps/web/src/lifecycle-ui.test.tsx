@@ -1178,6 +1178,31 @@ function withDownloadDocs(count = 2, changes: Partial<RevisionView> = {}) {
   return value;
 }
 
+test.each(["Download", "Review details"])("%s opens in the desktop More review actions menu's place", async (name) => {
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  withDownloadDocs();
+  mount(`/r/${id}`);
+  await screen.findByRole("button", { name: "Approve revision 1" });
+  const trigger = screen.getByRole("button", { name: "More review actions" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(1238, 24, 32, 32));
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const menu = await screen.findByRole("menu");
+  vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(1050, 60, 220, 180));
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(240);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: `${name}…` }));
+
+  const dialog = await screen.findByRole("alertdialog", { name });
+  expect([dialog.style.left, dialog.style.top]).toEqual(["830px", "60px"]);
+  for (const centring of ["top-1/2", "left-1/2", "-translate-x-1/2", "-translate-y-1/2"]) {
+    expect(dialog.classList.contains(centring)).toBe(false);
+  }
+});
+
 test("desktop Download offers unticked docs, updates its link and resets each time it opens", async () => {
   const value = withDownloadDocs();
   mount(`/r/${id}`);
