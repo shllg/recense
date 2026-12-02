@@ -73,6 +73,7 @@ async function boundary(
       prTitle: string;
       prBody: string;
       prBranch: string;
+      answerWaitingAfterGate: boolean;
       mergeView: Record<string, unknown>;
       extraPrs: Record<string, unknown>[];
       closing: Reply | null;
@@ -117,6 +118,7 @@ async function boundary(
     prTitle: "Fix pane",
     prBody: "Closes #42",
     prBranch: "recense-42-fix",
+    answerWaitingAfterGate: false,
     mergeView: {} as Record<string, unknown>,
     extraPrs: [] as Record<string, unknown>[],
     closing: null as Reply | null,
@@ -141,7 +143,10 @@ async function boundary(
       const sha = "a".repeat(40);
       assert.deepEqual(args, ["ls", "--json", "--head", sha]);
       const branch = String(state.mergeView.headRefName ?? state.prBranch);
-      return { stdout: JSON.stringify({ items: [approvedReview(branch, sha, scriptedAddition.diff)] }) };
+      const review = approvedReview(branch, sha, scriptedAddition.diff);
+      review.answerWaiting =
+        state.answerWaitingAfterGate && calls.filter((c) => c.command === process.execPath).length >= 2;
+      return { stdout: JSON.stringify({ items: [review] }) };
     }
     if (command === "git") {
       const approval = approvalGitReply({ command, args });
@@ -1640,6 +1645,20 @@ for (const [failure, message] of [
     }));
 }
 
+test("issue PR merge refuses an answer sent after the approval gate", () =>
+  boundary(({ repo, state, calls }) => {
+    prepareMergeIssue(repo);
+    state.closing = { stdout: closingResponse([ownClosingIssue]) };
+    state.answerWaitingAfterGate = true;
+    const head = "a".repeat(40);
+    const { id } = approvedReview(state.prBranch, head);
+    assert.throws(() => prMerge(repo, { matchHead: head, subject: "T", body: "Body" }), {
+      code: 1,
+      message: `recense shows no approval of ${head} on ${state.prBranch}: an owner answer is waiting in review ${id}. Nothing was merged.`,
+    });
+    assert.ok(!calls.some((call) => call.command === "gh" && call.args[1] === "merge"));
+  }));
+
 test("issue PR merge accepts the live snapshot and goes straight from the closing check to branch cleanup", () =>
   boundary(({ repo, state, calls }) => {
     prepareMergeIssue(repo);
@@ -1649,6 +1668,10 @@ test("issue PR merge accepts the live snapshot and goes straight from the closin
     mkdirSync(join(directory, ".."), { recursive: true });
     writeFileSync(directory, "unreadable registry");
     assert.equal(prMerge(repo, { matchHead: "a".repeat(40), subject: "T", body: "Body" }), `MERGED ${"c".repeat(40)}`);
+    const merge = calls.findIndex((call) => call.command === "gh" && call.args[1] === "merge");
+    const closing = calls.slice(0, merge).findLastIndex(isClosingQuery);
+    const recheck = calls.findLastIndex((call) => call.command === process.execPath);
+    assert.ok(closing >= 0 && closing < recheck && recheck < merge);
     const cleanup = calls.slice(calls.findLastIndex(isClosingQuery) + 1);
     assert.deepEqual(
       cleanup.map(({ command, args }) => [

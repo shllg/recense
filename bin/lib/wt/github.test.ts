@@ -1049,6 +1049,8 @@ test("pr merge happy path squashes with the reviewed head", () =>
     );
     const bodies = captureBodies(ctx.env);
     assert.equal(prMerge(ctx.repo, MERGE_ARGS), `MERGED ${MERGE_SHA}`);
+    const ls = ["ls", "--json", "--head", headSha];
+    assert.deepEqual(fakeCalls(ctx.env, "recense"), [ls, ls]);
     const [call] = mergeCalls(ctx.env) as string[][];
     assert.deepEqual(call, [
       "pr",
@@ -1094,6 +1096,30 @@ test("pr merge refuses a waiting answer or an approved revision without a diff",
       assert.deepEqual(mergeCalls(ctx.env), []);
     }
   }));
+
+for (const outcome of ["a waiting answer", "a failed lookup"]) {
+  test(`pr merge refuses ${outcome} on the final recense read`, () =>
+    mscenario(({ env, fx, repo }) => {
+      const item = approvedReview(BRANCH, headSha, fixtureReviewDiff(fx.main, "origin/main", headSha));
+      const ls = ["ls", "--json", "--head", headSha];
+      const waiting = outcome === "a waiting answer";
+      installFake(env, "gh", mergeOkRules());
+      installFake(env, "recense", [
+        { match: ls, times: 1, stdout: JSON.stringify({ items: [item] }) },
+        waiting
+          ? { match: ls, stdout: JSON.stringify({ items: [{ ...item, answerWaiting: true }] }) }
+          : { match: ls, code: 1, stderr: "lookup failed\n" },
+      ]);
+      assert.throws(() => prMerge(repo, MERGE_ARGS), {
+        code: waiting ? 1 : 69,
+        message: waiting
+          ? `recense shows no approval of ${headSha} on ${BRANCH}: an owner answer is waiting in review ${item.id}. Nothing was merged.`
+          : "recense ls failed: lookup failed",
+      });
+      assert.deepEqual(mergeCalls(env), []);
+      assert.deepEqual(fakeCalls(env, "recense"), [ls, ls]);
+    }));
+}
 
 test("pr merge needs the original approved commit locally to compare the change", () =>
   mscenario((ctx) => {

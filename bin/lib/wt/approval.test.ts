@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative } from "node:path";
 import { test } from "node:test";
-import { assertRecenseEnv, readApproval, recenseProgram } from "./approval.ts";
+import { assertRecenseEnv, readApproval, recenseProgram, recheckAnswer } from "./approval.ts";
 import { reviewDiffDigest } from "./digest.ts";
 import { runBytes } from "./proc.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
@@ -192,6 +192,23 @@ test("approval requires the waiting state on every matching branch review and th
       installFakeRecense(env, sha, [item, waiting]);
       assert.deepEqual(lookup(), { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` });
     }
+  }));
+
+test("the answer recheck needs the waiting state on the matching branch and head but skips the diff", () =>
+  scenario((env, repo) => {
+    const item = { ...approved, approved: { revision: 1, head: sha } };
+    installFakeRecense(env, sha, [
+      item,
+      { ...otherBranch, answerWaiting: true },
+      { ...approvedReview(branch, "b".repeat(40)), answerWaiting: true },
+    ]);
+    assert.deepEqual(recheckAnswer(repo, branch, sha), { ok: true });
+    installFakeRecense(env, sha, [{ ...item, answerWaiting: undefined }]);
+    assert.throws(() => recheckAnswer(repo, branch, sha), {
+      code: 69,
+      message:
+        "The recense on PATH is too old to report approved diffs and waiting answers; it needs 0.20.0 or later. Update it.",
+    });
   }));
 
 test("approval refuses all-zero-file candidates before looking up the unavailable commit", () =>

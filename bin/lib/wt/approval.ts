@@ -224,7 +224,7 @@ function quotedPath(path: string): string {
   return `"${shortened}"`;
 }
 
-export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto): Approval {
+function listReviews(repo: Repo, sha: string): Review[] {
   commitSha(sha);
   const roots = worktreeRoots(repo);
   const program = recenseProgram(roots);
@@ -245,13 +245,29 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
     throw new WtError(69, `recense ls failed: ${first.slice(0, 200).replaceAll("\t", " ")}`);
   }
 
-  const matches = parseReviews(stdout).filter((r) => r.approved?.head === sha || r.newest?.head === sha);
+  return parseReviews(stdout);
+}
+
+function branchReviews(repo: Repo, branch: string, sha: string) {
+  const matches = listReviews(repo, sha).filter((r) => r.approved?.head === sha || r.newest?.head === sha);
   const onBranch = matches.filter((r) => r.branch === branch);
   const candidates = onBranch.filter(
     (r): r is Review & { approved: Revision } =>
       r.state === "approved" && r.approved?.head === sha && r.newest?.revision === r.approved.revision,
   );
-  if (onBranch.some((r) => r.answerWaiting === undefined) || candidates.some((r) => r.approved.diff === undefined)) {
+  return { matches, onBranch, candidates };
+}
+
+type AnswerCheck = { ok: true } | { ok: false; reason: string };
+
+function checkWaitingAnswer(
+  { onBranch, candidates }: ReturnType<typeof branchReviews>,
+  check: "approval" | "answer",
+): AnswerCheck {
+  if (
+    onBranch.some((r) => r.answerWaiting === undefined) ||
+    (check === "approval" && candidates.some((r) => r.approved.diff === undefined))
+  ) {
     const source = process.env.RECENSE_BIN ? "in RECENSE_BIN" : "on PATH";
     throw new WtError(
       69,
@@ -262,7 +278,19 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
   if (waiting) return { ok: false, reason: `an owner answer is waiting in review ${waiting.id}` };
   const unknownWaiting = onBranch.find((r) => r.answerWaiting === null);
   if (unknownWaiting) throw unreportedReview(unknownWaiting.id);
+  return { ok: true };
+}
 
+/** Reads only the waiting-answer state just before merging or moving main. Recense failures throw as at the gate. */
+export function recheckAnswer(repo: Repo, branch: string, sha: string): AnswerCheck {
+  return checkWaitingAnswer(branchReviews(repo, branch, sha), "answer");
+}
+
+export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto): Approval {
+  const reviews = branchReviews(repo, branch, sha);
+  const answer = checkWaitingAnswer(reviews, "approval");
+  if (!answer.ok) return answer;
+  const { matches, onBranch, candidates } = reviews;
   if (!candidates.length) {
     if (
       onBranch.some(({ approved, newest }) => approved?.head === sha && newest && newest.revision > approved.revision)

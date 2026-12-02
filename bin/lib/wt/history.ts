@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { checkPublicChange } from "../../../scripts/check-public.ts";
-import { readApproval } from "./approval.ts";
+import { readApproval, recheckAnswer } from "./approval.ts";
 import type { CommandTable } from "./command.ts";
 import { gitLocalDiagnostic, repoDiagnostic } from "./diagnostics.ts";
 import { changeDigest } from "./digest.ts";
@@ -452,12 +452,18 @@ export function land(
     const why = e instanceof Error ? e.message : "unknown error";
     throw new WtError(1, `Could not record the landed commit: ${why} main did not move. backup: ${names}`);
   }
+  const unlanded = `landedAs points at the unlanded commit ${commit}; the next land replaces it. backup: ${names}`;
+  // Recheck for answers sent after the gate just before moving main, leaving only the time to start git.
+  try {
+    const answer = recheckAnswer(repo, branch, approved);
+    if (!answer.ok) throw new WtError(1, `recense shows no approval of ${approved} on ${branch}: ${answer.reason}.`);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    throw new WtError(e instanceof WtError ? e.code : 1, `${why} main did not move. ${unlanded}`);
+  }
   const moved = moveMain(repo, commit);
   if (moved.result === "refused") {
-    throw new WtError(
-      1,
-      `main did not move: ${moved.reason ?? "refused"}. landedAs points at the unlanded commit ${commit}; the next land replaces it. backup: ${names}`,
-    );
+    throw new WtError(1, `main did not move: ${moved.reason ?? "refused"}. ${unlanded}`);
   }
   return { commit, backups };
 }

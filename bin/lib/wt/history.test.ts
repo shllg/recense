@@ -10,8 +10,10 @@ import {
   approvedReview,
   commitFile,
   type Fixture,
+  fakeCalls,
   fixtureReviewDiff,
   gitIn,
+  installFake,
   installFakeRecense,
   makeFixture,
   makeTestEnv,
@@ -939,6 +941,46 @@ test("land refuses a waiting answer or an approved revision without a diff befor
       assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
     }
   }));
+
+for (const outcome of ["a waiting answer", "a failed lookup"]) {
+  test(`land refuses ${outcome} after recording the unlanded commit`, () =>
+    scenario(({ env, fx, repo }) => {
+      const branch = "feat-a";
+      const wt = worktree(repo, branch);
+      const head = commitFile(wt, "a.txt", "review me\n");
+      const main = gitIn(fx.main, "rev-parse", "main");
+      const item = approvedReview(branch, head, fixtureReviewDiff(wt, "main", head));
+      const ls = ["ls", "--json", "--head", head];
+      const waiting = outcome === "a waiting answer";
+      installFake(env, "recense", [
+        { match: ls, times: 1, stdout: JSON.stringify({ items: [item] }) },
+        waiting
+          ? { match: ls, stdout: JSON.stringify({ items: [{ ...item, answerWaiting: true }] }) }
+          : { match: ls, code: 1, stderr: "lookup failed\n" },
+      ]);
+      assert.throws(
+        () => land(resolveRepo(wt), wt, "feat: a", "", head),
+        (e: unknown) => {
+          assert.ok(e instanceof WtError);
+          assert.equal(e.code, waiting ? 1 : 69);
+          const commit = readRegistry(repo).worktrees[branch]?.landedAs;
+          assert.ok(commit);
+          const backups = gitIn(wt, "for-each-ref", "--format=%(refname)", "refs/wt-backup/").split("\n");
+          assert.equal(backups.length, 2);
+          const reason = waiting
+            ? `recense shows no approval of ${head} on ${branch}: an owner answer is waiting in review ${item.id}.`
+            : "recense ls failed: lookup failed";
+          assert.equal(
+            e.message,
+            `${reason} main did not move. landedAs points at the unlanded commit ${commit}; the next land replaces it. backup: ${backups.join(" ")}`,
+          );
+          return true;
+        },
+      );
+      assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
+      assert.deepEqual(fakeCalls(env, "recense"), [ls, ls]);
+    }));
+}
 
 for (const override of ["refs/replace", "info/grafts"]) {
   for (const changed of [false, true]) {
