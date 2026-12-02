@@ -22,13 +22,16 @@ import {
   eq,
   getTableColumns,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   max,
   ne,
   not,
+  notExists,
   notInArray,
   or,
   type SQL,
@@ -741,23 +744,45 @@ async function refuseBinned(ownerId: string, q: Queries, reviewId: string) {
   if (review && review.binnedAt !== null && review.movedToUrl === null) throw new ApiError("review_in_bin");
 }
 
-async function reviewRevisions(ownerId: string, q: Queries, reviewId: string): Promise<ReviewRevision[]> {
+async function reviewRevisions(ownerId: string, q: Queries, reviewId: string, now: number): Promise<ReviewRevision[]> {
   const rows = await q
     .select({ id: revisions.id, seq: revisions.seq, createdAt: revisions.createdAt })
     .from(revisions)
     .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)))
     .orderBy(revisions.seq);
+  const newest = rows.at(-1);
+  if (!newest) return [];
   const reviewSends = and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId));
+  const delivery = and(
+    eq(deliveries.ownerId, ownerId),
+    eq(deliveries.reviewId, reviewId),
+    eq(deliveries.id, sends.deliveryId),
+  );
+  // take releases expired leases before selecting a FIFO prefix.
+  const waiting = or(
+    and(isNull(sends.deliveryId), isNull(sends.setAsideAt)),
+    and(isNull(deliveries.confirmedAt), lt(deliveries.leaseUntil, now)),
+  );
+  const waitingGo = q
+    .select({ id: sends.id })
+    .from(sends)
+    .leftJoin(deliveries, delivery)
+    .where(and(reviewSends, eq(sends.kind, "go"), waiting));
+  const claimed = or(isNotNull(deliveries.confirmedAt), gte(deliveries.leaseUntil, now));
+  // A claim containing a go sets aside every approval in that claim, in either Send order.
+  const stillWaiting = and(eq(sends.revisionId, newest.id), notExists(waitingGo));
+  const stands = and(isNull(sends.setAsideAt), or(claimed, stillWaiting));
   const activity = await q
     .select({
       revisionId: sends.revisionId,
       sends: sql<number>`count(*) filter (where ${sends.kind} = 'go')`,
       approval: sql<ReviewRevision["approval"]>`case
-        when count(*) filter (where ${sends.kind} = 'approve' and ${sends.setAsideAt} is null) > 0 then 'approved'
+        when count(*) filter (where ${sends.kind} = 'approve' and ${stands}) > 0 then 'approved'
         when count(*) filter (where ${sends.kind} = 'approve') > 0 then 'set-aside'
         end`,
     })
     .from(sends)
+    .leftJoin(deliveries, delivery)
     .where(reviewSends)
     .groupBy(sends.revisionId);
   const sentComments = await q
@@ -845,7 +870,7 @@ export function reviewRoutes(app: Hono<AppEnv>, deps: AppDeps) {
           ...(intent ? [{ ...intent, role: "intent" }] : []),
           ...code.map((entry) => ({ ...entry, role: "code" })),
         ],
-        revisions: await reviewRevisions(ownerId, q, reviewId),
+        revisions: await reviewRevisions(ownerId, q, reviewId, deps.now()),
       });
     });
     return c.json(view);

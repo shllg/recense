@@ -145,7 +145,12 @@ export const ReviewRevision = z.object({
   sends: z.int().nonnegative().default(0),
   /** User comments carried by those Sends. */
   sentComments: z.int().nonnegative().default(0),
-  /** Approved if any approval stands, set-aside if all were set aside, null if never approved. */
+  /**
+   * "approved" if any approval still stands. A standing approval was delivered, has a live lease,
+   * or waits on the newest revision with no waiting go Send in the review. "set-aside" if every
+   * approval was set aside or superseded while waiting by a newer revision or any waiting go Send
+   * in the review. Null if the revision had no approvals.
+   */
   approval: z.enum(["approved", "set-aside"]).nullable().default(null),
 });
 export type ReviewRevision = z.infer<typeof ReviewRevision>;
