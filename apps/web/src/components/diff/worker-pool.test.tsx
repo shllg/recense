@@ -66,6 +66,7 @@ const revision: RevisionView = {
   base: null,
   head: null,
   main: "writeup",
+  viewedTopics: [],
   writeupEmpty: false,
   topics: [{ slug: "garden", title: "Plant a garden", summary: "A synthetic garden", importance: 1 }],
   files: ["seed.txt", "water.txt"].map((path, order) => ({

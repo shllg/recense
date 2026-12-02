@@ -88,6 +88,7 @@ test("migrations apply to an empty file and a second run applies nothing", async
       "tokens",
       "topics",
       "viewed_files",
+      "viewed_topics",
       "writeups",
     ]);
   } finally {

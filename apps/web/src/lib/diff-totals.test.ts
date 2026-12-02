@@ -87,6 +87,7 @@ test("the review is the sum of its topic totals, including unassigned files", ()
     base: null,
     head: null,
     main: null,
+    viewedTopics: [],
     writeupEmpty: true,
     topics: [
       { slug: "first", title: "First", importance: 10, summary: "" },

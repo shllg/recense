@@ -29,6 +29,7 @@ test("file order stays locked through a draft save and its review refresh", () =
     base: null,
     head: null,
     main: null,
+    viewedTopics: [],
     writeupEmpty: true,
     topics: [],
     files: [file("z.ts", 0), file("a.ts", 1)],
@@ -82,6 +83,7 @@ test("topic totals are ready before any file has been parsed", () => {
     base: null,
     head: null,
     main: null,
+    viewedTopics: [],
     writeupEmpty: true,
     topics: [{ slug: "first", title: "First", importance: 10, summary: "" }],
     files: [
@@ -137,6 +139,7 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
     base: null,
     head: null,
     main: null,
+    viewedTopics: [],
     writeupEmpty: true,
     files: [last, other, first, { ...file("doc.md", 3), role: "doc" }],
     topics: [
@@ -277,6 +280,7 @@ test("the saved file order applies to a fresh render of a different revision", (
     base: null,
     head: null,
     main: null,
+    viewedTopics: [],
     writeupEmpty: true,
     topics: [],
     files: [file("z.ts", 0), file("a.ts", 1)],

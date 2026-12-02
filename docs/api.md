@@ -118,7 +118,7 @@ a machine token reaches only reviews from its own instance.
 | GET | `/api/v1/reviews/:id` | Reviewer | Read a review. |
 | GET | `/api/v1/reviews/:id/revisions/:seq` | Reviewer | Read one revision. |
 | GET | `/api/v1/reviews/:id/revisions/:seq/download` | Reviewer | Download one offline HTML file, or a ZIP with docs selected by repeated `doc` parameters. Optional `comments=1` adds sent comments and replies; an HTML pub with comments downloads as a ZIP. Optional `diff=1` adds the code diff after the writeup. Optional `theme=dark`, `theme=light` or `theme=<name>` sets the look of files recense draws. |
-| PUT | `/api/v1/reviews/:id/viewed` | Reviewer | Mark or unmark diff files as viewed; return 204. |
+| PUT | `/api/v1/reviews/:id/viewed` | Reviewer | Mark or unmark topics and diff files as viewed (204). |
 | GET | `/api/v1/files/:fileId/old` | Reviewer | Read the old file side. |
 | GET | `/api/v1/files/:fileId/new` | Reviewer | Read the new file side. |
 | GET, HEAD | `/api/v1/files/:fileId/old/image` | Reviewer | Read the old image side. |
@@ -531,19 +531,24 @@ or invalid strings or URLs in their prelude are left out.
 A nested `image-set()` becomes `none`. Image functions containing `var()`, `env()` or `attr()`
 at any depth also become `none`.
 
-### Viewed files
+### Viewed files and topics
 
-`PUT /api/v1/reviews/:id/viewed` accepts `ViewedRequest = { revision, paths, viewed }` and returns
+`PUT /api/v1/reviews/:id/viewed` accepts `ViewedRequest = { revision, paths?, topics?, viewed }` and returns
 204. Only a reviewer session may call it, using the same `comment` scope as user comments.
 Agent and admin bearers receive `403 forbidden`; a reviewer credential used as a bearer is
 refused with `401 unauthorized`. Cookie writes require the allowed Origin as usual.
 
 `revision` is a positive safe integer sequence belonging to this review, including an older
-revision. `paths` contains 1 through `filesPerRevision` (10000) validated `FilePath` values;
-the normal `requestJsonBytes` (1048576 bytes) body limit also applies. Duplicate paths are
-applied once. A missing or foreign review gives `404 unknown_review`, and a revision absent
-from that review gives `404 not_found`. A path not in that revision's diff files gives
-`400 invalid_request`, like invalid targets when creating comments; the entire batch is refused.
+revision. `paths` defaults to an empty array and contains up to `filesPerRevision` (10000)
+validated `FilePath` values. Optional `topics` contains up to `topicsPerReview + 1` topic slugs.
+At least one path or topic is required. Duplicate paths and slugs are applied once. The normal
+`requestJsonBytes` (1048576 bytes) body limit applies.
+
+Each selected topic includes all its diff files. A topic must exist in the revision, including
+the generated Other changes group for diff files without a declared topic. An unknown slug or
+a path outside the revision's diff files refuses the whole batch with `400 invalid_request`.
+A missing or foreign review gives `404 unknown_review`, and a revision absent from that review
+gives `404 not_found`.
 Invalid bodies give `400 invalid_request`; oversized bodies give `413 too_large` before parsing.
 As with comment writes, a moved review gives `409 review_moved`.
 
@@ -556,6 +561,14 @@ the mark is viewed only on the sequence where it was made, and stale on every ot
 even with equal or null blob pairs. An absent side of an unflagged added/deleted text file is
 not untracked content and still uses the blob-pair rule. The stale indicator says “changed”
 and identifies the revision where it was viewed, without claiming when it changed.
+
+A topic mark covers its title, summary, attention, door, blast radius (scope and note), and set of
+diff paths. These fields also apply to Other changes. For a declared topic, the mark additionally
+covers its original `why`, `example` and `body` Markdown (each `null` when absent) and, sorted by
+path, each declared writeup image (an asset without a parent doc) whose path occurs in that Markdown,
+as its path and the SHA-256 of its bytes. Other changes covers no writeup content. A change to any covered value or a stale file makes the topic stale.
+Otherwise the topic stays viewed when every member file is viewed, including topics with no
+files. Unmarking a file removes its topic mark. Marking files individually never marks the topic.
 Viewed marks are reviewer state and are excluded from export and import. A successful PUT
 emits `viewed` with `{ reviewId }` only on the owner's event bus after the transaction commits.
 Clients batch invalidation of that review's revision queries through the existing live event
@@ -563,7 +576,7 @@ stream, including other tabs and devices. Only revision fetches write the revisi
 The initiating page overlays pending marks and successful writes until a fetch that started
 after the write settled resolves. Each settled write requests a refresh through the same
 batch as events. Errors drop their optimistic entry immediately and remain visible until
-dismissed or their affected paths are successfully marked again. Revision queries retain
+dismissed or their affected paths or topics are successfully marked again. Revision queries retain
 their normal focus behavior; no unconditional focus refetch is required.
 
 ### Settings
@@ -1063,9 +1076,12 @@ window alone, without Active's caps.
 Both are reviewer-only, as is the revision endpoint below.
 
 `GET /api/v1/reviews/:id/revisions/:seq` returns `RevisionView = { seq, base, head, main, writeupEmpty,
-topics: TopicMeta[], files: FileView[], writeup: RenderedWriteup, links: PublishLink[],
+topics: TopicMeta[], viewedTopics: ViewedTopic[], files: FileView[], writeup: RenderedWriteup, links: PublishLink[],
 repoUrl: string | null, issueRefs: IssueRef[], docs, threads: ThreadView[],
 changedBlocks: { blockId: BlockId, revision: number }[], changedSince?: number }`.
+`ViewedTopic = { slug, viewed: "viewed" | "stale", viewedOn }`, where `viewedOn` is the positive
+revision sequence when marked. Unmarked topics are omitted. Older servers may omit `viewedTopics`,
+which defaults to an empty array.
 An HTML doc optionally includes `changes: { parts: number, marks: { index: number, revision: number }[] }`.
 `parts` is the number of parts found by the server, at most `htmlPartsPerDoc` (10000).
 `marks` lists, in part order, the indexes whose IDs occur in `changedBlocks`, with each block's
@@ -1913,7 +1929,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `InboxItem.repo` | Nullable `Sha256`: exactly 64 lowercase hex characters, the published repository key, not the repository name |
 | `InboxItem.project` | Nullable, otherwise 1 through `titleChars` (200) characters |
 | `InboxItem.branch` | Nullable, otherwise 1 through `pathChars` (4096) characters, as in `PublishRequest` |
-| `RevisionView.topics` | `topicsPerReview + 1` (201): up to 200 declared topics plus the reserved Other changes entry, as in publish |
+| `RevisionView.topics`, `RevisionView.viewedTopics` | `topicsPerReview + 1` (201): up to 200 declared topics plus the reserved Other changes entry, as in publish |
 | `RevisionView.files`, `RevisionView.docs` | Each at most `filesPerRevision` (10000), the publish file limit |
 | `FileView.order` | Zero through `filesPerRevision - 1` (9999), the publisher's zero-based file-array index |
 | `RenderedWriteup.sections` | At most `13 + 3 * topicsPerReview` (613): thirteen fixed sections and Why/Example/Details for each writeup topic |
@@ -2368,8 +2384,10 @@ Attention is optional and holds the topic's risk. The app shows `critical` as Hi
 a security hole, money, or an outage), `review` as Medium (a common path can break, and users
 notice) and `skim` as Low (a rare path that tests cover, or a mechanical change). The words carry
 no colored fill; High is the only red one.
-Skim topics start folded in the writeup. Attention never changes order: `importance` alone sorts.
-When absent, attention stays absent in views and export/import, and the topic starts open.
+In the writeup, a viewed topic starts folded and a stale topic starts open, regardless of attention.
+An unmarked skim topic starts folded unless its writeup has a change marker. Other unmarked
+topics start open. `importance` alone sets topic order. When absent, attention stays absent in views
+and export/import.
 Door is `one-way` or `two-way`. The app shows it only as an Undo sentence: `two-way` as "Undo: a
 revert", `one-way` as "Undo: a revert is not enough". The recense-review skill no longer sets it; a
 topic names a repair or a step that cannot be undone in an **Undo:** line of its `why`.

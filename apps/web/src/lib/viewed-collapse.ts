@@ -1,8 +1,9 @@
-import type { RevisionView } from "@recense/contract";
+import type { RevisionView, ViewedRequest } from "@recense/contract";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type SetStateAction, useEffect, useMemo, useState } from "react";
 import { useViewedChanges } from "../api/mutations.ts";
 import { useReadOnlyReview } from "./read-only-review.ts";
+import { viewedTargets } from "./viewed-targets.ts";
 
 type Folds = {
   review: string;
@@ -15,6 +16,11 @@ type Folds = {
 /** In memory, per session: the phone unmounts the Diff tab, but a reader's folds outlive it. */
 const kept = new WeakMap<QueryClient, Map<string, Folds>>();
 
+function affectedFiles(revision: RevisionView, body: ViewedRequest) {
+  const { paths } = viewedTargets(revision, body);
+  return revision.files.filter((file) => file.role === "diff" && paths.has(file.path)).map((file) => file.id);
+}
+
 /** Server refetches update marks, never the reader's current fold choices. */
 export function useViewedCollapse(reviewId: string, revision: RevisionView) {
   const changes = useViewedChanges(reviewId);
@@ -26,8 +32,7 @@ export function useViewedCollapse(reviewId: string, revision: RevisionView) {
     const pending = new Map<number, Set<string>>();
     for (const change of changes) {
       if (change.body.revision !== revision.seq || change.status === "error") continue;
-      const paths = new Set(change.body.paths);
-      const ids = revision.files.filter((file) => file.role === "diff" && paths.has(file.path)).map((file) => file.id);
+      const ids = affectedFiles(revision, change.body);
       if (!change.body.viewed) {
         // Unmarking Viewed expands the file again.
         for (const id of ids) {
@@ -69,10 +74,7 @@ export function useViewedCollapse(reviewId: string, revision: RevisionView) {
       if (!next.seen.has(change.id)) {
         next.seen.add(change.id);
         if (change.status !== "error" && change.body.revision === revision.seq) {
-          const paths = new Set(change.body.paths);
-          const ids = revision.files
-            .filter((file) => file.role === "diff" && paths.has(file.path))
-            .map((file) => file.id);
+          const ids = affectedFiles(revision, change.body);
           if (change.body.viewed) next.pending.set(change.id, new Set(ids));
           else {
             // Unmarking Viewed expands the file again.

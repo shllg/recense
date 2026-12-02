@@ -31,6 +31,7 @@ import {
   threads,
   topics,
   viewedFiles,
+  viewedTopics,
   writeups,
 } from "../schema.ts";
 import { newestRevision, requireReview } from "./thread-access.ts";
@@ -238,6 +239,7 @@ export function deleteReview(ownerId: string, db: Db, reviewId: string, now: num
     await q.delete(sends).where(and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId)));
     await q.delete(deliveries).where(and(eq(deliveries.ownerId, ownerId), eq(deliveries.reviewId, reviewId)));
     await q.delete(threads).where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId)));
+    await q.delete(viewedTopics).where(and(eq(viewedTopics.ownerId, ownerId), eq(viewedTopics.reviewId, reviewId)));
     await q.delete(viewedFiles).where(and(eq(viewedFiles.ownerId, ownerId), eq(viewedFiles.reviewId, reviewId)));
     await q.delete(agentWaiters).where(and(eq(agentWaiters.ownerId, ownerId), eq(agentWaiters.reviewId, reviewId)));
     await q.delete(docAssets).where(and(eq(docAssets.ownerId, ownerId), inArray(docAssets.revisionId, revisionIds)));

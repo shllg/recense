@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { LIMITS, RevisionView } from "@recense/contract";
+import { LIMITS, OTHER_TOPIC, RevisionView, type WriteupInput } from "@recense/contract";
+import { HIGHLIGHT_FENCE_BYTES, HIGHLIGHT_RENDER_BYTES, renderWriteup } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { files, reviews, revisions, viewedFiles, writeups } from "../../db/schema.ts";
-import { createToken } from "../auth/tokens.ts";
+import { snapshot } from "../../cli/attach/bundle.ts";
+import { devices, files, reviews, revisions, topics, viewedFiles, viewedTopics, writeups } from "../../db/schema.ts";
+import { createToken, SESSION_MS } from "../auth/tokens.ts";
 import { error, mailboxFixture } from "../mailbox/test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
 let oldBlob: string, newBlob: string;
+const emptyWriteup: WriteupInput = { overview: "", tldr: "", decisions: null, topics: {} };
 beforeEach(async () => {
   f = await mailboxFixture();
   oldBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("before\n"), "text/plain");
@@ -20,9 +23,10 @@ afterEach(async () => {
   await f.cleanup();
 });
 async function seed(revisionId: string, ownerId = f.ownerId, change: Partial<typeof files.$inferInsert> = {}) {
-  const blob = await f.deps.blobs.put(ownerId, Buffer.from('{"sections":[]}'), "application/json");
+  const sourceBlob = await f.deps.blobs.put(ownerId, Buffer.from(JSON.stringify(emptyWriteup)), "application/json");
+  const renderedBlob = await f.deps.blobs.put(ownerId, Buffer.from('{"sections":[]}'), "application/json");
   await f.db.query(async (q) => {
-    await q.insert(writeups).values({ ownerId, revisionId, sourceBlob: blob, renderedBlob: blob });
+    await q.insert(writeups).values({ ownerId, revisionId, sourceBlob, renderedBlob });
     await q.insert(files).values({
       ownerId,
       revisionId,
@@ -328,4 +332,380 @@ test("viewed events reach only the owner's bus after commit, and refused PUTs em
   } finally {
     for (const stop of stops) stop();
   }
+});
+
+const topicMark = (
+  slugs = ["first"],
+  viewed = true,
+  revision = 1,
+  who: "reviewer" | "foreign" | "agent" = "reviewer",
+) => f.request(`/reviews/${f.reviewId}/viewed`, "PUT", { revision, topics: slugs, viewed }, who);
+
+async function topicRevision(
+  seq: number,
+  {
+    change = "",
+    otherPaths = ["c.ts"],
+    writeup,
+  }: { change?: string; otherPaths?: string[]; writeup?: WriteupInput } = {},
+) {
+  const ownerId = f.ownerId;
+  const revisionId = seq === 1 ? f.revisionId : await f.revision(seq);
+  if (seq !== 1) await seed(revisionId, ownerId, { newBlob: change === "file" ? oldBlob : newBlob });
+  const text = change === "word" ? "Read this" : "Read that";
+  const source = writeup ?? {
+    ...emptyWriteup,
+    topics: { first: { why: `[${text}](https://example.test/${change === "link target" ? "two" : "one"})` } },
+  };
+  const topic = {
+    slug: "first",
+    title: change === "title" ? "Changed title" : "First",
+    importance: 1,
+    summary: change === "summary" ? "Changed summary" : "Summary",
+  };
+  const rendered = await renderWriteup(source, [topic]);
+  const sourceBlob = await f.deps.blobs.put(ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+  const renderedBlob = await f.deps.blobs.put(ownerId, Buffer.from(JSON.stringify(rendered)), "application/json");
+  await f.db.query(async (q) => {
+    await q
+      .update(writeups)
+      .set({ sourceBlob, renderedBlob })
+      .where(and(eq(writeups.ownerId, ownerId), eq(writeups.revisionId, revisionId)));
+    await q.insert(topics).values({
+      ownerId,
+      revisionId,
+      ...topic,
+      attention: "review",
+      door: "two-way",
+      blastScope: "app",
+      blastNote: "One service",
+    });
+    await q
+      .update(files)
+      .set({ topicSlug: "first" })
+      .where(and(eq(files.ownerId, ownerId), eq(files.revisionId, revisionId)));
+    await q.insert(files).values(
+      ["b.ts", ...otherPaths].map((path, i) => ({
+        ownerId,
+        revisionId,
+        path,
+        topicSlug: (path === "b.ts" ? change !== "leave" : path === "c.ts" && change === "join") ? "first" : null,
+        role: "diff" as const,
+        ord: i + 1,
+        mediaType: "text/plain",
+        status: "modified" as const,
+        oldBlob,
+        newBlob: path === "c.ts" && change === "other file" ? oldBlob : newBlob,
+      })),
+    );
+  });
+  return { revisionId, sourceBlob };
+}
+
+test.each(["unchanged", "word", "link target", "title", "summary", "file", "join", "leave"])(
+  "topic progress follows %s across revisions while each file keeps its own mark",
+  async (change) => {
+    await topicRevision(1);
+    expect((await topicMark(["first", "first"])).status).toBe(204);
+    await topicRevision(2, { change });
+    const revision = await view(2);
+    expect(revision.viewedTopics).toEqual([
+      { slug: "first", viewedOn: 1, viewed: change === "unchanged" ? "viewed" : "stale" },
+    ]);
+    expect(revision.files.map((file) => file.viewed)).toEqual([
+      change === "file" ? "stale" : "viewed",
+      "viewed",
+      undefined,
+    ]);
+  },
+);
+
+test("unchanged topic code stays viewed when an earlier section spends the highlighting budget", async () => {
+  const writeup = { ...emptyWriteup, topics: { first: { why: "```ts\nconst value = 42;\n```" } } };
+  const codeHtml = (revision: RevisionView) =>
+    revision.writeup.sections.find((section) => section.key === "t-first-why")?.blocks[0]?.html;
+  await topicRevision(1, { writeup });
+  expect(codeHtml(await view())).toContain("shiki");
+  expect((await topicMark()).status).toBe(204);
+
+  // The renderer includes the trailing newline in each fence's byte count.
+  const fence = ["```ts", "x".repeat(HIGHLIGHT_FENCE_BYTES - 1), "```"].join("\n");
+  const overview = Array(HIGHLIGHT_RENDER_BYTES / HIGHLIGHT_FENCE_BYTES)
+    .fill(fence)
+    .join("\n\n");
+  await topicRevision(2, { writeup: { ...writeup, overview } });
+  const revision = await view(2);
+  expect(codeHtml(revision)).toContain("<pre><code>");
+  expect(revision.viewedTopics).toEqual([{ slug: "first", viewed: "viewed", viewedOn: 1 }]);
+});
+
+test("a revision without a writeup row is not_found for the view and for a topic mark", async () => {
+  await topicRevision(1);
+  expect((await topicMark()).status).toBe(204);
+  await f.db.query((q) =>
+    q.delete(writeups).where(and(eq(writeups.ownerId, f.ownerId), eq(writeups.revisionId, f.revisionId))),
+  );
+  expect((await f.request(`/reviews/${f.reviewId}/revisions/1`, "GET")).status).toBe(404);
+  expect((await topicMark()).status).toBe(404);
+});
+
+test("an omitted topic entry counts as empty topic content", async () => {
+  await topicRevision(1, { writeup: emptyWriteup });
+  expect((await topicMark()).status).toBe(204);
+  await topicRevision(2, { writeup: emptyWriteup });
+  for (const seq of [1, 2])
+    expect((await view(seq)).viewedTopics).toEqual([{ slug: "first", viewed: "viewed", viewedOn: 1 }]);
+});
+
+async function storeSource(revisionId: string, bytes: string) {
+  const sourceBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(bytes), "application/json");
+  await f.db.query((q) =>
+    q
+      .update(writeups)
+      .set({ sourceBlob })
+      .where(and(eq(writeups.ownerId, f.ownerId), eq(writeups.revisionId, revisionId))),
+  );
+}
+
+test("a stored source that fails the full schema but has readable topics still marks and views", async () => {
+  await topicRevision(1);
+  await storeSource(f.revisionId, JSON.stringify({ topics: { first: { why: "Read that" } } }));
+  expect((await topicMark()).status).toBe(204);
+  expect((await view()).viewedTopics).toEqual([{ slug: "first", viewed: "viewed", viewedOn: 1 }]);
+  await storeSource(f.revisionId, JSON.stringify({ topics: { first: { why: "Read other" } } }));
+  expect((await view()).viewedTopics).toEqual([{ slug: "first", viewed: "stale", viewedOn: 1 }]);
+});
+
+test("a stored source that is not JSON gives a view and a mark with absent topic content", async () => {
+  await topicRevision(1);
+  await storeSource(f.revisionId, "not json");
+  expect((await topicMark()).status).toBe(204);
+  expect((await view()).viewedTopics).toEqual([{ slug: "first", viewed: "viewed", viewedOn: 1 }]);
+});
+
+async function addMedia(revisionId: string, sha: string, path = "media/x.png", parentDocId: string | null = null) {
+  await f.db.query((q) =>
+    q.insert(files).values({
+      ownerId: f.ownerId,
+      revisionId,
+      path,
+      role: "asset",
+      ord: 90,
+      mediaType: "image/png",
+      status: "added",
+      newBlob: sha,
+      parentDocId,
+    }),
+  );
+}
+
+test("a topic image in a highlighted code block keeps the topic viewed when only the highlight budget changes", async () => {
+  const image = await f.deps.blobs.put(f.ownerId, Buffer.from("png-1"), "image/png");
+  const writeup = {
+    ...emptyWriteup,
+    topics: { first: { why: '<pre><code class="language-js"><img src="media/x.png">const x = 1;</code></pre>' } },
+  };
+  await topicRevision(1, { writeup });
+  await addMedia(f.revisionId, image);
+  expect((await topicMark()).status).toBe(204);
+  const fence = ["```ts", "x".repeat(HIGHLIGHT_FENCE_BYTES - 1), "```"].join("\n");
+  const overview = Array(HIGHLIGHT_RENDER_BYTES / HIGHLIGHT_FENCE_BYTES)
+    .fill(fence)
+    .join("\n\n");
+  const second = { ...writeup, overview };
+  await topicRevision(2, { writeup: second });
+  const revisionTwo = await f.db.read((q) =>
+    q
+      .select({ id: revisions.id })
+      .from(revisions)
+      .where(and(eq(revisions.ownerId, f.ownerId), eq(revisions.seq, 2)))
+      .get(),
+  );
+  await addMedia(revisionTwo?.id ?? "", image);
+  expect((await view(2)).viewedTopics).toEqual([{ slug: "first", viewed: "viewed", viewedOn: 1 }]);
+});
+
+test("new bytes behind a media path the topic names make it stale; a path it does not name do not", async () => {
+  const one = await f.deps.blobs.put(f.ownerId, Buffer.from("png-1"), "image/png");
+  const two = await f.deps.blobs.put(f.ownerId, Buffer.from("png-2"), "image/png");
+  const writeup = { ...emptyWriteup, topics: { first: { why: "![Shot](media/x.png)" } } };
+  await topicRevision(1, { writeup });
+  await addMedia(f.revisionId, one);
+  await addMedia(f.revisionId, one, "media/unused.png");
+  expect((await topicMark()).status).toBe(204);
+  const { revisionId } = await topicRevision(2, { writeup });
+  await addMedia(revisionId, one);
+  await addMedia(revisionId, two, "media/unused.png");
+  expect((await view(2)).viewedTopics).toEqual([{ slug: "first", viewed: "viewed", viewedOn: 1 }]);
+  const third = await topicRevision(3, { writeup });
+  await addMedia(third.revisionId, two);
+  await addMedia(third.revisionId, one, "media/unused.png");
+  expect((await view(3)).viewedTopics).toEqual([{ slug: "first", viewed: "stale", viewedOn: 1 }]);
+});
+
+test("the revision reads the writeup source only when comparing a declared topic mark", async () => {
+  const { sourceBlob } = await topicRevision(1);
+  const get = vi.spyOn(f.deps.blobs, "get");
+  await view();
+  expect(get).not.toHaveBeenCalledWith(f.ownerId, sourceBlob, expect.anything());
+  expect((await topicMark()).status).toBe(204);
+  get.mockClear();
+  await view();
+  expect(get).toHaveBeenCalledWith(f.ownerId, sourceBlob, expect.anything());
+});
+
+test("a summary change alone makes Other changes stale while its files stay viewed", async () => {
+  for (const seq of [1, 2]) {
+    const { revisionId } = await topicRevision(seq);
+    await f.db.query((q) =>
+      q.insert(topics).values({
+        ...OTHER_TOPIC,
+        ownerId: f.ownerId,
+        revisionId,
+        importance: 100,
+        summary: seq === 1 ? "Original" : "Updated",
+      }),
+    );
+    if (seq === 1) {
+      expect((await topicMark(["other"])).status).toBe(204);
+      expect((await view()).viewedTopics).toEqual([{ slug: "other", viewed: "viewed", viewedOn: 1 }]);
+    }
+  }
+  const revision = await view(2);
+  expect(revision.viewedTopics).toEqual([{ slug: "other", viewed: "stale", viewedOn: 1 }]);
+  expect(revision.files.find((file) => file.path === "c.ts")?.viewed).toBe("viewed");
+});
+
+test.each(["other file", "add", "join"])("Other changes goes stale after %s", async (change) => {
+  await topicRevision(1, { otherPaths: ["c.ts", "d.ts"] });
+  expect((await topicMark(["other"])).status).toBe(204);
+  await topicRevision(2, { change, otherPaths: change === "add" ? ["c.ts", "d.ts", "e.ts"] : ["c.ts", "d.ts"] });
+  const revision = await view(2);
+  expect(revision.viewedTopics).toEqual([{ slug: "other", viewed: "stale", viewedOn: 1 }]);
+  const other = revision.files.filter((file) => file.topic !== "first");
+  expect(other.map(({ path, viewed }) => [path, viewed])).toEqual([
+    ...(change === "join" ? [] : [["c.ts", change === "other file" ? "stale" : "viewed"]]),
+    ["d.ts", "viewed"],
+    ...(change === "add" ? [["e.ts", undefined]] : []),
+  ]);
+});
+
+test("a review binned while its topic writeup is being read refuses the prepared marks", async () => {
+  await topicRevision(1);
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const get = f.deps.blobs.get.bind(f.deps.blobs);
+  vi.spyOn(f.deps.blobs, "get").mockImplementationOnce(async (...args) => {
+    started.resolve();
+    await resume.promise;
+    return get(...args);
+  });
+  const transaction = vi.spyOn(f.db, "transaction");
+  const pending = topicMark();
+  try {
+    await started.promise;
+    expect(transaction).not.toHaveBeenCalled();
+    await f.db.transaction((q) =>
+      q
+        .update(reviews)
+        .set({ binnedAt: f.deps.now() })
+        .where(and(eq(reviews.ownerId, f.ownerId), eq(reviews.id, f.reviewId))),
+    );
+  } finally {
+    resume.resolve();
+    await pending;
+  }
+  await error(await pending, 409, "review_in_bin");
+  expect(await marks()).toEqual([]);
+});
+
+test("topic marks are shared with a second reviewer device and unmark atomically with files", async () => {
+  await topicRevision(1);
+  expect((await topicMark()).status).toBe(204);
+  const deviceId = randomUUID();
+  await f.db.query((q) =>
+    q.insert(devices).values({ id: deviceId, ownerId: f.ownerId, kind: "browser", name: "Second" }),
+  );
+  const now = f.deps.now();
+  const token = await createToken(f.db, f.ownerId, "reviewer", { deviceId, now, expiresAt: now + SESSION_MS });
+  const response = await f.app.request(`${f.deps.config.baseUrl}/api/v1/reviews/${f.reviewId}/revisions/1`, {
+    headers: { Host: "127.0.0.1:3636", Cookie: `recense_session=${token.secret}` },
+  });
+  const seen = RevisionView.parse(await response.json());
+  expect(seen.viewedTopics).toEqual([{ slug: "first", viewed: "viewed", viewedOn: 1 }]);
+  expect(seen.files.map((file) => file.viewed)).toEqual(["viewed", "viewed", undefined]);
+  expect((await mark(false)).status).toBe(204);
+  expect((await view()).viewedTopics).toEqual([]);
+  expect((await mark()).status).toBe(204);
+  expect((await view()).viewedTopics).toEqual([]);
+  expect((await topicMark(["first", "other"])).status).toBe(204);
+  expect((await topicMark(["first"], false)).status).toBe(204);
+  const other = await view();
+  expect(other.viewedTopics).toEqual([{ slug: "other", viewed: "viewed", viewedOn: 1 }]);
+  expect(other.files.map((file) => file.viewed)).toEqual([undefined, undefined, "viewed"]);
+});
+
+test("invalid or unauthorized topic writes refuse the entire batch", async () => {
+  await error(await topicMark(["other", "missing"]), 400, "invalid_request");
+  await error(await topicMark(["other"], true, 1, "foreign"), 404, "unknown_review");
+  await error(await topicMark(["other"], true, 1, "agent"), 403, "forbidden");
+  await error(
+    await f.request(`/reviews/${f.reviewId}/viewed`, "PUT", {
+      topics: ["other"],
+      paths: ["missing"],
+      revision: 1,
+      viewed: true,
+    }),
+    400,
+    "invalid_request",
+  );
+  expect((await view()).viewedTopics).toEqual([]);
+  expect(await marks()).toEqual([]);
+});
+
+test("review deletion removes topic marks", async () => {
+  expect((await topicMark(["other"])).status).toBe(204);
+  expect((await view()).viewedTopics).toHaveLength(1);
+  expect((await f.request(`/reviews/${f.reviewId}`, "DELETE")).status).toBe(204);
+  expect(
+    await f.db.read((q) =>
+      q
+        .select()
+        .from(viewedTopics)
+        .where(and(eq(viewedTopics.ownerId, f.ownerId), eq(viewedTopics.reviewId, f.reviewId))),
+    ),
+  ).toEqual([]);
+  await f.blobCleanup();
+});
+
+test("export omits reviewer marks", async () => {
+  expect((await topicMark(["other"])).status).toBe(204);
+  const bundle = await f.db.transaction((q) =>
+    snapshot(q, f.ownerId, f.instanceId, f.reviewId, "https://example.test", f.deps.now(), true),
+  );
+  expect(bundle.kind).toBe("bundle");
+  if (bundle.kind === "bundle") expect(bundle.json).not.toMatch(/viewed|digest/);
+});
+
+test("Other and an empty declared topic mark independently", async () => {
+  await topicRevision(1);
+  await f.db.query((q) =>
+    q.insert(topics).values({
+      ownerId: f.ownerId,
+      revisionId: f.revisionId,
+      slug: "empty",
+      title: "Empty",
+      importance: 2,
+      summary: "",
+    }),
+  );
+  expect((await topicMark(["other", "empty"])).status).toBe(204);
+  const marked = await view();
+  expect(marked.viewedTopics.map(({ slug, viewed }) => [slug, viewed]).sort()).toEqual([
+    ["empty", "viewed"],
+    ["other", "viewed"],
+  ]);
+  expect(marked.files.map((file) => file.viewed)).toEqual([undefined, undefined, "viewed"]);
+  await topicRevision(2);
+  expect((await view(2)).viewedTopics).toEqual([{ slug: "other", viewed: "viewed", viewedOn: 1 }]);
 });

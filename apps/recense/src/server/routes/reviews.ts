@@ -4,6 +4,7 @@ import {
   type HtmlDocChanges,
   InboxList,
   LIMITS,
+  OTHER_TOPIC,
   PublishMeta,
   ReviewView,
   RevisionView,
@@ -11,7 +12,7 @@ import {
   type ThreadView,
   wireHtmlLook,
 } from "@recense/contract";
-import { blockHash } from "@recense/core";
+import { blockHash, topicDigest } from "@recense/core";
 import {
   and,
   asc,
@@ -35,7 +36,9 @@ import {
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
 import { listGroups } from "../../db/repo/groups.ts";
+import { topicView } from "../../db/repo/reviews.ts";
 import { snoozeInEffect } from "../../db/repo/snooze.ts";
+import { readTopicMedia, readTopicSources, viewedGroups } from "../../db/repo/viewed.ts";
 import {
   agentNotes,
   agentWaiters,
@@ -56,6 +59,7 @@ import {
   threads,
   topics,
   viewedFiles,
+  viewedTopics,
   writeups,
 } from "../../db/schema.ts";
 import type { AppDeps } from "../app.ts";
@@ -72,20 +76,6 @@ export function publishMeta(rendered: unknown) {
   return meta.success
     ? { links: meta.data.links ?? [], repoUrl: meta.data.repoUrl ?? null, issueRefs: meta.data.issueRefs ?? [] }
     : {};
-}
-
-export function topicView(topic: typeof topics.$inferSelect) {
-  return {
-    slug: topic.slug,
-    title: topic.title,
-    importance: topic.importance,
-    summary: topic.summary,
-    ...(topic.attention === null ? {} : { attention: topic.attention }),
-    ...(topic.door === null ? {} : { door: topic.door }),
-    ...(topic.blastScope === null || topic.blastNote === null
-      ? {}
-      : { blastRadius: { scope: topic.blastScope, note: topic.blastNote } }),
-  };
 }
 
 /** Counts use one grouped query per kind, independent of the number of inbox rows. */
@@ -465,8 +455,18 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .where(and(eq(topics.ownerId, ownerId), eq(topics.revisionId, revisionId)))
     .orderBy(topics.importance, sql`${topics}.rowid`)
     .all();
+  const topicMarks = await q
+    .select({ slug: viewedTopics.slug, digest: viewedTopics.digest, revisionSeq: viewedTopics.revisionSeq })
+    .from(viewedTopics)
+    .where(
+      and(
+        eq(viewedTopics.ownerId, ownerId),
+        eq(viewedTopics.reviewId, reviewId),
+        inArray(viewedTopics.slug, [...topicRows.map((row) => row.slug), OTHER_TOPIC.slug]),
+      ),
+    );
   const writeup = await q
-    .select({ hash: writeups.renderedBlob })
+    .select({ source: writeups.sourceBlob, rendered: writeups.renderedBlob })
     .from(writeups)
     .where(and(eq(writeups.ownerId, ownerId), eq(writeups.revisionId, revisionId)))
     .get();
@@ -476,7 +476,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     return JSON.parse(new TextDecoder().decode(bytes));
   };
   if (!writeup) throw new ApiError("not_found");
-  const rendered = await readJson(writeup.hash);
+  const rendered = await readJson(writeup.rendered);
   const htmlDocIds = fileRows
     .filter((file) => file.role === "doc" && file.mediaType === "text/html")
     .map((file) => file.id);
@@ -643,7 +643,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     }
     htmlChanges.set(file.path, { parts: file.parts.length, marks });
   }
-  return RevisionView.parse({
+  const view = RevisionView.parse({
     seq,
     base: revision.base,
     head: revision.head,
@@ -705,6 +705,29 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     changedBlocks: changed,
     changedSince: Math.max(lastSend?.seq ?? 0, 1),
   });
+  if (topicMarks.length) {
+    const declared = topicMarks.some((mark) => mark.slug !== OTHER_TOPIC.slug);
+    const sources = declared ? await readTopicSources(ownerId, q, deps.blobs, writeup.source) : undefined;
+    const media = declared ? await readTopicMedia(ownerId, q, revisionId) : [];
+    const groups = viewedGroups(
+      view.topics,
+      view.files.filter((file) => file.role === "diff"),
+    );
+    for (const mark of topicMarks) {
+      const group = groups.get(mark.slug);
+      if (!group) continue;
+      const digest = await topicDigest(
+        group.topic,
+        sources?.[mark.slug],
+        media,
+        group.files.map((file) => file.path),
+      );
+      const stale = digest !== mark.digest || group.files.some((file) => file.viewed === "stale");
+      if (stale || group.files.every((file) => file.viewed === "viewed"))
+        view.viewedTopics.push({ slug: mark.slug, viewed: stale ? "stale" : "viewed", viewedOn: mark.revisionSeq });
+    }
+  }
+  return view;
 }
 
 /** A direct read refuses a binned review unless it is a moved copy. */

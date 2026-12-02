@@ -374,5 +374,16 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "CREATE UNIQUE INDEX `diff_images_owner_id_unique` ON `diff_images` (`owner_id`,`id`);",
       "CREATE UNIQUE INDEX `diff_images_owner_file_side_unique` ON `diff_images` (`owner_id`,`file_id`,`side`);"
     ]
+  },
+  {
+    "tag": "0031_absent_apocalypse",
+    "when": 1796144432954,
+    "hash": "4c05e45757d2b2e113d89ed7733f7ef686596aa5fe2e1f5a908385bb2f9c9d8b",
+    "statements": [
+      "CREATE TABLE `viewed_topics` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`owner_id` text NOT NULL,\n\t`review_id` text NOT NULL,\n\t`slug` text NOT NULL,\n\t`revision_seq` integer NOT NULL,\n\t`digest` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`) REFERENCES `reviews`(`owner_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tCONSTRAINT \"viewed_topics_revision_seq_positive\" CHECK(\"viewed_topics\".\"revision_seq\" > 0)\n);",
+      "CREATE INDEX `viewed_topics_owner_idx` ON `viewed_topics` (`owner_id`);",
+      "CREATE UNIQUE INDEX `viewed_topics_owner_id_unique` ON `viewed_topics` (`owner_id`,`id`);",
+      "CREATE UNIQUE INDEX `viewed_topics_owner_review_slug_unique` ON `viewed_topics` (`owner_id`,`review_id`,`slug`);"
+    ]
   }
 ];

@@ -31,6 +31,7 @@ import {
 import { and, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
+import { topicView } from "../../db/repo/reviews.ts";
 import {
   blobs,
   comments,
@@ -55,7 +56,7 @@ import { mediaAsset } from "../media.ts";
 import { type WorkerExecutor, workerExecutor } from "../publish/executor.ts";
 import { readThemeForRequest } from "../theme-reads.ts";
 import { commentHtml } from "./comment-html.ts";
-import { publishMeta, topicView } from "./reviews.ts";
+import { publishMeta } from "./reviews.ts";
 
 export const DOWNLOAD_DIFF_BUDGET_MS = 20_000;
 const DOWNLOAD_DIFF_RENDER_MS = 10_000;

@@ -1,14 +1,17 @@
-import type { RevisionView, ViewedRequest } from "@recense/contract";
+import { OTHER_TOPIC, type RevisionView, type ViewedRequest } from "@recense/contract";
 import type { QueryClient } from "@tanstack/react-query";
 
 export type ViewedChange = {
   id: number;
   reviewId: string;
   body: ViewedRequest;
+  paths: ReadonlySet<string>;
+  topics: ReadonlySet<string>;
   status: "pending" | "success" | "error";
   settled?: number;
   error?: Error;
   failedPaths?: string[];
+  failedTopics?: { slug: string; title: string }[];
 };
 
 const stores = new WeakMap<QueryClient, ReturnType<typeof createStore>>();
@@ -16,6 +19,8 @@ function createStore(client: QueryClient) {
   let clock = 0;
   let changes: ViewedChange[] = [];
   const listeners = new Set<() => void>();
+  // A confirmed action can outlive both its optimistic entry and the mounted review.
+  const topicActions = new Map<string, Map<string, number>>();
   const completed = new Map<string, number>();
   const publish = (next: ViewedChange[]) => {
     changes = next;
@@ -48,16 +53,39 @@ function createStore(client: QueryClient) {
       };
     },
     snapshot: () => changes,
-    start(reviewId: string, body: ViewedRequest) {
+    topicActions(reviewId: string, revision: number) {
+      return topicActions.get(`${reviewId}:${revision}`);
+    },
+    start(
+      reviewId: string,
+      body: ViewedRequest,
+      targets = { paths: new Set(body.paths), topics: new Set(body.topics) },
+    ) {
       const id = ++clock;
-      publish([...changes, { id, reviewId, body, status: "pending" }]);
+      publish([...changes, { id, reviewId, body, ...targets, status: "pending" }]);
       return id;
     },
     settle(id: number, error: Error | null) {
       const current = changes.find((change) => change.id === id);
       if (!current) return;
       const settled = ++clock;
-      const paths = new Set(current.body.paths);
+      if (!error && current.topics.size) {
+        const key = `${current.reviewId}:${current.body.revision}`;
+        const actions = topicActions.get(key) ?? new Map<string, number>();
+        for (const slug of current.topics) actions.set(slug, id);
+        topicActions.set(key, actions);
+      }
+      const revision =
+        error && client.getQueryData<RevisionView>(["revision", current.reviewId, current.body.revision]);
+      const failedTopics = error
+        ? current.body.topics?.map((slug) => ({
+            slug,
+            title:
+              slug === OTHER_TOPIC.slug
+                ? OTHER_TOPIC.title
+                : (revision?.topics.find((topic) => topic.slug === slug)?.title ?? slug),
+          }))
+        : undefined;
       publish(
         changes.flatMap((change) => {
           if (change.id === id)
@@ -66,12 +94,13 @@ function createStore(client: QueryClient) {
                 ...change,
                 settled,
                 status: error ? ("error" as const) : ("success" as const),
-                ...(error ? { error, failedPaths: change.body.paths } : {}),
+                ...(error ? { error, failedPaths: change.body.paths, failedTopics } : {}),
               },
             ];
           if (!error && change.reviewId === current.reviewId && change.id < id && change.status === "error") {
-            const failedPaths = change.failedPaths?.filter((path) => !paths.has(path)) ?? [];
-            return failedPaths.length ? [{ ...change, failedPaths }] : [];
+            const failedPaths = change.failedPaths?.filter((path) => !current.paths.has(path)) ?? [];
+            const failedTopics = change.failedTopics?.filter((topic) => !current.topics.has(topic.slug)) ?? [];
+            return failedPaths.length || failedTopics.length ? [{ ...change, failedPaths, failedTopics }] : [];
           }
           return [change];
         }),

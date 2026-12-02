@@ -11,7 +11,7 @@ import { ThreadCount } from "../diff/ThreadCount.tsx";
 import { resolveFile } from "../diff/targets.ts";
 import { TopicRank } from "../status/TopicRank.tsx";
 import { SegmentedControl } from "../ui/SegmentedControl.tsx";
-import { ViewedMark } from "./ViewedMark.tsx";
+import { TopicViewedMark, ViewedMark } from "./ViewedMark.tsx";
 
 export function FilesView({
   revision,
@@ -94,7 +94,6 @@ export function FilesView({
       ) : (
         [...groups.values()].map(({ topic, files }) => {
           const done = files.filter((file) => file.viewed === "viewed").length;
-          const all = files.length > 0 && done === files.length;
           const rank = ranks.get(topic.slug);
           const title = topic.slug === OTHER_TOPIC.slug ? "Other files" : topic.title;
           return (
@@ -106,17 +105,7 @@ export function FilesView({
                 <span className="em-files-group__count">
                   {done}/{files.length}
                 </span>
-                <ViewedMark
-                  state={all ? "viewed" : undefined}
-                  label={`topic ${title}`}
-                  disabled={!files.length}
-                  onToggle={() =>
-                    onViewed(
-                      files.map((file) => file.path),
-                      !all,
-                    )
-                  }
-                />
+                <TopicViewedMark slug={topic.slug} title={title} />
               </div>
               {files.map((file) => (
                 <FileRow

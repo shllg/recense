@@ -400,6 +400,25 @@ export const viewedFiles = sqliteTable(
   ],
 );
 
+export const viewedTopics = sqliteTable(
+  "viewed_topics",
+  {
+    id: id(),
+    ownerId: ownerId(),
+    reviewId: text("review_id").notNull(),
+    slug: text("slug").notNull(),
+    revisionSeq: integer("revision_seq").notNull(),
+    digest: text("digest").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    ...owned("viewed_topics", t),
+    unique("viewed_topics_owner_review_slug_unique").on(t.ownerId, t.reviewId, t.slug),
+    foreignKey({ columns: [t.ownerId, t.reviewId], foreignColumns: [reviews.ownerId, reviews.id] }),
+    check("viewed_topics_revision_seq_positive", sql`${t.revisionSeq} > 0`),
+  ],
+);
+
 export const docAssets = sqliteTable(
   "doc_assets",
   {

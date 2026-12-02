@@ -418,6 +418,7 @@ beforeEach(() => {
       base: null,
       head: null,
       main: null,
+      viewedTopics: [],
       writeupEmpty: true,
       writeup: { sections: [] },
       docs: [],

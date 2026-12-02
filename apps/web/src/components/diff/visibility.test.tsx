@@ -141,6 +141,7 @@ const revision = (files: FileView[], threads: ThreadView[], title = "Topic"): Re
   base: null,
   head: null,
   main: null,
+  viewedTopics: [],
   writeupEmpty: false,
   files,
   threads,

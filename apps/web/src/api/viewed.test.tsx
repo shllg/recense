@@ -13,6 +13,7 @@ const initial: RevisionView = {
   base: null,
   head: null,
   main: null,
+  viewedTopics: [],
   writeupEmpty: true,
   topics: [],
   docs: [],

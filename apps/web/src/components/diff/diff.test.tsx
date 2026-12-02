@@ -104,6 +104,7 @@ const revision = (files: FileView[], values: Partial<RevisionView> = {}): Revisi
   base: null,
   head: null,
   main: null,
+  viewedTopics: [],
   writeupEmpty: false,
   topics: [{ slug: "first", title: "First", importance: 10, summary: "Synthetic summary" }],
   files,

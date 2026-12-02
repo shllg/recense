@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, MessageSquarePlus } from "lucide-react";
 import {
   createContext,
   type ReactNode,
+  use,
   useCallback,
   useContext,
   useEffect,
@@ -12,6 +13,8 @@ import {
 import { plural } from "../../lib/count.ts";
 import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { TopicProgress } from "../../lib/topic-folds.ts";
+import { TopicViewedMark } from "../files/ViewedMark.tsx";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { TopicRank } from "../status/TopicRank.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -57,9 +60,17 @@ export function ReadingGroup({
   const root = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const folds = useContext(ReadingFoldContext);
-  const foldKey = JSON.stringify([folds?.reviewId, folds?.revision, group.key]);
-  const defaultOpen =
-    group.presentation === "glossary" ? false : changedIn !== undefined || group.topic?.attention !== "skim";
+  const progress = use(TopicProgress);
+  const topicFold = group.topic && progress?.defaults.get(group.topic.slug);
+  const foldKey = JSON.stringify([
+    folds?.reviewId,
+    folds?.revision,
+    group.key,
+    ...(topicFold?.action === undefined ? [] : [topicFold.action]),
+  ]);
+  const defaultOpen = topicFold
+    ? !topicFold.collapsed
+    : group.presentation !== "glossary" && (changedIn !== undefined || group.topic?.attention !== "skim");
   const [choice, setChoice] = useState({ open: defaultOpen });
   // Read the active entry during render; switching fold maps needs no extra render cycle.
   const open = folds ? (folds.choices.get(foldKey) ?? defaultOpen) : choice.open;
@@ -137,6 +148,7 @@ export function ReadingGroup({
         </span>
       )}
       {group.topic && !open && changedIn !== undefined && <ChangedMarker level={level} revision={changedIn} />}
+      {group.topic && <TopicViewedMark slug={group.topic.slug} title={group.topic.title} showLabel />}
       {group.action}
       {!readOnly && group.topic && (
         <IconButton

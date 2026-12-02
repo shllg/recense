@@ -58,6 +58,7 @@ const diffFile: FileView = {
   hasNew: false,
 };
 const revision = {
+  viewedTopics: [],
   seq: 1,
   base: null,
   head: null,
@@ -4129,47 +4130,209 @@ test.each(["diff file header", "Files tab"])("stale viewed mark in the %s can be
   );
 });
 
-test("topic viewed box sends every file in one request and marks them all", async () => {
+function mockTopicProgress(initial?: "stale" | "viewed") {
+  layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
   const fallback = fetchMock.getMockImplementation();
   const paths = ["new.txt", "second.txt"];
-  let viewed = false;
+  let topic = initial;
+  const marked = new Set(initial ? paths : []);
   fetchMock.mockImplementation(async (path, init) => {
     if (path.endsWith("/viewed")) {
-      viewed = JSON.parse(String(init?.body)).viewed;
+      const body = JSON.parse(String(init?.body));
+      const selected: string[] = body.topics?.includes("topic") ? paths : body.paths;
+      if (body.topics?.length || !body.viewed) topic = body.viewed ? "viewed" : undefined;
+      for (const file of selected) {
+        if (body.viewed) marked.add(file);
+        else marked.delete(file);
+      }
       return new Response(null, { status: 204 });
     }
     if (path.includes("/revisions/"))
       return Response.json({
         ...revision,
         topics: [{ slug: "topic", title: "Topic", summary: "", importance: 1 }],
+        viewedTopics: topic ? [{ slug: "topic", viewed: topic, viewedOn: 1 }] : [],
+        writeup: {
+          sections: [
+            {
+              key: "t-topic-why",
+              topic: "topic",
+              label: "Why",
+              blocks: [
+                {
+                  section: "t-topic-why",
+                  kind: "paragraph",
+                  id: "t-topic-why-12345678",
+                  text: "Read this",
+                  html: "<p>Read this</p>",
+                },
+              ],
+            },
+          ],
+        },
         files: paths.map((path, index) => ({
           ...diffFile,
           id: index ? "44444444-4444-4444-8444-444444444444" : diffFile.id,
           path,
           order: index,
-          ...(viewed ? { viewed: "viewed", viewedOn: 1 } : {}),
+          ...(marked.has(path) ? { viewed: "viewed", viewedOn: 1 } : {}),
         })),
       });
     return fallback?.(path, init) as Promise<Response>;
   });
-  mount(`/r/${id}?tab=files`);
-  fireEvent.click(await screen.findByRole("button", { name: "Mark topic Topic as viewed" }));
+}
+
+test.each(["diff", "writeup", "files"])("marking a topic in %s folds the diff and writeup", async (surface) => {
+  mockTopicProgress();
+  mount(`/r/${id}?tab=${surface === "files" ? "files" : "writeup"}`);
+  const diff = within(await screen.findByRole("region", { name: "Topic Topic" }));
+  const reading = within(await screen.findByTestId("reading-pane"));
+  const button = await (surface === "diff" ? diff : reading).findByRole("button", {
+    name: "Mark topic Topic as viewed",
+  });
+  fireEvent.click(button);
   await screen.findByRole("tab", { name: "Files 2/2" });
-  expect(fetchMock.mock.calls.filter(([path]) => path.endsWith("/viewed"))).toHaveLength(1);
   expect(fetchMock).toHaveBeenCalledWith(
     `/api/v1/reviews/${id}/viewed`,
-    expect.objectContaining({ method: "PUT", body: JSON.stringify({ revision: 1, paths, viewed: true }) }),
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ revision: 1, paths: [], topics: ["topic"], viewed: true }),
+    }),
   );
-  const toggle = screen.getByRole("button", { name: "Unmark topic Topic as viewed" });
-  await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
-  fireEvent.click(toggle);
+  expect(diff.getByRole("button", { name: "Expand topic" })).toBeTruthy();
+  if (surface === "files") fireEvent.click(screen.getByRole("tab", { name: "Writeup" }));
+  const fold = await reading.findByRole("button", { name: "Topic 1: Topic" });
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(fold);
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(diff.getByRole("button", { name: "Expand topic" }));
+  expect(diff.getByRole("button", { name: "Unmark new.txt as viewed" })).toBeTruthy();
+  fireEvent.click(fold);
+  fireEvent.click(diff.getByRole("button", { name: "Collapse topic" }));
+  fireEvent.click(reading.getByRole("button", { name: "Unmark topic Topic as viewed" }));
   await screen.findByRole("tab", { name: "Files 0/2" });
-  await waitFor(() =>
-    expect(fetchMock).toHaveBeenCalledWith(
-      `/api/v1/reviews/${id}/viewed`,
-      expect.objectContaining({ body: JSON.stringify({ revision: 1, paths, viewed: false }) }),
-    ),
-  );
+  expect(diff.getByRole("button", { name: "Collapse topic" })).toBeTruthy();
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+});
+
+test.each([true, false])(
+  "only manual folds made after a confirmed viewed=%s action survive remount",
+  async (viewed) => {
+    mockTopicProgress(viewed ? undefined : "viewed");
+    const url = `/r/${id}?tab=writeup`;
+    const pane = async () => within(await screen.findByRole("region", { name: "Topic Topic" }));
+    const before = viewed ? "Collapse topic" : "Expand topic";
+    const after = viewed ? "Expand topic" : "Collapse topic";
+    const first = mount(url);
+    const diff = await pane();
+    fireEvent.click(diff.getByRole("button", { name: before }));
+    fireEvent.click(diff.getByRole("button", { name: after }));
+    fireEvent.click(diff.getByRole("button", { name: `${viewed ? "Mark" : "Unmark"} topic Topic as viewed` }));
+    await waitFor(() =>
+      expect(client.getQueryData<RevisionView>(["revision", id, 1])?.viewedTopics).toEqual(
+        viewed ? [{ slug: "topic", viewed: "viewed", viewedOn: 1 }] : [],
+      ),
+    );
+    first.unmount();
+
+    const second = mount(url);
+    const returned = await pane();
+    fireEvent.click(returned.getByRole("button", { name: after }));
+    second.unmount();
+
+    mount(url);
+    expect((await pane()).getByRole("button", { name: before })).toBeTruthy();
+  },
+);
+
+test("marking a topic clears a failed mark for one of its files", async () => {
+  mockTopicProgress();
+  const server = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path.endsWith("/viewed") && JSON.parse(String(init?.body)).paths.includes("new.txt"))
+      return Response.json({ error: { code: "invalid_request", message: "Failed to save." } }, { status: 400 });
+    return server?.(path, init) as Promise<Response>;
+  });
+  mount(`/r/${id}?tab=files`);
+  const files = within(await screen.findByRole("region", { name: "Topic" }));
+  fireEvent.click(await files.findByRole("button", { name: "Mark new.txt as viewed" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("new.txt");
+  fireEvent.click(files.getByRole("button", { name: "Mark topic Topic as viewed" }));
+  await screen.findByRole("tab", { name: "Files 2/2" });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("a failed mark for the generated diff topic names Other changes", async () => {
+  layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
+  const server = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path.endsWith("/viewed"))
+      return Response.json({ error: { code: "invalid_request", message: "Failed to save." } }, { status: 400 });
+    return server?.(path, init) as Promise<Response>;
+  });
+  mount(`/r/${id}`);
+  const diff = within(await screen.findByRole("region", { name: "Topic Other changes" }));
+  fireEvent.click(diff.getByRole("button", { name: "Mark topic Other changes as viewed" }));
+  expect(within(await screen.findByRole("alert")).getByText("Other changes")).toBeTruthy();
+});
+
+test.each([true, false])("pending topic folds settle with success=%s and respect manual choices", async (success) => {
+  mockTopicProgress();
+  const respond = Promise.withResolvers<void>();
+  const server = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path.endsWith("/viewed")) {
+      await respond.promise;
+      if (!success)
+        return Response.json({ error: { code: "invalid_request", message: "Failed to save." } }, { status: 400 });
+    }
+    return server?.(path, init) as Promise<Response>;
+  });
+  mount(`/r/${id}?tab=writeup`);
+  const diff = within(await screen.findByRole("region", { name: "Topic Topic" }));
+  const reading = within(await screen.findByTestId("reading-pane"));
+  const fold = await reading.findByRole("button", { name: "Topic 1: Topic" });
+  fireEvent.click(diff.getByRole("button", { name: "Mark topic Topic as viewed" }));
+  await screen.findByRole("tab", { name: "Files 2/2" });
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+  const expand = diff.getByRole("button", { name: "Expand topic" });
+  if (success) {
+    fireEvent.click(expand);
+    fireEvent.click(fold);
+  }
+  await act(async () => respond.resolve());
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ["revision", id] });
+  });
+  expect(diff.getByRole("button", { name: "Collapse topic" })).toBeTruthy();
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+  if (!success) expect(within(screen.getByRole("alert")).getByText("Topic")).toBeTruthy();
+  for (const pane of [diff, reading])
+    expect(pane.getByRole("button", { name: `${success ? "Unmark" : "Mark"} topic Topic as viewed` })).toBeTruthy();
+});
+
+test.each(["stale", "viewed"] as const)("a %s topic opens with server progress in both panes", async (initial) => {
+  mockTopicProgress(initial);
+  mount(`/r/${id}?tab=writeup`);
+  const diff = within(await screen.findByRole("region", { name: "Topic Topic" }));
+  const reading = within(await screen.findByTestId("reading-pane"));
+  const fold = await reading.findByRole("button", { name: "Topic 1: Topic" });
+  expect(fold.getAttribute("aria-expanded")).toBe(String(initial === "stale"));
+  expect(diff.getByRole("button", { name: initial === "stale" ? "Collapse topic" : "Expand topic" })).toBeTruthy();
+  if (initial === "stale") {
+    for (const pane of [diff, reading])
+      expect(
+        pane.getByRole("button", { name: /this revision differs. Mark topic Topic as viewed/ }).textContent,
+      ).toContain("changed");
+  } else {
+    fireEvent.click(diff.getByRole("button", { name: "Expand topic" }));
+    fireEvent.click(diff.getByRole("button", { name: "Unmark new.txt as viewed" }));
+    await screen.findByRole("tab", { name: "Files 1/2" });
+    for (const pane of [diff, reading])
+      expect(pane.getByRole("button", { name: "Mark topic Topic as viewed" })).toBeTruthy();
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+  }
 });
 
 test("viewed events update boxes without changing folds; focus alone does not refetch revisions", async () => {
