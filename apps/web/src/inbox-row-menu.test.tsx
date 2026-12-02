@@ -169,6 +169,13 @@ async function escapeMenu() {
 async function choose(name: string) {
   fireEvent.click(within(await rowMenu()).getByRole("menuitem", { name }));
 }
+function stubMenuRect(menu: HTMLElement, left: number, top: number) {
+  vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(left, top, 210, 180));
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(240);
+}
 function writes() {
   return fetchMock.mock.calls
     .filter(([path, init]) => ["POST", "PUT"].includes(init?.method ?? "") && !path.endsWith("/viewed"))
@@ -324,8 +331,10 @@ test.each([{ key: "F10", shiftKey: true }, { key: "ContextMenu" }])(
     expect(resume.getAttribute("aria-disabled")).toBe("true");
     const snooze = within(menu).getByRole("menuitem", { name: "Snooze" });
     await waitFor(() => expect(document.activeElement).toBe(snooze));
+    stubMenuRect(menu, 32, 212);
     fireEvent.keyDown(snooze, { key: "Enter" });
-    await screen.findByRole("alertdialog", { name: "Snooze this review" });
+    const dialog = await screen.findByRole("alertdialog", { name: "Snooze this review" });
+    expect([dialog.style.left, dialog.style.top]).toEqual(["32px", "212px"]);
   },
 );
 
@@ -552,12 +561,15 @@ test("a row moving to a folded section returns focus to its previous neighbour",
 });
 
 test.each(["Snooze", "Retire", "Move to group…", "Delete", "How to resume"])(
-  "%s dialog returns focus to its row",
+  "%s dialog opens at the row menu and returns focus to its row",
   async (action) => {
     mount();
     const row = await rowLink();
-    await choose(action);
+    const menu = await rowMenu();
+    stubMenuRect(menu, 40, 82);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: action }));
     const dialog = await screen.findByRole("alertdialog");
+    expect([dialog.style.left, dialog.style.top]).toEqual(["40px", "82px"]);
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: action === "How to resume" ? "Close" : "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
@@ -587,8 +599,11 @@ test("tablet inbox sheet keeps its row dialogs and the open review", async () =>
   const sheet = await screen.findByRole("dialog", { name: "Inbox" });
   const row = within(sheet).getByRole("link", { name: /Row review/ });
   fireEvent.contextMenu(row);
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Snooze" }));
+  const menu = await screen.findByRole("menu");
+  stubMenuRect(menu, 60, 350);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Snooze" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Snooze this review" });
+  expect([dialog.style.left, dialog.style.top]).toEqual(["60px", "350px"]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(row));
@@ -630,6 +645,8 @@ test("phone swipe reveals actions, suppresses navigation and opens the shared Sn
   expect(labels(await screen.findByRole("menu"))).toEqual(expected);
   fireEvent.click(screen.getByRole("menuitem", { name: "Snooze" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Snooze this review" });
+  expect(dialog.classList.contains("left-1/2")).toBe(true);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
   expect(actionsButton()).toBeNull();
   expect(row.style.transform).toBe("");
   fireEvent.click(within(dialog).getByRole("button", { name: "Until it changes" }));
@@ -839,6 +856,16 @@ test("opening a row menu never takes over the open review's pin shortcut", async
   await escapeMenu();
   fireEvent.keyDown(document.body, { key: "P", shiftKey: true });
   await waitFor(() => expect(writes()).toEqual([["PUT", `/api/v1/reviews/${id}/pin`, '{"pinned":true}']]));
+});
+
+test("the open review's snooze shortcut stays centred after a row menu closes", async () => {
+  mount(`/r/${id}`);
+  await rowMenu();
+  await escapeMenu();
+  fireEvent.keyDown(document.body, { key: "z" });
+  const dialog = await screen.findByRole("alertdialog", { name: "Snooze this review" });
+  expect(dialog.classList.contains("left-1/2")).toBe(true);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
 });
 
 test("rows without a menu provider have no context-menu handlers", () => {

@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { reviewQuery } from "../../api/queries.ts";
 import { wakeTime } from "../../lib/time.ts";
+import { ShortcutProvider } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
@@ -31,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -113,6 +116,40 @@ test("snoozing a grouped review says it stays in its group", async () => {
   const dialog = await screen.findByRole("alertdialog", { name: "Snooze this review" });
   expect(dialog.textContent).toContain("It stays in its group, snoozed until then. A new revision wakes it early.");
   expect(dialog.textContent).not.toContain("It leaves your active list");
+});
+
+test("Snooze takes the More review actions menu's place, then opens centred from its shortcut", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  render(
+    <RouterContextProvider router={router}>
+      <ShortcutProvider>
+        <ReviewActions reviewId={reviewId} unsentCount={0} phone={false} lifecycle={lifecycle} />
+      </ShortcutProvider>
+    </RouterContextProvider>,
+    { wrapper },
+  );
+  const trigger = screen.getByRole("button", { name: "More review actions" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(1238, 24, 32, 32));
+  openMenu();
+  const menu = await screen.findByRole("menu");
+  vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(1050, 60, 220, 180));
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(240);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Snooze" }));
+  const placed = await screen.findByRole("alertdialog", { name: "Snooze this review" });
+  expect([placed.style.left, placed.style.top]).toEqual(["830px", "60px"]);
+  fireEvent.keyDown(placed, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  fireEvent.keyDown(document.body, { key: "z" });
+  const centred = await screen.findByRole("alertdialog", { name: "Snooze this review" });
+  expect(centred.classList.contains("left-1/2")).toBe(true);
+  expect([centred.style.left, centred.style.top]).toEqual(["", ""]);
 });
 
 test("Next week on a Monday goes a full week out; on a Sunday it is the next day", async () => {

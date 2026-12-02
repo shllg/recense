@@ -274,7 +274,9 @@ included, needs the owner's approval.
   Send and tab bars, 3.2 s, polite; only for the result of a one-shot action ("Link copied").
 - Overlays: Dialog (`alertdialog`, `min(440px, 92%)`) for a decision; Sheet (right 400 px, left
   340 px, bottom up to 85 % of the visual viewport, or full) for a panel; Menu for actions or
-  choices. Dialogs and sheets dim the page with `--bg-overlay`.
+  choices. Dialogs and sheets dim the page with `--bg-overlay`. A Dialog picked from a menu opens in
+  the menu's place on tablet and desktop, from the corner the menu grew from, and shifts to stay 8 px
+  inside the window. Every other Dialog, and every Dialog on the phone, opens centred.
 
 States. A part that can be in one of these states shows it:
 

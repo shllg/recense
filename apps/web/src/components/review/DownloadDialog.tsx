@@ -11,17 +11,20 @@ import { useDownloadTheme } from "../../lib/theme.ts";
 import { Button } from "../ui/Button.tsx";
 import { Checkbox } from "../ui/Checkbox.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
+import type { MenuOrigin } from "../ui/menu-origin.ts";
 
 export function DownloadDialog({
   reviewId,
   revision,
   open,
+  origin,
   onOpenChange,
   returnFocus,
 }: {
   reviewId: string;
   revision: RevisionView;
   open: boolean;
+  origin?: MenuOrigin | null;
   onOpenChange: (open: boolean) => void;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
@@ -62,6 +65,7 @@ export function DownloadDialog({
         </>
       }
       open={open}
+      origin={origin}
       onOpenChange={onOpenChange}
       returnFocus={returnFocus}
       actions={

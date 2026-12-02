@@ -7,6 +7,7 @@ import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { Menu } from "../ui/Menu.tsx";
+import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { TextField } from "../ui/TextField.tsx";
 import { useToast } from "../ui/Toast.tsx";
 
@@ -20,7 +21,7 @@ export function GroupActions({
   afterDeleteFocus: RefObject<HTMLInputElement | null>;
 }) {
   const phone = useLayout() === "phone";
-  const [panel, setPanel] = useState<"rename" | "delete" | null>(null);
+  const [panel, setPanel] = useState<{ action: "rename" | "delete"; origin?: MenuOrigin } | null>(null);
   const [name, setName] = useState(group.name);
   const rename = useRenameGroup();
   const remove = useDeleteGroup();
@@ -41,10 +42,10 @@ export function GroupActions({
     if (!busy.current) setPanel(null);
   };
   const run = async () => {
-    if (busy.current || !panel || (panel === "rename" && !name.trim())) return;
+    if (busy.current || !panel || (panel.action === "rename" && !name.trim())) return;
     busy.current = true;
     try {
-      if (panel === "rename") await rename.mutateAsync({ id: group.id, name });
+      if (panel.action === "rename") await rename.mutateAsync({ id: group.id, name });
       else {
         // The inbox refresh may unmount this dialog before mutateAsync returns.
         deleteReturnFocus.current = afterDeleteFocus.current;
@@ -78,24 +79,25 @@ export function GroupActions({
           {
             label: "Rename group…",
             opensDialog: true,
-            onSelect: () => {
+            onSelect: (origin) => {
               setName(group.name);
-              setPanel("rename");
+              setPanel({ action: "rename", origin });
             },
           },
           {
             label: "Delete group…",
             danger: true,
             opensDialog: true,
-            onSelect: () => {
+            onSelect: (origin) => {
               deleteReturnFocus.current = trigger.current;
-              setPanel("delete");
+              setPanel({ action: "delete", origin });
             },
           },
         ]}
       />
       <Dialog
-        open={panel === "rename"}
+        open={panel?.action === "rename"}
+        origin={panel?.origin}
         onOpenChange={(next) => !next && close()}
         returnFocus={trigger}
         title="Rename group"
@@ -132,7 +134,8 @@ export function GroupActions({
         </form>
       </Dialog>
       <Dialog
-        open={panel === "delete"}
+        open={panel?.action === "delete"}
+        origin={panel?.origin}
         onOpenChange={(next) => !next && close()}
         returnFocus={deleteReturnFocus}
         preferReturnFocus
