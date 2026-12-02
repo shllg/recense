@@ -431,9 +431,12 @@ function layoutBridge(
   const attribute = (name: string) => b.window.Element.prototype.getAttribute.call(root, name);
   const headings = [...b.window.document.querySelectorAll("h2,h3")];
   Object.defineProperty(b.window, "innerHeight", { configurable: true, value: 400 });
-  const assignedSlot = Object.getOwnPropertyDescriptor(b.window.Element.prototype, "assignedSlot");
-  if (!assignedSlot)
-    Object.defineProperty(b.window.Element.prototype, "assignedSlot", { configurable: true, get: () => null });
+  // happy-dom omits the native assignedSlot getters on both Element and Text.
+  const missingSlot = [b.window.Element.prototype, b.window.Text.prototype].filter(
+    (prototype) => !("assignedSlot" in prototype),
+  );
+  for (const prototype of missingSlot)
+    Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
   const scale = () => {
     if (attribute("data-recense-width") === "wide") return wideScale;
     return attribute("data-recense-prose") === "18" ||
@@ -471,8 +474,7 @@ function layoutBridge(
   });
   b.message(initialLayout);
   let restoreCaret: (() => void) | undefined;
-  const trackReadingLine = () => {
-    const text = container.querySelector("p")?.firstChild;
+  const trackReadingLine = (text = container.querySelector("p")?.firstChild) => {
     if (!text) throw new Error("Missing reading text");
     // Of the content above this character, 80px stays fixed while the rest reflows.
     const reflowing = readTop(container) + 100 + (reverse ? limit() : 0) - 80;
@@ -501,7 +503,7 @@ function layoutBridge(
   const restore = () => {
     restoreCaret?.();
     for (const spy of [visible, scrollHeight, bounds, scroll, scrollTo]) spy.mockRestore();
-    if (!assignedSlot) Reflect.deleteProperty(b.window.Element.prototype, "assignedSlot");
+    for (const prototype of missingSlot) Reflect.deleteProperty(prototype, "assignedSlot");
   };
   return { ...b, root, container, headings, visible, scroll, scrollTo, readTop, writeTop, trackReadingLine, restore };
 }
@@ -633,6 +635,52 @@ test("a successful layout hold leaves the next layout free to hold the reader's 
 const nestedLayoutHtml =
   '<main style="height:400px;overflow-y:auto"><h2>First</h2><h3>Second</h3><p>Reading line</p><h2>Last</h2></main>';
 
+test.each(["container", "open shadow host"])("hits on a %s restore the scrolled heading and fraction", async (kind) => {
+  const b = layoutBridge(nestedLayoutHtml, { nested: true });
+  const host = b.window.document.createElement("div");
+  host.attachShadow({ mode: "open" }).append(b.window.document.createElement("p"));
+  b.container.append(host);
+  const hit = vi
+    .spyOn(b.window.Document.prototype, "elementFromPoint")
+    .mockReturnValue(kind === "container" ? b.container : host);
+  try {
+    b.container.scrollTop = 500;
+    b.message({ ...initialLayout, prose: 18 });
+    expect(hit.mock.calls).toEqual([0.5, 0.25, 0.75].map((x) => [b.window.innerWidth * x, 100]));
+    expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
+    // The reading line stays 5/11 of the way from Second to Last as the section doubles in height.
+    expect(b.container.scrollTop).toBe(1100);
+    expect(b.root.scrollTop).toBe(0);
+  } finally {
+    hit.mockRestore();
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a later probe on a leaf element holds its top through layout", async () => {
+  const b = layoutBridge(nestedLayoutHtml, { offsets: [300, 600, 900], nested: true });
+  const leaf = b.headings[1];
+  if (!leaf) throw new Error("Missing heading");
+  const hit = vi
+    .spyOn(b.window.Document.prototype, "elementFromPoint")
+    .mockReturnValueOnce(b.container)
+    .mockReturnValue(leaf);
+  try {
+    b.container.scrollTop = 505;
+    expect(leaf.getBoundingClientRect().top).toBe(95);
+    b.message({ ...initialLayout, prose: 18 });
+    expect(hit).toHaveBeenCalledTimes(2);
+    expect(leaf.getBoundingClientRect().top).toBe(95);
+    expect(b.container.scrollTop).toBe(1105);
+    expect(b.scroll).not.toHaveBeenCalled();
+  } finally {
+    hit.mockRestore();
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
+
 test.each(["bare margin", "hidden overflow"])("layout returns to the scrolled heading in a %s", async (surface) => {
   const html =
     surface === "bare margin" ? nestedLayoutHtml : nestedLayoutHtml.replace("overflow-y:auto", "overflow-y:hidden");
@@ -682,6 +730,35 @@ test("layout keeps the reading text inside a scrolled container while the root s
     expect(b.root.scrollTop).toBe(0);
     expect(b.window.document.body.scrollTop).toBe(0);
   } finally {
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("layout holds slotted light text by scrolling the container around its slot", async () => {
+  const b = layoutBridge('<div>Reading line</div><main style="height:400px;overflow-y:auto"><slot></slot></main>', {
+    nested: true,
+  });
+  const host = b.window.document.querySelector("div");
+  const text = host?.firstChild;
+  const slot = b.container.querySelector("slot");
+  if (!host || !text || !slot) throw new Error("Missing slotted text fixture");
+  host.attachShadow({ mode: "open" }).append(b.container);
+  // happy-dom does not expose Text.assignedSlot. Model this text's default slot on the prototype.
+  const prototype = b.window.Text.prototype as typeof b.window.Text.prototype & { assignedSlot: typeof slot | null };
+  const assigned = vi.spyOn(prototype, "assignedSlot", "get").mockImplementation(function (this: typeof text) {
+    return this === text ? slot : null;
+  });
+  try {
+    b.container.scrollTop = 500;
+    const top = b.trackReadingLine(text);
+    b.message({ ...initialLayout, prose: 18 });
+    expect(top()).toBe(100);
+    expect(b.container.scrollTop).toBe(1020);
+    expect(b.root.scrollTop).toBe(0);
+    expect(b.scroll).not.toHaveBeenCalled();
+  } finally {
+    assigned.mockRestore();
     b.restore();
     await b.window.happyDOM.close();
   }

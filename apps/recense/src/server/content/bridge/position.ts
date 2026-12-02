@@ -309,6 +309,8 @@ function readingAnchor(root: Element, isLabelHost?: (element: Element) => boolea
       element !== root &&
       element !== body() &&
       dom(window.Node.prototype, "getRootNode", element) === document &&
+      elementValue("childElementCount", element) === 0 &&
+      elementValue("shadowRoot", element) === null &&
       !isLabelHost?.(element)
     )
       return { node: element, top: bounds(element).top, currentTop: () => bounds(element).top };

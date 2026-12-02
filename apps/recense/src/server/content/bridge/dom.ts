@@ -95,10 +95,17 @@ export const shown = (element: Node) =>
         checkVisibilityCSS: true,
       })
     : elementCall("getClientRects", element).length > 0;
-export const renderedParent = (node: Node): Node | null =>
-  (nodeType(node) === 1 ? elementValue("assignedSlot", node) : null) ||
-  nodeValue("parentNode", node) ||
-  (node instanceof window.ShadowRoot ? read(window.ShadowRoot.prototype, "host", node) : null);
+export function renderedParent(node: Node): Node | null {
+  const type = nodeType(node);
+  let slot: HTMLSlotElement | null = null;
+  if (type === 1) slot = elementValue("assignedSlot", node);
+  if (type === 3) slot = read(window.Text.prototype, "assignedSlot", node as Text);
+  return (
+    slot ||
+    nodeValue("parentNode", node) ||
+    (node instanceof window.ShadowRoot ? read(window.ShadowRoot.prototype, "host", node) : null)
+  );
+}
 export const styleOf = (element: Node) => read(window.HTMLElement.prototype, "style", element as HTMLElement);
 export const styleCall = <K extends keyof CSSStyleDeclaration>(
   method: K,

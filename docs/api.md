@@ -1413,7 +1413,9 @@ the heading. They pin the target only if the frame and heading are then laid out
 stays hidden gets no pin. A scroll limit can clamp the landing. The pin keeps its target until
 the view moves away from that landing.
 
-Without a live pin, the bridge looks for a text or element anchor at the reading line.
+Without a live pin, the bridge looks for text at the reading line. Failing that, it looks for an
+element there with no child elements and no open shadow root. A hit between a container's children
+provides no anchor.
 It holds the anchor only if a container on its rendered path has a nonzero `scrollTop`.
 If the hold fails, the bridge returns to the previous reading heading and fraction, if any.
 If it finds no anchor, it returns there only if the heading's own rendered path was scrolled

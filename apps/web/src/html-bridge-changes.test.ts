@@ -48,9 +48,10 @@ function bridge(html: string, prepare?: (window: Window) => void) {
   vi.spyOn(window.Node.prototype, "textContent", "get").mockImplementation(function (this: Element) {
     return textContent.call(this);
   });
-  // happy-dom lacks assignedSlot; browsers return null for an unslotted element.
-  if (!Object.getOwnPropertyDescriptor(window.Element.prototype, "assignedSlot"))
-    Object.defineProperty(window.Element.prototype, "assignedSlot", { configurable: true, get: () => null });
+  // happy-dom lacks assignedSlot; browsers return null for an unslotted element or text node.
+  for (const prototype of [window.Element.prototype, window.Text.prototype])
+    if (!("assignedSlot" in prototype))
+      Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
   const post = vi.fn();
   const parent = { postMessage: post };
   Object.defineProperty(window, "parent", { value: parent });
