@@ -748,6 +748,20 @@ const dialogProps = {
   onOpenChange: vi.fn(),
 };
 
+test("Dialog subscribes to layout changes only while open", () => {
+  const addEventListener = vi.fn();
+  const removeEventListener = vi.fn();
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener, removeEventListener }));
+  const view = mount(<Dialog {...dialogProps} origin={menuOrigin} open={false} />);
+  expect(addEventListener).not.toHaveBeenCalled();
+
+  view.rerender(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  expect(addEventListener).toHaveBeenCalledTimes(2);
+  expect(removeEventListener).not.toHaveBeenCalled();
+  view.rerender(<Dialog {...dialogProps} origin={menuOrigin} open={false} />);
+  expect(removeEventListener.mock.calls).toEqual(addEventListener.mock.calls);
+});
+
 test.each([
   { layout: "desktop", origin: undefined },
   { layout: "phone", origin: menuOrigin },
@@ -832,6 +846,31 @@ test("a desktop Dialog keeps its menu corner as its content or viewport resizes"
   expect([dialog.style.left, dialog.style.top]).toEqual(["512px", "372px"]);
   view.unmount();
   expect(disconnect).toHaveBeenCalledOnce();
+});
+
+test("a placed Dialog follows the visual viewport as it scrolls and resizes", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 100, offsetTop: 80, width: 600, height: 400 });
+  vi.stubGlobal("visualViewport", viewport);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  const view = mount(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  const dialog = screen.getByRole("alertdialog");
+  expect([dialog.style.left, dialog.style.top]).toEqual(["252px", "272px"]);
+
+  viewport.offsetLeft = 160;
+  viewport.offsetTop = 90;
+  viewport.dispatchEvent(new Event("scroll"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["312px", "282px"]);
+  viewport.width = 750;
+  viewport.height = 350;
+  viewport.dispatchEvent(new Event("resize"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["462px", "232px"]);
+
+  view.rerender(<Dialog {...dialogProps} origin={menuOrigin} open={false} />);
+  viewport.dispatchEvent(new Event("scroll"));
+  viewport.dispatchEvent(new Event("resize"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
 });
 
 function ControlledModalExample({

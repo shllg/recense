@@ -3,7 +3,7 @@ import { menuOriginOf, placeDialog } from "./menu-origin.ts";
 
 const rect = { left: 400, top: 350, right: 600, bottom: 500 };
 const size = { width: 440, height: 240 };
-const viewport = { width: 1440, height: 900 };
+const viewport = { left: 0, top: 0, width: 1440, height: 900 };
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -29,10 +29,16 @@ test("the dialog shifts inside the left and top edges", () => {
   expect(placeDialog({ rect, side: "top", align: "end" }, size, viewport)).toEqual({ left: 8, top: 8 });
 });
 
-test("the dialog stays at the inset when it is larger than the room", () => {
-  expect(placeDialog({ rect, side: "right", align: "start" }, size, { width: 450, height: 250 })).toEqual({
-    left: 8,
-    top: 8,
+test("the dialog shifts inside the right and bottom edges of an offset viewport", () => {
+  const viewport = { left: 100, top: 80, width: 600, height: 400 };
+  expect(placeDialog({ rect, side: "bottom", align: "start" }, size, viewport)).toEqual({ left: 252, top: 232 });
+});
+
+test("the dialog stays at the visible inset when it is larger than the room", () => {
+  const viewport = { left: 100, top: 80, width: 450, height: 250 };
+  expect(placeDialog({ rect, side: "right", align: "start" }, size, viewport)).toEqual({
+    left: 108,
+    top: 88,
   });
 });
 

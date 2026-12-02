@@ -25,12 +25,18 @@ function aligned(start: number, end: number, size: number, align: MenuOrigin["al
 export function placeDialog(
   { rect, side, align }: MenuOrigin,
   size: { width: number; height: number },
-  viewport: { width: number; height: number },
+  viewport: { left: number; top: number; width: number; height: number },
 ): { left: number; top: number } {
   const left = aligned(rect.left, rect.right, size.width, side === "right" ? "start" : side === "left" ? "end" : align);
   const top = aligned(rect.top, rect.bottom, size.height, side === "bottom" ? "start" : side === "top" ? "end" : align);
   return {
-    left: Math.max(DIALOG_INSET, Math.min(left, viewport.width - DIALOG_INSET - size.width)),
-    top: Math.max(DIALOG_INSET, Math.min(top, viewport.height - DIALOG_INSET - size.height)),
+    left: Math.max(
+      viewport.left + DIALOG_INSET,
+      Math.min(left, viewport.left + viewport.width - DIALOG_INSET - size.width),
+    ),
+    top: Math.max(
+      viewport.top + DIALOG_INSET,
+      Math.min(top, viewport.top + viewport.height - DIALOG_INSET - size.height),
+    ),
   };
 }
