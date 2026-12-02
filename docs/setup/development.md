@@ -89,10 +89,17 @@ on `main`. A run of the current checkout fails when any step fails.
 load and never gate; unavailable steps in older builds are recorded as skipped.
 
 `pnpm check:bundle`, part of `verify:build`, checks gzip sizes of the entry and each route's
-static JavaScript imports, the review's worker scripts and the boot script against
-`apps/web/bundle-budget.json`. Raising a budget requires a
-reviewed change to that file. Budgets should allow about ten percent above measured sizes,
-rounded up; missing manifest roots also fail the check. The build manifest stays out of the package.
+static JavaScript imports, the review's worker scripts and the boot script against the ceilings
+in `apps/web/bundle-budget.json`. Raising a ceiling requires a reviewed change to that file. A
+route over its ceiling fails. A ceiling that is new or higher than main's must also be at least
+the route's measured gzip size plus ten percent, rounded up to a multiple of 1,000 bytes; a
+ceiling that is unchanged or lower than main's only has to hold the route. Both failures name
+the ceiling to use. Main's ceilings are those at the merge base of `HEAD` with `origin/main`, or
+with `main` when `origin/main` is missing. Every commit not yet on that branch counts as a
+change, an unpushed commit on local `main` too. When `HEAD` is on it, as in a push to main or
+the release verify, the merge base is `HEAD` itself and only uncommitted ceiling changes count,
+so a raise is checked on its branch or pull request before it lands.
+Missing manifest roots also fail the check. The build manifest stays out of the package.
 
 `pnpm bundle:diff` needs a clean, committed checkout. It also refuses while `apps/web` holds an `.env`
 file that git ignores, because Vite would load it into this checkout's build only. It builds this
