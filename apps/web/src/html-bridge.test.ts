@@ -589,12 +589,13 @@ test.each([
       b.root.scrollTop = start;
       const top = b.trackReadingLine();
       b.message({ ...initialLayout, width: "wide" });
-      expect(b.scroll).not.toHaveBeenCalled();
+      expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
       expect(b.root.scrollTop).toBe(limit);
       expect(top()).toBeGreaterThan(100);
       vi.runAllTimers();
       expect(b.post).toHaveBeenLastCalledWith({ type: "recense:position", heading: 1, fraction }, "*");
 
+      b.scroll.mockClear();
       b.message(narrow);
       expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
       expect(b.root.scrollTop).toBe(start);
@@ -631,6 +632,43 @@ test("a successful layout hold leaves the next layout free to hold the reader's 
 
 const nestedLayoutHtml =
   '<main style="height:400px;overflow-y:auto"><h2>First</h2><h3>Second</h3><p>Reading line</p><h2>Last</h2></main>';
+
+test.each(["bare margin", "hidden overflow"])("layout returns to the scrolled heading in a %s", async (surface) => {
+  const html =
+    surface === "bare margin" ? nestedLayoutHtml : nestedLayoutHtml.replace("overflow-y:auto", "overflow-y:hidden");
+  const b = layoutBridge(html, { nested: true });
+  try {
+    b.container.scrollTop = 500;
+    // At a bare margin neither caret nor element hit testing finds a reading anchor.
+    if (surface === "hidden overflow") b.trackReadingLine();
+    b.message({ ...initialLayout, prose: 18 });
+    expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
+    expect(b.container.scrollTop).toBe(1100);
+    expect(b.root.scrollTop).toBe(0);
+  } finally {
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a Changes level switch preserves a layout fallback's target while Wide fits", async () => {
+  const b = layoutBridge(undefined, { wideScale: 0.25 });
+  try {
+    const narrow = { ...initialLayout, width: "narrow" };
+    b.message(narrow);
+    b.root.scrollTop = 500;
+    const top = b.trackReadingLine();
+    b.message({ ...initialLayout, width: "wide" });
+    expect(b.root.scrollTop).toBe(0);
+    b.message({ type: "recense:changed", parts: 5, marks: [], level: "quiet" });
+    b.message(narrow);
+    expect(b.root.scrollTop).toBe(500);
+    expect(top()).toBe(100);
+  } finally {
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
 
 test("layout keeps the reading text inside a scrolled container while the root stays at zero", async () => {
   const b = layoutBridge(nestedLayoutHtml, { nested: true });

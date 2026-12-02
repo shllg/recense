@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   applyAnchor,
+  captureTextAnchor,
   findAnchor,
   loadReadingPosition,
   readingCap,
@@ -152,6 +153,30 @@ test("applying a missing anchor changes nothing", () => {
   const scroller = scene({ "block-a": 0 }, 0);
   expect(applyAnchor(scroller, { id: "block-gone", fraction: 0.5 })).toBeUndefined();
   expect(scroller.scrollTop).toBe(0);
+});
+
+test.each(["removed", "moved outside the block", "hidden"])("a %s text anchor defers to the block", (state) => {
+  const scroller = scene({ "block-a": 0 }, 25);
+  const block = scroller.firstElementChild;
+  if (!block) throw new Error("Missing block");
+  const text = document.createTextNode("A short passage");
+  block.append(text);
+  Object.defineProperty(document, "caretPositionFromPoint", {
+    configurable: true,
+    value: () => ({ offsetNode: text, offset: 2 }),
+  });
+  try {
+    const bounds = vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 50, 0, 16));
+    const restore = captureTextAnchor(scroller, { id: block.id, fraction: 0.25 });
+    expect(restore).toBeTypeOf("function");
+    if (state === "removed") text.remove();
+    else if (state === "moved outside the block") scroller.append(text);
+    bounds.mockReturnValue(state === "hidden" ? new DOMRect() : new DOMRect(100, 120, 0, 16));
+    expect(restore?.()).toBe(false);
+    expect(scroller.scrollTop).toBe(25);
+  } finally {
+    Reflect.deleteProperty(document, "caretPositionFromPoint");
+  }
 });
 
 test("restore rejects an arbitrary hash even if that element exists", () => {

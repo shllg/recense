@@ -174,6 +174,77 @@ describe.each(["local", "storage", "storage after a snapshot read"])("%s layout 
   });
 });
 
+test.each([
+  { name: "prose size", patch: { proseSize: 18 }, api: "caretPositionFromPoint", textHold: true },
+  { name: "code size", patch: { codePx: 15 }, api: "caretPositionFromPoint", textHold: true },
+  { name: "reading width", patch: { readingWidth: "wide" }, api: "caretRangeFromPoint", textHold: true },
+  { name: "missing caret API", patch: { proseSize: 18 }, api: undefined, textHold: false },
+  {
+    name: "Changes level switch",
+    patch: { changes: "off", proseSize: 18 },
+    api: "caretPositionFromPoint",
+    textHold: false,
+  },
+] as const)("uneven reflow inside a blockquote uses the expected anchor for $name", ({ patch, api, textHold }) => {
+  const { container } = render(
+    <div data-reading-scroll>
+      <blockquote id="block-quote" data-block-id="quote">
+        <p>First paragraph wraps.</p>
+        <p>Second paragraph stays short.</p>
+        <aside data-reading-thread-popover>Thread</aside>
+      </blockquote>
+    </div>,
+  );
+  const block = container.querySelector("blockquote");
+  const pane = block?.parentElement;
+  const text = screen.getByText("Second paragraph stays short.").firstChild;
+  const popover = screen.getByText("Thread").firstChild;
+  if (!block || !pane || !text || !popover) throw new Error("Missing blockquote fixture");
+  const store = createLayoutStore();
+  // The first paragraph gains 120px during the update. The second keeps its 152px height.
+  let firstHeight = 88;
+  const unsubscribe = store.subscribe(() => {
+    firstHeight = 208;
+  });
+  const gap = api === "caretRangeFromPoint" ? 8 : 0;
+  const start = firstHeight - gap;
+  pane.scrollTop = start;
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 100, 200, 400));
+  vi.spyOn(block, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(40, 100 - pane.scrollTop, 200, firstHeight + 152),
+  );
+  const textTop = () => block.getBoundingClientRect().top + firstHeight;
+  vi.spyOn(Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
+    expect(this.startContainer).toBe(text);
+    expect(this.startOffset).toBe(4);
+    expect(this.collapsed).toBe(true);
+    return new DOMRect(90, textTop(), 0, 16);
+  });
+  const caret = vi.fn((x: number, y: number) => {
+    if (y !== textTop()) return null;
+    const node = x === 140 ? popover : x === 90 ? text : null;
+    if (!node) return null;
+    if (api === "caretPositionFromPoint") return { offsetNode: node, offset: 4 };
+    const range = document.createRange();
+    range.setStart(node, 4);
+    range.collapse(true);
+    return range;
+  });
+  if (api) Object.defineProperty(document, api, { configurable: true, value: caret });
+  try {
+    act(() => store.update(patch));
+    if (textHold) expect(textTop()).toBe(100 + gap);
+    else {
+      expect(caret).not.toHaveBeenCalled();
+      expect(pane.scrollTop).toBe(start * 1.5);
+      expect(textTop()).toBeGreaterThan(100 + gap);
+    }
+  } finally {
+    if (api) Reflect.deleteProperty(document, api);
+    unsubscribe();
+  }
+});
+
 test("an unrelated update preserves the reading layout and skips its subscribers' renders", () => {
   const rendered = vi.fn();
   render(<ReadingLayoutReader field="proseSize" onRender={rendered} />);

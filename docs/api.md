@@ -1413,8 +1413,9 @@ does the bridge's own return after a layout change. The pin holds until the view
 where it landed, even when temporarily clamped to the top because the doc fits.
 Otherwise, when any container on the rendered path of the text at the
 reading line is scrolled (a nonzero `scrollTop`), the bridge keeps that text in place.
-If the text cannot reach its place because the doc fits or ends, the bridge pins the previous
-heading and fraction so the next layout change returns there.
+If the bridge cannot find the anchor or keep it in place, it returns to the previous reading
+heading and fraction and pins that target. A Changes level switch preserves this target even
+when the doc fits or ends before it can reach it.
 A doc with nothing scrolled and no pin stays where it is. recense's look uses these attributes
 to match the Markdown reader's layout and sizes. On phones the measure stays 68ch; sizes still
 apply. Until layout arrives, the frame's own width decides.

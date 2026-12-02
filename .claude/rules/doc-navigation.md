@@ -47,8 +47,8 @@ to it. Any change here needs `recense-security-reviewer`.
   `data-recense-width`, `data-recense-prose` and `data-recense-code` on the root, and their `data-emend-*`
   twins for pages styled before the rename. When they change, a pin that still holds (every
   `recense:goto` pins) returns to its heading and fraction. Otherwise a scrolled doc keeps the
-  text at the reading line in place; if the doc fits or ends first, it pins its old heading and
-  fraction. A doc with nothing scrolled and no pin stays where it is.
+  text at the reading line in place. If it cannot find or hold that anchor, it returns to its old
+  heading and fraction and pins it. A doc with nothing scrolled and no pin stays where it is.
 - `recense:theme` carries only `mode` and theme colours to a ready frame in recense's look that has not
   navigated away; a light-only frame receives only `light`. The content path's `theme` query picks
   one of two fixed start tags, never writes the raw query and never overrides a light-only doc.

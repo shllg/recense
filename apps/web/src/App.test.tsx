@@ -3854,6 +3854,22 @@ test.each([1280, 900, 390])("text menu changes validated app variables at %s px"
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 });
 
+test("the app's reader variables wait for the storage event across a full-layout render", async () => {
+  const { container } = mount(`/r/${id}`);
+  await screen.findByText("Overview");
+  const root = container.querySelector<HTMLElement>(".em-app");
+  const newValue = JSON.stringify({ ...defaultLayout, proseSize: 18, readingWidth: "wide" });
+  localStorage.setItem("recense.layout.v1", newValue);
+  act(() => resize(390));
+  expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
+  expect(root?.style.getPropertyValue("--reader-prose-size")).toBe("16px");
+  expect(root?.style.getPropertyValue("--reader-measure")).toBe("56ch");
+
+  fireEvent(window, new StorageEvent("storage", { key: "recense.layout.v1", newValue, storageArea: localStorage }));
+  expect(root?.style.getPropertyValue("--reader-prose-size")).toBe("18px");
+  expect(root?.style.getPropertyValue("--reader-measure")).toBe("1248px");
+});
+
 test.each([1280, 900])("View menu changes the reading measure at %s px", async (size) => {
   width = size;
   const { container } = mount(`/r/${id}`);

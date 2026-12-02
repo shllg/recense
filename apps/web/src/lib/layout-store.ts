@@ -1,7 +1,7 @@
 import { ChangeLevel, z } from "@recense/contract";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { applyAnchor, findAnchor } from "./reading-position.ts";
+import { applyAnchor, captureTextAnchor, findAnchor } from "./reading-position.ts";
 
 export type { ChangeLevel };
 export { ChangeLevel as changeLevelSchema };
@@ -112,7 +112,7 @@ export function createLayoutStore() {
       published = next;
       notify();
     };
-    if (listeners.size && next !== published) holdReadingPosition(update);
+    if (listeners.size && next !== published) holdReadingPosition(update, next.changes === published.changes);
     else update();
   };
   const persist = () => {
@@ -212,7 +212,7 @@ export function useReadingLayout() {
   return useSyncExternalStore(layoutStore.subscribeReading, layoutStore.getReadingLayout, () => defaultReadingLayout);
 }
 
-function holdReadingPosition(update: () => void) {
+function holdReadingPosition(update: () => void, preferText: boolean) {
   const scroller = document.querySelector<HTMLElement>("[data-reading-scroll]");
   // Heading IDs inside prose can resemble app IDs. Anchor on the app's own leaf blocks or frame.
   // Use cards on a comments-only surface; an HTML frame's container can itself contain cards.
@@ -223,8 +223,9 @@ function holdReadingPosition(update: () => void) {
     update();
     return;
   }
+  const restoreText = preferText ? captureTextAnchor(scroller, anchor) : undefined;
   flushSync(update);
-  applyAnchor(scroller, anchor, undefined, selector);
+  if (!restoreText?.()) applyAnchor(scroller, anchor, undefined, selector);
 }
 
 export function setChangeLevel(changes: ChangeLevel) {

@@ -150,6 +150,62 @@ export function findAnchor(scroller: HTMLElement, selector: string): ReadingAnch
   return null;
 }
 
+function caretRangeAt(x: number, y: number) {
+  if (typeof document.caretPositionFromPoint !== "function") return document.caretRangeFromPoint?.(x, y);
+  const caret = document.caretPositionFromPoint(x, y);
+  if (!caret || caret.offsetNode.nodeType !== Node.TEXT_NODE) return;
+  const range = document.createRange();
+  range.setStart(caret.offsetNode, caret.offset);
+  return range;
+}
+
+/** Capture one character across a synchronous reflow. A stale range defers to the block anchor. */
+export function captureTextAnchor(scroller: HTMLElement, anchor: ReadingAnchor) {
+  if (anchor.gap !== undefined || anchor.fraction <= 0 || anchor.fraction >= 1 || !appElementId(anchor.id)) return;
+  if (typeof document.caretPositionFromPoint !== "function" && typeof document.caretRangeFromPoint !== "function")
+    return;
+  const block = document.getElementById(anchor.id);
+  if (!block || !scroller.contains(block)) return;
+  const rect = block.getBoundingClientRect();
+  const line = readingTop(scroller);
+  const textAtRow = (y: number) => {
+    if (y < rect.top || y >= rect.bottom) return;
+    for (const fraction of [0.5, 0.25, 0.75]) {
+      const range = caretRangeAt(rect.left + rect.width * fraction, y);
+      if (!range) continue;
+      const node = range.startContainer;
+      if (
+        node.nodeType !== Node.TEXT_NODE ||
+        !block.contains(node) ||
+        node.parentElement?.closest("[data-reading-thread-popover]")
+      )
+        continue;
+      range.collapse(true);
+      const row = range.getBoundingClientRect();
+      if (row.height > 0 && row.top <= y && y <= row.bottom) return { range, node, top: row.top };
+    }
+  };
+  let text = textAtRow(line);
+  for (let distance = 8; !text && distance <= 96; distance += 8)
+    text = textAtRow(line - distance) ?? textAtRow(line + distance);
+  if (!text) return;
+  const { range, node, top } = text;
+  return () => {
+    if (
+      !node.isConnected ||
+      range.startContainer !== node ||
+      !scroller.contains(block) ||
+      !block.contains(node) ||
+      node.parentElement?.closest("[data-reading-thread-popover]")
+    )
+      return false;
+    const after = range.getBoundingClientRect();
+    if (hidden(after)) return false;
+    scroller.scrollTop += after.top - top;
+    return true;
+  };
+}
+
 /**
  * Scrolls the anchor to the reading line, including gaps between anchors, before the first, or after the last.
  * Returns the new scrollTop, or undefined when the element is gone.
