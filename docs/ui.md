@@ -387,8 +387,10 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   folded passage, or the HTML doc wrapper.
 - Overlays keep focus inside. A Dialog focuses its `data-autofocus` button, a Sheet its content or
   `initialFocus`. Escape closes the innermost layer only (composer, popover, menu, sheet, dialog).
-  An open Tooltip lets Escape reach the layer beneath it. On close focus returns to the opener or
-  a named fallback, never to `<body>`.
+  While a Radix menu, dialog or sheet is open, Tooltips can open only on controls inside it.
+  Inside one of these layers, Escape closes the Tooltip first.
+  When none of these is open, Escape also reaches the app layer beneath the Tooltip.
+  On close focus returns to the opener or a named fallback, never to `<body>`.
 - ⌘↵ or Ctrl+↵ saves a comment, and sends from the instructions field.
 - A command shortcut needs a default in `SHORTCUT_DEFAULTS` (`packages/contract/src/settings.ts`),
   a label in `shortcutLabels` (`lib/shortcuts.ts`) and a handler through `useShortcut`.

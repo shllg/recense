@@ -221,6 +221,26 @@ for (const pixels of [1280, 390]) {
   });
 }
 
+test.each(["before", "after"] as const)(
+  "hovering another numbered row %s its neighbour's menu opens leaves Escape to the menu",
+  async (when) => {
+    mount();
+    const other = await rowLink("Open review");
+    const owner = await rowLink();
+    expect(other.hasAttribute("aria-keyshortcuts")).toBe(true);
+    const hover = () => fireEvent.pointerMove(other, { pointerType: "mouse" });
+    if (when === "before") hover();
+    fireEvent.contextMenu(owner, { clientX: 40, clientY: 80 });
+    await screen.findByRole("menu", { name: "Actions for “Row review”" });
+    if (when === "after") hover();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+    await escapeMenu();
+  },
+);
+
 test("an inbox menu shows shortcut keys only on the open review's row", async () => {
   mount(`/r/${id}`);
   for (const title of ["Row review", "Open review"]) {

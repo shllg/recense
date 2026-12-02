@@ -1,7 +1,15 @@
 import { Slot } from "@radix-ui/react-slot";
 import * as Primitive from "@radix-ui/react-tooltip";
-import { type ComponentProps, createContext, type ReactElement, type ReactNode, useContext, useState } from "react";
-import { recordTooltipEscape } from "../../lib/tooltip-escape.ts";
+import {
+  type ComponentProps,
+  createContext,
+  type ReactElement,
+  type ReactNode,
+  useContext,
+  useRef,
+  useState,
+} from "react";
+import { hasOpenRadixLayerOutside, recordTooltipEscape } from "../../lib/tooltip-escape.ts";
 import { Kbd } from "./Kbd.tsx";
 import "./Tooltip.css";
 
@@ -31,16 +39,17 @@ function Trigger({ active, onFocus, onPointerMove, ...props }: ComponentProps<ty
 
 export function Tooltip({ content, kbd, side = "top", open, onEscapeKeyDown, children }: TooltipProps) {
   const providerPresent = useContext(ProviderPresent);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [triggerOpen, setTriggerOpen] = useState(false);
   const hasContent = content != null && content !== false && content !== "";
   if (!hasContent && triggerOpen) setTriggerOpen(false);
   const tooltip = (
     <Primitive.Root
       open={hasContent && (open ?? triggerOpen)}
-      onOpenChange={(next) => setTriggerOpen(hasContent && next)}
+      onOpenChange={(next) => setTriggerOpen(next && hasContent && !hasOpenRadixLayerOutside(trigger.current))}
       delayDuration={350}
     >
-      <Primitive.Trigger asChild>
+      <Primitive.Trigger asChild ref={trigger}>
         <Trigger active={hasContent}>
           {hasContent && children.props.disabled ? (
             <span className="inline-flex cursor-not-allowed [&>button]:pointer-events-none">{children}</span>
@@ -54,7 +63,7 @@ export function Tooltip({ content, kbd, side = "top", open, onEscapeKeyDown, chi
           hideWhenDetached
           onEscapeKeyDown={(event) => {
             onEscapeKeyDown?.(event);
-            recordTooltipEscape(event);
+            if (!hasOpenRadixLayerOutside()) recordTooltipEscape(event);
           }}
           side={side}
           sideOffset={6}
