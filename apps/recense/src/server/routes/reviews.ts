@@ -6,6 +6,7 @@ import {
   LIMITS,
   OTHER_TOPIC,
   PublishMeta,
+  type ReviewRevision,
   ReviewView,
   RevisionView,
   SourceContent,
@@ -740,6 +741,48 @@ async function refuseBinned(ownerId: string, q: Queries, reviewId: string) {
   if (review && review.binnedAt !== null && review.movedToUrl === null) throw new ApiError("review_in_bin");
 }
 
+async function reviewRevisions(ownerId: string, q: Queries, reviewId: string): Promise<ReviewRevision[]> {
+  const rows = await q
+    .select({ id: revisions.id, seq: revisions.seq, createdAt: revisions.createdAt })
+    .from(revisions)
+    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)))
+    .orderBy(revisions.seq);
+  const reviewSends = and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId));
+  const activity = await q
+    .select({
+      revisionId: sends.revisionId,
+      sends: sql<number>`count(*) filter (where ${sends.kind} = 'go')`,
+      approval: sql<ReviewRevision["approval"]>`case
+        when count(*) filter (where ${sends.kind} = 'approve' and ${sends.setAsideAt} is null) > 0 then 'approved'
+        when count(*) filter (where ${sends.kind} = 'approve') > 0 then 'set-aside'
+        end`,
+    })
+    .from(sends)
+    .where(reviewSends)
+    .groupBy(sends.revisionId);
+  const sentComments = await q
+    .select({ revisionId: sends.revisionId, count: count() })
+    .from(sends)
+    .innerJoin(
+      comments,
+      and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId), eq(comments.sendId, sends.id)),
+    )
+    .where(and(reviewSends, eq(sends.kind, "go"), eq(comments.author, "user")))
+    .groupBy(sends.revisionId);
+  const byRevision = new Map(activity.map((row) => [row.revisionId, row]));
+  const commentCounts = new Map(sentComments.map((row) => [row.revisionId, row.count]));
+  return rows.map(({ id, seq, createdAt }) => {
+    const activity = byRevision.get(id);
+    return {
+      seq,
+      createdAt: new Date(createdAt).toISOString(),
+      sends: activity?.sends ?? 0,
+      sentComments: commentCounts.get(id) ?? 0,
+      approval: activity?.approval ?? null,
+    };
+  });
+}
+
 export function reviewRoutes(app: Hono<AppEnv>, deps: AppDeps) {
   app.get("/api/v1/reviews", async (c) => {
     const ownerId = c.get("principal").ownerId;
@@ -757,12 +800,6 @@ export function reviewRoutes(app: Hono<AppEnv>, deps: AppDeps) {
         items: [item],
       } = await inbox(ownerId, q, deps, file, reviewId);
       if (!item) throw new ApiError("unknown_review");
-      const rows = await q
-        .select({ seq: revisions.seq, createdAt: revisions.createdAt })
-        .from(revisions)
-        .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)))
-        .orderBy(revisions.seq)
-        .all();
       const review = await q
         .select({ intentReviewId: reviews.intentReviewId, originInstanceId: reviews.originInstanceId })
         .from(reviews)
@@ -808,7 +845,7 @@ export function reviewRoutes(app: Hono<AppEnv>, deps: AppDeps) {
           ...(intent ? [{ ...intent, role: "intent" }] : []),
           ...code.map((entry) => ({ ...entry, role: "code" })),
         ],
-        revisions: rows.map((row) => ({ seq: row.seq, createdAt: new Date(row.createdAt).toISOString() })),
+        revisions: await reviewRevisions(ownerId, q, reviewId),
       });
     });
     return c.json(view);

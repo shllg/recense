@@ -40,7 +40,7 @@ const review: ReviewView = {
   kind: "review",
   importedAt: null,
   related: [],
-  revisions: [{ seq: 1, createdAt: "2026-01-01T00:00:00.000Z" }],
+  revisions: [{ seq: 1, createdAt: "2026-01-01T00:00:00.000Z", sends: 0, sentComments: 0, approval: null }],
 };
 const source: Extract<RevisionView["docs"][number], { kind: "source" }> = {
   kind: "source",

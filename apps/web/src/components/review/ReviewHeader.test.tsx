@@ -54,8 +54,8 @@ const review: ReviewView = {
   importedAt: null,
   related: [],
   revisions: [
-    { seq: 1, createdAt: new Date(Date.now() - 3600_000).toISOString() },
-    { seq: 2, createdAt: new Date(Date.now() - 120_000).toISOString() },
+    { seq: 1, createdAt: new Date(Date.now() - 3600_000).toISOString(), sends: 0, sentComments: 0, approval: null },
+    { seq: 2, createdAt: new Date(Date.now() - 120_000).toISOString(), sends: 0, sentComments: 0, approval: null },
   ],
 };
 const revision: RevisionView = {
@@ -1006,6 +1006,31 @@ test.each([1, 2])(
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   },
 );
+
+test.each([false, true])("revision activity appears in the menu on desktop and phone (phone %s)", async (phone) => {
+  const createdAt = review.updatedAt;
+  const revisions: ReviewView["revisions"] = [
+    { seq: 1, createdAt, sends: 0, sentComments: 0, approval: null },
+    { seq: 2, createdAt, sends: 0, sentComments: 0, approval: "approved" },
+    { seq: 3, createdAt, sends: 2, sentComments: 5, approval: "approved" },
+    { seq: 4, createdAt, sends: 0, sentComments: 0, approval: "set-aside" },
+    { seq: 5, createdAt, sends: 1, sentComments: 0, approval: null },
+  ];
+  mount({ phone, seq: 5, metadata: { ...review, newestRevision: 5, revisions } });
+  const trigger = screen.getByRole("button", { name: "Revision 5 of 5" });
+  expect(trigger.textContent?.replace(/\s/g, "")).toBe(phone ? "5of5" : "Revision5of5");
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const menu = within(await screen.findByRole("menu"));
+  const hint = relativeTime(createdAt, Date.now());
+  const entry = (name: string) => within(menu.getByRole("menuitemradio", { name: `${name} ${hint}` }));
+  expect(entry("Revision 1").getByText("Revision 1")).toBeTruthy();
+  expect(entry("Revision 2 Approved").getByText("Approved")).toBeTruthy();
+  const both = entry("Revision 3 5 comments sent Approved");
+  expect(both.getByText("Sent 5").getAttribute("aria-hidden")).toBe("true");
+  expect(both.getByText("Approved")).toBeTruthy();
+  expect(entry("Revision 4 Approved · not delivered").getByText("Approved · not delivered")).toBeTruthy();
+  expect(entry("Revision 5 Latest Sent without comments").getByText("Sent")).toBeTruthy();
+});
 
 const withFiles: RevisionView = {
   ...revision,

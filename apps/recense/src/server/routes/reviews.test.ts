@@ -7,6 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   changedBlocks,
+  comments,
   deliveries,
   files,
   placements,
@@ -18,7 +19,7 @@ import {
 } from "../../db/schema.ts";
 import { APP_CSP } from "../http/headers.ts";
 import { publishReview } from "../mailbox/lifecycle-support.ts";
-import { error, mailboxFixture } from "../mailbox/test-support.ts";
+import { error, mailboxFixture, seedComments } from "../mailbox/test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
 beforeEach(async () => {
@@ -108,6 +109,94 @@ test("all three GETs parse their schemas and enforce reviewer scope and owner is
   for (const seq of ["2", "0", "bad", "1.5"])
     await error(await get(`/${f.reviewId}/revisions/${seq}`), 404, "not_found");
 });
+test("revision history counts go Sends and only the user comments they carried", async () => {
+  const { threadId } = await f.thread();
+  await seedComments(f, threadId, 4);
+  const { sendId } = await f.send();
+  await f.db.query(async (q) => {
+    const { ownerId, reviewId } = f;
+    await q.insert(comments).values({ ownerId, reviewId, threadId, sendId, author: "agent", body: "Explained." });
+    await q
+      .update(sends)
+      .set({ setAsideAt: f.deps.now() })
+      .where(and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, sendId)));
+  });
+  await f.revision(2);
+  await f.comment(threadId, "Feedback on the next revision");
+  await f.send({ revision: 2, kind: "go" });
+  await seedComments(f, threadId, 2);
+  await f.send({ revision: 2, kind: "go" });
+  await f.revision(3);
+  await f.send({ revision: 3, kind: "go", instruction: "Continue." });
+  await f.comment(threadId, "Still a draft");
+  await f.revision(4);
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
+    revisions: [
+      { seq: 1, sends: 1, sentComments: 5, approval: null },
+      { seq: 2, sends: 2, sentComments: 3, approval: null },
+      { seq: 3, sends: 1, sentComments: 0, approval: null },
+      { seq: 4, sends: 0, sentComments: 0, approval: null },
+    ],
+  });
+});
+
+test("revision history keeps set-aside approvals and approvals that stand after a newer revision", async () => {
+  await f.send({ revision: 1, kind: "approve" });
+  await f.revision(2);
+  expect(await f.take()).toMatchObject({ kind: "pending" });
+
+  await f.thread("Please explain.", { kind: "review" }, 2);
+  await f.send({ revision: 2, kind: "go" });
+  await f.send({ revision: 2, kind: "approve" });
+  const feedback = await f.take();
+  if (feedback.kind !== "go") throw new Error("Expected feedback");
+  expect(feedback.approvalSetAside).toBe(true);
+  await confirmDelivery(feedback.deliveryId);
+
+  await f.send({ revision: 2, kind: "approve" });
+  const approval = await f.take();
+  if (approval.kind !== "approve") throw new Error("Expected approval");
+  await confirmDelivery(approval.deliveryId);
+  await f.revision(3);
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
+    revisions: [
+      { seq: 1, sends: 0, sentComments: 0, approval: "set-aside" },
+      { seq: 2, sends: 1, sentComments: 1, approval: "approved" },
+      { seq: 3, sends: 0, sentComments: 0, approval: null },
+    ],
+  });
+});
+
+test("another review's activity stays on that review for either owner", async () => {
+  for (const who of ["reviewer", "foreign"] as const) {
+    const ownerId = who === "reviewer" ? f.ownerId : f.otherOwnerId;
+    const reviewId = randomUUID();
+    await f.db.query(async (q) => {
+      await q.insert(reviews).values({
+        id: reviewId,
+        ownerId,
+        originInstanceId: f.instanceId,
+        reviewKey: "b".repeat(64),
+        title: "Another review",
+      });
+      await q.insert(revisions).values({ ownerId, reviewId, seq: 1, contentKey: randomUUID() });
+    });
+    const path = `/reviews/${reviewId}`;
+    expect(
+      (await f.request(`${path}/threads`, "POST", { revision: 1, target: { kind: "review" }, body: "Feedback" }, who))
+        .status,
+    ).toBe(201);
+    for (const kind of ["go", "approve"])
+      expect((await f.request(`${path}/sends`, "POST", { revision: 1, kind }, who)).status).toBe(201);
+    expect(await (await get(`/${reviewId}`, who)).json()).toMatchObject({
+      revisions: [{ seq: 1, sends: 1, sentComments: 1, approval: "approved" }],
+    });
+  }
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
+    revisions: [{ seq: 1, sends: 0, sentComments: 0, approval: null }],
+  });
+});
+
 test("inbox sorts newest first and caps the result at 200", async () => {
   let selects = 0;
   const read = f.db.read.bind(f.db);

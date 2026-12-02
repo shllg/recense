@@ -138,13 +138,24 @@ export const AgentReviewQuery = z.object({
   diff: z.literal("0").optional(),
 });
 export type AgentReviewQuery = z.infer<typeof AgentReviewQuery>;
+export const ReviewRevision = z.object({
+  seq: z.int().positive(),
+  createdAt: z.iso.datetime(),
+  /** All go Sends on this revision, including any set aside. */
+  sends: z.int().nonnegative().default(0),
+  /** User comments carried by those Sends. */
+  sentComments: z.int().nonnegative().default(0),
+  /** Approved if any approval stands, set-aside if all were set aside, null if never approved. */
+  approval: z.enum(["approved", "set-aside"]).nullable().default(null),
+});
+export type ReviewRevision = z.infer<typeof ReviewRevision>;
 export const ReviewView = InboxItem.extend({
   related: z
     .array(RelatedReview)
     .max(LIMITS.relatedReviews + 1)
     .default([]),
   importedAt: z.iso.datetime().nullable().default(null),
-  revisions: z.array(z.object({ seq: z.int().positive(), createdAt: z.iso.datetime() })),
+  revisions: z.array(ReviewRevision),
 });
 export type ReviewView = z.infer<typeof ReviewView>;
 

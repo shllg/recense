@@ -1068,8 +1068,13 @@ Pinned is ordered by `pinOrder`, then pin time, then id ascending.
 Pins made before `pinOrder` existed have 0 and keep oldest first above later pins.
 A grouped review's `list` and `activeUntil` follow the single-review rule below
 (approval window alone, no caps); clients place it by `groupId`.
-`GET /api/v1/reviews/:id` returns `ReviewView = InboxItem & { revisions: { seq, createdAt }[], importedAt: string | null, related: RelatedReview[] }`,
-with revisions ascending by sequence. `related` defaults to `[]` for older servers; each
+`GET /api/v1/reviews/:id` returns `ReviewView = InboxItem & { revisions: ReviewRevision[], importedAt: string | null, related: RelatedReview[] }`,
+with revisions ascending by sequence. Each `ReviewRevision` has `{ seq, createdAt, sends, sentComments, approval }`.
+`sends` counts all `go` Sends on the revision, including those set aside. `sentComments` counts the user
+comments those Sends carried. `approval` is `"approved"` if any `approve` Send on the revision still stands,
+`"set-aside"` if all its approvals were set aside before reaching the agent, and `null` if it had no approvals.
+When older servers omit these fields, both counts default to 0 and `approval` defaults to `null`.
+`related` defaults to `[]` for older servers; each
 `RelatedReview` has `{ id: UUID, role: "intent" | "code", title, state }`, with the same title and
 state schemas as `InboxItem`. See "Intent reviews" below. It places an approved review by the effective approval
 window alone, without Active's caps.
@@ -1960,6 +1965,8 @@ These fields deliberately remain unbounded because their write side has no match
 - `FileView.mediaType`: the server chooses the media type from its mapping; no length validator
   exists at the storage boundary. It remains a string rather than acquiring an arbitrary new cap.
 - `ReviewView.revisions`: publication is append-only with no lifetime revision-count cap.
+- `ReviewRevision.sends` and `sentComments`: a revision can receive any number of Sends.
+  The per-Send comment limit does not cap their combined comment count.
 - `RevisionView.threads`: thread creation has no per-review count cap. A per-Send comment limit
   does not bound the review's thread history.
 - `ThreadView.comments`: neither cumulative user comments nor agent replies per thread are capped.

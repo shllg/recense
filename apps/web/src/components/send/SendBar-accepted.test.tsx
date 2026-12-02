@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type InboxData, inboxQuery, reviewQuery, revisionQuery } from "../../api/queries.ts";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
+import { RevisionPicker } from "../review/RevisionPicker.tsx";
 import { formatThreadCounts, threadCounts } from "../status/ThreadStateBadge.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { HANDOFF_ANNOUNCE_MS, HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS } from "./HandOver.tsx";
@@ -50,7 +51,7 @@ const base: ReviewView = {
   kind: "review",
   importedAt: null,
   related: [],
-  revisions: [{ seq: 3, createdAt: "2026-01-01T00:00:00.000Z" }],
+  revisions: [{ seq: 3, createdAt: "2026-01-01T00:00:00.000Z", sends: 0, sentComments: 0, approval: null }],
 };
 /** How the fake server answers a review GET. */
 type Mode = "ok" | "hang" | "network" | "notfound" | "held";
@@ -202,6 +203,38 @@ function RevisionCounts() {
   const { data } = useQuery(revisionQuery(reviewId, 3));
   return <output>{data ? formatThreadCounts(threadCounts(data.threads)).text : "Loading threads"}</output>;
 }
+
+function Picker() {
+  const { data } = useQuery(reviewQuery(reviewId));
+  return data && <RevisionPicker review={data} seq={3} onChange={vi.fn()} />;
+}
+
+test("the revision picker shows an accepted Send before the review refetch returns", async () => {
+  const createdAt = base.updatedAt;
+  server = {
+    ...base,
+    unsentCount: 2,
+    revisions: [
+      { seq: 2, createdAt, sends: 0, sentComments: 0, approval: "approved" },
+      { seq: 3, createdAt, sends: 1, sentComments: 3, approval: null },
+    ],
+  };
+  await mount(<Picker />);
+  mode = "hang";
+  fireEvent.click(button("Send"));
+  await settle();
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
+  await settle();
+  fireEvent.keyDown(button("Revision 3 of 3"), { key: "ArrowDown" });
+  await settle();
+  const entry = screen.getByRole("menuitemradio", { name: /^Revision 3 Latest 5 comments sent/ });
+  expect(within(entry).getByText("Sent 5")).toBeTruthy();
+  expect(screen.getByRole("menuitemradio", { name: /^Revision 2 Approved/ })).toBeTruthy();
+  expect(client.getQueryData<ReviewView>(["review", reviewId])).toMatchObject({
+    unsentCount: 0,
+    revisions: [server.revisions[0], { sends: 2, sentComments: 5, approval: null }],
+  });
+});
 
 test("an accepted Send aborts a pending first revision fetch and loads post-Send threads", async () => {
   const first = Promise.withResolvers<Response>();
@@ -470,7 +503,13 @@ test.each(["Send", "Approve"] as const)("a fetch that started before the accepte
       ? [item?.unsentCount, item?.pendingSend]
       : [item?.state, item?.list, item?.snoozed, item?.snoozedUntil, item?.activeUntil];
   const expected = kind === "Send" ? [0, true] : ["approved", "active", false, null, activeUntil];
-  expect(accepted(client.getQueryData<ReviewView>(["review", reviewId]))).toEqual(expected);
+  const cachedReview = client.getQueryData<ReviewView>(["review", reviewId]);
+  expect(accepted(cachedReview)).toEqual(expected);
+  expect(cachedReview?.revisions).toMatchObject([
+    kind === "Send"
+      ? { seq: 3, sends: 1, sentComments: 1, approval: null }
+      : { seq: 3, sends: 0, sentComments: 0, approval: "approved" },
+  ]);
   expect(accepted(client.getQueryData<InboxData>(["inbox"])?.items[0])).toEqual(expected);
   expect(client.getQueryData<InboxData>(["inbox"])).toMatchObject({
     receivedAt: received?.receivedAt,

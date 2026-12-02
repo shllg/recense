@@ -156,6 +156,8 @@ test("fields with no write-side cap do not acquire a truncating read cap", () =>
       Array.from({ length: LIMITS.filesPerRevision + 1 }, (_, i) => ({
         seq: i + 1,
         createdAt: "2026-01-01T00:00:00.000Z",
+        sends: LIMITS.importSends + 1,
+        sentComments: LIMITS.commentsPerHandoff + 1,
       })),
     ).success,
   ).toBe(true);
