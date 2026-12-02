@@ -155,17 +155,21 @@ test("a waiting approval stands until a newer revision arrives, before any take"
 test.each([
   ["go", "approve"],
   ["approve", "go"],
-] as const)("a queued %s followed by %s shows a set-aside approval before take", async (first, second) => {
+] as const)("a queued %s followed by %s shows approval until take claims both", async (first, second) => {
   for (const kind of [first, second]) {
     if (kind === "go") await f.thread();
     await f.send({ revision: 1, kind });
   }
   expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
+    revisions: [{ seq: 1, sends: 1, sentComments: 1, approval: "approved" }],
+  });
+  expect(await f.take()).toMatchObject({ kind: "go", approvalSetAside: true });
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
     revisions: [{ seq: 1, sends: 1, sentComments: 1, approval: "set-aside" }],
   });
 });
 
-test("a waiting approval stands while the preceding go has a live lease and is set aside when it expires", async () => {
+test("a waiting approval stands after a go lease expires until take claims both", async () => {
   await f.thread();
   await f.send();
   expect(await f.take()).toMatchObject({ kind: "go" });
@@ -176,8 +180,29 @@ test("a waiting approval stands while the preceding go has a live lease and is s
   });
   f.advance(1);
   expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
+    revisions: [{ seq: 1, sends: 1, sentComments: 1, approval: "approved" }],
+  });
+  expect(await f.take()).toMatchObject({ kind: "go", approvalSetAside: true });
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
     revisions: [{ seq: 1, sends: 1, sentComments: 1, approval: "set-aside" }],
   });
+});
+
+test("an approval stands across separate takes when the first take fits only the go", async () => {
+  // The go fits on the wire, but its envelope and history reserves fill the claim budget.
+  for (const prefix of ["a", "b", "c", "d"]) await f.thread(prefix.repeat(16_520));
+  await f.send();
+  await f.send({ revision: 1, kind: "approve" });
+  const approved = { revisions: [{ seq: 1, sends: 1, sentComments: 4, approval: "approved" }] };
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject(approved);
+
+  const response = await f.request(`/reviews/${f.reviewId}/take`, "POST", { maxBytes: 67_200 }, "agent");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ kind: "go", approvalSetAside: false });
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject(approved);
+
+  expect(await f.take()).toMatchObject({ kind: "approve", revision: 1 });
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject(approved);
 });
 
 test("a claimed approval on an older revision stands through the last millisecond of its lease", async () => {

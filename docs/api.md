@@ -1073,10 +1073,10 @@ with revisions ascending by sequence. Each `ReviewRevision` has `{ seq, createdA
 `sends` counts all `go` Sends on the revision, including those set aside. `sentComments` counts the user
 comments those Sends carried. `approval` is `"approved"` if any approval still stands. Among approvals
 that have not been set aside, one stands if it was delivered, has a live lease, or still waits on the
-newest revision with no waiting `go` Send in the review. An unconfirmed delivery
-returns to waiting when its lease expires. `"set-aside"` means every approval was set aside or can no
-longer reach the agent. A newer revision or any waiting `go` in the same review supersedes a waiting
-approval, even before the next take records it. `approval` is `null` when the revision had no approvals.
+newest revision. A take that claims a queued `go` Send with an approval sets that approval aside.
+An unconfirmed delivery returns to waiting when its lease expires. `"set-aside"` means each approval
+was set aside by take or waits on an older revision, which take always sets aside.
+`approval` is `null` when the revision had no approvals.
 When older servers omit these fields, both counts default to 0 and `approval` defaults to `null`.
 `related` defaults to `[]` for older servers; each
 `RelatedReview` has `{ id: UUID, role: "intent" | "code", title, state }`, with the same title and

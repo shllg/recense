@@ -250,6 +250,25 @@ test("the open revision picker shows the server's Send counts when the review re
   expect(within(updated).getByText("Sent 6")).toBeTruthy();
 });
 
+test("the picker shows Approved before and after the review refetch while a go Send waits", async () => {
+  const revision = { seq: 3, createdAt: base.updatedAt, sends: 1, sentComments: 1, approval: null };
+  server = { ...base, unsentCount: 0, pendingSend: true, revisions: [revision] };
+  await mount(<Picker />);
+  mode = "held";
+  approve("Approve revision 3");
+  await settle();
+  fireEvent.keyDown(button("Revision 3 of 3"), { key: "ArrowDown" });
+  await settle();
+  expect(within(screen.getByRole("menuitemradio")).getByText("Approved")).toBeTruthy();
+
+  expect(held.map(({ url }) => url)).toEqual([`/api/v1/reviews/${reviewId}`]);
+  server = { ...server, state: "approved", revisions: [{ ...revision, approval: "approved" }] };
+  held[0]?.resolve(Response.json(server));
+  await settle();
+  expect(client.getQueryState(["review", reviewId])?.fetchStatus).toBe("idle");
+  expect(within(screen.getByRole("menuitemradio")).getByText("Approved")).toBeTruthy();
+});
+
 test("an accepted Send aborts a pending first revision fetch and loads post-Send threads", async () => {
   const first = Promise.withResolvers<Response>();
   const signals: (AbortSignal | null | undefined)[] = [];

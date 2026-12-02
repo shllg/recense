@@ -26,12 +26,10 @@ import {
   inArray,
   isNotNull,
   isNull,
-  lt,
   lte,
   max,
   ne,
   not,
-  notExists,
   notInArray,
   or,
   type SQL,
@@ -758,20 +756,9 @@ async function reviewRevisions(ownerId: string, q: Queries, reviewId: string, no
     eq(deliveries.reviewId, reviewId),
     eq(deliveries.id, sends.deliveryId),
   );
-  // take releases expired leases before selecting a FIFO prefix.
-  const waiting = or(
-    and(isNull(sends.deliveryId), isNull(sends.setAsideAt)),
-    and(isNull(deliveries.confirmedAt), lt(deliveries.leaseUntil, now)),
-  );
-  const waitingGo = q
-    .select({ id: sends.id })
-    .from(sends)
-    .leftJoin(deliveries, delivery)
-    .where(and(reviewSends, eq(sends.kind, "go"), waiting));
   const claimed = or(isNotNull(deliveries.confirmedAt), gte(deliveries.leaseUntil, now));
-  // A claim containing a go sets aside every approval in that claim, in either Send order.
-  const stillWaiting = and(eq(sends.revisionId, newest.id), notExists(waitingGo));
-  const stands = and(isNull(sends.setAsideAt), or(claimed, stillWaiting));
+  // On the newest revision, take's byte budget decides whether a queued go shares the approval's claim.
+  const stands = and(isNull(sends.setAsideAt), or(claimed, eq(sends.revisionId, newest.id)));
   const activity = await q
     .select({
       revisionId: sends.revisionId,
