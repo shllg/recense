@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { type ComponentProps, useId, useRef } from "react";
 import { Icon, type IconComponent } from "./Icon.tsx";
 import { cn, focusRing, selectionIndex } from "./utils.ts";
 
@@ -9,22 +9,30 @@ export interface SegmentOption {
   title?: string;
   disabled?: boolean;
 }
-export interface SegmentedControlProps {
+export interface SegmentedControlProps extends Omit<ComponentProps<"div">, "onChange"> {
   options: SegmentOption[];
   value: string;
   onChange?: (value: string) => void;
   size?: "sm" | "md";
   label: string;
-  className?: string;
 }
 
-export function SegmentedControl({ options, value, onChange, size = "md", label, className }: SegmentedControlProps) {
+export function SegmentedControl({
+  options,
+  value,
+  onChange,
+  size = "md",
+  label,
+  className,
+  ...props
+}: SegmentedControlProps) {
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const id = useId();
   const enabled = options.filter((option) => !option.disabled);
   const tabValue = enabled.some((option) => option.value === value) ? value : enabled[0]?.value;
   return (
     <div
+      {...props}
       role="radiogroup"
       aria-label={label}
       className={cn("inline-flex gap-0.5 rounded-md border border-line-1 bg-sunken p-0.5", className)}

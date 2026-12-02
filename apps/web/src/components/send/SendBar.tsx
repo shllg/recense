@@ -29,7 +29,7 @@ import {
 } from "../../lib/drafts.ts";
 import { openHandoffNotice, type SendBaseline } from "../../lib/handoff-notices.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
-import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { inputClass, inputSizes } from "../ui/field.tsx";
@@ -40,6 +40,7 @@ import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { Sheet } from "../ui/Sheet.tsx";
 import { Textarea } from "../ui/Textarea.tsx";
 import { useToast } from "../ui/Toast.tsx";
+import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn, focusRing } from "../ui/utils.ts";
 import { agentStatusText, HandOverNote, ResumeDialog, type SendAgent, SentNotice, showsHandOver } from "./HandOver.tsx";
 import { ModePicker } from "./ModePicker.tsx";
@@ -318,6 +319,13 @@ export function SendBar({
       .filter(Boolean)
       .join(" ") || undefined;
   const approvalReason = <span id={blocked}>Send or delete before approving</span>;
+  const hint = useShortcutHints();
+  const approveHint = phone || approveDisabled ? {} : hint("review.approve");
+  const approveTooltip = approveDisabled
+    ? [approveBlocked && "Send or delete before approving", retiredReason ?? unsavedReason, unavailable, olderReason]
+        .filter(Boolean)
+        .join(" ")
+    : "Approve this revision";
   const approveButton = (
     <Button
       ref={approveTrigger}
@@ -325,18 +333,7 @@ export function SendBar({
       size={phone ? "lg" : "md"}
       icon={Check}
       disabled={approveDisabled}
-      title={
-        phone
-          ? undefined
-          : [
-              approveBlocked && "Send or delete before approving",
-              retiredReason ?? unsavedReason,
-              unavailable,
-              olderReason,
-            ]
-              .filter(Boolean)
-              .join(" ") || undefined
-      }
+      aria-keyshortcuts={approveHint["aria-keyshortcuts"]}
       aria-describedby={
         [
           approveBlocked && blocked,
@@ -427,7 +424,13 @@ export function SendBar({
     <>
       <div className="flex shrink-0 items-center gap-2">
         {actions}
-        {approveButton}
+        {approveTooltip ? (
+          <Tooltip content={approveTooltip} kbd={approveHint.kbd}>
+            {approveButton}
+          </Tooltip>
+        ) : (
+          approveButton
+        )}
         {unsentCount > 0 && (
           <span hidden={!!slot} id={sendCountId} className="tabular-nums text-fg-3 [font:var(--type-meta)]">
             {unsentCount} to send
@@ -585,6 +588,7 @@ export function SendBar({
               <Icon icon={Pencil} size={14} className="pointer-events-none absolute left-[9px] text-fg-3" />
               <textarea
                 ref={desktopInstructions}
+                aria-keyshortcuts={instructionsDisabled ? undefined : hint("review.instructions")["aria-keyshortcuts"]}
                 aria-label="Instructions"
                 rows={1}
                 enterKeyHint="enter"

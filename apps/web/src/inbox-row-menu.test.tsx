@@ -160,7 +160,7 @@ async function rowMenu(title = "Row review") {
 function labels(menu: HTMLElement) {
   return within(menu)
     .getAllByRole("menuitem")
-    .map((entry) => entry.textContent);
+    .map((entry) => entry.getAttribute("aria-label") ?? entry.textContent);
 }
 async function escapeMenu() {
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
@@ -204,11 +204,36 @@ for (const pixels of [1280, 390]) {
     fireEvent.click(await rowLink());
     await screen.findByRole("heading", { name: "Row review", level: 1 });
     fireEvent.keyDown(screen.getByRole("button", { name: "More review actions" }), { key: "ArrowDown" });
-    expect(labels(await screen.findByRole("menu"))).toEqual(
+    const reviewMenu = await screen.findByRole("menu");
+    for (const [label, key] of [
+      [patch.snoozed ? "Snooze again" : "Snooze", "Z"],
+      [patch.pinnedAt ? "Unpin" : "Pin", "Shift+P"],
+    ] as const) {
+      if (items.includes(label))
+        expect(within(reviewMenu).getByRole("menuitem", { name: label }).querySelector("kbd")?.textContent).toBe(
+          pixels === 390 ? undefined : key,
+        );
+    }
+    expect(labels(reviewMenu)).toEqual(
       pixels === 390 ? expected : ["Comment on review", "Download…", "Review details…", ...expected],
     );
   });
 }
+
+test("an inbox menu shows shortcut keys only on the open review's row", async () => {
+  mount(`/r/${id}`);
+  for (const title of ["Row review", "Open review"]) {
+    const menu = await rowMenu(title);
+    for (const [label, key] of [
+      ["Snooze", "Z"],
+      ["Pin", "Shift+P"],
+    ] as const) {
+      const row = within(menu).getByRole("menuitem", { name: label });
+      expect(row.querySelector("kbd")?.textContent).toBe(title === "Open review" ? key : undefined);
+    }
+    await escapeMenu();
+  }
+});
 
 test("snoozing another row keeps the open review and uses its shared dialog", async () => {
   const { history } = mount(`/r/${id}`);

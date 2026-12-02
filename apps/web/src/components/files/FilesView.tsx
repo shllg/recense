@@ -3,7 +3,7 @@ import { useMemo, useRef } from "react";
 import { diffGroups, pathOrder } from "../../lib/diff-groups.ts";
 import { lineTotals } from "../../lib/diff-totals.ts";
 import { rankedTopics } from "../../lib/topics.ts";
-import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { FileStatusMark } from "../diff/FileStatusMark.tsx";
 import { LineTotals } from "../diff/LineTotals.tsx";
 import { type DiffCounts, useFileOrder } from "../diff/presentation.ts";
@@ -25,6 +25,8 @@ export function FilesView({
   onNavigate: (file: FileView) => void;
 }) {
   const [order, setOrder, saving] = useFileOrder();
+  const hint = useShortcutHints();
+  const viewedKey = hint("file.toggleViewed").kbd;
   const groups = diffGroups(revision);
   const orderedFiles = useMemo(
     () => pathOrder(revision.files.filter((file) => file.role === "diff")),
@@ -84,6 +86,7 @@ export function FilesView({
             <FileRow
               key={file.id}
               file={file}
+              viewedKey={viewedKey}
               count={counts.get(file.id)}
               threads={threads.get(file.id) ?? 0}
               onViewed={onViewed}
@@ -111,6 +114,7 @@ export function FilesView({
                 <FileRow
                   key={file.id}
                   file={file}
+                  viewedKey={viewedKey}
                   count={counts.get(file.id)}
                   threads={threads.get(file.id) ?? 0}
                   onViewed={onViewed}
@@ -134,12 +138,14 @@ export function FilesView({
 function FileRow({
   file,
   count,
+  viewedKey,
   threads,
   onViewed,
   onNavigate,
 }: {
   file: FileView;
   count?: DiffCounts;
+  viewedKey?: string;
   threads: number;
   onViewed: (paths: string[], viewed: boolean) => void;
   onNavigate: (file: FileView) => void;
@@ -178,6 +184,7 @@ function FileRow({
         <ThreadCount count={threads} />
       </button>
       <ViewedMark
+        kbd={viewedKey}
         state={file.viewed}
         viewedOn={file.viewedOn}
         label={file.path}

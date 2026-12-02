@@ -25,6 +25,7 @@ import {
   matchesShortcut,
   shortcutCommands,
   shortcutGroups,
+  shortcutHint,
   shortcutLabels,
 } from "./shortcuts.ts";
 
@@ -99,6 +100,15 @@ export function useShortcutKeys(): Record<ShortcutCommand, KeyBinding> {
       settings.data ? settings.data.keys.commands[command].value : SHORTCUT_DEFAULTS[command],
     ]),
   ) as Record<ShortcutCommand, KeyBinding>;
+}
+
+// All hints share the settings subscription that drives the keyboard listener.
+export const ShortcutHintKeys = createContext<ReturnType<typeof useShortcutKeys> | null>(null);
+
+export function useShortcutHints() {
+  const keys = useContext(ShortcutHintKeys);
+  const blocked = useContext(ReviewBlocked);
+  return (command: ShortcutCommand) => shortcutHint(blocked ? null : (keys?.[command] ?? null));
 }
 
 export function useShortcut(
@@ -247,7 +257,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
   }, [registry, client]);
   return (
     <Shortcuts value={registry}>
-      {children}
+      <ShortcutHintKeys value={layout === "phone" ? null : keys}>{children}</ShortcutHintKeys>
       <GlobalShortcuts keys={keys} />
     </Shortcuts>
   );

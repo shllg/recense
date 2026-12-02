@@ -1,9 +1,12 @@
-import type { FileView, RevisionView } from "@recense/contract";
+import { type FileView, type RevisionView, SHORTCUT_DEFAULTS } from "@recense/contract";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { beginDraftSave, draftKey, finishDraftSave, trackReviewDraftSave } from "../../lib/drafts.ts";
 import { createLayoutStore, layoutStore } from "../../lib/layout-store.ts";
+import { ReadOnlyReview } from "../../lib/read-only-review.ts";
+import { ShortcutHintKeys } from "../../lib/use-shortcut.tsx";
 import { FilesView } from "./FilesView.tsx";
+import { ViewedMark } from "./ViewedMark.tsx";
 
 afterEach(() => {
   cleanup();
@@ -123,7 +126,7 @@ test("topic totals are ready before any file has been parsed", () => {
   }
 });
 
-test("Files groups match diff order, render counts, old-side threads, stale marks and hostile paths as text", () => {
+test("Files groups match diff order, render counts, old-side threads, stale marks and hostile paths as text", async () => {
   const hostile = "<img src=x onerror=alert(1)>/a.ts";
   const first = {
     ...file(hostile, 1, "first"),
@@ -165,6 +168,7 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
   const counts = new Map([[first.id, { additions: 2, deletions: 1 }]]);
   const { container, rerender } = render(
     <FilesView revision={view} counts={counts} onViewed={onViewed} onNavigate={onNavigate} />,
+    { wrapper: ({ children }) => <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>{children}</ShortcutHintKeys> },
   );
   expect(screen.getAllByRole("region").map((group) => group.getAttribute("aria-label"))).toEqual([
     "First",
@@ -188,7 +192,12 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
     name: `Viewed in revision 1; this revision differs. Mark ${hostile} as viewed`,
   });
   expect(toggle.hasAttribute("data-stale")).toBe(true);
-  expect(toggle.title).toBe(`Viewed in revision 1; this revision differs. Mark ${hostile} as viewed`);
+  expect(toggle.hasAttribute("title")).toBe(false);
+  expect(toggle.hasAttribute("aria-keyshortcuts")).toBe(false);
+  fireEvent.pointerMove(toggle, { pointerType: "mouse" });
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.textContent).toBe(`Viewed in revision 1; this revision differs. Mark ${hostile} as viewedV`);
+  expect(tooltip.querySelector("kbd")?.textContent).toBe("V");
   expect(toggle.getAttribute("aria-pressed")).toBe("false");
   const box = toggle.querySelector(".em-viewed-mark__box");
   const unviewed = screen.getByRole("button", { name: "Mark misc.ts as viewed" });
@@ -272,6 +281,21 @@ test("Files groups match diff order, render counts, old-side threads, stale mark
   ]);
   expect(screen.getAllByRole("button", { name: /\btopic (First|Last|Other files)\b/ })).toHaveLength(3);
   expect(rowStates()).toEqual(topicRows);
+});
+
+test("a read-only viewed mark keeps its tooltip without a shortcut", async () => {
+  render(
+    <ReadOnlyReview value={true}>
+      <ViewedMark state="viewed" label="sample.ts" kbd="V" onToggle={vi.fn()} />
+    </ReadOnlyReview>,
+  );
+  const mark = screen.getByRole<HTMLButtonElement>("button", { name: "Unmark sample.ts as viewed" });
+  expect(mark.disabled).toBe(true);
+  expect(mark.hasAttribute("title")).toBe(false);
+  const wrapper = mark.parentElement;
+  if (!wrapper) throw new Error("Missing disabled mark wrapper");
+  fireEvent.pointerMove(wrapper, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Viewed. Click to unmark");
 });
 
 test("the saved file order applies to a fresh render of a different revision", () => {

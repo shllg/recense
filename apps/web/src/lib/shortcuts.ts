@@ -109,6 +109,18 @@ export function ariaKeyShortcuts(key: string, platform = navigator.platform): st
     .join("+");
 }
 
+export function shortcutHint(
+  key: KeyBinding,
+  platform = navigator.platform,
+): { kbd?: string; "aria-keyshortcuts"?: string } {
+  if (key === null) return {};
+  const label = keyLabel(key, platform);
+  return {
+    kbd: label.length === 1 ? label.toUpperCase() : label,
+    "aria-keyshortcuts": ariaKeyShortcuts(key, platform),
+  };
+}
+
 type KeyEvent = Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey"> & {
   code?: string;
   getModifierState?: (key: "AltGraph") => boolean;

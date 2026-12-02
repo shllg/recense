@@ -3,10 +3,12 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { focusEndsCommentOffer, useCommentOffers } from "../../lib/comment-offer.tsx";
 import { plural } from "../../lib/count.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
-import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
+import { Tooltip } from "../ui/Tooltip.tsx";
 
 export function CommentBar() {
+  const hint = useShortcutHints();
   const {
     state: { offer },
     meta: { bar, guardUntil },
@@ -60,6 +62,7 @@ export function CommentBar() {
     return () => document.removeEventListener("keydown", onEscape);
   }, [hasOffer]);
   if (!offer) return null;
+  const commentHint = hint("thread.comment");
   const words = offer.quote.trim().split(/\s+/, 13);
   const preview = words.length > 12 ? `${words.slice(0, 12).join(" ")}…` : offer.quote;
   const press = (event: React.PointerEvent) => {
@@ -91,15 +94,21 @@ export function CommentBar() {
         Cancel
       </Button>
       {offer.comment && (
-        <Button
-          variant="primary"
-          icon={MessageSquarePlus}
-          className="min-h-[44px]"
-          onPointerDown={press}
-          onClick={() => act("comment")}
+        <Tooltip
+          content={offer.kind === "pick" ? "Comment on the picked paragraph" : "Comment on the selected text"}
+          kbd={commentHint.kbd}
         >
-          Comment
-        </Button>
+          <Button
+            aria-keyshortcuts={commentHint["aria-keyshortcuts"]}
+            variant="primary"
+            icon={MessageSquarePlus}
+            className="min-h-[44px]"
+            onPointerDown={press}
+            onClick={() => act("comment")}
+          >
+            Comment
+          </Button>
+        </Tooltip>
       )}
     </section>
   );

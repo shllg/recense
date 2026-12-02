@@ -12,6 +12,7 @@ import {
   keyLabel,
   matchesShortcut,
   parseShortcut,
+  shortcutHint,
 } from "./shortcuts.ts";
 
 const key = (value: string, options: KeyboardEventInit = {}) =>
@@ -95,6 +96,12 @@ test("parsed shortcuts preserve Mod and match bare punctuation and digits by cha
   expect(parseShortcut("mod+2")).toEqual({ ...plain, key: "2", mod: true });
   expect(parseShortcut("alt+2")).toEqual({ ...plain, key: "2", altKey: true });
   for (const key of ["?", "+", "2"]) expect(parseShortcut(key)).toEqual({ ...plain, key, shiftKey: null });
+});
+
+test("shortcut hints show the platform label and ARIA binding only for an active key", () => {
+  expect(shortcutHint("shift+a", "Linux")).toEqual({ kbd: "Shift+A", "aria-keyshortcuts": "Shift+A" });
+  expect(shortcutHint("shift+a", "MacIntel")).toEqual({ kbd: "⇧A", "aria-keyshortcuts": "Shift+A" });
+  expect(shortcutHint(null, "MacIntel")).toEqual({});
 });
 
 test("key labels use the platform and preserve punctuation", () => {

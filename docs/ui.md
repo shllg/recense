@@ -289,7 +289,8 @@ States. A part that can be in one of these states shows it:
   a field error uses the field's `error` prop. Never a raw error code or stack trace.
 - **Disabled:** native `disabled` (`aria-disabled` with `asChild`), opacity .48 on Button and .45
   on IconButton and menu items, `cursor: not-allowed`. A disabled main action says why in one
-  sentence, in `title` and through `aria-describedby`, as Send and Approve do.
+  sentence, through `aria-describedby`. Approve shows the reason in its Tooltip. Send has no Tooltip
+  and shows the reason in `title`.
 - **Hover:** `--bg-hover` on ghost controls and rows, `--bg-sunken` with `--border-strong` on
   secondary buttons, `--fg-link-hover` on links. Hover changes colour and shadow, never layout.
 - **Active.** Pressed controls use `--bg-active`. A pressed Button moves 0.5 px down.
@@ -401,7 +402,11 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   the inbox jump keys), during IME composition, or while a dialog, sheet or menu is open. A
   handler that cannot act returns `false`.
 - A key shown in the UI comes from the current binding through `keyLabel`; never write a
-  changeable key into a label. Announce without moving focus: `role="status"` for changes,
+  changeable key into a label. When a shortcut presses a control, its Tooltip says what it does
+  in a few words, then shows the key. Set `aria-keyshortcuts` on that control. A menu row shows
+  its key at the right only when the key acts on the same review. A field that a key only focuses
+  gets `aria-keyshortcuts` and no Tooltip. An off key or a disabled control shows no key.
+- Announce without moving focus: `role="status"` for changes,
   `role="alert"` for failures.
 
 ## 8. Phone

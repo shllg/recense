@@ -2992,7 +2992,13 @@ test("compact inbox filters too, omits machine Select and keeps the current row 
   await inbox.findByRole("link", { name: /Synthetic review/ });
   expect(inbox.getByRole("link", { name: /Synthetic review/ }).getAttribute("aria-current")).toBe("page");
   expect(inbox.queryByRole("combobox", { name: "Machine" })).toBeNull();
-  fireEvent.change(inbox.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "garden" } });
+  const kind = inbox.getByRole("radiogroup", { name: "Kind" });
+  expect(kind.getAttribute("aria-keyshortcuts")).toBe("F");
+  fireEvent.pointerMove(within(kind).getByRole("radio", { name: "Reviews" }), { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Switch between all, reviews and pubsF");
+  const field = inbox.getByRole("textbox", { name: "Filter reviews" });
+  expect(field.getAttribute("aria-keyshortcuts")).toBe("/");
+  fireEvent.change(field, { target: { value: "garden" } });
   expect(inbox.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
   expect(inbox.getByRole("link", { name: /Another proposal/ })).toBeTruthy();
 });
@@ -3189,6 +3195,15 @@ test.each([1280, 390])("Comments tab counts threads and updates before the Send 
     expect((await screen.findByRole("tooltip")).textContent).toBe("2 unsent, 5 not resolved, 9 threads in all");
     expect(screen.getByRole("link", { name: beforeName })).toBe(comments);
     fireEvent.pointerLeave(bubble, { pointerType: "mouse" });
+  } else {
+    expect(comments.getAttribute("aria-keyshortcuts")).toBe("4");
+    fireEvent.pointerMove(bubble, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Show the comments. 2 unsent, 5 not resolved, 9 threads in all4",
+    );
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(screen.getByRole("tab", { name: beforeName })).toBe(comments);
+    fireEvent.pointerLeave(comments, { pointerType: "mouse" });
   }
   const reading = within(screen.getByRole("region", { name: "Reading" }));
   const place = reading.getByRole("region", { name: diffTarget.path });
@@ -3593,7 +3608,14 @@ test("a published revision blocks stale actions even before review metadata catc
   const header = within(screen.getByRole("region", { name: "Review header" }));
   for (const name of ["Send", "Approve revision 1"]) {
     const button = header.getByRole<HTMLButtonElement>("button", { name });
-    expect(button.title).toContain(reason);
+    if (name === "Send") expect(button.title).toContain(reason);
+    else {
+      expect(button.hasAttribute("title")).toBe(false);
+      const wrapper = button.parentElement;
+      if (!wrapper) throw new Error("Missing disabled Approve wrapper");
+      fireEvent.pointerMove(wrapper, { pointerType: "mouse" });
+      expect((await screen.findByRole("tooltip")).textContent).toContain(reason);
+    }
     expect(button.disabled).toBe(true);
     const descriptions = button
       .getAttribute("aria-describedby")

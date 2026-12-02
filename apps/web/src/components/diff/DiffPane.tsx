@@ -15,7 +15,7 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { onReaderInput } from "../../lib/reader-input.ts";
 import { useTopicFolds } from "../../lib/topic-folds.ts";
 import { rankedTopics } from "../../lib/topics.ts";
-import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { useViewedCollapse } from "../../lib/viewed-collapse.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useMoreMenuItems } from "../layout/more-menu.ts";
@@ -341,7 +341,9 @@ export function DiffPane({
       rank,
     ]),
   );
+  const hint = useShortcutHints();
   const context = {
+    viewedKey: hint("file.toggleViewed").kbd,
     reviewId,
     revision: revision.seq,
     threads: revision.threads,

@@ -258,6 +258,7 @@ export type DiffContext = {
   counts: Map<string, DiffCounts>;
   notes?: boolean;
   onParsed: (id: string, counts: DiffCounts) => void;
+  viewedKey?: string;
   onViewed?: (paths: string[], viewed: boolean) => void;
   collapsedFiles: Set<string>;
   toggleFile: (id: string) => void;
@@ -391,6 +392,7 @@ export function FileDiff({
       style={{ minHeight: collapsed || topicCollapsed || mounted || !hasTextDiff ? undefined : height }}
     >
       <FileHeader
+        viewedKey={context.viewedKey}
         ref={header}
         file={file}
         collapsed={collapsed}

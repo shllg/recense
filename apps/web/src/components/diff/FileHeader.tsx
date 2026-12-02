@@ -17,6 +17,7 @@ export function FileHeader({
   threads,
   onToggle,
   onComment,
+  viewedKey,
   onViewed,
 }: {
   ref?: Ref<HTMLElement>;
@@ -26,6 +27,7 @@ export function FileHeader({
   threads: number;
   onToggle: () => void;
   onComment: () => void;
+  viewedKey?: string;
   onViewed?: (paths: string[], viewed: boolean) => void;
 }) {
   const readOnly = useReadOnlyReview();
@@ -66,6 +68,7 @@ export function FileHeader({
       {!readOnly && <IconButton label="Comment on file" icon={MessageSquarePlus} size="sm" onClick={onComment} />}
       {onViewed && (
         <ViewedMark
+          kbd={viewedKey}
           state={file.viewed}
           viewedOn={file.viewedOn}
           label={file.path}

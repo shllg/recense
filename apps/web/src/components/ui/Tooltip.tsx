@@ -18,23 +18,31 @@ export interface TooltipProps {
   kbd?: string;
   side?: "top" | "bottom";
   open?: boolean;
-  children: ReactElement;
+  children: ReactElement<{ disabled?: boolean }>;
 }
 
 export function Tooltip({ content, kbd, side = "top", open, children }: TooltipProps) {
   const providerPresent = useContext(ProviderPresent);
   const tooltip = (
     <Primitive.Root open={open} delayDuration={350}>
-      <Primitive.Trigger asChild>{children}</Primitive.Trigger>
+      <Primitive.Trigger asChild>
+        {children.props.disabled ? (
+          <span className="inline-flex cursor-not-allowed [&>button]:pointer-events-none">{children}</span>
+        ) : (
+          children
+        )}
+      </Primitive.Trigger>
       <Primitive.Portal>
         <Primitive.Content
           side={side}
           sideOffset={6}
-          className="z-(--z-tooltip) flex animate-[em-tooltip_var(--dur-1)_var(--ease-out)] items-center gap-1.5 whitespace-nowrap rounded-sm bg-inverse px-2 py-1 font-sans text-12 font-normal leading-(--lh-snug) text-fg-inverse data-[side=bottom]:[--tooltip-offset:-2px]"
+          className="z-(--z-tooltip) flex animate-[em-tooltip_var(--dur-1)_var(--ease-out)] max-w-(--radix-tooltip-content-available-width) items-center gap-1.5 [overflow-wrap:anywhere] rounded-sm bg-inverse px-2 py-1 font-sans text-12 font-normal leading-(--lh-snug) text-fg-inverse data-[side=bottom]:[--tooltip-offset:-2px]"
         >
           {content}
-          {kbd && (
-            <Kbd className="border-[oklch(from_var(--n-500)_0.6_c_h_/_0.5)] bg-transparent text-inherit">{kbd}</Kbd>
+          {kbd && !children.props.disabled && (
+            <Kbd className="shrink-0 whitespace-nowrap border-[oklch(from_var(--n-500)_0.6_c_h_/_0.5)] bg-transparent text-inherit">
+              {kbd}
+            </Kbd>
           )}
         </Primitive.Content>
       </Primitive.Portal>
