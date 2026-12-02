@@ -189,15 +189,10 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision }
   client.setQueryData<ReviewView>(["review", reviewId], (view) => {
     if (view?.id !== reviewId) return view;
     const updated = change(view);
-    if (revision === undefined) return updated;
+    if (kind !== "approve" || revision === undefined) return updated;
     return {
       ...updated,
-      revisions: view.revisions.map((entry) => {
-        if (entry.seq !== revision) return entry;
-        return kind === "approve"
-          ? { ...entry, approval: "approved" }
-          : { ...entry, sends: entry.sends + 1, sentComments: entry.sentComments + view.unsentCount };
-      }),
+      revisions: view.revisions.map((entry) => (entry.seq === revision ? { ...entry, approval: "approved" } : entry)),
     };
   });
   client.setQueryData<InboxData>(["inbox"], (list) =>

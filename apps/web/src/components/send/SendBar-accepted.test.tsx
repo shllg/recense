@@ -209,7 +209,7 @@ function Picker() {
   return data && <RevisionPicker review={data} seq={3} onChange={vi.fn()} />;
 }
 
-test("the revision picker shows an accepted Send before the review refetch returns", async () => {
+test("the open revision picker shows the server's Send counts when the review refetch returns", async () => {
   const createdAt = base.updatedAt;
   server = {
     ...base,
@@ -220,20 +220,34 @@ test("the revision picker shows an accepted Send before the review refetch retur
     ],
   };
   await mount(<Picker />);
-  mode = "hang";
+  mode = "held";
   fireEvent.click(button("Send"));
   await settle();
   fireEvent.click(within(screen.getByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
   await settle();
   fireEvent.keyDown(button("Revision 3 of 3"), { key: "ArrowDown" });
   await settle();
-  const entry = screen.getByRole("menuitemradio", { name: /^Revision 3 Latest 5 comments sent/ });
-  expect(within(entry).getByText("Sent 5")).toBeTruthy();
+  const entry = screen.getByRole("menuitemradio", { name: /^Revision 3 Latest 3 comments sent/ });
+  expect(within(entry).getByText("Sent 3")).toBeTruthy();
   expect(screen.getByRole("menuitemradio", { name: /^Revision 2 Approved/ })).toBeTruthy();
   expect(client.getQueryData<ReviewView>(["review", reviewId])).toMatchObject({
     unsentCount: 0,
-    revisions: [server.revisions[0], { sends: 2, sentComments: 5, approval: null }],
+    revisions: server.revisions,
   });
+  // The Send also carried a draft from another client.
+  server = {
+    ...server,
+    unsentCount: 0,
+    pendingSend: true,
+    revisions: server.revisions.map((revision) =>
+      revision.seq === 3 ? { ...revision, sends: 2, sentComments: 6 } : revision,
+    ),
+  };
+  expect(held.map(({ url }) => url)).toEqual([`/api/v1/reviews/${reviewId}`]);
+  held[0]?.resolve(Response.json(server));
+  await settle();
+  const updated = screen.getByRole("menuitemradio", { name: /^Revision 3 Latest 6 comments sent/ });
+  expect(within(updated).getByText("Sent 6")).toBeTruthy();
 });
 
 test("an accepted Send aborts a pending first revision fetch and loads post-Send threads", async () => {
@@ -336,7 +350,7 @@ test.each(["Send", "Approve", "refused Send"])(
 
 test("a second Approve in the gap before the refetch lands sends nothing", async () => {
   server = { ...base, unsentCount: 0 };
-  await mount();
+  await mount(<Picker />);
   mode = "hang";
   approve("Approve revision 3");
   await settle();
@@ -345,6 +359,9 @@ test("a second Approve in the gap before the refetch lands sends nothing", async
   fireEvent.click(button("Approved"));
   await settle();
   expect(posts).toBe(1);
+  fireEvent.keyDown(button("Revision 3 of 3"), { key: "ArrowDown" });
+  await settle();
+  expect(screen.getByRole("menuitemradio", { name: /^Revision 3 Latest Approved/ })).toBeTruthy();
 });
 
 test("after a successful approval focus moves to the bar's status, not to the page", async () => {
@@ -506,9 +523,7 @@ test.each(["Send", "Approve"] as const)("a fetch that started before the accepte
   const cachedReview = client.getQueryData<ReviewView>(["review", reviewId]);
   expect(accepted(cachedReview)).toEqual(expected);
   expect(cachedReview?.revisions).toMatchObject([
-    kind === "Send"
-      ? { seq: 3, sends: 1, sentComments: 1, approval: null }
-      : { seq: 3, sends: 0, sentComments: 0, approval: "approved" },
+    kind === "Send" ? before.revisions[0] : { seq: 3, sends: 0, sentComments: 0, approval: "approved" },
   ]);
   expect(accepted(client.getQueryData<InboxData>(["inbox"])?.items[0])).toEqual(expected);
   expect(client.getQueryData<InboxData>(["inbox"])).toMatchObject({
@@ -519,7 +534,12 @@ test.each(["Send", "Approve"] as const)("a fetch that started before the accepte
   // The background refetch then brings the server's own data.
   const after =
     kind === "Send"
-      ? { ...before, unsentCount: 0, pendingSend: true }
+      ? {
+          ...before,
+          unsentCount: 0,
+          pendingSend: true,
+          revisions: before.revisions.map((entry) => ({ ...entry, sends: 1, sentComments: 1 })),
+        }
       : {
           ...before,
           state: "approved" as const,
@@ -527,6 +547,7 @@ test.each(["Send", "Approve"] as const)("a fetch that started before the accepte
           snoozed: false,
           snoozedUntil: null,
           activeUntil: "2026-11-05T21:00:00.000Z",
+          revisions: before.revisions.map((entry) => ({ ...entry, approval: "approved" as const })),
         };
   for (const fetch of held.filter((item) => !stale.includes(item)))
     fetch.resolve(
