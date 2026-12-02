@@ -153,20 +153,21 @@ test("a waiting approval stands until a newer revision arrives, before any take"
 });
 
 test.each([
-  ["go", "approve"],
-  ["approve", "go"],
-] as const)("a queued %s followed by %s shows approval until take claims both", async (first, second) => {
+  ["go", "approve", "approved"],
+  ["approve", "go", "set-aside"],
+] as const)("%s then %s reads %s before take and after the joint lease expires", async (first, second, approval) => {
   for (const kind of [first, second]) {
     if (kind === "go") await f.thread();
     await f.send({ revision: 1, kind });
   }
-  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
-    revisions: [{ seq: 1, sends: 1, sentComments: 1, approval: "approved" }],
-  });
+  const waiting = { revisions: [{ seq: 1, sends: 1, sentComments: 1, approval }] };
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject(waiting);
   expect(await f.take()).toMatchObject({ kind: "go", approvalSetAside: true });
   expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
     revisions: [{ seq: 1, sends: 1, sentComments: 1, approval: "set-aside" }],
   });
+  f.advance(contract.LEASE_SECONDS * 1000 + 1);
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject(waiting);
 });
 
 test("a waiting approval stands after a go lease expires until take claims both", async () => {
@@ -248,6 +249,9 @@ test("an expired approval on the newest revision can still reach the agent after
   await f.send({ revision: 1, kind: "approve" });
   expect(await f.take()).toMatchObject({ kind: "approve" });
   await f.send({ revision: 1, kind: "go", instruction: "Continue." });
+  expect(await (await get(`/${f.reviewId}`)).json()).toMatchObject({
+    revisions: [{ seq: 1, sends: 1, approval: "approved" }],
+  });
   const feedback = await f.take();
   if (feedback.kind !== "go") throw new Error("Expected feedback");
   await confirmDelivery(feedback.deliveryId);

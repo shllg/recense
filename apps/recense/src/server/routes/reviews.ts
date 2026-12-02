@@ -761,7 +761,17 @@ async function reviewRevisions(ownerId: string, q: Queries, reviewId: string, no
   const expired = and(isNotNull(sends.deliveryId), isNull(deliveries.confirmedAt), lt(deliveries.leaseUntil, now));
   // Releasing an expired claim clears both deliveryId and setAsideAt before take decides again.
   const waiting = or(and(isNull(sends.deliveryId), isNull(sends.setAsideAt)), expired);
-  const stands = or(and(claimed, isNull(sends.setAsideAt)), and(waiting, eq(sends.revisionId, newest.id)));
+  const sendOrder = sql<number>`${sends}.rowid`;
+  const lastQueuedGo = q
+    .select({ order: sql<number>`coalesce(max(${sendOrder}), 0)` })
+    .from(sends)
+    .leftJoin(deliveries, delivery)
+    .where(and(reviewSends, eq(sends.kind, "go"), waiting));
+  // take cannot deliver a waiting approval ahead of a queued go. Its byte budget can admit an earlier go alone.
+  const stands = or(
+    and(claimed, isNull(sends.setAsideAt)),
+    and(waiting, eq(sends.revisionId, newest.id), gt(sendOrder, lastQueuedGo)),
+  );
   const activity = await q
     .select({
       revisionId: sends.revisionId,

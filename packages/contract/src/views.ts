@@ -146,11 +146,8 @@ export const ReviewRevision = z.object({
   /** User comments carried by those Sends. */
   sentComments: z.int().nonnegative().default(0),
   /**
-   * "approved" if any approval still stands. A standing approval was delivered, has a live lease,
-   * or waits on the newest revision, where a take with a queued go Send may set it aside.
-   * When a lease expires unconfirmed, its approvals wait again, undoing any set-aside from that claim.
-   * "set-aside" if each approval remains set aside or waits on an older revision.
-   * Null if the revision had no approvals.
+   * "approved" if any approval stands, "set-aside" if none stands, null if the revision had no approvals.
+   * See GET /api/v1/reviews/:id in docs/api.md for the delivery and queue-order rules.
    */
   approval: z.enum(["approved", "set-aside"]).nullable().default(null),
 });
