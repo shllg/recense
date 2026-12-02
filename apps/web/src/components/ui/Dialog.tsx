@@ -36,17 +36,19 @@ function DialogContent({
     if (!content || !menu) return;
     const viewport = window.visualViewport;
     const place = () => {
+      const layout = {
+        left: 0,
+        top: 0,
+        width: document.documentElement.clientWidth,
+        height: document.documentElement.clientHeight,
+      };
       const { left, top } = placeDialog(
         menu,
         { width: content.offsetWidth, height: content.offsetHeight },
         viewport
           ? { left: viewport.offsetLeft, top: viewport.offsetTop, width: viewport.width, height: viewport.height }
-          : {
-              left: 0,
-              top: 0,
-              width: document.documentElement.clientWidth,
-              height: document.documentElement.clientHeight,
-            },
+          : layout,
+        layout,
       );
       content.style.left = `${left}px`;
       content.style.top = `${top}px`;

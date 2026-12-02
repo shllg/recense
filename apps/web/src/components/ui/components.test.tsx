@@ -873,6 +873,24 @@ test("a placed Dialog follows the visual viewport as it scrolls and resizes", ()
   expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
 });
 
+test("a Dialog wider than the visual viewport stays put horizontally as the user pans", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const viewport = Object.assign(new EventTarget(), { offsetLeft: 900, offsetTop: 500, width: 320, height: 400 });
+  vi.stubGlobal("visualViewport", viewport);
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  mount(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  const dialog = screen.getByRole("alertdialog");
+  expect([dialog.style.left, dialog.style.top]).toEqual(["780px", "540px"]);
+
+  viewport.offsetLeft = 1000;
+  viewport.offsetTop = 560;
+  viewport.dispatchEvent(new Event("scroll"));
+  expect([dialog.style.left, dialog.style.top]).toEqual(["780px", "568px"]);
+});
+
 function ControlledModalExample({
   kind,
   markCancel = false,

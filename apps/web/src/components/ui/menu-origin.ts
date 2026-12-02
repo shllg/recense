@@ -22,21 +22,27 @@ function aligned(start: number, end: number, size: number, align: MenuOrigin["al
   return start;
 }
 
+type ViewportRect = { left: number; top: number; width: number; height: number };
+
 export function placeDialog(
   { rect, side, align }: MenuOrigin,
   size: { width: number; height: number },
-  viewport: { left: number; top: number; width: number; height: number },
+  visible: ViewportRect,
+  layout: ViewportRect,
 ): { left: number; top: number } {
   const left = aligned(rect.left, rect.right, size.width, side === "right" ? "start" : side === "left" ? "end" : align);
   const top = aligned(rect.top, rect.bottom, size.height, side === "bottom" ? "start" : side === "top" ? "end" : align);
+  // Keep oversized axes fixed in the layout viewport so panning can reach the whole dialog.
+  const horizontal = size.width <= visible.width - 2 * DIALOG_INSET ? visible : layout;
+  const vertical = size.height <= visible.height - 2 * DIALOG_INSET ? visible : layout;
   return {
     left: Math.max(
-      viewport.left + DIALOG_INSET,
-      Math.min(left, viewport.left + viewport.width - DIALOG_INSET - size.width),
+      horizontal.left + DIALOG_INSET,
+      Math.min(left, horizontal.left + horizontal.width - DIALOG_INSET - size.width),
     ),
     top: Math.max(
-      viewport.top + DIALOG_INSET,
-      Math.min(top, viewport.top + viewport.height - DIALOG_INSET - size.height),
+      vertical.top + DIALOG_INSET,
+      Math.min(top, vertical.top + vertical.height - DIALOG_INSET - size.height),
     ),
   };
 }
