@@ -249,10 +249,7 @@ export function ReviewFacts({
       </dl>
     );
   return (
-    <section
-      aria-label="Review facts"
-      className="mt-3 min-w-0 wrap-anywhere leading-[1.9]! text-fg-3 [clip-path:inset(-4px)] [font:var(--type-meta)]"
-    >
+    <section aria-label="Review facts" className="em-review-facts min-w-0 wrap-anywhere [clip-path:inset(-4px)]">
       {present.map(([label, value], index) => (
         <Fragment key={label}>
           {index > 0 && (

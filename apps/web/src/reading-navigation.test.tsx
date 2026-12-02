@@ -4715,7 +4715,9 @@ test.each([1280, 768, 390])("review facts finish the opening card only off the p
     return;
   }
   const line = screen.getByRole("region", { name: "Review facts" });
-  expect(line.closest('[data-reading-section="tldr"]')?.lastElementChild).toBe(line);
+  expect(line.classList.contains("em-review-facts")).toBe(true);
+  expect(document.querySelector('.em-writeup-card[data-reading-section="tldr"]')?.lastElementChild).toBe(line);
+  expect(screen.getByRole("region", { name: "Review header" }).contains(line)).toBe(false);
   expect(line.previousElementSibling?.textContent).toContain("Spring flowers.");
   expect(line.closest("[data-block-id], [data-topic-part]")).toBeNull();
   const facts = within(line);
@@ -4753,5 +4755,7 @@ test.each([1280, 768, 390])("review facts finish the opening card only off the p
 test("a writeup without TL;DR places the review facts in its first group", async () => {
   mount();
   const line = await screen.findByRole("region", { name: "Review facts" });
+  expect(line.classList.contains("em-review-facts")).toBe(true);
+  expect(line.closest(".em-writeup-card")).toBeNull();
   expect(document.querySelector("[data-reading-section]")?.lastElementChild).toBe(line);
 });

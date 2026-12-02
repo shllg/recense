@@ -329,7 +329,7 @@ test.each([false, true])("off the phone a separator sticks to the item before it
   expect(row.classList.contains("flex")).toBe(false);
   expect(row.classList.contains("flex-wrap")).toBe(false);
   expect([...row.classList].some((name) => name.startsWith("gap-"))).toBe(false);
-  for (const name of ["min-w-0", "wrap-anywhere", "leading-[1.9]!"]) expect(row.classList.contains(name)).toBe(true);
+  for (const name of ["min-w-0", "wrap-anywhere", "em-review-facts"]) expect(row.classList.contains(name)).toBe(true);
   expect(row.classList.contains("[clip-path:inset(-4px)]")).toBe(true);
   expect(origin.getAttribute("dir")).toBe("auto");
   const dot = within(origin).getByRole("img", { name: "From Workshop" });
