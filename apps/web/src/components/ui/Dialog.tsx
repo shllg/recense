@@ -66,7 +66,7 @@ export function Dialog({
       <Primitive.Portal>
         <Primitive.Overlay className={overlayClass} />
         <Primitive.Content
-          ref={menu ? setContent : undefined}
+          ref={setContent}
           role="alertdialog"
           onInteractOutside={(event) => {
             if (isToastInteraction(event)) event.preventDefault();

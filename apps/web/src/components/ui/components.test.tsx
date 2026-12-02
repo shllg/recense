@@ -765,6 +765,37 @@ test.each([
   expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
 });
 
+test("an open menu Dialog takes its menu's place when leaving the phone layout and centres when returning", () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => media);
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(() => (media.matches ? 1440 : 390));
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(440);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200);
+  mount(<Dialog {...dialogProps} origin={menuOrigin} open />);
+  const dialog = screen.getByRole("alertdialog");
+  function expectCentringClasses(centred: boolean) {
+    for (const name of ["top-1/2", "left-1/2", "-translate-x-1/2", "-translate-y-1/2"]) {
+      expect(dialog.classList.contains(name)).toBe(centred);
+    }
+  }
+  function setDesktop(matches: boolean) {
+    act(() => {
+      media.matches = matches;
+      media.dispatchEvent(new Event("change"));
+    });
+  }
+
+  expectCentringClasses(true);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
+  setDesktop(true);
+  expectCentringClasses(false);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["780px", "540px"]);
+  setDesktop(false);
+  expectCentringClasses(true);
+  expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
+});
+
 test("a desktop Dialog keeps its menu corner as its content or viewport resizes", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   let contentResized: () => void = () => {};
