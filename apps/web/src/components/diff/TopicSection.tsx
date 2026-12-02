@@ -6,6 +6,7 @@ import { lineTotals } from "../../lib/diff-totals.ts";
 import { useLayout, useTopicDetails } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useStickyHeight } from "../../lib/sticky-stack.ts";
+import { TopicViewedMark } from "../files/ViewedMark.tsx";
 import { BlastRadius, TopicMeta } from "../reading/TopicMeta.tsx";
 import { TopicRank } from "../status/TopicRank.tsx";
 import { Composer } from "../threads/Composer.tsx";
@@ -141,6 +142,7 @@ export function TopicSection({
               onClick={() => context.onActive({ kind: "topic", slug: topic.slug })}
             />
           )}
+          <TopicViewedMark slug={topic.slug} title={topic.title} showLabel />
           <IconButton
             label={collapsed ? "Expand topic" : "Collapse topic"}
             icon={collapsed ? ChevronRight : ChevronDown}

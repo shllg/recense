@@ -88,4 +88,5 @@ export { SAMPLE_HTML, SAMPLE_HTML_PATH, SAMPLE_IMAGE_HASH, SAMPLE_SVG, sampleIma
 export { resolveShortcuts } from "./shortcuts.ts";
 export * from "./text.ts";
 export * from "./theme/index.ts";
+export { type TopicContent, type TopicMedia, topicDigest } from "./topic-digest.ts";
 export { type ChangedPath, UnchangedFilesError, withOtherChanges } from "./topics.ts";

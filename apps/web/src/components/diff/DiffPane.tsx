@@ -82,7 +82,7 @@ export function DiffPane({
   // through TanStack's scheduler later, so apply a held order only after the comment save's callbacks ran.
   if (!mutating && shownOrder !== order) setShownOrder(order);
   const { notes } = useLayoutPreferences();
-  const [collapsedTopics, setCollapsedTopics] = useTopicFolds(reviewId, revision.seq);
+  const [collapsedTopics, setCollapsedTopics] = useTopicFolds(reviewId, revision);
   const [collapsedFiles, setCollapsedFiles] = useViewedCollapse(reviewId, revision);
   const { counts, onParsed: saveCounts } = useDiffCounts();
   const [jump, setJump] = useState<FileView | null>(null);
@@ -221,12 +221,7 @@ export function DiffPane({
       (shownOrder === "topics" && !!topic && collapsedTopics.has(topic)) ||
       (!!file && (collapsedFiles.has(file) || revealedFile !== file));
     if (file && revealedFile !== file) setRevealedFile(file);
-    if (shownOrder === "topics" && topic && collapsedTopics.has(topic))
-      setCollapsedTopics((previous) => {
-        const next = new Set(previous);
-        next.delete(topic);
-        return next;
-      });
+    if (shownOrder === "topics" && topic && collapsedTopics.has(topic)) setCollapsedTopics(topic, false);
     if (file && collapsedFiles.has(file))
       setCollapsedFiles((previous) => {
         const next = new Set(previous);
@@ -525,7 +520,7 @@ export function DiffPane({
                       : undefined
                   }
                   collapsed={collapsedTopics.has(topic.slug)}
-                  onToggle={() => setCollapsedTopics((previous) => toggle(previous, topic.slug))}
+                  onToggle={() => setCollapsedTopics(topic.slug, !collapsedTopics.has(topic.slug))}
                 />
               ))
           ))}

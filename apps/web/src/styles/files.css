@@ -167,6 +167,7 @@
     .em-viewed-mark {
       min-width: 40px;
     }
+    .em-viewed-mark--topic .em-viewed-mark__label,
     .em-viewed-mark[data-stale] .em-viewed-mark__label {
       display: none;
     }

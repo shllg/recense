@@ -71,6 +71,7 @@ import { readingPositionKey } from "../lib/reading-position.ts";
 import { revealReadingTarget } from "../lib/reading-reveal.ts";
 import { ignoreShortcut } from "../lib/shortcuts.ts";
 import { useDownloadTheme } from "../lib/theme.ts";
+import { TopicProgress, useTopicFoldDefaults } from "../lib/topic-folds.ts";
 import {
   captureReadingPosition,
   type IntentState,
@@ -338,9 +339,10 @@ function LoadedReview({
   const [initialRevision] = useState(review.newestRevision);
   const seq = search.rev ?? initialRevision;
   const query = useQuery(revisionQuery(review.id, seq));
-  const viewedMutation = useViewedMutation(review.id);
+  const { mutate: markViewed } = useViewedMutation(review.id);
+  const topicFolds = useTopicFoldDefaults(review.id, query.data);
   const viewedErrors = useViewedErrors(review.id);
-  const onViewed = (paths: string[], viewed: boolean) => viewedMutation.mutate({ revision: seq, paths, viewed });
+  const onViewed = (paths: string[], viewed: boolean) => markViewed({ revision: seq, paths, viewed });
   const { counts: diffCounts } = useDiffCounts();
   const navigate = useNavigate({ from: "/r/$reviewId" });
   const client = useQueryClient();
@@ -365,6 +367,19 @@ function LoadedReview({
   }, []);
   const [currentTopic, setCurrentTopic] = useState<string>();
   const revision = useViewedRevision(review.id, query.data);
+  const viewedTopics = revision?.viewedTopics;
+  const marks = useMemo(() => viewedTopics && new Map(viewedTopics.map((mark) => [mark.slug, mark])), [viewedTopics]);
+  const topicProgress = useMemo(
+    () =>
+      marks
+        ? {
+            marks,
+            defaults: topicFolds,
+            toggle: (slug: string, viewed: boolean) => markViewed({ revision: seq, paths: [], topics: [slug], viewed }),
+          }
+        : null,
+    [marks, topicFolds, markViewed, seq],
+  );
   const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -916,7 +931,7 @@ function LoadedReview({
           onDownload,
         },
   );
-  return (
+  const page = (
     <DiffWorkersHold value={holdDiffWorkers}>
       {diffWorkers}
       {!blocked && (
@@ -1057,7 +1072,8 @@ function LoadedReview({
               {viewedErrors.errors.map((failure) => (
                 <div key={failure.id} role="alert" className="px-4 py-2 text-danger-fg">
                   <p>
-                    {failure.error && mutationMessage(failure.error)} <bdi>{failure.failedPaths?.[0]}</bdi>
+                    {failure.error && mutationMessage(failure.error)}{" "}
+                    <bdi>{failure.failedPaths?.[0] ?? failure.failedTopics?.[0]?.title}</bdi>
                     {(failure.failedPaths?.length ?? 0) > 1 &&
                       ` and ${(failure.failedPaths?.length ?? 1) - 1} other files`}
                   </p>
@@ -1257,6 +1273,7 @@ function LoadedReview({
       </div>
     </DiffWorkersHold>
   );
+  return <TopicProgress value={topicProgress}>{page}</TopicProgress>;
 }
 /** A review in the bin keeps its address: say so, and offer Restore, the bin and the inbox. */
 function BinNotice({ reviewId }: { reviewId: string }) {

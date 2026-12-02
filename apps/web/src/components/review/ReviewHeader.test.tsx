@@ -63,6 +63,7 @@ const revision: RevisionView = {
   base: `abcdef1${"0".repeat(33)}`,
   head: `1234567${"0".repeat(33)}`,
   main: null,
+  viewedTopics: [],
   writeupEmpty: true,
   topics: [],
   files: [],

@@ -53,6 +53,7 @@ const initialRevision: RevisionView = {
   base: null,
   head: null,
   main: null,
+  viewedTopics: [],
   writeupEmpty: false,
   topics: [],
   files: ["a.txt", "b.txt"].map((path, order) => ({

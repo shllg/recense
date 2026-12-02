@@ -341,6 +341,13 @@ export const HtmlDocChanges = z
   );
 export type HtmlDocChanges = z.infer<typeof HtmlDocChanges>;
 
+export const ViewedTopic = z.object({
+  slug: TopicSlug,
+  viewed: FileView.shape.viewed.unwrap(),
+  viewedOn: z.int().positive(),
+});
+export type ViewedTopic = z.infer<typeof ViewedTopic>;
+
 export const RevisionView = z
   .object({
     seq: z.int().positive(),
@@ -348,6 +355,10 @@ export const RevisionView = z
     head: revisionHead,
     main: z.union([z.literal("writeup"), FilePath]).nullable(),
     writeupEmpty: z.boolean(),
+    viewedTopics: z
+      .array(ViewedTopic)
+      .max(LIMITS.topicsPerReview + 1)
+      .default([]),
     topics: z.array(TopicMeta).max(LIMITS.topicsPerReview + 1),
     files: z.array(FileView).max(LIMITS.filesPerRevision),
     writeup: RenderedWriteup,

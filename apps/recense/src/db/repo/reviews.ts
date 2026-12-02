@@ -1,6 +1,20 @@
 import { and, desc, eq, isNull, max } from "drizzle-orm";
 import type { Db } from "../client.ts";
-import { repos, reviews, revisions } from "../schema.ts";
+import { repos, reviews, revisions, type topics } from "../schema.ts";
+
+export function topicView(topic: typeof topics.$inferSelect) {
+  return {
+    slug: topic.slug,
+    title: topic.title,
+    importance: topic.importance,
+    summary: topic.summary,
+    ...(topic.attention === null ? {} : { attention: topic.attention }),
+    ...(topic.door === null ? {} : { door: topic.door }),
+    ...(topic.blastScope === null || topic.blastNote === null
+      ? {}
+      : { blastRadius: { scope: topic.blastScope, note: topic.blastNote } }),
+  };
+}
 
 export type NewReview = Pick<
   typeof reviews.$inferInsert,

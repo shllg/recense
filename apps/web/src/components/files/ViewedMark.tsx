@@ -1,6 +1,8 @@
 import type { FileView } from "@recense/contract";
 import { Check } from "lucide-react";
+import { use } from "react";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { TopicProgress } from "../../lib/topic-folds.ts";
 import { Icon } from "../ui/Icon.tsx";
 
 export function ViewedMark({
@@ -8,6 +10,7 @@ export function ViewedMark({
   viewedOn,
   label,
   showLabel = false,
+  className = "em-viewed-mark",
   disabled,
   onToggle,
 }: {
@@ -15,6 +18,7 @@ export function ViewedMark({
   viewedOn?: number;
   label: string;
   showLabel?: boolean;
+  className?: string;
   disabled?: boolean;
   onToggle: () => void;
 }) {
@@ -25,7 +29,7 @@ export function ViewedMark({
   return (
     <button
       type="button"
-      className="em-viewed-mark"
+      className={className}
       aria-pressed={viewed}
       aria-label={stale ? staleLabel : `${viewed ? "Unmark" : "Mark"} ${label} as viewed`}
       title={stale ? staleLabel : viewed ? "Viewed. Click to unmark" : "Mark as viewed"}
@@ -39,5 +43,21 @@ export function ViewedMark({
       </span>
       {showLabel ? <span className="em-viewed-mark__label">Viewed</span> : null}
     </button>
+  );
+}
+
+export function TopicViewedMark({ slug, title, showLabel }: { slug: string; title: string; showLabel?: boolean }) {
+  const progress = use(TopicProgress);
+  const mark = progress?.marks.get(slug);
+  return (
+    <ViewedMark
+      label={`topic ${title}`}
+      showLabel={showLabel}
+      className="em-viewed-mark em-viewed-mark--topic"
+      state={mark?.viewed}
+      viewedOn={mark?.viewedOn}
+      disabled={!progress}
+      onToggle={() => progress?.toggle(slug, mark?.viewed !== "viewed")}
+    />
   );
 }

@@ -108,6 +108,7 @@ const revision: RevisionView = {
   base: null,
   head: null,
   main: "writeup",
+  viewedTopics: [],
   writeupEmpty: false,
   topics: [{ slug: "seed", title: "Plant a seed", summary: "A synthetic garden", importance: 1 }],
   files: [

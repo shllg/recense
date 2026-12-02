@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { FileView, LIMITS, ViewedRequest } from "./index.ts";
+import { FileView, LIMITS, RevisionView, ViewedRequest } from "./index.ts";
 
 test("viewed requests validate revision, paths, booleans and batch limits", () => {
   const body = { revision: 1, paths: ["src/a.ts"], viewed: true };
@@ -37,4 +37,27 @@ test("viewed fields are additive and validate the mark state and revision", () =
   for (const viewedOn of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null]) {
     expect(FileView.safeParse({ ...file, viewedOn }).success).toBe(false);
   }
+});
+
+test("topic marks accept empty or omitted paths and enforce slug and batch limits", () => {
+  const body = { revision: 1, viewed: true, topics: ["topic", "other"] };
+  expect(ViewedRequest.parse(body)).toEqual({ ...body, paths: [] });
+  expect(ViewedRequest.parse({ ...body, paths: [] }).topics).toEqual(body.topics);
+  expect(ViewedRequest.safeParse({ ...body, paths: ["file"], topics: ["bad slug"] }).success).toBe(false);
+  expect(ViewedRequest.safeParse({ ...body, topics: [] }).success).toBe(false);
+  expect(ViewedRequest.safeParse({ ...body, topics: Array(LIMITS.topicsPerReview + 1).fill("a") }).success).toBe(true);
+  expect(ViewedRequest.safeParse({ ...body, topics: Array(LIMITS.topicsPerReview + 2).fill("a") }).success).toBe(false);
+});
+
+test("revision views default topic marks and validate their states and sequences", () => {
+  const schema = RevisionView.shape.viewedTopics;
+  expect(schema.parse(undefined)).toEqual([]);
+  const marks = [
+    { slug: "a", viewed: "stale", viewedOn: 1 },
+    { slug: "other", viewed: "viewed", viewedOn: 2 },
+  ];
+  expect(schema.parse(marks)).toEqual(marks);
+  for (const invalid of [{ viewedOn: 0 }, { viewed: "none" }, { slug: "bad slug" }])
+    expect(schema.safeParse([{ ...marks[0], ...invalid }]).success).toBe(false);
+  expect(schema.safeParse(Array(LIMITS.topicsPerReview + 2).fill(marks[0])).success).toBe(false);
 });

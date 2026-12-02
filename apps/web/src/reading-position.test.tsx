@@ -87,6 +87,7 @@ const revisionWith = (seq: number, blocks: RenderedBlock[], threads: ThreadView[
   base: null,
   head: null,
   main: "writeup",
+  viewedTopics: [],
   writeupEmpty: false,
   topics: [],
   files: [

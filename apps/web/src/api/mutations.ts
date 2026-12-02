@@ -27,14 +27,18 @@ import { inboxSections } from "../lib/inbox-list.ts";
 import { refreshQueries } from "../lib/query-refresh.ts";
 import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
+import { viewedTargets } from "../lib/viewed-targets.ts";
 import { ApiError, change, patch, post } from "./client.ts";
 import { type InboxData, serverNow } from "./queries.ts";
 
 function applyViewed(view: RevisionView, body: ViewedRequest): RevisionView {
   if (view.seq !== body.revision) return view;
-  const paths = new Set(body.paths);
+  const { paths, topics } = viewedTargets(view, body);
+  const viewedTopics = view.viewedTopics.filter((mark) => !topics.has(mark.slug));
+  if (body.viewed) for (const slug of topics) viewedTopics.push({ slug, viewed: "viewed", viewedOn: body.revision });
   return {
     ...view,
+    viewedTopics,
     files: view.files.map((file) => {
       if (file.role !== "diff" || !paths.has(file.path)) return file;
       const { viewed: _viewed, viewedOn: _viewedOn, ...rest } = file;
@@ -76,7 +80,25 @@ export function useViewedMutation(reviewId: string) {
       if (readOnly) throw new Error("This is a sample. Nothing is saved.");
       return change(`/api/v1/reviews/${encodeURIComponent(reviewId)}/viewed`, "PUT", body);
     },
-    onMutate: (body) => (readOnly ? undefined : store.start(reviewId, body)),
+    onMutate: (body) => {
+      if (readOnly) return;
+      const server = client.getQueryData<RevisionView>(["revision", reviewId, body.revision]);
+      if (!server) return store.start(reviewId, body);
+      // Only a file unmark needs optimistic topic membership from earlier writes.
+      const view =
+        !body.viewed && body.paths.length
+          ? store
+              .snapshot()
+              .reduce(
+                (current, change) =>
+                  change.reviewId === reviewId && change.status !== "error"
+                    ? applyViewed(current, change.body)
+                    : current,
+                server,
+              )
+          : server;
+      return store.start(reviewId, body, viewedTargets(view, body));
+    },
     onSettled: (_data, error, _body, id) => {
       if (readOnly) return;
       if (id !== undefined) store.settle(id, error);

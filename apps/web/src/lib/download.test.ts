@@ -8,6 +8,7 @@ const revision: RevisionView = {
   base: null,
   head: null,
   main: null,
+  viewedTopics: [],
   writeupEmpty: false,
   topics: [],
   writeup: { sections: [] },

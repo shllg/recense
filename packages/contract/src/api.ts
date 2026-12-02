@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { LIMITS } from "./limits.ts";
-import { FilePath } from "./review.ts";
+import { FilePath, TopicSlug } from "./review.ts";
 import { ThemeName } from "./themes.ts";
 
 export const API_PREFIX = "/api/v1";
@@ -61,11 +61,17 @@ export const Capabilities = z.object({
 });
 export type Capabilities = z.infer<typeof Capabilities>;
 
-export const ViewedRequest = z.object({
-  revision: z.int().positive(),
-  paths: z.array(FilePath).min(1).max(LIMITS.filesPerRevision),
-  viewed: z.boolean(),
-});
+export const ViewedRequest = z
+  .object({
+    revision: z.int().positive(),
+    paths: z.array(FilePath).max(LIMITS.filesPerRevision).default([]),
+    topics: z
+      .array(TopicSlug)
+      .max(LIMITS.topicsPerReview + 1)
+      .optional(),
+    viewed: z.boolean(),
+  })
+  .refine(({ paths, topics }) => paths.length > 0 || !!topics?.length, "expected at least one path or topic");
 export type ViewedRequest = z.infer<typeof ViewedRequest>;
 
 export const ServerStopRequest = z.strictObject({});

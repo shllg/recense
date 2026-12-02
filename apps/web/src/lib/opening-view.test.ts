@@ -7,6 +7,7 @@ const empty: RevisionView = {
   base: null,
   head: null,
   main: null,
+  viewedTopics: [],
   writeupEmpty: true,
   topics: [],
   files: [],
