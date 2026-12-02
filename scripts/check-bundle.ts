@@ -1,6 +1,6 @@
 // Deterministic gzip budgets for each route's static-import closure.
-// New and raised ceilings cover 110% of measured bytes, rounded up to a multiple of 1,000.
-import { execFileSync } from "node:child_process";
+// New and raised ceilings must be at least 110% of measured bytes, rounded up to a multiple of 1,000.
+import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,10 +91,10 @@ export function checkBundles(sizes: BundleSize[], mainBudgets: Record<string, nu
     const mainCeiling = Object.hasOwn(mainBudgets, route) ? mainBudgets[route] : undefined;
     if (mainCeiling !== undefined && budget <= mainCeiling) continue;
     const change = mainCeiling === undefined
-      ? `new ceiling ${budget} leaves`
-      : `ceiling ${budget} is raised from ${mainCeiling} but leaves`;
+      ? `new ceiling ${budget}`
+      : `ceiling ${budget} is raised from ${mainCeiling} but`;
     errors.push(
-      `${route}: ${change} less than ten percent above ${gzipBytes} gzip bytes; set it to at least ${suggested}`,
+      `${route}: ${change} must be at least ${suggested} (${gzipBytes} gzip bytes plus ten percent, rounded up to a multiple of 1,000)`,
     );
   }
   if (errors.length) throw new Error(errors.join("\n"));
@@ -102,8 +102,18 @@ export function checkBundles(sizes: BundleSize[], mainBudgets: Record<string, nu
 }
 
 export function mainBudgets(root: string): Record<string, number> {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
+  for (const key of [
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
+  ]) delete env[key];
   function git(...args: string[]): string {
-    return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const result = spawnSync("git", ["--no-replace-objects", "-c", "core.fsmonitor=false", "-C", root, ...args], {
+      env, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, maxBuffer: 64 * 1024 * 1024, encoding: "utf8",
+    });
+    if (!result.error && result.status === 0) return result.stdout;
+    const reason = result.stderr?.trim() || result.error?.message || `exit status ${result.status}`;
+    throw new Error(`git ${args[0]} failed: ${reason}`);
   }
   function tryGit(...args: string[]): string | null {
     try {
@@ -112,11 +122,17 @@ export function mainBudgets(root: string): Record<string, number> {
       return null;
     }
   }
-  const ref = ["origin/main", "main"].find((ref) => tryGit("rev-parse", "--verify", "--quiet", `${ref}^{commit}`));
-  if (!ref) throw new Error("cannot find origin/main or main to compare ceilings with");
-  const base = tryGit("merge-base", ref, "HEAD")?.trim();
-  if (!base) throw new Error(`cannot find the merge base of HEAD and ${ref}`);
-  const path = `${base}:apps/web/bundle-budget.json`;
+  const main = [
+    { ref: "refs/remotes/origin/main", name: "origin/main" },
+    { ref: "refs/heads/main", name: "main" },
+  ].find(({ ref }) => tryGit("rev-parse", "--verify", "--quiet", `${ref}^{commit}`));
+  if (!main) throw new Error("cannot find origin/main or main to compare ceilings with");
+  const base = tryGit("merge-base", main.ref, "HEAD")?.trim();
+  if (!base) throw new Error(`cannot find the merge base of HEAD and ${main.name}`);
+  const head = git("rev-parse", "--verify", "HEAD^{commit}").trim();
+  const commit = base === head ? tryGit("rev-parse", "--verify", "--quiet", "HEAD^1^{commit}")?.trim() : base;
+  if (!commit) return {};
+  const path = `${commit}:apps/web/bundle-budget.json`;
   if (tryGit("cat-file", "-e", path) === null) return {};
   const blob = git("cat-file", "blob", path);
   let budgets: unknown;
@@ -126,7 +142,7 @@ export function mainBudgets(root: string): Record<string, number> {
     budgets = null;
   }
   if (!budgets || typeof budgets !== "object" || Array.isArray(budgets))
-    throw new Error(`main's bundle-budget.json at ${base.slice(0, 7)} is not valid JSON`);
+    throw new Error(`main's bundle-budget.json at ${commit.slice(0, 7)} is not valid JSON`);
   return Object.fromEntries(
     Object.entries(budgets)
       .filter(([, budget]) => Number.isSafeInteger(budget?.gzipBytes) && budget.gzipBytes >= 0)
