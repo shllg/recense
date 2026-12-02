@@ -134,8 +134,8 @@ export function mainBudgets(root: string): Record<string, number> {
       { ref: "refs/remotes/origin/main", name: "origin/main" },
       { ref: "refs/heads/main", name: "main" },
     ]) {
-      const result = spawnGit("show-ref", "--verify", "--quiet", ref);
-      if (!result.error && result.status === 1) continue;
+      const result = spawnGit("show-ref", "--exists", ref);
+      if (!result.error && result.status === 2) continue;
       try {
         gitOutput("show-ref", result);
         const commit = git("rev-parse", "--verify", `${ref}^{commit}`).trim();

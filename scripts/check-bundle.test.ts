@@ -296,14 +296,22 @@ test("mainBudgets falls back to local main when only a tag matches the full orig
   assert.deepEqual(mainBudgets(root), { entry: 2000 });
 });
 
-test("mainBudgets reports an origin/main ref that points to a missing object", (t) => {
-  const { root, commitBudget } = gitRepo(t);
-  commitBudget('{"entry":{"gzipBytes":1000}}');
-  const origin = join(root, ".git/refs/remotes/origin");
-  mkdirSync(origin, { recursive: true });
-  writeFileSync(join(origin, "main"), `${"1".repeat(40)}\n`);
-  assert.throws(() => mainBudgets(root), { message: /^cannot resolve origin\/main: git .+/ });
-});
+for (const [description, contents] of [
+  ["is empty", ""],
+  ["contains garbage", "garbage\n"],
+  ["contains a short hex string", "abcd\n"],
+  ["is a dangling symref", "ref: refs/remotes/origin/missing\n"],
+  ["points to a missing object", `${"1".repeat(40)}\n`],
+]) {
+  test(`mainBudgets reports an origin/main ref that ${description}`, (t) => {
+    const { root, commitBudget } = gitRepo(t);
+    commitBudget('{"entry":{"gzipBytes":1000}}');
+    const origin = join(root, ".git/refs/remotes/origin");
+    mkdirSync(origin, { recursive: true });
+    writeFileSync(join(origin, "main"), contents);
+    assert.throws(() => mainBudgets(root), { message: /^cannot resolve origin\/main: git .+/ });
+  });
+}
 
 test("mainBudgets reads the supplied repository despite an inherited GIT_DIR", (t) => {
   const { root, git, commitBudget } = gitRepo(t);
