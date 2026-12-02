@@ -9,6 +9,8 @@ import {
   PairingCreated,
   PublishResponse,
   REVIEW_BIN_FEATURE,
+  RevisionView,
+  type Target,
   WaitResult,
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
@@ -32,6 +34,7 @@ import { createApp } from "../server/app.ts";
 import { createToken, SESSION_MS } from "../server/auth/tokens.ts";
 import * as executors from "../server/publish/executor.ts";
 import * as rendering from "../server/publish/render.ts";
+import { storedVerdictReason, storeVerdictBlock } from "../server/routes/stored-verdict-test-support.ts";
 import { initializeServerState, serverConfig, startServer } from "../server/serve.ts";
 import { writeSecretFile } from "../state/files.ts";
 import { BlobStore } from "../store/blobs.ts";
@@ -124,11 +127,15 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     return { ...f, hub, hubDir, hubConfigDir, laptop, pairing, command, reviewer: () => (reviewer ??= f.reviewer()) };
   }
 
-  async function feedback(f: Awaited<ReturnType<typeof fixture>>, reviewId: string) {
+  async function feedback(
+    f: Awaited<ReturnType<typeof fixture>>,
+    reviewId: string,
+    target: Target = { kind: "review" },
+  ) {
     const reviewer = await f.reviewer();
     const thread = await reviewer.request(`/reviews/${reviewId}/threads`, {
       revision: 1,
-      target: { kind: "review" },
+      target,
       body: "Synthetic feedback",
     });
     expect(thread.status).toBe(201);
@@ -136,6 +143,58 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(send.status).toBe(201);
     return reviewer;
   }
+
+  async function hubReviewerHeaders(f: Awaited<ReturnType<typeof fixture>>) {
+    const state = await initializeServerState(f.hubDir);
+    f.cleanup.push(() => state.db.close());
+    const device = await state.db.query((q) =>
+      q
+        .insert(devices)
+        .values({ ownerId: state.ownerId, kind: "browser", name: "Synthetic reviewer" })
+        .returning()
+        .get(),
+    );
+    const session = await createToken(state.db, state.ownerId, "reviewer", {
+      deviceId: device?.id,
+      expiresAt: Date.now() + SESSION_MS,
+    });
+    return { Cookie: `recense_session=${session.secret}` };
+  }
+
+  test("attach keeps sent feedback on a stored verdict block in the hub copy", async () => {
+    const f = await fixture();
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    manifest.writeup.review = { level: "everything", reason: storedVerdictReason };
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    const {
+      result: { reviewId },
+    } = await f.publish();
+    const local = await f.reviewer();
+    const path = `/reviews/${reviewId}/revisions/1`;
+    const view = RevisionView.parse(await (await local.request(path)).json());
+    const target = await storeVerdictBlock(local, local.ownerId, reviewId, view.writeup);
+    await feedback(f, reviewId, target);
+    const origin = RevisionView.parse(await (await local.request(path)).json());
+    expect(origin.threads).toHaveLength(1);
+    expect(origin.threads[0]?.placement).toMatchObject({
+      status: "placed",
+      location: { kind: "writeup-span", blockId: target.blockId },
+    });
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    expect(attached.text).toContain("copied 1 reviews, skipped 0.");
+    const headers = await hubReviewerHeaders(f);
+    const url = `${f.hub.url}/api/v1${path}`;
+    const copied = RevisionView.parse(await (await fetch(url, { headers })).json());
+    expect(copied.threads.map((thread) => thread.placement)).toEqual(origin.threads.map((thread) => thread.placement));
+    const download = await fetch(`${url}/download?comments=1`, { headers });
+    expect(download.status).toBe(200);
+    const html = await download.text();
+    expect(html).toContain("Synthetic feedback");
+    expect(html).toContain("The writeup no longer shows the text this comment is on.");
+    expect(html).not.toContain(storedVerdictReason);
+    expect(html).not.toContain("Read everything.");
+  });
 
   test("machine pairing prints attach instruction without a QR code", async () => {
     const f = await fixture();
@@ -862,22 +921,8 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       }),
     ).rejects.toMatchObject({ code: "unknown_review" });
     const local = await f.publish("laptop-review");
-    const state = await initializeServerState(f.hubDir);
-    f.cleanup.push(() => state.db.close());
-    const device = await state.db.query((q) =>
-      q
-        .insert(devices)
-        .values({ ownerId: state.ownerId, kind: "browser", name: "Synthetic reviewer" })
-        .returning()
-        .get(),
-    );
-    const session = await createToken(state.db, state.ownerId, "reviewer", {
-      deviceId: device?.id,
-      expiresAt: Date.now() + SESSION_MS,
-    });
-    const response = await fetch(`${f.hub.url}/api/v1/reviews`, {
-      headers: { Cookie: `recense_session=${session.secret}` },
-    });
+    const headers = await hubReviewerHeaders(f);
+    const response = await fetch(`${f.hub.url}/api/v1/reviews`, { headers });
     expect(response.status).toBe(200);
     const inbox = InboxList.parse(await response.json());
     const instance = JSON.parse(await readFile(join(f.stateDir, "instance.json"), "utf8"));

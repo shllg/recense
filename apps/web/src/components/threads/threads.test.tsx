@@ -66,6 +66,39 @@ function card(thread = base) {
   return <ThreadCard reviewId={id} revision={2} thread={thread} changedBlocks={[]} />;
 }
 
+test.each([
+  ["review-12345678", "overview-12345678"],
+  ["overview-12345678", "review-12345678"],
+])("omits the quote for a thread from %s placed on %s", (source, blockId) => {
+  const { container } = mount(
+    card({
+      ...base,
+      target: { ...target, blockId: source },
+      placement: { status: "placed", location: { kind: "writeup-span", blockId, start: 0, end: 4 } },
+    }),
+  );
+  expect(container.querySelector(".em-thread-quote")).toBeNull();
+  expect(screen.queryByText(target.quote)).toBeNull();
+  expect(screen.getByText("A synthetic comment")).toBeTruthy();
+});
+
+test.each(["Reply", "Edit"])(
+  "the phone %s sheet omits the quote when the thread is placed on a hidden block",
+  async (action) => {
+    width = 390;
+    const thread: ThreadView = {
+      ...base,
+      placement: { status: "placed", location: { kind: "writeup-span", blockId: "review-12345678", start: 0, end: 4 } },
+      comments: [...base.comments, { id: "draft", author: "user", body: "Unsent reply", sent: false, sentOn: null }],
+    };
+    mount(<ThreadCard reviewId={id} revision={2} thread={thread} changedBlocks={[]} surface="comments" />);
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const sheet = await screen.findByRole("dialog", { name: action === "Reply" ? "Reply" : "Edit comment" });
+    expect(within(sheet).getByRole("textbox")).toBeTruthy();
+    expect(within(sheet).queryByText(target.quote)).toBeNull();
+  },
+);
+
 test.each(["unsent", "open", "sent", "answered", "resolved"] as const)(
   "%s cards share the head, body, footer and state pill",
   (state) => {
@@ -105,6 +138,21 @@ test.each([
   for (const part of ["head", "body", "foot"]) expect(form?.querySelector(`:scope > .em-card__${part}`)).toBeTruthy();
   expect(form?.querySelector(".em-card__pill")?.textContent).toBe(pill);
   expect(form?.querySelector(".em-composer__target")?.textContent).toBe(`${prefix}Writeup · Overview`);
+  expect(screen.getByText(target.quote).tagName).toBe("MARK");
+});
+
+test("a resumed reply composer omits the quote of a hidden target without a known placement", () => {
+  mount(
+    <Composer
+      surface="resumed"
+      reviewId={id}
+      revision={2}
+      threadId={id}
+      target={{ ...target, blockId: "review-12345678" }}
+    />,
+  );
+  expect(screen.getByRole("textbox", { name: "Reply" })).toBeTruthy();
+  expect(screen.queryByText(target.quote)).toBeNull();
 });
 
 test.each([

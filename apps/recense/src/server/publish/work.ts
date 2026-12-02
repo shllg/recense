@@ -33,8 +33,10 @@ import {
   markdownHeadings,
   markdownImageReferences,
   markdownTitle,
+  normalizeText,
   type PlaceContext,
   parseDocHtml,
+  placeSpan,
   placeThread,
   type RenderEffects,
   type RenderedWriteup,
@@ -112,6 +114,8 @@ export type Work =
       sources?: Map<string, string>;
       parsedDocs?: Map<string, EncodedPlacementDoc>;
       parsedWriteup?: EncodedPlacementDoc;
+      /** Importing a hidden target against the origin's stored rendering. */
+      originalVerdict?: true;
       texts: Map<string, ArrayBuffer>;
       files: Map<string, SharedSides>;
       topics: Set<string>;
@@ -422,6 +426,16 @@ export const executeWork: Executor = async (work) => {
   return {
     kind: "place",
     placements: work.threads.map((thread) => {
+      if (work.originalVerdict && thread.target.kind === "writeup-span") {
+        const { target } = thread;
+        const block = writeup.find((block) => block.id === target.blockId);
+        // Same-id diagrams and charts normally place the whole block without checking the quote.
+        const placement: Placement =
+          block && normalizeText(block.text).includes(target.quote)
+            ? placeSpan([block], target)
+            : { status: "unplaced", reason: "block-gone" };
+        return { id: thread.id, placement };
+      }
       if ("path" in thread.target && thread.carried?.path === null)
         return { id: thread.id, placement: { status: "unplaced" as const, reason: "file-gone" as const } };
       const target =

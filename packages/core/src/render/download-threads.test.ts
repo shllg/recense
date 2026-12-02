@@ -85,6 +85,30 @@ test("sends threads without a place in the file to the end of the base file", ()
   expect(base.end).toHaveLength(5);
 });
 
+test("keeps comments on hidden writeup blocks and omits their quotes wherever they land", () => {
+  const blockId = "review-12345678";
+  const target = { kind: "writeup-span", blockId, quote: "Old verdict", ...span } as const;
+  const location = { kind: "writeup-span", blockId, start: 0, end: target.quote.length } as const;
+  const placed = thread(target, location);
+  const note = "The writeup no longer shows the text this comment is on.";
+  const { base } = route([
+    placed,
+    thread(writeupSpan.target, location),
+    thread(target, null, { createdOn: 1 }),
+    { ...placed, placement: writeupSpan.placement },
+  ]);
+  expect(base.hidden.map((card) => card.note)).toEqual([note, note]);
+  expect(base.end.map((card) => card.note)).toEqual([`${note} Made on revision 1.`]);
+  const shown = base.blocks.get("overview-12345678");
+  expect(shown).toHaveLength(1);
+  for (const card of [...base.hidden, ...base.end, ...(shown ?? [])]) expect(card).not.toHaveProperty("quote");
+
+  const { comments } = route([placed], { kind: "html", path: "p.html" });
+  expect(comments?.end).toHaveLength(1);
+  expect(comments?.end[0]).toMatchObject({ where: "Writeup", note });
+  expect(comments?.end[0]).not.toHaveProperty("quote");
+});
+
 test("a base doc takes its own doc threads", () => {
   const { base } = route([docSpan, htmlSpan], { kind: "markdown", path: "a.md" });
   expect(base.blocks.get("doc-12345678-12345678")).toHaveLength(1);

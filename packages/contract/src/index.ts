@@ -11,6 +11,7 @@ export * from "./doc.ts";
 export * from "./errors.ts";
 export * from "./events.ts";
 export * from "./groups.ts";
+export * from "./hidden-writeup.ts";
 export * from "./import.ts";
 export * from "./import-budget.ts";
 export * from "./import-index.ts";

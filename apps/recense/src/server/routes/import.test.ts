@@ -317,7 +317,7 @@ test.each([1, 2])("import charges topic text once per revision for each of %i qu
   input.threads = Array.from({ length: count }, (_, i) => ({ ...thread, id: i ? randomUUID() : thread.id }));
   for (const topic of input.topics) topic.summary = "界".repeat(200);
   let metadataBytes = 0;
-  const place = importPlacements();
+  const place = importPlacements(new Map());
   const read = vi.fn(async () => new ArrayBuffer(0));
   for (const revision of indexImportBundle(ImportBundle.parse(input)).revisions.values())
     await place(revision, { renderedBlob: "unused", docBlobs: new Map() }, read, async (work) => {
@@ -828,6 +828,166 @@ test("a round trip recomputes a verdict-only writeup as empty", async () => {
     const revision = RevisionView.parse(await response.json());
     expect(revision.writeupEmpty).toBe(true);
   }
+});
+
+const verdictQuote = "Synthetic verdict reason";
+const verdictPrefix = "Skim. ";
+async function verdictBundle({ markdown = verdictPrefix + verdictQuote, creationSeq = 1 } = {}) {
+  const input = ImportBundle.parse(await bundle(f));
+  const hidden = required(input.threads[0]);
+  hidden.createdRevisionId = required(input.revisions.find((r) => r.seq === creationSeq)).id;
+  required(input.sends[0]).revisionId = hidden.createdRevisionId;
+  const blocks = await core.renderMarkdown(markdown, "review");
+  const target = {
+    kind: "writeup-span" as const,
+    blockId: required(blocks[0]).id,
+    quote: verdictQuote,
+    prefix: verdictPrefix,
+    suffix: "",
+  };
+  hidden.target = target;
+  for (const [i, row] of input.writeups.entries()) {
+    const source: WriteupInput = {
+      overview: i === 0 ? verdictQuote : "Updated overview",
+      review: { level: "skim", reason: verdictQuote },
+      tldr: "",
+      decisions: null,
+      topics: {},
+    };
+    row.sourceBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+    const stored = await core.renderWriteup(source, []);
+    if (row.revisionId === hidden.createdRevisionId)
+      stored.sections.push({ key: "review", label: "Review", topic: null, blocks });
+    row.renderedBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(stored)), "application/json");
+  }
+  return { input, hidden, target };
+}
+
+test("import keeps a stored verdict comment on its hidden block across revisions", async () => {
+  const { input, hidden, target } = await verdictBundle();
+  const later = {
+    ...hidden,
+    id: randomUUID(),
+    createdRevisionId: required(input.revisions[1]).id,
+    target: { kind: "review" as const },
+  };
+  input.threads.push(later);
+  required(input.comments[2]).threadId = later.id;
+  const execute = vi.fn(executeWork);
+  f.deps.publishExecutor = execute;
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  expect(execute.mock.calls.flatMap(([job]) => (job.kind === "place" ? [job.threads.map((t) => t.id)] : []))).toEqual([
+    [hidden.id],
+    [later.id],
+  ]);
+  expect(execute.mock.calls.filter(([job]) => job.kind === "placement-doc")).toHaveLength(1);
+  for (const { seq } of input.revisions) {
+    const view = RevisionView.parse(
+      await (await f.request(`/reviews/${input.review.id}/revisions/${seq}`, "GET")).json(),
+    );
+    expect(view.writeup.sections.some((section) => section.key === "review")).toBe(false);
+    expect(view.threads.find((t) => t.id === hidden.id)?.placement).toEqual({
+      status: "placed",
+      location: {
+        kind: "writeup-span",
+        blockId: target.blockId,
+        start: verdictPrefix.length,
+        end: verdictPrefix.length + verdictQuote.length,
+      },
+    });
+  }
+  const response = await f.request(`/reviews/${input.review.id}/revisions/2/download?comments=1`, "GET");
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain("First feedback");
+  expect(html).toContain("The writeup no longer shows the text this comment is on.");
+  expect(html).not.toContain(verdictQuote);
+});
+
+test("import places new verdict and overview comments together on revision 2", async () => {
+  const { input, hidden, target } = await verdictBundle({ creationSeq: 2 });
+  const overview = await core.renderMarkdown("Updated overview", "overview");
+  const visible = {
+    ...hidden,
+    id: randomUUID(),
+    target: { ...target, blockId: required(overview[0]).id, quote: "overview", prefix: "Updated " },
+  };
+  input.threads.push(visible);
+  required(input.comments[2]).threadId = visible.id;
+
+  const execute = vi.fn(executeWork);
+  f.deps.publishExecutor = execute;
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  const jobs = execute.mock.calls.flatMap(([job]) =>
+    job.kind === "place" ? [{ verdict: job.originalVerdict ?? false, ids: job.threads.map((t) => t.id) }] : [],
+  );
+  expect(jobs).toEqual([
+    { verdict: false, ids: [visible.id] },
+    { verdict: true, ids: [hidden.id] },
+  ]);
+  const rows = await f.db.read((q) =>
+    q
+      .select()
+      .from(tables.placements)
+      .where(and(eq(tables.placements.ownerId, f.ownerId), eq(tables.placements.reviewId, input.review.id))),
+  );
+  expect(rows).toHaveLength(2);
+  const expected = [
+    [hidden.id, target],
+    [visible.id, visible.target],
+  ] as const;
+  for (const [id, span] of expected) {
+    expect(rows.find((row) => row.threadId === id)).toMatchObject({
+      revisionId: required(input.revisions[1]).id,
+      status: "placed",
+      location: {
+        kind: "writeup-span",
+        blockId: span.blockId,
+        start: span.prefix.length,
+        end: span.prefix.length + span.quote.length,
+      },
+    });
+  }
+});
+
+test("import checks the stored verdict writeup size before reading it", async () => {
+  const { input } = await verdictBundle({ markdown: verdictPrefix + verdictQuote + "\n\n" + "x".repeat(8192) });
+  const hash = required(input.writeups[0]).renderedBlob;
+  const stored = required((await f.deps.blobs.get(f.ownerId, hash)) ?? undefined);
+  const read = vi.spyOn(f.deps.blobs, "get");
+  const before = await snapshot(f);
+  const original = LIMITS.renderedBytesPerRevision;
+  try {
+    Object.assign(LIMITS, { renderedBytesPerRevision: stored.byteLength - 1 });
+    await error(await f.importRequest("/import", input), 413, "too_large");
+    expect(read).not.toHaveBeenCalledWith(f.ownerId, hash);
+    expect(await snapshot(f)).toEqual(before);
+
+    Object.assign(LIMITS, { renderedBytesPerRevision: stored.byteLength });
+    expect((await f.importRequest("/import", input)).status).toBe(201);
+    expect(read).toHaveBeenCalledWith(f.ownerId, hash);
+  } finally {
+    Object.assign(LIMITS, { renderedBytesPerRevision: original });
+  }
+});
+
+test.each([
+  ["missing block", 1],
+  ["missing quote", 1],
+  ["missing diagram quote", 1],
+  ["missing block", 2],
+  ["missing quote", 2],
+  ["missing diagram quote", 2],
+] as const)("import refuses a stored verdict target with a %s on revision %i", async (missing, creationSeq) => {
+  const { input, hidden, target } = await verdictBundle({
+    creationSeq,
+    markdown: missing === "missing diagram quote" ? "```mermaid\nflowchart LR\nA --> B\n```" : undefined,
+  });
+  hidden.target =
+    missing === "missing block" ? { ...target, blockId: "review-00000000" } : { ...target, quote: "Absent quote" };
+  const before = await snapshot(f);
+  await error(await f.importRequest("/import", input), 400, "invalid_request");
+  expect(await snapshot(f)).toEqual(before);
 });
 
 test("a source blob with a hostile link or repoUrl is refused", async () => {
@@ -1744,7 +1904,7 @@ test("fix3: placement byte overflow writes no rows", async () => {
   // and encoded payload, rather than its metadata alone.
   let fullCost = 0,
     cachedCharges = 0;
-  const place = importPlacements();
+  const place = importPlacements(new Map());
   for (const revision of indexImportBundle(ImportBundle.parse(input)).revisions.values())
     await place(
       revision,

@@ -26,7 +26,7 @@ import {
   saveDraft,
   subscribeDrafts,
 } from "../../lib/drafts.ts";
-import { hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
+import { hidesThreadQuote, hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
 import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
@@ -148,18 +148,19 @@ export function ThreadCard({
   const { label, icon } = targetLabel(thread.target, topics);
   const resolved = thread.state === "resolved";
   const collapsed = collapse && resolved;
-  const quote =
-    "quote" in thread.target ? (
-      <p className={`em-thread-quote${replyInFooter ? " line-clamp-2" : ""}`}>
-        <mark>{thread.target.quote}</mark>
-      </p>
-    ) : surface === "comments" && (thread.target.kind === "lines" || thread.target.kind === "source-lines") ? (
-      <pre className="em-thread-quote em-thread-quote--code">
-        {thread.target.lines.slice(0, 3).join("\n")}
-        {thread.target.lines.length > 3 &&
-          `\n… ${thread.target.lines.length - 3} more ${plural(thread.target.lines.length - 3, "line")}`}
-      </pre>
-    ) : null;
+  const hiddenLocation = location?.kind === "writeup-span" && hidesWriteupBlock(location.blockId);
+  const hideQuote = hidesThreadQuote(thread.target, thread.placement);
+  const quote = hideQuote ? null : "quote" in thread.target ? (
+    <p className={`em-thread-quote${replyInFooter ? " line-clamp-2" : ""}`}>
+      <mark>{thread.target.quote}</mark>
+    </p>
+  ) : surface === "comments" && (thread.target.kind === "lines" || thread.target.kind === "source-lines") ? (
+    <pre className="em-thread-quote em-thread-quote--code">
+      {thread.target.lines.slice(0, 3).join("\n")}
+      {thread.target.lines.length > 3 &&
+        `\n… ${thread.target.lines.length - 3} more ${plural(thread.target.lines.length - 3, "line")}`}
+    </pre>
+  ) : null;
   useThreadComposer(replyOpen && !collapsed);
   const canReply = canReplyToThread(thread);
   return (
@@ -182,7 +183,7 @@ export function ThreadCard({
           <a
             className="em-thread__changed"
             href={
-              location.kind === "writeup-span" && hidesWriteupBlock(location.blockId)
+              hiddenLocation
                 ? readOnly
                   ? `#thread-${thread.id}`
                   : `/r/${encodeURIComponent(reviewId)}?rev=${revision}&tab=writeup#thread-${encodeURIComponent(thread.id)}`
@@ -304,6 +305,7 @@ export function ThreadCard({
                   reviewId={reviewId}
                   revision={revision}
                   target={thread.target}
+                  placement={thread.placement}
                   topics={topics}
                   threadId={thread.id}
                   onSaved={closeReply}
@@ -421,6 +423,7 @@ function Comment({
             reviewId={reviewId}
             revision={revision}
             target={thread.target}
+            placement={thread.placement}
             topics={topics}
             commentId={comment.id}
             onCancel={() => {

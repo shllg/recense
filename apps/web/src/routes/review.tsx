@@ -1187,6 +1187,7 @@ function LoadedReview({
                     reviewId={review.id}
                     revision={seq}
                     target={resumed.target}
+                    placement={resumed.threadId ? resumedPlacement : undefined}
                     topics={revision?.topics}
                     threadId={resumed.threadId}
                     storageKey={resumed.key}

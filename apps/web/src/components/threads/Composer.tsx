@@ -1,4 +1,4 @@
-import { LIMITS, type Target, type TopicMeta } from "@recense/contract";
+import { LIMITS, type Placement, type Target, type TopicMeta } from "@recense/contract";
 import { Lock } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
@@ -13,6 +13,7 @@ import {
   saveDraft,
   subscribeDrafts,
 } from "../../lib/drafts.ts";
+import { hidesThreadQuote } from "../../lib/hidden-writeup.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { clipText } from "../../lib/selection.ts";
@@ -36,6 +37,7 @@ function WritableComposer({
   reviewId,
   revision,
   target,
+  placement,
   topics,
   threadId,
   commentId,
@@ -53,6 +55,7 @@ function WritableComposer({
   reviewId: string;
   revision: number;
   target: Target;
+  placement?: Placement;
   topics?: TopicMeta[];
   threadId?: string;
   commentId?: string;
@@ -120,6 +123,7 @@ function WritableComposer({
       reviewId={reviewId}
       revision={revision}
       target={target}
+      placement={placement}
       topics={topics}
       phone={phone}
       inline={inline}
@@ -168,6 +172,7 @@ function DraftComposer({
   reviewId,
   revision,
   target,
+  placement,
   topics,
   threadId,
   commentId,
@@ -184,6 +189,7 @@ function DraftComposer({
   reviewId: string;
   revision: number;
   target: Target;
+  placement?: Placement;
   topics?: TopicMeta[];
   threadId?: string;
   commentId?: string;
@@ -260,7 +266,7 @@ function DraftComposer({
         </header>
       )}
       <div className="em-card__body">
-        {!bare && "quote" in target && (
+        {!bare && "quote" in target && !hidesThreadQuote(target, placement) && (
           <p className="em-thread-quote line-clamp-3">
             <mark>{target.quote}</mark>
           </p>

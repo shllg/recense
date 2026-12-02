@@ -16,7 +16,15 @@ import { renderSource } from "./source.ts";
 import { syntaxColors } from "./syntax-theme.ts";
 
 const details = { project: "Example", branch: null, seq: 1, publishedAt: "2026-01-01T00:00:00Z", links: [] };
-const threads = { top: [], blocks: new Map(), topics: new Map(), lines: new Map(), diff: new Map(), end: [] };
+const threads = {
+  top: [],
+  blocks: new Map(),
+  topics: new Map(),
+  lines: new Map(),
+  diff: new Map(),
+  hidden: [],
+  end: [],
+};
 const pages = ["writeup", "markdown", "source", "comments", "omitted"] as const;
 
 test.each(["light", "dark"] as const)("downloads define syntax colours from the %s base", async (theme) => {
