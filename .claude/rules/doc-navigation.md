@@ -45,12 +45,10 @@ to it. Any change here needs `recense-security-reviewer`.
   with only some of them, or any invalid, is ignored whole, `wide` included. The bridge checks
   each against that list and sets only `data-recense-layout` (`wide` or `narrow`),
   `data-recense-width`, `data-recense-prose` and `data-recense-code` on the root, and their `data-emend-*`
-  twins for pages styled before the rename. When they change while a pinned position still holds
-  (every `recense:goto` pins), it returns to the pinned heading and fraction. Otherwise, if the
-  scroll path of the text at the reading line is scrolled, it keeps that text in place.
-  If the text cannot reach its place because the doc fits or ends, the bridge pins the previous
-  heading and fraction so the next layout change returns there.
-  A doc with nothing scrolled and no pin stays where it is.
+  twins for pages styled before the rename. When they change, a pin that still holds (every
+  `recense:goto` pins) returns to its heading and fraction. Otherwise a scrolled doc keeps the
+  text at the reading line in place; if the doc fits or ends first, it pins its old heading and
+  fraction. A doc with nothing scrolled and no pin stays where it is.
 - `recense:theme` carries only `mode` and theme colours to a ready frame in recense's look that has not
   navigated away; a light-only frame receives only `light`. The content path's `theme` query picks
   one of two fixed start tags, never writes the raw query and never overrides a light-only doc.
