@@ -45,6 +45,19 @@ type LayoutPatch = Partial<Omit<LayoutPreferences, "proseSize" | "codePx">> & {
 };
 export const defaultLayout = layoutSchema.parse({});
 
+type ReadingLayout = Pick<LayoutPreferences, "changes" | "proseSize" | "codePx" | "readingWidth">;
+function readingLayout({ changes, proseSize, codePx, readingWidth }: ReadingLayout, previous?: ReadingLayout) {
+  if (
+    previous?.changes === changes &&
+    previous.proseSize === proseSize &&
+    previous.codePx === codePx &&
+    previous.readingWidth === readingWidth
+  )
+    return previous;
+  return { changes, proseSize, codePx, readingWidth };
+}
+const defaultReadingLayout = readingLayout(defaultLayout);
+
 function parse(raw: string | null): LayoutPreferences {
   // A missing v1 record starts at Narrow. A present record uses its valid width or falls back to Comfortable.
   if (raw === null) return layoutSchema.parse({});
@@ -87,18 +100,19 @@ export function createLayoutStore() {
     snapshot = parse(saved);
   }
   const listeners = new Set<() => void>();
-  // Full snapshot reads can see a storage write before its event. Publish the level
-  // to reading blocks only when their subscribers are notified together.
-  let publishedLevel = snapshot.changes;
+  // Full snapshot reads can see a storage write before its event. Publish changes, prose size,
+  // code size and reading width together so reading surfaces reflow inside the position hold.
+  let published = readingLayout(snapshot);
   const notify = () => {
     for (const listener of listeners) listener();
   };
   const publish = () => {
+    const next = readingLayout(snapshot, published);
     const update = () => {
-      publishedLevel = snapshot.changes;
+      published = next;
       notify();
     };
-    if (listeners.size && snapshot.changes !== publishedLevel) holdReadingPosition(update);
+    if (listeners.size && next !== published) holdReadingPosition(update);
     else update();
   };
   const persist = () => {
@@ -152,9 +166,9 @@ export function createLayoutStore() {
     if (first || refresh) {
       const previous = snapshot;
       getSnapshot();
-      const missedLevel = first && publishedLevel !== snapshot.changes;
-      if (missedLevel) publishedLevel = snapshot.changes;
-      if (missedLevel || previous !== snapshot) notify();
+      const previousReading = published;
+      if (first) published = readingLayout(snapshot, published);
+      if (previousReading !== published || previous !== snapshot) notify();
     }
     return () => {
       listeners.delete(listener);
@@ -163,9 +177,13 @@ export function createLayoutStore() {
   }
   return {
     getSnapshot,
-    getChangeLevel: () => (listeners.size ? publishedLevel : snapshot.changes),
+    getChangeLevel: () => (listeners.size ? published.changes : snapshot.changes),
+    getReadingLayout() {
+      if (!listeners.size) published = readingLayout(snapshot, published);
+      return published;
+    },
     subscribe: (listener: () => void) => subscribe(listener, true),
-    subscribeLevel: (listener: () => void) => subscribe(listener, false),
+    subscribeReading: (listener: () => void) => subscribe(listener, false),
     update(patch: LayoutPatch) {
       const next = { ...getSnapshot(), ...patch };
       next.inboxWidth = Math.min(520, Math.max(220, next.inboxWidth));
@@ -187,7 +205,11 @@ export function useLayoutPreferences() {
 }
 
 export function useChangeLevel() {
-  return useSyncExternalStore(layoutStore.subscribeLevel, layoutStore.getChangeLevel, () => defaultLayout.changes);
+  return useSyncExternalStore(layoutStore.subscribeReading, layoutStore.getChangeLevel, () => defaultLayout.changes);
+}
+
+export function useReadingLayout() {
+  return useSyncExternalStore(layoutStore.subscribeReading, layoutStore.getReadingLayout, () => defaultReadingLayout);
 }
 
 function holdReadingPosition(update: () => void) {

@@ -404,7 +404,7 @@ test("bridge ignores invalid or partial preferences and messages from anyone but
 const initialLayout = { type: "recense:layout", wide: true, width: "comfortable", prose: 16, code: 13 };
 
 function layoutBridge(
-  html = "<h2>First</h2><h3>Second</h3><h2>Last</h2>",
+  html = "<h2>First</h2><h3>Second</h3><pre>Fixed height</pre><p>Reading line</p><h2>Last</h2>",
   {
     offsets = [300, 350, 900],
     wideScale = 2,
@@ -456,6 +456,7 @@ function layoutBridge(
   const bounds = vi.spyOn(b.window.Element.prototype, "getBoundingClientRect").mockImplementation(function (
     this: Element,
   ) {
+    if (this === container) return new b.window.DOMRect(0, 0, 400, 400);
     return new b.window.DOMRect(0, offset(this) - readTop(container) - (nested ? readTop(root) : 0), 400, 20);
   });
   const scroll = vi.spyOn(b.window.Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
@@ -469,25 +470,52 @@ function layoutBridge(
       writeTop(this, clamp(Math.round(options.top ?? 0)));
   });
   b.message(initialLayout);
+  let restoreCaret: (() => void) | undefined;
+  const trackReadingLine = () => {
+    const text = container.querySelector("p")?.firstChild;
+    if (!text) throw new Error("Missing reading text");
+    // Of the content above this character, 80px stays fixed while the rest reflows.
+    const reflowing = readTop(container) + 100 + (reverse ? limit() : 0) - 80;
+    const top = () => reflowing * scale() + 80 - (reverse ? limit() : 0) - readTop(container);
+    const rect = vi.spyOn(b.window.Range.prototype, "getBoundingClientRect").mockImplementation(function (this: Range) {
+      expect(this.startContainer).toBe(text);
+      expect(this.startOffset).toBe(4);
+      return new b.window.DOMRect(40, top(), 0, 16);
+    });
+    Object.defineProperty(b.window.Document.prototype, "caretRangeFromPoint", {
+      configurable: true,
+      value: (_x: number, y: number) => {
+        if (y < top() || y >= top() + 16) return null;
+        const range = b.window.document.createRange();
+        range.setStart(text, 4);
+        range.collapse(true);
+        return range;
+      },
+    });
+    restoreCaret = () => {
+      Reflect.deleteProperty(b.window.Document.prototype, "caretRangeFromPoint");
+      rect.mockRestore();
+    };
+    return top;
+  };
   const restore = () => {
+    restoreCaret?.();
     for (const spy of [visible, scrollHeight, bounds, scroll, scrollTo]) spy.mockRestore();
     if (!assignedSlot) Reflect.deleteProperty(b.window.Element.prototype, "assignedSlot");
   };
-  return { ...b, root, container, headings, visible, scroll, scrollTo, readTop, writeTop, restore };
+  return { ...b, root, container, headings, visible, scroll, scrollTo, readTop, writeTop, trackReadingLine, restore };
 }
 
 test.each([{ prose: 18 }, { code: 15 }, { width: "wide" }, { wide: false }])(
-  "layout change %j keeps the scrolled heading and fraction through reflow",
+  "layout change %j keeps the same text at the reading line through reflow",
   async (change) => {
     const b = layoutBridge();
     try {
       b.root.scrollTop = 500;
-      const fraction = (100 - (350 - b.root.scrollTop)) / (900 - 350);
+      const top = b.trackReadingLine();
       b.message({ ...initialLayout, ...change });
-      expect(b.scroll).toHaveBeenCalledExactlyOnceWith({ block: "start", behavior: "instant" });
-      expect(b.scroll.mock.instances[0]).toBe(b.headings[1]);
-      expect(b.root.scrollTop).toBe(1100);
-      expect((100 - (700 - b.root.scrollTop)) / (1800 - 700)).toBeCloseTo(fraction);
+      expect(top()).toBe(100);
+      expect(b.scroll).not.toHaveBeenCalled();
       expect(b.window.document.body.scrollTop).toBe(0);
     } finally {
       b.restore();
@@ -502,10 +530,16 @@ test.each([false, true])("layout change preserves only a pin that still holds (m
     b.message({ type: "recense:goto", heading: 0, label: "First", fraction: 0.25 });
     expect(b.root.scrollTop).toBe(213); // Rounded landing is 0.26; the pin holds 0.25.
     if (moved) b.root.scrollTop = 225; // The reader moved to fraction 0.5 before the next sample.
+    const top = b.trackReadingLine();
     b.scroll.mockClear();
     b.message({ ...initialLayout, prose: 18 });
-    expect(b.scroll.mock.instances).toEqual([b.headings[0]]);
-    expect(b.root.scrollTop).toBe(moved ? 550 : 525);
+    if (moved) {
+      expect(b.scroll).not.toHaveBeenCalled();
+      expect(top()).toBe(100);
+    } else {
+      expect(b.scroll.mock.instances).toEqual([b.headings[0]]);
+      expect(b.root.scrollTop).toBe(525);
+    }
   } finally {
     b.restore();
     await b.window.happyDOM.close();
@@ -518,8 +552,10 @@ test("layout keeps a pin clamped to zero when Wide fits and restores it on retur
   try {
     const narrow = { ...initialLayout, width: "narrow" };
     b.message(narrow);
-    b.root.scrollTop = 500;
     const held = { type: "recense:position", heading: 1, fraction: 5 / 11 };
+    b.message({ type: "recense:goto", heading: held.heading, label: "Second", fraction: held.fraction });
+    expect(b.root.scrollTop).toBe(500);
+    b.scroll.mockClear();
     b.message({ ...initialLayout, width: "wide" });
     expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
     expect(b.root.scrollTop).toBe(0);
@@ -539,18 +575,72 @@ test("layout keeps a pin clamped to zero when Wide fits and restores it on retur
   }
 });
 
-const nestedLayoutHtml = '<main style="height:400px;overflow:auto"><h2>First</h2><h3>Second</h3><h2>Last</h2></main>';
+test.each([
+  { name: "the doc fits", start: 500, wideScale: 0.25, limit: 0, fraction: 5 / 11 },
+  { name: "the doc ends", start: 650, wideScale: 0.5, limit: 150, fraction: 8 / 11 },
+])(
+  "layout restores a scrolled reader after Wide clamps because $name",
+  async ({ start, wideScale, limit, fraction }) => {
+    vi.useFakeTimers();
+    const b = layoutBridge(undefined, { wideScale });
+    try {
+      const narrow = { ...initialLayout, width: "narrow" };
+      b.message(narrow);
+      b.root.scrollTop = start;
+      const top = b.trackReadingLine();
+      b.message({ ...initialLayout, width: "wide" });
+      expect(b.scroll).not.toHaveBeenCalled();
+      expect(b.root.scrollTop).toBe(limit);
+      expect(top()).toBeGreaterThan(100);
+      vi.runAllTimers();
+      expect(b.post).toHaveBeenLastCalledWith({ type: "recense:position", heading: 1, fraction }, "*");
 
-test("layout keeps the heading and fraction inside a scrolled container while the root stays at zero", async () => {
+      b.message(narrow);
+      expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
+      expect(b.root.scrollTop).toBe(start);
+      expect(top()).toBe(100);
+    } finally {
+      b.restore();
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      await b.window.happyDOM.close();
+    }
+  },
+);
+
+test("a successful layout hold leaves the next layout free to hold the reader's text again", async () => {
+  const b = layoutBridge();
+  try {
+    b.root.scrollTop = 500;
+    const top = b.trackReadingLine();
+    b.message({ ...initialLayout, prose: 18 });
+    expect(top()).toBe(100);
+
+    // One scroll pixel still counts as the same landing for a pin in this 1100px section.
+    b.root.scrollTop += 1;
+    b.root.dispatchEvent(new b.window.Event("scroll"));
+    expect(top()).toBe(99);
+    b.message(initialLayout);
+    expect(top()).toBe(99);
+    expect(b.scroll).not.toHaveBeenCalled();
+  } finally {
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
+
+const nestedLayoutHtml =
+  '<main style="height:400px;overflow-y:auto"><h2>First</h2><h3>Second</h3><p>Reading line</p><h2>Last</h2></main>';
+
+test("layout keeps the reading text inside a scrolled container while the root stays at zero", async () => {
   const b = layoutBridge(nestedLayoutHtml, { nested: true });
   try {
     b.container.scrollTop = 500;
-    const fraction = (100 - (350 - b.container.scrollTop)) / (900 - 350);
+    const top = b.trackReadingLine();
     b.message({ ...initialLayout, prose: 18 });
-    expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
+    expect(b.scroll).not.toHaveBeenCalled();
     expect(b.scrollTo.mock.instances).toContain(b.container);
-    expect(b.container.scrollTop).toBe(1100);
-    expect((100 - (700 - b.container.scrollTop)) / (1800 - 700)).toBeCloseTo(fraction);
+    expect(top()).toBe(100);
     expect(b.root.scrollTop).toBe(0);
     expect(b.window.document.body.scrollTop).toBe(0);
   } finally {
@@ -561,18 +651,17 @@ test("layout keeps the heading and fraction inside a scrolled container while th
 
 test("layout holds a negative scrollTop in a column-reverse container through a size change", async () => {
   const b = layoutBridge(
-    '<main style="height:400px;overflow:auto;display:flex;flex-direction:column-reverse">' +
-      '<article style="flex-shrink:0"><h2>First</h2><h3>Second</h3><h2>Last</h2></article></main>',
+    '<main style="height:400px;overflow-y:auto;display:flex;flex-direction:column-reverse">' +
+      '<article style="flex-shrink:0"><h2>First</h2><h3>Second</h3><p>Reading line</p><h2>Last</h2></article></main>',
     { nested: true, reverse: true },
   );
   try {
     b.container.scrollTop = -200;
-    const fraction = (100 - (-350 - b.container.scrollTop)) / 550;
+    const top = b.trackReadingLine();
     b.message({ ...initialLayout, prose: 18 });
-    expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
+    expect(b.scroll).not.toHaveBeenCalled();
     expect(b.scrollTo.mock.instances).toContain(b.container);
-    expect(b.container.scrollTop).toBe(-700);
-    expect((100 - (-1100 - b.container.scrollTop)) / 1100).toBeCloseTo(fraction);
+    expect(top()).toBe(100);
     expect(b.root.scrollTop).toBe(0);
   } finally {
     b.restore();
@@ -584,6 +673,15 @@ test("layout holds through prototype calls despite clobbered root and container 
   const b = layoutBridge(nestedLayoutHtml, { nested: true });
   // happy-dom's scrollY getter reads root.scrollTop; a browser's native getter does not.
   const scrollY = vi.spyOn(b.window, "scrollY", "get").mockImplementation(() => b.readTop(b.root));
+  // happy-dom also reads getAttribute("style") on each ancestor to resolve overflow.
+  const containerStyle = b.window.getComputedStyle(b.container);
+  const overflow = vi.spyOn(b.window.CSSStyleDeclaration.prototype, "getPropertyValue").mockImplementation(function (
+    this: typeof containerStyle,
+    property,
+  ) {
+    expect(property).toBe("overflow-y");
+    return this === containerStyle ? "auto" : "visible";
+  });
   const clobbered = vi.fn();
   const members = [b.root, b.container].flatMap((element) =>
     ["setAttribute", "getAttribute", "scrollTop"].map((name) => ({
@@ -594,16 +692,15 @@ test("layout holds through prototype calls despite clobbered root and container 
   );
   try {
     b.writeTop(b.container, 500);
+    const top = b.trackReadingLine();
     for (const { element, name } of members)
       Object.defineProperty(element, name, {
         configurable: true,
         ...(name === "scrollTop" ? { get: clobbered, set: clobbered } : { value: clobbered }),
       });
     b.message({ ...initialLayout, prose: 18 });
-    expect(b.scroll).toHaveBeenCalledExactlyOnceWith({ block: "start", behavior: "instant" });
-    expect(b.scroll.mock.instances).toEqual([b.headings[1]]);
-    expect(b.readTop(b.container)).toBe(1100);
-    expect((100 - (700 - b.readTop(b.container))) / 1100).toBeCloseTo(5 / 11);
+    expect(b.scroll).not.toHaveBeenCalled();
+    expect(top()).toBe(100);
     expect(b.readTop(b.root)).toBe(0);
     expect(b.window.Element.prototype.getAttribute.call(b.root, "data-recense-prose")).toBe("18");
     expect(clobbered).not.toHaveBeenCalled();
@@ -613,6 +710,7 @@ test("layout holds through prototype calls despite clobbered root and container 
       else Reflect.deleteProperty(element, name);
     }
     scrollY.mockRestore();
+    overflow.mockRestore();
     b.restore();
     await b.window.happyDOM.close();
   }
@@ -621,10 +719,12 @@ test("layout holds through prototype calls despite clobbered root and container 
 test("layout leaves an unscrolled doc at the top even when the first heading is above the reading line", async () => {
   const b = layoutBridge(undefined, { offsets: [0, 350, 900] });
   try {
+    const top = b.trackReadingLine();
     b.message({ ...initialLayout, prose: 18 });
     expect(b.scroll).not.toHaveBeenCalled();
     expect(b.scrollTo).not.toHaveBeenCalled();
     expect(b.root.scrollTop).toBe(0);
+    expect(top()).toBeGreaterThan(100);
   } finally {
     b.restore();
     await b.window.happyDOM.close();
@@ -667,23 +767,39 @@ test.each([false, true])(
   },
 );
 
-test.each(["top", "unchanged", "hidden", "no headings", "before headings"])(
-  "layout does not scroll at %s",
-  async (kind) => {
-    const b = layoutBridge(kind === "no headings" ? "<p>Introduction</p>" : undefined);
-    try {
-      b.root.scrollTop = kind === "top" ? 0 : kind === "before headings" ? 10 : 500;
-      if (kind === "hidden") b.visible.mockReturnValue(false);
-      b.message(kind === "unchanged" ? initialLayout : { ...initialLayout, prose: 18 });
-      expect(b.scroll).not.toHaveBeenCalled();
-      expect(b.scrollTo).not.toHaveBeenCalled();
-      expect(b.root.getAttribute("data-recense-prose")).toBe(kind === "unchanged" ? "16" : "18");
-    } finally {
-      b.restore();
-      await b.window.happyDOM.close();
-    }
-  },
-);
+test.each(["no headings", "before headings"])("layout holds scrolled text with %s", async (kind) => {
+  const b = layoutBridge(kind === "no headings" ? "<p>Introduction</p>" : "<p>Introduction</p><h2>First</h2>", {
+    wideScale: 3,
+  });
+  try {
+    b.root.scrollTop = 10;
+    const top = b.trackReadingLine();
+    b.message({ ...initialLayout, prose: 18 });
+    expect(top()).toBe(100);
+    b.message({ ...initialLayout, width: "wide" });
+    expect(top()).toBe(100);
+    expect(b.scroll).not.toHaveBeenCalled();
+  } finally {
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each(["top", "unchanged", "hidden"])("layout does not scroll at %s", async (kind) => {
+  const b = layoutBridge();
+  try {
+    b.root.scrollTop = kind === "top" ? 0 : 500;
+    b.trackReadingLine();
+    if (kind === "hidden") b.visible.mockReturnValue(false);
+    b.message(kind === "unchanged" ? initialLayout : { ...initialLayout, prose: 18 });
+    expect(b.scroll).not.toHaveBeenCalled();
+    expect(b.scrollTo).not.toHaveBeenCalled();
+    expect(b.root.getAttribute("data-recense-prose")).toBe(kind === "unchanged" ? "16" : "18");
+  } finally {
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
 
 test("bridge ignores non-boolean layouts and layouts from anyone but the parent", async () => {
   const b = bridge("<body><h2>Part</h2></body>");

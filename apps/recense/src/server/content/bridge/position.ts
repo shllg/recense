@@ -229,31 +229,34 @@ export function goTo(data: Record<string, unknown>) {
   landing = position(measure());
   schedulePosition();
 }
-// Shared by layout and diagram placement: keep only a live pin or a scrolled reading path.
+function onScrolledPath(start: Node, root: Element) {
+  for (let node: Node | null = start; node; node = renderedParent(node)) {
+    if (nodeType(node) === 1 && elementValue("scrollTop", node) !== 0) return true;
+    if (node === root) break;
+  }
+  return false;
+}
+
+function changeAtPosition(change: () => void, held?: Position) {
+  change();
+  if (held && held.heading !== null)
+    goTo({ ...held, heading: held.heading, label: (headings[held.heading] as (typeof headings)[number]).label });
+  schedulePosition();
+}
+
 export function holdPosition(change: () => void, changed = true) {
   const root = documentElement();
   let held: Position | undefined;
   if (changed && root && headings.length && laidOut(root)) {
     const current = position(measure());
     if (pinnedPosition && samePosition(current, landing as Position)) held = pinnedPosition;
-    else if (current.heading !== null) {
-      for (
-        let node: Node | null = (headings[current.heading] as (typeof headings)[number]).element;
-        node;
-        node = renderedParent(node)
-      ) {
-        if (nodeType(node) === 1 && elementValue("scrollTop", node) !== 0) {
-          held = current;
-          break;
-        }
-        if (node === root) break;
-      }
-    }
+    else if (
+      current.heading !== null &&
+      onScrolledPath((headings[current.heading] as (typeof headings)[number]).element, root)
+    )
+      held = current;
   }
-  change();
-  if (held && held.heading !== null)
-    goTo({ ...held, heading: held.heading, label: (headings[held.heading] as (typeof headings)[number]).label });
-  schedulePosition();
+  changeAtPosition(change, held);
 }
 
 function textAtRow(y: number) {
@@ -290,7 +293,7 @@ function textAtReadingLine() {
   return anchor;
 }
 
-function readingAnchor(root: Element, isLabelHost: (element: Element) => boolean) {
+function readingAnchor(root: Element, isLabelHost?: (element: Element) => boolean) {
   const text = textAtReadingLine();
   if (text)
     return { node: text.node, top: text.top, currentTop: () => rangeCall("getBoundingClientRect", text.range).top };
@@ -302,18 +305,13 @@ function readingAnchor(root: Element, isLabelHost: (element: Element) => boolean
       element !== root &&
       element !== body() &&
       dom(window.Node.prototype, "getRootNode", element) === document &&
-      !isLabelHost(element)
+      !isLabelHost?.(element)
     )
       return { node: element, top: bounds(element).top, currentTop: () => bounds(element).top };
   }
 }
 
-// Hold the same text or element across the insertion or removal of in-flow labels.
-export function holdTextPosition(change: () => void, isLabelHost: (element: Element) => boolean) {
-  const root = documentElement();
-  if (!root || !laidOut(root)) return holdPosition(change);
-  if (pinnedPosition && !samePosition(position(measure()), landing as Position)) releasePin();
-  const anchor = readingAnchor(root, isLabelHost);
+function holdAnchor(change: () => void, anchor: ReturnType<typeof readingAnchor>) {
   if (anchor) {
     const scrollRoot = scroller();
     const ancestors = new Map<Element, number>();
@@ -322,9 +320,9 @@ export function holdTextPosition(change: () => void, isLabelHost: (element: Elem
       if (node === scrollRoot) break;
     }
     change();
+    let shift = anchor.currentTop() - anchor.top;
     // Each ancestor corrects only the shift inside its box. Measure again after each scroll.
     for (const [node, top] of ancestors) {
-      const shift = anchor.currentTop() - anchor.top;
       if (shift === 0) break;
       const boxShift = () => (node === scrollRoot ? 0 : bounds(node).top - top);
       const own = shift - boxShift();
@@ -338,13 +336,47 @@ export function holdTextPosition(change: () => void, isLabelHost: (element: Elem
       const after = elementValue("scrollTop", node);
       const moved = after - before;
       if (moved === 0) continue;
-      const rest = anchor.currentTop() - anchor.top - boxShift();
+      shift = anchor.currentTop() - anchor.top;
+      const rest = shift - boxShift();
       if (rest === 0) continue;
       // Viewport pixels per scroll pixel, using the distance the box actually scrolled.
       const ratio = (own - rest) / moved;
-      if (ratio > 0 && Number.isFinite(ratio)) scrollTo(after + rest / ratio, node);
+      if (ratio > 0 && Number.isFinite(ratio)) {
+        scrollTo(after + rest / ratio, node);
+        shift = anchor.currentTop() - anchor.top;
+      }
+    }
+    return Math.abs(shift) < 1;
+  }
+  change();
+  return false;
+}
+
+export function holdLayoutPosition(change: () => void) {
+  const root = documentElement();
+  if (!root || !laidOut(root)) return changeAtPosition(change);
+  const current = position(measure());
+  if (pinnedPosition) {
+    if (samePosition(current, landing as Position)) return changeAtPosition(change, pinnedPosition);
+    releasePin();
+  }
+  const anchor = readingAnchor(root);
+  if (anchor && onScrolledPath(anchor.node, scroller())) {
+    const reached = holdAnchor(change, anchor);
+    if (!reached && current.heading !== null) {
+      pinnedPosition = current;
+      landing = position(measure());
     }
   } else change();
+  schedulePosition();
+}
+
+// Hold the same text or element across the insertion or removal of in-flow labels.
+export function holdTextPosition(change: () => void, isLabelHost: (element: Element) => boolean) {
+  const root = documentElement();
+  if (!root || !laidOut(root)) return holdPosition(change);
+  if (pinnedPosition && !samePosition(position(measure()), landing as Position)) releasePin();
+  holdAnchor(change, readingAnchor(root, isLabelHost));
   if (pinnedPosition) {
     landing = position(measure());
     pinnedPosition = landing;

@@ -14,7 +14,7 @@ import * as mermaidColors from "./components/reading/mermaid-colors.ts";
 import * as commentOffers from "./lib/comment-offer.tsx";
 import { draftKey } from "./lib/drafts.ts";
 import { type DocNavigation, FrameToParent, ParentToFrame } from "./lib/frame-messages.ts";
-import { defaultLayout, type LayoutPreferences, layoutStore } from "./lib/layout-store.ts";
+import { defaultLayout, type LayoutPreferences, layoutKey, layoutStore } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { selectCustomTheme, setThemePick, startThemeSync, themeColors } from "./lib/theme.ts";
 import { ShortcutProvider } from "./lib/use-shortcut.tsx";
@@ -674,6 +674,26 @@ test.each(preferenceChanges)("recense layout applies %j live and sends stored va
   fireEvent.load(fresh.frame);
   fresh.message({ type: "recense:ready" });
   expect(fresh.post.mock.calls[0]).toEqual([layoutMessage(), "*"]);
+});
+
+test("a layout write in another tab posts the new sizes and width to the ready frame", () => {
+  const view = mount([], undefined, undefined, "recense");
+  fireEvent.load(view.frame);
+  view.message({ type: "recense:ready" });
+  view.post.mockClear();
+  const newValue = JSON.stringify({ ...defaultLayout, proseSize: 18, codePx: 15, readingWidth: "wide" });
+  localStorage.setItem(layoutKey, newValue);
+  fireEvent(window, new StorageEvent("storage", { key: layoutKey, newValue, storageArea: localStorage }));
+  expect(view.post).toHaveBeenCalledExactlyOnceWith(
+    {
+      type: "recense:layout",
+      wide: window.matchMedia("(min-width: 768px)").matches,
+      width: "wide",
+      prose: 18,
+      code: 15,
+    },
+    "*",
+  );
 });
 
 test.each(["custom", undefined] as const)("%s look ignores View width and size changes", (look) => {

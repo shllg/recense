@@ -10,6 +10,7 @@ import {
   setChangeLevel,
   tabsDefaultKey,
   useChangeLevel,
+  useReadingLayout,
 } from "./layout-store.ts";
 
 beforeEach(() => localStorage.clear());
@@ -121,6 +122,87 @@ test.each(["local", "storage", "storage after a snapshot read"])(
     }
   },
 );
+
+type ReadingField = "proseSize" | "codePx" | "readingWidth";
+function ReadingLayoutReader({ field, onRender }: { field: ReadingField; onRender?: () => void }) {
+  const layout = useReadingLayout();
+  onRender?.();
+  return (
+    <div data-reading-scroll>
+      <div id="block-seed" data-block-id="seed">
+        {layout[field]}
+      </div>
+    </div>
+  );
+}
+
+describe.each(["local", "storage", "storage after a snapshot read"])("%s layout changes", (source) => {
+  test.each([
+    ["proseSize", 18],
+    ["codePx", 15],
+    ["readingWidth", "wide"],
+  ] as const)("%s keeps the subscriber's reading anchor", (field, value) => {
+    render(<ReadingLayoutReader field={field} />);
+    const previous = layoutStore.getReadingLayout();
+    const block = screen.getByText(String(previous[field]));
+    const pane = block.parentElement as HTMLElement;
+    pane.scrollTop = 180;
+    vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => {
+      const offset = block.textContent === String(value) ? 220 : 160;
+      return new DOMRect(0, offset - pane.scrollTop, 200, 50);
+    });
+    const patch = { [field]: value };
+    act(() => {
+      if (source === "local") layoutStore.update(patch);
+      else {
+        localStorage.setItem(layoutKey, JSON.stringify({ ...layoutStore.getSnapshot(), ...patch }));
+        if (source === "storage after a snapshot read") {
+          expect(layoutStore.getSnapshot()[field]).toBe(value);
+          const unsubscribe = layoutStore.subscribe(() => {});
+          try {
+            expect(layoutStore.getReadingLayout()).toBe(previous);
+            expect(block.textContent).toBe(String(defaultLayout[field]));
+          } finally {
+            unsubscribe();
+          }
+        }
+        window.dispatchEvent(new StorageEvent("storage", { key: layoutKey, storageArea: localStorage }));
+      }
+    });
+    expect(screen.getByText(String(value))).toBe(block);
+    expect(block.getBoundingClientRect().top).toBe(-20);
+  });
+});
+
+test("an unrelated update preserves the reading layout and skips its subscribers' renders", () => {
+  const rendered = vi.fn();
+  render(<ReadingLayoutReader field="proseSize" onRender={rendered} />);
+  const previous = layoutStore.getReadingLayout();
+  rendered.mockClear();
+  act(() => layoutStore.update({ wrap: true }));
+  expect(layoutStore.getReadingLayout()).toBe(previous);
+  expect(rendered).not.toHaveBeenCalled();
+});
+
+test("a disconnected reading layout follows the snapshot and reconciles on first subscription", () => {
+  const store = createLayoutStore();
+  localStorage.setItem(layoutKey, JSON.stringify({ ...defaultLayout, proseSize: 17 }));
+  store.getSnapshot();
+  const layout = store.getReadingLayout();
+  expect(layout.proseSize).toBe(17);
+  expect(store.getReadingLayout()).toBe(layout);
+
+  localStorage.setItem(layoutKey, JSON.stringify({ ...defaultLayout, proseSize: 18 }));
+  store.getSnapshot();
+  const listener = vi.fn();
+  const unsubscribe = store.subscribeReading(listener);
+  try {
+    expect(listener).toHaveBeenCalledOnce();
+    expect(store.getReadingLayout().proseSize).toBe(18);
+  } finally {
+    unsubscribe();
+  }
+});
 
 test("empty storage starts at Narrow, persists it and returns to Narrow after removal", () => {
   const store = createLayoutStore();
