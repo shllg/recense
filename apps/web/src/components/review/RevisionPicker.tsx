@@ -6,7 +6,8 @@ import { Button } from "../ui/Button.tsx";
 import { Menu } from "../ui/Menu.tsx";
 import { cn } from "../ui/utils.ts";
 
-const activityChip = "rounded-xs px-1.5 text-11 font-medium";
+const activityChip =
+  "inline-flex h-[1rem] shrink-0 items-center whitespace-nowrap rounded-xs px-[5px] text-11 font-medium leading-none";
 
 export function RevisionPicker({
   review,
