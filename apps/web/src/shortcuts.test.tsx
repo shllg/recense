@@ -24,6 +24,7 @@ import {
   useShortcutRunner,
 } from "./lib/use-shortcut.tsx";
 import { createWebRouter } from "./router.tsx";
+import { stubResizeObserver } from "./test/resize.ts";
 import { selectReviewAction } from "./test/review-actions.ts";
 
 const ids = [
@@ -651,6 +652,36 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
   expect(pane.hidden).toBe(true);
   for (const key of ["n", "p", "v"]) expect(press(key).defaultPrevented).toBe(false);
 });
+test("a pane height change moves the viewed shortcut to the file at the reading line", async () => {
+  const resize = stubResizeObserver();
+  let firstHeight = 400;
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute("data-diff-scroll")) return new DOMRect(0, 0, 900, 400);
+    if (this.classList.contains("em-diff-pane")) return new DOMRect(0, -100, 900, firstHeight + 400);
+    const file = this.closest("[data-diff-file]")?.getAttribute("aria-label");
+    if (file === "File a.txt") return new DOMRect(0, -100, 900, firstHeight);
+    if (file === "File b.txt") return new DOMRect(0, firstHeight - 100, 900, 400);
+    return new DOMRect();
+  });
+  mount(`/r/${ids[0]}?tab=diff`);
+  const scroll = within(await screen.findByTestId("diff-pane"));
+  const first = await scroll.findByRole("button", { name: "Mark a.txt as viewed" });
+  const second = scroll.getByRole("button", { name: "Mark b.txt as viewed" });
+  const pane = first.closest(".em-diff-pane");
+  if (!pane) throw new Error("Missing diff pane");
+  await waitFor(() => expect(first.getAttribute("aria-keyshortcuts")).toBe("V"));
+  expect(second.hasAttribute("aria-keyshortcuts")).toBe(false);
+
+  // Only the first file's height changes. The pane keeps its width and the scroll container stays put.
+  firstHeight = 80;
+  await act(async () => {
+    resize(pane, pane.getBoundingClientRect());
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(second.getAttribute("aria-keyshortcuts")).toBe("V");
+  expect(first.hasAttribute("aria-keyshortcuts")).toBe(false);
+});
+
 test("n/p walk A to Z after switching from a different topic order", async () => {
   layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
   revision.topics = [

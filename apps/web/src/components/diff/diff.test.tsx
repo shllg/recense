@@ -13,6 +13,7 @@ import type { NavigateDiff } from "../../lib/diff-navigation.ts";
 import { draftKey, isAnyDraftSaving, saveDraft } from "../../lib/drafts.ts";
 import { layoutKey, layoutStore } from "../../lib/layout-store.ts";
 import { viewedState } from "../../lib/viewed-state.ts";
+import { stubResizeObserver } from "../../test/resize.ts";
 import { Panes } from "../layout/Panes.tsx";
 import { DiffPane, type DiffPaneProps } from "./DiffPane.tsx";
 import type { DiffPostRender, ParsedDiff } from "./FileDiff.tsx";
@@ -172,29 +173,13 @@ beforeEach(() => {
   });
   localStorage.clear();
   disconnectPane = vi.fn();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      private callback: ResizeObserverCallback;
-      constructor(callback: ResizeObserverCallback) {
-        this.callback = callback;
-      }
-      observe(element: Element) {
-        if (!element.classList.contains("em-diff-pane")) return;
-        resizePane = (width, contentWidth = width) => {
-          paneWidth = width;
-          this.callback(
-            [{ target: element, contentRect: { width: contentWidth } } as ResizeObserverEntry],
-            this as unknown as ResizeObserver,
-          );
-        };
-      }
-      unobserve() {}
-      disconnect() {
-        disconnectPane();
-      }
-    },
-  );
+  const resize = stubResizeObserver(disconnectPane);
+  resizePane = (width, contentWidth = width) => {
+    paneWidth = width;
+    const pane = document.querySelector(".em-diff-pane");
+    if (!pane) throw new Error("Missing diff pane");
+    resize(pane, new DOMRect(0, 0, contentWidth, 600));
+  };
   window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
   vi.stubGlobal(
     "IntersectionObserver",
