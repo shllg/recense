@@ -8,6 +8,7 @@ import {
   pubStylesheetSafe,
   type RenderedBlock,
   type RenderedWriteup,
+  SHOWN_WRITEUP_SECTION_KEYS,
   type SourceContent,
   ThemeBase,
   ThemeColor,
@@ -973,21 +974,7 @@ export async function buildWriteupDownload(
       );
     }
     if (ranked.length) {
-      const intro = [
-        "overview",
-        "tldr",
-        "whyItMatters",
-        "newInRevision",
-        "needsYou",
-        "checked",
-        "notChecked",
-        "outOfScope",
-        "whereToLook",
-        "context",
-        "deviations",
-        "decisions",
-        "glossary",
-      ];
+      const intro: readonly string[] = SHOWN_WRITEUP_SECTION_KEYS;
       const index = groups.findLastIndex((group) => intro.includes(group.key)) + 1;
       groups.splice(index, 0, {
         key: "topics",

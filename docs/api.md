@@ -1975,7 +1975,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `RenderedWriteup.needsYou` | Optional array of at most `needsYouItems` (4) entries; each has a `NeedsYouKind`, optional `TopicSlug`, and at most `blocksPerRevision` validated `needsYou-` block IDs. Invalid stored values are omitted |
 | `RenderedWriteup.checked` | Optional array of 1–`checkedItems` (12) entries, each with a `CheckedKind` and at most `blocksPerRevision` validated `checked-` block IDs. Invalid stored values are omitted |
 | `RenderedWriteup.terms` | Optional array of at most `glossaryTerms` (50) entries: `term` 1–`glossaryTermChars` (100) characters, plain-text `definition` 0–`glossaryDefinitionChars` (2000) characters, and a validated `blockId: BlockId` |
-| `RenderedWriteup.sections[].key`, `RenderedBlock.section` | Renderer-generated keys: overview, tldr, whyItMatters, newInRevision, needsYou, review, checked, notChecked, outOfScope, whereToLook, context, deviations, decisions, glossary or `t-<TopicSlug>-why/example/body`; block sections also allow `doc-<hash8>`. TopicSlug permits 1–64 characters, so the longest topic section key is 74 characters |
+| `RenderedWriteup.sections[].key`, `RenderedBlock.section` | Accepts the fixed keys in `WRITEUP_SECTION_KEYS` and `t-<TopicSlug>-why/example/body`. The thirteen shown fixed sections exclude the hidden `review` key. Block sections also allow `doc-<hash8>`. TopicSlug permits 1–64 characters, so the longest topic section key is 74 characters |
 | `RenderedWriteup.sections[].label` | `titleChars + " — Example".length` (210), the longest renderer suffix appended to a topic title |
 | Section `blocks` and Markdown doc `blocks` | Each at most `blocksPerRevision` (100000); the same limit also applies to all writeup blocks combined and to writeup plus doc blocks combined |
 | `RenderedBlock.html`, `text`, `source` | Each bounded by `renderedBytesPerRevision` (268435456) UTF-8 bytes, the stored renderer output budget; source is optional |
@@ -2473,6 +2473,7 @@ required, with `null` representing no decisions section.
 `whyItMatters` is nonblank Markdown: what the change gives the product or prepares for.
 `newInRevision` is optional and additive under `/api/v1`, holding at most `newInRevisionItems` (12) items.
 `NewInRevisionSection = "overview" | "tldr" | "whyItMatters" | "checked" | "notChecked" | "outOfScope" | "whereToLook" | "context" | "deviations" | "decisions" | "glossary"`.
+It derives from `WRITEUP_SECTION_KEYS` by excluding `newInRevision`, `needsYou` and `review`.
 `NewInRevisionItem = { text: string, topic?: TopicSlug, section?: NewInRevisionSection, quote?: string }`: text is nonblank,
 well-formed UTF-16 Markdown of 1–`newInRevisionChars` (300) characters on one line. Blank text is
 refused with `newInRevision text must not be blank`; malformed UTF-16 with
@@ -3272,10 +3273,11 @@ the CLI omits the file’s image sides and the reviewer sees its usual text diff
 - Blob hashes are lowercase 64-character hex SHA-256 digests, addressed per owner.
 - Block ids are `<section>-<hash8>`. `hash8` is the first eight lowercase hex characters of SHA-256
   over block text normalized to NFC, whitespace runs collapsed to one space, and trimmed. Repeats
-  within a section append `-2`, `-3`, and so on. Section keys are `overview`, `tldr`, `whyItMatters`,
-  `newInRevision`, `needsYou`, `review` (stored by older revisions only), `checked`, `notChecked`,
-  `outOfScope`, `whereToLook`, `context`, `deviations`, `decisions`, `glossary`,
-  `t-<slug>-why`, `t-<slug>-example`, `t-<slug>-body`, and
+  within a section append `-2`, `-3`, and so on. The fixed section keys are the entries of
+  `WRITEUP_SECTION_KEYS` in `packages/contract/src/writeup-sections.ts`. In contract order they are
+  `overview`, `tldr`, `whyItMatters`, `newInRevision`, `needsYou`, `review` (stored by older revisions only),
+  `checked`, `notChecked`, `outOfScope`, `whereToLook`, `context`, `deviations`, `decisions`, `glossary`.
+  Topic and doc sections use `t-<slug>-why`, `t-<slug>-example`, `t-<slug>-body`, and
   `doc-<hash8 of the doc path>`. The complete block id is bounded by `pathChars`.
 - Bearer tokens are `em_`, reviewer session secrets `ems_`, and pairing secrets `emp_`, followed
   by 32 random bytes encoded as unpadded base64url (43 encoded characters). Only SHA-256 hex

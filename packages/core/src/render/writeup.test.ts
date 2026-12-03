@@ -1,4 +1,10 @@
-import { BlockId, OTHER_TOPIC, type WriteupInput } from "@recense/contract";
+import {
+  BlockId,
+  OTHER_TOPIC,
+  SHOWN_WRITEUP_SECTION_KEYS,
+  type WriteupInput,
+  type WriteupSectionKey,
+} from "@recense/contract";
 import { fromHtml } from "hast-util-from-html";
 import { expect, test, vi } from "vitest";
 import { blockText, visitElements } from "./blocks.ts";
@@ -53,6 +59,28 @@ test("renders sections and labels in importance order with stable ties", async (
       expect(BlockId.safeParse(block.id).success).toBe(true);
     }
   }
+});
+
+test("renders every shown fixed section of a fully populated writeup", async () => {
+  const sections = {
+    overview: writeup.overview,
+    tldr: writeup.tldr,
+    whyItMatters: "Readers can find a book.",
+    newInRevision: [{ text: "Added a title index." }],
+    needsYou: [{ kind: "decide", text: "Choose the default order." }],
+    review: { level: "skim", reason: "Small change." },
+    checked: "Searched by title.",
+    notChecked: "Author search.",
+    outOfScope: "Loans.",
+    whereToLook: "The catalog.",
+    context: "Each shelf has a name.",
+    deviations: "Kept the existing shelf names.",
+    decisions: "Sort by title.",
+    glossary: "Shelf: a group of books.",
+  } satisfies Required<Pick<WriteupInput, WriteupSectionKey>>;
+  const rendered = await renderWriteup({ ...writeup, ...sections }, topics);
+  const fixed = rendered.sections.filter((section) => section.topic === null);
+  expect(new Set(fixed.map((section) => section.key))).toEqual(new Set(SHOWN_WRITEUP_SECTION_KEYS));
 });
 
 test("blockText equals text for HTML blocks, explicitly skipping diagram blocks", async () => {

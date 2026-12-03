@@ -3,6 +3,7 @@ import { AgentNoteView } from "./agent-note.ts";
 import { DiffImageView } from "./diff-image.ts";
 import { DocHeadings, DocTitle, HtmlLookValue, SourceContent } from "./doc.ts";
 import { InboxListGroup } from "./groups.ts";
+import { SHOWN_WRITEUP_SECTION_KEYS } from "./hidden-writeup.ts";
 import { LIMITS } from "./limits.ts";
 import { IssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { CheckedKind, NeedsYouKind, NewInRevisionSection, WriteupArea } from "./manifest.ts";
@@ -12,6 +13,7 @@ import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "
 import { ApprovedActiveHours, ApprovedActiveLimit } from "./settings.ts";
 import { BlockId, Target } from "./target.ts";
 import { CommentBody, Outcome, ThreadState } from "./thread.ts";
+import { WriteupSectionKey } from "./writeup-sections.ts";
 
 export const AGENT_REVIEW_KEY_FEATURE = "agent-review-key";
 
@@ -199,22 +201,7 @@ const renderedText = z
   );
 const renderedBytes = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength;
 const sectionKey = z.union([
-  z.enum([
-    "overview",
-    "tldr",
-    "whyItMatters",
-    "newInRevision",
-    "needsYou",
-    "review",
-    "checked",
-    "notChecked",
-    "outOfScope",
-    "whereToLook",
-    "context",
-    "deviations",
-    "decisions",
-    "glossary",
-  ]),
+  WriteupSectionKey,
   z.templateLiteral(["t-", TopicSlug, "-", z.enum(["why", "example", "body"])]),
 ]);
 
@@ -286,7 +273,7 @@ export const RenderedWriteup = z
           blocks: z.array(RenderedBlock).max(LIMITS.blocksPerRevision),
         }),
       )
-      .max(13 + 3 * LIMITS.topicsPerReview),
+      .max(SHOWN_WRITEUP_SECTION_KEYS.length + 3 * LIMITS.topicsPerReview),
   })
   .refine(
     (writeup) =>

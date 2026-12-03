@@ -26,6 +26,7 @@ import { plural } from "../../lib/count.ts";
 import { diffLoads } from "../../lib/diff-loads.ts";
 import { linesErrorMessage } from "../../lib/line-context.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import type { FileLocation } from "../../lib/resolve-file.ts";
 import { useStickyHeight } from "../../lib/sticky-stack.ts";
 import type { ViewedShortcut } from "../../lib/viewed-shortcut.ts";
 import { Composer } from "../threads/Composer.tsx";
@@ -50,7 +51,6 @@ import {
   holdDiffTarget,
 } from "./presentation.ts";
 import { diffShadowCSS } from "./shadow.ts";
-import type { FileLocation } from "./targets.ts";
 import { diffTheme } from "./theme.ts";
 import { holdToSelectLines } from "./touch-lines.ts";
 import { DiffWorkersHold } from "./worker-hold.ts";

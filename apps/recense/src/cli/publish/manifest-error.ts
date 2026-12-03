@@ -1,4 +1,4 @@
-import type { PublishManifest } from "@recense/contract";
+import { NewInRevisionSection, type PublishManifest } from "@recense/contract";
 import { escapeReference } from "../escape.ts";
 
 type ManifestIssue = NonNullable<ReturnType<typeof PublishManifest.safeParse>["error"]>["issues"][number];
@@ -14,8 +14,10 @@ function expectedForm(issue: ManifestIssue): string {
   const review = issue.path[0] === "writeup" && issue.path[1] === "review";
   if (review && field === "level") return "skim, topics or everything";
   const newInRevision = issue.path[0] === "writeup" && issue.path[1] === "newInRevision";
-  if (newInRevision && typeof issue.path[2] === "number" && field === "section")
-    return "overview, tldr, whyItMatters, checked, notChecked, outOfScope, whereToLook, context, deviations, decisions or glossary";
+  if (newInRevision && typeof issue.path[2] === "number" && field === "section") {
+    const sections = NewInRevisionSection.options;
+    return `${sections.slice(0, -1).join(", ")} or ${sections.at(-1)}`;
+  }
   const needsYou = issue.path[0] === "writeup" && issue.path[1] === "needsYou";
   if (needsYou && typeof issue.path[2] === "number" && field === "kind")
     return "decide, accept, confirm-drift or answer";

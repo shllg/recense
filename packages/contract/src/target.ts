@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { LIMITS } from "./limits.ts";
 import { FilePath, TopicSlug } from "./review.ts";
+import { WRITEUP_SECTION_KEYS } from "./writeup-sections.ts";
 
 export const BlockId = z
   .string()
   .max(LIMITS.pathChars)
   .regex(
-    /^(?:overview|tldr|whyItMatters|newInRevision|needsYou|review|checked|notChecked|outOfScope|whereToLook|context|deviations|decisions|glossary|t-[a-z0-9][a-z0-9-]{0,63}-(?:why|example|body)|doc-[0-9a-f]{8})-[0-9a-f]{8}(?:-(?:[2-9]|[1-9][0-9]+))?$/,
+    new RegExp(
+      `^(?:${WRITEUP_SECTION_KEYS.join("|")}|t-[a-z0-9][a-z0-9-]{0,63}-(?:why|example|body)|doc-[0-9a-f]{8})-[0-9a-f]{8}(?:-(?:[2-9]|[1-9][0-9]+))?$`,
+    ),
   );
 export type BlockId = z.infer<typeof BlockId>;
 

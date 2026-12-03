@@ -2,6 +2,7 @@ import { type FileView, OTHER_TOPIC, type RevisionView } from "@recense/contract
 import { useMemo, useRef } from "react";
 import { diffGroups, pathOrder } from "../../lib/diff-groups.ts";
 import { lineTotals } from "../../lib/diff-totals.ts";
+import { resolveFile } from "../../lib/resolve-file.ts";
 import { rankedTopics } from "../../lib/topics.ts";
 import { useShortcut } from "../../lib/use-shortcut.tsx";
 import { useViewedShortcut, type ViewedShortcut } from "../../lib/viewed-shortcut.ts";
@@ -9,7 +10,6 @@ import { FileStatusMark } from "../diff/FileStatusMark.tsx";
 import { LineTotals } from "../diff/LineTotals.tsx";
 import { type DiffCounts, useFileOrder } from "../diff/presentation.ts";
 import { ThreadCount } from "../diff/ThreadCount.tsx";
-import { resolveFile } from "../diff/targets.ts";
 import { TopicRank } from "../status/TopicRank.tsx";
 import { SegmentedControl } from "../ui/SegmentedControl.tsx";
 import { TopicViewedMark, ViewedMark } from "./ViewedMark.tsx";
