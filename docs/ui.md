@@ -374,8 +374,9 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   Right move 16 px, 64 px with Shift; Home and End go to the limits; Enter resets.
 - The pickable paragraphs in a reader or HTML doc frame share one Tab stop. In the app,
   `aria-describedby` points to a hidden hint. In an HTML doc frame, the stop carries the hint in
-  `aria-description`. It names the current comment key and the Up and Down keys. On a phone or with
-  the comment key off, it names only Up and Down.
+  `aria-description`. When the doc's own `aria-describedby` names an element there, the bridge
+  adds its hidden hint element to that list instead. The hint names the current comment key and
+  the Up and Down keys. On a phone or with the comment key off, it names only Up and Down.
   Keyboard focus picks the paragraph and keeps the focus ring. Up and Down move the pick and focus.
   Tab through links, thread marks or Contents to reach the comment bar. In the app, the comment
   key acts on the shown offer even after focus moves to a link or the reading pane.

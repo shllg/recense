@@ -5,9 +5,16 @@ export type DescriptionPart = { site: Element; source: object | "pick"; text?: s
 const descriptions = new WeakMap<Element, Description>();
 export const descriptionSpans = new WeakSet<Node>();
 
+function hasDescriptionReference(ids: string) {
+  for (const token of new Set(ids.split(/[\t\n\f\r ]+/))) {
+    if (token && dom(window.Document.prototype, "getElementById", document, token)) return true;
+  }
+  return false;
+}
+
 function startDescription(site: Element): Description {
   const describedBy = elementCall("getAttribute", site, "aria-describedby");
-  if (!describedBy?.trim())
+  if (!describedBy || !hasDescriptionReference(describedBy))
     return { original: elementCall("getAttribute", site, "aria-description"), changes: new Map() };
 
   const bytes = new Uint8Array(8);

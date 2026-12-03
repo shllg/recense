@@ -1454,7 +1454,7 @@ test("the paragraph stop appends its hidden hint to the doc's references until t
   }
 });
 
-test("enabling the hint never looks up or reads the doc's repeated references", async () => {
+test("enabling the hint reads no referenced text and stops at the first id that resolves", async () => {
   const ids = ` b\t${"a ".repeat(100)} `;
   const b = bridge(
     `<p aria-describedby="${ids}">Seeds</p><span id="a">${"garden ".repeat(4096)}</span><span id="b">Soil</span>`,
@@ -1469,8 +1469,8 @@ test("enabling the hint never looks up or reads the doc's repeated references", 
   const hint = "Press C to comment.";
   try {
     b.message({ ...enablePicks, hint });
+    expect(lookup.mock.calls.filter(([id]) => id === "b")).toHaveLength(1);
     expect(lookup).not.toHaveBeenCalledWith("a");
-    expect(lookup).not.toHaveBeenCalledWith("b");
     for (const reference of references) {
       expect(nodeText.mock.contexts).not.toContain(reference);
       expect(elementText.mock.contexts).not.toContain(reference);
@@ -1535,18 +1535,61 @@ test("the bridge retries a description id already used by the doc", async () => 
   }
 });
 
-test("a blank aria-describedby keeps the hint in aria-description", async () => {
-  const b = bridge('<p aria-describedby="   " aria-description=" Author ">Seeds</p>');
+const noBreakSpace = String.fromCharCode(0xa0);
+
+test.each([
+  { reference: "a blank aria-describedby", ids: "   " },
+  { reference: "a dangling aria-describedby", ids: "missing other" },
+  { reference: "a dangling no-break space id", ids: noBreakSpace },
+])("$reference keeps the hint in aria-description", async ({ ids }) => {
+  const b = bridge(`<p aria-describedby="${ids}" aria-description=" Author ">Seeds</p>`);
   const paragraph = b.window.document.querySelector("p");
   if (!paragraph) throw new Error("Missing paragraph");
   try {
     b.message({ ...enablePicks, hint: "Press C to comment." });
     expect(paragraph.getAttribute("aria-description")).toBe(" Author . Press C to comment.");
-    expect(paragraph.getAttribute("aria-describedby")).toBe("   ");
+    expect(paragraph.getAttribute("aria-describedby")).toBe(ids);
     expect(b.window.document.querySelector("html > span")).toBeNull();
     b.message({ ...enablePicks, enabled: false });
     expect(paragraph.getAttribute("aria-description")).toBe(" Author ");
-    expect(paragraph.getAttribute("aria-describedby")).toBe("   ");
+    expect(paragraph.getAttribute("aria-describedby")).toBe(ids);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  { reference: "a resolving id after a dangling id", ids: "missing note", id: "note" },
+  { reference: "a resolving no-break space id", ids: noBreakSpace, id: noBreakSpace },
+  { reference: "a resolving id after a form feed", ids: `missing${String.fromCharCode(12)}note`, id: "note" },
+])("$reference puts the hint in a span", async ({ ids, id }) => {
+  const b = bridge(`<p aria-describedby="${ids}">Seeds</p><span id="${id}">Soil</span>`);
+  const hint = "Press C to comment.";
+  try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    b.message({ ...enablePicks, hint });
+    expect(descriptionSpan(b.window, paragraph, ids).textContent).toBe(hint);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a quiet change with dangling references appends to and restores the author's aria-description", async () => {
+  const b = bridge('<p aria-describedby="missing missing" aria-description=" Author ">Seeds</p>');
+  const doc = b.window.document;
+  const quiet = { type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" };
+  try {
+    const paragraph = doc.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    const lookup = vi.spyOn(b.window.Document.prototype, "getElementById");
+    b.message(quiet);
+    expect(lookup.mock.calls.filter(([id]) => id === "missing")).toHaveLength(1);
+    expect(paragraph.getAttribute("aria-description")).toBe(" Author . Changed in revision 2");
+    expect(paragraph.getAttribute("aria-describedby")).toBe("missing missing");
+    expect(doc.querySelector("html > span")).toBeNull();
+    b.message({ ...quiet, marks: [] });
+    expect(paragraph.getAttribute("aria-description")).toBe(" Author ");
   } finally {
     await b.window.happyDOM.close();
   }
