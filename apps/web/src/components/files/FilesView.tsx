@@ -4,6 +4,7 @@ import { diffGroups, pathOrder } from "../../lib/diff-groups.ts";
 import { lineTotals } from "../../lib/diff-totals.ts";
 import { rankedTopics } from "../../lib/topics.ts";
 import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { useViewedShortcut, type ViewedShortcut } from "../../lib/viewed-shortcut.ts";
 import { FileStatusMark } from "../diff/FileStatusMark.tsx";
 import { LineTotals } from "../diff/LineTotals.tsx";
 import { type DiffCounts, useFileOrder } from "../diff/presentation.ts";
@@ -31,13 +32,18 @@ export function FilesView({
     [revision.files],
   );
   const root = useRef<HTMLDivElement>(null);
+  const currentMark = () => {
+    const focused = document.activeElement;
+    if (!focused || !root.current?.contains(focused)) return null;
+    const mark = focused.closest(".em-files-row")?.querySelector<HTMLButtonElement>(".em-viewed-mark");
+    return mark && !mark.disabled ? mark : null;
+  };
+  const viewedShortcut = useViewedShortcut(currentMark);
   useShortcut(
     "file.toggleViewed",
     () => {
-      const focused = document.activeElement;
-      if (!focused || !root.current?.contains(focused)) return false;
-      const mark = focused.closest(".em-files-row")?.querySelector<HTMLButtonElement>(".em-viewed-mark");
-      if (!mark || mark.disabled) return false;
+      const mark = currentMark();
+      if (!mark) return false;
       mark.click();
       return true;
     },
@@ -84,6 +90,7 @@ export function FilesView({
             <FileRow
               key={file.id}
               file={file}
+              viewedShortcut={viewedShortcut}
               count={counts.get(file.id)}
               threads={threads.get(file.id) ?? 0}
               onViewed={onViewed}
@@ -111,6 +118,7 @@ export function FilesView({
                 <FileRow
                   key={file.id}
                   file={file}
+                  viewedShortcut={viewedShortcut}
                   count={counts.get(file.id)}
                   threads={threads.get(file.id) ?? 0}
                   onViewed={onViewed}
@@ -134,12 +142,14 @@ export function FilesView({
 function FileRow({
   file,
   count,
+  viewedShortcut,
   threads,
   onViewed,
   onNavigate,
 }: {
   file: FileView;
   count?: DiffCounts;
+  viewedShortcut: ViewedShortcut;
   threads: number;
   onViewed: (paths: string[], viewed: boolean) => void;
   onNavigate: (file: FileView) => void;
@@ -178,6 +188,8 @@ function FileRow({
         <ThreadCount count={threads} />
       </button>
       <ViewedMark
+        fileId={file.id}
+        shortcut={viewedShortcut}
         state={file.viewed}
         viewedOn={file.viewedOn}
         label={file.path}

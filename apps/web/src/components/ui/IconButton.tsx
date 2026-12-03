@@ -33,10 +33,10 @@ export function IconButton({
   children,
   className,
   type,
-  disabled,
   onClickCapture,
-  ...props
+  ...buttonProps
 }: IconButtonProps) {
+  const { disabled, ...props } = buttonProps;
   const Component = asChild ? Slot : "button";
   const badgeLabelId = useId();
   const hasBadge = badge != null && badge !== 0;
@@ -44,7 +44,7 @@ export function IconButton({
     <Component
       {...props}
       type={type ?? (asChild ? undefined : "button")}
-      disabled={asChild ? undefined : disabled}
+      {...(!asChild && "disabled" in buttonProps ? { disabled } : {})}
       aria-disabled={disabled || props["aria-disabled"]}
       aria-label={label}
       aria-labelledby={[props["aria-labelledby"], hasBadge && badgeLabelId].filter(Boolean).join(" ") || undefined}

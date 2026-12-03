@@ -8,6 +8,7 @@ import { App } from "./App.tsx";
 import { type InboxData, inboxQuery } from "./api/queries.ts";
 import { useRowMenuTrigger } from "./components/inbox/RowMenu.tsx";
 import { beginReviewSend, finishReviewSend } from "./lib/drafts.ts";
+import { openHandoffNotice } from "./lib/handoff-notices.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { SWIPE_CLICK_WINDOW_MS, SWIPE_REVEAL_PX, SWIPE_SLOP_PX, useRowSwipe } from "./lib/use-row-swipe.ts";
 
@@ -160,7 +161,7 @@ async function rowMenu(title = "Row review") {
 function labels(menu: HTMLElement) {
   return within(menu)
     .getAllByRole("menuitem")
-    .map((entry) => entry.textContent);
+    .map((entry) => entry.getAttribute("aria-label") ?? entry.textContent);
 }
 async function escapeMenu() {
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
@@ -204,11 +205,69 @@ for (const pixels of [1280, 390]) {
     fireEvent.click(await rowLink());
     await screen.findByRole("heading", { name: "Row review", level: 1 });
     fireEvent.keyDown(screen.getByRole("button", { name: "More review actions" }), { key: "ArrowDown" });
-    expect(labels(await screen.findByRole("menu"))).toEqual(
+    const reviewMenu = await screen.findByRole("menu");
+    for (const [label, key] of [
+      [patch.snoozed ? "Snooze again" : "Snooze", "Z"],
+      [patch.pinnedAt ? "Unpin" : "Pin", "Shift+P"],
+    ] as const) {
+      if (items.includes(label))
+        expect(within(reviewMenu).getByRole("menuitem", { name: label }).querySelector("kbd")?.textContent).toBe(
+          pixels === 390 ? undefined : key,
+        );
+    }
+    expect(labels(reviewMenu)).toEqual(
       pixels === 390 ? expected : ["Comment on review", "Download…", "Review details…", ...expected],
     );
   });
 }
+
+test.each(["before", "after"] as const)(
+  "hovering another numbered rail row %s its neighbour's menu opens leaves Escape to the menu",
+  async (when) => {
+    layoutStore.update({ inboxCollapsed: true });
+    mount(`/r/${id}`);
+    const rail = within(await screen.findByRole("complementary", { name: "Inbox" }));
+    const other = await rail.findByRole("link", { name: "Open review" });
+    const owner = rail.getByRole("link", { name: "Row review" });
+    expect(other.hasAttribute("aria-keyshortcuts")).toBe(true);
+    const hover = () => fireEvent.pointerMove(other, { pointerType: "mouse" });
+    if (when === "before") hover();
+    fireEvent.contextMenu(owner, { clientX: 40, clientY: 80 });
+    await screen.findByRole("menu", { name: "Actions for “Row review”" });
+    if (when === "after") hover();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+    await escapeMenu();
+    await waitFor(() => expect(document.activeElement).toBe(owner));
+  },
+);
+
+test("an inbox menu shows shortcut keys only on the open review's row", async () => {
+  mount(`/r/${id}`);
+  for (const title of ["Row review", "Open review"]) {
+    const menu = await rowMenu(title);
+    for (const [label, key] of [
+      ["Snooze", "Z"],
+      ["Pin", "Shift+P"],
+    ] as const) {
+      const row = within(menu).getByRole("menuitem", { name: label });
+      expect(row.querySelector("kbd")?.textContent).toBe(title === "Open review" ? key : undefined);
+    }
+    await escapeMenu();
+  }
+});
+
+test("the open review's row menu hides shortcuts while the hand-off notice blocks the review", async () => {
+  mount(`/r/${id}`);
+  await screen.findByRole("heading", { name: "Open review", level: 1 });
+  act(() => openHandoffNotice(id, { waited: false, pickedUpAt: null, newestRevision: 1 }));
+  await screen.findByRole("dialog", { name: "Sent" });
+  const menu = await rowMenu("Open review");
+  for (const name of ["Snooze", "Pin"])
+    expect(within(menu).getByRole("menuitem", { name }).querySelector("kbd")).toBeNull();
+});
 
 test("snoozing another row keeps the open review and uses its shared dialog", async () => {
   const { history } = mount(`/r/${id}`);

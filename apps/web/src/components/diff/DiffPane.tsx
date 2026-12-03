@@ -17,6 +17,7 @@ import { useTopicFolds } from "../../lib/topic-folds.ts";
 import { rankedTopics } from "../../lib/topics.ts";
 import { useShortcut } from "../../lib/use-shortcut.tsx";
 import { useViewedCollapse } from "../../lib/viewed-collapse.ts";
+import { useViewedShortcut } from "../../lib/viewed-shortcut.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useMoreMenuItems } from "../layout/more-menu.ts";
 import { Composer } from "../threads/Composer.tsx";
@@ -142,14 +143,7 @@ export function DiffPane({
     : orderedFiles;
   const visibleIds = new Set(visibleFiles.map((file) => file.id));
   const lastReachedFile = useRef<string | null>(null);
-  useEffect(() => {
-    const scroll = root.current?.closest<HTMLElement>("[data-diff-scroll]");
-    if (!scroll) return;
-    return onReaderInput(scroll, () => {
-      lastReachedFile.current = null;
-    });
-  }, []);
-  const currentFile = () => {
+  const currentFile = (intent: "shortcut" | "hint" = "shortcut") => {
     const pane = root.current;
     const scroll = pane?.closest<HTMLElement>("[data-diff-scroll]");
     if (!pane || !scroll || pane.closest("[hidden]")) return undefined;
@@ -160,6 +154,7 @@ export function DiffPane({
     for (const [i, file] of visibleFiles.entries()) {
       const element = document.getElementById(`diff-file-${file.id}`);
       if (!element || !pane.contains(element) || element.closest("[hidden]")) continue;
+      const section = (element.closest("[data-diff-file]") ?? element).getBoundingClientRect();
       // Sticky headers move with the viewport. Measure their original file position below the
       // pinned toolbar/topic stack, just as the toolbar's jump does.
       const sticky = getComputedStyle(element).position === "sticky";
@@ -168,8 +163,10 @@ export function DiffPane({
         ? (scroll.querySelector("[data-diff-toolbar]")?.getBoundingClientRect().height ?? 0) +
           (topic?.getBoundingClientRect().height ?? 0)
         : 0;
-      const section = (element.closest("[data-diff-file]") ?? element).getBoundingClientRect();
       const position = (sticky ? section.top : element.getBoundingClientRect().top) - stack;
+      // In a short viewport a section at the bottom can still fall within the sticky stack.
+      // Once its adjusted header is past the top threshold too, later files are below the view.
+      if (section.top >= bottom && position > top + 8) break;
       const visible = section.top < bottom && section.bottom > top;
       const filePosition = { index: i, header: element, top, headerTop: position, visible };
       // A short file cannot always scroll to the top. Keep the keyboard destination while visible.
@@ -177,7 +174,7 @@ export function DiffPane({
       if (position <= top + 8) atTop = filePosition;
       if (visible) firstVisible ??= filePosition;
     }
-    lastReachedFile.current = null;
+    if (intent === "shortcut") lastReachedFile.current = null;
     return atTop ?? firstVisible ?? { index: -1, header: undefined, top, headerTop: top, visible: false };
   };
   const moveFile = (delta: 1 | -1) => {
@@ -196,14 +193,28 @@ export function DiffPane({
   };
   useShortcut("file.next", () => moveFile(1), { when: paneVisible });
   useShortcut("file.previous", () => moveFile(-1), { when: paneVisible });
+  const currentMark = (intent: "shortcut" | "hint" = "hint") => {
+    if (document.activeElement?.closest(".em-files-row")) return null;
+    const current = currentFile(intent);
+    if (!current?.visible) return null;
+    const mark = current.header?.querySelector<HTMLButtonElement>(".em-viewed-mark");
+    return mark && !mark.disabled ? mark : null;
+  };
+  const viewedShortcut = useViewedShortcut(currentMark, root);
+  const forgetKeyboardDestination = useEffectEvent(() => {
+    if (lastReachedFile.current === null) return;
+    lastReachedFile.current = null;
+    viewedShortcut.refresh();
+  });
+  useEffect(() => {
+    const scroll = root.current?.closest<HTMLElement>("[data-diff-scroll]");
+    if (scroll) return onReaderInput(scroll, forgetKeyboardDestination);
+  }, []);
   useShortcut(
     "file.toggleViewed",
     () => {
-      if (document.activeElement?.closest(".em-files-row")) return false;
-      const current = currentFile();
-      if (!current?.visible) return false;
-      const mark = current.header?.querySelector<HTMLButtonElement>(".em-viewed-mark");
-      if (!mark || mark.disabled) return false;
+      const mark = currentMark("shortcut");
+      if (!mark) return false;
       mark.click();
       return true;
     },
@@ -324,6 +335,7 @@ export function DiffPane({
     cancelHold.current?.();
     cancelHold.current = holdDiffTarget(anchor);
     lastReachedFile.current = file?.id ?? null;
+    viewedShortcut.refresh();
     return true;
   };
   useLayoutEffect(() => {
@@ -342,6 +354,7 @@ export function DiffPane({
     ]),
   );
   const context = {
+    viewedShortcut,
     reviewId,
     revision: revision.seq,
     threads: revision.threads,

@@ -1,10 +1,12 @@
-import { LIMITS, MODE_LABELS } from "@recense/contract";
+import { LIMITS, MODE_LABELS, SHORTCUT_DEFAULTS } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { type ComponentProps, type ReactNode, StrictMode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { clearDraft, instructionKey, saveDraft } from "../../lib/drafts.ts";
+import { CommentOfferProvider, useCommentOffers } from "../../lib/comment-offer.tsx";
+import { clearDraft, draftKey, instructionKey, saveDraft } from "../../lib/drafts.ts";
 import { getHandoffNotice } from "../../lib/handoff-notices.ts";
+import { ShortcutHintKeys, useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { SendBar } from "./SendBar.tsx";
 
@@ -46,6 +48,13 @@ function mount(props: Partial<BarProps> = {}) {
 function button(name: string | RegExp) {
   return screen.getByRole<HTMLButtonElement>("button", { name });
 }
+async function hoverDisabled(button: HTMLButtonElement) {
+  const trigger = button.parentElement;
+  if (!trigger) throw new Error("Missing disabled button wrapper");
+  fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+  return screen.findByRole("tooltip");
+}
+
 function description(node: HTMLElement) {
   return node
     .getAttribute("aria-describedby")
@@ -104,7 +113,46 @@ test("a Sent dialog renders only into the supplied container", async () => {
   slot.remove();
 });
 
-test.each([0, 1, 2, 3])("desktop count %s keeps disabled reasons in descriptions and titles", (unsentCount) => {
+function BarWithShortcutKeys() {
+  return (
+    <ShortcutHintKeys value={useShortcutKeys()}>
+      <Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} />
+    </ShortcutHintKeys>
+  );
+}
+
+test("Approve shows its current binding as settings change or turn it off", async () => {
+  const commands = Object.fromEntries(Object.entries(SHORTCUT_DEFAULTS).map(([id, value]) => [id, { value }]));
+  const settings = (value: string | null) => ({ keys: { commands: { ...commands, "review.approve": { value } } } });
+  client.setQueryDefaults(["settings"], { staleTime: Infinity });
+  client.setQueryData(["settings"], settings(SHORTCUT_DEFAULTS["review.approve"]));
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <BarWithShortcutKeys />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  const approve = button("Approve revision 3");
+  expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
+  fireEvent.pointerMove(approve, { pointerType: "mouse" });
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.textContent).toBe("Approve this revisionShift+A");
+  expect(approve.getAttribute("aria-keyshortcuts")).toBe("Shift+A");
+  act(() => {
+    client.setQueryData(["settings"], settings("shift+x"));
+  });
+  await waitFor(() => expect(tooltip.querySelector("kbd")?.textContent).toBe("Shift+X"));
+  expect(approve.getAttribute("aria-keyshortcuts")).toBe("Shift+X");
+  act(() => {
+    client.setQueryData(["settings"], settings(null));
+  });
+  await waitFor(() => expect(tooltip.textContent).toBe("Approve this revision"));
+  expect(tooltip.querySelector("kbd")).toBeNull();
+  expect(approve.hasAttribute("aria-keyshortcuts")).toBe(false);
+});
+
+test.each([0, 1, 2, 3])("desktop count %s keeps disabled reasons available on hover", async (unsentCount) => {
   mount({ unsentCount });
   const bar = within(screen.getByRole("region", { name: "Send feedback" }));
   expect(
@@ -115,14 +163,17 @@ test.each([0, 1, 2, 3])("desktop count %s keeps disabled reasons in descriptions
   expect(button("Send").disabled).toBe(unsentCount === 0);
   if (unsentCount) {
     const count = bar.getByText(`${unsentCount} to send`);
-    expect(count.nextElementSibling).toBe(button("Send"));
+    expect(count.nextElementSibling?.contains(button("Send"))).toBe(true);
     expect(description(button("Send"))).toContain(`${unsentCount} to send`);
   } else expect(bar.queryByText(/\d+ to send/)).toBeNull();
   expect(button("Approve revision 3").disabled).toBe(unsentCount > 0);
   if (unsentCount) {
     expect(bar.getByText(String(unsentCount)).getAttribute("aria-hidden")).toBe("true");
     expect(description(button("Approve revision 3"))).toBe("Send or delete before approving");
-    expect(button("Approve revision 3").title).toBe("Send or delete before approving");
+    const approve = button("Approve revision 3");
+    expect(approve.hasAttribute("title")).toBe(false);
+    expect(approve.hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect((await hoverDisabled(approve)).textContent).toBe("Send or delete before approving");
     expect(button("Send").hasAttribute("title")).toBe(false);
   } else {
     expect(description(button("Send"))).toBe("Write a comment or an instruction first.");
@@ -482,7 +533,7 @@ test("a newer revision arriving while the phone sheet is open blocks its footer 
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-test("desktop reasons stay hidden but describe the buttons and appear in their titles without adding a row", () => {
+test("desktop reasons stay hidden but describe the buttons and appear on hover without adding a row", async () => {
   const { rerender } = mount();
   const bar = screen.getByRole("region", { name: "Send feedback" });
   const reason = screen.getByText("Write a comment or an instruction first.");
@@ -508,7 +559,9 @@ test("desktop reasons stay hidden but describe the buttons and appear in their t
   expect(description(button("Send"))).toBe(`${tooLong.textContent} ${older.textContent} 1 to send`);
   expect(description(button("Approve revision 1"))).toBe(`${approval.textContent} ${older.textContent}`);
   expect(button("Send").title).toBe(`${tooLong.textContent} ${older.textContent}`);
-  expect(button("Approve revision 1").title).toBe(`${approval.textContent} ${older.textContent}`);
+  expect((await hoverDisabled(button("Approve revision 1"))).textContent).toBe(
+    `${approval.textContent} ${older.textContent}`,
+  );
   expect(bar.children).toHaveLength(1);
 });
 
@@ -837,6 +890,113 @@ test("without a lifecycle the bar has no actions menu", () => {
   expect(screen.queryByRole("button", { name: "More review actions" })).toBeNull();
 });
 
+test("header Send shows the instructions key only while it focuses Instructions", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+          <Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} withHeader />
+        </ShortcutHintKeys>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  const send = button("Send");
+  act(() => send.focus());
+  expect(send.getAttribute("aria-keyshortcuts")).toBe("S");
+  expect(send.hasAttribute("title")).toBe(false);
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.S");
+  fireEvent.click(send);
+  expect(document.activeElement).toBe(input());
+  fireEvent.change(input(), { target: { value: "Review these changes." } });
+  const submit = button("Send");
+  act(() => submit.focus());
+  expect(submit.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(submit.hasAttribute("title")).toBe(false);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+test("with the bar shown on an empty review, only the Instructions field carries the instructions key", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+          <Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} withHeader />
+        </ShortcutHintKeys>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  const hidden = button("Send");
+  expect(hidden.getAttribute("aria-keyshortcuts")).toBe("S");
+  fireEvent.click(hidden);
+  expect(document.activeElement).toBe(input());
+  const send = button("Send");
+  expect(send.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
+  act(() => send.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.");
+});
+
+test("header Send carries the instructions key while a comment offer hides the open bar", async () => {
+  const { result } = renderHook(useCommentOffers, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <CommentOfferProvider>
+            <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+              <Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} withHeader />
+            </ShortcutHintKeys>
+            {children}
+          </CommentOfferProvider>
+        </ToastProvider>
+      </QueryClientProvider>
+    ),
+  });
+  const send = button("Send");
+  fireEvent.click(send);
+  expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
+  const owner = { current: document.body };
+  act(() => {
+    result.current.actions.show({
+      owner,
+      kind: "pick",
+      quote: "A passage",
+      comment: vi.fn(),
+      cancel: () => result.current.actions.clear(owner),
+      returnFocus: () => owner.current,
+    });
+  });
+  expect(screen.queryByRole("textbox", { name: "Instructions" })).toBeNull();
+  expect(send.getAttribute("aria-keyshortcuts")).toBe("S");
+  fireEvent.pointerMove(send, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).querySelector("kbd")?.textContent).toBe("S");
+  fireEvent.click(send);
+  expect(document.activeElement).toBe(input());
+  expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
+  expect(send.hasAttribute("aria-keyshortcuts")).toBe(false);
+});
+
+test("an arriving unsent comment keeps focus on the same header Send as it switches to submit", async () => {
+  const props = { reviewId, revision: 3, newestRevision: 3, withHeader: true };
+  const { rerender } = mount(props);
+  const send = button("Send");
+  act(() => send.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.");
+  rerender(<Bar {...props} unsentCount={1} />);
+  expect(input()).toBeTruthy();
+  expect(button("Send")).toBe(send);
+  expect(document.activeElement).toBe(send);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+test("an unsaved comment keeps its reason in the disabled header Send's native tooltip", () => {
+  saveDraft(draftKey(reviewId, { kind: "review" }), "Draft comment");
+  mount({ withHeader: true });
+  const send = button("Send");
+  expect(send.disabled).toBe(true);
+  expect(send.title).toBe("1 unsaved comment: save or discard it first.");
+  expect(send.hasAttribute("aria-keyshortcuts")).toBe(false);
+});
+
 test("a header slot keeps the empty Send bar off screen, and restores focus on Close, Escape and Send", async () => {
   mount({ withHeader: true });
   const header = screen.getByRole("region", { name: "Review header" });
@@ -857,12 +1017,13 @@ test("a header slot keeps the empty Send bar off screen, and restores focus on C
   }
   fireEvent.click(send);
   fireEvent.change(input(), { target: { value: "Check the seed." } });
-  expect(bar()?.contains(send)).toBe(false);
-  fireEvent.click(send);
+  const submit = within(header).getByRole("button", { name: "Send" });
+  expect(bar()?.contains(submit)).toBe(false);
+  fireEvent.click(submit);
   await closeSent();
   expectSend({ revision: 3, kind: "go", mode: "fix-clear", instruction: "Check the seed." });
   expect(bar()).toBeNull();
-  expect(document.activeElement).toBe(send);
+  expect(document.activeElement).toBe(within(header).getByRole("button", { name: "Send" }));
 });
 
 test("clearing a restored draft keeps Instructions focused until Close", () => {
@@ -903,18 +1064,18 @@ test("an unsent comment or a stored draft reveals the bar and a failed header Se
   const { rerender } = mount(props);
   const header = screen.getByRole("region", { name: "Review header" });
   const bar = () => screen.queryByRole("region", { name: "Send feedback" });
-  const send = within(header).getByRole("button", { name: "Send" });
+  const send = () => within(header).getByRole("button", { name: "Send" });
   expect(bar()).toBeNull();
   act(() => saveDraft(instructionKey(reviewId), "Restored"));
   expect(input().value).toBe("Restored");
   act(() => screen.getByRole("combobox", { name: "Mode" }).focus());
   act(() => clearDraft(instructionKey(reviewId)));
   expect(bar()).toBeNull();
-  expect(document.activeElement).toBe(send);
+  expect(document.activeElement).toBe(send());
   rerender(<Bar {...props} unsentCount={1} />);
   expect(bar()?.textContent).toContain("1 unsent comment");
   fetchMock.mockRejectedValueOnce(new Error("Synthetic failure"));
-  fireEvent.click(send);
+  fireEvent.click(send());
   const alert = await screen.findByRole("alert");
   expect(bar()?.contains(alert)).toBe(true);
   rerender(<Bar {...props} unsentCount={0} />);

@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { usePaneMode } from "../../lib/layout.ts";
-import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import type { ReviewSearch } from "../../router.tsx";
 import { formatThreadCounts, type ThreadCounts } from "../status/ThreadStateBadge.tsx";
 import { Tabs } from "../ui/Tabs.tsx";
@@ -36,6 +36,7 @@ export function ReviewTabs({
   toolbarSlot?: (element: HTMLDivElement | null) => void;
   depthSlot?: (element: HTMLDivElement | null) => void;
 }) {
+  const hint = useShortcutHints();
   const navigate = useNavigate();
   const showDiff = usePaneMode() === "tabs" && hasDiff;
   const active =
@@ -76,17 +77,32 @@ export function ReviewTabs({
         className="min-w-0 flex-[999_1_auto]"
         value={value}
         items={[
-          { id: "writeup", label: "Writeup", hidden: !hasWriteup },
-          { id: "files", label: `Files ${viewedCount}/${filesCount}`, hidden: !filesCount },
-          { id: "docs", label: "Docs", hidden: !hasDocs, count: docsCount },
+          { id: "writeup", tooltip: "Show the writeup", ...hint("tab.writeup"), label: "Writeup", hidden: !hasWriteup },
+          {
+            id: "files",
+            tooltip: "Show the changed files",
+            ...hint("tab.files"),
+            label: `Files ${viewedCount}/${filesCount}`,
+            hidden: !filesCount,
+          },
+          {
+            id: "docs",
+            tooltip: "Show the docs",
+            ...hint("tab.docs"),
+            label: "Docs",
+            hidden: !hasDocs,
+            count: docsCount,
+          },
           {
             id: "comments",
+            tooltip: "Show the comments",
+            ...hint("tab.comments"),
             label: "Comments",
             count: count?.text,
             countLabel: count?.description,
             accent: !!threadCounts && threadCounts.unsent > 0,
           },
-          { id: "diff", label: "Diff", hidden: !showDiff },
+          { id: "diff", tooltip: "Show the diff", ...hint("tab.diff"), label: "Diff", hidden: !showDiff },
         ].map((item) => ({ ...item, "aria-controls": `${idBase}-${item.id === "diff" ? "diff" : "reading"}-panel` }))}
         onChange={changeTab}
       />

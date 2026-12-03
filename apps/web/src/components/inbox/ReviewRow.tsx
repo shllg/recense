@@ -1,7 +1,8 @@
-import type { InboxItem } from "@recense/contract";
+import type { InboxItem, KeyBinding } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
 import { Ellipsis, GripVertical, MessageSquare, Pencil, Pin } from "lucide-react";
 import { plural } from "../../lib/count.ts";
+import { jumpBadge, shortcutHint } from "../../lib/shortcuts.ts";
 import { relativeTime, wakeHasPassed, wakeTime } from "../../lib/time.ts";
 import { useRowSwipe } from "../../lib/use-row-swipe.ts";
 import { agentDotClasses, agentStatusOf, agentStatusText } from "../status/AgentStatus.tsx";
@@ -32,17 +33,17 @@ export function ReviewRow({
   onOpen,
   highlight = false,
   pinned = false,
-  jump,
-  keyShortcuts,
+  jumpBinding,
 }: {
   review: InboxItem;
   now: number;
   onOpen?: () => void;
   highlight?: boolean;
   pinned?: boolean;
-  jump?: string;
-  keyShortcuts?: string;
+  jumpBinding: KeyBinding;
 }) {
+  const jump = jumpBadge(jumpBinding);
+  const hint = shortcutHint(jumpBinding);
   const openMenu = useRowMenu();
   const pinOrder = usePinList();
   const pinDragging = pinOrder?.state.draggingId === review.id;
@@ -178,7 +179,7 @@ export function ReviewRow({
           {...swipe.handlers}
           data-inbox-row={review.id}
           data-row-menu={review.id}
-          aria-keyshortcuts={keyShortcuts}
+          aria-keyshortcuts={hint["aria-keyshortcuts"]}
           to="/r/$reviewId"
           params={{ reviewId: review.id }}
           search={{ rev: review.newestRevision }}

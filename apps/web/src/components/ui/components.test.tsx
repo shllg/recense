@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { Check, ChevronRight, Search } from "lucide-react";
 import { createRef, type ReactNode, useRef, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { Banner } from "./Banner.tsx";
 import { Button } from "./Button.tsx";
 import { Checkbox } from "./Checkbox.tsx";
@@ -152,6 +153,79 @@ test("Tooltip shows its content and key cap on keyboard focus", async () => {
   act(() => screen.getByRole("button", { name: "Next" }).focus());
   const tooltip = await screen.findByRole("tooltip");
   expect(tooltip.textContent).toBe("Next fileJ");
+});
+
+test("Tooltip keeps its button across disabled changes and shows only the action on disabled hover", async () => {
+  const control = (disabled: boolean) => (
+    <Tooltip content="Next file" kbd="N">
+      <Button disabled={disabled}>Next</Button>
+    </Tooltip>
+  );
+  const { rerender } = mount(control(true));
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Next" });
+  rerender(control(false));
+  expect(screen.getByRole("button", { name: "Next" })).toBe(button);
+  act(() => button.focus());
+  const enabled = await screen.findByRole("tooltip");
+  expect(button.getAttribute("aria-describedby")).toBe(enabled.id);
+  expect(enabled.textContent).toBe("Next fileN");
+  act(() => button.blur());
+  rerender(control(true));
+  expect(screen.getByRole("button", { name: "Next" })).toBe(button);
+  expect(button.disabled).toBe(true);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  if (!button.parentElement) throw new Error("Missing disabled hover target");
+  fireEvent.pointerMove(button.parentElement, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Next file");
+});
+
+test("Escape closes a Tooltip inside a Sheet before the Sheet or the app can act", async () => {
+  mount(
+    <Sheet title="Inbox" trigger={<Button>Open inbox</Button>}>
+      <Tooltip content="Open this review">
+        <Button>Review</Button>
+      </Tooltip>
+    </Sheet>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open inbox" }));
+  const sheet = await screen.findByRole("dialog", { name: "Inbox" });
+  const trigger = within(sheet).getByRole("button", { name: "Review" });
+  act(() => trigger.focus());
+  expect((await screen.findByRole("tooltip", { hidden: true })).textContent).toBe("Open this review");
+
+  const dismissOffer = vi.fn();
+  const appListener = vi.fn((event: KeyboardEvent) => {
+    if (event.key === "Escape" && !keyAlreadyHandled(event)) dismissOffer();
+  });
+  document.addEventListener("keydown", appListener, { once: true });
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Inbox" })).toBe(sheet);
+  expect(appListener).toHaveBeenCalledOnce();
+  expect(dismissOffer).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("Tooltip content is hidden for a trigger with no box and visible for a trigger inside the viewport", async () => {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  mount(
+    <Tooltip content="Mark as viewed">
+      <Button>Viewed</Button>
+    </Tooltip>,
+  );
+  const trigger = screen.getByRole("button", { name: "Viewed" });
+  const bounds = vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect());
+  act(() => trigger.focus());
+  const tooltip = await screen.findByRole("tooltip", { hidden: true });
+  const wrapper = tooltip.closest<HTMLElement>("[data-radix-popper-content-wrapper]");
+  await waitFor(() => expect(wrapper?.style.visibility).toBe("hidden"));
+  bounds.mockReturnValue(new DOMRect(100, 100, 80, 32));
+  fireEvent.resize(window);
+  await waitFor(() => expect(wrapper?.style.visibility).toBe(""));
+  expect(screen.getByRole("tooltip")).toBe(tooltip);
 });
 
 test("IconButton works without a TooltipProvider", async () => {

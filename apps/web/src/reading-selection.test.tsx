@@ -1,7 +1,7 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 
 import { ok } from "node:assert/strict";
-import type { RenderedBlock } from "@recense/contract";
+import { type RenderedBlock, SHORTCUT_DEFAULTS } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -10,6 +10,7 @@ import { BlockReader, type ReaderGroup } from "./components/reading/BlockReader.
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { draftKey } from "./lib/drafts.ts";
 import { revealReadingTarget } from "./lib/reading-reveal.ts";
+import { ShortcutHintKeys } from "./lib/use-shortcut.tsx";
 import { CommentSurface } from "./test/comment-surface.tsx";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -31,7 +32,9 @@ function mount(ui: ReactNode) {
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <CommentSurface>{ui}</CommentSurface>
+        <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+          <CommentSurface>{ui}</CommentSurface>
+        </ShortcutHintKeys>
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -100,6 +103,32 @@ test("a touch selection shows the comment prompt from selectionchange alone", ()
   settle();
   expect(screen.getByRole("button", promptName)).toBeTruthy();
 });
+test("the Comment tooltip names the current offer and its key", () => {
+  const { paragraphs, reveal, settle } = touchReader();
+  tap(required(paragraphs[0]));
+  const comment = screen.getByRole("button", promptName);
+  expect(comment.getAttribute("aria-keyshortcuts")).toBe("C");
+  fireEvent.pointerMove(comment, { pointerType: "mouse" });
+  settle(350);
+  expect(screen.getByRole("tooltip").textContent).toBe("Comment on the picked paragraphC");
+  reveal();
+  expect(screen.getByRole("tooltip").textContent).toBe("Comment on the selected textC");
+});
+
+test.each(["hover", "focus"])("one Escape cancels the offer with the Comment tooltip open on %s", (trigger) => {
+  const { reveal, settle } = touchReader();
+  const { prompt, selection } = reveal();
+  if (trigger === "focus") act(() => prompt.focus());
+  else {
+    fireEvent.pointerMove(prompt, { pointerType: "mouse" });
+    settle(350);
+  }
+  expect(screen.getByRole("tooltip").textContent).toBe("Comment on the selected textC");
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  expect(selection.isCollapsed).toBe(true);
+});
+
 test("a selection outside the reader retires a visible prompt", () => {
   const { getByTestId, reveal, select, changed, settle } = touchReader();
   reveal();

@@ -289,7 +289,8 @@ States. A part that can be in one of these states shows it:
   a field error uses the field's `error` prop. Never a raw error code or stack trace.
 - **Disabled:** native `disabled` (`aria-disabled` with `asChild`), opacity .48 on Button and .45
   on IconButton and menu items, `cursor: not-allowed`. A disabled main action says why in one
-  sentence, in `title` and through `aria-describedby`, as Send and Approve do.
+  sentence, through `aria-describedby`. Approve shows its reason in its Tooltip. The header Send shows its reason in its
+  Tooltip while it opens Instructions and otherwise in `title`.
 - **Hover:** `--bg-hover` on ghost controls and rows, `--bg-sunken` with `--border-strong` on
   secondary buttons, `--fg-link-hover` on links. Hover changes colour and shadow, never layout.
 - **Active.** Pressed controls use `--bg-active`. A pressed Button moves 0.5 px down.
@@ -386,6 +387,9 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   folded passage, or the HTML doc wrapper.
 - Overlays keep focus inside. A Dialog focuses its `data-autofocus` button, a Sheet its content or
   `initialFocus`. Escape closes the innermost layer only (composer, popover, menu, sheet, dialog).
+  While a Radix menu, dialog or sheet is open, Tooltips can open only on controls inside it.
+  Inside one of these layers, Escape closes the Tooltip first.
+  When none of these is open, Escape also reaches the app layer beneath the Tooltip.
   On close focus returns to the opener or a named fallback, never to `<body>`.
 - ⌘↵ or Ctrl+↵ saves a comment, and sends from the instructions field.
 - A command shortcut needs a default in `SHORTCUT_DEFAULTS` (`packages/contract/src/settings.ts`),
@@ -401,7 +405,13 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   the inbox jump keys), during IME composition, or while a dialog, sheet or menu is open. A
   handler that cannot act returns `false`.
 - A key shown in the UI comes from the current binding through `keyLabel`; never write a
-  changeable key into a label. Announce without moving focus: `role="status"` for changes,
+  changeable key into a label. When a shortcut presses a control, its Tooltip says what it does
+  in a few words, then shows the key. Put the key and `aria-keyshortcuts` on the control the key acts
+  on now. Both move when the target changes, as on the current file’s viewed mark. A menu row
+  shows its key at the right only when the key acts on the same review. A field that a key only
+  focuses gets `aria-keyshortcuts` and no Tooltip. Inbox page rows have no Tooltip, show the jump
+  key in their number badge and carry `aria-keyshortcuts`. An off key or a disabled control shows no key.
+- Announce without moving focus: `role="status"` for changes,
   `role="alert"` for failures.
 
 ## 8. Phone

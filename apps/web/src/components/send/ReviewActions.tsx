@@ -25,7 +25,7 @@ import {
 import { inboxQuery } from "../../api/queries.ts";
 import { plural } from "../../lib/count.ts";
 import { type SnoozeChoice, snoozeChoices, wakeTime } from "../../lib/time.ts";
-import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -56,7 +56,15 @@ interface ReviewActionsOptions {
   howToResume?: { disabled: boolean; onSelect: (origin?: MenuOrigin) => void };
 }
 
-export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume }: ReviewActionsOptions) {
+export function useReviewActions({
+  reviewId,
+  lifecycle,
+  unsentCount,
+  howToResume,
+  keyLabels,
+}: ReviewActionsOptions & {
+  keyLabels?: { snooze?: string; pin?: string };
+}) {
   const { title, state, snoozed, pinned, onDeleted } = lifecycle;
   const [dialog, setDialog] = useState<{ panel: Panel; origin: MenuOrigin | null } | null>(null);
   const panel = dialog?.panel ?? null;
@@ -221,6 +229,7 @@ export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume
     items.push({
       label: snoozed ? "Snooze again" : "Snooze",
       icon: AlarmClock,
+      kbd: pending ? undefined : keyLabels?.snooze,
       opensDialog: true,
       onSelect: (origin) => open("snooze", origin),
     });
@@ -228,7 +237,12 @@ export function useReviewActions({ reviewId, lifecycle, unsentCount, howToResume
     items.push({ label: "Retire", icon: Archive, opensDialog: true, onSelect: (origin) => open("retire", origin) });
   }
   if (state === "settled") items.push({ label: "Reopen", icon: Undo2, onSelect: () => void reopen() });
-  items.push({ label: pinned ? "Unpin" : "Pin", icon: pinned ? PinOff : Pin, onSelect: () => void togglePin() });
+  items.push({
+    label: pinned ? "Unpin" : "Pin",
+    icon: pinned ? PinOff : Pin,
+    kbd: pending ? undefined : keyLabels?.pin,
+    onSelect: () => void togglePin(),
+  });
   items.push({
     label: "Move to group…",
     icon: FolderInput,
@@ -477,7 +491,11 @@ export function ReviewActions({
   leadingItems?: MenuItem[];
   triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
-  const actions = useReviewActions(options);
+  const hint = useShortcutHints();
+  const actions = useReviewActions({
+    ...options,
+    keyLabels: phone ? undefined : { snooze: hint("review.snooze").kbd, pin: hint("review.pin").kbd },
+  });
   const { pending, busy, deleted, open, togglePin } = actions;
   const { state } = options.lifecycle;
   const localTrigger = useRef<HTMLButtonElement>(null);

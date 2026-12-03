@@ -951,6 +951,26 @@ test("Delete requires the dialog's danger action; Cancel and Escape do not delet
   );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
 });
+test("closing the dialog after a failed delete returns focus to the Delete button", async () => {
+  const pending = Promise.withResolvers<Response>();
+  fetchMock.mockReturnValueOnce(pending.promise);
+  mount(card({ ...base, comments: base.comments.map((comment) => ({ ...comment, sent: false, sentOn: null })) }));
+  const opener = screen.getByRole("button", { name: "Delete" });
+  act(() => opener.focus());
+  fireEvent.click(opener);
+  const dialog = within(screen.getByRole("alertdialog", { name: "Delete this comment?" }));
+  const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: "Delete" });
+  fireEvent.click(confirm);
+  await waitFor(() => expect(confirm.disabled).toBe(true));
+  await act(async () => pending.resolve(new Response(null, { status: 500 })));
+  await dialog.findByRole("alert");
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  // Radix restores focus on the next task after the dialog unmounts.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Delete");
+  expect(document.activeElement).toBe(opener);
+});
 test("dismissing an edit closes both copies and an explicit claim resumes its text", async () => {
   const unsent = { ...base, comments: base.comments.map((comment) => ({ ...comment, sent: false, sentOn: null })) };
   mount(

@@ -15,6 +15,7 @@ import { IconButton } from "../components/ui/IconButton.tsx";
 import { SegmentedControl } from "../components/ui/SegmentedControl.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { TextField } from "../components/ui/TextField.tsx";
+import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { cn } from "../components/ui/utils.ts";
 import { plural } from "../lib/count.ts";
 import { useInboxArrivals } from "../lib/inbox-arrivals.tsx";
@@ -31,8 +32,8 @@ import {
 } from "../lib/inbox-list.ts";
 import { type InboxSurface, useInboxScroll, useInboxView } from "../lib/inbox-view.tsx";
 import { useLayout } from "../lib/layout.ts";
-import { ariaKeyShortcuts, jumpBadge, jumpCommands } from "../lib/shortcuts.ts";
-import { useJumpShortcuts, useShortcut, useShortcutKeys } from "../lib/use-shortcut.tsx";
+import { jumpCommands } from "../lib/shortcuts.ts";
+import { useJumpShortcuts, useShortcut, useShortcutHints, useShortcutKeys } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
 export function Inbox({
@@ -52,7 +53,9 @@ export function Inbox({
 }) {
   const query = useQuery(inboxQuery());
   const layout = useLayout();
-  const numbered = surface !== "sheet" && layout !== "phone";
+  const shortcutsAvailable = surface !== "sheet" && layout !== "phone";
+  const hint = useShortcutHints();
+  const filterHint = shortcutsAvailable ? hint("inbox.filter") : {};
   const keys = useShortcutKeys();
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -119,7 +122,7 @@ export function Inbox({
     open,
     groups: query.data?.groups,
   });
-  const numberedRows = numbered ? jumpRows(sections, jumpCommands.length) : [];
+  const numberedRows = shortcutsAvailable ? jumpRows(sections, jumpCommands.length) : [];
   useJumpShortcuts(
     (index) => {
       const item = numberedRows[index]?.row;
@@ -127,7 +130,7 @@ export function Inbox({
       void navigate({ to: "/r/$reviewId", params: { reviewId: item.id }, search: { rev: item.newestRevision } });
       onOpen?.();
     },
-    { enabled: numbered, priority: 10 },
+    { enabled: shortcutsAvailable, priority: 10 },
   );
   const filteredCount = sections.reduce((count, section) => count + section.rows.length, 0);
   const move = (delta: 1 | -1) => {
@@ -203,6 +206,7 @@ export function Inbox({
             if (searchRef) searchRef.current = node;
           }}
           aria-label="Filter reviews"
+          aria-keyshortcuts={shortcutsAvailable ? hint("inbox.search")["aria-keyshortcuts"] : undefined}
           placeholder="Filter by title, branch, machine, project"
           icon={Search}
           size="sm"
@@ -211,20 +215,23 @@ export function Inbox({
           className={compact ? "min-w-0" : "min-w-0 flex-[1_1_16rem]"}
         />
         {items.length > 0 && (
-          <SegmentedControl
-            label="Kind"
-            size="sm"
-            className={compact ? "w-full [&>button]:flex-1 [&>button]:justify-center" : "max-w-full shrink-0"}
-            value={kind}
-            onChange={(value) => {
-              if (value === "" || value === "review" || value === "publish") setKind(value);
-            }}
-            options={[
-              { value: "", label: "All" },
-              { value: "review", label: "Reviews" },
-              { value: "publish", label: "Pubs" },
-            ]}
-          />
+          <Tooltip content="Switch between all, reviews and pubs" kbd={filterHint.kbd}>
+            <SegmentedControl
+              aria-keyshortcuts={filterHint["aria-keyshortcuts"]}
+              label="Kind"
+              size="sm"
+              className={compact ? "w-full [&>button]:flex-1 [&>button]:justify-center" : "max-w-full shrink-0"}
+              value={kind}
+              onChange={(value) => {
+                if (value === "" || value === "review" || value === "publish") setKind(value);
+              }}
+              options={[
+                { value: "", label: "All" },
+                { value: "review", label: "Reviews" },
+                { value: "publish", label: "Pubs" },
+              ]}
+            />
+          </Tooltip>
         )}
         {!compact && origins.length > 1 && (
           <Select
@@ -322,8 +329,7 @@ export function Inbox({
                       now={now}
                       onOpen={onOpen}
                       highlight={highlighted.has(review.id)}
-                      jump={jumpBadge(binding)}
-                      keyShortcuts={binding === null ? undefined : ariaKeyShortcuts(binding)}
+                      jumpBinding={binding}
                     />
                   );
                 });

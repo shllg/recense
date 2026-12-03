@@ -7,6 +7,9 @@ export interface TabItem {
   label: string;
   count?: number | string;
   countLabel?: string;
+  tooltip?: string;
+  kbd?: string;
+  "aria-keyshortcuts"?: string;
   accent?: boolean;
   hidden?: boolean;
   "aria-controls"?: string;
@@ -20,26 +23,23 @@ export interface TabsProps {
   idBase?: string;
 }
 
-function TabCount({ count, countLabel, accent }: Pick<TabItem, "count" | "countLabel" | "accent">) {
+function TabCount({ count, countLabel, accent, tooltip }: TabItem) {
   if (count == null || count === 0) return null;
-  const bubble = (
-    <span
-      aria-hidden={countLabel ? true : undefined}
-      className={cn(
-        "inline-grid h-[18px] min-w-[18px] place-items-center rounded-[9px] bg-active px-[5px] font-sans text-[10.5px] leading-none font-semibold text-fg-2 tabular-nums",
-        accent && "bg-accent text-accent-fg",
-      )}
-    >
-      {count}
-    </span>
-  );
-  return countLabel ? (
+  return (
     <>
-      <Tooltip content={countLabel}>{bubble}</Tooltip>
-      <span className="sr-only"> {countLabel}</span>
+      <Tooltip content={tooltip ? undefined : countLabel}>
+        <span
+          aria-hidden={countLabel ? true : undefined}
+          className={cn(
+            "inline-grid h-[18px] min-w-[18px] place-items-center rounded-[9px] bg-active px-[5px] font-sans text-[10.5px] leading-none font-semibold text-fg-2 tabular-nums",
+            accent && "bg-accent text-accent-fg",
+          )}
+        >
+          {count}
+        </span>
+      </Tooltip>
+      {countLabel && <span className="sr-only"> {countLabel}</span>}
     </>
-  ) : (
-    bubble
   );
 }
 
@@ -58,36 +58,41 @@ export function Tabs({ items, value, onChange, label, className, idBase }: TabsP
         className,
       )}
     >
-      {visible.map((item, index) => (
-        <button
-          key={item.id}
-          ref={(node) => {
-            if (node) buttons.current.set(item.id, node);
-            else buttons.current.delete(item.id);
-          }}
-          type="button"
-          role="tab"
-          id={`${id}-tab-${item.id}`}
-          aria-selected={item.id === value}
-          aria-controls={item["aria-controls"]}
-          tabIndex={item.id === tabValue ? 0 : -1}
-          onClick={() => onChange?.(item.id)}
-          onKeyDown={(event) => {
-            const next = selectionIndex(event.key, index, visible.length);
-            if (next === undefined) return;
-            event.preventDefault();
-            const selected = visible[next];
-            if (selected) {
-              buttons.current.get(selected.id)?.focus();
-              onChange?.(selected.id);
-            }
-          }}
-          className="relative inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap border-0 bg-transparent px-2.5 font-sans text-13 font-medium leading-(--lh-snug) text-fg-3 [-webkit-tap-highlight-color:transparent] hover:text-fg-1 focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--focus-color)] aria-selected:text-fg-1 aria-selected:after:absolute aria-selected:after:right-2 aria-selected:after:-bottom-px aria-selected:after:left-2 aria-selected:after:h-0.5 aria-selected:after:rounded-t-[2px] aria-selected:after:bg-fg-1 aria-selected:after:content-['']"
-        >
-          {item.label}
-          <TabCount count={item.count} countLabel={item.countLabel} accent={item.accent} />
-        </button>
-      ))}
+      {visible.map((item, index) => {
+        const content = item.tooltip && item.countLabel ? `${item.tooltip}. ${item.countLabel}` : item.tooltip;
+        return (
+          <Tooltip key={item.id} content={content} kbd={item.kbd}>
+            <button
+              ref={(node) => {
+                if (node) buttons.current.set(item.id, node);
+                else buttons.current.delete(item.id);
+              }}
+              type="button"
+              role="tab"
+              id={`${id}-tab-${item.id}`}
+              aria-selected={item.id === value}
+              aria-controls={item["aria-controls"]}
+              aria-keyshortcuts={item["aria-keyshortcuts"]}
+              tabIndex={item.id === tabValue ? 0 : -1}
+              onClick={() => onChange?.(item.id)}
+              onKeyDown={(event) => {
+                const next = selectionIndex(event.key, index, visible.length);
+                if (next === undefined) return;
+                event.preventDefault();
+                const selected = visible[next];
+                if (selected) {
+                  buttons.current.get(selected.id)?.focus();
+                  onChange?.(selected.id);
+                }
+              }}
+              className="relative inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap border-0 bg-transparent px-2.5 font-sans text-13 font-medium leading-(--lh-snug) text-fg-3 [-webkit-tap-highlight-color:transparent] hover:text-fg-1 focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--focus-color)] aria-selected:text-fg-1 aria-selected:after:absolute aria-selected:after:right-2 aria-selected:after:-bottom-px aria-selected:after:left-2 aria-selected:after:h-0.5 aria-selected:after:rounded-t-[2px] aria-selected:after:bg-fg-1 aria-selected:after:content-['']"
+            >
+              {item.label}
+              <TabCount {...item} />
+            </button>
+          </Tooltip>
+        );
+      })}
     </div>
   );
 }

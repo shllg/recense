@@ -24,6 +24,7 @@ import {
   useShortcutRunner,
 } from "./lib/use-shortcut.tsx";
 import { createWebRouter } from "./router.tsx";
+import { stubResizeObserver } from "./test/resize.ts";
 import { selectReviewAction } from "./test/review-actions.ts";
 
 const ids = [
@@ -597,6 +598,28 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
     clientHeight: { value: 400, configurable: true },
   });
   const scroll = vi.spyOn(pane, "scrollTo").mockImplementation(() => {});
+  // Both headers are visible. V follows the scroll position even when the other mark has focus.
+  position = -100;
+  const firstMark = within(first).getByRole("button", { name: "Mark a.txt as viewed" });
+  const secondMark = within(second).getByRole("button", { name: "Mark b.txt as viewed" });
+  fireEvent.scroll(pane);
+  await waitFor(() => expect(firstMark.getAttribute("aria-keyshortcuts")).toBe("V"));
+  expect(secondMark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  act(() => secondMark.focus());
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.textContent).toBe("Mark as viewed");
+  position = -400;
+  fireEvent(window, new Event("resize"));
+  await waitFor(() => expect(tooltip.textContent).toBe("Mark as viewedV"));
+  expect(secondMark.getAttribute("aria-keyshortcuts")).toBe("V");
+  expect(firstMark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  position = -100;
+  fireEvent.scroll(pane);
+  await waitFor(() => expect(firstMark.getAttribute("aria-keyshortcuts")).toBe("V"));
+  expect(secondMark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  act(() => firstMark.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Mark as viewedV");
+  act(() => firstMark.blur());
   // Content above the first file fills the viewport: only n has a destination.
   position = 450;
   expect(press("p").defaultPrevented).toBe(false);
@@ -629,6 +652,103 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
   expect(pane.hidden).toBe(true);
   for (const key of ["n", "p", "v"]) expect(press(key).defaultPrevented).toBe(false);
 });
+async function mountDiffWithFileAtViewportBottom() {
+  layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
+  mount();
+  const pane = await screen.findByTestId("diff-pane");
+  const first = await within(pane).findByRole("region", { name: "File a.txt" });
+  const second = within(pane).getByRole("region", { name: "File b.txt" });
+  for (const header of pane.querySelectorAll<HTMLElement>("[data-file-header]")) header.style.position = "sticky";
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    if (this === pane) return new DOMRect(0, 0, 900, 100);
+    if (this === first) return new DOMRect(0, 100, 900, 400);
+    if (this === second) return new DOMRect(0, 500, 900, 400);
+    if (this.hasAttribute("data-diff-toolbar")) return new DOMRect(0, 0, 900, 40);
+    if (this.hasAttribute("data-topic-header")) return new DOMRect(0, 40, 900, 70);
+    return new DOMRect();
+  });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 900, configurable: true },
+    clientHeight: { value: 100, configurable: true },
+  });
+  return pane;
+}
+test("n skips the current file at the viewport bottom under the sticky headers", async () => {
+  const pane = await mountDiffWithFileAtViewportBottom();
+  const scroll = vi.spyOn(pane, "scrollTo");
+  expect(press("n").defaultPrevented).toBe(true);
+  expect(scroll).toHaveBeenLastCalledWith({ top: 382, behavior: "instant" });
+});
+test("a file at the viewport bottom has no V hint and pressing v leaves it unviewed", async () => {
+  const pane = await mountDiffWithFileAtViewportBottom();
+  const mark = within(pane).getByRole("button", { name: "Mark a.txt as viewed" });
+  await act(async () => {
+    fireEvent.scroll(pane);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(mark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(press("v").defaultPrevented).toBe(false);
+  expect(writes("PUT")).toHaveLength(0);
+});
+test("a scroll refresh stops measuring viewed marks at the first file below the viewport", async () => {
+  const paths = ["a.txt", "b.txt", "c.txt", "d.txt"];
+  revision.files = paths.map((path, order) => ({
+    ...(initialRevision.files[0] as RevisionView["files"][number]),
+    id: crypto.randomUUID(),
+    path,
+    order,
+  }));
+  mount(`/r/${ids[0]}?tab=diff`);
+  const scroll = await screen.findByTestId("diff-pane");
+  const second = await within(scroll).findByRole("button", { name: "Mark b.txt as viewed" });
+  scroll.getBoundingClientRect = () => new DOMRect(0, 0, 900, 400);
+  const measure = vi.fn((index: number) => new DOMRect(0, index * 400 - scroll.scrollTop, 900, 400));
+  for (const [index, path] of paths.entries()) {
+    const section = within(scroll).getByRole("region", { name: `File ${path}` });
+    section.getBoundingClientRect = () => measure(index);
+  }
+  for (const header of scroll.querySelectorAll<HTMLElement>("[data-file-header]")) header.style.position = "sticky";
+
+  await act(async () => {
+    scroll.scrollTop = 400;
+    fireEvent.scroll(scroll);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(second.getAttribute("aria-keyshortcuts")).toBe("V");
+  expect(measure).toHaveBeenCalledWith(2); // c.txt starts exactly at the viewport bottom.
+  expect(measure).not.toHaveBeenCalledWith(3);
+});
+
+test("a pane height change moves the viewed shortcut to the file at the reading line", async () => {
+  const resize = stubResizeObserver();
+  let firstHeight = 400;
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute("data-diff-scroll")) return new DOMRect(0, 0, 900, 400);
+    if (this.classList.contains("em-diff-pane")) return new DOMRect(0, -100, 900, firstHeight + 400);
+    const file = this.closest("[data-diff-file]")?.getAttribute("aria-label");
+    if (file === "File a.txt") return new DOMRect(0, -100, 900, firstHeight);
+    if (file === "File b.txt") return new DOMRect(0, firstHeight - 100, 900, 400);
+    return new DOMRect();
+  });
+  mount(`/r/${ids[0]}?tab=diff`);
+  const scroll = within(await screen.findByTestId("diff-pane"));
+  const first = await scroll.findByRole("button", { name: "Mark a.txt as viewed" });
+  const second = scroll.getByRole("button", { name: "Mark b.txt as viewed" });
+  const pane = first.closest(".em-diff-pane");
+  if (!pane) throw new Error("Missing diff pane");
+  await waitFor(() => expect(first.getAttribute("aria-keyshortcuts")).toBe("V"));
+  expect(second.hasAttribute("aria-keyshortcuts")).toBe(false);
+
+  // Only the first file's height changes. The pane keeps its width and the scroll container stays put.
+  firstHeight = 80;
+  await act(async () => {
+    resize(pane, pane.getBoundingClientRect());
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(second.getAttribute("aria-keyshortcuts")).toBe("V");
+  expect(first.hasAttribute("aria-keyshortcuts")).toBe(false);
+});
+
 test("n/p walk A to Z after switching from a different topic order", async () => {
   layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
   revision.topics = [
@@ -981,6 +1101,15 @@ async function pickLinkedParagraph() {
   act(() => paragraph.focus());
   return { link, paragraph, bar: screen.getByRole("region", { name: "Comment actions" }) };
 }
+test("one Escape cancels a comment offer while the header Send tooltip is open", async () => {
+  const { bar } = await pickLinkedParagraph();
+  const send = screen.getByRole("button", { name: "Send" });
+  act(() => send.focus());
+  expect((await screen.findByRole("tooltip")).querySelector("kbd")?.textContent).toBe("S");
+  expect(bar.isConnected).toBe(true);
+  press("Escape", {}, send);
+  expect(bar.isConnected).toBe(false);
+});
 test("at 390 px a keyboard pick survives the Tab walk through a writeup link to Comment", async () => {
   width = 390;
   const { link, paragraph } = await pickLinkedParagraph();

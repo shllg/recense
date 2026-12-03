@@ -2,6 +2,7 @@ import type { FileView } from "@recense/contract";
 import { ChevronDown, ChevronRight, MessageSquarePlus } from "lucide-react";
 import type { Ref } from "react";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import type { ViewedShortcut } from "../../lib/viewed-shortcut.ts";
 import { ViewedMark } from "../files/ViewedMark.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { FilePathMenu, Path } from "./FilePath.tsx";
@@ -17,6 +18,7 @@ export function FileHeader({
   threads,
   onToggle,
   onComment,
+  viewedShortcut,
   onViewed,
 }: {
   ref?: Ref<HTMLElement>;
@@ -26,6 +28,7 @@ export function FileHeader({
   threads: number;
   onToggle: () => void;
   onComment: () => void;
+  viewedShortcut?: ViewedShortcut;
   onViewed?: (paths: string[], viewed: boolean) => void;
 }) {
   const readOnly = useReadOnlyReview();
@@ -66,6 +69,8 @@ export function FileHeader({
       {!readOnly && <IconButton label="Comment on file" icon={MessageSquarePlus} size="sm" onClick={onComment} />}
       {onViewed && (
         <ViewedMark
+          fileId={file.id}
+          shortcut={viewedShortcut}
           state={file.viewed}
           viewedOn={file.viewedOn}
           label={file.path}
