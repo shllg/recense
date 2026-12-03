@@ -31,8 +31,8 @@ in Settings → Inbox; 0 keeps none.
 
 Done shows items last changed in the past 14 days by default. Its heading has no count.
 Set `doneDays` in the global config file to a whole number from 0 to 365, or change
-“Keep done items in the inbox for” under Settings → Inbox. Pinned done items stay in Pinned
-and Done even after the window ends. Set it to 0 to keep only pinned items in Done.
+“Keep done items in the inbox for” under Settings → Inbox. An item in inbox Done with a live
+pin stays in Pinned and Done even after the window ends. Set it to 0 to keep only pinned items in Done.
 
 Open Settings → Done to find any ungrouped approved or retired review or pub outside the bin,
 including older items. Search by title, machine, branch or project with the command palette's
@@ -334,7 +334,8 @@ The inbox lists reviews and published docs, with the ones that need you first. A
 the same groups as a desktop.
 Choose “Move to group…” in a review's or doc's ⋯ menu to keep it in a named group, with its own
 section between Snoozed and Done. Rename or delete a group from the group's ⋯ menu.
-Deleting a group puts its items back in Active, Snoozed or Done.
+Deleting a group makes its items eligible for the usual inbox sections. An unpinned item
+that has left Active and aged out of Done is still available in Settings → Done.
 
 Choose “Pin” in a review's or doc's ⋯ menu, or “Pin or unpin the review” in the command palette
 (Shift+P), to keep it in Pinned at the top of the inbox. A new pin joins at the bottom of Pinned.

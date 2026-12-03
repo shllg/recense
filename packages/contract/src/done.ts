@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fuzzyQueryWords } from "./fuzzy-match.ts";
 import { LIMITS } from "./limits.ts";
 import { InboxItem } from "./views.ts";
 
@@ -10,6 +11,7 @@ export const DoneQuery = z
       .string()
       .min(1)
       .max(LIMITS.doneQueryChars)
+      .refine((value) => fuzzyQueryWords(value).length <= LIMITS.doneQueryWords)
       .transform((value) => value.trim() || undefined)
       .optional(),
     kind: InboxItem.shape.kind.optional(),

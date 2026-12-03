@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { fuzzyMatch, fuzzyMatchFields, matchItemFields } from "./fuzzy-match.ts";
+import { createItemFilter, fuzzyMatch, fuzzyMatchFields, matchItemFields } from "./fuzzy-match.ts";
 import { LIMITS } from "./limits.ts";
 
 test("matches ordered letters with gaps and refuses missing or reversed letters", () => {
@@ -81,4 +81,33 @@ test("item fields share the palette scores and each stops at the title limit", (
   expect(matchItemFields("17", { ...item, branch: null, project: null })).toBeNull();
   const long = `${"x".repeat(LIMITS.titleChars)}needle`;
   expect(matchItemFields("needle", { title: long, origin: { name: long }, project: long, branch: long })).toBeNull();
+});
+
+test("the Done filter accepts exactly the palette's matches on bounded item fields", () => {
+  const item = { title: "İstanbul café", origin: { name: "Mill" }, branch: "issue-17", project: "Atlas" };
+  for (const [query, expected] of [
+    ["", true],
+    [" \t\n", true],
+    ["atls\t17 mill CÉ", true],
+    ["CÉ mill 17 atls", true],
+    ["17mill", false],
+    ["71", false],
+    ["lll", false],
+    ["ll ll", true],
+    ["i\u0307s", true],
+    ["İST", true],
+  ] as const) {
+    expect(matchItemFields(query, item) !== null).toBe(expected);
+    expect(createItemFilter(query)(item)).toBe(expected);
+  }
+  // The final İ fits before lowercasing expands it into two code units. The following z is cut.
+  const title = `${"x".repeat(LIMITS.titleChars - 1)}İz`;
+  const cut = { title, origin: { name: title }, branch: title, project: title };
+  for (const [query, expected] of [
+    ["i\u0307", true],
+    ["z", false],
+  ] as const) {
+    expect(matchItemFields(query, cut) !== null).toBe(expected);
+    expect(createItemFilter(query)(cut)).toBe(expected);
+  }
 });

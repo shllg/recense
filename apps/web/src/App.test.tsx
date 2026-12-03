@@ -151,6 +151,7 @@ beforeEach(() => {
   );
   fetchMock = vi.fn(async (path: string) => {
     if (path === "/api/v1/session") return new Response(null, { status: 204 });
+    if (path === "/api/v1/done") return Response.json({ items: [], total: 0, more: false, machines: [], projects: [] });
     if (path === "/api/v1/reviews")
       return Response.json({
         approvedActiveHours: 12,

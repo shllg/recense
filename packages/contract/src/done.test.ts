@@ -21,6 +21,8 @@ test("Done accepts filters and a paired cursor, and ignores a whitespace search"
   expect(DoneQuery.parse(query)).toEqual(query);
   expect(DoneQuery.parse({})).toEqual({});
   expect(DoneQuery.parse({ q: " \t " }).q).toBeUndefined();
+  const eightWords = "one two\tthree\nfour five six seven eight";
+  expect(DoneQuery.parse({ q: eightWords }).q).toBe(eightWords);
   expect(DoneQuery.safeParse({ q: "x".repeat(LIMITS.doneQueryChars), kind: "review" }).success).toBe(true);
   for (const invalid of [
     { beforeId: id },
@@ -28,6 +30,7 @@ test("Done accepts filters and a paired cursor, and ignores a whitespace search"
     { beforeAt: "yesterday", beforeId: id },
     { beforeAt: updatedAt, beforeId: "unknown" },
     { q: "" },
+    { q: `${eightWords}\u00a0nine` },
     { q: "x".repeat(LIMITS.doneQueryChars + 1) },
     { kind: "doc" },
     { machine: "Workshop" },

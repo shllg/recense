@@ -116,6 +116,7 @@ beforeEach(() => {
       return new Response(null, { status: 204 });
     }
     if (method === "POST") return new Response(null, { status: 204 });
+    if (path === "/api/v1/done") return Response.json({ items: [], total: 0, more: false, machines: [], projects: [] });
     if (path === "/api/v1/reviews")
       return Response.json({
         items: inbox,
@@ -842,6 +843,7 @@ test("empty Snoozed and Done lists are hidden, and nothing active keeps a note",
   const first = mount();
   await screen.findByRole("link", { name: /Only one/ });
   expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Active1"]);
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/done")).toBe(false);
   first.unmount();
   client.clear();
   inbox = [{ ...item, id: other(1), title: "Snoozed only", list: "snoozed", snoozed: true }];
@@ -850,11 +852,44 @@ test("empty Snoozed and Done lists are hidden, and nothing active keeps a note",
   expect(screen.getByText("No active reviews.")).toBeTruthy();
 });
 
-test("an empty inbox keeps its empty state", async () => {
+test("an empty inbox with no done items keeps its empty state", async () => {
   inbox = [];
   mount();
   await screen.findByText("No reviews yet.");
   expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+});
+
+test.each(["older items", "failure"])("an empty inbox waits for Done to answer with %s", async (result) => {
+  inbox = [];
+  const pending = Promise.withResolvers<Response>();
+  const fallback = fetchMock.getMockImplementation();
+  if (!fallback) throw new Error("Missing synthetic fetch");
+  fetchMock.mockImplementation((path, init) => (path === "/api/v1/done" ? pending.promise : fallback(path, init)));
+  mount();
+  await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/done")).toBe(true));
+  expect(screen.queryByText("No reviews yet.")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Settings → Done" })).toBeNull();
+  if (result === "failure") {
+    await act(async () => pending.resolve(new Response(null, { status: 500 })));
+    await waitFor(() => expect(client.getQueryState(["done", {}])?.status).toBe("error"));
+    expect(screen.queryByText("No reviews yet.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Settings → Done" })).toBeNull();
+  } else {
+    const page = {
+      items: [{ ...item, state: "settled" }],
+      total: 1,
+      more: false,
+      machines: [item.origin],
+      projects: [],
+    };
+    await act(async () => pending.resolve(Response.json(page)));
+    const link = await screen.findByRole("link", { name: "Settings → Done" });
+    expect(link.getAttribute("href")).toBe("/settings#done");
+    expect(link.closest("p")?.textContent).toBe(
+      "Nothing in the inbox. Done items older than the Done window are in Settings → Done.",
+    );
+    expect(screen.queryByText("No reviews yet.")).toBeNull();
+  }
 });
 
 test("retiring with discard refetches the revision and updates the Comments tab counts", async () => {

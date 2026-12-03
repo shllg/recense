@@ -122,6 +122,41 @@ test("Done pages through timestamp ties and searches and filters beyond the inbo
   });
 });
 
+test("filtered and searched Done pages keep every match across timestamp ties", async () => {
+  const now = f.deps.now();
+  const count = 2 * LIMITS.doneItems + 5;
+  const rows = Array.from({ length: count }, (_, i) =>
+    row({
+      id: `11111111-1111-4111-8111-${String(i).padStart(12, "0")}`,
+      title: i % 3 === 0 ? "Release notes" : "Navigation brief",
+      project: i % 2 === 0 ? "Atlas" : "Charts",
+      updatedAt: now - Math.floor((count - i - 1) / 16),
+    }),
+  );
+  await seed(rows.toReversed());
+  const ordered = rows.toSorted((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  const cases: { params: Record<string, string>; expected: typeof rows }[] = [
+    { params: { project: "Atlas" }, expected: ordered.filter((item) => item.project === "Atlas") },
+    { params: { q: "brf nvgt" }, expected: ordered.filter((item) => item.title === "Navigation brief") },
+  ];
+  for (const { params, expected } of cases) {
+    let cursor: Record<string, string> = {};
+    for (let start = 0; start < expected.length; start += LIMITS.doneItems) {
+      const page = await list({ ...params, ...cursor });
+      const batch = expected.slice(start, start + LIMITS.doneItems);
+      expect(page.total).toBe(expected.length);
+      expect(page.more).toBe(start + LIMITS.doneItems < expected.length);
+      expect(page.items.map(({ id }) => id)).toEqual(batch.map(({ id }) => id));
+      const last = page.items.at(-1);
+      const expectedLast = batch.at(-1);
+      if (!last || !expectedLast) throw new Error("Missing cursor row");
+      expect(last.updatedAt).toBe(new Date(expectedLast.updatedAt).toISOString());
+      cursor = { beforeId: last.id, beforeAt: last.updatedAt };
+    }
+    expect(await list({ ...params, ...cursor })).toMatchObject({ items: [], total: expected.length, more: false });
+  }
+});
+
 test("Done includes active approvals and excludes open, grouped, binned and foreign items from rows and facets", async () => {
   const now = f.deps.now();
   const repoId = randomUUID();
@@ -174,5 +209,8 @@ test("Done includes active approvals and excludes open, grouped, binned and fore
 test("Done rejects malformed queries and requires read scope", async () => {
   for (const query of ["beforeAt=yesterday", "kind=all", "machine=workshop", "q="])
     await error(await f.request(`/done?${query}`, "GET"), 400, "invalid_request");
+  const q = "one two three four five six seven eight";
+  await list({ q });
+  await error(await f.request(`/done?${new URLSearchParams({ q: `${q} nine` })}`, "GET"), 400, "invalid_request");
   await error(await f.request("/done", "GET", undefined, "agent"), 403, "forbidden");
 });

@@ -996,13 +996,16 @@ An open review is
 `snoozed` while its snooze is in effect, `active` otherwise.
 `project` is the name the review's newest publish sent with its `repo`; for any review not published
 since this field was added, it falls back to its repository row's name unless that is `.git`; it is null when none.
-`activeUntil` is when an approved review in Active moves to Done; it is null otherwise. The server
-sends no event when an approval's window ends. A client estimates the server's clock from
-`serverTime` and the time elapsed since the response, refetches when `activeUntil` passes on that
-clock, and may show the row under Done from that moment.
+`activeUntil` gives the end of the approval window for an ungrouped approval in inbox Active.
+Other ungrouped inbox rows carry null. When an ungrouped approval leaves Active, it qualifies
+for inbox Done if its last change is inside the Done window or it has a live pin.
+Otherwise it leaves the inbox and stays in Settings → Done. The server sends no event when the
+approval window ends. A client estimates the server's clock from `serverTime` and the time
+elapsed since the response and refetches when `activeUntil` passes on that clock.
 The approval time is recorded when the review is approved; a later comment, reply or Send does
 not move it. A new revision clears it when it reopens the review. A review approved before this
-version or copied in by attach has no approval time and is in Done.
+version or copied in by attach has no approval time. An ungrouped approval like this skips
+Active and follows the same Done rule.
 `snoozed` is true while a snooze is in effect; `snoozedUntil` is its wake time, null for a snooze
 that lasts until the next revision (and null when not snoozed). `releasedAt` is the last time an
 agent confirmed a `closed` answer, so recense ended a wait; it is null when that never happened. Timestamps are ISO 8601 UTC strings; sequences are positive integers.
@@ -1043,8 +1046,9 @@ then id ascending, up to `inboxItems` (200). Open reviews take the places first.
 qualify only inside the approval window (12 hours by default), up to `approvedActiveLimit`
 (5 by default) or the number of remaining Active places, whichever is smaller. These places go
 to the newest approvals by approval time, then id ascending, regardless of later activity.
-Other ungrouped approvals qualify for Done with `activeUntil: null`. Because every approval has the
-same window length, a window ending cannot bring an older approval back into Active.
+Other ungrouped approvals have `activeUntil: null` and follow the Done window and pin rules
+below. Because every approval has the same window length, a window ending cannot bring an
+older approval back into Active.
 
 Active is ordered by priority, first match wins: open with an agent waiting; open with unsent
 comments; open without a live Send on its newest revision (To review); open reviews with such a Send
@@ -1056,8 +1060,9 @@ review uses `updatedAt`. Id ascending breaks ties. Approved reviews always follo
 Next is Snoozed (soonest wake first, a snooze until the next revision last), then the grouped
 block, then Done (retired reviews and approvals without an Active place, newest `updatedAt`
 first). Done includes items whose `updatedAt` is strictly newer than the server's clock minus
-`doneDays` whole days (14 by default). Pinned items qualify even outside the window. The Done
-section heading has no count. Grouped reviews are in none of Active, Snoozed or Done and take no Active place or
+`doneDays` whole days (14 by default). A live pin qualifies even outside the window. A moved
+review follows the window even if it had a pin before the move. The Done section heading
+has no count. Grouped reviews are in none of Active, Snoozed or Done and take no Active place or
 approval-cap place. Their block is newest activity first: an open review uses the later of
 `updatedAt` and the wake time of a timed snooze that has passed; others use `updatedAt`.
 Id ascending breaks ties in every block. Each block has a row cap of `inboxItems` (200).
@@ -1067,7 +1072,7 @@ also carries its pinned reviews beyond its row cap, after its capped rows and in
 These rows are at most `pins` (50) in all, shared across the blocks in block order.
 Every pinned review outside the bin, except moved reviews, is in the response while the owner
 has at most `pins` (50) live pins.
-The approval cap still applies: a pinned approval without an Active place is in Done.
+An ungrouped approval with a live pin appears in Done when it has no Active place.
 Moved reviews show as unpinned. The response carries each review once, at most 850 rows in all.
 Clients show a pinned review in Pinned, and also in its own section unless that section is Active.
 Pinned is ordered by `pinOrder`, then pin time, then id ascending.
@@ -2825,8 +2830,10 @@ All query parameters are optional. Supply `beforeAt` (ISO datetime) and `beforeI
 together to continue strictly after the last row, ordered by `updatedAt` descending and `id`
 ascending. Filter by `kind` (`review` or `publish`), `machine` (origin instance UUID), `project`
 (exact name, 1 to `titleChars` characters), or `q` (1 to `doneQueryChars` characters).
-Whitespace-only search matches everything. The command palette's fuzzy matching checks each
-word against the title, machine name, branch and project, each cut to `titleChars` characters.
+A search accepts up to 8 whitespace-separated words (`doneQueryWords`). It filters every done item that
+passes the other filters. Whitespace-only search matches everything. Each word must match
+letters in order within one field, as in the command palette. The fields are title, machine
+name, branch and project, each cut to `titleChars` characters.
 Matches retain newest-first order. An invalid query returns 400 `invalid_request`.
 
 `DoneView = { items: DoneItem[], total: number, more: boolean, machines: { id, name }[], projects: string[] }`.
@@ -2937,8 +2944,8 @@ UUID is 404. Each write runs in one transaction and emits its `groups` event aft
 
 - `POST /groups`, body `GroupRequest = { name: GroupName }`, returns 201 `InboxGroup = { id, name }`.
 - `PATCH /groups/:id`, the same body, returns 200 `InboxGroup`. Renaming to its own name is allowed.
-- `DELETE /groups/:id` returns 204. It removes membership and the group; its items return to
-  Active, Snoozed or Done according to their state and the normal caps.
+- `DELETE /groups/:id` returns 204. It removes membership and the group. The inbox places
+  former members according to their state, windows, pins and row caps.
 - `PUT /reviews/:id/group`, body `ReviewGroupRequest = { groupId: UUID | null }`, returns 204.
   A UUID moves the review or pub to that group, replacing its previous membership; null removes
   it from its group. A binned review is `409 review_in_bin`; a moved review is `409 review_moved`.
@@ -3212,6 +3219,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `relatedReviews` | 8 code reviews related to one intent review |
 | `doneItems` | 100 items returned per page of the Done list |
 | `doneQueryChars` | 200 characters in a Done search |
+| `doneQueryWords` | 8 whitespace-separated words in a Done search |
 | `binItems` | 200 reviews returned in the bin list |
 | `importRevisions` | 1000 revisions per import |
 | `importThreads` | 1000 threads per import |

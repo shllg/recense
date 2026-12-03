@@ -16,6 +16,7 @@ export const LIMITS = {
   binItems: 200,
   doneItems: 100,
   doneQueryChars: 200,
+  doneQueryWords: 8,
   importRevisions: 1000,
   importThreads: 1000,
   importComments: 10000,

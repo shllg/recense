@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract";
+import { fuzzyQueryWords, LIMITS } from "@recense/contract";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -16,10 +16,12 @@ export function DoneSettings() {
   const [kind, setKind] = useState<InboxKind>("");
   const [machine, setMachine] = useState("");
   const [project, setProject] = useState("");
+  const tooManyWords = fuzzyQueryWords(search).length > LIMITS.doneQueryWords;
   useEffect(() => {
+    if (tooManyWords) return;
     const timer = setTimeout(() => setQuery(search.trim()), 250);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, tooManyWords]);
 
   const done = useInfiniteQuery(
     doneQuery({
@@ -36,7 +38,7 @@ export function DoneSettings() {
   const filtered = Boolean(q || kind || machine || project);
   const now = Date.now();
   return (
-    <section aria-labelledby="done-settings" className="mt-10">
+    <section id="done" aria-labelledby="done-settings" className="mt-10">
       <h2 id="done-settings" className="mb-4 text-16 font-semibold">
         Done
       </h2>
@@ -48,6 +50,7 @@ export function DoneSettings() {
           className="min-w-0 flex-[1_1_16rem]"
           value={search}
           maxLength={LIMITS.doneQueryChars}
+          error={tooManyWords ? `Use at most ${LIMITS.doneQueryWords} words.` : undefined}
           onChange={(event) => setSearch(event.target.value)}
         />
         <SegmentedControl

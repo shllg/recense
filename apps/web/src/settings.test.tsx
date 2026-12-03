@@ -522,10 +522,34 @@ test("Settings Done lists links in page order, sends its cursor and starts each 
 
 test("Settings Done handles an empty list and hides unused filters", async () => {
   setup();
-  const done = within(await screen.findByRole("region", { name: "Done" }));
+  const section = await screen.findByRole("region", { name: "Done" });
+  expect(section.id).toBe("done");
+  const done = within(section);
   await done.findByText("No done items.");
   expect(done.queryByRole("combobox")).toBeNull();
   expect(done.queryByRole("button", { name: "Show older" })).toBeNull();
+});
+
+test("Done search flags nine words without sending them and accepts the corrected eight", async () => {
+  const { fetcher } = setup();
+  await screen.findByText("No done items.");
+  const field = screen.getByRole("searchbox", { name: "Search done items" });
+  const eight = "one two three four five six seven eight";
+  const searched = () => fetcher.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/v1/done?"));
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(field, { target: { value: `${eight} nine` } });
+    expect(screen.getByText("Use at most 8 words.")).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(searched()).toEqual([]);
+    fireEvent.change(field, { target: { value: eight } });
+    expect(screen.queryByText("Use at most 8 words.")).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(searched()).toEqual([`/api/v1/done?${new URLSearchParams({ q: eight })}`]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("Settings Done reports a pending or failed request", async () => {
