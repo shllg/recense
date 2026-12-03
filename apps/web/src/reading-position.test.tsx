@@ -347,7 +347,7 @@ const tick = (ms: number) =>
 const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 const keyOf = (tab: string, doc = "") => readingPositionKey(id, tab, doc, 1);
 
-test.each(["local", "storage"])("a %s size change saves the held place and stops retries", async (source) => {
+test.each(["local", "storage"])("a %s size change stops retries and saves only when local", async (source) => {
   const target = docA[1];
   if (!target) throw new Error("Missing doc block");
   const key = keyOf("docs", "a.md");
@@ -375,7 +375,7 @@ test.each(["local", "storage"])("a %s size change saves the held place and stops
   expect(textTop()).toBe(0);
   await tick(restoreDelays.at(-1) ?? 0);
   expect(pane().scrollTop).toBe(175);
-  expect(loadReadingPosition(key)).toEqual({ ...anchor, fraction: 0.75 });
+  expect(loadReadingPosition(key)).toEqual(source === "local" ? { ...anchor, fraction: 0.75 } : anchor);
 });
 
 test("single-pane Writeup, Docs, Writeup keeps and restores the Writeup entry through a clamp scroll", async () => {

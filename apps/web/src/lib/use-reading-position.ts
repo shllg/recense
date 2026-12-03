@@ -15,10 +15,15 @@ import type { ReadingEntry } from "./use-reading-trail.ts";
 export const restoreDelays = [0, 100, 300, 800, 1500] as const;
 const saveInterval = 250;
 const captureEvent = "recense:capture-reading-position";
+const stopRestoreEvent = "recense:stop-reading-restore";
 
 /** The route calls this after a completed jump, while the destination's DOM is mounted. */
 export function captureReadingPosition() {
   document.querySelector<HTMLElement>("[data-reading-scroll]")?.dispatchEvent(new Event(captureEvent));
+}
+
+export function stopReadingRestore() {
+  document.querySelector<HTMLElement>("[data-reading-scroll]")?.dispatchEvent(new Event(stopRestoreEvent));
 }
 
 const lastVisits = new WeakMap<Element, { key: string; entry?: ReadingEntry }>();
@@ -159,6 +164,7 @@ export function useReadingPosition({
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
     scroller.addEventListener(captureEvent, onJump);
+    scroller.addEventListener(stopRestoreEvent, stopRestore);
     const stopInput = onReaderInput(scroller, onInput);
     window.addEventListener("pagehide", write);
     document.addEventListener("visibilitychange", onVisibility);
@@ -243,6 +249,7 @@ export function useReadingPosition({
       clearTimeout(throttle);
       scroller.removeEventListener("scroll", onScroll);
       scroller.removeEventListener(captureEvent, onJump);
+      scroller.removeEventListener(stopRestoreEvent, stopRestore);
       stopInput();
       window.removeEventListener("pagehide", write);
       document.removeEventListener("visibilitychange", onVisibility);
