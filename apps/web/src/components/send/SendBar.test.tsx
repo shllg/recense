@@ -1,8 +1,9 @@
 import { LIMITS, MODE_LABELS, SHORTCUT_DEFAULTS } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { type ComponentProps, type ReactNode, StrictMode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { CommentOfferProvider, useCommentOffers } from "../../lib/comment-offer.tsx";
 import { clearDraft, draftKey, instructionKey, saveDraft } from "../../lib/drafts.ts";
 import { getHandoffNotice } from "../../lib/handoff-notices.ts";
 import { ShortcutHintKeys, useShortcutKeys } from "../../lib/use-shortcut.tsx";
@@ -933,6 +934,45 @@ test("with the bar shown on an empty review, only the Instructions field carries
   expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
   act(() => send.focus());
   expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.");
+});
+
+test("header Send carries the instructions key while a comment offer hides the open bar", async () => {
+  const { result } = renderHook(useCommentOffers, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <CommentOfferProvider>
+            <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+              <Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} withHeader />
+            </ShortcutHintKeys>
+            {children}
+          </CommentOfferProvider>
+        </ToastProvider>
+      </QueryClientProvider>
+    ),
+  });
+  const send = button("Send");
+  fireEvent.click(send);
+  expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
+  const owner = { current: document.body };
+  act(() => {
+    result.current.actions.show({
+      owner,
+      kind: "pick",
+      quote: "A passage",
+      comment: vi.fn(),
+      cancel: () => result.current.actions.clear(owner),
+      returnFocus: () => owner.current,
+    });
+  });
+  expect(screen.queryByRole("textbox", { name: "Instructions" })).toBeNull();
+  expect(send.getAttribute("aria-keyshortcuts")).toBe("S");
+  fireEvent.pointerMove(send, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).querySelector("kbd")?.textContent).toBe("S");
+  fireEvent.click(send);
+  expect(document.activeElement).toBe(input());
+  expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
+  expect(send.hasAttribute("aria-keyshortcuts")).toBe(false);
 });
 
 test("an arriving unsent comment keeps focus on the same header Send as it switches to submit", async () => {

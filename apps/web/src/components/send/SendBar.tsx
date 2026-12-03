@@ -425,8 +425,9 @@ export function SendBar({
   );
   const opensInstructions = !!slot && (!showBar || !!sendReason);
   const showInstructionsTooltip = opensInstructions && !disabled;
-  // With the bar shown, the S key acts on the Instructions field, which carries it; Send does not.
-  const sendHint = showInstructionsTooltip && !showBar && !instructionsDisabled ? hint("review.instructions") : {};
+  const barVisible = showBar && !offer;
+  // The field carries the key while visible. A comment offer can hide an open bar.
+  const sendHint = showInstructionsTooltip && !barVisible && !instructionsDisabled ? hint("review.instructions") : {};
   const sendDescription = [unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined;
   const desktopActions = (
     <>
