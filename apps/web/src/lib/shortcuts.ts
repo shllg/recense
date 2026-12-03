@@ -71,6 +71,34 @@ export const shortcutGroups = [
   { label: "Everywhere", commands: ["shortcuts.show", "palette.open"] as ShortcutCommand[] },
 ];
 
+export function shortcutDialogGroups(keys: Record<ShortcutCommand, KeyBinding>) {
+  return shortcutGroups.flatMap((group) => {
+    const rows = group.commands
+      .filter((command) => command !== "thread.comment")
+      .map((command) => ({ label: shortcutLabels[command], key: keyLabel(keys[command]) }));
+    if (group.jump)
+      rows.push({ label: jumpGroupLabel, key: jumpKeysLabel(jumpCommands.map((command) => keys[command])) });
+    const sections = [{ label: group.label, rows }];
+    if (group.label === "Review page") {
+      sections.push({
+        label: "Paragraphs",
+        rows: [
+          { key: "↑", label: "Pick the previous paragraph" },
+          { key: "↓", label: "Pick the next paragraph" },
+          { key: keyLabel(keys["thread.comment"]), label: shortcutLabels["thread.comment"] },
+          { key: "Esc", label: "Clear the paragraph pick" },
+        ],
+      });
+    }
+    return sections;
+  });
+}
+
+export function paragraphHint(kbd?: string): string {
+  const movement = "Up and Down move between paragraphs.";
+  return kbd ? `Press ${kbd} to comment. ${movement}` : movement;
+}
+
 export function keyCaps(key: string, platform = navigator.platform): string[] {
   const mac = /Mac|iPhone|iPad|iPod/.test(platform);
   if (key.startsWith("alt+")) return [mac ? "⌥" : "Alt", key.slice(-1)];

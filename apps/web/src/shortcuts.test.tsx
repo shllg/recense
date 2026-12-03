@@ -1239,6 +1239,36 @@ test("? lists all commands, their effective keys, fixed keys and settings link",
   expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
   expect(writes()).toHaveLength(0);
 });
+test("the Paragraphs shortcut list follows the current comment binding", async () => {
+  mount();
+  await ready();
+  press("?", { shiftKey: true });
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Keyboard shortcuts" }));
+  const review = dialog.getByRole("heading", { name: "Review page" }).closest("section") as HTMLElement;
+  const paragraphs = dialog.getByRole("heading", { name: "Paragraphs" }).closest("section") as HTMLElement;
+  expect(review.nextElementSibling).toBe(paragraphs);
+  const comment = shortcutLabels["thread.comment"];
+  expect(within(review).queryByText(comment)).toBeNull();
+  expect(
+    [...paragraphs.querySelectorAll("dt")].map((term) => [
+      term.textContent,
+      term.nextElementSibling?.querySelector("kbd")?.textContent,
+    ]),
+  ).toEqual([
+    ["Pick the previous paragraph", "↑"],
+    ["Pick the next paragraph", "↓"],
+    [comment, "c"],
+    ["Clear the paragraph pick", "Esc"],
+  ]);
+  const commentKey = within(paragraphs).getByText(comment).nextElementSibling as HTMLElement;
+  for (const value of ["r", null]) {
+    const updated = structuredClone(settings);
+    updated.keys.commands["thread.comment"].value = value;
+    act(() => client.setQueryData(["settings"], updated));
+    await waitFor(() => expect(commentKey.textContent).toBe(value ?? "Off"));
+    expect(commentKey.querySelector("kbd")?.textContent).toBe(value ?? undefined);
+  }
+});
 test.each(["Instructions", "Filter reviews", "Comment"])("letters and ? keep typing in %s", async (name) => {
   const history = mount();
   await ready();
@@ -1352,7 +1382,9 @@ test("settings source, config errors and clashes use the shared labels", async (
   settings.keys.fileError = true;
   await openSettings();
   expect(row("shortcuts.show").getByText("Default.")).toBeTruthy();
-  expect(row("thread.comment").getByText("c")).toBeTruthy();
+  const review = screen.getByRole("heading", { name: "Review page" }).closest("section") as HTMLElement;
+  const comment = within(review).getByRole("group", { name: shortcutLabels["thread.comment"] });
+  expect(within(comment).getByText("c")).toBeTruthy();
   expect(row("inbox.previous").getByText("From the config file.")).toBeTruthy();
   expect(row("inbox.next").getByText("Set here.")).toBeTruthy();
   expect(

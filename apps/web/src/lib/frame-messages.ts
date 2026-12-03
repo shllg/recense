@@ -134,7 +134,17 @@ export type DocNavigation = Extract<typeof FrameToParent._output, { type: "recen
 export const ParentToFrame = empty
   .extend({ type: literal("recense:highlight"), anchors: span.extend({ threadId }).array() })
   .or(empty.extend({ type: literal("recense:clear-selection") }))
-  .or(empty.extend({ type: literal("recense:commenting"), enabled: modifier, key: commentKey.nullable() }))
+  .or(
+    empty.extend({
+      type: literal("recense:commenting"),
+      enabled: modifier,
+      key: commentKey.nullable(),
+      hint: FileView.shape.mediaType
+        .min(1)
+        .max(200)
+        .regex(/^[^\p{Cc}]+$/u),
+    }),
+  )
   .or(empty.extend({ type: literal("recense:repo"), url: RepoUrl }))
   .or(HtmlDocChanges.safeExtend({ type: literal("recense:changed"), level: ChangeLevel.optional() }).strict())
   .or(diagramResult.extend(diagramAddress))

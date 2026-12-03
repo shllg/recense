@@ -1,5 +1,6 @@
 import type { ChangeLevel } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
+import { setDescription } from "./description.ts";
 import { type Diagram, diagrams } from "./diagram-source.ts";
 import {
   body,
@@ -38,10 +39,9 @@ type Run = {
   revision: number;
   targets: Target[];
   label?: HTMLElement;
-  description?: Description;
+  descriptionSite?: Element;
   bar?: HTMLElement;
 };
-type Description = { site: Element; original: string | null; runs: Set<Run> };
 type Pane = { x: boolean; y: boolean; parent: Element | null };
 type Computed = (el: Element) => CSSStyleDeclaration;
 
@@ -75,7 +75,6 @@ let keptMarks: Mark[] = [];
 let level: ChangeLevel = "full";
 let runs: Run[] = [];
 const quietTargets = new Map<Element, Run>();
-const descriptions = new Map<Element, Description>();
 let activeBlock: Element | null = null;
 let touchFocus = false;
 let quietLabel: HTMLElement | undefined;
@@ -281,19 +280,10 @@ function labelSpan(run: Run) {
   return label;
 }
 
-// A details part and its summary can put two runs' descriptions on the same element.
-function writeDescription({ site, original, runs }: Description) {
-  const value = runs.size ? [original, ...Array.from(runs, revisionText)].filter(Boolean).join(". ") : original;
-  if (value === null) elementCall("removeAttribute", site, "aria-description");
-  else elementCall("setAttribute", site, "aria-description", value);
-}
 function clearLabel(run: Run) {
-  const description = run.description;
-  if (description) {
-    description.runs.delete(run);
-    writeDescription(description);
-    if (!description.runs.size) descriptions.delete(description.site);
-    run.description = undefined;
+  if (run.descriptionSite) {
+    setDescription(run.descriptionSite, run);
+    run.descriptionSite = undefined;
   }
   if (run.label) elementCall("remove", run.label);
   run.label = undefined;
@@ -314,15 +304,8 @@ function placeLabels(batch: Run[]) {
   for (const { run, parent, margin } of placements) {
     if (!parent) continue;
     if (level === "quiet") {
-      const description = descriptions.get(parent) ?? {
-        site: parent,
-        original: elementCall("getAttribute", parent, "aria-description"),
-        runs: new Set<Run>(),
-      };
-      description.runs.add(run);
-      descriptions.set(parent, description);
-      run.description = description;
-      writeDescription(description);
+      run.descriptionSite = parent;
+      setDescription(parent, run, revisionText(run));
       continue;
     }
     const host = createElement("div");

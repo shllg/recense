@@ -372,11 +372,15 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 - A composite widget is one tab stop with arrow keys: Tabs, SegmentedControl and RadioGroup
   (arrows, Home, End), Menu. A resize handle is `role="separator"` with `aria-valuenow`: Left and
   Right move 16 px, 64 px with Shift; Home and End go to the limits; Enter resets.
-- The pickable paragraphs in a reader or HTML doc frame share one Tab stop. Keyboard focus picks the paragraph and keeps
-  the focus ring. Up and Down move the pick and focus. Tab through links, thread marks or Contents
-  to reach the comment bar. In the app, C comments on the shown offer even after focus moves to a
-  link or the reading pane. Focus entering an app field, form, thread popover or open overlay ends the offer.
-  In an HTML doc frame, moving focus away leaves the pick in place. C comments on the focused pick,
+- The pickable paragraphs in a reader or HTML doc frame share one Tab stop. In the app,
+  `aria-describedby` points to a hidden hint. In an HTML doc frame, the stop carries the hint in
+  `aria-description`. It names the current comment key and the Up and Down keys. On a phone or with
+  the comment key off, it names only Up and Down.
+  Keyboard focus picks the paragraph and keeps the focus ring. Up and Down move the pick and focus.
+  Tab through links, thread marks or Contents to reach the comment bar. In the app, the comment
+  key acts on the shown offer even after focus moves to a link or the reading pane.
+  Focus entering an app field, form, thread popover or open overlay ends the offer.
+  In an HTML doc frame, moving focus away leaves the pick in place. The comment key acts on the focused pick,
   or on a selection with focus on the body, a pickable paragraph or an element holding the whole
   selection. Esc clears the same offer and still reaches the doc. Doc fields, the glossary card and
   controls inside an open shadow tree keep their keys. With a closed shadow root on a paragraph or
@@ -396,7 +400,8 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   a label in `shortcutLabels` (`lib/shortcuts.ts`) and a handler through `useShortcut`.
   `ShortcutProvider` is the only global command listener. The command then shows in the `?`
   dialog and in Settings → Keyboard shortcuts, where it can be changed or turned off.
-- `?` lists the bindings. Defaults include j/k next and previous review, 1–5 tabs, n/p file,
+- `?` lists the bindings. Its Paragraphs group lists ↑, ↓, the current comment key and Esc.
+  Defaults include j/k next and previous review, 1–5 tabs, n/p file,
   v viewed, `.`/`,` thread, c comment on the pick or selection, s instructions, Shift+A approve, z snooze,
   Shift+P pin, Alt+1 to Alt+0 inbox rows, Ctrl or ⌘+Shift+P the palette.
 - The palette ("Search reviews and commands") lists commands and a "Reviews and pubs" group;

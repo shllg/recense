@@ -43,12 +43,12 @@ with the reviewer's session can send instructions to the waiting agent in the re
   only that doc and its listed assets (one exception: `api-and-auth.md`).
 - Frame messages: the parent accepts a message only when `event.source` is that frame's
   `contentWindow` and it parses with the contract's limits. After ready, `recense:commenting` enables
-  picks and names the comment key. `recense:anchor` and `recense:pick` propose anchors, shown to
+  picks, sends the comment key and hint. `recense:anchor` and `recense:pick` propose anchors, shown to
   and saved only by the reviewer. `recense:ambiguous` asks for a longer passage. `recense:comment`
   carries nothing and opens the composer only for the parent's offer from that frame.
   `recense:unpick` drops a pick; `recense:clear-selection` clears both. The parent posts only
   that doc's quotes into the frame, never comment bodies. A link to another doc arrives as
-  `recense:navigate`; the parent opens only a doc of the same revision, in that doc's own section.
+  `recense:navigate`; the parent opens only a doc of the same revision, in its own section.
   No doc script runs, so only recense's code can send. After a load it did not cause, the parent takes
   nothing from the frame until it reloads it. `doc-navigation.md` adds `recense:goto` and
   `recense:position`.

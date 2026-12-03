@@ -51,6 +51,8 @@ function bridge(html: string, customHighlights = true, prepare?: (window: Window
     Node: window.Node,
     NodeFilter: window.NodeFilter,
     Range: window.Range,
+    // The browser delivers message objects in the bridge's realm.
+    Object,
     Intl,
   });
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
@@ -1371,6 +1373,67 @@ test.each(["pin", "root", "nested", "top"])(
 
 const commentKey = { key: "c", shiftKey: false, altKey: false, mod: false };
 const enablePicks = { type: "recense:commenting", enabled: true, key: commentKey };
+
+test("the paragraph hint moves with the stop and follows binding changes", async () => {
+  const b = bridge('<p>Seeds</p><p aria-description="Author">Roots</p>');
+  const doc = b.window.document;
+  const [first, next] = doc.querySelectorAll("p");
+  if (!first || !next) throw new Error("Missing paragraphs");
+  const hint = "Press C to comment. Up and Down move between paragraphs.";
+  try {
+    b.message({ ...enablePicks, hint });
+    expect(doc.querySelector('[tabindex="0"]')).toBe(first);
+    expect(first.getAttribute("aria-description")).toBe(hint);
+    first.focus();
+    first.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(doc.querySelector('[tabindex="0"]')).toBe(next);
+    expect(first.hasAttribute("aria-description")).toBe(false);
+    expect(next.getAttribute("aria-description")).toBe(`Author. ${hint}`);
+
+    const rebound = "Press R to comment. Up and Down move between paragraphs.";
+    b.message({ ...enablePicks, key: { ...commentKey, key: "r" }, hint: rebound });
+    for (const invalid of [42, "", "x".repeat(201), "Press\u0085R"]) {
+      b.message({ ...enablePicks, enabled: false, key: null, hint: invalid });
+      expect(doc.querySelector('[tabindex="0"]')).toBe(next);
+      expect(next.getAttribute("aria-description")).toBe(`Author. ${rebound}`);
+      b.post.mockClear();
+      next.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "r", bubbles: true }));
+      expect(b.post).toHaveBeenCalledWith({ type: "recense:comment" }, "*");
+    }
+
+    b.message({ ...enablePicks, enabled: false, hint: rebound });
+    expect(doc.querySelector('[tabindex="0"]')).toBeNull();
+    expect(next.getAttribute("aria-description")).toBe("Author");
+    b.message(enablePicks);
+    expect(doc.querySelector('[tabindex="0"]')).toBe(next);
+    expect(next.getAttribute("aria-description")).toBe("Author");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a quiet change and a paragraph hint share and restore the author's description", async () => {
+  const b = bridge('<p aria-description="  Author  ">Seeds</p>');
+  const paragraph = b.window.document.querySelector("p");
+  const description = () => paragraph?.getAttribute("aria-description");
+  const quiet = { type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" };
+  const hint = "Up and Down move between paragraphs.";
+  try {
+    b.message(quiet);
+    b.message({ ...enablePicks, key: null, hint });
+    expect(description()).toBe(`  Author  . Changed in revision 2. ${hint}`);
+    b.message({ ...quiet, marks: [] });
+    expect(description()).toBe(`  Author  . ${hint}`);
+    b.message(quiet);
+    expect(description()).toBe(`  Author  . Changed in revision 2. ${hint}`);
+    b.message({ ...enablePicks, enabled: false });
+    expect(description()).toBe("  Author  . Changed in revision 2");
+    b.message({ ...quiet, marks: [] });
+    expect(description()).toBe("  Author  ");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
 
 test("only an enabled pen or touch picks the innermost paragraph, using selection offsets", async () => {
   const b = bridge(

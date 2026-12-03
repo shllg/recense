@@ -1361,7 +1361,9 @@ Other frame messages carry ready notifications, proposed quotes, quote highlight
 scroll requests; saving a comment requires the reviewer's explicit action.
 
 After layout on each ready, and whenever the setting changes, the parent sends
-`{ type: "recense:commenting", enabled: boolean, key }`. The bridge starts disabled.
+`{ type: "recense:commenting", enabled: boolean, key, hint }`. The bridge starts disabled.
+The plain-text paragraph hint is 1 to 200 characters and contains no control characters.
+The bridge also accepts the older message with no hint.
 Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
 Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
 from `!` to `~`, with letters lowercase), and booleans `mod`, `altKey` and `shiftKey`.
@@ -1502,8 +1504,9 @@ the run's top edge, inside the viewport. The label hides when the fine pointer o
 the run, on a tap elsewhere, on frame window blur and on `recense:clear-selection`. Interactive controls
 and taps ending a text selection keep their usual behaviour. Quiet gives assistive technology
 `Changed in revision N` through `aria-description` on the run's label site and adds no element
-to the doc's content. The doc's own description comes first. The bridge restores the original
-attribute when it replaces or clears the marks. Off retains the marks and draws nothing.
+to the doc's content. The doc's own description comes first and the paragraph pick hint comes
+last. The bridge restores the original attribute when both the marks and the hint are removed.
+Off retains the marks and draws nothing.
 
 Switching levels holds the text nearest the reading line, or the element at the line when no text
 is near. A shift inside a scrollable pane scrolls that pane. A shift of the pane itself scrolls

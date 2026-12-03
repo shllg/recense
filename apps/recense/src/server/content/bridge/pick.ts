@@ -1,4 +1,5 @@
 import { card } from "./card.ts";
+import { setDescription } from "./description.ts";
 import { diagrams } from "./diagram-source.ts";
 import {
   body,
@@ -33,6 +34,7 @@ const interactive = [
 type Key = { key: string; mod: boolean; altKey: boolean; shiftKey: boolean | null };
 let enabled = false;
 let key: Key | null = null;
+let hint: string | undefined;
 let candidates: HTMLElement[] = [];
 const authorTabIndex = new Map<HTMLElement, string>();
 let stop: HTMLElement | undefined;
@@ -76,9 +78,15 @@ function collectCandidates() {
 
 function setStop(next?: HTMLElement) {
   if (stop === next) return;
-  if (stop) elementCall("removeAttribute", stop, "tabindex");
+  if (stop) {
+    elementCall("removeAttribute", stop, "tabindex");
+    setDescription(stop, "pick");
+  }
   stop = next;
-  if (stop) elementCall("setAttribute", stop, "tabindex", "0");
+  if (stop) {
+    elementCall("setAttribute", stop, "tabindex", "0");
+    setDescription(stop, "pick", hint);
+  }
 }
 
 export function clearPick(notify = false) {
@@ -146,10 +154,24 @@ export function syncStop() {
 }
 
 export function commenting(data: Record<string, unknown>) {
-  if (Object.keys(data).length !== 3 || typeof data.enabled !== "boolean" || (data.key !== null && !validKey(data.key)))
+  let nextHint: string | undefined;
+  if (Object.hasOwn(data, "hint")) {
+    if (typeof data.hint !== "string" || !data.hint.length || data.hint.length > 200 || /\p{Cc}/u.test(data.hint))
+      return;
+    nextHint = data.hint;
+  }
+  if (
+    Reflect.ownKeys(data).length !== (nextHint === undefined ? 3 : 4) ||
+    typeof data.enabled !== "boolean" ||
+    (data.key !== null && !validKey(data.key))
+  )
     return;
   key = data.key;
-  if (enabled === data.enabled) return;
+  hint = nextHint;
+  if (enabled === data.enabled) {
+    if (stop) setDescription(stop, "pick", hint);
+    return;
+  }
   enabled = data.enabled;
   if (!enabled) {
     clearPick();

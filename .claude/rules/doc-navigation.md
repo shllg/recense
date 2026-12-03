@@ -54,9 +54,9 @@ to it. Any change here needs `recense-security-reviewer`.
   one of two fixed start tags, never writes the raw query and never overrides a light-only doc.
   The bridge validates every key and value and ignores the whole message on any invalid entry; it
   sets only `data-theme` on the root and one constructed stylesheet in layer `recense`.
-- With commenting on, the bridge may set `tabindex="0"` on one paragraph and `data-recense-picked`
-  on its pick, and tracks both itself. One constructed stylesheet in layer `recense` draws the
-  pick's tint and focus ring.
+- With commenting on, the bridge may set `tabindex="0"` and an `aria-description` hint on one
+  paragraph and `data-recense-picked` on its pick, and tracks them itself. One constructed stylesheet
+  in layer `recense` draws the pick's tint and focus ring.
 - Diagrams: after ready, the bridge sends `recense:diagrams` with only the text of HTML
   `pre.mermaid` elements and of HTML `pre` elements whose only element child is a
   `code.language-mermaid` (at most 50, each up to 50,000 characters, 1,000,000 in all), a mode and a
@@ -80,9 +80,8 @@ to it. Any change here needs `recense-security-reviewer`.
 - Titles and Contents labels pass `cleanDocTitle` on the server and render as isolated text
   (`dir="auto"`). The filename always shows.
 - Position memory holds only the app's own block, thread and HTML-doc frame ids or declared
-  headings, with fractions including an optional gap fraction, and the Files tab keeps only a pixel
-  offset in memory, never quote text, heading text or a content URL. Remembered focus names
-  only the app's own block, thread or writeup topic ids or a declared heading, and stays in memory
-  only.
+  headings, with fractions and optional gap fractions, never quote or heading text or content URLs.
+  The Files tab keeps only a pixel offset. Remembered focus names only the app's own block, thread
+  or writeup topic ids or declared headings. Both stay in memory only.
 - The doc bar stays outside the frame and visible. Its sandbox label sits there too, on tablet and
   desktop; the phone layout drops the label to give the doc its row.
