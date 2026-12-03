@@ -1,0 +1,20 @@
+// Each repository keeps its most recent rendered diffs in memory.
+export class DiffCache {
+  private readonly entries = new Map<string, string>();
+  private readonly limit = 32;
+
+  render(base: string, head: string, renderDiff: () => string): string {
+    // Both ends are resolved commit ids, including when a branch moves.
+    const key = `${base}:${head}`;
+    const cached = this.entries.get(key);
+    if (cached !== undefined) return cached;
+
+    const rendered = renderDiff();
+    this.entries.set(key, rendered);
+    if (this.entries.size > this.limit) {
+      const oldest = this.entries.keys().next();
+      if (!oldest.done) this.entries.delete(oldest.value);
+    }
+    return rendered;
+  }
+}

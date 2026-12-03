@@ -26,6 +26,10 @@ export interface VanishedRequestEvent {
 const COMMAND_TIMEOUT_MS = 30_000;
 const FRAME_WATCHDOG_MS = 2_000;
 
+export const DIAGRAM_DRAWN =
+  "(() => { const root = document.getElementById('diagram'); " +
+  "return Boolean(root?.querySelector(':scope > svg') && !root.querySelector(':scope > div')); })()";
+
 class TargetGone extends Error {
   constructor() {
     super("The target is gone");
@@ -713,7 +717,7 @@ export class Page {
       const result = (await this.browser
         .send(
           "Runtime.evaluate",
-          { expression: "Boolean(document.querySelector('svg'))", returnByValue: true },
+          { expression: DIAGRAM_DRAWN, returnByValue: true },
           sessionId,
         )
         .catch(() => ({}))) as { result?: { value?: boolean } };

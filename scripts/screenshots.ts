@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, PHONE } from "./screenshots/browser.ts";
+import { MACHINES } from "./screenshots/content.ts";
 import { type ScreenshotDemo, startSealedDemo } from "./screenshots/demo.ts";
 import { writeShotSet } from "./screenshots/images.ts";
 import { captureView } from "./screenshots/themes.ts";
@@ -52,7 +53,7 @@ async function main(): Promise<void> {
 }
 
 async function capture(
-  { browser, desktop, reviewUrl, planPath, origin, realStateDirs }: ScreenshotDemo,
+  { browser, desktop, reviewUrl, planPath, origin, realStateDirs, addMachines }: ScreenshotDemo,
   shots: Record<string, Buffer>,
   out: string,
 ): Promise<void> {
@@ -159,6 +160,36 @@ async function capture(
     8,
   );
   await captureView(desktop, "doc-desktop", shots);
+
+  step("attaching two more machines");
+  await addMachines();
+  step("capturing the inbox from every machine");
+  await desktop.goto(`${origin}/`);
+  const titles = MACHINES.flatMap(({ review, pub }) => [review.title, pub.title]);
+  await desktop.waitFor(
+    `${JSON.stringify(titles)}.every(title => document.body.innerText.includes(title))`,
+    "all four reviews from the attached machines",
+  );
+  await showDone(desktop);
+  await desktop.settle("the inbox from every machine");
+  const origins = ["laptop", ...MACHINES.map(({ name }) => name)];
+  await desktop.eval(`(() => {
+    const header = document.querySelector("[data-row-menu-surface] h1 + p");
+    if (!header?.innerText.includes("3 machines")) throw new Error("The inbox header must count 3 machines");
+    const colors = new Map();
+    for (const dot of document.querySelectorAll('[role="img"][aria-label^="From "]')) {
+      const name = dot.getAttribute("aria-label").slice("From ".length);
+      const color = getComputedStyle(dot).backgroundColor;
+      if (colors.has(name) && colors.get(name) !== color) throw new Error("Inconsistent dot colours for " + name);
+      colors.set(name, color);
+    }
+    for (const name of ${JSON.stringify(origins)}) {
+      if (!colors.has(name)) throw new Error("The inbox has no origin dot for " + name);
+    }
+    if (colors.size !== 3 || new Set(colors.values()).size !== 3)
+      throw new Error("Expected three machines with distinct dot colours in the inbox");
+  })()`);
+  await captureView(desktop, "inbox-machines-desktop", shots);
 
   browser.check();
   writeShotSet(out, shots, realStateDirs);

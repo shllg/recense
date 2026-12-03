@@ -1,6 +1,8 @@
 import type { ColorScheme, Page } from "./browser.ts";
 
-export const LIGHT_VIEWS: ReadonlySet<string> = new Set(["review-desktop", "review-phone", "inbox-phone"]);
+export const LIGHT_VIEWS: ReadonlySet<string> = new Set([
+  "review-desktop", "review-phone", "inbox-phone", "doc-desktop", "inbox-machines-desktop",
+]);
 
 export function assertLightShots(shots: Readonly<Record<string, Buffer>>): void {
   const problems: string[] = [];

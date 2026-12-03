@@ -1,0 +1,22 @@
+// The tab bar supplies its enabled tab ids in display order.
+export function tabForKey(
+  tabs: readonly string[],
+  current: string,
+  key: string,
+): string | undefined {
+  const index = tabs.indexOf(current);
+  if (index === -1) return undefined;
+
+  switch (key) {
+    case "ArrowRight":
+      return tabs[(index + 1) % tabs.length];
+    case "ArrowLeft":
+      return tabs[(index + tabs.length - 1) % tabs.length];
+    case "Home":
+      return tabs[0];
+    case "End":
+      return tabs.at(-1);
+    default:
+      return undefined;
+  }
+}

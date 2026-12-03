@@ -1,0 +1,20 @@
+# Plan: edit a theme in Settings
+
+## Goal
+
+Let a reviewer adjust the colours of a saved theme and preview
+the result on a review row and a paragraph of text.
+
+## Steps
+
+1. Select the theme to edit from the appearance settings.
+   Start the draft with that theme's current colours.
+2. Show the draft on a preview as each colour changes.
+   Include a selected row so its highlight can be checked.
+3. Save the draft under a new name and select it for this browser.
+   Cancel returns to the previously selected theme.
+
+## Open question
+
+Should the preview always show light and dark backgrounds together,
+or should it follow the browser's current appearance?

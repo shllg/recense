@@ -205,9 +205,10 @@ export function assertRequestAllowed(url: string, origin: string): void {
 
 export function parsePairingLink(output: string, origin: string): string {
   assertSealedOrigin(origin);
-  const links = (stripVTControlCharacters(output).match(/[a-z][a-z0-9+.-]*:\/\/[^\s<>"'\x1b]+/gi) ?? []).filter((link) =>
+  const matches = (stripVTControlCharacters(output).match(/[a-z][a-z0-9+.-]*:\/\/[^\s<>"'\x1b]+/gi) ?? []).filter((link) =>
     link.includes("/pair"),
   );
+  const links = [...new Set(matches)];
   if (links.length !== 1) throw new Error("Expected exactly one pairing link from the sealed CLI");
   let parsed: URL;
   try {

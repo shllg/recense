@@ -88,6 +88,22 @@
       "height": 2532
     },
     {
+      "file": "images/doc-desktop.png",
+      "view": "doc",
+      "device": "desktop",
+      "theme": "dark",
+      "width": 3200,
+      "height": 2000
+    },
+    {
+      "file": "images/inbox-machines-desktop.png",
+      "view": "inbox-machines",
+      "device": "desktop",
+      "theme": "dark",
+      "width": 3200,
+      "height": 2000
+    },
+    {
       "file": "images/review-desktop-light.png",
       "view": "review",
       "device": "desktop",
@@ -110,6 +126,22 @@
       "theme": "light",
       "width": 1170,
       "height": 2532
+    },
+    {
+      "file": "images/doc-desktop-light.png",
+      "view": "doc",
+      "device": "desktop",
+      "theme": "light",
+      "width": 3200,
+      "height": 2000
+    },
+    {
+      "file": "images/inbox-machines-desktop-light.png",
+      "view": "inbox-machines",
+      "device": "desktop",
+      "theme": "light",
+      "width": 3200,
+      "height": 2000
     }
   ]
 }
