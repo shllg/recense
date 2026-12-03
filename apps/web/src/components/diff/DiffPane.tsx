@@ -13,6 +13,7 @@ import { useLayout } from "../../lib/layout.ts";
 import { layoutStore, useLayoutPreferences } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { onReaderInput } from "../../lib/reader-input.ts";
+import { type FileLocation, resolveFile } from "../../lib/resolve-file.ts";
 import { useTopicFolds } from "../../lib/topic-folds.ts";
 import { rankedTopics } from "../../lib/topics.ts";
 import { useShortcut } from "../../lib/use-shortcut.tsx";
@@ -35,7 +36,7 @@ import {
   useNarrowDiffPane,
 } from "./presentation.ts";
 import { TopicSection } from "./TopicSection.tsx";
-import { type FileLocation, isDiffTarget, resolveFile } from "./targets.ts";
+import { isDiffTarget } from "./targets.ts";
 
 export type DiffPaneProps = {
   focus?: CodeFocus;

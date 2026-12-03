@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { type DepthLayer, depthLayers } from "../../lib/writeup-sections.ts";
 import { DepthMarker } from "./DepthMarker.tsx";
-import { type DepthLayer, depthLayers, useDepthLayer } from "./useDepthLayer.ts";
+import { useDepthLayer } from "./useDepthLayer.ts";
 
 let positions: Map<string, number>;
 let frames: Map<number, FrameRequestCallback>;

@@ -1,6 +1,8 @@
 import { OTHER_TOPIC, type PlacementLocation, type RevisionView, type ThreadView } from "@recense/contract";
-import { resolveFile, targetLabel, WRITEUP_SECTION_NAMES } from "../components/diff/targets.ts";
 import { diffGroups } from "./diff-groups.ts";
+import { resolveFile } from "./resolve-file.ts";
+import { topicLabel } from "./topics.ts";
+import { topicSlugFromBlockId, writeupSectionName } from "./writeup-sections.ts";
 
 type Input = Pick<RevisionView, "threads" | "topics" | "writeup" | "docs" | "files">;
 export interface ThreadPlace {
@@ -31,7 +33,7 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
       case "writeup-span": {
         const block = blocks.get(location.blockId);
         if (block) return block.key;
-        const topic = /^t-(.+)-(?:why|example|body)-[\da-f]{8}(?:-\d+)?$/.exec(location.blockId)?.[1];
+        const topic = topicSlugFromBlockId(location.blockId);
         return topic ? `topic:${topic}` : `writeup:${location.blockId.split("-")[0]}`;
       }
       case "doc-span":
@@ -87,10 +89,10 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
   const label = (key: string) => {
     if (key === "review") return "Whole review";
     if (key === "unplaced") return "Unplaced";
-    if (key.startsWith("topic:")) return targetLabel({ kind: "topic", slug: key.slice(6) }, topics).label;
+    if (key.startsWith("topic:")) return topicLabel(key.slice(6), topics);
     if (key.startsWith("writeup:")) {
-      const name = Object.entries(WRITEUP_SECTION_NAMES).find(([section]) => section === key.slice(8))?.[1];
-      return `Writeup · ${name ?? key.slice(8)}`;
+      const section = key.slice(8);
+      return `Writeup · ${writeupSectionName(section) ?? section}`;
     }
     return key.slice(key.indexOf(":") + 1);
   };

@@ -1,6 +1,4 @@
-import { type DepthLayer, depthLayers } from "./useDepthLayer.ts";
-
-const labels = { decide: "Decide", frame: "Frame", topics: "Topics", trail: "Trail" };
+import { DEPTH_LAYER_NAMES, type DepthLayer, depthLayers } from "../../lib/writeup-sections.ts";
 
 export function DepthMarker({
   current,
@@ -25,7 +23,7 @@ export function DepthMarker({
         >
           <span className="em-depth-segment" aria-hidden="true" />
           <span className={compact && layer !== active ? "em-depth-label sr-only" : "em-depth-label"}>
-            {labels[layer]}
+            {DEPTH_LAYER_NAMES[layer]}
           </span>
         </li>
       ))}

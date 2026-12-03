@@ -20,6 +20,7 @@ import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
 import { paragraphHint } from "../../lib/shortcuts.ts";
 import { useShortcutHints } from "../../lib/use-shortcut.tsx";
+import type { DepthLayer } from "../../lib/writeup-sections.ts";
 import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
 import { useAgentNoteRefs } from "./agent-note-refs.ts";
 import { Block } from "./Block.tsx";
@@ -65,7 +66,7 @@ export type ReaderFact = {
 };
 export type ReaderGroup = {
   key: string;
-  layer?: "decide" | "frame" | "topics" | "trail";
+  layer?: DepthLayer;
   id?: string;
   heading?: ReactNode;
   labelledBy?: string;

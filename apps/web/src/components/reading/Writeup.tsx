@@ -1,4 +1,4 @@
-import type { RenderedWriteup, RevisionView } from "@recense/contract";
+import type { RenderedWriteup, RevisionView, WriteupSectionKey } from "@recense/contract";
 import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -12,8 +12,15 @@ import { needsYouLabels, needsYouStatus } from "../../lib/needs-you.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { rankedTopics } from "../../lib/topics.ts";
 import { type FactPart, labelledFact, sinceFact, undoFact, usesOpeningCard } from "../../lib/writeup-facts.ts";
+import {
+  depthLayers,
+  TRAIL_SECTIONS,
+  topicSlugFromSectionKey,
+  WRITEUP_SECTION_NAMES,
+  writeupSectionLayer,
+  writeupSectionName,
+} from "../../lib/writeup-sections.ts";
 import type { ReviewSearch } from "../../router.tsx";
-import { WRITEUP_SECTION_NAMES } from "../diff/targets.ts";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import { BlockReader, groupBlocks, type ReaderFact, type ReaderGroup, type ReaderProps } from "./BlockReader.tsx";
 import { DepthMarker } from "./DepthMarker.tsx";
@@ -22,12 +29,18 @@ import { IssueCards } from "./IssueCards.tsx";
 import { undoSentence } from "./TopicChips.tsx";
 import { TopicsMap } from "./TopicsMap.tsx";
 import { useCurrentTopic } from "./useCurrentTopic.ts";
-import { depthLayers, useDepthLayer } from "./useDepthLayer.ts";
+import { useDepthLayer } from "./useDepthLayer.ts";
 import { WriteupOutline } from "./WriteupOutline.tsx";
 
 const emptyTopics: RevisionView["topics"] = [];
 const emptyFiles: RevisionView["files"] = [];
 const emptyDocs: RevisionView["docs"] = [];
+const openingSections: ReadonlySet<string> = new Set<WriteupSectionKey>([
+  "tldr",
+  "whyItMatters",
+  "checked",
+  "notChecked",
+]);
 
 export function Writeup({
   writeup,
@@ -172,22 +185,14 @@ export function Writeup({
       if (HIDDEN_WRITEUP_SECTIONS.has(section.key)) continue;
       if (section.key === "newInRevision" && (props.revision < 2 || writeup.newInRevision !== undefined)) continue;
       if (section.key === "needsYou" && writeup.needsYou !== undefined) continue;
-      if (newLayout && ["tldr", "whyItMatters", "checked", "notChecked"].includes(section.key)) continue;
+      if (newLayout && openingSections.has(section.key)) continue;
       const blocks = section.blocks.filter((block) => !lifted.has(block.id));
       if (section.blocks.length && !blocks.length) continue;
       const entry = section.topic ? bySlug.get(section.topic) : undefined;
       if (!entry) {
         groups.push({
           key: section.key,
-          layer:
-            ["tldr", "newInRevision", "needsYou", "whereToLook"].includes(section.key) ||
-            (!newLayout && section.key === "overview")
-              ? "decide"
-              : ["decisions", "context", "glossary"].includes(section.key)
-                ? "trail"
-                : /^t-.+-(?:why|example|body)$/u.test(section.key)
-                  ? "topics"
-                  : "frame",
+          layer: writeupSectionLayer(section.key, newLayout),
           heading: section.key === "decisions" ? "Decisions & drift" : section.label,
           blocks: section.key === "checked" && proofs ? proofs.flatMap((item) => item.blocks) : blocks,
           proofs: section.key === "checked" ? proofs : undefined,
@@ -386,9 +391,8 @@ export function Writeup({
         if (item.topic !== undefined) {
           const topic = bySlug.get(item.topic)?.topic;
           if (topic) {
-            const keys = new Set([`t-${topic.slug}-why`, `t-${topic.slug}-example`, `t-${topic.slug}-body`]);
             const firstChanged = writeup.sections
-              .filter((section) => keys.has(section.key))
+              .filter((section) => topicSlugFromSectionKey(section.key) === topic.slug)
               .flatMap((section) => section.blocks)
               .find((block) => changed.has(block.id));
             href = firstChanged ? link(`block-${firstChanged.id}`) : topicHref(topic.slug);
@@ -403,13 +407,9 @@ export function Writeup({
         if (place) {
           href = link(`block-${item.blockId}`);
           if (item.topic === undefined && item.section === undefined) {
-            const slug = /^t-(.+)-(?:why|example|body)$/.exec(place.key)?.[1];
+            const slug = topicSlugFromSectionKey(place.key);
             const topic = slug ? bySlug.get(slug)?.topic : undefined;
-            label = topic ? (
-              <bdi>{topic.title}</bdi>
-            ) : (
-              WRITEUP_SECTION_NAMES[place.key as keyof typeof WRITEUP_SECTION_NAMES]
-            );
+            label = topic ? <bdi>{topic.title}</bdi> : writeupSectionName(place.key);
           }
         }
         return [
@@ -471,7 +471,7 @@ export function Writeup({
       if (group.layer === "decide") return group.key === "whereToLook" ? 2 : group.key === "risk" ? 1 : 0;
       if (group.layer === "frame") return group.key === "frame" ? -1 : group.key === "topics-map" ? 1 : 0;
       if (group.layer === "topics") return group.rank ?? ranked.length + 1;
-      return ["decisions", "context", "glossary", HIDDEN_COMMENTS_GROUP].indexOf(group.key);
+      return [...TRAIL_SECTIONS, HIDDEN_COMMENTS_GROUP].indexOf(group.key);
     };
     groups.sort(
       (a, b) =>

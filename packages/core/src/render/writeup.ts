@@ -11,6 +11,7 @@ import {
   type TopicMeta,
   type UnmatchedQuote,
   type WriteupInput,
+  type WriteupSectionKey,
 } from "@recense/contract";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -43,6 +44,7 @@ const unwrittenDecisions =
 const escapeMarkdown = (text: string) => text.replace(/[!-/:-@[-`{-~]/g, "\\$&");
 
 const quoteParser = unified().use(remarkParse).use(remarkGfm);
+const excludedQuoteSections: ReadonlySet<string> = new Set<WriteupSectionKey>(["newInRevision", "needsYou"]);
 
 export function normalizeMarkdownQuote(quote: string): string {
   const tree = quoteParser.parse(quote);
@@ -247,7 +249,7 @@ export async function renderWriteup(
     let blockId: string | undefined;
     if (item.quote !== undefined) {
       const scopedSections = sections.filter((section) => {
-        if (["newInRevision", "needsYou"].includes(section.key)) return false;
+        if (excludedQuoteSections.has(section.key)) return false;
         if (item.topic !== undefined)
           return [`t-${item.topic}-why`, `t-${item.topic}-example`, `t-${item.topic}-body`].includes(section.key);
         return item.section === undefined || section.key === item.section;

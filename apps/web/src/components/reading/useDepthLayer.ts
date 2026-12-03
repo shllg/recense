@@ -1,8 +1,5 @@
 import { type RefObject, useEffect, useState } from "react";
-import type { ReaderGroup } from "./BlockReader.tsx";
-
-export type DepthLayer = NonNullable<ReaderGroup["layer"]>;
-export const depthLayers: readonly DepthLayer[] = ["decide", "frame", "topics", "trail"];
+import { type DepthLayer, depthLayers } from "../../lib/writeup-sections.ts";
 
 export function useDepthLayer(root: RefObject<HTMLElement | null>, visible: boolean, layout: string) {
   const [depth, setDepth] = useState<{ current: DepthLayer; present: DepthLayer[] }>({

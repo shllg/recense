@@ -5,6 +5,7 @@ import { normalizeGlossaryForm, validGlossaryForm } from "./glossary-form.ts";
 import { LIMITS } from "./limits.ts";
 import { ManifestIssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { FileFlag, FilePath, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
+import { WriteupSectionKey } from "./writeup-sections.ts";
 
 const encoder = new TextEncoder();
 const markdown = z
@@ -91,19 +92,7 @@ export const WriteupArea = z
   );
 export type WriteupArea = z.infer<typeof WriteupArea>;
 
-export const NewInRevisionSection = z.enum([
-  "overview",
-  "tldr",
-  "whyItMatters",
-  "checked",
-  "notChecked",
-  "outOfScope",
-  "whereToLook",
-  "context",
-  "deviations",
-  "decisions",
-  "glossary",
-]);
+export const NewInRevisionSection = WriteupSectionKey.exclude(["newInRevision", "needsYou", "review"]);
 export type NewInRevisionSection = z.infer<typeof NewInRevisionSection>;
 
 export const NewInRevisionItem = z

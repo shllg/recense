@@ -1,7 +1,7 @@
 import type { RenderedBlock, RenderedWriteup, RevisionView, TopicMeta } from "@recense/contract";
-import { WRITEUP_SECTION_NAMES } from "../components/diff/targets.ts";
 import { plural } from "./count.ts";
 import { rankedTopics } from "./topics.ts";
+import { writeupSectionName } from "./writeup-sections.ts";
 
 export function usesOpeningCard(writeup: RenderedWriteup): boolean {
   return writeup.area !== undefined || writeup.sections.some((section) => section.key === "whyItMatters");
@@ -126,7 +126,7 @@ export function sinceFact({
         ]);
       seenTopics.add(section.topic);
     } else {
-      const name = WRITEUP_SECTION_NAMES[section.key as keyof typeof WRITEUP_SECTION_NAMES];
+      const name = writeupSectionName(section.key);
       if (name) names.push([{ text: name, target: `block-${firstChanged.id}` }]);
     }
   }
