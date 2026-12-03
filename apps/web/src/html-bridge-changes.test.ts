@@ -48,9 +48,10 @@ function bridge(html: string, prepare?: (window: Window) => void) {
   vi.spyOn(window.Node.prototype, "textContent", "get").mockImplementation(function (this: Element) {
     return textContent.call(this);
   });
-  // happy-dom lacks assignedSlot; browsers return null for an unslotted element.
-  if (!Object.getOwnPropertyDescriptor(window.Element.prototype, "assignedSlot"))
-    Object.defineProperty(window.Element.prototype, "assignedSlot", { configurable: true, get: () => null });
+  // happy-dom lacks assignedSlot; browsers return null for an unslotted element or text node.
+  for (const prototype of [window.Element.prototype, window.Text.prototype])
+    if (!("assignedSlot" in prototype))
+      Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
   const post = vi.fn();
   const parent = { postMessage: post };
   Object.defineProperty(window, "parent", { value: parent });
@@ -1876,6 +1877,48 @@ test.each(["live goto pin", "no pin"])("a tall image stays at the reading line w
     expect(position()).toEqual({ scroll: 40, fraction: held.fraction });
     expect(Math.abs(imageTop() - initial)).toBeLessThanOrEqual(1);
   }
+});
+
+test("a level switch holds a container hit between its children when no text is near the reading line", () => {
+  const b = bridge("<p>Changed</p><section><img><img></section>");
+  b.mark(1, 0);
+  const changed = b.query("p");
+  const container = b.query("section");
+  const root = b.window.document.documentElement;
+  Object.defineProperty(b.window, "innerHeight", { value: 400 });
+  root.scrollTop = 70;
+  stubScrolling(b, root);
+  stubCaretPositions(b, () => null, 0);
+  vi.spyOn(b.window.Document.prototype, "elementFromPoint").mockReturnValue(container);
+  const top = () => 110 + (changed.firstElementChild ? 26 : 0) - root.scrollTop;
+  const measure = required(b.measure.getMockImplementation());
+  b.measure.mockImplementation(function (this: Element) {
+    return this === container ? new b.window.DOMRect(0, top(), 400, 200) : measure.call(this);
+  });
+  expect(top()).toBe(66);
+  b.message({ type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" });
+  expect(changed.firstElementChild).toBeNull();
+  expect(root.scrollTop).toBe(44);
+  expect(top()).toBe(66);
+});
+
+test("a layout hit on a Full label holds the label host's top", () => {
+  const { b } = scrolledChangeRuns();
+  const label = required(b.query("#current").firstElementChild);
+  const root = b.window.document.documentElement;
+  const measure = required(b.measure.getMockImplementation());
+  b.measure.mockImplementation(function (this: Element) {
+    if (this !== label) return measure.call(this);
+    // The label moves 56 px with reflow while the heading moves 40 px.
+    const offset = root.dataset.recenseLayout === "wide" ? 502 : 446;
+    return new b.window.DOMRect(0, offset - root.scrollTop, b.window.innerWidth, 20);
+  });
+  stubCaretPositions(b, () => null, 0);
+  vi.spyOn(b.window.Document.prototype, "elementFromPoint").mockReturnValue(label);
+  expect(label.getBoundingClientRect().top).toBe(94);
+  b.message({ type: "recense:layout", wide: true });
+  expect(label.getBoundingClientRect().top).toBe(94);
+  expect(b.window.Element.prototype.scrollIntoView).not.toHaveBeenCalled();
 });
 
 test.each(["body", "Full label"])("only the %s at the reading line leaves the scroll offset alone", (atLine) => {

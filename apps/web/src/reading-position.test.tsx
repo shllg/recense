@@ -6,10 +6,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { Window } from "happy-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
-import { layoutStore } from "./lib/layout-store.ts";
+import { layoutKey, layoutStore } from "./lib/layout-store.ts";
 import { focusReadingTarget } from "./lib/reading-focus.ts";
 import { loadReadingPosition, readingKey, readingPositionKey, saveReadingPosition } from "./lib/reading-position.ts";
 import { restoreDelays } from "./lib/use-reading-position.ts";
+import { mockTextRows } from "./test/text-rows.ts";
 
 vi.mock("./components/diff/LazyDiffPane.tsx", () => ({
   LazyDiffPane: () => <p>Diff stub</p>,
@@ -345,6 +346,37 @@ const tick = (ms: number) =>
   });
 const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 const keyOf = (tab: string, doc = "") => readingPositionKey(id, tab, doc, 1);
+
+test.each(["local", "storage"])("a %s size change stops retries and saves only when local", async (source) => {
+  const target = docA[1];
+  if (!target) throw new Error("Missing doc block");
+  const key = keyOf("docs", "a.md");
+  const anchor = { id: `block-${target.id}`, fraction: 0.5 };
+  saveReadingPosition(key, anchor);
+  const { history } = mount();
+  await screen.findByText("Paragraph bbbb");
+  fakeTimers();
+  await go(history, "?tab=docs&doc=a.md&rev=1");
+  await tick(restoreDelays[1]);
+  expect(pane().scrollTop).toBe(150);
+  const text = screen.getByText(target.text).firstChild;
+  const app = pane().closest<HTMLElement>(".em-app");
+  const proseSize = () => app?.style.getPropertyValue("--reader-prose-size");
+  expect(proseSize()).toBe("16px");
+  const textTop = () => (proseSize() === "18px" ? 175 : 150) - pane().scrollTop;
+  mockTextRows((node) => (node === text ? [{ start: 0, top: textTop() }] : []));
+  act(() => {
+    if (source === "local") layoutStore.update({ proseSize: 18 });
+    else {
+      localStorage.setItem(layoutKey, JSON.stringify({ ...layoutStore.getSnapshot(), proseSize: 18 }));
+      window.dispatchEvent(new StorageEvent("storage", { key: layoutKey, storageArea: localStorage }));
+    }
+  });
+  expect(textTop()).toBe(0);
+  await tick(restoreDelays.at(-1) ?? 0);
+  expect(pane().scrollTop).toBe(175);
+  expect(loadReadingPosition(key)).toEqual(source === "local" ? { ...anchor, fraction: 0.75 } : anchor);
+});
 
 test("single-pane Writeup, Docs, Writeup keeps and restores the Writeup entry through a clamp scroll", async () => {
   width = 1280;

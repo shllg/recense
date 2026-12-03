@@ -39,16 +39,16 @@ to it. Any change here needs `recense-security-reviewer`.
 - `recense:goto` carries only a declared heading and is posted only to a ready frame that has not
   navigated away. `recense:position` is accepted only from the current trusted frame after its
   ready, parsed with zod, with a declared heading and a fraction in [0, 1].
-- `recense:layout` carries `wide`, a boolean from the app's 768px breakpoint, and goes first to each
-  ready frame. For a frame in recense's look it also carries the View menu's `width` (`comfortable`,
-  `wide` or `narrow`), `prose` (15 to 18) and `code` (12 to 15), all three or none; a message
-  with only some of them, or any invalid, is ignored whole, `wide` included. The bridge checks
-  each against that list and sets only `data-recense-layout` (`wide` or `narrow`),
-  `data-recense-width`, `data-recense-prose` and `data-recense-code` on the root, and their `data-emend-*`
-  twins for pages styled before the rename. When they change while
-  a pinned position still holds (every `recense:goto` pins, and so does the bridge's own return after
-  a layout change) or the reading heading's scroll path is scrolled, it returns to the same declared
-  heading and fraction; a doc with nothing scrolled and no pin stays where it is.
+- `recense:layout` goes first to each ready frame. `wide` is the app's 768px breakpoint boolean.
+  Only recense's look gets the View menu's `width` (`comfortable`, `wide`, `narrow`), `prose` (15 to 18)
+  and `code` (12 to 15). The bridge rejects the whole message, `wide` included, for partial or
+  invalid preferences. It sets only root `data-recense-layout` (`wide` or `narrow`), `data-recense-width`,
+  `data-recense-prose`, `data-recense-code` and their pre-rename `data-emend-*` twins.
+  On change, return to a live pin's heading and fraction. A `recense:goto` or layout return pins
+  only if the frame and heading are laid out after reveal. A clamped landing keeps the target.
+  With no live pin, hold reading-line text or an element only on a scrolled rendered path. If the
+  hold fails, return to the old heading and fraction. With no anchor, return only if the heading's
+  rendered path was scrolled before the change. An unpinned, unscrolled doc stays put.
 - `recense:theme` carries only `mode` and theme colours to a ready frame in recense's look that has not
   navigated away; a light-only frame receives only `light`. The content path's `theme` query picks
   one of two fixed start tags, never writes the raw query and never overrides a light-only doc.

@@ -1418,13 +1418,22 @@ The bridge accepts layout only from its parent. When `width`, `prose` or `code` 
 three must be present and valid; otherwise it ignores the whole message, `wide` included. It
 sets `data-recense-layout` to `wide` or `narrow` on the root element and, when supplied, sets
 `data-recense-width` to the width name, `data-recense-prose` and `data-recense-code` to the size strings. It sets the same four values under the names from before the rename too (`data-emend-layout`, `-width`, `-prose`, `-code`), because pages that `emend look` styled key their layout rules to them.
-A message without preferences leaves the earlier width and size attributes alone. When these
-attributes change while a pinned position still holds, or any container on the reading heading's
-rendered path is scrolled (a nonzero `scrollTop`), the bridge returns to the same heading and
-fraction. Every `recense:goto` pins its target (a restore, a Contents pick or a `#h-` link), and so
-does the bridge's own return after a layout change; the pin holds until the view moves away from
-where it landed. This includes nested scrollers and a pinned position temporarily clamped to the
-top because the doc fits. A doc with nothing scrolled and no pin stays where it is. recense's look uses these attributes
+A message without preferences leaves the earlier width and size attributes alone.
+When the attributes change, the bridge returns to a live pin's heading and fraction.
+A `recense:goto` (a restore, a Contents pick or a `#h-` link) and a layout return both reveal
+the heading. They pin the target only if the frame and heading are then laid out. A heading that
+stays hidden gets no pin. A scroll limit can clamp the landing. The pin keeps its target until
+the view moves away from that landing.
+
+Without a live pin, the bridge looks for text at the reading line. If no text is near the line,
+it can hold a `video`, `audio`, `picture`, `canvas`, `object` or inline `svg`. A hit on an SVG shape
+holds its nearest `svg`. Other elements qualify only if they have no child elements and no open
+shadow root. A hit between a container's children provides no anchor.
+It holds the anchor only if a container on its rendered path has a nonzero `scrollTop`.
+If the hold fails, the bridge returns to the previous reading heading and fraction, if any.
+If it finds no anchor, it returns there only if the heading's own rendered path was scrolled
+before the change. A found anchor on an unscrolled path gets no correction.
+A doc with nothing scrolled and no pin stays where it is. recense's look uses these attributes
 to match the Markdown reader's layout and sizes. On phones the measure stays 68ch; sizes still
 apply. Until layout arrives, the frame's own width decides.
 

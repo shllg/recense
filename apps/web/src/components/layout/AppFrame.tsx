@@ -17,7 +17,7 @@ import {
 import { type ComponentProps, type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
 import { useAppUpdate } from "../../lib/app-update.ts";
 import { useLayout } from "../../lib/layout.ts";
-import { layoutStore, readingMeasure, useLayoutPreferences } from "../../lib/layout-store.ts";
+import { layoutStore, readingMeasure, useLayoutPreferences, useReadingLayout } from "../../lib/layout-store.ts";
 import { requestPairingFromLink } from "../../lib/pairing-intent.ts";
 import { useRefresh } from "../../lib/refresh.ts";
 import { ShortcutProvider, useRunShortcut } from "../../lib/use-shortcut.tsx";
@@ -46,6 +46,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
   const layout = useLayout();
   const runShortcut = useRunShortcut();
   const preferences = useLayoutPreferences();
+  const reading = useReadingLayout();
   const router = useRouter();
   const toast = useToast();
   const { refresh, busy } = useRefresh();
@@ -192,9 +193,9 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
       className="em-app flex h-dvh min-h-0 flex-col bg-app"
       style={
         {
-          "--reader-prose-size": `${preferences.proseSize}px`,
-          "--reader-measure": readingMeasure[preferences.readingWidth],
-          "--reader-code-size": `${preferences.codePx}px`,
+          "--reader-prose-size": `${reading.proseSize}px`,
+          "--reader-measure": readingMeasure[reading.readingWidth],
+          "--reader-code-size": `${reading.codePx}px`,
         } as CSSProperties
       }
     >

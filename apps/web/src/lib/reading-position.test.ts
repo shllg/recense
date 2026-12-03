@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mockTextRows } from "../test/text-rows.ts";
 import {
   applyAnchor,
+  captureTextAnchor,
   findAnchor,
   loadReadingPosition,
   readingCap,
@@ -153,6 +155,105 @@ test("applying a missing anchor changes nothing", () => {
   expect(applyAnchor(scroller, { id: "block-gone", fraction: 0.5 })).toBeUndefined();
   expect(scroller.scrollTop).toBe(0);
 });
+
+test("the reading line holds a character in the second paragraph even with caret hit testing unavailable", () => {
+  const scroller = scene({}, 75);
+  const block = document.createElement("blockquote");
+  block.id = "block-quote";
+  scroller.append(block);
+  const first = document.createElement("p");
+  const second = document.createElement("p");
+  first.textContent = "First paragraph";
+  second.textContent = "A  B      C";
+  block.append(first, second);
+  let reflowed = false;
+  vi.spyOn(block, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 50 - scroller.scrollTop, 200, reflowed ? 400 : 300),
+  );
+  mockTextRows((node) => {
+    const blockTop = block.getBoundingClientRect().top;
+    if (node === first.firstChild) return [{ start: 0, top: blockTop }];
+    const top = blockTop + (reflowed ? 65 : 45);
+    return [
+      { start: 0, top },
+      { start: 1, top: top + 20 },
+      ...(reflowed ? [{ start: 3, top: top + 40 }] : []),
+      { start: 10, top: top + (reflowed ? 60 : 40) },
+    ];
+  });
+  const hit = () => {
+    throw new Error("Reading text must be measured inside the block");
+  };
+  for (const api of ["caretPositionFromPoint", "caretRangeFromPoint"])
+    Object.defineProperty(document, api, { configurable: true, value: hit });
+  try {
+    const restore = captureTextAnchor(scroller, { id: block.id, fraction: 0.25 });
+    reflowed = true;
+    expect(restore?.()).toBe(true);
+    // B moved down 40px. The old block fraction would scroll to 100 instead.
+    expect(scroller.scrollTop).toBe(115);
+    expect(vi.mocked(Range.prototype.getBoundingClientRect).mock.contexts.at(-1)?.toString()).toBe("B");
+  } finally {
+    Reflect.deleteProperty(document, "caretPositionFromPoint");
+    Reflect.deleteProperty(document, "caretRangeFromPoint");
+  }
+});
+
+test.each([
+  { below: 63, shift: 40 },
+  { below: 67, shift: 20 },
+])("the nearest row skips popovers and prefers the row above a tie (below=$below)", ({ below, shift }) => {
+  const scroller = scene({ "block-a": 0 }, 25);
+  const block = scroller.children[0] as HTMLElement;
+  const popover = document.createElement("span");
+  popover.dataset.readingThreadPopover = "";
+  popover.textContent = "Thread";
+  const aboveText = document.createTextNode("Above");
+  const belowText = document.createTextNode("Below");
+  block.append(popover, aboveText, belowText);
+  let reflowed = false;
+  mockTextRows((node) => {
+    if (node === popover.firstChild) return [{ start: 0, top: 50 }];
+    const top = node === aboveText ? 17 + (reflowed ? 20 : 0) : below + (reflowed ? 40 : 0);
+    return [{ start: 0, top }];
+  });
+  const restore = captureTextAnchor(scroller, { id: block.id, fraction: 0.25 });
+  reflowed = true;
+  expect(restore?.()).toBe(true);
+  expect(scroller.scrollTop).toBe(25 + shift);
+});
+
+test("a frame container without text and a block with only distant text have no text anchor", () => {
+  const scroller = scene({ "html-doc-page": 0 }, 25);
+  const block = scroller.children[0] as HTMLElement;
+  const anchor = { id: block.id, fraction: 0.25 };
+  block.append(document.createElement("iframe"));
+  expect(captureTextAnchor(scroller, anchor)).toBeUndefined();
+  block.replaceChildren("Far below", document.createElement("br"), "Farther below");
+  mockTextRows(() => [{ start: 0, top: 147 }]);
+  expect(captureTextAnchor(scroller, anchor)).toBeUndefined();
+  expect(Range.prototype.getClientRects).toHaveBeenCalledTimes(1);
+});
+
+test.each(["removed", "moved outside the block", "moved into a popover", "hidden"])(
+  "a %s text anchor defers to the block",
+  (state) => {
+    const scroller = scene({ "block-a": 0 }, 25);
+    const block = scroller.children[0] as HTMLElement;
+    const text = document.createTextNode("A short passage");
+    block.append(text);
+    let rows = [{ start: 0, top: 50 }];
+    mockTextRows(() => rows);
+    const restore = captureTextAnchor(scroller, { id: block.id, fraction: 0.25 });
+    expect(restore).toBeTypeOf("function");
+    if (state === "removed") text.remove();
+    if (state === "moved outside the block") scroller.append(text);
+    if (state === "moved into a popover") block.dataset.readingThreadPopover = "";
+    rows = state === "hidden" ? [] : [{ start: 0, top: 120 }];
+    expect(restore?.()).toBe(false);
+    expect(scroller.scrollTop).toBe(25);
+  },
+);
 
 test("restore rejects an arbitrary hash even if that element exists", () => {
   const scroller = scene({ "user-content-x": 100 }, 0);

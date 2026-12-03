@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { mockTextRows } from "../test/text-rows.ts";
 import {
   createLayoutStore,
   defaultLayout,
@@ -10,6 +11,7 @@ import {
   setChangeLevel,
   tabsDefaultKey,
   useChangeLevel,
+  useReadingLayout,
 } from "./layout-store.ts";
 
 beforeEach(() => localStorage.clear());
@@ -121,6 +123,155 @@ test.each(["local", "storage", "storage after a snapshot read"])(
     }
   },
 );
+
+type ReadingField = "proseSize" | "codePx" | "readingWidth";
+function ReadingLayoutReader({ field, onRender }: { field: ReadingField; onRender?: () => void }) {
+  const layout = useReadingLayout();
+  onRender?.();
+  return (
+    <div data-reading-scroll>
+      <div id="block-seed" data-block-id="seed">
+        {layout[field]}
+      </div>
+    </div>
+  );
+}
+
+describe.each(["local", "storage", "storage after a snapshot read"])("%s layout changes", (source) => {
+  test.each([
+    ["proseSize", 18],
+    ["codePx", 15],
+    ["readingWidth", "wide"],
+  ] as const)("%s keeps the subscriber's reading anchor", (field, value) => {
+    render(<ReadingLayoutReader field={field} />);
+    const previous = layoutStore.getReadingLayout();
+    const block = screen.getByText(String(previous[field]));
+    const pane = block.parentElement as HTMLElement;
+    pane.scrollTop = 180;
+    vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => {
+      const offset = block.textContent === String(value) ? 220 : 160;
+      return new DOMRect(0, offset - pane.scrollTop, 200, 50);
+    });
+    const patch = { [field]: value };
+    act(() => {
+      if (source === "local") layoutStore.update(patch);
+      else {
+        localStorage.setItem(layoutKey, JSON.stringify({ ...layoutStore.getSnapshot(), ...patch }));
+        if (source === "storage after a snapshot read") {
+          expect(layoutStore.getSnapshot()[field]).toBe(value);
+          const unsubscribe = layoutStore.subscribe(() => {});
+          try {
+            expect(layoutStore.getReadingLayout()).toBe(previous);
+            expect(block.textContent).toBe(String(defaultLayout[field]));
+          } finally {
+            unsubscribe();
+          }
+        }
+        window.dispatchEvent(new StorageEvent("storage", { key: layoutKey, storageArea: localStorage }));
+      }
+    });
+    expect(screen.getByText(String(value))).toBe(block);
+    expect(block.getBoundingClientRect().top).toBe(-20);
+  });
+});
+
+test("a size change emits the capture event only after a block hold", () => {
+  render(<ReadingLayoutReader field="proseSize" />);
+  const block = screen.getByText("16");
+  const pane = block.parentElement as HTMLElement;
+  const captures: number[] = [];
+  pane.addEventListener("recense:capture-reading-position", () => captures.push(pane.scrollTop));
+  vi.spyOn(block, "getBoundingClientRect").mockImplementation(() => {
+    const top = block.textContent === "18" ? 60 : 40;
+    return new DOMRect(0, top - pane.scrollTop, 200, 100);
+  });
+  act(() => layoutStore.update({ proseSize: 18 }));
+  expect(captures).toEqual([]);
+  pane.scrollTop = 80;
+  act(() => layoutStore.update({ proseSize: 16 }));
+  expect(captures).toEqual([60]);
+});
+
+test.each([
+  { name: "prose size", patch: { proseSize: 18 }, textHold: true },
+  { name: "code size", patch: { codePx: 15 }, textHold: true },
+  { name: "reading width", patch: { readingWidth: "wide" }, textHold: true },
+  { name: "unmeasurable text", patch: { proseSize: 18 }, textHold: false },
+  { name: "Changes level switch", patch: { changes: "off", proseSize: 18 }, textHold: false },
+] as const)("uneven reflow inside a blockquote uses the expected anchor for $name", ({ name, patch, textHold }) => {
+  const { container } = render(
+    <div data-reading-scroll>
+      <blockquote id="block-quote" data-block-id="quote">
+        <p>First paragraph wraps.</p>
+        <p>Second paragraph stays short.</p>
+        <aside data-reading-thread-popover>Thread</aside>
+      </blockquote>
+    </div>,
+  );
+  const block = container.querySelector("blockquote");
+  const pane = block?.parentElement;
+  const text = screen.getByText("Second paragraph stays short.").firstChild;
+  if (!block || !pane || !text) throw new Error("Missing blockquote fixture");
+  const store = createLayoutStore();
+  // The first paragraph gains 120px during the update. The second keeps its 152px height.
+  let firstHeight = 88;
+  const unsubscribe = store.subscribe(() => {
+    firstHeight = 208;
+  });
+  const gap = name === "reading width" ? 8 : 0;
+  const start = firstHeight - gap;
+  pane.scrollTop = start;
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 100, 200, 400));
+  vi.spyOn(block, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(40, 100 - pane.scrollTop, 200, firstHeight + 152),
+  );
+  const textTop = () => block.getBoundingClientRect().top + firstHeight;
+  mockTextRows((node) => {
+    if (name === "unmeasurable text") return [];
+    return [{ start: 0, top: node === text ? textTop() : block.getBoundingClientRect().top }];
+  });
+  try {
+    act(() => store.update(patch));
+    if (textHold) expect(textTop()).toBe(100 + gap);
+    else {
+      if (name === "Changes level switch") expect(Range.prototype.getClientRects).not.toHaveBeenCalled();
+      expect(pane.scrollTop).toBe(start * 1.5);
+      expect(textTop()).toBeGreaterThan(100 + gap);
+    }
+  } finally {
+    unsubscribe();
+  }
+});
+
+test("an unrelated update preserves the reading layout and skips its subscribers' renders", () => {
+  const rendered = vi.fn();
+  render(<ReadingLayoutReader field="proseSize" onRender={rendered} />);
+  const previous = layoutStore.getReadingLayout();
+  rendered.mockClear();
+  act(() => layoutStore.update({ wrap: true }));
+  expect(layoutStore.getReadingLayout()).toBe(previous);
+  expect(rendered).not.toHaveBeenCalled();
+});
+
+test("a disconnected reading layout follows the snapshot and reconciles on first subscription", () => {
+  const store = createLayoutStore();
+  localStorage.setItem(layoutKey, JSON.stringify({ ...defaultLayout, proseSize: 17 }));
+  store.getSnapshot();
+  const layout = store.getReadingLayout();
+  expect(layout.proseSize).toBe(17);
+  expect(store.getReadingLayout()).toBe(layout);
+
+  localStorage.setItem(layoutKey, JSON.stringify({ ...defaultLayout, proseSize: 18 }));
+  store.getSnapshot();
+  const listener = vi.fn();
+  const unsubscribe = store.subscribeReading(listener);
+  try {
+    expect(listener).toHaveBeenCalledOnce();
+    expect(store.getReadingLayout().proseSize).toBe(18);
+  } finally {
+    unsubscribe();
+  }
+});
 
 test("empty storage starts at Narrow, persists it and returns to Narrow after removal", () => {
   const store = createLayoutStore();

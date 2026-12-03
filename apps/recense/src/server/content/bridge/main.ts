@@ -33,7 +33,16 @@ import { collectStructure } from "./headings.ts";
 import { imageGallery } from "./images.ts";
 import { issueLinks, linkIssues } from "./issues.ts";
 import { captureSelection, clearPick, commenting, listenForPicks, syncStop } from "./pick.ts";
-import { goTo, holdPosition, onScroll, releasePin, schedulePosition, scroll, scrollTo } from "./position.ts";
+import {
+  goTo,
+  holdLayoutPosition,
+  holdPosition,
+  onScroll,
+  releasePin,
+  schedulePosition,
+  scroll,
+  scrollTo,
+} from "./position.ts";
 import { clearSelection, highlight, ranges } from "./selection.ts";
 import { theme } from "./theme.ts";
 
@@ -67,9 +76,11 @@ listen(window, "message", (event) => {
     // legacy twin: remove with the emend alias. A page that emend look styled keys its layout rules to these.
     for (const [name, value] of [...attributes]) attributes.push([name.replace("data-recense-", "data-emend-"), value]);
     const changed = attributes.some(([name, value]) => elementCall("getAttribute", root, name) !== value);
-    holdPosition(() => {
+    const change = () => {
       for (const [name, value] of attributes) elementCall("setAttribute", root, name, value);
-    }, changed);
+    };
+    if (changed) holdLayoutPosition(change);
+    else holdPosition(change, false);
   } else if (data.type === "recense:changed") changed(data);
   else if (data.type === "recense:diagram") {
     placeDiagram(data);
