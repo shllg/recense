@@ -1,6 +1,6 @@
 import type { ChangeLevel } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
-import { setDescription } from "./description.ts";
+import { type DescriptionPart, setDescriptions } from "./description.ts";
 import { type Diagram, diagrams } from "./diagram-source.ts";
 import {
   body,
@@ -11,6 +11,7 @@ import {
   elementCall,
   getComputedStyle,
   htmlElement,
+  important,
   integer,
   laidOut,
   localName,
@@ -22,7 +23,6 @@ import {
   scroller,
   shown,
   styleCall,
-  styleOf,
   write,
 } from "./dom.ts";
 import { parts } from "./headings.ts";
@@ -85,10 +85,6 @@ let overlay: { host: HTMLElement; shadow: ShadowRoot } | undefined;
 let observer: ResizeObserver | undefined;
 let framePending = false;
 
-function important(element: HTMLElement, properties: Record<string, string>) {
-  const style = styleOf(element);
-  for (const [key, value] of Object.entries(properties)) styleCall("setProperty", style, key, value, "important");
-}
 const blockFlow = new Set(["block", "flow-root", "list-item", "inline-block", "table-cell", "table-caption"]);
 const flowNames = new Set(["ul", "ol", "menu", "dl", "blockquote", "figure", "fieldset", "details"]);
 const parentOf = (el: Element): Element | null => nodeValue("parentElement", el);
@@ -280,15 +276,15 @@ function labelSpan(run: Run) {
   return label;
 }
 
-function clearLabel(run: Run) {
+function clearLabel(run: Run, updates: DescriptionPart[]) {
   if (run.descriptionSite) {
-    setDescription(run.descriptionSite, run);
+    updates.push({ site: run.descriptionSite, source: run });
     run.descriptionSite = undefined;
   }
   if (run.label) elementCall("remove", run.label);
   run.label = undefined;
 }
-function placeLabels(batch: Run[]) {
+function placeLabels(batch: Run[], updates: DescriptionPart[]) {
   const view = geometry();
   const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
   const placements = batch.map((run) => {
@@ -305,7 +301,7 @@ function placeLabels(batch: Run[]) {
     if (!parent) continue;
     if (level === "quiet") {
       run.descriptionSite = parent;
-      setDescription(parent, run, revisionText(run));
+      updates.push({ site: parent, source: run, text: revisionText(run) });
       continue;
     }
     const host = createElement("div");
@@ -534,7 +530,8 @@ function observe(el: Element | null, delta: 1 | -1) {
   }
 }
 function applyChanged() {
-  for (const run of runs) clearLabel(run);
+  const updates: DescriptionPart[] = [];
+  for (const run of runs) clearLabel(run, updates);
   if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
   observed.clear();
   if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
@@ -544,9 +541,10 @@ function applyChanged() {
   runs = [];
   markedDiagrams.clear();
   panes.clear();
-  if (!keptMarks.length || level === "off") return;
+  if (!keptMarks.length || level === "off") return setDescriptions(updates);
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
-  placeLabels(runs);
+  placeLabels(runs, updates);
+  setDescriptions(updates);
   overlay ??= createOverlay();
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
@@ -569,12 +567,14 @@ export function diagramChanged(diagram: Diagram) {
     const { run, target } = marked;
     const previous = target.element;
     const previousPane = target.pane;
-    clearLabel(run);
+    const updates: DescriptionPart[] = [];
+    clearLabel(run, updates);
     target.element = element;
     target.pane = marked.alternatePane;
     marked.alternatePane = previousPane;
     if (target.flow === previous) target.flow = element;
-    placeLabels([run]);
+    placeLabels([run], updates);
+    setDescriptions(updates);
     if (level === "quiet") {
       quietTargets.delete(previous);
       quietTargets.set(element, run);

@@ -9,6 +9,7 @@ import {
   onChangeScroll,
   resumeChangeFocus,
 } from "./changes.ts";
+import { descriptionSpans } from "./description.ts";
 import { diagrams } from "./diagram-source.ts";
 import { checkDiagramModes, placeDiagram, scanDiagrams } from "./diagrams.ts";
 import {
@@ -131,7 +132,7 @@ function fragmentTarget(fragment: string, link: Element) {
   for (const tree of roots) {
     const prototype = tree === document ? window.Document.prototype : window.DocumentFragment.prototype;
     const target = dom(prototype, "getElementById", tree as Document | DocumentFragment, fragment);
-    if (target) return target;
+    if (target && !descriptionSpans.has(target)) return target;
   }
   for (const tree of roots) {
     const prototype = tree === document ? window.Document.prototype : window.DocumentFragment.prototype;

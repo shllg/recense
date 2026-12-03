@@ -1,6 +1,6 @@
 import { FRAME_LIMITS } from "@recense/contract/rules";
 import { card } from "./card.ts";
-import { setDescription } from "./description.ts";
+import { setPickHint } from "./description.ts";
 import { diagrams } from "./diagram-source.ts";
 import {
   body,
@@ -81,12 +81,12 @@ function setStop(next?: HTMLElement) {
   if (stop === next) return;
   if (stop) {
     elementCall("removeAttribute", stop, "tabindex");
-    setDescription(stop, "pick");
+    setPickHint(stop);
   }
   stop = next;
   if (stop) {
     elementCall("setAttribute", stop, "tabindex", "0");
-    setDescription(stop, "pick", hint);
+    setPickHint(stop, hint);
   }
 }
 
@@ -175,7 +175,7 @@ export function commenting(data: Record<string, unknown>) {
   key = data.key;
   hint = nextHint;
   if (enabled === data.enabled) {
-    if (stop) setDescription(stop, "pick", hint);
+    if (stop) setPickHint(stop, hint);
     return;
   }
   enabled = data.enabled;

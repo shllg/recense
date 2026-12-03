@@ -141,8 +141,7 @@ export const ParentToFrame = empty
       enabled: modifier,
       key: commentKey.nullable(),
       hint: FileView.shape.mediaType
-        .min(1)
-        .max(FRAME_LIMITS.commentHintChars)
+        .refine((hint) => hint.length >= 1 && hint.length <= FRAME_LIMITS.commentHintChars)
         .regex(/^[^\p{Cc}]+$/u),
     }),
   )

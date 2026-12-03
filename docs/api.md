@@ -1363,11 +1363,12 @@ scroll requests; saving a comment requires the reviewer's explicit action.
 After layout on each ready, and whenever the setting changes, the parent sends
 `{ type: "recense:commenting", enabled: boolean, key, hint }`. The bridge starts disabled.
 The plain-text hint is 1 to 200 UTF-16 code units and contains no control characters.
-The bridge adds it to the paragraph stop's `aria-description` after the doc's own description.
-If `aria-describedby` names elements in the doc, the bridge uses their text in id order for
-the doc's description. It collapses whitespace in each text and joins them with a space.
-It removes `aria-describedby` while the hint is present. When the stop moves or commenting ends,
-it restores both original attributes unless a quiet change still uses the paragraph.
+If the paragraph stop has a non-blank `aria-describedby`, the bridge appends a space and the id
+of its own hidden span outside `body`. The span holds only recense's change text and hint. The
+browser resolves the doc's references. The bridge never reads their text. On other paragraphs,
+it appends the hint to `aria-description` after the doc's description and any change text.
+When the hint and the last quiet change are gone, it restores the original attribute exactly
+and removes its span, if present.
 The bridge also accepts the older message with no hint.
 Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
 Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
@@ -1507,11 +1508,11 @@ bar is 1 px wide at 55% opacity. Hovering over a target with a fine pointer, foc
 it or tapping it shows a 16 px tall revision label with an opaque background in the overlay at
 the run's top edge, inside the viewport. The label hides when the fine pointer or focus leaves
 the run, on a tap elsewhere, on frame window blur and on `recense:clear-selection`. Interactive controls
-and taps ending a text selection keep their usual behaviour. Quiet gives assistive technology
-`Changed in revision N` through `aria-description` on the run's label site and adds no element
-to the doc's content. The doc's own description comes first and the paragraph pick hint comes
-last. As with the hint, the bridge folds in text from elements named by `aria-describedby`
-and removes that attribute. It restores both original attributes when the last change and hint are gone.
+and taps ending a text selection keep their usual behaviour. Quiet adds `Changed in revision N`
+to the run's label site. If the site has a non-blank `aria-describedby`, the bridge appends the
+id of its own hidden span outside `body`. It writes only the change texts and then the paragraph
+hint into that span. Otherwise it appends the same texts to the doc's `aria-description`. After
+the last change and hint are gone, it restores the original attribute exactly and removes its span.
 Off retains the marks and draws nothing.
 
 Switching levels holds the text nearest the reading line, or the element at the line when no text

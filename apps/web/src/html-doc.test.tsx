@@ -1082,6 +1082,13 @@ test("frame comment messages enforce exact fields and span limits", () => {
     expect(FrameToParent.safeParse({ type: "recense:pick", ...anchor, ...invalid }).success).toBe(false);
 });
 
+test("the parent counts paragraph hints in UTF-16 code units", () => {
+  const hint = String.fromCodePoint(0x1f33f).repeat(100);
+  const message = { ...commenting(true), hint };
+  expect(ParentToFrame.parse(message)).toEqual(message);
+  expect(ParentToFrame.safeParse({ ...message, hint: `${hint}a` }).success).toBe(false);
+});
+
 test("layout messages accept exactly the legacy shape or all three valid preferences", () => {
   const full = { type: "recense:layout", wide: true, width: "comfortable", prose: 16, code: 13 };
   for (const wide of [true, false]) {
