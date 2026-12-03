@@ -325,7 +325,7 @@ export async function publishCommand(
       );
     }
   }
-  for (const line of quoteNotices(manifest.writeup?.newInRevision, result.data.unmatchedQuotes)) io.stderr(line);
+  for (const line of quoteNotices(manifest.writeup?.newInRevision, result.data.unmatchedQuotes)) io.stderr(`${line}\n`);
   io.stderr(`recense: published revision ${result.data.revision}: ${escapeReference(result.data.url)}\n`);
   if (target.via === "direct")
     io.stderr(

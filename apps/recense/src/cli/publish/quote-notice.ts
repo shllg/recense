@@ -10,6 +10,7 @@ function excerpt(value: string): string {
   return `"${escapeReference(short)}"`;
 }
 
+/** Returns notice lines without trailing newlines. */
 export function quoteNotices(items: NewInRevisionItem[] | undefined, indexes: number[] | undefined): string[] {
   if (!items || !indexes?.length) return [];
   const missed = new Set(indexes);
@@ -20,7 +21,7 @@ export function quoteNotices(items: NewInRevisionItem[] | undefined, indexes: nu
     if (item.topic !== undefined) fallback = `in topic ${item.topic}; the line jumps to the topic instead`;
     else if (item.section !== undefined) fallback = `in section ${item.section}; the line jumps to the section instead`;
     const path = `writeup.newInRevision.${index}`;
-    lines.push(`recense: ${path} ${excerpt(item.text)}: quote ${excerpt(item.quote)} matches no block ${fallback}\n`);
+    lines.push(`recense: ${path} ${excerpt(item.text)}: quote ${excerpt(item.quote)} matches no block ${fallback}`);
   }
   return lines;
 }
