@@ -2,11 +2,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { applyFixture, MACHINE_PUBLISH_ORDER, MACHINES, REMOTE_URL, smallReview } from "./content.ts";
-import { assertSealedPaths, canonicalPath, childEnvironment } from "./safety.ts";
+import { assertSealedPaths, canonicalPath, childEnvironment, inside } from "./safety.ts";
 import { createEnvironmentFolders, type createSealedLifecycle, gitConfigText } from "./sealed.ts";
 
 interface MachineContext {
-  sealed: ReturnType<typeof createSealedLifecycle>;
+  sealed: Pick<ReturnType<typeof createSealedLifecycle>, "pairingLink" | "run" | "git">;
   entry: string;
   sealedRoot: string;
   tmpDir: string;
@@ -30,13 +30,18 @@ export async function attachMachines({
   sealed, entry, sealedRoot, tmpDir, realStateDirs, hubEnv, origin, identity, hubRepo, hubNotes, fixturesDir,
 }: MachineContext): Promise<void> {
   const commands = new Map<string, { env: Record<string, string>; review: PublishCommand; pub: PublishCommand }>();
+  const machinesRoot = join(sealedRoot, "machines");
+  mkdirSync(machinesRoot, { mode: 0o700 });
   for (const { id, name, review, pub } of MACHINES) {
     step(`attaching ${name}`);
-    const machineRoot = join(sealedRoot, "machines", name);
+    const machineRoot = join(machinesRoot, name);
+    mkdirSync(machineRoot, { mode: 0o700 });
     const env = childEnvironment(machineRoot, process.platform);
-    createEnvironmentFolders(env);
     const recenseHome = env.RECENSE_HOME as string;
     assertSealedPaths({ root: sealedRoot, tmpDir, recenseHome, realStateDirs }, canonicalPath);
+    if (!inside(canonicalPath(sealedRoot), canonicalPath(machineRoot)))
+      throw new Error("The machine directory must resolve inside the sealed root");
+    createEnvironmentFolders(env);
     writeFileSync(env.GIT_CONFIG_GLOBAL as string, gitConfigText(identity));
     writeFileSync(join(recenseHome, "instance.json"), JSON.stringify({ id, name }), { mode: 0o600 });
 

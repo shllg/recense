@@ -17,9 +17,10 @@ import { test, type TestContext } from "node:test";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { BLOCK_SOCKETS, Browser, DESKTOP, Page, PHONE, SOCKET_BLOCKED_URLS } from "./screenshots/browser.ts";
+import { BLOCK_SOCKETS, Browser, DESKTOP, DIAGRAM_DRAWN, Page, PHONE, SOCKET_BLOCKED_URLS } from "./screenshots/browser.ts";
 import { applyFixture, INSTANCE_ID, MACHINES, MAIN_TOPICS, mainWriteup } from "./screenshots/content.ts";
 import { writeImages, writeShotSet } from "./screenshots/images.ts";
+import { attachMachines } from "./screenshots/machines.ts";
 import {
   acceptsLoopbackConnection,
   assertInsideRoot,
@@ -207,6 +208,29 @@ test("filesystem guards resolve symlinks, including ancestors of paths that do n
   assert.throws(() => canonicalPath(join(root, "dangling", "recense")), { code: "ENOENT" });
 });
 
+test("machine setup rejects a machines symlink and checks paths before populating the machine directory", async (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), "recense-screenshots-machines-"));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const sealedRoot = join(fixture, "sealed");
+  const outside = join(fixture, "outside");
+  mkdirSync(sealedRoot);
+  mkdirSync(outside);
+  const machines = join(sealedRoot, "machines");
+  symlinkSync(outside, machines, "dir");
+  const unexpectedCommand = () => assert.fail("Machine setup reached a command before rejecting unsafe paths");
+  const context = {
+    sealed: { pairingLink: unexpectedCommand, run: unexpectedCommand, git: unexpectedCommand },
+    sealedRoot, tmpDir: fixture, realStateDirs: [outside],
+    entry: "", hubEnv: {}, origin, identity: { name: "", email: "" }, hubRepo: "", hubNotes: "", fixturesDir: "",
+  };
+  await assert.rejects(attachMachines(context), { code: "EEXIST" });
+  assert.deepEqual(readdirSync(outside), []);
+
+  rmSync(machines);
+  await assert.rejects(attachMachines({ ...context, realStateDirs: [sealedRoot] }), /overlaps real recense state/);
+  assert.deepEqual(readdirSync(join(machines, MACHINES[0].name)), []);
+});
+
 test("the port guard rejects the default, invalid ports and a port accepting connections", async () => {
   for (const port of [3636, 0, -1, 65536, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.throws(() => assertSafePort(port));
@@ -374,6 +398,13 @@ test("the screenshot runner's selectors and stored values match the app's source
 
   assert.match(reader, /<dl\s+className="(?:[^"]*\s)?em-needs-you(?:\s[^"]*)?"/);
   assert(runner.includes("dl.em-needs-you"));
+
+  const frameHtml = readFileSync(new URL("../apps/web/mermaid-frame.html", import.meta.url), "utf8");
+  const frame = readFileSync(new URL("../apps/web/mermaid-frame.ts", import.meta.url), "utf8");
+  assert(frameHtml.includes('<div id="diagram"></div>'));
+  assert(frame.includes('document.getElementById("diagram")'));
+  assert(frame.includes("root.append(staging)"));
+  assert(frame.includes("root.replaceChildren(svg)"));
 
   const badge = readFileSync(new URL("../apps/web/src/components/status/OriginBadge.tsx", import.meta.url), "utf8");
   const inbox = readFileSync(new URL("../apps/web/src/routes/inbox.tsx", import.meta.url), "utf8");
@@ -642,6 +673,22 @@ test("configure emulates dark and colorScheme can switch to light", async () => 
   assert.deepEqual(media.map(({ params }) => params), ["dark", "light"].map((value) => ({
     features: [{ name: "prefers-color-scheme", value }],
   })));
+});
+
+test("a diagram is ready only when its final SVG is present and the staging div is gone", () => {
+  const svg = { tag: "svg" };
+  const staging = { tag: "div", children: [svg] };
+  const drawn = (children: { tag: string }[] | null) => {
+    const root = children && {
+      querySelector: (selector: string) => children.find(({ tag }) => selector === `:scope > ${tag}`) ?? null,
+    };
+    const document = { getElementById: (id: string) => id === "diagram" ? root : null };
+    return runInNewContext(DIAGRAM_DRAWN, { document });
+  };
+  assert.equal(drawn([staging]), false);
+  assert.equal(drawn([svg, staging]), false);
+  assert.equal(drawn([svg]), true);
+  assert.equal(drawn(null), false);
 });
 
 test("a light twin settles between dark shots on the same page", async () => {
