@@ -24,6 +24,7 @@ import {
   adjacentInboxRow,
   type InboxKind,
   inboxKindKey,
+  inboxKindOptions,
   inboxSections,
   inboxSequence,
   jumpRows,
@@ -225,11 +226,7 @@ export function Inbox({
               onChange={(value) => {
                 if (value === "" || value === "review" || value === "publish") setKind(value);
               }}
-              options={[
-                { value: "", label: "All" },
-                { value: "review", label: "Reviews" },
-                { value: "publish", label: "Pubs" },
-              ]}
+              options={inboxKindOptions}
             />
           </Tooltip>
         )}
@@ -310,9 +307,11 @@ export function Inbox({
                     >
                       {title}
                     </span>
-                    <span className={cn("ml-1.5 font-normal tabular-nums text-fg-2", group && "shrink-0")}>
-                      {count}
-                    </span>
+                    {list !== "done" && (
+                      <span className={cn("ml-1.5 font-normal tabular-nums text-fg-2", group && "shrink-0")}>
+                        {count}
+                      </span>
+                    )}
                   </>
                 );
                 const headingClass =

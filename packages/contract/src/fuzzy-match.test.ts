@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { fuzzyMatch, fuzzyMatchFields } from "./fuzzy-match.ts";
+import { fuzzyMatch, fuzzyMatchFields, matchItemFields } from "./fuzzy-match.ts";
+import { LIMITS } from "./limits.ts";
 
 test("matches ordered letters with gaps and refuses missing or reversed letters", () => {
   expect(fuzzyMatch("nxtfl", "Next file")).not.toBeNull();
@@ -70,4 +71,14 @@ test("uses only the best matching field for each word", () => {
   const texts = ["Open Files", "Files", "files"];
   expect(fuzzyMatchFields("files", texts)).toBe(fuzzyMatch("files", "Files"));
   expect(fuzzyMatchFields("files", texts.toReversed())).toBe(fuzzyMatch("files", "Files"));
+});
+
+test("item fields share the palette scores and each stops at the title limit", () => {
+  const item = { title: "Changes", origin: { name: "Workshop" }, branch: "issue-17", project: "Atlas" };
+  expect(matchItemFields("chg wrk 17 atls", item)).toBe(
+    fuzzyMatchFields("chg wrk 17 atls", ["Changes", "Workshop", "issue-17", "Atlas"]),
+  );
+  expect(matchItemFields("17", { ...item, branch: null, project: null })).toBeNull();
+  const long = `${"x".repeat(LIMITS.titleChars)}needle`;
+  expect(matchItemFields("needle", { title: long, origin: { name: long }, project: long, branch: long })).toBeNull();
 });

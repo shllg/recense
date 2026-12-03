@@ -1,0 +1,178 @@
+import { randomUUID } from "node:crypto";
+import { DoneView, InboxList, LIMITS } from "@recense/contract";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import * as t from "../../db/schema.ts";
+import { error, mailboxFixture } from "../mailbox/test-support.ts";
+
+let f: Awaited<ReturnType<typeof mailboxFixture>>;
+beforeEach(async () => {
+  f = await mailboxFixture();
+});
+afterEach(async () => {
+  await f.cleanup();
+});
+
+function row(overrides: Partial<typeof t.reviews.$inferInsert> = {}) {
+  const id = randomUUID();
+  return {
+    id,
+    ownerId: f.ownerId,
+    originInstanceId: f.instanceId,
+    reviewKey: id,
+    title: "Synthetic review",
+    state: "settled" as const,
+    updatedAt: f.deps.now(),
+    ...overrides,
+  };
+}
+
+async function seed(rows: ReturnType<typeof row>[]) {
+  await f.db.transaction(async (q) => {
+    for (let start = 0; start < rows.length; start += 100) {
+      const batch = rows.slice(start, start + 100);
+      await q.insert(t.reviews).values(batch);
+      await q
+        .insert(t.revisions)
+        .values(batch.map(({ id, ownerId }) => ({ ownerId, reviewId: id, seq: 1, contentKey: randomUUID() })));
+    }
+  });
+}
+
+async function list(params: Record<string, string> = {}, who: "reviewer" | "foreign" = "reviewer") {
+  const response = await f.request(`/done?${new URLSearchParams(params)}`, "GET", undefined, who);
+  expect(response.status).toBe(200);
+  return DoneView.parse(await response.json());
+}
+
+test("Done pages through timestamp ties and searches and filters beyond the inbox cap", async () => {
+  const machine = { id: randomUUID(), name: "Archive" };
+  const repoId = randomUUID();
+  await f.db.transaction(async (q) => {
+    await q.insert(t.instances).values(machine);
+    await q.insert(t.repos).values({ id: repoId, ownerId: f.ownerId, key: "b".repeat(64), name: "Atlas" });
+  });
+  const recent = Array.from({ length: LIMITS.inboxItems + 1 }, () => row({ project: "Workshop" }));
+  const old = row({
+    title: "Navigation brief",
+    repoId,
+    originInstanceId: machine.id,
+    branch: "issue-739",
+    updatedAt: f.deps.now() - 30 * 86_400_000,
+  });
+  await seed([...recent, old]);
+  await f.db.query((q) =>
+    q.insert(t.revisions).values({
+      ownerId: f.ownerId,
+      reviewId: old.id,
+      seq: 2,
+      contentKey: randomUUID(),
+      writeupEmpty: true,
+    }),
+  );
+
+  const ids = [...recent.map(({ id }) => id).sort(), old.id];
+  const machines = [machine, { id: f.instanceId, name: "Synthetic instance" }];
+  const projects = ["Atlas", "Workshop"];
+  const first = await list();
+  expect(first).toMatchObject({ total: ids.length, more: true, machines, projects });
+  let page = first;
+  for (let offset = 0; offset < ids.length; offset += LIMITS.doneItems) {
+    expect(page.items.map(({ id }) => id)).toEqual(ids.slice(offset, offset + LIMITS.doneItems));
+    expect(page.total).toBe(ids.length);
+    expect(page.more).toBe(offset + LIMITS.doneItems < ids.length);
+    const last = page.items.at(-1);
+    if (!last) throw new Error("Missing cursor row");
+    page = await list({ beforeAt: last.updatedAt, beforeId: last.id });
+  }
+  expect(page).toEqual({ items: [], total: ids.length, more: false, machines, projects });
+  const filters: Record<string, string>[] = [
+    { kind: "publish" },
+    { machine: machine.id },
+    { project: "Atlas" },
+    { q: "nvgt 739 arc atls" },
+  ];
+  for (const filter of filters) {
+    expect(await list(filter)).toEqual({
+      items: [
+        {
+          id: old.id,
+          title: old.title,
+          kind: "publish",
+          state: "settled",
+          origin: machine,
+          project: "Atlas",
+          branch: old.branch,
+          updatedAt: new Date(old.updatedAt).toISOString(),
+          newestRevision: 2,
+        },
+      ],
+      total: 1,
+      more: false,
+      machines,
+      projects,
+    });
+  }
+  expect(await list({ q: "   " })).toEqual(first);
+  expect(await list({ kind: "review", project: "Atlas" })).toEqual({
+    items: [],
+    total: 0,
+    more: false,
+    machines,
+    projects,
+  });
+});
+
+test("Done includes active approvals and excludes open, grouped, binned and foreign items from rows and facets", async () => {
+  const now = f.deps.now();
+  const repoId = randomUUID();
+  const machine = { id: randomUUID(), name: "Synthetic instance" };
+  await f.db.transaction(async (q) => {
+    await q.insert(t.instances).values(machine);
+    await q.insert(t.repos).values({ id: repoId, ownerId: f.ownerId, key: "c".repeat(64), name: ".git" });
+  });
+  const approved = row({ state: "approved", approvedAt: now, repoId, title: "New atlas brief" });
+  const retired = row({ title: "Atlas", project: "Charts", originInstanceId: machine.id, updatedAt: now - 1 });
+  const grouped = row({ project: "Grouped" });
+  const foreign = row({ ownerId: f.otherOwnerId, project: "Foreign" });
+  await seed([
+    approved,
+    retired,
+    grouped,
+    foreign,
+    row({ project: "Open", state: "open" }),
+    row({ project: "Bin", binnedAt: now }),
+  ]);
+  await f.db.transaction(async (q) => {
+    const groupId = randomUUID();
+    await q.insert(t.reviewGroups).values({ id: groupId, ownerId: f.ownerId, name: "Group" });
+    await q.insert(t.reviewGroupMembers).values({ ownerId: f.ownerId, reviewId: grouped.id, groupId });
+    await q.insert(t.revisions).values({
+      ownerId: f.ownerId,
+      reviewId: retired.id,
+      seq: 2,
+      base: "d".repeat(40),
+      writeupEmpty: true,
+      contentKey: randomUUID(),
+    });
+  });
+
+  const inbox = InboxList.parse(await (await f.request("/reviews", "GET")).json());
+  expect(inbox.items.find(({ id }) => id === approved.id)?.list).toBe("active");
+  const done = await list();
+  expect(done.items.map(({ id }) => id)).toEqual([approved.id, retired.id]);
+  expect(done.items[0]).toMatchObject({ state: "approved", project: null });
+  expect(done.items[1]).toMatchObject({ state: "settled", kind: "review", project: "Charts", newestRevision: 2 });
+  expect(done.total).toBe(2);
+  expect(done.machines.map(({ id }) => id)).toEqual([f.instanceId, machine.id].sort());
+  expect(done.projects).toEqual(["Charts"]);
+  expect(await list({ q: "atlas" })).toEqual(done);
+  const other = await list({}, "foreign");
+  expect(other.items.map(({ id }) => id)).toEqual([foreign.id]);
+  expect(other.projects).toEqual(["Foreign"]);
+});
+
+test("Done rejects malformed queries and requires read scope", async () => {
+  for (const query of ["beforeAt=yesterday", "kind=all", "machine=workshop", "q="])
+    await error(await f.request(`/done?${query}`, "GET"), 400, "invalid_request");
+  await error(await f.request("/done", "GET", undefined, "agent"), 403, "forbidden");
+});

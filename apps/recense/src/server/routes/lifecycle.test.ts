@@ -996,3 +996,27 @@ test("a delete answers 204 even when the blob cleanup fails, and logs without co
   }
   await error(await f.request(`/reviews/${reviewId}`, "GET"), 404, "unknown_review");
 });
+
+test("Done uses the last change and retains old pins across window changes", async () => {
+  const now = f.deps.now();
+  const recent = (await publishReview(f, { key: "b" })).reviewId;
+  const older = (await publishReview(f, { key: "c" })).reviewId;
+  const pinned = (await publishReview(f, { key: "d" })).reviewId;
+  for (const id of [recent, older, pinned]) expect((await post(id, "retire", {})).status).toBe(204);
+  await stamp(recent, now - 13 * day);
+  await stamp(older, now - 15 * day);
+  await stamp(pinned, now - 30 * day);
+  expect((await f.request(`/reviews/${pinned}/pin`, "PUT", { pinned: true })).status).toBe(204);
+  const done = async () => (await inbox()).filter((row) => row.list === "done");
+  expect((await done()).map((row) => row.id)).toEqual([recent, pinned]);
+  expect((await done()).at(-1)).toMatchObject({ id: pinned, updatedAt: iso(now - 30 * day), pinnedAt: iso(now) });
+  expect((await f.request("/settings", "PATCH", { doneDays: 15 })).status).toBe(200);
+  expect((await done()).map((row) => row.id)).toEqual([recent, pinned]);
+  expect((await f.request("/settings", "PATCH", { doneDays: 16 })).status).toBe(200);
+  expect((await done()).map((row) => row.id)).toEqual([recent, older, pinned]);
+  // Imported timestamps may run ahead of this server. A zero-length window still holds only pins.
+  await stamp(recent, now + 1000);
+  expect((await f.request("/settings", "PATCH", { doneDays: 0 })).status).toBe(200);
+  expect((await done()).map((row) => row.id)).toEqual([pinned]);
+  expect((await f.request(`/reviews/${recent}`, "GET")).status).toBe(200);
+});

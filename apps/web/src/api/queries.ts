@@ -1,6 +1,8 @@
 import {
   type BinQuery,
   BinView,
+  type DoneQuery,
+  DoneView,
   InboxList,
   ReviewView,
   RevisionView,
@@ -8,7 +10,7 @@ import {
   SettingsView,
   ThemeList,
 } from "@recense/contract";
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { viewedState } from "../lib/viewed-state.ts";
 import { get } from "./client.ts";
 
@@ -69,6 +71,24 @@ export const binQuery = () =>
     getNextPageParam: (page) => {
       const last = page.items.at(-1);
       return page.more && last ? { beforeAt: last.binnedAt, beforeId: last.id } : undefined;
+    },
+  });
+export const doneQuery = (filters: Omit<DoneQuery, "beforeAt" | "beforeId">) =>
+  infiniteQueryOptions({
+    queryKey: ["done", filters],
+    // The full-list facets stay available while the new filter loads.
+    placeholderData: keepPreviousData,
+    initialPageParam: undefined as Pick<DoneQuery, "beforeAt" | "beforeId"> | undefined,
+    queryFn: ({ signal, pageParam }) => {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries({ ...filters, ...pageParam })) {
+        if (value) params.set(key, value);
+      }
+      return get(`/api/v1/done${params.size ? `?${params}` : ""}`, DoneView, signal);
+    },
+    getNextPageParam: (page) => {
+      const last = page.items.at(-1);
+      return page.more && last ? { beforeAt: last.updatedAt, beforeId: last.id } : undefined;
     },
   });
 export const revisionQuery = (id: string, seq: number) =>

@@ -9,6 +9,10 @@ export const MAX_APPROVED_ACTIVE_LIMIT = LIMITS.inboxItems;
 export const ApprovedActiveLimit = z.int().min(0).max(MAX_APPROVED_ACTIVE_LIMIT);
 export type ApprovedActiveLimit = z.infer<typeof ApprovedActiveLimit>;
 
+export const MAX_DONE_DAYS = 365;
+export const DoneDays = z.int().min(0).max(MAX_DONE_DAYS);
+export type DoneDays = z.infer<typeof DoneDays>;
+
 export const SettingSource = z.enum(["default", "file", "override"]);
 export type SettingSource = z.infer<typeof SettingSource>;
 
@@ -143,9 +147,20 @@ export const LimitSetting = z.object({
 });
 export type LimitSetting = z.infer<typeof LimitSetting>;
 
+export const DaysSetting = z.object({
+  value: DoneDays,
+  source: SettingSource,
+  default: DoneDays,
+  file: DoneDays.nullable(),
+  override: DoneDays.nullable(),
+  fileError: z.boolean(),
+});
+export type DaysSetting = z.infer<typeof DaysSetting>;
+
 export const SettingsView = z.object({
   approvedActiveHours: HoursSetting,
   approvedActiveLimit: LimitSetting,
+  doneDays: DaysSetting,
   keys: KeysSetting,
   serverTime: z.iso.datetime(),
 });
@@ -154,6 +169,7 @@ export type SettingsView = z.infer<typeof SettingsView>;
 export const SettingsUpdate = z.strictObject({
   approvedActiveHours: ApprovedActiveHours.nullable().optional(),
   approvedActiveLimit: ApprovedActiveLimit.nullable().optional(),
+  doneDays: DoneDays.nullable().optional(),
   keys: z.partialRecord(ShortcutCommand, z.strictObject({ key: KeyBinding }).nullable()).optional(),
 });
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>;

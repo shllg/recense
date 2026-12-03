@@ -385,5 +385,19 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "CREATE UNIQUE INDEX `viewed_topics_owner_id_unique` ON `viewed_topics` (`owner_id`,`id`);",
       "CREATE UNIQUE INDEX `viewed_topics_owner_review_slug_unique` ON `viewed_topics` (`owner_id`,`review_id`,`slug`);"
     ]
+  },
+  {
+    "tag": "0032_done_days",
+    "when": 1796331394252,
+    "hash": "aee204532bf487332b12107f9d4a6219f14b1c796111cec32263bef74f069a27",
+    "statements": [
+      "PRAGMA foreign_keys=OFF;",
+      "CREATE TABLE `__new_settings` (\n\t`owner_id` text NOT NULL,\n\t`key` text NOT NULL,\n\t`value` text NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tPRIMARY KEY(`owner_id`, `key`),\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tCONSTRAINT \"settings_key_check\" CHECK(\"__new_settings\".\"key\" in ('approvedActiveHours', 'approvedActiveLimit', 'doneDays', 'keys'))\n);",
+      "INSERT INTO `__new_settings`(\"owner_id\", \"key\", \"value\", \"updated_at\") SELECT \"owner_id\", \"key\", \"value\", \"updated_at\" FROM `settings`;",
+      "DROP TABLE `settings`;",
+      "ALTER TABLE `__new_settings` RENAME TO `settings`;",
+      "PRAGMA foreign_keys=ON;",
+      "CREATE INDEX `settings_owner_idx` ON `settings` (`owner_id`);"
+    ]
   }
 ];

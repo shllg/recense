@@ -193,13 +193,15 @@ function inboxItems(): InboxItem[] {
   ];
 }
 
-function expectDivider(title: string, count: number, level: number) {
+function expectDivider(title: string, count: number | null, level: number) {
   const section = screen.getByRole("region", { name: title });
   const heading = within(section).getByRole("heading", { level });
-  expect(heading.textContent).toBe(`${title}${count}`);
-  const countLabel = within(heading).getByText(String(count));
-  for (const name of ["font-normal", "tabular-nums", "text-fg-2"])
-    expect(countLabel.classList.contains(name)).toBe(true);
+  expect(heading.textContent).toBe(`${title}${count ?? ""}`);
+  if (count !== null) {
+    const countLabel = within(heading).getByText(String(count));
+    for (const name of ["font-normal", "tabular-nums", "text-fg-2"])
+      expect(countLabel.classList.contains(name)).toBe(true);
+  }
   const line = heading.querySelector('span[aria-hidden="true"].h-px');
   expect(line).not.toBeNull();
   expect(line?.classList.contains("flex-1")).toBe(true);
@@ -227,7 +229,7 @@ test.each([false, true])(
     const level = compact ? 3 : 2;
     expectDivider("Active", 5, level);
     expectDivider("Snoozed", 1, level);
-    expectDivider("Done", 1, level);
+    expectDivider("Done", null, level);
     const active = within(screen.getByRole("region", { name: "Active" }));
     expect(active.getAllByRole("link").map((link) => link.getAttribute("data-inbox-row"))).toEqual(
       inbox.slice(0, 5).map((entry) => entry.id),
@@ -238,7 +240,7 @@ test.each([false, true])(
       ["Done", "Retired review"],
     ] as const) {
       const section = within(screen.getByRole("region", { name: title }));
-      const toggle = section.getByRole("button", { name: `${title} 1` });
+      const toggle = section.getByRole("button", { name: title === "Done" ? title : `${title} 1` });
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
       expect(section.queryByRole("link")).toBeNull();
       fireEvent.click(toggle);
@@ -258,7 +260,7 @@ test.each([false, true])(
     } else {
       fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "review" } });
       for (const title of ["Snoozed", "Done"]) {
-        expectDivider(title, 1, level);
+        expectDivider(title, title === "Done" ? null : 1, level);
         expect(within(screen.getByRole("region", { name: title })).queryByRole("button")).toBeNull();
         expect(within(screen.getByRole("region", { name: title })).getByRole("link")).toBeTruthy();
       }
@@ -266,14 +268,14 @@ test.each([false, true])(
   },
 );
 
-test("the inbox shows Active, Snoozed and Done in order with counts, wake times and collapsed Snoozed and Done", async () => {
+test("the inbox shows Active, Snoozed and Done in order with wake times and no count on Done", async () => {
   vi.useFakeTimers({ toFake: ["Date", "performance"] });
   vi.setSystemTime(new Date("2026-11-04T12:00:00.000Z"));
   inbox = inboxItems();
   mount();
   await screen.findByRole("link", { name: /Active one/ });
   const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
-  expect(headings).toEqual(["Active2", "Snoozed2", "Done2"]);
+  expect(headings).toEqual(["Active2", "Snoozed2", "Done"]);
   const snoozed = screen.getByRole("button", { name: /Snoozed/ });
   expect(snoozed.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("link", { name: /Snoozed/ })).toBeNull();
@@ -368,7 +370,7 @@ test("j and k skip folded Active and move between the other open sections", asyn
   mount();
   fireEvent.click(await screen.findByRole("button", { name: "Active 2" }));
   fireEvent.click(screen.getByRole("button", { name: "Snoozed 2" }));
-  fireEvent.click(screen.getByRole("button", { name: "Done 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   for (const [key, title] of [
     ["j", "Snoozed timed"],
     ["j", "Snoozed revision"],
@@ -389,7 +391,7 @@ test("Snoozed starts collapsed with its count and toggles independently of Done"
   inbox = inboxItems();
   mount();
   const snoozed = await screen.findByRole("button", { name: "Snoozed 2" });
-  const done = screen.getByRole("button", { name: "Done 2" });
+  const done = screen.getByRole("button", { name: "Done" });
   expect(snoozed.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByRole("link", { name: /Snoozed/ })).toBeNull();
   expect(done.getAttribute("aria-expanded")).toBe("false");
@@ -529,9 +531,9 @@ test.each([
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["inbox"] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["review", id] });
     expect(screen.getByText("No active reviews.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Done 1" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByRole("link", { name: /Recently approved/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(
       within(screen.getByRole("region", { name: "Done" })).getByRole("link", { name: /Recently approved/ }),
     ).toBeTruthy();
@@ -587,8 +589,8 @@ test("an accepted approval expires even when every following inbox refetch fails
   await tick(501);
   await tick();
   expect(screen.getByText("No active reviews.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Done 1" }).getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
+  expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   const done = within(screen.getByRole("region", { name: "Done" })).getByRole("link", { name: /Synthetic review/ });
   expectDimmed(done);
   expect(within(done).getByText("Approved")).toBeTruthy();
@@ -633,7 +635,7 @@ test("an approval that expires while refetches fail joins Done in updatedAt and 
   await tick();
   expect(screen.getByText("Could not load reviews.")).toBeTruthy();
   expect(screen.getByText("No active reviews.")).toBeTruthy();
-  const toggle = screen.getByRole("button", { name: "Done 4" });
+  const toggle = screen.getByRole("button", { name: "Done" });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(toggle);
   const done = within(screen.getByRole("region", { name: "Done" }));
@@ -679,8 +681,8 @@ test("an approval expires on monotonic time after the wall clock moves back and 
   expect(performance.now() - monotonic).toBe(remaining + 500);
   expect(client.getQueryData<InboxData>(["inbox"])).toEqual(cached);
   expect(screen.getByText("No active reviews.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Done 1" }).getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
+  expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(
     within(screen.getByRole("region", { name: "Done" })).getByRole("link", { name: /Recently approved/ }),
   ).toBeTruthy();
@@ -700,8 +702,8 @@ test("an approval expires at the next minute tick after sleep even when refetche
   expect(performance.now() - monotonic).toBe(60_000);
   expect(client.getQueryData<InboxData>(["inbox"])).toEqual(cached);
   expect(screen.getByText("No active reviews.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Done 1" }).getAttribute("aria-expanded")).toBe("false");
-  fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
+  expect(screen.getByRole("button", { name: "Done" }).getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(
     within(screen.getByRole("region", { name: "Done" })).getByRole("link", { name: /Recently approved/ }),
   ).toBeTruthy();
@@ -740,7 +742,7 @@ test("a non-empty filter shows Done expanded under a plain heading; clearing it 
   fireEvent.change(filter, { target: { value: "Done" } });
   expect(await screen.findByRole("link", { name: /Done approved/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Done/ })).toBeNull();
-  expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Done2"]);
+  expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual(["Done"]);
   fireEvent.change(filter, { target: { value: "" } });
   const toggle = await screen.findByRole("button", { name: /Done/ });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");

@@ -29,6 +29,7 @@ import { capabilitiesRoutes } from "./routes/capabilities.ts";
 import { commentRoutes } from "./routes/comments.ts";
 import { deliveryRoutes } from "./routes/deliveries.ts";
 import { deviceRoutes } from "./routes/devices.ts";
+import { doneRoutes } from "./routes/done.ts";
 import { downloadRoutes } from "./routes/download.ts";
 import { eventRoutes } from "./routes/events.ts";
 import { fileRoutes } from "./routes/files.ts";
@@ -123,6 +124,7 @@ export const ENDPOINTS = [
   { method: "DELETE", path: "/api/v1/reviews/:id", scope: "send" },
   { method: "POST", path: "/api/v1/reviews/:id/bin", scope: "send" },
   { method: "POST", path: "/api/v1/reviews/:id/restore", scope: "send" },
+  { method: "GET", path: "/api/v1/done", scope: "read" },
   { method: "GET", path: "/api/v1/bin", scope: "send" },
   { method: "DELETE", path: "/api/v1/bin", scope: "send" },
   { method: "DELETE", path: "/api/v1/bin/:id", scope: "send" },
@@ -214,6 +216,7 @@ export function createApp(deps: AppDeps) {
   reviewRoutes(app, deps);
   downloadRoutes(app, deps);
   lifecycleRoutes(app, deps);
+  doneRoutes(app, deps);
   groupRoutes(app, deps);
   pinRoutes(app, deps);
   viewedRoutes(app, deps);

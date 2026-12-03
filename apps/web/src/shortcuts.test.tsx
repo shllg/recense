@@ -87,6 +87,7 @@ const initialRevision: RevisionView = {
 const defaultSettings = (): SettingsView => ({
   approvedActiveHours: { value: 12, source: "default", default: 12, file: null, override: null, fileError: false },
   approvedActiveLimit: { value: 5, source: "default", default: 5, file: null, override: null, fileError: false },
+  doneDays: { value: 14, source: "default", default: 14, file: null, override: null, fileError: false },
   keys: KeysSetting.parse({
     commands: Object.fromEntries(
       Object.entries(SHORTCUT_DEFAULTS).map(([command, key]) => [
@@ -155,6 +156,7 @@ beforeEach(() => {
       } else if (settingsReply) return settingsReply;
       return Response.json(settings);
     }
+    if (path === "/api/v1/done") return Response.json({ items: [], more: false, total: 0, machines: [], projects: [] });
     if (path === "/api/v1/bin") return Response.json({ items: [], more: false, total: 0, version: "a".repeat(64) });
     if (path === "/api/v1/reviews")
       return Response.json({

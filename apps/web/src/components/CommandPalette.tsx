@@ -1,11 +1,10 @@
 import * as Primitive from "@radix-ui/react-dialog";
-import type { InboxItem, ShortcutCommand } from "@recense/contract";
+import { fuzzyMatch, type InboxItem, type ShortcutCommand } from "@recense/contract";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { inboxQuery, serverNow } from "../api/queries.ts";
-import { fuzzyMatch } from "../lib/fuzzy-match.ts";
 import { matchInboxItems } from "../lib/inbox-list.ts";
 import {
   type ChangeLevel,

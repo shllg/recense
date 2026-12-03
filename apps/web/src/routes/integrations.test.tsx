@@ -12,6 +12,7 @@ const clients: QueryClient[] = [];
 const settings: SettingsView = {
   approvedActiveHours: { value: 12, default: 12, file: null, override: null, source: "default", fileError: false },
   approvedActiveLimit: { value: 5, default: 5, file: null, override: null, source: "default", fileError: false },
+  doneDays: { value: 14, default: 14, file: null, override: null, source: "default", fileError: false },
   keys: KeysSetting.parse({
     commands: Object.fromEntries(
       Object.entries(SHORTCUT_DEFAULTS).map(([command, key]) => [
@@ -44,6 +45,8 @@ function setup(path = "/settings/integrations") {
     vi.fn(async (path: string) => {
       if (path === "/api/v1/settings") return Response.json(settings);
       if (path === "/api/v1/themes") return Response.json({ themes: [], folderError: false });
+      if (path === "/api/v1/done")
+        return Response.json({ items: [], total: 0, more: false, machines: [], projects: [] });
       if (path === "/api/v1/bin" || path.startsWith("/api/v1/bin?"))
         return Response.json({ items: [], total: 0, more: false, version: "a".repeat(64) });
       if (path === "/api/v1/reviews")

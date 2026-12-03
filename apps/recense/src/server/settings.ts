@@ -4,7 +4,8 @@ import {
   APPROVED_ACTIVE_LIMIT,
   ApprovedActiveHours,
   ApprovedActiveLimit,
-  type HoursSetting,
+  DONE_DAYS,
+  DoneDays,
   KeyBinding,
   type KeysSetting,
   normalizeShortcutKey,
@@ -18,10 +19,14 @@ import type { Queries } from "../db/client.ts";
 import { settings } from "../db/schema.ts";
 import { readConfigJson } from "../state/read-config.ts";
 
+const numericKeys = ["approvedActiveHours", "approvedActiveLimit", "doneDays"] as const;
+type NumericKey = (typeof numericKeys)[number];
+
 export interface FileSetting {
   file: number | null;
   fileError: boolean;
   limit: { file: number | null; fileError: boolean };
+  doneDays: { file: number | null; fileError: boolean };
   keys: {
     file: Partial<Record<ShortcutCommand, KeyBinding>>;
     fileErrors: Set<ShortcutCommand>;
@@ -40,6 +45,7 @@ export async function readFileSetting(configFile?: string): Promise<FileSetting>
     file: null,
     fileError: false,
     limit: { file: null, fileError: false },
+    doneDays: { file: null, fileError: false },
     keys: { file: {}, fileErrors: new Set(), fileError: false },
   };
   if (!configFile) return result;
@@ -55,6 +61,11 @@ export async function readFileSetting(configFile?: string): Promise<FileSetting>
       const parsed = ApprovedActiveLimit.safeParse(document.approvedActiveLimit);
       result.limit.file = parsed.success ? parsed.data : null;
       result.limit.fileError = !parsed.success;
+    }
+    if (Object.hasOwn(document, "doneDays")) {
+      const parsed = DoneDays.safeParse(document.doneDays);
+      result.doneDays.file = parsed.success ? parsed.data : null;
+      result.doneDays.fileError = !parsed.success;
     }
     if (Object.hasOwn(document, "keys")) {
       if (!isPlainObject(document.keys)) result.keys.fileError = true;
@@ -82,6 +93,7 @@ export async function readFileSetting(configFile?: string): Promise<FileSetting>
     }
     result.fileError = true;
     result.limit.fileError = true;
+    result.doneDays.fileError = true;
     result.keys.fileError = true;
     return result;
   }
@@ -91,18 +103,18 @@ export async function readSettings(
   ownerId: string,
   q: Queries,
   file: FileSetting,
-): Promise<Pick<SettingsView, "approvedActiveHours" | "approvedActiveLimit">> {
+): Promise<Pick<SettingsView, NumericKey>> {
   const rows = await q
     .select()
     .from(settings)
-    .where(and(eq(settings.ownerId, ownerId), inArray(settings.key, ["approvedActiveHours", "approvedActiveLimit"])))
+    .where(and(eq(settings.ownerId, ownerId), inArray(settings.key, numericKeys)))
     .all();
   function resolve(
-    key: "approvedActiveHours" | "approvedActiveLimit",
+    key: NumericKey,
     schema: typeof ApprovedActiveHours,
     fallback: number,
     { file, fileError }: { file: number | null; fileError: boolean },
-  ): HoursSetting {
+  ): SettingsView[NumericKey] {
     const row = rows.find((row) => row.key === key);
     let override: number | null = null;
     if (row) {
@@ -124,6 +136,7 @@ export async function readSettings(
   return {
     approvedActiveHours: resolve("approvedActiveHours", ApprovedActiveHours, APPROVED_ACTIVE_HOURS, file),
     approvedActiveLimit: resolve("approvedActiveLimit", ApprovedActiveLimit, APPROVED_ACTIVE_LIMIT, file.limit),
+    doneDays: resolve("doneDays", DoneDays, DONE_DAYS, file.doneDays),
   };
 }
 
@@ -188,7 +201,7 @@ export async function updateKeys(
 export async function updateNumericSetting(
   ownerId: string,
   q: Queries,
-  key: "approvedActiveHours" | "approvedActiveLimit",
+  key: NumericKey,
   value: number | null,
   now: number,
 ) {

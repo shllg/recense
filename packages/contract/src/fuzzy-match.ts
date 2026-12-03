@@ -1,3 +1,5 @@
+import { LIMITS } from "./limits.ts";
+
 /** Scores each word's best subsequence independently, so query word order does not matter. */
 export function fuzzyMatch(query: string, text: string): number | null {
   const words = query.toLowerCase().match(/\S+/g) ?? [];
@@ -47,4 +49,18 @@ export function fuzzyMatchFields(query: string, texts: readonly string[]): numbe
     total += best;
   }
   return total;
+}
+
+/** The palette and Done search use the same bounded fields and word scores. */
+export function matchItemFields(
+  query: string,
+  item: { title: string; origin: { name: string }; branch: string | null; project: string | null },
+): number | null {
+  const fields = [item.title, item.origin.name];
+  if (item.branch !== null) fields.push(item.branch);
+  if (item.project !== null) fields.push(item.project);
+  return fuzzyMatchFields(
+    query,
+    fields.map((field) => field.slice(0, LIMITS.titleChars)),
+  );
 }

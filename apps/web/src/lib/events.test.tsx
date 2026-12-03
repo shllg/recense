@@ -63,6 +63,7 @@ test("all valid events refresh inbox and their review; comment, delivery and ret
       expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
         ["inbox"],
         ["publish", "send", "claimed", "retire"].includes(type) ? ["review"] : ["review", reviewId],
+        ...(["publish", "send", "claimed", "retire"].includes(type) ? [["done"]] : []),
         ...(["thread", "send", "claimed", "confirmed", "retire"].includes(type) ? [["revision", reviewId]] : []),
       ]);
     }
@@ -87,6 +88,7 @@ test("a burst invalidates each query key once per 200 ms while publishing the ba
     ["review", id],
     ["revision", id],
     ["review"],
+    ["done"],
     ["revision", other],
   ]);
   invalidate.mockClear();
@@ -146,7 +148,7 @@ test("two tabs share one stream, parse forwarded events, and refresh the followe
   await tick();
   for (const tab of [leader, follower]) {
     expect(tab.view.getByLabelText(id).textContent).toBe("3");
-    expect(tab.invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review"]]);
+    expect(tab.invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review"], ["done"]]);
     tab.invalidate.mockClear();
   }
   act(() => source().open());
@@ -326,6 +328,7 @@ test.each(["publish", "send", "claimed", "unsnooze", "retire", "reopen", "bin", 
     expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
       ["inbox"],
       ["review"],
+      ...(type === "unsnooze" ? [] : [["done"]]),
       ...(["bin", "restore", "delete"].includes(type) ? [["bin"]] : []),
       ...(["send", "claimed", "retire"].includes(type) ? [["revision", id]] : []),
     ]);
@@ -742,15 +745,15 @@ test("relayed pings keep a visible follower from taking over", async () => {
   expect(Events.opened).toHaveLength(1);
 });
 
-test("groups refresh inbox and either the moved review or all review views", async () => {
+test("groups refresh Done, inbox and either the moved review or all review views", async () => {
   const { invalidate } = await mount();
   act(() => source().emit("groups", { reviewId: id }));
   await tick();
-  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review", id]]);
+  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review", id], ["done"]]);
   invalidate.mockClear();
   act(() => source().emit("groups", {}));
   await tick();
-  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review"]]);
+  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review"], ["done"]]);
 });
 
 test("pins refresh only the inbox and the pinned review", async () => {

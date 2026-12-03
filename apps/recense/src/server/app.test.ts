@@ -267,6 +267,7 @@ test("every documented API endpoint enforces its scope even before its handler e
         )
       )
         expect(response.status).toBe(200);
+      else if (path === "/api/v1/done") expect(response.status).toBe(200);
       else if (path === "/api/v1/bin") expect(response.status).toBe(endpoint.method === "GET" ? 200 : 204);
       else if (path === "/api/v1/events") {
         expect(response.status).toBe(200);

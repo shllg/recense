@@ -37,7 +37,7 @@ For `docRoots` and `openBrowser`, publish and bare `recense` ignore a config fil
 links lie inside a repository holding the working directory. They warn; `recense config` refuses
 that global file. An old state config inside such a repository is never read, copied or renamed.
 An old config outside it can still supply values in memory. A dotfiles repository rooted at the
-home folder does not count. The server reads only `approvedActiveHours`, `approvedActiveLimit` and `keys` from the file
+home folder does not count. The server reads only `approvedActiveHours`, `approvedActiveLimit`, `doneDays` and `keys` from the file
 and does not apply this check. Known limit: a config path set by a repository's environment is not detected
 when recense runs from a folder outside every repository.
 

@@ -16,7 +16,7 @@ The old state-folder config is copied once, only if the global config is missing
 For `docRoots` and `openBrowser`, publish and bare `recense` ignore a global config whose path or
 links lie inside a repository holding the working directory, and warn. `recense config` refuses
 there. An old state config inside such a repository is never read, copied or renamed.
-A home-rooted dotfiles repository does not count. The server reads only `approvedActiveHours`, `approvedActiveLimit` and `keys`
+A home-rooted dotfiles repository does not count. The server reads only `approvedActiveHours`, `approvedActiveLimit`, `doneDays` and `keys`
 from the file and does not apply this check. A config path set by a repository's environment
 is not detected when recense runs from a folder outside every repository.
 If `XDG_CONFIG_HOME` is absolute, `recense service install` records it at install time.
@@ -28,6 +28,16 @@ Reset falls back to the file, then the default, and 0 moves approvals out of Act
 Active keeps at most 5 approved reviews by default, choosing the newest approvals. Set
 `approvedActiveLimit` in the global config file to a whole number from 0 to 200, or override it
 in Settings → Inbox; 0 keeps none.
+
+Done shows items last changed in the past 14 days by default. Its heading has no count.
+Set `doneDays` in the global config file to a whole number from 0 to 365, or change
+“Keep done items in the inbox for” under Settings → Inbox. Pinned done items stay in Pinned
+and Done even after the window ends. Set it to 0 to keep only pinned items in Done.
+
+Open Settings → Done to find any ungrouped approved or retired review or pub outside the bin,
+including older items. Search by title, machine, branch or project with the command palette's
+fuzzy matching, or filter by kind, machine and project. Search and filters cover the whole list.
+Choose “Show older” for the next page, or open a row to read its newest revision.
 
 Active shows reviews that need you first (agent waiting, then unsent comments), followed by
 To review, Answered and Approved. The newest change comes first inside each group.
@@ -320,7 +330,7 @@ server runs, it removes a Tailscale Serve route that a crashed `recense serve --
 
 ## A look around
 
-The inbox lists every review and published doc, with the ones that need you first. A phone shows
+The inbox lists reviews and published docs, with the ones that need you first. A phone shows
 the same groups as a desktop.
 Choose “Move to group…” in a review's or doc's ⋯ menu to keep it in a named group, with its own
 section between Snoozed and Done. Rename or delete a group from the group's ⋯ menu.

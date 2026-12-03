@@ -14,6 +14,8 @@ export const LIMITS = {
   agentReviews: 100,
   relatedReviews: 8,
   binItems: 200,
+  doneItems: 100,
+  doneQueryChars: 200,
   importRevisions: 1000,
   importThreads: 1000,
   importComments: 10000,

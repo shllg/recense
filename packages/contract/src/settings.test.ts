@@ -28,6 +28,11 @@ test("whole approved hours include both bounds", () => {
   }
   expect(SettingsUpdate.parse({ approvedActiveHours: null })).toEqual({ approvedActiveHours: null });
 });
+test("Done days accept whole days within a year and null to reset", () => {
+  for (const doneDays of [0, 14, 365, null]) expect(SettingsUpdate.parse({ doneDays })).toEqual({ doneDays });
+  for (const doneDays of [-1, 366, 1.5, "14"]) expect(SettingsUpdate.safeParse({ doneDays }).success).toBe(false);
+});
+
 test("updates reject invalid hours and unknown keys", () => {
   for (const value of [-1, 721, 1.5, "3", true, NaN, Infinity]) {
     expect(ApprovedActiveHours.safeParse(value).success).toBe(false);
@@ -41,6 +46,7 @@ test("settings expose the source and nullable file and override", () => {
     const view = {
       approvedActiveHours: setting,
       approvedActiveLimit: { ...setting, value: 5, default: 5 },
+      doneDays: { ...setting, value: 14, default: 14 },
       keys: defaultKeys(),
       serverTime: "2026-11-04T10:00:00.000Z",
     };

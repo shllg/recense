@@ -41,6 +41,11 @@ async function limitView() {
   expect(response.status).toBe(200);
   return SettingsView.parse(await response.json()).approvedActiveLimit;
 }
+async function doneDaysView() {
+  const response = await f.request("/settings", "GET");
+  expect(response.status).toBe(200);
+  return SettingsView.parse(await response.json()).doneDays;
+}
 async function updateLimit(value: number | null, who: "reviewer" | "foreign" = "reviewer") {
   const response = await f.request("/settings", "PATCH", { approvedActiveLimit: value }, who);
   expect(response.status).toBe(200);
@@ -142,6 +147,7 @@ test.each(["{", "[]", "null", "12", '"text"', " ".repeat(LIMITS.publicJsonBytes 
     await writeFile(file, data);
     expect(await view()).toMatchObject({ value: 12, fileError: true });
     expect(await limitView()).toMatchObject({ value: 5, fileError: true });
+    expect(await doneDaysView()).toMatchObject({ value: 14, fileError: true });
     expect((await keyView()).fileError).toBe(true);
     expect((await inbox()).approvedActiveHours).toBe(12);
   },
@@ -149,6 +155,7 @@ test.each(["{", "[]", "null", "12", '"text"', " ".repeat(LIMITS.publicJsonBytes 
 test("nonregular, dangling and unreadable files fall back; safe links are read without writes", async () => {
   const target = join(f.dir, "target.json");
   await symlink(target, file);
+  expect(await doneDaysView()).toMatchObject({ value: 14, fileError: true });
   expect(await view()).toMatchObject({ fileError: true });
   expect(await limitView()).toMatchObject({ fileError: true });
   await mkdir(target);
@@ -700,4 +707,28 @@ test.each([null, "mod"] as const)("GET settings keeps row ten off for a stored n
     fileError: false,
     clashWith: null,
   });
+});
+
+test("Done days resolve the file, the owner's override and reset independently", async () => {
+  expect(await doneDaysView()).toEqual({
+    value: 14,
+    source: "default",
+    default: 14,
+    file: null,
+    override: null,
+    fileError: false,
+  });
+  await config({ doneDays: 31, approvedActiveLimit: 7 });
+  expect(await doneDaysView()).toMatchObject({ value: 31, source: "file", file: 31 });
+  expect((await f.request("/settings", "PATCH", { doneDays: 0 })).status).toBe(200);
+  expect(await doneDaysView()).toMatchObject({ value: 0, source: "override", file: 31, override: 0 });
+  const foreign = SettingsView.parse(await (await f.request("/settings", "GET", undefined, "foreign")).json());
+  expect(foreign.doneDays).toMatchObject({ value: 31, override: null });
+  await error(await f.request("/settings", "PATCH", { doneDays: 366, approvedActiveLimit: 1 }), 400, "invalid_request");
+  expect(await limitView()).toMatchObject({ value: 7, override: null });
+  expect((await f.request("/settings", "PATCH", { doneDays: null })).status).toBe(200);
+  expect(await doneDaysView()).toMatchObject({ value: 31, source: "file", override: null });
+  await config({ doneDays: -1, approvedActiveHours: 24 });
+  expect(await doneDaysView()).toMatchObject({ value: 14, file: null, fileError: true });
+  expect(await view()).toMatchObject({ value: 24, fileError: false });
 });

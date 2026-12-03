@@ -64,6 +64,7 @@ function defaultSettings(): SettingsView {
   return {
     approvedActiveHours: { value: 12, source: "default", default: 12, file: null, override: null, fileError: false },
     approvedActiveLimit: { value: 5, source: "default", default: 5, file: null, override: null, fileError: false },
+    doneDays: { value: 14, source: "default", default: 14, file: null, override: null, fileError: false },
     keys: KeysSetting.parse({
       commands: Object.fromEntries(
         Object.entries(SHORTCUT_DEFAULTS).map(([command, key]) => [
@@ -120,6 +121,7 @@ beforeEach(() => {
       }
       return Response.json(settings);
     }
+    if (path === "/api/v1/done") return Response.json({ items: [], more: false, total: 0, machines: [], projects: [] });
     if (path === "/api/v1/bin") return Response.json({ items: [], more: false, total: 0, version: "a".repeat(64) });
     if (path === "/api/v1/reviews")
       return Response.json({
@@ -237,7 +239,7 @@ test("Done's first row follows three Active rows and Alt+4 opens it", async () =
   inbox = activeItems(5).map((item, index) => (index >= 3 ? { ...item, list: "done" } : item));
   const history = mount();
   await ready();
-  fireEvent.click(screen.getByRole("button", { name: "Done 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(numbers()).toEqual(["1", "2", "3", "4", "5"]);
   expect(badge(rowLink(4))).toBe("4");
   expect(jump(4).defaultPrevented).toBe(true);
@@ -250,7 +252,7 @@ test("Done starts folded and contributes no jump numbers", async () => {
   const history = mount();
   await ready();
   const done = screen.getByRole("region", { name: "Done" });
-  expect(within(done).getByRole("button", { name: "Done 2" }).getAttribute("aria-expanded")).toBe("false");
+  expect(within(done).getByRole("button", { name: "Done" }).getAttribute("aria-expanded")).toBe("false");
   expect(within(done).queryByRole("link")).toBeNull();
   expect(numbers(done)).toEqual([]);
   expect(numbers()).toEqual(["1", "2", "3"]);
@@ -265,7 +267,7 @@ test("folded Active lets open Done start at 1 and Alt+1 opens it", async () => {
   inbox = activeItems(5).map((item, index) => (index >= 3 ? { ...item, list: "done" } : item));
   const history = mount();
   await ready();
-  fireEvent.click(screen.getByRole("button", { name: "Done 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   fireEvent.click(screen.getByRole("button", { name: "Active 3" }));
   expect(numbers()).toEqual(["1", "2"]);
   expect(badge(rowLink(4))).toBe("1");
@@ -281,7 +283,7 @@ test("a pinned Done item is numbered only in Pinned and the next Done row contin
   }));
   const history = mount();
   await ready();
-  fireEvent.click(screen.getByRole("button", { name: "Done 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   const pinned = screen.getByRole("region", { name: "Pinned" });
   const done = screen.getByRole("region", { name: "Done" });
   expect(badge(rowLink(2, pinned))).toBe("1");
@@ -301,7 +303,7 @@ test("folded Pinned gives its Done copy a number in Done", async () => {
   }));
   const history = mount();
   await ready();
-  fireEvent.click(screen.getByRole("button", { name: "Done 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   fireEvent.click(screen.getByRole("button", { name: "Pinned 1" }));
   const done = screen.getByRole("region", { name: "Done" });
   expect(numbers(screen.getByRole("region", { name: "Pinned" }))).toEqual([]);
@@ -392,7 +394,7 @@ test("Pubs counts only the pubs shown across Pinned, Active, Snoozed, groups and
   groups = [{ id: id(200), name: "Later", members: 2 }];
   const history = mount();
   await ready();
-  for (const name of ["Snoozed 2", "Later 2", "Done 2"]) fireEvent.click(screen.getByRole("button", { name }));
+  for (const name of ["Snoozed 2", "Later 2", "Done"]) fireEvent.click(screen.getByRole("button", { name }));
   fireEvent.click(screen.getByRole("radio", { name: "Pubs" }));
   expect(numbers()).toEqual(["1", "2", "3", "4", "5"]);
   for (const n of [1, 3, 5, 7, 9])

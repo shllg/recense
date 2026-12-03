@@ -36,6 +36,8 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     groupNameChars: 80,
     agentReviews: 100,
     binItems: 200,
+    doneItems: 100,
+    doneQueryChars: 200,
     importRevisions: 1000,
     importThreads: 1000,
     importComments: 10000,
