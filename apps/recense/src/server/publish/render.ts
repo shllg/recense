@@ -1,4 +1,12 @@
-import { docViewOf, type GlossaryTerm, isRenderedHtmlDoc, LIMITS, type PublishRequest } from "@recense/contract";
+import {
+  docViewOf,
+  type GlossaryTerm,
+  isRenderedHtmlDoc,
+  LIMITS,
+  OTHER_TOPIC,
+  type PublishRequest,
+  type UnmatchedQuote,
+} from "@recense/contract";
 import {
   blockHash,
   cleanDocTitle,
@@ -151,8 +159,13 @@ export async function renderRevision(
     await yieldToLoop("publish-render");
   }
   const media: [string, string][] = [];
-  for (const file of input.files)
+  const declaredTopics = new Set(input.topics.map((topic) => topic.slug));
+  const diffTopics = new Set<string>();
+  for (const file of input.files) {
+    if (file.role === "diff")
+      diffTopics.add(file.topic && declaredTopics.has(file.topic) ? file.topic : OTHER_TOPIC.slug);
     if (file.role === "asset" && file.parent === undefined && file.newBlob) media.push([file.path, file.newBlob]);
+  }
   // Writeup media stays on its bounded head path (at most 50 images).
   const writeupHeads = new Map<string, ArrayBuffer>();
   for (const sha of new Set(media.map(([, sha]) => sha))) {
@@ -200,12 +213,13 @@ export async function renderRevision(
   writeupHeads.clear();
   let rendered: RenderedBytes;
   let unlistedMedia: string[];
-  let unmatchedQuotes: number[];
+  let unmatchedQuotes: UnmatchedQuote[];
   try {
     const result = await execute({
       kind: "writeup",
       source: input.writeup,
       topics: input.topics,
+      diffTopics: [...diffTopics],
       links: input.links,
       repoUrl: input.repoUrl,
       issueRefs: input.issueRefs,

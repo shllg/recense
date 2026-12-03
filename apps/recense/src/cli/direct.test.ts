@@ -75,7 +75,7 @@ test("direct publish reports a missing quote and a corrected quote publishes qui
   manifest.writeup.newInRevision = [item];
   await writeFile(f.manifest, JSON.stringify(manifest));
   const first = await f.publish();
-  expect(first.result).toMatchObject({ revision: 1, unmatchedQuotes: [0] });
+  expect(first.result).toMatchObject({ revision: 1, unmatchedQuotes: [{ index: 0, jump: "none" }] });
   expect(first.stderr).toContain(
     'recense: writeup.newInRevision.0 "Updated the overview.": quote "Missing phrase" matches no block in the writeup; the line has no jump\n',
   );

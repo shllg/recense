@@ -468,7 +468,7 @@ test("publish stdout is exactly one JSON line and unchanged docs upload nothing 
         placed: 0,
         unplaced: 0,
         unrendered: revision === 2 ? ["plan.md"] : [],
-        ...(revision === 2 ? { unmatchedQuotes: [0] } : {}),
+        ...(revision === 2 ? { unmatchedQuotes: [{ index: 0, jump: "none" }] } : {}),
         url: `http://127.0.0.1:3636/r/${reviewId}`,
       });
     });
@@ -490,7 +490,7 @@ test("publish stdout is exactly one JSON line and unchanged docs upload nothing 
       expect(stdout[0]?.split("\n")).toHaveLength(2);
       const response = JSON.parse(stdout[0] ?? "");
       expect(response).toMatchObject({ reviewId, revision: i });
-      if (i === 2) expect(response.unmatchedQuotes).toEqual([0]);
+      if (i === 2) expect(response.unmatchedQuotes).toEqual([{ index: 0, jump: "none" }]);
       else expect(response).not.toHaveProperty("unmatchedQuotes");
       expect(stderr).toEqual([
         ...(i === 2

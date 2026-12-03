@@ -9,6 +9,7 @@ import {
   PublishMeta,
   type Target,
   type TopicMeta,
+  type UnmatchedQuote,
   WriteupInput,
 } from "@recense/contract";
 import {
@@ -87,6 +88,7 @@ export type Work =
       kind: "writeup";
       source: WriteupInput;
       topics: TopicMeta[];
+      diffTopics?: string[];
       links?: PublishLinks;
       repoUrl?: string;
       issueRefs?: IssueRefs;
@@ -155,7 +157,7 @@ export type WorkResult =
       kind: "writeup";
       unlistedMedia?: string[];
       unlistedMediaCount?: number;
-      unmatchedQuotes?: number[];
+      unmatchedQuotes?: UnmatchedQuote[];
     } & RenderedBytes)
   | ({ kind: "doc" | "source" } & RenderedBytes)
   | { kind: "changed"; bytes: ArrayBuffer }
@@ -294,6 +296,7 @@ export const executeWork: Executor = async (work) => {
     const effects: RenderEffects = {};
     const mediaSizes = readImageSizes(work.mediaHeads);
     const rendered = await renderWriteup(work.source, work.topics, {
+      diffTopics: new Set(work.diffTopics ?? []),
       links: work.links,
       repoUrl: work.repoUrl,
       issueRefs: work.issueRefs,

@@ -20,6 +20,15 @@ const commit = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 /** What a revision was published against: a commit, `worktree` (uncommitted state) or nothing. */
 const revisionHead = z.union([commit, z.literal("worktree")]).nullable();
 
+export const UnmatchedQuote = z.object({
+  index: z
+    .int()
+    .min(0)
+    .max(LIMITS.newInRevisionItems - 1),
+  jump: z.enum(["topic", "files", "section", "none"]),
+});
+export type UnmatchedQuote = z.infer<typeof UnmatchedQuote>;
+
 export const PublishResponse = z.object({
   reviewId: z.uuid(),
   revision: z.int().positive(),
@@ -31,17 +40,15 @@ export const PublishResponse = z.object({
     .array(z.object({ path: FilePath, look: HtmlLookValue, colorScheme: z.enum(["light"]).optional() }))
     .max(LIMITS.filesPerRevision)
     .optional(),
-  /** Unique ascending request writeup.newInRevision indexes whose quote matched no block. Omitted on no misses. */
+  /** Fallback jumps for missed quotes, in request writeup.newInRevision order. Omitted on no misses. */
   unmatchedQuotes: z
-    .array(
-      z
-        .int()
-        .min(0)
-        .max(LIMITS.newInRevisionItems - 1),
-    )
+    .array(UnmatchedQuote)
     .min(1)
     .max(LIMITS.newInRevisionItems)
-    .refine((indexes) => indexes.every((value, i) => value > (indexes[i - 1] ?? -1)), "indexes must strictly increase")
+    .refine(
+      (entries) => entries.every(({ index }, i) => index > (entries[i - 1]?.index ?? -1)),
+      "indexes must strictly increase",
+    )
     .optional(),
 });
 export type PublishResponse = z.infer<typeof PublishResponse>;

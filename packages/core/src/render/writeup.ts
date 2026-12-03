@@ -8,6 +8,7 @@ import {
   normalizeGlossaryForm,
   type PublishLinks,
   type TopicMeta,
+  type UnmatchedQuote,
   type WriteupInput,
 } from "@recense/contract";
 import remarkGfm from "remark-gfm";
@@ -64,6 +65,7 @@ export async function renderWriteup(
     links?: PublishLinks;
     repoUrl?: string;
     issueRefs?: IssueRefs;
+    diffTopics?: ReadonlySet<string>;
     media?: ReadonlyMap<string, string>;
     docs?: DocLinks;
     effects?: RenderEffects;
@@ -243,14 +245,13 @@ export async function renderWriteup(
   const newInRevision = newsItems.map(({ item, blockIds, index }) => {
     let blockId: string | undefined;
     if (item.quote !== undefined) {
-      const candidates = sections
-        .filter((section) => {
-          if (["newInRevision", "needsYou"].includes(section.key)) return false;
-          if (item.topic !== undefined)
-            return [`t-${item.topic}-why`, `t-${item.topic}-example`, `t-${item.topic}-body`].includes(section.key);
-          return item.section === undefined || section.key === item.section;
-        })
-        .flatMap((section) => section.blocks);
+      const scopedSections = sections.filter((section) => {
+        if (["newInRevision", "needsYou"].includes(section.key)) return false;
+        if (item.topic !== undefined)
+          return [`t-${item.topic}-why`, `t-${item.topic}-example`, `t-${item.topic}-body`].includes(section.key);
+        return item.section === undefined || section.key === item.section;
+      });
+      const candidates = scopedSections.flatMap((section) => section.blocks);
       for (const normalize of [normalizeText, normalizeMarkdownQuote]) {
         const quote = normalize(item.quote);
         if (!quote) continue;
@@ -258,8 +259,13 @@ export async function renderWriteup(
         if (blockId !== undefined) break;
       }
       if (blockId === undefined && meta.effects) {
+        let jump: UnmatchedQuote["jump"] = "none";
+        if (item.topic !== undefined) {
+          if (scopedSections.length) jump = "topic";
+          else if (meta.diffTopics?.has(item.topic)) jump = "files";
+        } else if (item.section !== undefined && candidates.length) jump = "section";
         meta.effects.unmatchedQuotes ??= [];
-        meta.effects.unmatchedQuotes.push(index);
+        meta.effects.unmatchedQuotes.push({ index, jump });
       }
     }
     return {

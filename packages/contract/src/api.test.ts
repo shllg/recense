@@ -236,7 +236,7 @@ test("publish HTML looks are optional, bounded and never defaulted", () => {
     expect(PublishResponse.safeParse({ ...response, htmlLooks: invalid }).success).toBe(false);
 });
 
-test("publish reports only unique ascending unmatched quote indexes within the item limit", () => {
+test("publish reports unmatched quotes with valid jumps and strictly increasing indexes within the item limit", () => {
   const response = {
     reviewId: "11111111-1111-4111-8111-111111111111",
     revision: 1,
@@ -245,10 +245,22 @@ test("publish reports only unique ascending unmatched quote indexes within the i
     unplaced: 0,
   };
   expect(PublishResponse.parse(response)).not.toHaveProperty("unmatchedQuotes");
-  for (const unmatchedQuotes of [[0], [0, 11]])
+  const first = { index: 0, jump: "topic" };
+  const last = { index: 11, jump: "files" };
+  for (const unmatchedQuotes of [[first], [first, last], [{ index: 1, jump: "section" }], [{ index: 2, jump: "none" }]])
     expect(PublishResponse.parse({ ...response, unmatchedQuotes }).unmatchedQuotes).toEqual(unmatchedQuotes);
-  const tooMany = Array.from({ length: LIMITS.newInRevisionItems + 1 }, (_, i) => i);
-  for (const unmatchedQuotes of [[], [12], [-1], [1.5], [2, 1], [1, 1], tooMany])
+  const tooMany = Array.from({ length: LIMITS.newInRevisionItems + 1 }, (_, index) => ({ index, jump: "topic" }));
+  for (const unmatchedQuotes of [
+    [],
+    [{ ...first, index: 12 }],
+    [{ ...first, index: -1 }],
+    [{ ...first, index: 1.5 }],
+    [{ ...first, jump: "block" }],
+    [{ index: 0 }],
+    [last, first],
+    [first, { ...first, jump: "none" }],
+    tooMany,
+  ])
     expect(PublishResponse.safeParse({ ...response, unmatchedQuotes }).success).toBe(false);
 });
 

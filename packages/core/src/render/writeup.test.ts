@@ -902,7 +902,7 @@ test.each([
   expect(rendered.newInRevision).toHaveLength(1);
   expect(rendered.newInRevision?.[0]).not.toHaveProperty("blockId");
   expect(rendered.newInRevision?.[0]).not.toHaveProperty("quote");
-  expect(effects.unmatchedQuotes).toEqual([0]);
+  expect(effects.unmatchedQuotes).toEqual([{ index: 0, jump: "none" }]);
 });
 
 test("stored revision quotes match inline HTML text without rendering the HTML", async () => {
@@ -928,6 +928,7 @@ test("stored revision quotes match inline HTML text without rendering the HTML",
 });
 
 test("revision quote scopes, case and first match follow section order", async () => {
+  const effects: markdown.RenderEffects = {};
   const rendered = await renderWriteup(
     {
       overview: "Shared **search limit**.",
@@ -945,6 +946,7 @@ test("revision quote scopes, case and first match follow section order", async (
       ],
     },
     topics,
+    { effects },
   );
   const id = (key: string) => rendered.sections.find((section) => section.key === key)?.blocks[0]?.id;
   expect(rendered.newInRevision?.slice(0, 3).map((item) => item.blockId)).toEqual([
@@ -953,6 +955,41 @@ test("revision quote scopes, case and first match follow section order", async (
     id("t-search-body"),
   ]);
   for (const item of rendered.newInRevision?.slice(3) ?? []) expect(item).not.toHaveProperty("blockId");
+  expect(effects.unmatchedQuotes).toEqual([
+    { index: 3, jump: "topic" },
+    { index: 4, jump: "section" },
+    { index: 5, jump: "none" },
+    { index: 6, jump: "none" },
+  ]);
+});
+
+test("missed quotes can jump to an empty topic group or diff files, but an empty section has no jump", async () => {
+  const effects: markdown.RenderEffects = {};
+  const rendered = await renderWriteup(
+    {
+      ...writeup,
+      topics: { search: { why: "<!-- No blocks -->" } },
+      tldr: "<!-- No summary -->",
+      newInRevision: [
+        { text: "Updated search.", topic: "search", quote: "Missing example" },
+        { text: "Updated labels.", topic: "labels", quote: "Missing labels" },
+        { text: "Updated ordering.", topic: "sorting", quote: "Missing order" },
+        { text: "Updated summary.", section: "tldr", quote: "Missing summary" },
+        { text: "Updated checks.", section: "checked", quote: "Missing check" },
+      ],
+    },
+    topics,
+    { effects, diffTopics: new Set(["search", "labels"]) },
+  );
+  expect(rendered.sections.find(({ key }) => key === "t-search-why")?.blocks).toEqual([]);
+  expect(rendered.sections.find(({ key }) => key === "tldr")?.blocks).toEqual([]);
+  expect(effects.unmatchedQuotes).toEqual([
+    { index: 0, jump: "topic" },
+    { index: 1, jump: "files" },
+    { index: 2, jump: "none" },
+    { index: 3, jump: "none" },
+    { index: 4, jump: "none" },
+  ]);
 });
 
 test("revision quotes find no verdict block and never match needsYou or their own news", async () => {
@@ -977,7 +1014,12 @@ test("revision quotes find no verdict block and never match needsYou or their ow
     topics,
     { effects },
   );
-  expect(effects.unmatchedQuotes).toEqual([1, 2, 4, 5]);
+  expect(effects.unmatchedQuotes).toEqual([
+    { index: 1, jump: "none" },
+    { index: 2, jump: "none" },
+    { index: 4, jump: "none" },
+    { index: 5, jump: "none" },
+  ]);
   expect(rendered.newInRevision).toHaveLength(5);
   for (const item of rendered.newInRevision ?? []) expect(item).not.toHaveProperty("blockId");
   expect(rendered.sections.some((section) => section.key === "review")).toBe(false);
