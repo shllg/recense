@@ -167,7 +167,7 @@ export function DiffPane({
       // In a short viewport a section at the bottom can still fall within the sticky stack.
       // Once its adjusted header is past the top threshold too, later files are below the view.
       if (section.top >= bottom && position > top + 8) break;
-      const visible = section.bottom > top;
+      const visible = section.top < bottom && section.bottom > top;
       const filePosition = { index: i, header: element, top, headerTop: position, visible };
       // A short file cannot always scroll to the top. Keep the keyboard destination while visible.
       if (visible && file.id === lastReachedFile.current) return filePosition;

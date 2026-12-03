@@ -652,7 +652,7 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
   expect(pane.hidden).toBe(true);
   for (const key of ["n", "p", "v"]) expect(press(key).defaultPrevented).toBe(false);
 });
-test("n skips the current file at the viewport bottom under the sticky headers", async () => {
+async function mountDiffWithFileAtViewportBottom() {
   layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
   mount();
   const pane = await screen.findByTestId("diff-pane");
@@ -671,9 +671,24 @@ test("n skips the current file at the viewport bottom under the sticky headers",
     scrollHeight: { value: 900, configurable: true },
     clientHeight: { value: 100, configurable: true },
   });
+  return pane;
+}
+test("n skips the current file at the viewport bottom under the sticky headers", async () => {
+  const pane = await mountDiffWithFileAtViewportBottom();
   const scroll = vi.spyOn(pane, "scrollTo");
   expect(press("n").defaultPrevented).toBe(true);
   expect(scroll).toHaveBeenLastCalledWith({ top: 382, behavior: "instant" });
+});
+test("a file at the viewport bottom has no V hint and pressing v leaves it unviewed", async () => {
+  const pane = await mountDiffWithFileAtViewportBottom();
+  const mark = within(pane).getByRole("button", { name: "Mark a.txt as viewed" });
+  await act(async () => {
+    fireEvent.scroll(pane);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+  expect(mark.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(press("v").defaultPrevented).toBe(false);
+  expect(writes("PUT")).toHaveLength(0);
 });
 test("a scroll refresh stops measuring viewed marks at the first file below the viewport", async () => {
   const paths = ["a.txt", "b.txt", "c.txt", "d.txt"];
