@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { LIMITS, type PublishRequest } from "@recense/contract";
+import { LIMITS, OTHER_TOPIC, type PublishRequest } from "@recense/contract";
 import { blockHash, htmlPartHashes, parseDocHtml, renderDoc, renderWriteup } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -148,6 +148,56 @@ test.each([false, true])(
     }
   },
 );
+test("publish reports a missed quote from revision 2 and omits the notice after a correction", async () => {
+  const body = input();
+  const hit = { text: "Updated the overview.", quote: "**Hello**" };
+  const miss = { text: "Updated the summary.", quote: "Missing summary words" };
+  body.writeup.newInRevision = [hit, miss];
+  const first = await publish(body);
+  expect(first.revision).toBe(1);
+  expect(first).not.toHaveProperty("unmatchedQuotes");
+
+  const row = await f.db.read((q) => q.select().from(writeups).where(eq(writeups.ownerId, f.ownerId)).get());
+  if (!row) throw new Error("Missing stored writeup");
+  const bytes = await blobs.get(f.ownerId, row.renderedBlob);
+  if (!bytes) throw new Error("Missing rendered writeup");
+  const json = Buffer.from(bytes).toString();
+  expect(json).not.toContain(miss.quote);
+  expect(json).not.toContain(hit.quote);
+  const rendered = JSON.parse(json);
+  expect(rendered).not.toHaveProperty("unmatchedQuotes");
+  expect(rendered.newInRevision).toEqual([
+    { blockId: expect.stringMatching(/^overview-/), blockIds: [expect.any(String)] },
+    { blockIds: [expect.any(String)] },
+  ]);
+
+  const second = await publish(body);
+  expect(second).toMatchObject({ revision: 2, unmatchedQuotes: [{ index: 1, jump: "none" }] });
+  body.writeup.newInRevision = [hit, { ...miss, quote: "Summary" }];
+  const corrected = await publish(body);
+  expect(corrected.revision).toBe(3);
+  expect(corrected).not.toHaveProperty("unmatchedQuotes");
+});
+
+test.each(["a", OTHER_TOPIC.slug, undefined])("diff topic %s gives only a ranked topic a jump", async (topic) => {
+  await publish(input());
+  const body = input();
+  body.topics = [
+    { slug: "a", title: "Retry", importance: 10, summary: "" },
+    { ...OTHER_TOPIC, importance: 100, summary: "" },
+  ];
+  const newBlob = await blobs.put(f.ownerId, Buffer.from("Retry once."), "text/plain");
+  body.files = [{ path: "retry.txt", role: "diff", topic, newBlob, oldBlob: null, oldPath: null, flag: null }];
+  body.writeup.newInRevision = [
+    { text: "Updated retries.", topic: "a", quote: "Missing limit" },
+    { text: "Updated other files.", topic: OTHER_TOPIC.slug, quote: "Missing change" },
+  ];
+  expect((await publish(body)).unmatchedQuotes).toEqual([
+    { index: 0, jump: topic === "a" ? "files" : "none" },
+    { index: 1, jump: "none" },
+  ]);
+});
+
 test.each([false, true])("first publish skips changes; revision 2 compares against it (empty=%s)", async (empty) => {
   const executor = vi.fn(executeWork);
   const firstDoc = await blobs.put(f.ownerId, Buffer.from("Original doc"), "text/markdown");

@@ -1,4 +1,11 @@
-import { BlockId, type GlossaryTerm, LIMITS, normalizeGlossaryForm, parseChartSource } from "@recense/contract";
+import {
+  BlockId,
+  type GlossaryTerm,
+  LIMITS,
+  normalizeGlossaryForm,
+  parseChartSource,
+  type UnmatchedQuote,
+} from "@recense/contract";
 import rehypeShiki from "@shikijs/rehype/core";
 import { toString as hastText } from "hast-util-to-string";
 import rehypeRaw from "rehype-raw";
@@ -36,6 +43,8 @@ export type RenderEffects = {
   docPathUsed?: boolean;
   /** Normalized local image paths without declared media, in first-seen order. */
   unlistedMedia?: Set<string>;
+  /** Missed quotes and their fallback jumps, in writeup.newInRevision order. */
+  unmatchedQuotes?: UnmatchedQuote[];
   /** The terms of a doc's own glossary, in marking order; set only when the doc declares one. */
   terms?: GlossaryTerm[];
 };

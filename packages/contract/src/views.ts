@@ -20,18 +20,43 @@ const commit = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 /** What a revision was published against: a commit, `worktree` (uncommitted state) or nothing. */
 const revisionHead = z.union([commit, z.literal("worktree")]).nullable();
 
-export const PublishResponse = z.object({
-  reviewId: z.uuid(),
-  revision: z.int().positive(),
-  url: z.url({ protocol: /^https?$/ }).max(LIMITS.pathChars),
-  placed: z.int().nonnegative(),
-  unplaced: z.int().nonnegative(),
-  unrendered: z.array(FilePath).max(LIMITS.filesPerRevision).default([]),
-  htmlLooks: z
-    .array(z.object({ path: FilePath, look: HtmlLookValue, colorScheme: z.enum(["light"]).optional() }))
-    .max(LIMITS.filesPerRevision)
-    .optional(),
+export const UnmatchedQuote = z.object({
+  index: z
+    .int()
+    .min(0)
+    .max(LIMITS.newInRevisionItems - 1),
+  jump: z.enum(["topic", "files", "section", "none"]),
 });
+export type UnmatchedQuote = z.infer<typeof UnmatchedQuote>;
+
+export const PublishResponse = z
+  .object({
+    reviewId: z.uuid(),
+    revision: z.int().positive(),
+    url: z.url({ protocol: /^https?$/ }).max(LIMITS.pathChars),
+    placed: z.int().nonnegative(),
+    unplaced: z.int().nonnegative(),
+    unrendered: z.array(FilePath).max(LIMITS.filesPerRevision).default([]),
+    htmlLooks: z
+      .array(z.object({ path: FilePath, look: HtmlLookValue, colorScheme: z.enum(["light"]).optional() }))
+      .max(LIMITS.filesPerRevision)
+      .optional(),
+    /** Fallback jumps for missed quotes from revision 2, in request writeup.newInRevision order. */
+    unmatchedQuotes: z
+      .array(UnmatchedQuote)
+      .min(1)
+      .max(LIMITS.newInRevisionItems)
+      .refine(
+        (entries) => entries.every(({ index }, i) => index > (entries[i - 1]?.index ?? -1)),
+        "indexes must strictly increase",
+      )
+      .optional()
+      .catch(undefined),
+  })
+  .overwrite((response) => {
+    if (response.unmatchedQuotes === undefined) delete response.unmatchedQuotes;
+    return response;
+  });
 export type PublishResponse = z.infer<typeof PublishResponse>;
 /** The response as it travels: look values are spelled as on the wire (`wireHtmlLook`). */
 export type PublishResponseWire = z.input<typeof PublishResponse>;

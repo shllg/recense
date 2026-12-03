@@ -11,6 +11,7 @@ import { apiRequest, CliError, printJson, publishAnswerIncomplete } from "../htt
 import { binnedError, movedError, refuseUncopiedReview } from "../moved.ts";
 import { publishForDestination } from "../publish/destination.ts";
 import { manifestError } from "../publish/manifest-error.ts";
+import { quoteNotices } from "../publish/quote-notice.ts";
 import { GitFolderRead, inside, NotRegularFile, OversizedFile, readRegular } from "../publish/read.ts";
 import { type PublishOptions, publishContext, resolvePublish } from "../publish/resolve.ts";
 import { type ShortcutOptions, shortcutManifest } from "../publish/shortcut.ts";
@@ -324,6 +325,7 @@ export async function publishCommand(
       );
     }
   }
+  for (const line of quoteNotices(manifest.writeup?.newInRevision, result.data.unmatchedQuotes)) io.stderr(`${line}\n`);
   io.stderr(`recense: published revision ${result.data.revision}: ${escapeReference(result.data.url)}\n`);
   if (target.via === "direct")
     io.stderr(

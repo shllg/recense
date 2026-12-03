@@ -2,7 +2,15 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { InboxList, PublishResponse, ReplyCreated, RevisionView, ThreadCreated, WaitResult } from "@recense/contract";
+import {
+  InboxList,
+  PublishManifest,
+  PublishResponse,
+  ReplyCreated,
+  RevisionView,
+  ThreadCreated,
+  WaitResult,
+} from "@recense/contract";
 import { and, eq, sql } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import * as client from "../db/client.ts";
@@ -58,6 +66,35 @@ test("publish without a server never spawns, renders documents, and is visible t
   expect(inbox.items).toMatchObject([{ id: out.result.reviewId, agentWaiting: false }]);
   const view = RevisionView.parse(await (await server.request(`/reviews/${out.result.reviewId}/revisions/1`)).json());
   expect(view.docs[0]).toMatchObject({ kind: "markdown", blocks: expect.any(Array) });
+});
+
+test("direct publish reports a missing quote from revision 2 and a corrected quote publishes quietly", async () => {
+  const f = await directFixture();
+  const manifest = PublishManifest.parse(JSON.parse(await readFile(f.manifest, "utf8")));
+  const item = { text: "Updated the overview.", quote: "Missing phrase" };
+  manifest.writeup.newInRevision = [item];
+  await writeFile(f.manifest, JSON.stringify(manifest));
+  const first = await f.publish();
+  expect(first.result.revision).toBe(1);
+  expect(first.result).not.toHaveProperty("unmatchedQuotes");
+  expect(first.stderr.join("")).not.toContain("writeup.newInRevision.");
+
+  const second = await f.publish();
+  expect(second.result).toMatchObject({
+    reviewId: first.result.reviewId,
+    revision: 2,
+    unmatchedQuotes: [{ index: 0, jump: "none" }],
+  });
+  expect(second.stderr).toContain(
+    'recense: writeup.newInRevision.0 "Updated the overview.": quote "Missing phrase" matches no block in the writeup; the line has no jump\n',
+  );
+
+  item.quote = manifest.writeup.overview;
+  await writeFile(f.manifest, JSON.stringify(manifest));
+  const corrected = await f.publish();
+  expect(corrected.result).toMatchObject({ reviewId: first.result.reviewId, revision: 3 });
+  expect(corrected.result).not.toHaveProperty("unmatchedQuotes");
+  expect(corrected.stderr.join("")).not.toContain("writeup.newInRevision.");
 });
 
 test("direct HTML publish and an unchanged republish keep the look in rows and revision views", async () => {
