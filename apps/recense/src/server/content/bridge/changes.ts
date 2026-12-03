@@ -1,5 +1,6 @@
 import type { ChangeLevel } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
+import { type DescriptionPart, setDescriptions } from "./description.ts";
 import { type Diagram, diagrams } from "./diagram-source.ts";
 import {
   body,
@@ -10,6 +11,7 @@ import {
   elementCall,
   getComputedStyle,
   htmlElement,
+  important,
   integer,
   laidOut,
   localName,
@@ -21,7 +23,6 @@ import {
   scroller,
   shown,
   styleCall,
-  styleOf,
   write,
 } from "./dom.ts";
 import { parts } from "./headings.ts";
@@ -38,10 +39,9 @@ type Run = {
   revision: number;
   targets: Target[];
   label?: HTMLElement;
-  description?: Description;
+  descriptionSite?: Element;
   bar?: HTMLElement;
 };
-type Description = { site: Element; original: string | null; runs: Set<Run> };
 type Pane = { x: boolean; y: boolean; parent: Element | null };
 type Computed = (el: Element) => CSSStyleDeclaration;
 
@@ -75,7 +75,6 @@ let keptMarks: Mark[] = [];
 let level: ChangeLevel = "full";
 let runs: Run[] = [];
 const quietTargets = new Map<Element, Run>();
-const descriptions = new Map<Element, Description>();
 let activeBlock: Element | null = null;
 let touchFocus = false;
 let quietLabel: HTMLElement | undefined;
@@ -86,10 +85,6 @@ let overlay: { host: HTMLElement; shadow: ShadowRoot } | undefined;
 let observer: ResizeObserver | undefined;
 let framePending = false;
 
-function important(element: HTMLElement, properties: Record<string, string>) {
-  const style = styleOf(element);
-  for (const [key, value] of Object.entries(properties)) styleCall("setProperty", style, key, value, "important");
-}
 const blockFlow = new Set(["block", "flow-root", "list-item", "inline-block", "table-cell", "table-caption"]);
 const flowNames = new Set(["ul", "ol", "menu", "dl", "blockquote", "figure", "fieldset", "details"]);
 const parentOf = (el: Element): Element | null => nodeValue("parentElement", el);
@@ -281,24 +276,15 @@ function labelSpan(run: Run) {
   return label;
 }
 
-// A details part and its summary can put two runs' descriptions on the same element.
-function writeDescription({ site, original, runs }: Description) {
-  const value = runs.size ? [original, ...Array.from(runs, revisionText)].filter(Boolean).join(". ") : original;
-  if (value === null) elementCall("removeAttribute", site, "aria-description");
-  else elementCall("setAttribute", site, "aria-description", value);
-}
-function clearLabel(run: Run) {
-  const description = run.description;
-  if (description) {
-    description.runs.delete(run);
-    writeDescription(description);
-    if (!description.runs.size) descriptions.delete(description.site);
-    run.description = undefined;
+function clearLabel(run: Run, updates: DescriptionPart[]) {
+  if (run.descriptionSite) {
+    updates.push({ site: run.descriptionSite, source: run });
+    run.descriptionSite = undefined;
   }
   if (run.label) elementCall("remove", run.label);
   run.label = undefined;
 }
-function placeLabels(batch: Run[]) {
+function placeLabels(batch: Run[], updates: DescriptionPart[]) {
   const view = geometry();
   const margin = (el: Element | null | undefined) => (el && /^h[234]$/.test(localName(el)) ? "0 0 14px" : "0 0 6px");
   const placements = batch.map((run) => {
@@ -314,15 +300,8 @@ function placeLabels(batch: Run[]) {
   for (const { run, parent, margin } of placements) {
     if (!parent) continue;
     if (level === "quiet") {
-      const description = descriptions.get(parent) ?? {
-        site: parent,
-        original: elementCall("getAttribute", parent, "aria-description"),
-        runs: new Set<Run>(),
-      };
-      description.runs.add(run);
-      descriptions.set(parent, description);
-      run.description = description;
-      writeDescription(description);
+      run.descriptionSite = parent;
+      updates.push({ site: parent, source: run, text: revisionText(run) });
       continue;
     }
     const host = createElement("div");
@@ -551,7 +530,8 @@ function observe(el: Element | null, delta: 1 | -1) {
   }
 }
 function applyChanged() {
-  for (const run of runs) clearLabel(run);
+  const updates: DescriptionPart[] = [];
+  for (const run of runs) clearLabel(run, updates);
   if (observer) dom(ResizeObserverClass.prototype, "disconnect", observer);
   observed.clear();
   if (overlay) dom(window.DocumentFragment.prototype, "replaceChildren", overlay.shadow);
@@ -561,9 +541,10 @@ function applyChanged() {
   runs = [];
   markedDiagrams.clear();
   panes.clear();
-  if (!keptMarks.length || level === "off") return;
+  if (!keptMarks.length || level === "off") return setDescriptions(updates);
   runs = changeRuns(memoize((el) => getComputedStyle.call(window, el)));
-  placeLabels(runs);
+  placeLabels(runs, updates);
+  setDescriptions(updates);
   overlay ??= createOverlay();
   redraw();
   if (typeof ResizeObserverClass === "function" && typeof requestAnimationFrame === "function") {
@@ -586,12 +567,14 @@ export function diagramChanged(diagram: Diagram) {
     const { run, target } = marked;
     const previous = target.element;
     const previousPane = target.pane;
-    clearLabel(run);
+    const updates: DescriptionPart[] = [];
+    clearLabel(run, updates);
     target.element = element;
     target.pane = marked.alternatePane;
     marked.alternatePane = previousPane;
     if (target.flow === previous) target.flow = element;
-    placeLabels([run]);
+    placeLabels([run], updates);
+    setDescriptions(updates);
     if (level === "quiet") {
       quietTargets.delete(previous);
       quietTargets.set(element, run);

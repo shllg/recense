@@ -1,6 +1,7 @@
 import { FRAME_LIMITS } from "@recense/contract/rules";
 import { cleanDocTitle } from "../../../../../../packages/core/src/clean-doc-title.ts";
 import { HTML_NESTING_LIMIT, HTML_PART_TAGS } from "../../../../../../packages/core/src/html-rules.ts";
+import { descriptionSpans } from "./description.ts";
 import {
   body,
   children,
@@ -66,7 +67,7 @@ function withinNestingLimit() {
   ]);
   while (depth.length) {
     const { node, level } = depth.pop() as (typeof depth)[number];
-    if (nodeType(node) !== 1) continue;
+    if (nodeType(node) !== 1 || descriptionSpans.has(node)) continue;
     if (
       level > HTML_NESTING_LIMIT &&
       !(namespace(node) === "http://www.w3.org/1999/xhtml" && voids.has(localName(node)))

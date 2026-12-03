@@ -112,6 +112,10 @@ export const styleCall = <K extends keyof CSSStyleDeclaration>(
   style: CSSStyleDeclaration,
   ...args: Parameters<Method<CSSStyleDeclaration, K>>
 ) => dom(window.CSSStyleDeclaration.prototype, method, style, ...args);
+export function important(element: HTMLElement, properties: Record<string, string>) {
+  const style = styleOf(element);
+  for (const [key, value] of Object.entries(properties)) styleCall("setProperty", style, key, value, "important");
+}
 export const createElement = (name: string) => dom(window.Document.prototype, "createElement", document, name);
 export const htmlElement = (node: Node) => nodeType(node) === 1 && namespace(node) === "http://www.w3.org/1999/xhtml";
 export const createText = (text: string) => dom(window.Document.prototype, "createTextNode", document, text);

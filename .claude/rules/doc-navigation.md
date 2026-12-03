@@ -55,8 +55,12 @@ to it. Any change here needs `recense-security-reviewer`.
   The bridge validates every key and value and ignores the whole message on any invalid entry; it
   sets only `data-theme` on the root and one constructed stylesheet in layer `recense`.
 - With commenting on, the bridge may set `tabindex="0"` on one paragraph and `data-recense-picked`
-  on its pick, and tracks both itself. One constructed stylesheet in layer `recense` draws the
-  pick's tint and focus ring.
+  on its pick, and tracks both itself. It appends the app's plain-text hint to that paragraph's
+  `aria-description`, after the doc's own description. Where an id in the doc's `aria-describedby`
+  names an element, it appends instead the id of its own hidden element outside `body` that holds
+  only recense's hint and change text; it only checks that ids exist and never reads their text.
+  It restores each attribute exactly and removes its element afterwards. One constructed
+  stylesheet in layer `recense` draws the pick's tint and focus ring.
 - Diagrams: after ready, the bridge sends `recense:diagrams` with only the text of HTML
   `pre.mermaid` elements and of HTML `pre` elements whose only element child is a
   `code.language-mermaid` (at most 50, each up to 50,000 characters, 1,000,000 in all), a mode and a

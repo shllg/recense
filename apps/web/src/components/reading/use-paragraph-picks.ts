@@ -13,6 +13,7 @@ export function useParagraphPicks(
   root: RefObject<HTMLElement | null>,
   bar: RefObject<HTMLElement | null>,
   readOnly: boolean,
+  hintId: string,
   onPick: (block: HTMLElement) => void,
   hitsThread: (event: PointerEvent) => boolean,
   clearPick: () => void,
@@ -24,12 +25,19 @@ export function useParagraphPicks(
   const cancelOffer = useEffectEvent(onEscape);
   const last = useRef<string>(undefined);
   const stop = useRef<HTMLElement>(undefined);
-  const setStop = useCallback((next?: HTMLElement) => {
-    if (stop.current === next) return;
-    stop.current?.removeAttribute("tabindex");
-    stop.current = next;
-    if (next) next.tabIndex = 0;
-  }, []);
+  const setStop = useCallback(
+    (next?: HTMLElement) => {
+      if (stop.current === next) return;
+      stop.current?.removeAttribute("tabindex");
+      stop.current?.removeAttribute("aria-describedby");
+      stop.current = next;
+      if (next) {
+        next.tabIndex = 0;
+        next.setAttribute("aria-describedby", hintId);
+      }
+    },
+    [hintId],
+  );
   const rememberStop = useCallback(
     (block: HTMLElement) => {
       last.current = block.dataset.pickBlock;

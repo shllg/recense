@@ -15,7 +15,7 @@ import { useLayoutPreferences } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { loadReadingPosition, saveReadingPosition } from "../../lib/reading-position.ts";
-import { parseShortcut } from "../../lib/shortcuts.ts";
+import { paragraphHint, parseShortcut, shortcutHint } from "../../lib/shortcuts.ts";
 import { pickedTheme, themeColors, useResolvedTheme, useThemeState } from "../../lib/theme.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { useShortcutKeys } from "../../lib/use-shortcut.tsx";
@@ -362,7 +362,13 @@ export function HtmlDocFrame({
     if (ready && recenseLook) post({ type: "recense:theme", mode, ...JSON.parse(colors) });
   }, [ready, recenseLook, mode, colors, post]);
   useEffect(() => {
-    if (ready) post({ type: "recense:commenting", enabled: !readOnly, key: parseShortcut(commentBinding) });
+    if (ready)
+      post({
+        type: "recense:commenting",
+        enabled: !readOnly,
+        key: parseShortcut(commentBinding),
+        hint: paragraphHint(shortcutHint(commentBinding).kbd),
+      });
   }, [ready, readOnly, commentBinding, post]);
   useEffect(() => {
     if (!ready || !readyNow.current || gone.current || repoSent.current || !checkedRepoUrl) return;

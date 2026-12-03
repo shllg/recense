@@ -60,6 +60,7 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     quoteChars: 2000,
     relatedReviews: 8,
     prefixSuffixChars: 32,
+    commentHintChars: 200,
     diffContextLines: 3,
     titleChars: 200,
     areaChars: 60,

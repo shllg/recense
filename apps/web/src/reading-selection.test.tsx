@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BlockReader, type ReaderGroup } from "./components/reading/BlockReader.tsx";
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { draftKey } from "./lib/drafts.ts";
+import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { revealReadingTarget } from "./lib/reading-reveal.ts";
 import { ShortcutHintKeys } from "./lib/use-shortcut.tsx";
 import { CommentSurface } from "./test/comment-surface.tsx";
@@ -29,15 +30,17 @@ function required<T>(value: T | undefined | null): T {
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn>;
 function mount(ui: ReactNode) {
-  return render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
-          <CommentSurface>{ui}</CommentSurface>
-        </ShortcutHintKeys>
-      </ToastProvider>
-    </QueryClientProvider>,
-  );
+  return render(ui, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+            <CommentSurface>{children}</CommentSurface>
+          </ShortcutHintKeys>
+        </ToastProvider>
+      </QueryClientProvider>
+    ),
+  });
 }
 beforeEach(() => {
   localStorage.clear();
@@ -505,6 +508,41 @@ test("folding a keyboard pick while Cancel has focus restores the reading pane",
   block.hidden = true;
   await waitFor(() => expect(cancel.isConnected).toBe(false));
   expect(document.activeElement).toBe(container);
+});
+
+test.each([
+  { name: "writeup", path: undefined },
+  { name: "Markdown doc", path: "docs/seed.md" },
+])("the $name paragraph stop describes its keys outside the selectable text", ({ path }) => {
+  const groups = [{ key: "overview", path, blocks: [block, second] }];
+  const reader = (key: string | null, readOnly = false) => (
+    <ReadOnlyReview value={readOnly}>
+      <ShortcutHintKeys value={{ ...SHORTCUT_DEFAULTS, "thread.comment": key }}>
+        <BlockReader reviewId={id} revision={1} changedBlocks={[]} threads={[]} groups={groups} />
+      </ShortcutHintKeys>
+    </ReadOnlyReview>
+  );
+  const { rerender } = mount(reader("c"));
+  const root = screen.getByRole("group", { name: "Paragraphs" });
+  const first = required(root.querySelector<HTMLElement>('[data-pick-block][tabindex="0"]'));
+  const hint = required(document.getElementById(required(first.getAttribute("aria-describedby"))));
+  expect(hint.hidden).toBe(true);
+  expect(root.contains(hint)).toBe(false);
+  expect(hint.textContent).toBe("Press C to comment. Up and Down move between paragraphs.");
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  const next = required(root.querySelector<HTMLElement>('[data-pick-block][tabindex="0"]'));
+  expect(next).toBe(document.activeElement);
+  expect(next.getAttribute("aria-describedby")).toBe(hint.id);
+  expect(first.hasAttribute("aria-describedby")).toBe(false);
+  rerender(reader("r"));
+  expect(next.getAttribute("aria-describedby")).toBe(hint.id);
+  expect(hint.textContent).toBe("Press R to comment. Up and Down move between paragraphs.");
+  rerender(reader(null));
+  expect(hint.textContent).toBe("Up and Down move between paragraphs.");
+  rerender(reader(null, true));
+  expect(root.querySelector("[aria-describedby]")).toBeNull();
+  expect(next.hasAttribute("tabindex")).toBe(false);
 });
 
 test("keyboard focus picks the roving paragraph, arrows skip headings, and Escape keeps focus", () => {

@@ -1361,7 +1361,19 @@ Other frame messages carry ready notifications, proposed quotes, quote highlight
 scroll requests; saving a comment requires the reviewer's explicit action.
 
 After layout on each ready, and whenever the setting changes, the parent sends
-`{ type: "recense:commenting", enabled: boolean, key }`. The bridge starts disabled.
+`{ type: "recense:commenting", enabled: boolean, key, hint }`. The bridge starts disabled.
+The plain-text hint is 1 to 200 UTF-16 code units and contains no control characters.
+The bridge splits the paragraph stop's `aria-describedby` on ASCII whitespace, as browsers do.
+If at least one of its ids names an element in the doc, the bridge appends a space and the id
+of its own hidden span outside `body`. The span holds only recense's change text and hint. The
+browser resolves the doc's references. The bridge only checks that an id exists and never reads
+the text of the elements it names. On other paragraphs, including those whose ids all dangle,
+it appends the hint to `aria-description` after the doc's description and any change text.
+The doc's description here is its own `aria-description` value. A `title` that a browser would
+read as the description, as on a table cell, gives way to this text while it is there.
+When the hint and the last quiet change are gone, it restores the original attribute exactly
+and removes its span, if present.
+The bridge also accepts the older message with no hint.
 Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
 Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
 from `!` to `~`, with letters lowercase), and booleans `mod`, `altKey` and `shiftKey`.
@@ -1500,10 +1512,13 @@ bar is 1 px wide at 55% opacity. Hovering over a target with a fine pointer, foc
 it or tapping it shows a 16 px tall revision label with an opaque background in the overlay at
 the run's top edge, inside the viewport. The label hides when the fine pointer or focus leaves
 the run, on a tap elsewhere, on frame window blur and on `recense:clear-selection`. Interactive controls
-and taps ending a text selection keep their usual behaviour. Quiet gives assistive technology
-`Changed in revision N` through `aria-description` on the run's label site and adds no element
-to the doc's content. The doc's own description comes first. The bridge restores the original
-attribute when it replaces or clears the marks. Off retains the marks and draws nothing.
+and taps ending a text selection keep their usual behaviour. Quiet adds `Changed in revision N`
+to the run's label site. If at least one id in the site's `aria-describedby` names an element in
+the doc, the bridge appends the id of its own hidden span outside `body`, as for the paragraph
+hint. It writes only the change texts and then the paragraph hint into that span. Otherwise it
+appends the same texts to the doc's `aria-description`. After
+the last change and hint are gone, it restores the original attribute exactly and removes its span.
+Off retains the marks and draws nothing.
 
 Switching levels holds the text nearest the reading line, or the element at the line when no text
 is near. A shift inside a scrollable pane scrolls that pane. A shift of the pane itself scrolls
@@ -3183,6 +3198,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `instructionChars` | 4000 characters |
 | `quoteChars` | 2000 characters, non-empty |
 | `prefixSuffixChars` | 32 characters each |
+| `commentHintChars` | 200 UTF-16 code units per paragraph hint |
 | `diffContextLines` | 3 lines per side |
 | `titleChars` | 200 characters |
 | `headingsPerDoc` | 1024 h2/h3 entries per doc |

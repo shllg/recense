@@ -18,6 +18,8 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
+import { paragraphHint } from "../../lib/shortcuts.ts";
+import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
 import { useAgentNoteRefs } from "./agent-note-refs.ts";
 import { Block } from "./Block.tsx";
@@ -132,6 +134,8 @@ export function BlockReader({
 }) {
   const readOnly = useReadOnlyReview();
   const headingBase = useId();
+  const hintId = useId();
+  const hint = paragraphHint(useShortcutHints()("thread.comment").kbd);
   const root = useRef<HTMLDivElement>(null);
   useAgentNoteRefs(root, groups, files, onNote);
   const { offer, propose, dismiss, bar, guardUntil, mouseHeld } = useCommentSurface(root);
@@ -231,6 +235,7 @@ export function BlockReader({
     root,
     bar,
     readOnly,
+    hintId,
     (block) => {
       const id = block.dataset.pickBlock;
       const entry = id && blocksById.get(id);
@@ -400,7 +405,7 @@ export function BlockReader({
   const divide =
     detailStart > 0 &&
     groups.slice(0, detailStart).some((group) => group.layer === "decide" || group.layer === "frame");
-  return (
+  const reader = (
     // biome-ignore lint/a11y/useSemanticElements: Reading groups contain prose and nested interactive controls.
     <div
       role="group"
@@ -543,5 +548,13 @@ export function BlockReader({
         />
       )}
     </div>
+  );
+  return (
+    <>
+      {reader}
+      <span hidden id={hintId}>
+        {hint}
+      </span>
+    </>
   );
 }

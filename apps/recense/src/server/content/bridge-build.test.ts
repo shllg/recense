@@ -97,6 +97,7 @@ test.each([true, false])("the bridge build rejects a metafile output import (ext
 
 test("the bridge bundles exactly the limits it reads, with their contract values", () => {
   expect(FRAME_LIMITS).toEqual({
+    commentHintChars: 200,
     filesPerRevision: 10000,
     glossaryAliases: 8,
     glossaryDefinitionChars: 2000,

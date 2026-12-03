@@ -19,14 +19,10 @@ import { useLayout } from "./layout.ts";
 import {
   ignoreShortcut,
   jumpCommands,
-  jumpGroupLabel,
-  jumpKeysLabel,
-  keyLabel,
   matchesShortcut,
   shortcutCommands,
-  shortcutGroups,
+  shortcutDialogGroups,
   shortcutHint,
-  shortcutLabels,
 } from "./shortcuts.ts";
 
 type Handler = () => boolean;
@@ -171,7 +167,6 @@ function GlobalShortcuts({ keys }: { keys: Record<ShortcutCommand, KeyBinding> }
   const router = useRouter();
   const path = useRouterState({ select: (state) => state.location.pathname });
   const [open, setOpen] = useState(false);
-  const jumpLabel = jumpKeysLabel(jumpCommands.map((command) => keys[command]));
   useShortcut(
     "inbox.back",
     () => {
@@ -200,22 +195,16 @@ function GlobalShortcuts({ keys }: { keys: Record<ShortcutCommand, KeyBinding> }
         </Button>
       }
     >
-      {shortcutGroups.map((group) => (
+      {shortcutDialogGroups(keys).map((group) => (
         <section key={group.label} className="mt-4">
           <h3 className="text-14 font-semibold">{group.label}</h3>
           <dl className="mt-2 space-y-2 text-14">
-            {group.commands.map((command) => (
-              <div key={command} className="flex items-center justify-between gap-3">
-                <dt>{shortcutLabels[command]}</dt>
-                <dd>{keys[command] === null ? "Off" : <Kbd>{keyLabel(keys[command])}</Kbd>}</dd>
+            {group.rows.map(({ label, key }) => (
+              <div key={label} className="flex items-center justify-between gap-3">
+                <dt>{label}</dt>
+                <dd>{key === "Off" ? "Off" : <Kbd>{key}</Kbd>}</dd>
               </div>
             ))}
-            {group.jump && (
-              <div className="flex items-center justify-between gap-3">
-                <dt>{jumpGroupLabel}</dt>
-                <dd>{jumpLabel === "Off" ? "Off" : <Kbd>{jumpLabel}</Kbd>}</dd>
-              </div>
-            )}
           </dl>
         </section>
       ))}

@@ -19,6 +19,7 @@ import {
   DIAGRAM_SOURCE_MAX,
   DIAGRAM_SVG_MAX,
   DIAGRAM_TOTAL_MAX,
+  FRAME_LIMITS,
   ISSUE_REFS,
 } from "@recense/contract/rules";
 import { codePxSchema, proseSizeSchema, readingWidthSchema } from "./layout-store.ts";
@@ -134,7 +135,16 @@ export type DocNavigation = Extract<typeof FrameToParent._output, { type: "recen
 export const ParentToFrame = empty
   .extend({ type: literal("recense:highlight"), anchors: span.extend({ threadId }).array() })
   .or(empty.extend({ type: literal("recense:clear-selection") }))
-  .or(empty.extend({ type: literal("recense:commenting"), enabled: modifier, key: commentKey.nullable() }))
+  .or(
+    empty.extend({
+      type: literal("recense:commenting"),
+      enabled: modifier,
+      key: commentKey.nullable(),
+      hint: FileView.shape.mediaType
+        .refine((hint) => hint.length >= 1 && hint.length <= FRAME_LIMITS.commentHintChars)
+        .regex(/^[^\p{Cc}]+$/u),
+    }),
+  )
   .or(empty.extend({ type: literal("recense:repo"), url: RepoUrl }))
   .or(HtmlDocChanges.safeExtend({ type: literal("recense:changed"), level: ChangeLevel.optional() }).strict())
   .or(diagramResult.extend(diagramAddress))

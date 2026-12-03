@@ -51,6 +51,8 @@ function bridge(html: string, customHighlights = true, prepare?: (window: Window
     Node: window.Node,
     NodeFilter: window.NodeFilter,
     Range: window.Range,
+    // The browser delivers message objects in the bridge's realm.
+    Object,
     Intl,
   });
   window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
@@ -1371,6 +1373,312 @@ test.each(["pin", "root", "nested", "top"])(
 
 const commentKey = { key: "c", shiftKey: false, altKey: false, mod: false };
 const enablePicks = { type: "recense:commenting", enabled: true, key: commentKey };
+
+test("the paragraph hint moves with the stop and follows binding changes", async () => {
+  const b = bridge('<p>Seeds</p><p aria-description="Author">Roots</p>');
+  const doc = b.window.document;
+  const [first, next] = doc.querySelectorAll("p");
+  if (!first || !next) throw new Error("Missing paragraphs");
+  const hint = "Press C to comment. Up and Down move between paragraphs.";
+  try {
+    b.message({ ...enablePicks, hint });
+    expect(doc.querySelector('[tabindex="0"]')).toBe(first);
+    expect(first.getAttribute("aria-description")).toBe(hint);
+    first.focus();
+    first.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(doc.querySelector('[tabindex="0"]')).toBe(next);
+    expect(first.hasAttribute("aria-description")).toBe(false);
+    expect(next.getAttribute("aria-description")).toBe(`Author. ${hint}`);
+
+    const rebound = "Press R to comment. Up and Down move between paragraphs.";
+    b.message({ ...enablePicks, key: { ...commentKey, key: "r" }, hint: rebound });
+    for (const invalid of [42, "", "x".repeat(201), "Press\u0085R"]) {
+      b.message({ ...enablePicks, enabled: false, key: null, hint: invalid });
+      expect(doc.querySelector('[tabindex="0"]')).toBe(next);
+      expect(next.getAttribute("aria-description")).toBe(`Author. ${rebound}`);
+      b.post.mockClear();
+      next.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "r", bubbles: true }));
+      expect(b.post).toHaveBeenCalledWith({ type: "recense:comment" }, "*");
+    }
+
+    b.message({ ...enablePicks, enabled: false, hint: rebound });
+    expect(doc.querySelector('[tabindex="0"]')).toBeNull();
+    expect(next.getAttribute("aria-description")).toBe("Author");
+    b.message(enablePicks);
+    expect(doc.querySelector('[tabindex="0"]')).toBe(next);
+    expect(next.getAttribute("aria-description")).toBe("Author");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+function descriptionSpan(window: Window, site: Element, ids: string) {
+  const describedBy = site.getAttribute("aria-describedby");
+  const id = describedBy?.split(" ").at(-1) ?? "";
+  expect(id).toMatch(/^recense-description-[0-9a-f]{16}$/);
+  expect(describedBy).toBe(`${ids} ${id}`);
+  const span = window.document.getElementById(id);
+  if (!(span instanceof window.HTMLSpanElement)) throw new Error("Missing description span");
+  expect(span.parentNode).toBe(window.document.documentElement);
+  return span;
+}
+
+test("the paragraph stop appends its hidden hint to the doc's references until the stop moves", async () => {
+  const ids = "a b";
+  const b = bridge(
+    `<p aria-description="  Author  " aria-describedby="${ids}">Seeds</p><p>Roots</p>` +
+      '<img id="a" alt="Planting depth"><span id="b" aria-label="Garden bed"></span>',
+  );
+  const doc = b.window.document;
+  const [first, next] = doc.querySelectorAll("p");
+  if (!first || !next) throw new Error("Missing paragraphs");
+  const hint = "Press C to comment.";
+  try {
+    b.message({ ...enablePicks, hint });
+    const span = descriptionSpan(b.window, first, ids);
+    expect(span.hasAttribute("hidden")).toBe(true);
+    expect(span.style.getPropertyValue("display")).toBe("none");
+    expect(span.style.getPropertyPriority("display")).toBe("important");
+    expect(span.textContent).toBe(hint);
+    expect(first.getAttribute("aria-description")).toBe("  Author  ");
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: hint, prefix: "", suffix: "" }] });
+    expect(b.highlights.size).toBe(0);
+    first.focus();
+    first.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(next.getAttribute("aria-description")).toBe(hint);
+    expect(first.getAttribute("aria-describedby")).toBe(ids);
+    expect(first.getAttribute("aria-description")).toBe("  Author  ");
+    expect(doc.getElementById(span.id)).toBeNull();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("enabling the hint reads no referenced text and stops at the first id that resolves", async () => {
+  const ids = ` b\t${"a ".repeat(100)} `;
+  const b = bridge(
+    `<p aria-describedby="${ids}">Seeds</p><span id="a">${"garden ".repeat(4096)}</span><span id="b">Soil</span>`,
+  );
+  const doc = b.window.document;
+  const paragraph = doc.querySelector("p");
+  if (!paragraph) throw new Error("Missing paragraph");
+  const references = [doc.getElementById("a"), doc.getElementById("b")];
+  const lookup = vi.spyOn(b.window.Document.prototype, "getElementById");
+  const nodeText = vi.spyOn(b.window.Node.prototype, "textContent", "get").mockClear();
+  const elementText = vi.spyOn(b.window.Element.prototype, "textContent", "get");
+  const hint = "Press C to comment.";
+  try {
+    b.message({ ...enablePicks, hint });
+    expect(lookup.mock.calls.filter(([id]) => id === "b")).toHaveLength(1);
+    expect(lookup).not.toHaveBeenCalledWith("a");
+    for (const reference of references) {
+      expect(nodeText.mock.contexts).not.toContain(reference);
+      expect(elementText.mock.contexts).not.toContain(reference);
+    }
+    const span = descriptionSpan(b.window, paragraph, ids);
+    expect(span.textContent).toBe(hint);
+    b.message({ ...enablePicks, enabled: false });
+    expect(paragraph.getAttribute("aria-describedby")).toBe(ids);
+    expect(doc.getElementById(span.id)).toBeNull();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a quiet change and hint share one span until the last mark clears", async () => {
+  const b = bridge('<p aria-describedby="note">Seeds</p><span id="note">Planting depth</span>');
+  const paragraph = b.window.document.querySelector("p");
+  if (!paragraph) throw new Error("Missing paragraph");
+  const quiet = { type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" };
+  const hint = "Press C to comment.";
+  try {
+    b.message(quiet);
+    const span = descriptionSpan(b.window, paragraph, "note");
+    expect(span.textContent).toBe("Changed in revision 2");
+    b.message({ ...quiet, marks: [{ index: 0, revision: 3 }] });
+    expect(descriptionSpan(b.window, paragraph, "note")).toBe(span);
+    expect(span.textContent).toBe("Changed in revision 3");
+    b.message({ ...enablePicks, hint });
+    expect(span.textContent).toBe(`Changed in revision 3. ${hint}`);
+    b.message({ ...quiet, marks: [] });
+    expect(span.textContent).toBe(hint);
+    b.message(quiet);
+    b.message({ ...enablePicks, enabled: false });
+    expect(descriptionSpan(b.window, paragraph, "note")).toBe(span);
+    expect(span.textContent).toBe("Changed in revision 2");
+    expect(paragraph.hasAttribute("aria-description")).toBe(false);
+    b.message({ ...quiet, marks: [] });
+    expect(paragraph.getAttribute("aria-describedby")).toBe("note");
+    expect(b.window.document.getElementById(span.id)).toBeNull();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("the bridge retries a description id already used by the doc", async () => {
+  const taken = `recense-description-${"00".repeat(8)}`;
+  const html = `<p aria-describedby="${taken}">Seeds</p><span id="${taken}">Soil</span>`;
+  let draw = 0;
+  const getRandomValues = (bytes: Uint8Array) => bytes.fill(draw++);
+  const b = bridge(html, true, (window) => {
+    Object.defineProperty(window, "crypto", { value: { getRandomValues } });
+  });
+  try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    b.message({ ...enablePicks, hint: "Press C to comment." });
+    const span = descriptionSpan(b.window, paragraph, taken);
+    expect(draw).toBe(2);
+    expect(span.id).toBe(`recense-description-${"01".repeat(8)}`);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+const noBreakSpace = String.fromCharCode(0xa0);
+
+test.each([
+  { reference: "a blank aria-describedby", ids: "   " },
+  { reference: "a dangling aria-describedby", ids: "missing other" },
+  { reference: "a dangling no-break space id", ids: noBreakSpace },
+])("$reference keeps the hint in aria-description", async ({ ids }) => {
+  const b = bridge(`<p aria-describedby="${ids}" aria-description=" Author ">Seeds</p>`);
+  const paragraph = b.window.document.querySelector("p");
+  if (!paragraph) throw new Error("Missing paragraph");
+  try {
+    b.message({ ...enablePicks, hint: "Press C to comment." });
+    expect(paragraph.getAttribute("aria-description")).toBe(" Author . Press C to comment.");
+    expect(paragraph.getAttribute("aria-describedby")).toBe(ids);
+    expect(b.window.document.querySelector("html > span")).toBeNull();
+    b.message({ ...enablePicks, enabled: false });
+    expect(paragraph.getAttribute("aria-description")).toBe(" Author ");
+    expect(paragraph.getAttribute("aria-describedby")).toBe(ids);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+const longDanglingIds = Array(40).fill("missing").join(" ");
+
+test("a long dangling aria-describedby keeps the doc's description before the hint", async () => {
+  const b = bridge(`<p aria-describedby="${longDanglingIds}" aria-description="Units">Seeds</p>`);
+  const doc = b.window.document;
+  try {
+    const paragraph = doc.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    b.message({ ...enablePicks, hint: "Press C to comment." });
+    expect(paragraph.getAttribute("aria-description")).toBe("Units. Press C to comment.");
+    expect(paragraph.getAttribute("aria-describedby")).toBe(longDanglingIds);
+    expect(doc.querySelector("html > span")).toBeNull();
+    b.message({ ...enablePicks, enabled: false });
+    expect(paragraph.getAttribute("aria-description")).toBe("Units");
+    expect(paragraph.getAttribute("aria-describedby")).toBe(longDanglingIds);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  {
+    html: `<p title="Planting depth" aria-labelledby="${longDanglingIds}">Seeds</p>`,
+    title: "Planting depth",
+    description: null,
+  },
+  {
+    html: '<table><tr><td title="in kilograms" aria-description="">Seeds</td></tr></table>',
+    title: "in kilograms",
+    description: "",
+  },
+])("the bridge never copies a title into the description", async ({ html, title, description }) => {
+  const b = bridge(html);
+  const hint = "Press C to comment.";
+  try {
+    const site = b.window.document.querySelector("[title]");
+    if (!site) throw new Error("Missing titled site");
+    b.message({ ...enablePicks, hint });
+    expect(site.getAttribute("aria-description")).toBe(hint);
+    expect(site.getAttribute("title")).toBe(title);
+    b.message({ ...enablePicks, enabled: false });
+    expect(site.getAttribute("aria-description")).toBe(description);
+    expect(site.getAttribute("title")).toBe(title);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  { reference: "a resolving id after a dangling id", ids: "missing note", id: "note" },
+  { reference: "a resolving no-break space id", ids: noBreakSpace, id: noBreakSpace },
+  { reference: "a resolving id after a form feed", ids: `missing${String.fromCharCode(12)}note`, id: "note" },
+])("$reference puts the hint in a span", async ({ ids, id }) => {
+  const b = bridge(`<p aria-describedby="${ids}">Seeds</p><span id="${id}">Soil</span>`);
+  const hint = "Press C to comment.";
+  try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    b.message({ ...enablePicks, hint });
+    expect(descriptionSpan(b.window, paragraph, ids).textContent).toBe(hint);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a quiet change with dangling references appends to and restores the author's aria-description", async () => {
+  const b = bridge('<p aria-describedby="missing missing" aria-description=" Author ">Seeds</p>');
+  const doc = b.window.document;
+  const quiet = { type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" };
+  try {
+    const paragraph = doc.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    const lookup = vi.spyOn(b.window.Document.prototype, "getElementById");
+    b.message(quiet);
+    expect(lookup.mock.calls.filter(([id]) => id === "missing")).toHaveLength(1);
+    expect(paragraph.getAttribute("aria-description")).toBe(" Author . Changed in revision 2");
+    expect(paragraph.getAttribute("aria-describedby")).toBe("missing missing");
+    expect(doc.querySelector("html > span")).toBeNull();
+    b.message({ ...quiet, marks: [] });
+    expect(paragraph.getAttribute("aria-description")).toBe(" Author ");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("the bridge counts paragraph hints in UTF-16 code units", async () => {
+  const b = bridge("<p>Seeds</p>");
+  const paragraph = b.window.document.querySelector("p");
+  const hint = String.fromCodePoint(0x1f33f).repeat(100);
+  try {
+    b.message({ ...enablePicks, hint: `${hint}a` });
+    expect(paragraph?.hasAttribute("tabindex")).toBe(false);
+    b.message({ ...enablePicks, hint });
+    expect(paragraph?.getAttribute("aria-description")).toBe(hint);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a quiet change and a paragraph hint share and restore the author's description", async () => {
+  const b = bridge('<p aria-description="  Author  ">Seeds</p>');
+  const paragraph = b.window.document.querySelector("p");
+  const description = () => paragraph?.getAttribute("aria-description");
+  const quiet = { type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" };
+  const hint = "Up and Down move between paragraphs.";
+  try {
+    b.message(quiet);
+    b.message({ ...enablePicks, key: null, hint });
+    expect(description()).toBe(`  Author  . Changed in revision 2. ${hint}`);
+    b.message({ ...quiet, marks: [] });
+    expect(description()).toBe(`  Author  . ${hint}`);
+    b.message(quiet);
+    expect(description()).toBe(`  Author  . Changed in revision 2. ${hint}`);
+    b.message({ ...enablePicks, enabled: false });
+    expect(description()).toBe("  Author  . Changed in revision 2");
+    b.message({ ...quiet, marks: [] });
+    expect(description()).toBe("  Author  ");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
 
 test("only an enabled pen or touch picks the innermost paragraph, using selection offsets", async () => {
   const b = bridge(

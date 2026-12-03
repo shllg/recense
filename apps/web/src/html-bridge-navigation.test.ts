@@ -570,6 +570,38 @@ test.each(["legacy", "missing"])("R1.2 fragment %s uses the first named anchor o
   }
 });
 
+test("fragment links scroll to the doc's description and ignore the bridge's hint span", async () => {
+  const taken = "recense-description-0000000000000000";
+  const html = `<p aria-describedby="${taken}">Seeds</p><span id="${taken}">Soil</span><a href="#${taken}">Note</a>`;
+  const b = bridge(html, "docs/a.html", false, (window) => {
+    const original = window.crypto;
+    let draw = 0;
+    const getRandomValues = (bytes: Uint8Array) => bytes.fill(draw++);
+    Object.defineProperty(window, "crypto", { value: { getRandomValues } });
+    return () => Object.defineProperty(window, "crypto", { value: original });
+  });
+  try {
+    const doc = b.window.document;
+    const target = required(doc.getElementById(taken));
+    const link = required(doc.querySelector("a"));
+    const paragraph = required(doc.querySelector("p"));
+    const hint = "Up and Down move between paragraphs.";
+    b.message({ type: "recense:commenting", enabled: true, key: null, hint });
+    const spanId = required(paragraph.getAttribute("aria-describedby")?.split(" ")[1]);
+    const span = required(doc.getElementById(spanId));
+    expect(span.textContent).toBe(hint);
+
+    expect(click(b, link).defaultPrevented).toBe(true);
+    expect(b.scroll.mock.instances).toEqual([target]);
+    b.scroll.mockClear();
+    link.setAttribute("href", `#${span.id}`);
+    expect(click(b, link).defaultPrevented).toBe(true);
+    expect(b.scroll).not.toHaveBeenCalled();
+  } finally {
+    await b.close();
+  }
+});
+
 test.each(["area", "svg href", "svg xlink", "shadow"])(
   "R1.2 %s links handle fragments and cross-doc navigation",
   async (kind) => {

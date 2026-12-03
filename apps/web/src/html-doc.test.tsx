@@ -16,6 +16,7 @@ import { draftKey } from "./lib/drafts.ts";
 import { type DocNavigation, FrameToParent, ParentToFrame } from "./lib/frame-messages.ts";
 import { defaultLayout, type LayoutPreferences, layoutKey, layoutStore } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
+import { keyLabel } from "./lib/shortcuts.ts";
 import { selectCustomTheme, setThemePick, startThemeSync, themeColors } from "./lib/theme.ts";
 import { ShortcutProvider } from "./lib/use-shortcut.tsx";
 import { createWebRouter } from "./router.tsx";
@@ -35,7 +36,12 @@ const thread: ThreadView = {
   comments: [{ id, author: "user", body: "Private synthetic comment", sent: true, sentOn: 1 }],
 };
 const keyC = { key: "c", mod: false, altKey: false, shiftKey: false };
-const commenting = (wide: boolean) => ({ type: "recense:commenting", enabled: true, key: wide ? keyC : null });
+const commenting = (wide: boolean) => ({
+  type: "recense:commenting",
+  enabled: true,
+  key: wide ? keyC : null,
+  hint: wide ? "Press C to comment. Up and Down move between paragraphs." : "Up and Down move between paragraphs.",
+});
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -813,7 +819,11 @@ test("commenting follows the binding and read-only state of a ready frame", asyn
       client.setQueryData(["settings"], { keys: { commands: { ...commands, "thread.comment": { value } } } });
     });
   setKey("shift+r");
-  const rebound = { ...commenting(true), key: { ...keyC, key: "r", shiftKey: true } };
+  const rebound = {
+    ...commenting(true),
+    key: { ...keyC, key: "r", shiftKey: true },
+    hint: `Press ${keyLabel("shift+r")} to comment. Up and Down move between paragraphs.`,
+  };
   await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(rebound, "*"));
   message({ type: "recense:pick", ...anchor });
   view.rerender(ui(true));
@@ -823,7 +833,7 @@ test("commenting follows the binding and read-only state of a ready frame", asyn
   expect(screen.queryByText("1 paragraph picked")).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
   setKey(null);
-  await waitFor(() => expect(post).toHaveBeenCalledWith({ ...rebound, enabled: false, key: null }, "*"));
+  await waitFor(() => expect(post).toHaveBeenCalledWith({ ...commenting(false), enabled: false }, "*"));
 });
 
 test("replacing the offer context's dismiss action preserves the ready frame and its load count", () => {
@@ -1043,11 +1053,20 @@ test("only a strict ambiguity message from the current ready frame replaces Comm
 
 test("frame comment messages enforce exact fields and span limits", () => {
   const valid = commenting(true);
-  for (const message of [valid, { ...valid, key: null }, { ...valid, enabled: false }])
+  for (const message of [
+    valid,
+    { ...valid, key: null, hint: "x" },
+    { ...valid, enabled: false, hint: "x".repeat(200) },
+  ])
     expect(ParentToFrame.parse(message)).toEqual(message);
   for (const message of [
     { ...valid, extra: 1 },
     { ...valid, enabled: 1 },
+    { ...valid, hint: undefined },
+    { ...valid, hint: 42 },
+    { ...valid, hint: "" },
+    { ...valid, hint: "x".repeat(201) },
+    { ...valid, hint: "Press\nC" },
     { ...valid, key: { ...keyC, extra: 1 } },
     { ...valid, key: { ...keyC, key: "C" } },
     { ...valid, key: { ...keyC, altKey: 0 } },
@@ -1061,6 +1080,13 @@ test("frame comment messages enforce exact fields and span limits", () => {
     { suffix: "x".repeat(33) },
   ])
     expect(FrameToParent.safeParse({ type: "recense:pick", ...anchor, ...invalid }).success).toBe(false);
+});
+
+test("the parent counts paragraph hints in UTF-16 code units", () => {
+  const hint = String.fromCodePoint(0x1f33f).repeat(100);
+  const message = { ...commenting(true), hint };
+  expect(ParentToFrame.parse(message)).toEqual(message);
+  expect(ParentToFrame.safeParse({ ...message, hint: `${hint}a` }).success).toBe(false);
 });
 
 test("layout messages accept exactly the legacy shape or all three valid preferences", () => {
