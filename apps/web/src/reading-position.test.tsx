@@ -44,8 +44,8 @@ const review: ReviewView = {
   importedAt: null,
   related: [],
   revisions: [
-    { seq: 1, createdAt: "2026-01-01T00:00:00.000Z" },
-    { seq: 2, createdAt: "2026-01-02T00:00:00.000Z" },
+    { seq: 1, createdAt: "2026-01-01T00:00:00.000Z", sends: 0, sentComments: 0, approval: null },
+    { seq: 2, createdAt: "2026-01-02T00:00:00.000Z", sends: 0, sentComments: 0, approval: null },
   ],
 };
 const block = (name: string): RenderedBlock => ({

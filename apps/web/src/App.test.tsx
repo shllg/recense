@@ -3472,7 +3472,7 @@ test("a cached review with a failed refetch takes heading focus once while its n
     ...secondItem,
     importedAt: null,
     related: [],
-    revisions: [{ seq: 1, createdAt: item.updatedAt }],
+    revisions: [{ seq: 1, createdAt: item.updatedAt, sends: 0, sentComments: 0, approval: null }],
   };
   const query = reviewQuery(secondItem.id);
   client.setQueryData(query.queryKey, cachedReview);

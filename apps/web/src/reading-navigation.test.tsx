@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm";
 import {
   type RenderedBlock,
   RenderedWriteup,
+  ReviewRevision,
   type ReviewView,
   type RevisionView,
   type Target,
@@ -74,6 +75,7 @@ vi.mock("./components/diff/LazyDiffPane.tsx", async (importOriginal) => {
   };
 });
 const id = "11111111-1111-4111-8111-111111111111";
+const secondRevision = ReviewRevision.parse({ seq: 2, createdAt: "2026-01-02T00:00:00.000Z" });
 const review: ReviewView = {
   id,
   title: "Synthetic garden",
@@ -101,7 +103,7 @@ const review: ReviewView = {
   kind: "review",
   importedAt: null,
   related: [],
-  revisions: [{ seq: 1, createdAt: "2026-01-01T00:00:00.000Z" }],
+  revisions: [{ seq: 1, createdAt: "2026-01-01T00:00:00.000Z", sends: 0, sentComments: 0, approval: null }],
 };
 const revision: RevisionView = {
   seq: 1,
@@ -247,7 +249,7 @@ test("a new desktop browser opens a review on Writeup in Tabs", async () => {
 
 test("writeup doc links keep the older revision when their href has no rev", async () => {
   currentReview.newestRevision = 2;
-  currentReview.revisions.push({ seq: 2, createdAt: "2026-01-02T00:00:00.000Z" });
+  currentReview.revisions.push(secondRevision);
   const block = currentRevision.writeup.sections[0]?.blocks[0];
   if (!block) throw new Error("Missing block");
   block.html = '<p><a href="?tab=docs&amp;doc=seed.md">Read seed</a></p>';
@@ -874,7 +876,7 @@ test.each(["row", "rail"])(
     currentReview = {
       ...currentReview,
       newestRevision: 2,
-      revisions: [...currentReview.revisions, { seq: 2, createdAt: "2026-01-02T00:00:00.000Z" }],
+      revisions: [...currentReview.revisions, secondRevision],
     };
     await act(async () => {
       client.setQueryData(["review", id], currentReview);
@@ -1182,7 +1184,7 @@ test("opening several docs with an empty writeup opens the first doc and writes 
 
 test("doc selection survives tabs and revision changes without moving focus on refetch", async () => {
   docsFixture();
-  currentReview.revisions.push({ seq: 2, createdAt: "2026-01-02T00:00:00.000Z" });
+  currentReview.revisions.push(secondRevision);
   currentReview.newestRevision = 2;
   const { history } = mount(`?rev=1&tab=docs&doc=${encodeURIComponent(plainDoc.path)}`);
   await screen.findByRole("heading", { name: "a plain.md" });
@@ -1328,7 +1330,7 @@ test("an unplaced Markdown draft still opens its doc", async () => {
 
 test("a revision without the open doc shows the index and a missing-doc notice", async () => {
   docsFixture();
-  currentReview.revisions.push({ seq: 2, createdAt: "2026-01-02T00:00:00.000Z" });
+  currentReview.revisions.push(secondRevision);
   const { history } = mount(`?rev=1&tab=docs&doc=${encodeURIComponent(plainDoc.path)}`);
   await screen.findByRole("heading", { name: "a plain.md" });
   currentRevision.docs = [gardenDoc, htmlDoc];
@@ -1990,7 +1992,7 @@ test("fix1 an unplaced diff revision link preserves Instructions and creates a r
     },
   ];
   currentReview.newestRevision = 2;
-  currentReview.revisions.push({ seq: 2, createdAt: "2026-01-02T00:00:00.000Z" });
+  currentReview.revisions.push(secondRevision);
   const { history } = mount("?rev=2&tab=writeup");
   await act(async () => loaded.resolve());
   const diff = within(await screen.findByTestId("diff-pane"));
@@ -2815,7 +2817,7 @@ test.each(["skim", "review"] as const)(
   "%s fold choice survives tabs and resets on revision change",
   async (attention) => {
     currentRevision.topics = currentRevision.topics.map((topic) => ({ ...topic, attention }));
-    currentReview.revisions.push({ seq: 2, createdAt: "2026-01-02T00:00:00.000Z" });
+    currentReview.revisions.push(secondRevision);
     const { history } = mount();
     const name = "Topic 1: Plant a seed";
     const defaultOpen = attention !== "skim";
@@ -2838,7 +2840,7 @@ test.each(["skim", "review"] as const)(
 
 test("glossary fold choice survives a tab switch and resets for a new revision", async () => {
   currentRevision.writeup.sections.unshift({ key: "glossary", label: "Glossary", topic: null, blocks: [] });
-  currentReview.revisions.push({ seq: 2, createdAt: "2026-01-02T00:00:00.000Z" });
+  currentReview.revisions.push(secondRevision);
   const { history } = mount();
   const summary = await screen.findByText("Glossary · 0 terms");
   fireEvent.click(summary);
@@ -3151,7 +3153,7 @@ test.each(["tab", "doc", "revision", "no thread", "other thread"])(
   async (navigation) => {
     width = 900;
     currentRevision.threads = [placedWriteupThread()];
-    currentReview.revisions.push({ seq: 2, createdAt: "2026-01-02T00:00:00.000Z" });
+    currentReview.revisions.push(secondRevision);
     const { history } = mount(`?tab=writeup&rev=1#thread-${id}`);
     fireEvent.click(await screen.findByRole("button", { name: "Close" }));
     const next =

@@ -2,6 +2,22 @@ import { expect, test } from "vitest";
 import { z } from "zod";
 import * as contract from "./index.ts";
 
+test("review revision history defaults missing activity and validates reported activity", () => {
+  const revisions = contract.ReviewView.shape.revisions;
+  const older = { seq: 1, createdAt: "2026-01-01T00:00:00.000Z" };
+  expect(revisions.parse([older])).toEqual([{ ...older, sends: 0, sentComments: 0, approval: null }]);
+  const full = { ...older, sends: 2, sentComments: 5, approval: "set-aside" };
+  expect(contract.ReviewRevision.parse(full)).toEqual(full);
+  for (const patch of [
+    { sends: -1 },
+    { sends: 0.5 },
+    { sentComments: -1 },
+    { sentComments: 1.5 },
+    { approval: "open" },
+  ])
+    expect(revisions.safeParse([{ ...full, ...patch }]).success).toBe(false);
+});
+
 test("agent reviews default omitted diff and answer metadata to null and round-trip reported values", () => {
   const id = "11111111-1111-4111-8111-111111111111";
   const revision = { revision: 1, head: "a".repeat(40) };

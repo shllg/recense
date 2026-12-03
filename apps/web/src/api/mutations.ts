@@ -186,7 +186,15 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision }
       : { ...item, unsentCount: 0, pendingSend: true };
   };
   // Only a loaded item changes; anything else in the cache is left to the refetch.
-  client.setQueryData<ReviewView>(["review", reviewId], (view) => (view?.id === reviewId ? change(view) : view));
+  client.setQueryData<ReviewView>(["review", reviewId], (view) => {
+    if (view?.id !== reviewId) return view;
+    const updated = change(view);
+    if (kind !== "approve" || revision === undefined) return updated;
+    return {
+      ...updated,
+      revisions: view.revisions.map((entry) => (entry.seq === revision ? { ...entry, approval: "approved" } : entry)),
+    };
+  });
   client.setQueryData<InboxData>(["inbox"], (list) =>
     Array.isArray(list?.items)
       ? { ...list, items: list.items.map((item) => (item.id === reviewId ? change(item) : item)) }

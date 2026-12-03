@@ -6,6 +6,7 @@ import {
   LIMITS,
   OTHER_TOPIC,
   PublishMeta,
+  type ReviewRevision,
   ReviewView,
   RevisionView,
   SourceContent,
@@ -21,9 +22,11 @@ import {
   eq,
   getTableColumns,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   max,
   ne,
@@ -740,6 +743,79 @@ async function refuseBinned(ownerId: string, q: Queries, reviewId: string) {
   if (review && review.binnedAt !== null && review.movedToUrl === null) throw new ApiError("review_in_bin");
 }
 
+async function reviewRevisions(ownerId: string, q: Queries, reviewId: string, now: number): Promise<ReviewRevision[]> {
+  const rows = await q
+    .select({ id: revisions.id, seq: revisions.seq, createdAt: revisions.createdAt })
+    .from(revisions)
+    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)))
+    .orderBy(revisions.seq);
+  const newest = rows.at(-1);
+  if (!newest) return [];
+  const reviewSends = and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId));
+  const delivery = and(
+    eq(deliveries.ownerId, ownerId),
+    eq(deliveries.reviewId, reviewId),
+    eq(deliveries.id, sends.deliveryId),
+  );
+  const claimed = or(isNotNull(deliveries.confirmedAt), gte(deliveries.leaseUntil, now));
+  const expired = and(isNotNull(sends.deliveryId), isNull(deliveries.confirmedAt), lt(deliveries.leaseUntil, now));
+  // Releasing an expired claim clears both deliveryId and setAsideAt before take decides again.
+  const waiting = or(and(isNull(sends.deliveryId), isNull(sends.setAsideAt)), expired);
+  const sendOrder = sql<number>`${sends}.rowid`;
+  // Unary + prevents the max(rowid) shortcut from walking the owner's Sends in rowid order.
+  const lastQueuedGo = q
+    .select({ order: sql<number>`coalesce(max(+${sendOrder}), 0)` })
+    .from(sends)
+    .leftJoin(deliveries, delivery)
+    .where(and(reviewSends, eq(sends.kind, "go"), waiting));
+  // take cannot deliver a waiting approval ahead of a queued go. An earlier queued go can still share its claim and set it aside; the next take decides.
+  const stands = or(
+    and(claimed, isNull(sends.setAsideAt)),
+    and(waiting, eq(sends.revisionId, newest.id), gt(sendOrder, lastQueuedGo)),
+  );
+  const activity = await q
+    .select({
+      revisionId: sends.revisionId,
+      sends: sql<number>`count(*) filter (where ${sends.kind} = 'go')`,
+      approval: sql<ReviewRevision["approval"]>`case
+        when count(*) filter (where ${sends.kind} = 'approve' and ${stands}) > 0 then 'approved'
+        when count(*) filter (where ${sends.kind} = 'approve') > 0 then 'set-aside'
+        end`,
+    })
+    .from(sends)
+    .leftJoin(deliveries, delivery)
+    .where(reviewSends)
+    .groupBy(sends.revisionId);
+  const sentComments = await q
+    .select({ revisionId: sends.revisionId, count: count() })
+    .from(sends)
+    // Keep the review's Sends first, then look up each Send's comments by send_id.
+    .crossJoin(comments)
+    .where(
+      and(
+        reviewSends,
+        eq(sends.kind, "go"),
+        eq(comments.ownerId, ownerId),
+        eq(comments.reviewId, reviewId),
+        eq(comments.sendId, sends.id),
+        eq(comments.author, "user"),
+      ),
+    )
+    .groupBy(sends.revisionId);
+  const byRevision = new Map(activity.map((row) => [row.revisionId, row]));
+  const commentCounts = new Map(sentComments.map((row) => [row.revisionId, row.count]));
+  return rows.map(({ id, seq, createdAt }) => {
+    const activity = byRevision.get(id);
+    return {
+      seq,
+      createdAt: new Date(createdAt).toISOString(),
+      sends: activity?.sends ?? 0,
+      sentComments: commentCounts.get(id) ?? 0,
+      approval: activity?.approval ?? null,
+    };
+  });
+}
+
 export function reviewRoutes(app: Hono<AppEnv>, deps: AppDeps) {
   app.get("/api/v1/reviews", async (c) => {
     const ownerId = c.get("principal").ownerId;
@@ -757,12 +833,6 @@ export function reviewRoutes(app: Hono<AppEnv>, deps: AppDeps) {
         items: [item],
       } = await inbox(ownerId, q, deps, file, reviewId);
       if (!item) throw new ApiError("unknown_review");
-      const rows = await q
-        .select({ seq: revisions.seq, createdAt: revisions.createdAt })
-        .from(revisions)
-        .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)))
-        .orderBy(revisions.seq)
-        .all();
       const review = await q
         .select({ intentReviewId: reviews.intentReviewId, originInstanceId: reviews.originInstanceId })
         .from(reviews)
@@ -808,7 +878,7 @@ export function reviewRoutes(app: Hono<AppEnv>, deps: AppDeps) {
           ...(intent ? [{ ...intent, role: "intent" }] : []),
           ...code.map((entry) => ({ ...entry, role: "code" })),
         ],
-        revisions: rows.map((row) => ({ seq: row.seq, createdAt: new Date(row.createdAt).toISOString() })),
+        revisions: await reviewRevisions(ownerId, q, reviewId, deps.now()),
       });
     });
     return c.json(view);

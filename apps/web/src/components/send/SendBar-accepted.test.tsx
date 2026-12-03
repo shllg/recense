@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type InboxData, inboxQuery, reviewQuery, revisionQuery } from "../../api/queries.ts";
 import { reconnectReviewEvents } from "../../lib/event-stream.ts";
+import { RevisionPicker } from "../review/RevisionPicker.tsx";
 import { formatThreadCounts, threadCounts } from "../status/ThreadStateBadge.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { HANDOFF_ANNOUNCE_MS, HANDOFF_REFETCH_MS, HANDOFF_WAIT_MS } from "./HandOver.tsx";
@@ -50,7 +51,7 @@ const base: ReviewView = {
   kind: "review",
   importedAt: null,
   related: [],
-  revisions: [{ seq: 3, createdAt: "2026-01-01T00:00:00.000Z" }],
+  revisions: [{ seq: 3, createdAt: "2026-01-01T00:00:00.000Z", sends: 0, sentComments: 0, approval: null }],
 };
 /** How the fake server answers a review GET. */
 type Mode = "ok" | "hang" | "network" | "notfound" | "held";
@@ -203,6 +204,71 @@ function RevisionCounts() {
   return <output>{data ? formatThreadCounts(threadCounts(data.threads)).text : "Loading threads"}</output>;
 }
 
+function Picker() {
+  const { data } = useQuery(reviewQuery(reviewId));
+  return data && <RevisionPicker review={data} seq={3} onChange={vi.fn()} />;
+}
+
+test("the open revision picker shows the server's Send counts when the review refetch returns", async () => {
+  const createdAt = base.updatedAt;
+  server = {
+    ...base,
+    unsentCount: 2,
+    revisions: [
+      { seq: 2, createdAt, sends: 0, sentComments: 0, approval: "approved" },
+      { seq: 3, createdAt, sends: 1, sentComments: 3, approval: null },
+    ],
+  };
+  await mount(<Picker />);
+  mode = "held";
+  fireEvent.click(button("Send"));
+  await settle();
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Sent" })).getByRole("button", { name: "Close" }));
+  await settle();
+  fireEvent.keyDown(button("Revision 3 of 3"), { key: "ArrowDown" });
+  await settle();
+  const entry = screen.getByRole("menuitemradio", { name: /^Revision 3 Latest 3 comments sent/ });
+  expect(within(entry).getByText("Sent 3")).toBeTruthy();
+  expect(screen.getByRole("menuitemradio", { name: /^Revision 2 Approved/ })).toBeTruthy();
+  expect(client.getQueryData<ReviewView>(["review", reviewId])).toMatchObject({
+    unsentCount: 0,
+    revisions: server.revisions,
+  });
+  // The Send also carried a draft from another client.
+  server = {
+    ...server,
+    unsentCount: 0,
+    pendingSend: true,
+    revisions: server.revisions.map((revision) =>
+      revision.seq === 3 ? { ...revision, sends: 2, sentComments: 6 } : revision,
+    ),
+  };
+  expect(held.map(({ url }) => url)).toEqual([`/api/v1/reviews/${reviewId}`]);
+  held[0]?.resolve(Response.json(server));
+  await settle();
+  const updated = screen.getByRole("menuitemradio", { name: /^Revision 3 Latest 6 comments sent/ });
+  expect(within(updated).getByText("Sent 6")).toBeTruthy();
+});
+
+test("the picker shows Approved before and after the review refetch while a go Send waits", async () => {
+  const revision = { seq: 3, createdAt: base.updatedAt, sends: 1, sentComments: 1, approval: null };
+  server = { ...base, unsentCount: 0, pendingSend: true, revisions: [revision] };
+  await mount(<Picker />);
+  mode = "held";
+  approve("Approve revision 3");
+  await settle();
+  fireEvent.keyDown(button("Revision 3 of 3"), { key: "ArrowDown" });
+  await settle();
+  expect(within(screen.getByRole("menuitemradio")).getByText("Approved")).toBeTruthy();
+
+  expect(held.map(({ url }) => url)).toEqual([`/api/v1/reviews/${reviewId}`]);
+  server = { ...server, state: "approved", revisions: [{ ...revision, approval: "approved" }] };
+  held[0]?.resolve(Response.json(server));
+  await settle();
+  expect(client.getQueryState(["review", reviewId])?.fetchStatus).toBe("idle");
+  expect(within(screen.getByRole("menuitemradio")).getByText("Approved")).toBeTruthy();
+});
+
 test("an accepted Send aborts a pending first revision fetch and loads post-Send threads", async () => {
   const first = Promise.withResolvers<Response>();
   const signals: (AbortSignal | null | undefined)[] = [];
@@ -303,7 +369,7 @@ test.each(["Send", "Approve", "refused Send"])(
 
 test("a second Approve in the gap before the refetch lands sends nothing", async () => {
   server = { ...base, unsentCount: 0 };
-  await mount();
+  await mount(<Picker />);
   mode = "hang";
   approve("Approve revision 3");
   await settle();
@@ -312,6 +378,9 @@ test("a second Approve in the gap before the refetch lands sends nothing", async
   fireEvent.click(button("Approved"));
   await settle();
   expect(posts).toBe(1);
+  fireEvent.keyDown(button("Revision 3 of 3"), { key: "ArrowDown" });
+  await settle();
+  expect(screen.getByRole("menuitemradio", { name: /^Revision 3 Latest Approved/ })).toBeTruthy();
 });
 
 test("after a successful approval focus moves to the bar's status, not to the page", async () => {
@@ -470,7 +539,11 @@ test.each(["Send", "Approve"] as const)("a fetch that started before the accepte
       ? [item?.unsentCount, item?.pendingSend]
       : [item?.state, item?.list, item?.snoozed, item?.snoozedUntil, item?.activeUntil];
   const expected = kind === "Send" ? [0, true] : ["approved", "active", false, null, activeUntil];
-  expect(accepted(client.getQueryData<ReviewView>(["review", reviewId]))).toEqual(expected);
+  const cachedReview = client.getQueryData<ReviewView>(["review", reviewId]);
+  expect(accepted(cachedReview)).toEqual(expected);
+  expect(cachedReview?.revisions).toMatchObject([
+    kind === "Send" ? before.revisions[0] : { seq: 3, sends: 0, sentComments: 0, approval: "approved" },
+  ]);
   expect(accepted(client.getQueryData<InboxData>(["inbox"])?.items[0])).toEqual(expected);
   expect(client.getQueryData<InboxData>(["inbox"])).toMatchObject({
     receivedAt: received?.receivedAt,
@@ -480,7 +553,12 @@ test.each(["Send", "Approve"] as const)("a fetch that started before the accepte
   // The background refetch then brings the server's own data.
   const after =
     kind === "Send"
-      ? { ...before, unsentCount: 0, pendingSend: true }
+      ? {
+          ...before,
+          unsentCount: 0,
+          pendingSend: true,
+          revisions: before.revisions.map((entry) => ({ ...entry, sends: 1, sentComments: 1 })),
+        }
       : {
           ...before,
           state: "approved" as const,
@@ -488,6 +566,7 @@ test.each(["Send", "Approve"] as const)("a fetch that started before the accepte
           snoozed: false,
           snoozedUntil: null,
           activeUntil: "2026-11-05T21:00:00.000Z",
+          revisions: before.revisions.map((entry) => ({ ...entry, approval: "approved" as const })),
         };
   for (const fetch of held.filter((item) => !stale.includes(item)))
     fetch.resolve(
