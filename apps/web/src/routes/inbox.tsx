@@ -55,7 +55,7 @@ export function Inbox({
   const query = useQuery(inboxQuery());
   const emptyInbox = query.isSuccess && query.data.items.length === 0 && query.data.groups.length === 0;
   const done = useInfiniteQuery({ ...doneQuery({}), enabled: emptyInbox });
-  const donePage = emptyInbox && done.isSuccess && !done.isFetching ? done.data.pages[0] : undefined;
+  const donePage = done.data?.pages[0];
   const layout = useLayout();
   const shortcutsAvailable = surface !== "sheet" && layout !== "phone";
   const hint = useShortcutHints();
@@ -270,11 +270,9 @@ export function Inbox({
             <Button onClick={() => void query.refetch()}>Retry</Button>
           </div>
         )}
-        {donePage && (
+        {emptyInbox && (
           <p className="p-4 text-fg-3">
-            {donePage.items.length === 0 ? (
-              "No reviews yet."
-            ) : (
+            {donePage?.items.length ? (
               <>
                 Nothing in the inbox. Done items older than the Done window are in{" "}
                 <Link to="/settings" hash="done" onClick={onOpen}>
@@ -282,6 +280,10 @@ export function Inbox({
                 </Link>
                 .
               </>
+            ) : donePage ? (
+              "No reviews yet."
+            ) : (
+              "Nothing in the inbox."
             )}
           </p>
         )}

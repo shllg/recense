@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { DoneView, InboxList, LIMITS } from "@recense/contract";
+import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { doneQueries } from "../../db/repo/done.ts";
 import * as t from "../../db/schema.ts";
 import { error, mailboxFixture } from "../mailbox/test-support.ts";
 
@@ -120,6 +122,44 @@ test("Done pages through timestamp ties and searches and filters beyond the inbo
     machines,
     projects,
   });
+});
+
+test("the Done row and facet plans each read done items without joining them back to facets", async () => {
+  await seed([row({ project: "Atlas" }), row({ project: "Charts" }), row({ project: null })]);
+  await f.db.read(async (q) => {
+    const statements = doneQueries(f.ownerId, q, {});
+    for (const [name, statement] of Object.entries(statements)) {
+      const plan = await q.values<[number, number, number, string]>(sql`EXPLAIN QUERY PLAN ${statement.getSQL()}`);
+      const details = plan.map((step) => step[3]);
+      expect(details.length, name).toBeGreaterThan(0);
+      expect(details.join("\n"), name).not.toMatch(/\bfacets\b/i);
+      expect(details.filter((line) => /\bdone\b/i.test(line)).length, name).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+test("machine and project filters keep distinct facets across machines that share a project", async () => {
+  const archive = { id: randomUUID(), name: "Archive" };
+  await f.db.query((q) => q.insert(t.instances).values(archive));
+  const now = f.deps.now();
+  const shared = row({ project: "Atlas", updatedAt: now });
+  const archived = row({ project: "Atlas", originInstanceId: archive.id, updatedAt: now - 1 });
+  const projectless = row({ project: null, originInstanceId: archive.id, updatedAt: now - 2 });
+  await seed([shared, archived, projectless, row({ project: "Charts" })]);
+  const facets = {
+    machines: [archive, { id: f.instanceId, name: "Synthetic instance" }],
+    projects: ["Atlas", "Charts"],
+  };
+
+  const byMachine = await list({ machine: archive.id });
+  expect(byMachine).toMatchObject({ ...facets, total: 2, more: false });
+  expect(byMachine.items.map(({ id, project }) => [id, project])).toEqual([
+    [archived.id, "Atlas"],
+    [projectless.id, null],
+  ]);
+  const byProject = await list({ project: "Atlas" });
+  expect(byProject).toMatchObject({ ...facets, total: 2, more: false });
+  expect(byProject.items.map(({ id }) => id)).toEqual([shared.id, archived.id]);
 });
 
 test("filtered and searched Done pages keep every match across timestamp ties", async () => {

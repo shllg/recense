@@ -859,19 +859,20 @@ test("an empty inbox with no done items keeps its empty state", async () => {
   expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
 });
 
-test.each(["older items", "failure"])("an empty inbox waits for Done to answer with %s", async (result) => {
+test.each(["older items", "failure"])("an empty inbox stays visible when Done returns %s", async (result) => {
   inbox = [];
-  const pending = Promise.withResolvers<Response>();
+  let pending = Promise.withResolvers<Response>();
   const fallback = fetchMock.getMockImplementation();
   if (!fallback) throw new Error("Missing synthetic fetch");
   fetchMock.mockImplementation((path, init) => (path === "/api/v1/done" ? pending.promise : fallback(path, init)));
   mount();
-  await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/done")).toBe(true));
+  await screen.findByText("Nothing in the inbox.");
   expect(screen.queryByText("No reviews yet.")).toBeNull();
   expect(screen.queryByRole("link", { name: "Settings → Done" })).toBeNull();
   if (result === "failure") {
     await act(async () => pending.resolve(new Response(null, { status: 500 })));
     await waitFor(() => expect(client.getQueryState(["done", {}])?.status).toBe("error"));
+    expect(screen.getByText("Nothing in the inbox.")).toBeTruthy();
     expect(screen.queryByText("No reviews yet.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Settings → Done" })).toBeNull();
   } else {
@@ -889,6 +890,17 @@ test.each(["older items", "failure"])("an empty inbox waits for Done to answer w
       "Nothing in the inbox. Done items older than the Done window are in Settings → Done.",
     );
     expect(screen.queryByText("No reviews yet.")).toBeNull();
+
+    pending = Promise.withResolvers<Response>();
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: ["done"] });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(client.isFetching({ queryKey: ["done"] })).toBe(1);
+    expect(screen.getByRole("link", { name: "Settings → Done" })).toBe(link);
+    await act(async () => pending.resolve(new Response(null, { status: 500 })));
+    await waitFor(() => expect(client.getQueryState(["done", {}])?.status).toBe("error"));
+    expect(screen.getByRole("link", { name: "Settings → Done" })).toBe(link);
   }
 });
 

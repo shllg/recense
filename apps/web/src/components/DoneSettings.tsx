@@ -1,7 +1,7 @@
 import { type DoneView, fuzzyQueryWords, LIMITS } from "@recense/contract";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { doneQuery } from "../api/queries.ts";
 import { type InboxKind, inboxKindOptions } from "../lib/inbox-list.ts";
 import { relativeTime } from "../lib/time.ts";
@@ -32,11 +32,12 @@ export function DoneSettings() {
     }),
   );
   const first = done.data?.pages[0];
+  const section = useRef<HTMLElement>(null);
   // A link to /settings#done lands here once the page above has settled; the browser's own jump
   // runs before this section exists.
   const loaded = first !== undefined;
   useEffect(() => {
-    if (loaded && window.location.hash === "#done") document.getElementById("done")?.scrollIntoView();
+    if (loaded && window.location.hash === "#done") section.current?.scrollIntoView();
   }, [loaded]);
   // The facet lists outlive a failed request, so the selects stay usable.
   const [facets, setFacets] = useState<Pick<DoneView, "machines" | "projects">>({ machines: [], projects: [] });
@@ -55,7 +56,7 @@ export function DoneSettings() {
   };
   const now = Date.now();
   return (
-    <section id="done" aria-labelledby="done-settings" className="mt-10">
+    <section ref={section} id="done" aria-labelledby="done-settings" className="mt-10">
       <h2 id="done-settings" className="mb-4 text-16 font-semibold">
         Done
       </h2>

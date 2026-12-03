@@ -556,6 +556,29 @@ test("Settings Done handles an empty list and hides unused filters", async () =>
   expect(done.queryByRole("button", { name: "Show older" })).toBeNull();
 });
 
+test.each(["#done", "#done-later"])("Settings scrolls to the loaded Done section only for #done (%s)", async (hash) => {
+  const pending = Promise.withResolvers<void>();
+  const page: DoneView = { items: [], total: 0, more: false, machines: [], projects: [] };
+  doneResponse = () => pending.promise.then(() => Response.json(page));
+  const originalUrl = window.location.href;
+  const originalState = window.history.state;
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  try {
+    window.history.replaceState(null, "", `/settings${hash}`);
+    setup();
+    const section = await screen.findByRole("region", { name: "Done" });
+    await within(section).findByText("Loading done items…");
+    expect(scroll.mock.contexts).not.toContain(section);
+    const lookup = vi.spyOn(document, "getElementById");
+    await act(async () => pending.resolve());
+    await within(section).findByText("No done items.");
+    expect(scroll.mock.contexts.filter((element) => element === section)).toHaveLength(hash === "#done" ? 1 : 0);
+    expect(lookup).not.toHaveBeenCalledWith("done");
+  } finally {
+    window.history.replaceState(originalState, "", originalUrl);
+  }
+});
+
 test("Done search flags nine words without sending them and accepts the corrected eight", async () => {
   const { fetcher } = setup();
   await screen.findByText("No done items.");
