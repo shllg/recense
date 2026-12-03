@@ -652,6 +652,29 @@ test("n/p use file order and the toolbar jump; v uses the current file; hidden d
   expect(pane.hidden).toBe(true);
   for (const key of ["n", "p", "v"]) expect(press(key).defaultPrevented).toBe(false);
 });
+test("n skips the current file at the viewport bottom under the sticky headers", async () => {
+  layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
+  mount();
+  const pane = await screen.findByTestId("diff-pane");
+  const first = await within(pane).findByRole("region", { name: "File a.txt" });
+  const second = within(pane).getByRole("region", { name: "File b.txt" });
+  for (const header of pane.querySelectorAll<HTMLElement>("[data-file-header]")) header.style.position = "sticky";
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    if (this === pane) return new DOMRect(0, 0, 900, 100);
+    if (this === first) return new DOMRect(0, 100, 900, 400);
+    if (this === second) return new DOMRect(0, 500, 900, 400);
+    if (this.hasAttribute("data-diff-toolbar")) return new DOMRect(0, 0, 900, 40);
+    if (this.hasAttribute("data-topic-header")) return new DOMRect(0, 40, 900, 70);
+    return new DOMRect();
+  });
+  Object.defineProperties(pane, {
+    scrollHeight: { value: 900, configurable: true },
+    clientHeight: { value: 100, configurable: true },
+  });
+  const scroll = vi.spyOn(pane, "scrollTo");
+  expect(press("n").defaultPrevented).toBe(true);
+  expect(scroll).toHaveBeenLastCalledWith({ top: 382, behavior: "instant" });
+});
 test("a scroll refresh stops measuring viewed marks at the first file below the viewport", async () => {
   const paths = ["a.txt", "b.txt", "c.txt", "d.txt"];
   revision.files = paths.map((path, order) => ({
