@@ -600,19 +600,27 @@ test.each(["page", "pane", "rail"])(
   },
 );
 
-test.each([
-  ["page", "review", "Open this review"],
-  ["page", "publish", "Open this pub"],
-  ["rail", "review", "Review 1"],
-] as const)("the %s %s row tooltip shows its full jump shortcut", async (surface, kind, label) => {
+test.each(["review", "publish"] as const)("the page %s row has its jump shortcut without a tooltip", async (kind) => {
   inbox = inbox.map((item, index) => (index === 0 ? { ...item, kind } : item));
+  mount();
+  await ready();
+  const row = rowLink(1);
+  expect(row.getAttribute("aria-keyshortcuts")).toBe("Alt+1");
+  fireEvent.pointerMove(row, { pointerType: "mouse" });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+  expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+});
+
+test("the rail review row tooltip shows its full jump shortcut", async () => {
   layoutStore.update({ inboxCollapsed: true });
-  mount(surface === "page" ? "/" : `/r/${id(2)}`);
+  mount(`/r/${id(2)}`);
   await ready();
   const row = rowLink(1);
   fireEvent.pointerMove(row, { pointerType: "mouse" });
   const tooltip = await screen.findByRole("tooltip");
-  expect(tooltip.textContent).toBe(`${label}Alt+1`);
+  expect(tooltip.textContent).toBe("Review 1Alt+1");
   expect(tooltip.querySelector("kbd")?.textContent).toBe("Alt+1");
 });
 

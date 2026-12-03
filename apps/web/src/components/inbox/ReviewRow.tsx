@@ -10,7 +10,6 @@ import { OriginBadge } from "../status/OriginBadge.tsx";
 import { StateBadge } from "../status/StateBadge.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
-import { Tooltip } from "../ui/Tooltip.tsx";
 import { cn } from "../ui/utils.ts";
 import { usePinList } from "./PinOrder.tsx";
 import { useRowMenu, useRowMenuTrigger } from "./RowMenu.tsx";
@@ -173,42 +172,40 @@ export function ReviewRow({
           {contents}
         </div>
       ) : (
-        <Tooltip content={jump && (review.kind === "publish" ? "Open this pub" : "Open this review")} kbd={hint.kbd}>
-          <Link
-            ref={link}
-            draggable={pinOrder ? false : undefined}
-            {...menuTrigger}
-            {...swipe.handlers}
-            data-inbox-row={review.id}
-            data-row-menu={review.id}
-            aria-keyshortcuts={hint["aria-keyshortcuts"]}
-            to="/r/$reviewId"
-            params={{ reviewId: review.id }}
-            search={{ rev: review.newestRevision }}
-            activeOptions={{ includeSearch: false }}
-            activeProps={{ "aria-current": "page" }}
-            onClick={(event) => {
-              swipe.guardClick(event);
-              if (
-                !event.defaultPrevented &&
-                event.button === 0 &&
-                !event.ctrlKey &&
-                !event.metaKey &&
-                !event.shiftKey &&
-                !event.altKey
-              )
-                onOpen?.();
-            }}
-            className={cn(
-              className,
-              "touch-pan-y touch-pinch-zoom hover:bg-hover hover:text-fg-2 aria-[current=page]:bg-active motion-reduce:transition-none",
-              !swipe.dragging && "transition-transform duration-(--dur-2) ease-(--ease-out)",
-              looksDone(review) && doneDimmed,
-            )}
-          >
-            {contents}
-          </Link>
-        </Tooltip>
+        <Link
+          ref={link}
+          draggable={pinOrder ? false : undefined}
+          {...menuTrigger}
+          {...swipe.handlers}
+          data-inbox-row={review.id}
+          data-row-menu={review.id}
+          aria-keyshortcuts={hint["aria-keyshortcuts"]}
+          to="/r/$reviewId"
+          params={{ reviewId: review.id }}
+          search={{ rev: review.newestRevision }}
+          activeOptions={{ includeSearch: false }}
+          activeProps={{ "aria-current": "page" }}
+          onClick={(event) => {
+            swipe.guardClick(event);
+            if (
+              !event.defaultPrevented &&
+              event.button === 0 &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              !event.altKey
+            )
+              onOpen?.();
+          }}
+          className={cn(
+            className,
+            "touch-pan-y touch-pinch-zoom hover:bg-hover hover:text-fg-2 aria-[current=page]:bg-active motion-reduce:transition-none",
+            !swipe.dragging && "transition-transform duration-(--dur-2) ease-(--ease-out)",
+            looksDone(review) && doneDimmed,
+          )}
+        >
+          {contents}
+        </Link>
       )}
       {pinOrder?.meta.draggable && !review.movedTo && (
         <span aria-hidden="true" className="em-pin-grip pointer-events-none absolute top-2 left-0 text-fg-3">

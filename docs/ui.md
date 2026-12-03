@@ -409,7 +409,8 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   in a few words, then shows the key. Put the key and `aria-keyshortcuts` on the control the key acts
   on now. Both move when the target changes, as on the current file’s viewed mark. A menu row
   shows its key at the right only when the key acts on the same review. A field that a key only
-  focuses gets `aria-keyshortcuts` and no Tooltip. An off key or a disabled control shows no key.
+  focuses gets `aria-keyshortcuts` and no Tooltip. Inbox page rows have no Tooltip, show the jump
+  key in their number badge and carry `aria-keyshortcuts`. An off key or a disabled control shows no key.
 - Announce without moving focus: `role="status"` for changes,
   `role="alert"` for failures.
 

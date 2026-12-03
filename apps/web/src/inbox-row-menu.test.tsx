@@ -222,11 +222,13 @@ for (const pixels of [1280, 390]) {
 }
 
 test.each(["before", "after"] as const)(
-  "hovering another numbered row %s its neighbour's menu opens leaves Escape to the menu",
+  "hovering another numbered rail row %s its neighbour's menu opens leaves Escape to the menu",
   async (when) => {
-    mount();
-    const other = await rowLink("Open review");
-    const owner = await rowLink();
+    layoutStore.update({ inboxCollapsed: true });
+    mount(`/r/${id}`);
+    const rail = within(await screen.findByRole("complementary", { name: "Inbox" }));
+    const other = await rail.findByRole("link", { name: "Open review" });
+    const owner = rail.getByRole("link", { name: "Row review" });
     expect(other.hasAttribute("aria-keyshortcuts")).toBe(true);
     const hover = () => fireEvent.pointerMove(other, { pointerType: "mouse" });
     if (when === "before") hover();
@@ -238,6 +240,7 @@ test.each(["before", "after"] as const)(
     });
     expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
     await escapeMenu();
+    await waitFor(() => expect(document.activeElement).toBe(owner));
   },
 );
 
