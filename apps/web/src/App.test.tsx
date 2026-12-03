@@ -3675,9 +3675,14 @@ test.each([1280, 900])(
     const devices = topbar.getByRole("link", { name: "Devices" });
     const view = topbar.getByRole("button", { name: "View" });
     const settings = topbar.getByRole("link", { name: "Settings" });
-    expect(refresh.nextElementSibling).toBe(devices);
-    expect(devices.nextElementSibling).toBe(view);
-    expect(view.nextElementSibling).toBe(settings);
+    // A Tooltip can wrap a control in a display: contents span.
+    const layoutItem = (control: HTMLElement) => {
+      const parent = control.parentElement;
+      return parent?.matches("span.contents") ? parent : control;
+    };
+    expect(layoutItem(refresh).nextElementSibling).toBe(layoutItem(devices));
+    expect(layoutItem(devices).nextElementSibling).toBe(layoutItem(view));
+    expect(layoutItem(view).nextElementSibling).toBe(layoutItem(settings));
     await act(async () => history.push("/"));
     await screen.findByRole("heading", { name: "Inbox", level: 1 });
     expect(screen.queryByRole("button", { name: "View" })).toBeNull();
