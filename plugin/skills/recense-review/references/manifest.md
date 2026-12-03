@@ -169,11 +169,11 @@ To land on one block, add `quote` with a few words copied from its text without 
 an unmatched quote falls back to the line's topic or section if named, otherwise the line has no jump.
 When publish prints `recense: writeup.newInRevision.<i> … matches no block …`, the revision is published and
 the notice says where line `<i>` jumps instead. A quote matches only blocks in the line's topic or section, or
-anywhere in the writeup when it names neither; news lines, Needs you and the verdict never match. Copy the
-words again from such a block, without Markdown marks, and publish once more before you wait. That publish
-keeps the same lines, the one exception to writing them fresh. Do not publish again when the notice names the
-topic's files, or no jump for a line that names a topic or section: no quote can add a jump there. If the
-quote misses again, drop `quote`.
+anywhere in the writeup when it names neither; news lines, Needs you and the verdict never match. Leave a
+line as it is when its notice names the topic's files, or no jump although the line names a topic or section:
+no quote can add a jump there. For every other line with a notice, copy the words again from such a block,
+without Markdown marks, and publish once more before you wait. That publish keeps the same lines, the one
+exception to writing them fresh. If the quote misses again, drop `quote`.
 
 `needsYou` is an optional list of `{ "kind": "decide" | "accept" | "confirm-drift" | "answer", "text": "<one line>", "topic": "<slug>" }`.
 Each text is nonblank Markdown, at most 300 characters on one line. The topic is optional and must be declared.
