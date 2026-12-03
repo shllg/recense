@@ -148,6 +148,34 @@ test.each([false, true])(
     }
   },
 );
+test("publish reports a missed revision quote by index and omits the notice after a correction", async () => {
+  const body = input();
+  const hit = { text: "Updated the overview.", quote: "**Hello**" };
+  const miss = { text: "Updated the summary.", quote: "Missing summary words" };
+  body.writeup.newInRevision = [hit, miss];
+  const result = await publish(body);
+  expect(result).toMatchObject({ revision: 1, unmatchedQuotes: [1] });
+
+  const row = await f.db.read((q) => q.select().from(writeups).where(eq(writeups.ownerId, f.ownerId)).get());
+  if (!row) throw new Error("Missing stored writeup");
+  const bytes = await blobs.get(f.ownerId, row.renderedBlob);
+  if (!bytes) throw new Error("Missing rendered writeup");
+  const json = Buffer.from(bytes).toString();
+  expect(json).not.toContain(miss.quote);
+  expect(json).not.toContain(hit.quote);
+  const rendered = JSON.parse(json);
+  expect(rendered).not.toHaveProperty("unmatchedQuotes");
+  expect(rendered.newInRevision).toEqual([
+    { blockId: expect.stringMatching(/^overview-/), blockIds: [expect.any(String)] },
+    { blockIds: [expect.any(String)] },
+  ]);
+
+  body.writeup.newInRevision = [hit, { ...miss, quote: "Summary" }];
+  const corrected = await publish(body);
+  expect(corrected.revision).toBe(2);
+  expect(corrected).not.toHaveProperty("unmatchedQuotes");
+});
+
 test.each([false, true])("first publish skips changes; revision 2 compares against it (empty=%s)", async (empty) => {
   const executor = vi.fn(executeWork);
   const firstDoc = await blobs.put(f.ownerId, Buffer.from("Original doc"), "text/markdown");

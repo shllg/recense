@@ -36,6 +36,8 @@ export type RenderEffects = {
   docPathUsed?: boolean;
   /** Normalized local image paths without declared media, in first-seen order. */
   unlistedMedia?: Set<string>;
+  /** Indexes into writeup.newInRevision whose quote matched no block, ascending. */
+  unmatchedQuotes?: number[];
   /** The terms of a doc's own glossary, in marking order; set only when the doc declares one. */
   terms?: GlossaryTerm[];
 };

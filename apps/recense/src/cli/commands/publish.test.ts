@@ -434,7 +434,13 @@ test("publish stdout is exactly one JSON line and unchanged docs upload nothing 
       title: "Synthetic",
       topics: [],
       files: [{ path: "plan.md", role: "doc", source: "docs/plan.md" }],
-      writeup: { overview: "hi", tldr: "short", decisions: null, topics: {} },
+      writeup: {
+        overview: "hi",
+        tldr: "short",
+        decisions: null,
+        topics: {},
+        newInRevision: [{ text: "Updated the plan.", quote: "**missing**" }],
+      },
     };
     const path = join(dir, "manifest.json");
     await writeFile(path, JSON.stringify(input));
@@ -462,6 +468,7 @@ test("publish stdout is exactly one JSON line and unchanged docs upload nothing 
         placed: 0,
         unplaced: 0,
         unrendered: revision === 2 ? ["plan.md"] : [],
+        ...(revision === 2 ? { unmatchedQuotes: [0] } : {}),
         url: `http://127.0.0.1:3636/r/${reviewId}`,
       });
     });
@@ -481,9 +488,17 @@ test("publish stdout is exactly one JSON line and unchanged docs upload nothing 
       );
       expect(stdout).toHaveLength(1);
       expect(stdout[0]?.split("\n")).toHaveLength(2);
-      expect(JSON.parse(stdout[0] ?? "")).toMatchObject({ reviewId, revision: i });
+      const response = JSON.parse(stdout[0] ?? "");
+      expect(response).toMatchObject({ reviewId, revision: i });
+      if (i === 2) expect(response.unmatchedQuotes).toEqual([0]);
+      else expect(response).not.toHaveProperty("unmatchedQuotes");
       expect(stderr).toEqual([
-        ...(i === 2 ? ["recense: could not render plan.md\n"] : []),
+        ...(i === 2
+          ? [
+              "recense: could not render plan.md\n",
+              'recense: writeup.newInRevision.0 "Updated the plan.": quote "missing" matches no block in the writeup; the line has no jump\n',
+            ]
+          : []),
         `recense: published revision ${i}: http://127.0.0.1:3636/r/${reviewId}\n`,
       ]);
     }

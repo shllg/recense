@@ -236,6 +236,22 @@ test("publish HTML looks are optional, bounded and never defaulted", () => {
     expect(PublishResponse.safeParse({ ...response, htmlLooks: invalid }).success).toBe(false);
 });
 
+test("publish reports only unique ascending unmatched quote indexes within the item limit", () => {
+  const response = {
+    reviewId: "11111111-1111-4111-8111-111111111111",
+    revision: 1,
+    url: "http://127.0.0.1:3636",
+    placed: 0,
+    unplaced: 0,
+  };
+  expect(PublishResponse.parse(response)).not.toHaveProperty("unmatchedQuotes");
+  for (const unmatchedQuotes of [[0], [0, 11]])
+    expect(PublishResponse.parse({ ...response, unmatchedQuotes }).unmatchedQuotes).toEqual(unmatchedQuotes);
+  const tooMany = Array.from({ length: LIMITS.newInRevisionItems + 1 }, (_, i) => i);
+  for (const unmatchedQuotes of [[], [12], [-1], [1.5], [2, 1], [1, 1], tooMany])
+    expect(PublishResponse.safeParse({ ...response, unmatchedQuotes }).success).toBe(false);
+});
+
 test("builds a revision download path with an encoded review id", () => {
   expect(reviewDownloadPath("review/id ?", 3)).toBe("/api/v1/reviews/review%2Fid%20%3F/revisions/3/download");
 });

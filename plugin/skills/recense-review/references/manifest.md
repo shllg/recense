@@ -167,6 +167,9 @@ or `glossary`. A first publish leaves it out; recense-feedback writes it fresh f
 From revision 2, the card follows TL;DR, shows four lines and folds the rest. An empty list gives no card.
 To land on one block, add `quote` with a few words copied from its text without Markdown marks;
 an unmatched quote falls back to the line's topic or section if named, otherwise the line has no jump.
+When publish prints `recense: writeup.newInRevision.<i> … matches no block …`, the revision is published,
+but line `<i>` jumps to its topic or section, or nowhere. Copy its quote again from the text of the block it
+should land on, without Markdown marks, and publish again with the same lines before you wait.
 
 `needsYou` is an optional list of `{ "kind": "decide" | "accept" | "confirm-drift" | "answer", "text": "<one line>", "topic": "<slug>" }`.
 Each text is nonblank Markdown, at most 300 characters on one line. The topic is optional and must be declared.

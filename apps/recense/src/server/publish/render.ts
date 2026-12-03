@@ -200,6 +200,7 @@ export async function renderRevision(
   writeupHeads.clear();
   let rendered: RenderedBytes;
   let unlistedMedia: string[];
+  let unmatchedQuotes: number[];
   try {
     const result = await execute({
       kind: "writeup",
@@ -215,6 +216,7 @@ export async function renderRevision(
     if (result.kind !== "writeup") throw new Error("wrong result");
     rendered = result;
     unlistedMedia = result.unlistedMedia ?? [];
+    unmatchedQuotes = result.unmatchedQuotes ?? [];
   } catch (error) {
     checkPublishSignal(signal);
     if (error instanceof WorkTimeout) throw new ApiError("too_large", "writeup_timeout");
@@ -420,6 +422,7 @@ export async function renderRevision(
     count,
     unrendered,
     unlistedMedia,
+    unmatchedQuotes,
     metadata,
     sourceMetadata,
     sourceBlobs,

@@ -2,6 +2,7 @@ import {
   type DocHeading,
   type GlossaryTerm,
   type IssueRefs,
+  LIMITS,
   type Placement,
   type PlacementLocation,
   type PublishLinks,
@@ -150,7 +151,12 @@ export type WorkResult =
   | { kind: "line-count"; count: number }
   | { kind: "writeup-source"; source: WriteupInput; links?: PublishLinks; repoUrl?: string; issueRefs?: IssueRefs }
   | ({ kind: "placement-doc" } & EncodedPlacementDoc)
-  | ({ kind: "writeup"; unlistedMedia?: string[]; unlistedMediaCount?: number } & RenderedBytes)
+  | ({
+      kind: "writeup";
+      unlistedMedia?: string[];
+      unlistedMediaCount?: number;
+      unmatchedQuotes?: number[];
+    } & RenderedBytes)
   | ({ kind: "doc" | "source" } & RenderedBytes)
   | { kind: "changed"; bytes: ArrayBuffer }
   | { kind: "comment-md"; html: (string | null)[] }
@@ -303,6 +309,7 @@ export const executeWork: Executor = async (work) => {
       // Bound cloned paths while retaining the exact count for the CLI diagnostic.
       unlistedMedia: unlistedMedia.slice(0, 20),
       unlistedMediaCount: unlistedMedia.length,
+      unmatchedQuotes: (effects.unmatchedQuotes ?? []).slice(0, LIMITS.newInRevisionItems),
     };
   }
   if (work.kind === "doc") {

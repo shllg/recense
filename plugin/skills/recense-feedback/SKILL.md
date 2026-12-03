@@ -187,6 +187,9 @@ writeup `section` it changed so it jumps there. Put process news (a rebase, a re
 round) in the Trail under `decisions`. Never carry lines from an earlier revision.
 To land on one block, add `quote` with a few words copied from its text without Markdown marks;
 an unmatched quote falls back to the line's topic or section if named, otherwise the line has no jump.
+When publish prints `recense: writeup.newInRevision.<i> … matches no block …`, the revision is published,
+but line `<i>` jumps to its topic or section, or nowhere. Copy its quote again from the text of the block it
+should land on, without Markdown marks, and publish again with the same lines before you wait.
 
 A doc's `source` must be inside the repository's worktree or inside a folder the user listed in
 `docRoots` in recense's global configuration.

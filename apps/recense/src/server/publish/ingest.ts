@@ -336,7 +336,8 @@ async function computePublish(
       { refuseUnlistedMedia: true },
     );
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
-    const { ids, renderedBlob, sourceBlob, docBlobs, unrendered, metadata, sourceBlobs, sourceMetadata } = prepared;
+    const { ids, renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata } = prepared;
+    const { unrendered, unmatchedQuotes } = prepared;
     const unrenderedPaths = new Set(unrendered);
     const sideTexts = new Map<string, ArrayBuffer>();
     const sideText = async (sha: string) => {
@@ -700,6 +701,7 @@ async function computePublish(
           unplaced: placedRows.filter((p) => p.placement.status === "unplaced").length,
           unrendered,
           htmlLooks,
+          ...(unmatchedQuotes.length ? { unmatchedQuotes } : {}),
         };
       },
       { offThread: true },

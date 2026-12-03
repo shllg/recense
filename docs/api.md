@@ -1122,6 +1122,8 @@ An invalid stored area is omitted.
 Each entry's `blockIds` lists its rendered blocks in order; every id must have the `newInRevision-` prefix.
 The optional `blockId` names the block matched by the input quote; `newInRevision-` and `doc-`
 prefixes are refused. The quote itself is never stored in the rendered writeup.
+A quote that matches no block leaves `blockId` unset and the publish response lists the rendered
+item's input index in `unmatchedQuotes`.
 Items whose text renders no block are dropped from both the section and metadata. With none
 left, or an empty input list, the field is the same as an absent one: no section and no metadata.
 The app also ignores stored entries with no blocks and shows no card when none remain. Invalid stored
@@ -2011,7 +2013,7 @@ expired sessions are unauthorized. Session deletion revokes both and clears the 
 If a code matches multiple live device pairings, redemption is unauthorized and consumes none;
 the individual secret links remain usable.
 
-`PublishResponse = { reviewId, revision, url, placed, unplaced, unrendered: FilePath[], htmlLooks? }`.
+`PublishResponse = { reviewId, revision, url, placed, unplaced, unrendered: FilePath[], htmlLooks?, unmatchedQuotes?: number[] }`.
 An omitted `unrendered` field defaults to `[]`.
 `htmlLooks` is an optional array of `{ path: FilePath, look: "emend" | "custom", colorScheme?: "light" }` (`"emend"` is the recense look on the wire, see "HTML docs"),
 with at most `filesPerRevision` entries. It lists every rendered HTML doc's look in the new revision,
@@ -2023,6 +2025,15 @@ Without it, the CLI prints no HTML look or outside-elements notes. With it, the 
 server's look, and a light-mode note when the server stored the doc as light-only. It adds a local
 reason and outside-elements advice only when its look and light-mode classification agree with the
 server's.
+
+`unmatchedQuotes` lists the zero-based indexes in the request's `writeup.newInRevision` of items
+whose text rendered a block but whose quote matched none in its scope. The indexes are strictly ascending. The server
+omits the field when every quote matched, and older servers always omit it. The publish response
+includes neither the quote nor the item text. Publishing succeeds and the notice has no effect on
+the stored revision. For each index the CLI prints a line on stderr from its own manifest, for example
+`recense: writeup.newInRevision.0 "Updated the retry limit.": quote "three retries" matches no block in topic retry; the line jumps to the topic instead`.
+For a named section the line jumps to that section. With neither a topic nor a section, it has no jump.
+
 HTML doc entries include `assets: FilePath[]`; rendered Markdown docs may include image assets.
 Each listed path must be an asset in the request inside that doc's folder. The doc source plus its
 own listed assets must fit `htmlDocWithAssetsBytes`; shared assets count for every doc listing them. Asset rows retain

@@ -42,7 +42,7 @@ const escapeMarkdown = (text: string) => text.replace(/[!-/:-@[-`{-~]/g, "\\$&")
 
 const quoteParser = unified().use(remarkParse).use(remarkGfm);
 
-function normalizeMarkdownQuote(quote: string): string {
+export function normalizeMarkdownQuote(quote: string): string {
   const tree = quoteParser.parse(quote);
   const parts: string[] = [];
   const pending: (typeof tree | (typeof tree.children)[number])[] = [tree];
@@ -76,20 +76,20 @@ export async function renderWriteup(
   const entries = Array.isArray(writeup.glossary) ? writeup.glossary : undefined;
   const terms: GlossaryTerm[] = [];
   const matcher = entries ? termMatcher(entries) : undefined;
-  let newsItems: { item: NewInRevisionItem; blockIds: string[] }[] = [];
+  let newsItems: { item: NewInRevisionItem; blockIds: string[]; index: number }[] = [];
   let needsYou: NonNullable<RenderedWriteup["needsYou"]> = [];
   let checkedItems: NonNullable<RenderedWriteup["checked"]> = [];
   const appendItems = async <T extends { text: string }, M>(
     key: string,
     label: string,
     items: T[] | undefined,
-    metadata: (item: T, blockIds: string[]) => M,
+    metadata: (item: T, blockIds: string[], index: number) => M,
   ): Promise<M[]> => {
     if (!items?.length) return [];
     const blocks: Block[] = [];
     const result: M[] = [];
     const occurrences = new Map<string, number>();
-    for (const item of items) {
+    for (const [index, item] of items.entries()) {
       const rendered = await renderMarkdownWithBudget(
         item.text,
         key,
@@ -114,6 +114,7 @@ export async function renderWriteup(
         metadata(
           item,
           rendered.map((block) => block.id),
+          index,
         ),
       );
     }
@@ -121,10 +122,12 @@ export async function renderWriteup(
     return result;
   };
   const appendOpeningItems = async () => {
-    newsItems = await appendItems("newInRevision", "New in this revision", writeup.newInRevision, (item, blockIds) => ({
-      item,
-      blockIds,
-    }));
+    newsItems = await appendItems(
+      "newInRevision",
+      "New in this revision",
+      writeup.newInRevision,
+      (item, blockIds, index) => ({ item, blockIds, index }),
+    );
     needsYou = await appendItems("needsYou", "Needs you", writeup.needsYou, (item, blockIds) => ({
       kind: item.kind,
       ...(item.topic !== undefined ? { topic: item.topic } : {}),
@@ -237,7 +240,7 @@ export async function renderWriteup(
     await append(`t-${topic.slug}-example`, `${topic.title} — Example`, content.example, topic.slug);
     await append(`t-${topic.slug}-body`, `${topic.title} — Details`, content.body, topic.slug);
   }
-  const newInRevision = newsItems.map(({ item, blockIds }) => {
+  const newInRevision = newsItems.map(({ item, blockIds, index }) => {
     let blockId: string | undefined;
     if (item.quote !== undefined) {
       const candidates = sections
@@ -253,6 +256,10 @@ export async function renderWriteup(
         if (!quote) continue;
         blockId = candidates.find((block) => normalizeText(block.text).includes(quote))?.id;
         if (blockId !== undefined) break;
+      }
+      if (blockId === undefined && meta.effects) {
+        meta.effects.unmatchedQuotes ??= [];
+        meta.effects.unmatchedQuotes.push(index);
       }
     }
     return {

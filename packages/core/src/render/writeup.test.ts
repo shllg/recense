@@ -812,6 +812,7 @@ test("bare and Markdown code quotes preserve identifiers across the whole scope"
 });
 
 test("revision quotes read Markdown emphasis only when the plain pass has no match", async () => {
+  const effects: markdown.RenderEffects = {};
   const rendered = await renderWriteup(
     {
       overview: "Fix: the loop stops here.",
@@ -821,10 +822,12 @@ test("revision quotes read Markdown emphasis only when the plain pass has no mat
       newInRevision: [{ text: "Fixed the loop.", quote: "**Fix:** the loop stops" }],
     },
     [],
+    { effects },
   );
   const block = rendered.sections.find((section) => section.key === "overview")?.blocks[0];
   expect(block?.text).toBe("Fix: the loop stops here.");
   expect(rendered.newInRevision?.[0]?.blockId).toBe(block?.id);
+  expect(effects).not.toHaveProperty("unmatchedQuotes");
 });
 
 test("revision quotes prefer literal marks in a later block to an earlier Markdown match", async () => {
@@ -883,6 +886,7 @@ test.each([
   '<div onclick="bad()">First eligible block.</div>',
   '<pre><code class="language-mermaid">graph TD; A--&gt;B; click A callback</code></pre>',
 ])("unmatched stored revision quote %j has no block destination", async (quote) => {
+  const effects: markdown.RenderEffects = {};
   const rendered = await renderWriteup(
     {
       overview: "First eligible block.",
@@ -892,10 +896,13 @@ test.each([
       newInRevision: [{ text: "Updated the opening.", quote }],
     },
     [],
+    { effects },
   );
   expect(rendered.sections.find((section) => section.key === "overview")?.blocks).toHaveLength(1);
   expect(rendered.newInRevision).toHaveLength(1);
   expect(rendered.newInRevision?.[0]).not.toHaveProperty("blockId");
+  expect(rendered.newInRevision?.[0]).not.toHaveProperty("quote");
+  expect(effects.unmatchedQuotes).toEqual([0]);
 });
 
 test("stored revision quotes match inline HTML text without rendering the HTML", async () => {
@@ -949,23 +956,29 @@ test("revision quote scopes, case and first match follow section order", async (
 });
 
 test("revision quotes find no verdict block and never match needsYou or their own news", async () => {
+  const effects: markdown.RenderEffects = {};
   const rendered = await renderWriteup(
     {
-      overview: "",
+      overview: "Visible opening words.",
       tldr: "",
       decisions: "",
       topics: {},
       review: { level: "everything", reason: "Hidden verdict words." },
       needsYou: [{ kind: "answer", text: "Decision question words." }],
       newInRevision: [
+        { text: "<!-- Hidden line -->", quote: "Unmatched hidden line" },
         { text: "Own news words.", quote: "Own news words" },
-        { text: "Changed the review.", quote: "Hidden verdict words" },
+        { text: "Changed the review.", quote: "**Hidden** verdict words" },
+        { text: "Updated the heading." },
         { text: "Changed the question.", quote: "Decision question words" },
+        { text: "Changed the topic.", topic: "search", quote: "Visible opening words" },
       ],
     },
-    [],
+    topics,
+    { effects },
   );
-  expect(rendered.newInRevision).toHaveLength(3);
+  expect(effects.unmatchedQuotes).toEqual([1, 2, 4, 5]);
+  expect(rendered.newInRevision).toHaveLength(5);
   for (const item of rendered.newInRevision ?? []) expect(item).not.toHaveProperty("blockId");
   expect(rendered.sections.some((section) => section.key === "review")).toBe(false);
   for (const block of rendered.sections.flatMap((section) => section.blocks)) {

@@ -31,6 +31,18 @@ export const PublishResponse = z.object({
     .array(z.object({ path: FilePath, look: HtmlLookValue, colorScheme: z.enum(["light"]).optional() }))
     .max(LIMITS.filesPerRevision)
     .optional(),
+  /** Unique ascending request writeup.newInRevision indexes whose quote matched no block. Omitted on no misses. */
+  unmatchedQuotes: z
+    .array(
+      z
+        .int()
+        .min(0)
+        .max(LIMITS.newInRevisionItems - 1),
+    )
+    .min(1)
+    .max(LIMITS.newInRevisionItems)
+    .refine((indexes) => indexes.every((value, i) => value > (indexes[i - 1] ?? -1)), "indexes must strictly increase")
+    .optional(),
 });
 export type PublishResponse = z.infer<typeof PublishResponse>;
 /** The response as it travels: look values are spelled as on the wire (`wireHtmlLook`). */
