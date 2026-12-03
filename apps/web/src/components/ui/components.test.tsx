@@ -155,6 +155,30 @@ test("Tooltip shows its content and key cap on keyboard focus", async () => {
   expect(tooltip.textContent).toBe("Next fileJ");
 });
 
+test("Tooltip keeps its button across disabled changes and shows only the action on disabled hover", async () => {
+  const control = (disabled: boolean) => (
+    <Tooltip content="Next file" kbd="N">
+      <Button disabled={disabled}>Next</Button>
+    </Tooltip>
+  );
+  const { rerender } = mount(control(true));
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Next" });
+  rerender(control(false));
+  expect(screen.getByRole("button", { name: "Next" })).toBe(button);
+  act(() => button.focus());
+  const enabled = await screen.findByRole("tooltip");
+  expect(button.getAttribute("aria-describedby")).toBe(enabled.id);
+  expect(enabled.textContent).toBe("Next fileN");
+  act(() => button.blur());
+  rerender(control(true));
+  expect(screen.getByRole("button", { name: "Next" })).toBe(button);
+  expect(button.disabled).toBe(true);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  if (!button.parentElement) throw new Error("Missing disabled hover target");
+  fireEvent.pointerMove(button.parentElement, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Next file");
+});
+
 test("Escape closes a Tooltip inside a Sheet before the Sheet or the app can act", async () => {
   mount(
     <Sheet title="Inbox" trigger={<Button>Open inbox</Button>}>

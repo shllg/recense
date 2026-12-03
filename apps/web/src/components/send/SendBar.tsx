@@ -332,6 +332,7 @@ export function SendBar({
         ref={approveTrigger}
         variant="approve"
         size={phone ? "lg" : "md"}
+        className={phone ? "shrink-0" : undefined}
         icon={Check}
         disabled={approveDisabled}
         aria-keyshortcuts={approveHint["aria-keyshortcuts"]}

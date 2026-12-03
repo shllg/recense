@@ -33,8 +33,29 @@ export interface TooltipProps {
 }
 
 // Opening a Radix tooltip dismisses its neighbors, including a tab count's own tooltip.
-function Trigger({ active, onFocus, onPointerMove, ...props }: ComponentProps<typeof Slot> & { active: boolean }) {
-  return <Slot {...props} onFocus={active ? onFocus : undefined} onPointerMove={active ? onPointerMove : undefined} />;
+function Trigger({
+  active,
+  onFocus,
+  onPointerMove,
+  children,
+  ...props
+}: ComponentProps<typeof Slot> & { active: boolean; children: TooltipProps["children"] }) {
+  const triggerProps = {
+    ...props,
+    onFocus: active ? onFocus : undefined,
+    onPointerMove: active ? onPointerMove : undefined,
+  };
+  if (!("disabled" in children.props)) return <Slot {...triggerProps}>{children}</Slot>;
+  // Keep the control mounted. Only the disabled hover target needs a box of its own.
+  const hoverWrapper = children.props.disabled && active;
+  return (
+    <span
+      {...(hoverWrapper ? triggerProps : {})}
+      className={hoverWrapper ? "inline-flex cursor-not-allowed [&>button]:pointer-events-none" : "contents"}
+    >
+      <Slot {...(hoverWrapper ? {} : triggerProps)}>{children}</Slot>
+    </span>
+  );
 }
 
 export function Tooltip({ content, kbd, side = "top", open, onEscapeKeyDown, children }: TooltipProps) {
@@ -50,13 +71,7 @@ export function Tooltip({ content, kbd, side = "top", open, onEscapeKeyDown, chi
       delayDuration={350}
     >
       <Primitive.Trigger asChild ref={trigger}>
-        <Trigger active={hasContent}>
-          {hasContent && children.props.disabled ? (
-            <span className="inline-flex cursor-not-allowed [&>button]:pointer-events-none">{children}</span>
-          ) : (
-            children
-          )}
-        </Trigger>
+        <Trigger active={hasContent}>{children}</Trigger>
       </Primitive.Trigger>
       <Primitive.Portal>
         <Primitive.Content

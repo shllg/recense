@@ -162,7 +162,7 @@ test.each([0, 1, 2, 3])("desktop count %s keeps disabled reasons available on ho
   expect(button("Send").disabled).toBe(unsentCount === 0);
   if (unsentCount) {
     const count = bar.getByText(`${unsentCount} to send`);
-    expect(count.nextElementSibling).toBe(button("Send"));
+    expect(count.nextElementSibling?.contains(button("Send"))).toBe(true);
     expect(description(button("Send"))).toContain(`${unsentCount} to send`);
   } else expect(bar.queryByText(/\d+ to send/)).toBeNull();
   expect(button("Approve revision 3").disabled).toBe(unsentCount > 0);
