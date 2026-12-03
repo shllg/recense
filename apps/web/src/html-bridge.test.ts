@@ -658,6 +658,36 @@ test.each(["container", "open shadow host"])("hits on a %s restore the scrolled 
   }
 });
 
+test.each([
+  ["video", '<video id="media"><source><source></video>'],
+  ["rect", '<svg><svg id="media"><g><rect /></g></svg></svg>'],
+])("a layout hit on %s holds the media element's top", async (selector, html) => {
+  const b = layoutBridge(html);
+  const media = b.window.document.querySelector("#media");
+  const hit = b.window.document.querySelector(selector);
+  if (!media || !hit) throw new Error("Missing media fixture");
+  const probe = vi.spyOn(b.window.Document.prototype, "elementFromPoint").mockReturnValue(hit);
+  const large = () => b.root.getAttribute("data-recense-prose") === "18";
+  const top = () => (large() ? 840 : 580) - b.root.scrollTop;
+  vi.mocked(b.window.Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+    if (this === media) return new b.window.DOMRect(0, top(), 400, 200);
+    // The shape moves within the SVG as it resizes. Holding the shape would move the SVG's top.
+    if (this === hit) return new b.window.DOMRect(0, top() + (large() ? 30 : 10), 400, 40);
+    return new b.window.DOMRect(0, 0, 400, 400);
+  });
+  try {
+    b.root.scrollTop = 500;
+    expect(top()).toBe(80);
+    b.message({ ...initialLayout, prose: 18 });
+    expect(probe.mock.calls).toEqual([[b.window.innerWidth / 2, 100]]);
+    expect(top()).toBe(80);
+  } finally {
+    probe.mockRestore();
+    b.restore();
+    await b.window.happyDOM.close();
+  }
+});
+
 test("a later probe on a leaf element holds its top through layout", async () => {
   const b = layoutBridge(nestedLayoutHtml, { offsets: [300, 600, 900], nested: true });
   const leaf = b.headings[1];

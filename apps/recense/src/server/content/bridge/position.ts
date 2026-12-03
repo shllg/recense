@@ -7,11 +7,13 @@ import {
   elementCall,
   elementValue,
   getComputedStyle,
+  htmlElement,
   integer,
   laidOut,
   localName,
   namespace,
   nodeType,
+  nodeValue,
   post,
   rangeCall,
   read,
@@ -297,23 +299,32 @@ function textAtReadingLine() {
   return anchor;
 }
 
-function readingAnchor(root: Element, isLabelHost?: (element: Element) => boolean) {
+const mediaElements = new Set(["video", "audio", "picture", "canvas", "object"]);
+const svgNamespace = "http://www.w3.org/2000/svg";
+function layoutElement(hit: Element) {
+  if (htmlElement(hit) && mediaElements.has(localName(hit))) return hit;
+  if (namespace(hit) === svgNamespace) {
+    for (let node: Element | null = hit; node; node = nodeValue("parentElement", node))
+      if (localName(node) === "svg" && namespace(node) === svgNamespace) return node;
+  }
+  if (elementValue("childElementCount", hit) === 0 && elementValue("shadowRoot", hit) === null) return hit;
+}
+
+function readingAnchor(
+  root: Element,
+  isLabelHost: (element: Element) => boolean,
+  selectElement: (hit: Element) => Element | undefined = (hit) => hit,
+) {
   const text = textAtReadingLine();
   if (text)
     return { node: text.node, top: text.top, currentTop: () => rangeCall("getBoundingClientRect", text.range).top };
   const line = readingLine();
   for (const x of [0.5, 0.25, 0.75]) {
-    const element = dom(window.Document.prototype, "elementFromPoint", document, window.innerWidth * x, line);
-    if (
-      element &&
-      element !== root &&
-      element !== body() &&
-      dom(window.Node.prototype, "getRootNode", element) === document &&
-      elementValue("childElementCount", element) === 0 &&
-      elementValue("shadowRoot", element) === null &&
-      !isLabelHost?.(element)
-    )
-      return { node: element, top: bounds(element).top, currentTop: () => bounds(element).top };
+    const hit = dom(window.Document.prototype, "elementFromPoint", document, window.innerWidth * x, line);
+    if (!hit || hit === root || hit === body() || dom(window.Node.prototype, "getRootNode", hit) !== document) continue;
+    if (isLabelHost(hit)) continue;
+    const element = selectElement(hit);
+    if (element) return { node: element, top: bounds(element).top, currentTop: () => bounds(element).top };
   }
 }
 
@@ -366,7 +377,7 @@ export function holdLayoutPosition(change: () => void) {
     if (samePosition(current, landing as Position)) return changeAtPosition(change, pinnedPosition);
     releasePin();
   }
-  const anchor = readingAnchor(root);
+  const anchor = readingAnchor(root, () => false, layoutElement);
   let fallback: Position | undefined;
   if (anchor && onScrolledPath(anchor.node, scroller())) {
     if (!holdAnchor(change, anchor)) fallback = current;
