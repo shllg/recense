@@ -84,6 +84,9 @@ export function DoneSettings() {
           />
         )}
       </div>
+      <p role="status" className="sr-only">
+        {first && !done.isPlaceholderData ? `Showing ${items.length} of ${first.total} done items.` : ""}
+      </p>
       {(done.isPending || done.isPlaceholderData) && <p role="status">Loading done items…</p>}
       {done.isError && <p role="alert">Could not load done items. Try again.</p>}
       {first && !done.isPlaceholderData && items.length === 0 && (
@@ -91,7 +94,7 @@ export function DoneSettings() {
           <p className="text-14 text-fg-3">{filtered ? "No done item matches." : "No done items."}</p>
           {filtered && (
             <Button
-              variant="ghost"
+              className="mt-2"
               onClick={() => {
                 setSearch("");
                 setQuery("");
@@ -113,12 +116,12 @@ export function DoneSettings() {
                 to="/r/$reviewId"
                 params={{ reviewId: item.id }}
                 search={{ rev: item.newestRevision }}
-                className="block rounded-lg border border-line-1 px-3 py-2 hover:bg-raised"
+                className="block rounded-lg border border-line-1 px-3 py-2 text-fg-2 no-underline hover:bg-raised"
               >
-                <p className="m-0 truncate text-14 font-medium" dir="auto">
+                <p className="m-0 truncate text-14 font-medium text-fg-1" dir="auto">
                   {item.title}
                 </p>
-                <p className="m-0 truncate text-13 text-fg-3">
+                <p className="m-0 break-words text-13 text-fg-3 md:truncate">
                   <bdi>{item.origin.name}</bdi>
                   {item.project !== null && (
                     <>
