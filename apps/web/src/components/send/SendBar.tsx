@@ -424,7 +424,8 @@ export function SendBar({
   );
   const opensInstructions = !!slot && (!showBar || !!sendReason);
   const showInstructionsTooltip = opensInstructions && !disabled;
-  const sendHint = showInstructionsTooltip && !instructionsDisabled ? hint("review.instructions") : {};
+  // With the bar shown, the S key acts on the Instructions field, which carries it; Send does not.
+  const sendHint = showInstructionsTooltip && !showBar && !instructionsDisabled ? hint("review.instructions") : {};
   const sendDescription = [unavailable, sendReason, olderReason].filter(Boolean).join(" ") || undefined;
   const desktopActions = (
     <>

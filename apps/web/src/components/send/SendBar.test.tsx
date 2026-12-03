@@ -914,6 +914,27 @@ test("header Send shows the instructions key only while it focuses Instructions"
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
+test("with the bar shown on an empty review, only the Instructions field carries the instructions key", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
+          <Bar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={0} withHeader />
+        </ShortcutHintKeys>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  const hidden = button("Send");
+  expect(hidden.getAttribute("aria-keyshortcuts")).toBe("S");
+  fireEvent.click(hidden);
+  expect(document.activeElement).toBe(input());
+  const send = button("Send");
+  expect(send.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
+  act(() => send.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.");
+});
+
 test("an arriving unsent comment keeps focus on the same header Send as it switches to submit", async () => {
   const props = { reviewId, revision: 3, newestRevision: 3, withHeader: true };
   const { rerender } = mount(props);
