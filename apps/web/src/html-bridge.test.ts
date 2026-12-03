@@ -1485,6 +1485,105 @@ test("enabling the hint reads no referenced text and stops at the first id that 
   }
 });
 
+const danglingIds = Array.from({ length: 40 }, (_, index) => `doc-missing-${index}`);
+
+test.each([
+  {
+    list: "40 dangling ids followed by a resolving id",
+    ids: [...danglingIds, "doc-note"].join(" "),
+    checked: danglingIds.slice(0, 32),
+  },
+  { list: "1000 copies of one dangling id", ids: Array(1000).fill("doc-missing").join(" "), checked: ["doc-missing"] },
+])("the hint uses a span after bounded lookups for $list", async ({ ids, checked }) => {
+  const b = bridge(`<p aria-describedby="${ids}">Seeds</p><span id="doc-note">Planting depth</span>`);
+  const hint = "Press C to comment.";
+  try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    const lookup = vi.spyOn(b.window.Document.prototype, "getElementById").mockClear();
+    b.message({ ...enablePicks, hint });
+    expect(lookup.mock.calls.map(([id]) => id).filter((id) => id.startsWith("doc-"))).toEqual(checked);
+    expect(descriptionSpan(b.window, paragraph, ids).textContent).toBe(hint);
+    expect(paragraph.hasAttribute("aria-description")).toBe(false);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("exactly 32 dangling ids keep the hint in aria-description", async () => {
+  const checked = danglingIds.slice(0, 32);
+  const ids = `${checked.join(" ")} `;
+  const b = bridge(`<p aria-describedby="${ids}" aria-description="Own">Seeds</p>`);
+  try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    const lookup = vi.spyOn(b.window.Document.prototype, "getElementById").mockClear();
+    b.message({ ...enablePicks, hint: "Press C to comment." });
+    expect(lookup.mock.calls.map(([id]) => id).filter((id) => id.startsWith("doc-"))).toEqual(checked);
+    expect(paragraph.getAttribute("aria-description")).toBe("Own. Press C to comment.");
+    expect(paragraph.getAttribute("aria-describedby")).toBe(ids);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  { source: "only a title", title: "in kilograms", original: null, prefix: "in kilograms" },
+  { source: "an empty aria-description", title: "in kilograms", original: "", prefix: "in kilograms" },
+  { source: "its own aria-description", title: "T", original: "Own", prefix: "Own" },
+])("a table cell with $source keeps its description before the hint", async ({ title, original, prefix }) => {
+  const attribute = original === null ? "" : ` aria-description="${original}"`;
+  const b = bridge(`<table><tr><td title="${title}"${attribute}>Seeds</td></tr></table>`);
+  const hint = "Press C to comment.";
+  try {
+    const cell = b.window.document.querySelector("td");
+    if (!cell) throw new Error("Missing cell");
+    b.message({ ...enablePicks, hint });
+    expect(cell.getAttribute("aria-description")).toBe(`${prefix}. ${hint}`);
+    b.message({ ...enablePicks, enabled: false });
+    expect(cell.getAttribute("aria-description")).toBe(original);
+    expect(cell.getAttribute("title")).toBe(title);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  { source: "only a title", attribute: "", prefix: "" },
+  { source: "an aria-label", attribute: ' aria-label="Crop"', prefix: "Planting depth. " },
+  { source: "a resolving aria-labelledby", attribute: ' aria-labelledby="missing crop"', prefix: "Planting depth. " },
+  { source: "a dangling aria-labelledby", attribute: ' aria-labelledby="missing"', prefix: "" },
+  { source: "a heading role", attribute: ' role="heading"', prefix: "Planting depth. " },
+])("the hint follows the computed description on a paragraph with $source", async ({ attribute, prefix }) => {
+  const b = bridge(`<p title="Planting depth"${attribute}>Seeds</p><span id="crop">Crop</span>`);
+  const hint = "Press C to comment.";
+  try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    b.message({ ...enablePicks, hint });
+    expect(paragraph.getAttribute("aria-description")).toBe(`${prefix}${hint}`);
+    expect(paragraph.getAttribute("title")).toBe("Planting depth");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a quiet change follows the table cell's title until its mark clears", async () => {
+  const b = bridge('<table><tr><td title="in kilograms">Seeds</td></tr></table>');
+  const quiet = { type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" };
+  try {
+    const cell = b.window.document.querySelector("td");
+    if (!cell) throw new Error("Missing cell");
+    b.message(quiet);
+    expect(cell.getAttribute("aria-description")).toBe("in kilograms. Changed in revision 2");
+    b.message({ ...quiet, marks: [] });
+    expect(cell.hasAttribute("aria-description")).toBe(false);
+    expect(cell.getAttribute("title")).toBe("in kilograms");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
 test("a quiet change and hint share one span until the last mark clears", async () => {
   const b = bridge('<p aria-describedby="note">Seeds</p><span id="note">Planting depth</span>');
   const paragraph = b.window.document.querySelector("p");

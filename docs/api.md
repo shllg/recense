@@ -1367,10 +1367,15 @@ The bridge splits the paragraph stop's `aria-describedby` on ASCII whitespace, a
 If at least one of its ids names an element in the doc, the bridge appends a space and the id
 of its own hidden span outside `body`. The span holds only recense's change text and hint. The
 browser resolves the doc's references. The bridge only checks that an id exists and never reads
-the text of the elements it names. On other paragraphs, including those whose ids all dangle,
-it appends the hint to `aria-description` after the doc's description and any change text.
+the text of the elements it names. It reads at most 32 ids of a list; when more follow, it
+assumes one of them resolves. On other paragraphs, including those whose ids all dangle,
+it writes `aria-description` as the doc's description, then any change text, then the hint.
+Without its own `aria-description`, the doc's description is the element's `title` where a
+browser reads that as one: on a cell, header, term, heading, summary or button, on a role named
+by its content, or with a non-blank `aria-label` or a resolving `aria-labelledby`. Elsewhere the
+title is the element's name and stays out of the description.
 When the hint and the last quiet change are gone, it restores the original attribute exactly
-and removes its span, if present.
+and removes its span, if present. It never changes `title`.
 The bridge also accepts the older message with no hint.
 Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
 Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
@@ -1514,8 +1519,9 @@ and taps ending a text selection keep their usual behaviour. Quiet adds `Changed
 to the run's label site. If at least one id in the site's `aria-describedby` names an element in
 the doc, the bridge appends the id of its own hidden span outside `body`, as for the paragraph
 hint. It writes only the change texts and then the paragraph hint into that span. Otherwise it
-appends the same texts to the doc's `aria-description`. After
-the last change and hint are gone, it restores the original attribute exactly and removes its span.
+writes them into `aria-description` after the doc's own description, as for the paragraph hint.
+After the last change and hint are gone, it restores the original attribute exactly and removes
+its span.
 Off retains the marks and draws nothing.
 
 Switching levels holds the text nearest the reading line, or the element at the line when no text
