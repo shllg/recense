@@ -1122,8 +1122,8 @@ An invalid stored area is omitted.
 Each entry's `blockIds` lists its rendered blocks in order; every id must have the `newInRevision-` prefix.
 The optional `blockId` names the block matched by the input quote; `newInRevision-` and `doc-`
 prefixes are refused. The quote itself is never stored in the rendered writeup.
-A quote that matches no block leaves `blockId` unset. For each such rendered item, the publish
-response includes its input index and fallback jump in `unmatchedQuotes`.
+A quote that matches no block leaves `blockId` unset. From revision 2, the publish response
+includes the input index and fallback jump for each such rendered item in `unmatchedQuotes`.
 Items whose text renders no block are dropped from both the section and metadata. With none
 left, or an empty input list, the field is the same as an absent one: no section and no metadata.
 The app also ignores stored entries with no blocks and shows no card when none remain. Invalid stored
@@ -2028,22 +2028,24 @@ server's.
 
 `unmatchedQuotes` lists 1–12 entries `{ index, jump }` for items whose text rendered a block but
 whose quote matched none in its scope. Each index is a zero-based position in the request's
-`writeup.newInRevision`. Indexes strictly increase. The server omits the field when there are no
-misses, and older servers omit it. The notice has no effect on publishing or on the stored
+`writeup.newInRevision`. Indexes strictly increase. The server omits the field on revision 1,
+when the app shows no "New in this revision" card, and whenever there are no misses. Older
+servers omit it. A client ignores an `unmatchedQuotes` value it cannot parse, so a later server
+can add `jump` values without causing a publish to fail. The notice has no effect on the stored
 revision. The response omits both the text and the quote. The CLI takes them from its own
 manifest and prints a line on stderr for each entry.
 
-- `topic` means the named topic has a rendered section keyed `t-<slug>-why`, `t-<slug>-example`
-  or `t-<slug>-body`, even if the section has zero blocks.
+- `topic` means the item names a declared topic other than `other` with a rendered section keyed
+  `t-<slug>-why`, `t-<slug>-example` or `t-<slug>-body`, even if the section has zero blocks.
   `recense: writeup.newInRevision.0 "Updated the retry limit.": quote "three retries" matches no block in topic retry; the line jumps to the topic instead`
 - `files` means the named topic has no such section and has diff files. Only files with
-  `role === "diff"` count. A file assigned to a declared topic other than `other` counts for
-  that topic. Every other diff file counts for `other`.
+  `role === "diff"` assigned to a declared topic other than `other` count for that topic.
   `recense: writeup.newInRevision.1 "Updated the parser.": quote "new syntax" matches no block in topic parser; the line jumps to the topic's files in the diff instead`
 - `section` means the named section has at least one rendered block.
   `recense: writeup.newInRevision.2 "Added a check.": quote "passed" matches no block in section checked; the line jumps to the section instead`
-- `none` means the named topic has neither a writeup section nor diff files, the named section
-  is absent or empty, or the item names neither a topic nor a section.
+- `none` means the item names `other`, an undeclared topic, a topic with neither a writeup
+  section nor diff files, or an absent or empty section. An item without a topic or section
+  also reports `none`.
   `recense: writeup.newInRevision.3 "Updated the plan.": quote "next step" matches no block in the writeup; the line has no jump`
 
 HTML doc entries include `assets: FilePath[]`; rendered Markdown docs may include image assets.

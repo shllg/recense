@@ -68,24 +68,33 @@ test("publish without a server never spawns, renders documents, and is visible t
   expect(view.docs[0]).toMatchObject({ kind: "markdown", blocks: expect.any(Array) });
 });
 
-test("direct publish reports a missing quote and a corrected quote publishes quietly", async () => {
+test("direct publish reports a missing quote from revision 2 and a corrected quote publishes quietly", async () => {
   const f = await directFixture();
   const manifest = PublishManifest.parse(JSON.parse(await readFile(f.manifest, "utf8")));
   const item = { text: "Updated the overview.", quote: "Missing phrase" };
   manifest.writeup.newInRevision = [item];
   await writeFile(f.manifest, JSON.stringify(manifest));
   const first = await f.publish();
-  expect(first.result).toMatchObject({ revision: 1, unmatchedQuotes: [{ index: 0, jump: "none" }] });
-  expect(first.stderr).toContain(
+  expect(first.result.revision).toBe(1);
+  expect(first.result).not.toHaveProperty("unmatchedQuotes");
+  expect(first.stderr.join("")).not.toContain("writeup.newInRevision.");
+
+  const second = await f.publish();
+  expect(second.result).toMatchObject({
+    reviewId: first.result.reviewId,
+    revision: 2,
+    unmatchedQuotes: [{ index: 0, jump: "none" }],
+  });
+  expect(second.stderr).toContain(
     'recense: writeup.newInRevision.0 "Updated the overview.": quote "Missing phrase" matches no block in the writeup; the line has no jump\n',
   );
 
   item.quote = manifest.writeup.overview;
   await writeFile(f.manifest, JSON.stringify(manifest));
-  const second = await f.publish();
-  expect(second.result).toMatchObject({ reviewId: first.result.reviewId, revision: 2 });
-  expect(second.result).not.toHaveProperty("unmatchedQuotes");
-  expect(second.stderr.join("")).not.toContain("matches no block");
+  const corrected = await f.publish();
+  expect(corrected.result).toMatchObject({ reviewId: first.result.reviewId, revision: 3 });
+  expect(corrected.result).not.toHaveProperty("unmatchedQuotes");
+  expect(corrected.stderr.join("")).not.toContain("writeup.newInRevision.");
 });
 
 test("direct HTML publish and an unchanged republish keep the look in rows and revision views", async () => {

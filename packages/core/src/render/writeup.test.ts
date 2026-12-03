@@ -1,4 +1,4 @@
-import { BlockId, type WriteupInput } from "@recense/contract";
+import { BlockId, OTHER_TOPIC, type WriteupInput } from "@recense/contract";
 import { fromHtml } from "hast-util-from-html";
 import { expect, test, vi } from "vitest";
 import { blockText, visitElements } from "./blocks.ts";
@@ -968,7 +968,7 @@ test("missed quotes can jump to an empty topic group or diff files, but an empty
   const rendered = await renderWriteup(
     {
       ...writeup,
-      topics: { search: { why: "<!-- No blocks -->" } },
+      topics: { search: { why: "<!-- No blocks -->" }, other: { why: "Other file changes." } },
       tldr: "<!-- No summary -->",
       newInRevision: [
         { text: "Updated search.", topic: "search", quote: "Missing example" },
@@ -976,10 +976,12 @@ test("missed quotes can jump to an empty topic group or diff files, but an empty
         { text: "Updated ordering.", topic: "sorting", quote: "Missing order" },
         { text: "Updated summary.", section: "tldr", quote: "Missing summary" },
         { text: "Updated checks.", section: "checked", quote: "Missing check" },
+        { text: "Updated other files.", topic: OTHER_TOPIC.slug, quote: "Missing change" },
+        { text: "Updated an undeclared topic.", topic: "undeclared", quote: "Missing detail" },
       ],
     },
-    topics,
-    { effects, diffTopics: new Set(["search", "labels"]) },
+    [...topics, { ...OTHER_TOPIC, importance: 100, summary: "" }],
+    { effects, diffTopics: new Set(["search", "labels", OTHER_TOPIC.slug, "undeclared"]) },
   );
   expect(rendered.sections.find(({ key }) => key === "t-search-why")?.blocks).toEqual([]);
   expect(rendered.sections.find(({ key }) => key === "tldr")?.blocks).toEqual([]);
@@ -989,6 +991,8 @@ test("missed quotes can jump to an empty topic group or diff files, but an empty
     { index: 2, jump: "none" },
     { index: 3, jump: "none" },
     { index: 4, jump: "none" },
+    { index: 5, jump: "none" },
+    { index: 6, jump: "none" },
   ]);
 });
 

@@ -6,6 +6,7 @@ import {
   type NewInRevisionItem,
   type NewInRevisionSection,
   normalizeGlossaryForm,
+  OTHER_TOPIC,
   type PublishLinks,
   type TopicMeta,
   type UnmatchedQuote,
@@ -260,10 +261,13 @@ export async function renderWriteup(
       }
       if (blockId === undefined && meta.effects) {
         let jump: UnmatchedQuote["jump"] = "none";
-        if (item.topic !== undefined) {
+        const slug = item.topic;
+        if (slug === undefined) {
+          if (item.section !== undefined && candidates.length) jump = "section";
+        } else if (slug !== OTHER_TOPIC.slug && topics.some((topic) => topic.slug === slug)) {
           if (scopedSections.length) jump = "topic";
-          else if (meta.diffTopics?.has(item.topic)) jump = "files";
-        } else if (item.section !== undefined && candidates.length) jump = "section";
+          else if (meta.diffTopics?.has(slug)) jump = "files";
+        }
         meta.effects.unmatchedQuotes ??= [];
         meta.effects.unmatchedQuotes.push({ index, jump });
       }

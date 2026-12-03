@@ -236,13 +236,15 @@ test("publish HTML looks are optional, bounded and never defaulted", () => {
     expect(PublishResponse.safeParse({ ...response, htmlLooks: invalid }).success).toBe(false);
 });
 
-test("publish reports unmatched quotes with valid jumps and strictly increasing indexes within the item limit", () => {
+test("publish keeps valid unmatched quotes and ignores an invalid notice list", () => {
   const response = {
     reviewId: "11111111-1111-4111-8111-111111111111",
-    revision: 1,
+    revision: 2,
     url: "http://127.0.0.1:3636",
     placed: 0,
     unplaced: 0,
+    unrendered: ["plan.md"],
+    htmlLooks: [{ path: "page.html", look: "custom" }],
   };
   expect(PublishResponse.parse(response)).not.toHaveProperty("unmatchedQuotes");
   const first = { index: 0, jump: "topic" };
@@ -251,17 +253,19 @@ test("publish reports unmatched quotes with valid jumps and strictly increasing 
     expect(PublishResponse.parse({ ...response, unmatchedQuotes }).unmatchedQuotes).toEqual(unmatchedQuotes);
   const tooMany = Array.from({ length: LIMITS.newInRevisionItems + 1 }, (_, index) => ({ index, jump: "topic" }));
   for (const unmatchedQuotes of [
+    null,
     [],
     [{ ...first, index: 12 }],
     [{ ...first, index: -1 }],
     [{ ...first, index: 1.5 }],
     [{ ...first, jump: "block" }],
+    [first, { ...last, jump: "block" }],
     [{ index: 0 }],
     [last, first],
     [first, { ...first, jump: "none" }],
     tooMany,
   ])
-    expect(PublishResponse.safeParse({ ...response, unmatchedQuotes }).success).toBe(false);
+    expect(PublishResponse.parse({ ...response, unmatchedQuotes })).toStrictEqual(response);
 });
 
 test("builds a revision download path with an encoded review id", () => {

@@ -701,7 +701,7 @@ async function computePublish(
           unplaced: placedRows.filter((p) => p.placement.status === "unplaced").length,
           unrendered,
           htmlLooks,
-          ...(unmatchedQuotes.length ? { unmatchedQuotes } : {}),
+          ...(revision.seq >= 2 && unmatchedQuotes.length ? { unmatchedQuotes } : {}),
         };
       },
       { offThread: true },

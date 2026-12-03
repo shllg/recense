@@ -148,13 +148,14 @@ test.each([false, true])(
     }
   },
 );
-test("publish reports a missed revision quote by index and omits the notice after a correction", async () => {
+test("publish reports a missed quote from revision 2 and omits the notice after a correction", async () => {
   const body = input();
   const hit = { text: "Updated the overview.", quote: "**Hello**" };
   const miss = { text: "Updated the summary.", quote: "Missing summary words" };
   body.writeup.newInRevision = [hit, miss];
-  const result = await publish(body);
-  expect(result).toMatchObject({ revision: 1, unmatchedQuotes: [{ index: 1, jump: "none" }] });
+  const first = await publish(body);
+  expect(first.revision).toBe(1);
+  expect(first).not.toHaveProperty("unmatchedQuotes");
 
   const row = await f.db.read((q) => q.select().from(writeups).where(eq(writeups.ownerId, f.ownerId)).get());
   if (!row) throw new Error("Missing stored writeup");
@@ -170,13 +171,16 @@ test("publish reports a missed revision quote by index and omits the notice afte
     { blockIds: [expect.any(String)] },
   ]);
 
+  const second = await publish(body);
+  expect(second).toMatchObject({ revision: 2, unmatchedQuotes: [{ index: 1, jump: "none" }] });
   body.writeup.newInRevision = [hit, { ...miss, quote: "Summary" }];
   const corrected = await publish(body);
-  expect(corrected.revision).toBe(2);
+  expect(corrected.revision).toBe(3);
   expect(corrected).not.toHaveProperty("unmatchedQuotes");
 });
 
-test.each(["a", undefined])("a diff file assigned to %s gives only its diff group a quote fallback", async (topic) => {
+test.each(["a", OTHER_TOPIC.slug, undefined])("diff topic %s gives only a ranked topic a jump", async (topic) => {
+  await publish(input());
   const body = input();
   body.topics = [
     { slug: "a", title: "Retry", importance: 10, summary: "" },
@@ -190,7 +194,7 @@ test.each(["a", undefined])("a diff file assigned to %s gives only its diff grou
   ];
   expect((await publish(body)).unmatchedQuotes).toEqual([
     { index: 0, jump: topic === "a" ? "files" : "none" },
-    { index: 1, jump: topic === undefined ? "files" : "none" },
+    { index: 1, jump: "none" },
   ]);
 });
 

@@ -162,8 +162,8 @@ export async function renderRevision(
   const declaredTopics = new Set(input.topics.map((topic) => topic.slug));
   const diffTopics = new Set<string>();
   for (const file of input.files) {
-    if (file.role === "diff")
-      diffTopics.add(file.topic && declaredTopics.has(file.topic) ? file.topic : OTHER_TOPIC.slug);
+    if (file.role === "diff" && file.topic && file.topic !== OTHER_TOPIC.slug && declaredTopics.has(file.topic))
+      diffTopics.add(file.topic);
     if (file.role === "asset" && file.parent === undefined && file.newBlob) media.push([file.path, file.newBlob]);
   }
   // Writeup media stays on its bounded head path (at most 50 images).
