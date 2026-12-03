@@ -1,6 +1,7 @@
 export const FRAME_LIMITS = {
   quoteChars: 2000,
   prefixSuffixChars: 32,
+  commentHintChars: 200,
   titleChars: 200,
   headingsPerDoc: 1024,
   htmlPartsPerDoc: 10000,

@@ -19,6 +19,7 @@ import {
   DIAGRAM_SOURCE_MAX,
   DIAGRAM_SVG_MAX,
   DIAGRAM_TOTAL_MAX,
+  FRAME_LIMITS,
   ISSUE_REFS,
 } from "@recense/contract/rules";
 import { codePxSchema, proseSizeSchema, readingWidthSchema } from "./layout-store.ts";
@@ -141,7 +142,7 @@ export const ParentToFrame = empty
       key: commentKey.nullable(),
       hint: FileView.shape.mediaType
         .min(1)
-        .max(200)
+        .max(FRAME_LIMITS.commentHintChars)
         .regex(/^[^\p{Cc}]+$/u),
     }),
   )

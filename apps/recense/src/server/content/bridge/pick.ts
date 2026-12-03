@@ -1,3 +1,4 @@
+import { FRAME_LIMITS } from "@recense/contract/rules";
 import { card } from "./card.ts";
 import { setDescription } from "./description.ts";
 import { diagrams } from "./diagram-source.ts";
@@ -156,7 +157,12 @@ export function syncStop() {
 export function commenting(data: Record<string, unknown>) {
   let nextHint: string | undefined;
   if (Object.hasOwn(data, "hint")) {
-    if (typeof data.hint !== "string" || !data.hint.length || data.hint.length > 200 || /\p{Cc}/u.test(data.hint))
+    if (
+      typeof data.hint !== "string" ||
+      !data.hint.length ||
+      data.hint.length > FRAME_LIMITS.commentHintChars ||
+      /\p{Cc}/u.test(data.hint)
+    )
       return;
     nextHint = data.hint;
   }

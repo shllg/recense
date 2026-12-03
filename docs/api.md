@@ -1362,7 +1362,12 @@ scroll requests; saving a comment requires the reviewer's explicit action.
 
 After layout on each ready, and whenever the setting changes, the parent sends
 `{ type: "recense:commenting", enabled: boolean, key, hint }`. The bridge starts disabled.
-The plain-text paragraph hint is 1 to 200 characters and contains no control characters.
+The plain-text hint is 1 to 200 UTF-16 code units and contains no control characters.
+The bridge adds it to the paragraph stop's `aria-description` after the doc's own description.
+If `aria-describedby` names elements in the doc, the bridge uses their text in id order for
+the doc's description. It collapses whitespace in each text and joins them with a space.
+It removes `aria-describedby` while the hint is present. When the stop moves or commenting ends,
+it restores both original attributes unless a quiet change still uses the paragraph.
 The bridge also accepts the older message with no hint.
 Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
 Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
@@ -1505,7 +1510,8 @@ the run, on a tap elsewhere, on frame window blur and on `recense:clear-selectio
 and taps ending a text selection keep their usual behaviour. Quiet gives assistive technology
 `Changed in revision N` through `aria-description` on the run's label site and adds no element
 to the doc's content. The doc's own description comes first and the paragraph pick hint comes
-last. The bridge restores the original attribute when both the marks and the hint are removed.
+last. As with the hint, the bridge folds in text from elements named by `aria-describedby`
+and removes that attribute. It restores both original attributes when the last change and hint are gone.
 Off retains the marks and draws nothing.
 
 Switching levels holds the text nearest the reading line, or the element at the line when no text
@@ -3186,6 +3192,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `instructionChars` | 4000 characters |
 | `quoteChars` | 2000 characters, non-empty |
 | `prefixSuffixChars` | 32 characters each |
+| `commentHintChars` | 200 UTF-16 code units per paragraph hint |
 | `diffContextLines` | 3 lines per side |
 | `titleChars` | 200 characters |
 | `headingsPerDoc` | 1024 h2/h3 entries per doc |

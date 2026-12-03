@@ -1412,6 +1412,63 @@ test("the paragraph hint moves with the stop and follows binding changes", async
   }
 });
 
+test("the paragraph hint follows the referenced text in id order and restores both attributes on moving", async () => {
+  const ids = "  detail\tmissing  label ";
+  const b = bridge(
+    `<p aria-description="  Author  " aria-describedby="${ids}">Seeds</p><p>Roots</p>` +
+      '<span id="label"> garden\n bed </span><span id="detail"> Sow  <b>in</b>\t spring </span>',
+  );
+  const [first, next] = b.window.document.querySelectorAll("p");
+  if (!first || !next) throw new Error("Missing paragraphs");
+  const hint = "Press C to comment.";
+  try {
+    b.message({ ...enablePicks, hint });
+    expect(first.getAttribute("aria-description")).toBe(`Sow in spring garden bed. ${hint}`);
+    expect(first.hasAttribute("aria-describedby")).toBe(false);
+    first.focus();
+    first.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(next.getAttribute("aria-description")).toBe(hint);
+    expect(first.getAttribute("aria-describedby")).toBe(ids);
+    expect(first.getAttribute("aria-description")).toBe("  Author  ");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  ["missing other", "Author. Press C to comment."],
+  ["missing empty", "Press C to comment."],
+])("the hint uses the author's fallback only if none of the ids in '%s' exist", async (ids, expected) => {
+  const b = bridge(`<p aria-describedby="${ids}" aria-description="Author">Seeds</p><span id="empty"> </span>`);
+  const paragraph = b.window.document.querySelector("p");
+  try {
+    b.message({ ...enablePicks, hint: "Press C to comment." });
+    expect(paragraph?.getAttribute("aria-description")).toBe(expected);
+    expect(paragraph?.hasAttribute("aria-describedby")).toBe(false);
+    b.message({ ...enablePicks, enabled: false });
+    expect(paragraph?.getAttribute("aria-describedby")).toBe(ids);
+    expect(paragraph?.getAttribute("aria-description")).toBe("Author");
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a quiet change follows referenced text and restores the author's attributes when marks clear", async () => {
+  const b = bridge('<p aria-describedby="note">Seeds</p><span id="note">Planting depth</span>');
+  const paragraph = b.window.document.querySelector("p");
+  const quiet = { type: "recense:changed", parts: 1, marks: [{ index: 0, revision: 2 }], level: "quiet" };
+  try {
+    b.message(quiet);
+    expect(paragraph?.getAttribute("aria-description")).toBe("Planting depth. Changed in revision 2");
+    expect(paragraph?.hasAttribute("aria-describedby")).toBe(false);
+    b.message({ ...quiet, marks: [] });
+    expect(paragraph?.getAttribute("aria-describedby")).toBe("note");
+    expect(paragraph?.hasAttribute("aria-description")).toBe(false);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
 test("a quiet change and a paragraph hint share and restore the author's description", async () => {
   const b = bridge('<p aria-description="  Author  ">Seeds</p>');
   const paragraph = b.window.document.querySelector("p");
