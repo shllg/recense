@@ -18,7 +18,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { BLOCK_SOCKETS, Browser, DESKTOP, Page, PHONE, SOCKET_BLOCKED_URLS } from "./screenshots/browser.ts";
-import { applyFixture, MAIN_TOPICS, mainWriteup } from "./screenshots/content.ts";
+import { applyFixture, INSTANCE_ID, MACHINES, MAIN_TOPICS, mainWriteup } from "./screenshots/content.ts";
 import { writeImages, writeShotSet } from "./screenshots/images.ts";
 import {
   acceptsLoopbackConnection,
@@ -263,6 +263,14 @@ test("the pairing parser accepts TTY output without exposing the secret", () => 
   assert.equal(parsePairingLink(`\x1b[32m${pair}\x1b[0m\r\nValid for 10 minutes, once.\r\n`, origin), pair);
 });
 
+test("the machine pairing instructions must repeat the same link", () => {
+  const output = (link: string) => `${pair}\r\nValid for 10 minutes, once.\r\nOn the other machine, run: recense attach ${link}\r\n`;
+  assert.equal(parsePairingLink(output(pair), origin), pair);
+  assert.throws(() => parsePairingLink(output(`${origin}/pair#emp_${"b".repeat(43)}`), origin), {
+    message: "Expected exactly one pairing link from the sealed CLI",
+  });
+});
+
 test("the pairing parser refuses another host, port, scheme, path or malformed secret", () => {
   for (const output of [
     pair.replace("127.0.0.1", "localhost"),
@@ -275,7 +283,6 @@ test("the pairing parser refuses another host, port, scheme, path or malformed s
     pair.replace("/pair#", "/pair/other#"),
     pair.replace("127.0.0.1", "user@127.0.0.1"),
     pair.replace(fragment, "synthetic"),
-    `${pair}\n${pair}`,
     "no pairing link",
   ]) {
     assert.throws(() => parsePairingLink(output, origin), (error: Error) => {
@@ -334,7 +341,7 @@ test("the output folder may not overlap real state, also through a symlink", (t)
 });
 
 function runnerSource(): string {
-  return ["./screenshots.ts", "./screenshots/demo.ts", "./screenshots/sealed.ts", "./screenshots/images.ts"]
+  return ["./screenshots.ts", "./screenshots/demo.ts", "./screenshots/sealed.ts", "./screenshots/images.ts", "./screenshots/machines.ts"]
     .map((file) => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
 }
 
@@ -367,6 +374,56 @@ test("the screenshot runner's selectors and stored values match the app's source
 
   assert.match(reader, /<dl\s+className="(?:[^"]*\s)?em-needs-you(?:\s[^"]*)?"/);
   assert(runner.includes("dl.em-needs-you"));
+
+  const badge = readFileSync(new URL("../apps/web/src/components/status/OriginBadge.tsx", import.meta.url), "utf8");
+  const inbox = readFileSync(new URL("../apps/web/src/routes/inbox.tsx", import.meta.url), "utf8");
+  assert(badge.includes('role="img"'));
+  assert(badge.includes('aria-label={`From ${origin.name}`}'));
+  assert(inbox.includes('plural(origins.length, "machine")'));
+  assert(runner.includes('[role="img"][aria-label^="From "]'));
+  assert(runner.includes("3 machines"));
+});
+
+test("the three screenshot machines have distinct names, ids and stable origin tints", () => {
+  const names = ["laptop", ...MACHINES.map(({ name }) => name)];
+  assert.equal(names.length, 3);
+  assert.equal(new Set(names).size, names.length);
+  const ids = [INSTANCE_ID, ...MACHINES.map(({ id }) => id)];
+  assert.equal(new Set(ids).size, ids.length);
+  const badge = readFileSync(new URL("../apps/web/src/components/status/OriginBadge.tsx", import.meta.url), "utf8");
+  assert(badge.includes("(Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0"));
+  assert(badge.includes("hash % tints.length"));
+  assert.equal([...badge.matchAll(/^\s*\["bg-origin-\d+-bg /gm)].length, 8);
+  const tints = ids.map((id) => {
+    assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    let hash = 0;
+    for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
+    return hash % 8 + 1;
+  });
+  assert.deepEqual(tints, [8, 3, 4]);
+});
+
+test("each machine overlay contains its declared file with a .txt suffix", () => {
+  const fixtures = fileURLToPath(new URL("./screenshots/fixtures", import.meta.url));
+  for (const { review, pub } of MACHINES) {
+    for (const { fixture, path } of [review, pub]) {
+      const dir = join(fixtures, fixture);
+      const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory());
+      assert(files.every((entry) => entry.isFile()), fixture);
+      assert.deepEqual(files.map((entry) => join(entry.parentPath, entry.name)), [join(dir, `${path}.txt`)]);
+    }
+  }
+});
+
+test("the runner captures the existing views before attaching the inbox machines", () => {
+  const runner = readFileSync(new URL("./screenshots.ts", import.meta.url), "utf8");
+  const parts = runner.split(/\baddMachines\s*\(/);
+  assert.equal(parts.length, 2);
+  const views = parts.map((part) => [...part.matchAll(/\bcaptureView\(\s*\w+,\s*"([^"]+)"/g)].map((match) => match[1]));
+  assert.deepEqual(views, [
+    ["send-desktop", "inbox-desktop", "inbox-phone", "review-desktop", "review-phone", "doc-desktop"],
+    ["inbox-machines-desktop"],
+  ]);
 });
 
 test("the main screenshot writeup fills the review cards and links to declared topics", () => {
@@ -633,7 +690,7 @@ test("a light twin settles between dark shots on the same page", async () => {
   const page = new Page(fake.browser, "review");
   const shots: Record<string, Buffer> = {};
   await captureView(page, "review-desktop", shots);
-  await captureView(page, "doc-desktop", shots);
+  await captureView(page, "send-desktop", shots);
   assert(fake.sent.every(({ sessionId }) => sessionId === "review"));
   assert.deepEqual(events, [
     "shot 1 dark", "switch light", "match light", "motion pending", "motion settled", "page settled",
@@ -642,7 +699,7 @@ test("a light twin settles between dark shots on the same page", async () => {
   assert.deepEqual(shots, {
     "review-desktop.png": Buffer.from("shot 1 dark"),
     "review-desktop-light.png": Buffer.from("shot 2 light"),
-    "doc-desktop.png": Buffer.from("shot 3 dark"),
+    "send-desktop.png": Buffer.from("shot 3 dark"),
   });
 });
 
@@ -661,7 +718,8 @@ test("a stored theme prevents the light twin from taking a shot", async () => {
 function completeShots(): Record<string, Buffer> {
   const names = [
     "send-desktop.png", "inbox-desktop.png", "inbox-phone.png", "review-desktop.png", "review-phone.png", "doc-desktop.png",
-    "inbox-phone-light.png", "review-desktop-light.png", "review-phone-light.png",
+    "inbox-machines-desktop.png", "inbox-phone-light.png", "review-desktop-light.png", "review-phone-light.png",
+    "doc-desktop-light.png", "inbox-machines-desktop-light.png",
   ];
   // One opaque black pixel.
   const png = Buffer.from(
@@ -671,7 +729,7 @@ function completeShots(): Record<string, Buffer> {
   return Object.fromEntries(names.map((name) => [name, png]));
 }
 
-test("the light shot check accepts the six dark shots and three light twins", () => {
+test("the light shot check accepts the seven dark shots and five light twins", () => {
   assert.doesNotThrow(() => assertLightShots(completeShots()));
 });
 
@@ -695,8 +753,8 @@ test("the light shot check names each missing light twin and dark shot", () => {
 
 test("the light shot check names unexpected light shots", () => {
   const shots = completeShots();
-  shots["doc-desktop-light.png"] = Buffer.alloc(0);
-  assert.throws(() => assertLightShots(shots), /unexpected doc-desktop-light\.png/);
+  shots["inbox-desktop-light.png"] = Buffer.alloc(0);
+  assert.throws(() => assertLightShots(shots), /unexpected inbox-desktop-light\.png/);
 });
 
 function shotSetPaths(t: TestContext) {
@@ -717,7 +775,7 @@ for (const missing of ["inbox-phone-light.png", "review-phone.png"]) {
   });
 }
 
-test("writeShotSet writes exactly the six dark shots and three light twins", (t) => {
+test("writeShotSet writes exactly the seven dark shots and five light twins", (t) => {
   const { out, realStateDirs } = shotSetPaths(t);
   const shots = completeShots();
   const names = Object.keys(shots).sort();

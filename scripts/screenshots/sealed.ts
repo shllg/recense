@@ -20,6 +20,18 @@ import {
   sealedOrigin,
 } from "./safety.ts";
 
+export function gitConfigText(identity: { name: string; email: string }): string {
+  return `[user]\n\tname = ${identity.name}\n\temail = ${identity.email}\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n` +
+    "[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n";
+}
+
+export function createEnvironmentFolders(env: Record<string, string>): void {
+  for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR"])
+    mkdirSync(env[key] as string, { recursive: true });
+  mkdirSync(env.XDG_RUNTIME_DIR as string, { recursive: true, mode: 0o700 });
+  mkdirSync(env.RECENSE_HOME as string, { recursive: true, mode: 0o700 });
+}
+
 export function createSealedLifecycle(label: string) {
   // Every child, with whether it leads its own process group (Chromium does, so its helpers die too).
   const children = new Map<ChildProcess, boolean>();
@@ -217,10 +229,7 @@ export function createSealedLifecycle(label: string) {
     root = mkdtempSync(join(tmpDir, `recense-${label}-`));
     const sealedRoot = root;
     const env = childEnvironment(sealedRoot, process.platform);
-    for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "TMPDIR"])
-      mkdirSync(env[key] as string, { recursive: true });
-    mkdirSync(env.XDG_RUNTIME_DIR as string, { recursive: true, mode: 0o700 });
-    mkdirSync(env.RECENSE_HOME as string, { recursive: true, mode: 0o700 });
+    createEnvironmentFolders(env);
     assertSealedPaths(
       {
         root: sealedRoot,
@@ -230,11 +239,7 @@ export function createSealedLifecycle(label: string) {
       },
       canonicalPath,
     );
-    writeFileSync(
-      env.GIT_CONFIG_GLOBAL as string,
-      `[user]\n\tname = ${identity.name}\n\temail = ${identity.email}\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n` +
-        "[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n",
-    );
+    writeFileSync(env.GIT_CONFIG_GLOBAL as string, gitConfigText(identity));
 
     return { sealedRoot, env, realStateDirs, tmpDir };
   }
@@ -364,8 +369,15 @@ export function createSealedLifecycle(label: string) {
       },
     };
   }
-  async function pairingLink(entry: string, sealedRoot: string, env: Record<string, string>, origin: string) {
+  async function pairingLink(
+    entry: string,
+    sealedRoot: string,
+    env: Record<string, string>,
+    origin: string,
+    purpose: "device" | "machine" = "device",
+  ) {
     const pairCommand = [process.execPath, entry, "pair"];
+    if (purpose === "machine") pairCommand.push("--machine");
     const quoted = pairCommand.map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(" ");
     const scriptArgs =
       process.platform === "darwin" ? ["-q", "/dev/null", ...pairCommand] : ["-qec", quoted, "/dev/null"];

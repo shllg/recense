@@ -6,6 +6,61 @@ import { assertInsideRoot } from "./safety.ts";
 
 // A fixed id keeps the machine dot the same colour on every run.
 export const INSTANCE_ID = "5f0c1d2e-8a4b-4c3d-9e6f-1a2b3c4d5e6f";
+
+// Fixed ids keep each machine's dot colour on every run. Together with INSTANCE_ID they use three origin tints.
+export const MACHINES = [
+  {
+    name: "build-box",
+    id: "7b3e2a10-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+    review: {
+      title: "Cache rendered diffs between revisions",
+      branch: "recense-214-cache-diffs",
+      message: "perf(core): cache rendered diffs between revisions",
+      fixture: "b214",
+      path: "apps/recense/src/diffs/cache.ts",
+      topic: {
+        slug: "cache",
+        title: "Rendered diffs are cached per revision pair",
+        summary: "Reopening a diff for the same base and head reuses the rendered result.",
+      },
+    },
+    pub: {
+      title: "Benchmark: an inbox with 500 reviews",
+      fixture: "notes-build-box",
+      path: "benchmarks/inbox-500.md",
+    },
+  },
+  {
+    name: "studio",
+    id: "9c4f3b21-5d6e-4f70-9b8c-1d2e3f4a5b6c",
+    review: {
+      title: "Move between review tabs with the keyboard",
+      branch: "recense-217-tab-keys",
+      message: "feat(ui): move between review tabs with the keyboard",
+      fixture: "b217",
+      path: "apps/web/src/lib/tab-keys.ts",
+      topic: {
+        slug: "keys",
+        title: "Tab keys follow the tab order",
+        summary: "The arrow keys move focus through the available review tabs in display order.",
+      },
+    },
+    pub: {
+      title: "Plan: edit a theme in Settings",
+      fixture: "notes-studio",
+      path: "plans/theme-editor.md",
+    },
+  },
+] as const;
+
+// Publish oldest first so the Active group opens with the studio review.
+export const MACHINE_PUBLISH_ORDER = [
+  ["build-box", "review"],
+  ["studio", "pub"],
+  ["build-box", "pub"],
+  ["studio", "review"],
+] as const;
+
 export const MAIN_ISSUE = 212;
 export const MAIN_TITLE = "Pin a review to the top of the inbox";
 export const REMOTE_URL = "https://github.com/example/recense.git";

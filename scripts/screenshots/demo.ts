@@ -22,6 +22,7 @@ import {
   type RepoPlan,
   smallReview,
 } from "./content.ts";
+import { attachMachines } from "./machines.ts";
 import { api, createSealedLifecycle } from "./sealed.ts";
 
 const fixturesDir = join(import.meta.dirname, "fixtures");
@@ -42,6 +43,8 @@ interface Options {
 interface RoundContext {
   sealed: Lifecycle;
   sealedRoot: string;
+  tmpDir: string;
+  realStateDirs: string[];
   entry: string;
   env: Record<string, string>;
   server: Server;
@@ -67,10 +70,10 @@ export async function startSealedDemo(options: Options, round: DemoRound = playR
   const sealed = createSealedLifecycle(options.port === undefined ? "screenshots" : "ui-demo");
   sealed.setKeep(options.keep);
   try {
-    const { sealedRoot, env, realStateDirs } = sealed.createRoot(options.out, IDENTITY);
+    const { sealedRoot, env, realStateDirs, tmpDir } = sealed.createRoot(options.out, IDENTITY);
     const entry = typeof options.entry === "string" ? options.entry : options.entry(sealedRoot);
     const server = await sealed.startServer(entry, sealedRoot, env, INSTANCE_ID, false, options.port);
-    const result = await round({ sealed, sealedRoot, env, entry, server, chromium: options.chromium, beforeSend: options.beforeSend });
+    const result = await round({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry, server, chromium: options.chromium, beforeSend: options.beforeSend });
     return { ...result, origin: server.origin, root: sealedRoot, realStateDirs, restart: server.restart, stop: sealed.cleanup };
   } catch (error) {
     await sealed.cleanup();
@@ -78,7 +81,7 @@ export async function startSealedDemo(options: Options, round: DemoRound = playR
   }
 }
 
-async function playRound({ sealed, sealedRoot, env, entry, server, chromium, beforeSend }: RoundContext) {
+async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry, server, chromium, beforeSend }: RoundContext) {
   const { origin, cli } = server;
   const git = (cwd: string, ...args: string[]) => sealed.git(cwd, env, ...args);
 
@@ -371,5 +374,8 @@ async function playRound({ sealed, sealedRoot, env, entry, server, chromium, bef
   });
   await api(desktop, "POST", `/api/v1/reviews/${trouble.reviewId}/retire`);
 
-  return { browser, desktop, reviewId, reviewUrl, planPath };
+  const addMachines = () => attachMachines({
+    sealed, entry, sealedRoot, tmpDir, realStateDirs, hubEnv: env, origin, identity: IDENTITY, hubRepo: repo, hubNotes: notes, fixturesDir,
+  });
+  return { browser, desktop, reviewId, reviewUrl, planPath, addMachines };
 }

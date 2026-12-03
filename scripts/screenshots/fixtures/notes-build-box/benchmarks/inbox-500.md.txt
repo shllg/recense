@@ -1,0 +1,20 @@
+# Benchmark: an inbox with 500 reviews
+
+The demo inbox holds 500 generated reviews across three machines.
+These sample timings cover opening the inbox and narrowing its list
+to the reviews that need attention.
+
+## Timings
+
+| Action | Median |
+| --- | ---: |
+| Open the inbox | 84 ms |
+| Filter by machine | 12 ms |
+| Clear the filter | 16 ms |
+
+## Method
+
+- Start each of five runs with the same set of review titles and states.
+  Leave the Done group folded during all three actions.
+- Measure each action until the matching rows appear on screen.
+  Report the middle value across the five runs.
