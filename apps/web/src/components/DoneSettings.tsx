@@ -1,4 +1,4 @@
-import { fuzzyQueryWords, LIMITS } from "@recense/contract";
+import { type DoneView, fuzzyQueryWords, LIMITS } from "@recense/contract";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -32,10 +32,27 @@ export function DoneSettings() {
     }),
   );
   const first = done.data?.pages[0];
-  const machines = first?.machines ?? [];
-  const projects = first?.projects ?? [];
+  // A link to /settings#done lands here once the page above has settled; the browser's own jump
+  // runs before this section exists.
+  const loaded = first !== undefined;
+  useEffect(() => {
+    if (loaded && window.location.hash === "#done") document.getElementById("done")?.scrollIntoView();
+  }, [loaded]);
+  // The facet lists outlive a failed request, so the selects stay usable.
+  const [facets, setFacets] = useState<Pick<DoneView, "machines" | "projects">>({ machines: [], projects: [] });
+  if (first && (first.machines !== facets.machines || first.projects !== facets.projects)) {
+    setFacets({ machines: first.machines, projects: first.projects });
+  }
+  const { machines, projects } = facets;
   const items = done.isPlaceholderData ? [] : (done.data?.pages.flatMap((page) => page.items) ?? []);
   const filtered = Boolean(q || kind || machine || project);
+  const clearFilters = () => {
+    setSearch("");
+    setQuery("");
+    setKind("");
+    setMachine("");
+    setProject("");
+  };
   const now = Date.now();
   return (
     <section id="done" aria-labelledby="done-settings" className="mt-10">
@@ -91,21 +108,26 @@ export function DoneSettings() {
         {first && !done.isPlaceholderData ? `Showing ${items.length} of ${first.total} done items.` : ""}
       </p>
       {(done.isPending || done.isPlaceholderData) && <p role="status">Loading done items…</p>}
-      {done.isError && <p role="alert">Could not load done items. Try again.</p>}
+      {done.isError && (
+        <div>
+          <p role="alert" className="text-14 text-fg-3">
+            Could not load done items.{" "}
+            <Button size="sm" onClick={() => void done.refetch()}>
+              Try again
+            </Button>
+          </p>
+          {filtered && (
+            <Button className="mt-2" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          )}
+        </div>
+      )}
       {first && !done.isPlaceholderData && items.length === 0 && (
         <div>
           <p className="text-14 text-fg-3">{filtered ? "No done item matches." : "No done items."}</p>
           {filtered && (
-            <Button
-              className="mt-2"
-              onClick={() => {
-                setSearch("");
-                setQuery("");
-                setKind("");
-                setMachine("");
-                setProject("");
-              }}
-            >
+            <Button className="mt-2" onClick={clearFilters}>
               Clear filters
             </Button>
           )}

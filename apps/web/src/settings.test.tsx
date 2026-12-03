@@ -520,6 +520,32 @@ test("Settings Done lists links in page order, sends its cursor and starts each 
   expect(await done.findByRole("link", { name: /Review <notes>/ })).toBeTruthy();
 });
 
+test("Settings Done keeps its selects and Clear filters when a filtered request fails, and retries", async () => {
+  const machines = [
+    { id: "11111111-1111-4111-8111-111111111111", name: "Archive" },
+    { id: "22222222-2222-4222-8222-222222222222", name: "Workshop" },
+  ];
+  let fail = true;
+  doneResponse = (params) => {
+    if (params.size === 0) return { items: [], total: 0, more: false, machines, projects: ["Atlas"] };
+    if (fail) return Promise.resolve(new Response("boom", { status: 500 }));
+    return { items: [], total: 0, more: false, machines, projects: ["Atlas"] };
+  };
+  setup();
+  const done = within(await screen.findByRole("region", { name: "Done" }));
+  await done.findByText("No done items.");
+  fireEvent.change(done.getByRole("combobox", { name: "Machine" }), { target: { value: machines[0]?.id } });
+  const alert = await done.findByRole("alert");
+  expect(alert.textContent).toContain("Could not load done items.");
+  expect(done.getByRole("combobox", { name: "Machine" })).toBeTruthy();
+  expect(done.getByRole("combobox", { name: "Project" })).toBeTruthy();
+  expect(done.getByRole("button", { name: "Clear filters" })).toBeTruthy();
+  fail = false;
+  fireEvent.click(done.getByRole("button", { name: "Try again" }));
+  await done.findByText("No done item matches.");
+  expect(done.queryByRole("alert")).toBeNull();
+});
+
 test("Settings Done handles an empty list and hides unused filters", async () => {
   setup();
   const section = await screen.findByRole("region", { name: "Done" });
@@ -559,7 +585,7 @@ test("Settings Done reports a pending or failed request", async () => {
   const done = within(await screen.findByRole("region", { name: "Done" }));
   expect(await done.findByText("Loading done items…")).toBeTruthy();
   await act(async () => pending.resolve(new Response(null, { status: 500 })));
-  expect((await done.findByRole("alert")).textContent).toBe("Could not load done items. Try again.");
+  expect((await done.findByRole("alert")).textContent).toBe("Could not load done items. Try again");
 });
 
 const binId = "33333333-3333-4333-8333-333333333333";
