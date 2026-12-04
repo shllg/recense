@@ -24,6 +24,7 @@ export function settingsRoutes(app: Hono<AppEnv>, deps: AppDeps) {
         await updateNumericSetting(ownerId, q, "approvedActiveHours", update.approvedActiveHours, now);
       if (update.approvedActiveLimit !== undefined)
         await updateNumericSetting(ownerId, q, "approvedActiveLimit", update.approvedActiveLimit, now);
+      if (update.doneDays !== undefined) await updateNumericSetting(ownerId, q, "doneDays", update.doneDays, now);
       if (update.keys !== undefined) await updateKeys(ownerId, q, update.keys, now);
     });
     const file = await readFileSetting(deps.configFile);

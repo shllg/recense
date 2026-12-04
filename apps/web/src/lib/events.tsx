@@ -41,7 +41,8 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
           // The final queued move refetches; an earlier move's event must not erase its optimism.
           void client.invalidateQueries({ queryKey: ["inbox"], refetchType: "none" });
           refreshQueries(client, [reviewKey]);
-        } else refreshQueries(client, [["inbox"], reviewKey]);
+        } else if (event.type === "groups") refreshQueries(client, [["inbox"], reviewKey, ["done"]]);
+        else refreshQueries(client, [["inbox"], reviewKey]);
         return;
       }
       const { reviewId } = event;
@@ -51,6 +52,7 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
         );
       const reviewKey = relatedReviewEvents.has(event.type) ? ["review"] : ["review", reviewId];
       const keys = event.type === "viewed" ? [] : [["inbox"], reviewKey];
+      if (relatedReviewEvents.has(event.type) && event.type !== "unsnooze") keys.push(["done"]);
       if (["bin", "restore", "delete"].includes(event.type)) keys.push(["bin"]);
       if (["thread", "send", "claimed", "confirmed", "viewed", "retire"].includes(event.type))
         keys.push(["revision", reviewId]);

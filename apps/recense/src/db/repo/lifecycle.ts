@@ -141,7 +141,10 @@ export function binReview(ownerId: string, db: Db, reviewId: string, now: number
   });
 }
 
-/** Take a review out of the bin. Only binned_at changes, so it returns to the list and place it had. */
+/**
+ * Take a review out of the bin. Only binned_at changes. The review's group membership,
+ * state, windows, pins and row caps determine where it appears.
+ */
 export function restoreReview(ownerId: string, db: Db, reviewId: string) {
   return db.transaction(async (q) => {
     const review = await requireReview(ownerId, q, reviewId, undefined, true, false, true);

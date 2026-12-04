@@ -1,9 +1,9 @@
 import { type InboxItem, LIMITS } from "@recense/contract";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, PanelLeftClose, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { inboxQuery, serverNow } from "../api/queries.ts";
+import { doneQuery, inboxQuery, serverNow } from "../api/queries.ts";
 import { GroupActions } from "../components/inbox/GroupActions.tsx";
 import { PinOrderList, PinOrderProvider } from "../components/inbox/PinOrder.tsx";
 import { needsAttention, ReviewRow } from "../components/inbox/ReviewRow.tsx";
@@ -24,6 +24,7 @@ import {
   adjacentInboxRow,
   type InboxKind,
   inboxKindKey,
+  inboxKindOptions,
   inboxSections,
   inboxSequence,
   jumpRows,
@@ -52,6 +53,9 @@ export function Inbox({
   searchRef?: React.Ref<HTMLInputElement>;
 }) {
   const query = useQuery(inboxQuery());
+  const emptyInbox = query.isSuccess && query.data.items.length === 0 && query.data.groups.length === 0;
+  const done = useInfiniteQuery({ ...doneQuery({}), enabled: emptyInbox });
+  const donePage = done.data?.pages[0];
   const layout = useLayout();
   const shortcutsAvailable = surface !== "sheet" && layout !== "phone";
   const hint = useShortcutHints();
@@ -225,11 +229,7 @@ export function Inbox({
               onChange={(value) => {
                 if (value === "" || value === "review" || value === "publish") setKind(value);
               }}
-              options={[
-                { value: "", label: "All" },
-                { value: "review", label: "Reviews" },
-                { value: "publish", label: "Pubs" },
-              ]}
+              options={inboxKindOptions}
             />
           </Tooltip>
         )}
@@ -270,8 +270,22 @@ export function Inbox({
             <Button onClick={() => void query.refetch()}>Retry</Button>
           </div>
         )}
-        {query.data && items.length === 0 && !query.data.groups.length && (
-          <p className="p-4 text-fg-3">No reviews yet.</p>
+        {emptyInbox && (
+          <p className="p-4 text-fg-3">
+            {donePage?.items.length ? (
+              <>
+                Nothing in the inbox. Done items older than the Done window are in{" "}
+                <Link to="/settings" hash="done" onClick={onOpen}>
+                  Settings → Done
+                </Link>
+                .
+              </>
+            ) : donePage ? (
+              "No reviews yet."
+            ) : (
+              "Nothing in the inbox."
+            )}
+          </p>
         )}
         {items.length > 0 && filteredCount === 0 && (
           <div className="p-4">
@@ -310,9 +324,11 @@ export function Inbox({
                     >
                       {title}
                     </span>
-                    <span className={cn("ml-1.5 font-normal tabular-nums text-fg-2", group && "shrink-0")}>
-                      {count}
-                    </span>
+                    {list !== "done" && (
+                      <span className={cn("ml-1.5 font-normal tabular-nums text-fg-2", group && "shrink-0")}>
+                        {count}
+                      </span>
+                    )}
                   </>
                 );
                 const headingClass =

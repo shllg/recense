@@ -16,7 +16,7 @@ The old state-folder config is copied once, only if the global config is missing
 For `docRoots` and `openBrowser`, publish and bare `recense` ignore a global config whose path or
 links lie inside a repository holding the working directory, and warn. `recense config` refuses
 there. An old state config inside such a repository is never read, copied or renamed.
-A home-rooted dotfiles repository does not count. The server reads only `approvedActiveHours`, `approvedActiveLimit` and `keys`
+A home-rooted dotfiles repository does not count. The server reads only `approvedActiveHours`, `approvedActiveLimit`, `doneDays` and `keys`
 from the file and does not apply this check. A config path set by a repository's environment
 is not detected when recense runs from a folder outside every repository.
 If `XDG_CONFIG_HOME` is absolute, `recense service install` records it at install time.
@@ -28,6 +28,17 @@ Reset falls back to the file, then the default, and 0 moves approvals out of Act
 Active keeps at most 5 approved reviews by default, choosing the newest approvals. Set
 `approvedActiveLimit` in the global config file to a whole number from 0 to 200, or override it
 in Settings → Inbox; 0 keeps none.
+
+Done shows items last changed in the past 14 days by default. Its heading has no count.
+Set `doneDays` in the global config file to a whole number from 0 to 365, or change
+“Keep done items in the inbox for” under Settings → Inbox. An item in inbox Done with a live
+pin stays in Pinned and Done even after the window ends. Set it to 0 to keep only pinned items in Done.
+
+Open Settings → Done to find ungrouped approved or retired reviews and pubs outside the bin,
+including older items. Like the bin, it excludes moved local copies.
+Search by title, machine, branch or project with the command palette's
+fuzzy matching, or filter by kind, machine and project. Search and filters cover the whole list.
+Choose “Show older” for the next page, or open a row to read its newest revision.
 
 Active shows reviews that need you first (agent waiting, then unsent comments), followed by
 To review, Answered and Approved. The newest change comes first inside each group.
@@ -320,11 +331,13 @@ server runs, it removes a Tailscale Serve route that a crashed `recense serve --
 
 ## A look around
 
-The inbox lists every review and published doc, with the ones that need you first. A phone shows
+The inbox lists reviews and published docs, with the ones that need you first. A phone shows
 the same groups as a desktop.
 Choose “Move to group…” in a review's or doc's ⋯ menu to keep it in a named group, with its own
 section between Snoozed and Done. Rename or delete a group from the group's ⋯ menu.
-Deleting a group puts its items back in Active, Snoozed or Done.
+Deleting a group makes its items eligible for the usual inbox sections. An unpinned item
+that has left Active and aged out of Done is still available in Settings → Done unless it is a
+moved local copy.
 
 Choose “Pin” in a review's or doc's ⋯ menu, or “Pin or unpin the review” in the command palette
 (Shift+P), to keep it in Pinned at the top of the inbox. A new pin joins at the bottom of Pinned.

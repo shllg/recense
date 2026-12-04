@@ -2,10 +2,10 @@ import {
   ApprovedActiveHours,
   ApprovedActiveLimit,
   type BinItem,
-  type HoursSetting,
-  type LimitSetting,
+  DoneDays,
   MAX_APPROVED_ACTIVE_HOURS,
   MAX_APPROVED_ACTIVE_LIMIT,
+  MAX_DONE_DAYS,
   SettingsView,
 } from "@recense/contract";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,6 +14,7 @@ import { useRef, useState } from "react";
 import { ApiError, change, patch } from "../api/client.ts";
 import { mutationMessage } from "../api/mutations.ts";
 import { binQuery, settingsQuery, themesQuery } from "../api/queries.ts";
+import { DoneSettings } from "../components/DoneSettings.tsx";
 import { AppFrame } from "../components/layout/AppFrame.tsx";
 import { ShortcutSettings } from "../components/ShortcutSettings.tsx";
 import { ThemeSkillPrompt } from "../components/ThemeSkillPrompt.tsx";
@@ -44,6 +45,14 @@ const numericSettings = {
     validation: `Enter a whole number from 0 to ${MAX_APPROVED_ACTIVE_LIMIT}.`,
     noteId: "approved-limit-note",
   },
+  doneDays: {
+    schema: DoneDays,
+    max: MAX_DONE_DAYS,
+    label: "Keep done items in the inbox for",
+    unit: "day",
+    validation: `Enter whole days from 0 to ${MAX_DONE_DAYS}.`,
+    noteId: "done-days-note",
+  },
 };
 
 function NumericSettingField({
@@ -51,7 +60,7 @@ function NumericSettingField({
   setting,
 }: {
   name: keyof typeof numericSettings;
-  setting: HoursSetting | LimitSetting;
+  setting: SettingsView[keyof typeof numericSettings];
 }) {
   const options = numericSettings[name];
   const format = (value: number) => `${value} ${plural(value, options.unit)}`;
@@ -149,6 +158,7 @@ function InboxSettings({ settings }: { settings: SettingsView }) {
       <div className="flex flex-col gap-6">
         <NumericSettingField name="approvedActiveHours" setting={settings.approvedActiveHours} />
         <NumericSettingField name="approvedActiveLimit" setting={settings.approvedActiveLimit} />
+        <NumericSettingField name="doneDays" setting={settings.doneDays} />
       </div>
     </section>
   );
@@ -183,6 +193,7 @@ function BinSettings() {
       busy.current = false;
       setPending(false);
       void client.invalidateQueries({ queryKey: ["bin"] });
+      void client.invalidateQueries({ queryKey: ["done"] });
       void client.invalidateQueries({ queryKey: ["inbox"] });
       if (reviewId) {
         void client.invalidateQueries({ queryKey: ["review", reviewId] });
@@ -398,6 +409,7 @@ function AppearanceSettings() {
 
 export function SettingsPage() {
   const settings = useQuery(settingsQuery());
+  const themes = useQuery(themesQuery());
   return (
     <AppFrame>
       <main className="relative min-h-0 flex-1 overflow-y-auto">
@@ -417,6 +429,7 @@ export function SettingsPage() {
               <Link to="/settings/integrations">Open integrations</Link>
             </p>
           </section>
+          <DoneSettings sectionsAboveSettled={!settings.isPending && !themes.isPending} />
           <BinSettings />
         </div>
       </main>

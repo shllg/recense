@@ -106,8 +106,10 @@ async function setup(
           fileError: false,
         },
         approvedActiveLimit: { value: 5, default: 5, file: null, override: null, source: "default", fileError: false },
+        doneDays: { value: 14, default: 14, file: null, override: null, source: "default", fileError: false },
         serverTime: "2026-01-01T00:00:00.000Z",
       });
+    if (path === "/api/v1/done") return Response.json({ items: [], total: 0, more: false, machines: [], projects: [] });
     if (path.startsWith("/api/v1/bin"))
       return Response.json({ items: [], total: 0, more: false, version: "a".repeat(64) });
     if (path === "/api/v1/reviews")

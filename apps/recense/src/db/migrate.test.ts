@@ -14,9 +14,9 @@ vi.mock("./migrations.gen.ts", async (importOriginal) => {
 });
 
 // migrate() uses one transaction: foreign_keys is a no-op there, so table rebuilds fail with foreign-key children.
-// 0001 (pairings), 0018 and 0019 (settings) rebuild tables without children; dedicated migration tests cover them.
+// Dedicated migration tests cover the childless tables rebuilt by 0001 (pairings) and 0018, 0019 and 0032 (settings).
 test.each(
-  MIGRATIONS.filter(({ tag }) => tag.slice(0, 4) > "0001" && !tag.startsWith("0018_") && !tag.startsWith("0019_")),
+  MIGRATIONS.filter(({ tag }) => tag.slice(0, 4) > "0001" && !["0018", "0019", "0032"].includes(tag.slice(0, 4))),
 )("$tag avoids foreign_keys pragmas and table rebuilds", ({ statements }) => {
   const source = statements.join("\n");
   expect(source).not.toMatch(/\bPRAGMA\s+foreign_keys\b/i);

@@ -94,6 +94,9 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
   const settings = await readSettings(ownerId, q, file);
   const approvedActiveHours = settings.approvedActiveHours.value;
   const approvedActiveLimit = settings.approvedActiveLimit.value;
+  const doneDays = settings.doneDays.value;
+  const inDoneWindow = doneDays > 0 ? gt(reviews.updatedAt, now - doneDays * 86_400_000) : undefined;
+  const livePin = and(isNotNull(reviewPins.reviewId), isNull(reviews.movedToUrl));
   const approvedWindow = approvedActiveHours * 3_600_000;
   const cutoff = now - approvedWindow;
   const select = (where: SQL | undefined, order: SQL[], limit: number) =>
@@ -135,12 +138,7 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
     if (remainingPins === 0 || rows.length < LIMITS.inboxItems) return rows;
     const listed = new Set(rows.map(({ review }) => review.id));
     const pinned = await select(
-      and(
-        where,
-        isNotNull(reviewPins.reviewId),
-        isNull(reviews.movedToUrl),
-        listed.size ? notInArray(reviews.id, [...listed]) : undefined,
-      ),
+      and(where, livePin, listed.size ? notInArray(reviews.id, [...listed]) : undefined),
       order,
       remainingPins,
     );
@@ -195,6 +193,7 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
             and(
               isNull(reviewGroupMembers.groupId),
               ne(reviews.state, "open"),
+              or(inDoneWindow, livePin),
               activeApprovedIds.size ? notInArray(reviews.id, [...activeApprovedIds]) : undefined,
             ),
             [desc(reviews.updatedAt), asc(reviews.id)],

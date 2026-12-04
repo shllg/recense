@@ -1,10 +1,11 @@
-import { type InboxItem, type InboxListGroup, LIMITS } from "@recense/contract";
-import { fuzzyMatchFields } from "./fuzzy-match.ts";
-
-// Agent-written fields may be far longer; an issue number and a name sit at the start.
-const paletteFieldChars = LIMITS.titleChars;
+import { type InboxItem, type InboxListGroup, matchItemFields } from "@recense/contract";
 
 export type InboxKind = "" | "review" | "publish";
+export const inboxKindOptions = [
+  { value: "", label: "All" },
+  { value: "review", label: "Reviews" },
+  { value: "publish", label: "Pubs" },
+];
 export const inboxKindKey = "recense:inbox-kind";
 export function readInboxKind(): InboxKind {
   try {
@@ -135,13 +136,7 @@ export function matchInboxItems(items: InboxItem[], now: number, query: string, 
       rows.flatMap((item) => {
         if (seen.has(item.id)) return [];
         seen.add(item.id);
-        const fields = [item.title, item.origin.name];
-        if (item.branch !== null) fields.push(item.branch);
-        if (item.project !== null) fields.push(item.project);
-        const score = fuzzyMatchFields(
-          query,
-          fields.map((field) => field.slice(0, paletteFieldChars)),
-        );
+        const score = matchItemFields(query, item);
         return score === null ? [] : [{ item, score, done: list === "done" }];
       }),
     )

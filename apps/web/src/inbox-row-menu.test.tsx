@@ -147,8 +147,8 @@ function mount(path = "/") {
 }
 async function rowLink(title = "Row review") {
   await screen.findByRole("region", { name: "Active" });
-  for (const name of ["Snoozed", "Done"]) {
-    const toggle = screen.queryByRole("button", { name: new RegExp(`^${name} `) });
+  for (const name of [/^Snoozed /, "Done"]) {
+    const toggle = screen.queryByRole("button", { name });
     if (toggle?.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
   }
   return screen.findByRole("link", { name: new RegExp(title) });

@@ -1,5 +1,7 @@
 import {
   type BinView,
+  type DoneItem,
+  type DoneView,
   type HoursSetting,
   KeysSetting,
   type LimitSetting,
@@ -26,12 +28,14 @@ import { themeSkillPrompt } from "./lib/theme-skill.ts";
 import { Events } from "./test/events.ts";
 import { customTheme } from "./test/themes.ts";
 
+let doneResponse: (params: URLSearchParams) => DoneView | Promise<Response>;
 let themeResponse: ThemeList | Promise<Response>;
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", new Storage());
   setThemePick("system");
   themeResponse = { themes: [], folderError: false };
+  doneResponse = () => ({ items: [], total: 0, more: false, machines: [], projects: [] });
 });
 
 const clients: QueryClient[] = [];
@@ -53,6 +57,7 @@ const defaultSetting: HoursSetting = {
   override: null,
   fileError: false,
 };
+const defaultDays = { ...defaultSetting, value: 14, default: 14 };
 const defaultLimit: LimitSetting = { ...defaultSetting, value: 5, default: 5 };
 function setup(
   setting: Partial<HoursSetting> = {},
@@ -67,12 +72,17 @@ function setup(
   let view: SettingsView = {
     approvedActiveHours: { ...defaultSetting, ...setting },
     approvedActiveLimit: { ...defaultLimit, ...limit },
+    doneDays: defaultDays,
     keys: defaultKeys,
     serverTime: "2026-11-04T10:00:00.000Z",
   };
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/v1/themes")
       return themeResponse instanceof Promise ? themeResponse : Response.json(themeResponse);
+    if (path === "/api/v1/done" || path.startsWith("/api/v1/done?")) {
+      const result = doneResponse(new URL(path, "http://localhost").searchParams);
+      return result instanceof Promise ? result : Response.json(result);
+    }
     if (path === "/api/v1/bin" || path.startsWith("/api/v1/bin?")) {
       if (init?.method === "DELETE") {
         bin = { items: [], total: 0, more: false, version: binVersion };
@@ -103,8 +113,9 @@ function setup(
         const update = JSON.parse(String(init.body)) as {
           approvedActiveHours?: number | null;
           approvedActiveLimit?: number | null;
+          doneDays?: number | null;
         };
-        for (const key of ["approvedActiveHours", "approvedActiveLimit"] as const) {
+        for (const key of ["approvedActiveHours", "approvedActiveLimit", "doneDays"] as const) {
           const override = update[key];
           if (override === undefined) continue;
           const old = view[key];
@@ -339,6 +350,7 @@ test("a delayed background GET cannot overwrite the saved settings view", async 
       Response.json({
         approvedActiveHours: defaultSetting,
         approvedActiveLimit: defaultLimit,
+        doneDays: defaultDays,
         keys: defaultKeys,
         serverTime: "2026-11-04T10:00:00.000Z",
       }),
@@ -423,6 +435,246 @@ test.each(["-1", "201", "1.5", "1e2"])("invalid cap input %s is rejected without
   fireEvent.click(capForm().getByRole("button", { name: "Save" }));
   expect(await capForm().findByText("Enter a whole number from 0 to 200.")).toBeTruthy();
   expect(f.patches()).toHaveLength(0);
+});
+
+test("Done days validate, save and refresh the inbox", async () => {
+  const f = setup();
+  const field = await screen.findByRole<HTMLInputElement>("spinbutton", { name: "Keep done items in the inbox for" });
+  const form = within(field.closest("form") as HTMLFormElement);
+  expect(field.placeholder).toBe("14 days");
+  fireEvent.change(field, { target: { value: "366" } });
+  fireEvent.click(form.getByRole("button", { name: "Save" }));
+  expect(form.getByText("Enter whole days from 0 to 365.")).toBeTruthy();
+  expect(f.patches()).toHaveLength(0);
+  fireEvent.change(field, { target: { value: "0" } });
+  fireEvent.click(form.getByRole("button", { name: "Save" }));
+  await form.findByText("Set here.");
+  expect(JSON.parse(String(f.patches()[0]?.[1]?.body))).toEqual({ doneDays: 0 });
+  expect(f.invalidate).toHaveBeenCalledWith({ queryKey: ["inbox"] });
+});
+
+test("Settings Done lists links in page order, sends its cursor and starts each filter on the first page", async () => {
+  const machines = [
+    { id: "11111111-1111-4111-8111-111111111111", name: "Archive" },
+    { id: "22222222-2222-4222-8222-222222222222", name: "Workshop" },
+  ] as const;
+  const projects = ["Atlas"];
+  const first: DoneItem = {
+    id: "33333333-3333-4333-8333-333333333333",
+    title: "Review <notes>",
+    kind: "review",
+    state: "approved",
+    origin: machines[1],
+    project: null,
+    branch: null,
+    updatedAt: "2026-11-04T10:00:00.000Z",
+    newestRevision: 3,
+  };
+  const last: DoneItem = {
+    ...first,
+    id: "44444444-4444-4444-8444-444444444444",
+    title: "Older pub",
+    kind: "publish",
+    state: "settled",
+    origin: machines[0],
+    project: "Atlas",
+    updatedAt: "2026-10-04T10:00:00.000Z",
+    newestRevision: 1,
+  };
+  const requests: Record<string, string>[] = [];
+  doneResponse = (params) => {
+    requests.push(Object.fromEntries(params));
+    if (params.get("beforeId") === first.id)
+      return { items: [last], total: 2, more: false, machines: [...machines], projects };
+    if (params.size) return { items: [], total: 0, more: false, machines: [...machines], projects };
+    return { items: [first], total: 2, more: true, machines: [...machines], projects };
+  };
+  setup();
+  const done = within(await screen.findByRole("region", { name: "Done" }));
+  const firstLink = await done.findByRole("link", { name: /Review <notes>/ });
+  expect(firstLink.getAttribute("href")).toBe(`/r/${first.id}?rev=3`);
+  expect(firstLink.textContent).toContain("Workshop · Approved");
+  expect(done.getByText(first.title).dir).toBe("auto");
+  expect(done.getByText("Showing 1 of 2.")).toBeTruthy();
+  fireEvent.click(done.getByRole("button", { name: "Show older" }));
+  const lastLink = await done.findByRole("link", { name: /Older pub/ });
+  expect(lastLink.getAttribute("href")).toBe(`/r/${last.id}?rev=1`);
+  expect(lastLink.textContent).toContain("Archive · Atlas · Retired");
+  expect(done.getAllByRole("link")).toEqual([firstLink, lastLink]);
+  expect(requests.at(-1)).toEqual({ beforeId: first.id, beforeAt: first.updatedAt });
+  expect(done.queryByRole("button", { name: "Show older" })).toBeNull();
+
+  fireEvent.click(done.getByRole("radio", { name: "Pubs" }));
+  await done.findByText("No done item matches.");
+  expect(requests.at(-1)).toEqual({ kind: "publish" });
+  fireEvent.change(done.getByRole("combobox", { name: "Machine" }), { target: { value: machines[0].id } });
+  fireEvent.change(done.getByRole("combobox", { name: "Project" }), { target: { value: "Atlas" } });
+  const search = done.getByRole("searchbox", { name: "Search done items" });
+  fireEvent.change(search, { target: { value: "old" } });
+  fireEvent.change(search, { target: { value: "older" } });
+  await waitFor(() =>
+    expect(requests.at(-1)).toEqual({ kind: "publish", machine: machines[0].id, project: "Atlas", q: "older" }),
+  );
+  expect(requests.some((params) => params.q === "old")).toBe(false);
+  fireEvent.click(await done.findByRole("button", { name: "Clear filters" }));
+  expect(await done.findByRole("link", { name: /Review <notes>/ })).toBeTruthy();
+});
+
+test("Settings Done keeps its selects and Clear filters when a filtered request fails, and retries", async () => {
+  const machines = [
+    { id: "11111111-1111-4111-8111-111111111111", name: "Archive" },
+    { id: "22222222-2222-4222-8222-222222222222", name: "Workshop" },
+  ];
+  let fail = true;
+  doneResponse = (params) => {
+    if (params.size === 0) return { items: [], total: 0, more: false, machines, projects: ["Atlas"] };
+    if (fail) return Promise.resolve(new Response("boom", { status: 500 }));
+    return { items: [], total: 0, more: false, machines, projects: ["Atlas"] };
+  };
+  setup();
+  const done = within(await screen.findByRole("region", { name: "Done" }));
+  await done.findByText("No done items.");
+  fireEvent.change(done.getByRole("combobox", { name: "Machine" }), { target: { value: machines[0]?.id } });
+  const alert = await done.findByRole("alert");
+  expect(alert.textContent).toContain("Could not load done items.");
+  expect(done.getByRole("combobox", { name: "Machine" })).toBeTruthy();
+  expect(done.getByRole("combobox", { name: "Project" })).toBeTruthy();
+  expect(done.getByRole("button", { name: "Clear filters" })).toBeTruthy();
+  fail = false;
+  fireEvent.click(done.getByRole("button", { name: "Try again" }));
+  await done.findByText("No done item matches.");
+  expect(done.queryByRole("alert")).toBeNull();
+});
+
+test("Settings Done shows one Clear filters while a refetch fails for a cached no-match list", async () => {
+  let fail = false;
+  doneResponse = (params) => {
+    if (params.size > 0 && fail) return Promise.resolve(new Response("boom", { status: 500 }));
+    return { items: [], total: 0, more: false, machines: [], projects: [] };
+  };
+  setup();
+  const done = within(await screen.findByRole("region", { name: "Done" }));
+  await done.findByText("No done items.");
+  fireEvent.click(done.getByRole("radio", { name: "Pubs" }));
+  await done.findByText("No done item matches.");
+  fail = true;
+  fireEvent.click(done.getByRole("radio", { name: "Reviews" }));
+  fireEvent.click(done.getByRole("radio", { name: "Pubs" }));
+  await done.findByRole("alert");
+  expect(done.queryByText("No done item matches.")).toBeNull();
+  expect(done.getAllByRole("button", { name: "Clear filters" })).toHaveLength(1);
+  expect(done.getByRole("button", { name: "Try again" })).toBeTruthy();
+  fail = false;
+  fireEvent.click(done.getByRole("button", { name: "Try again" }));
+  await done.findByText("No done item matches.");
+  expect(done.queryByRole("alert")).toBeNull();
+  expect(done.getAllByRole("button", { name: "Clear filters" })).toHaveLength(1);
+});
+
+test("Settings Done handles an empty list and hides unused filters", async () => {
+  setup();
+  const section = await screen.findByRole("region", { name: "Done" });
+  expect(section.id).toBe("done");
+  const done = within(section);
+  await done.findByText("No done items.");
+  expect(done.queryByRole("combobox")).toBeNull();
+  expect(done.queryByRole("button", { name: "Show older" })).toBeNull();
+});
+
+test.each(["themes", "settings"])(
+  "Settings #done waits for the %s data before it scrolls, then scrolls once",
+  async (late) => {
+    const pending = Promise.withResolvers<void>();
+    const originalUrl = window.location.href;
+    const originalState = window.history.state;
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      window.history.replaceState(null, "", "/settings#done");
+      if (late === "themes") {
+        themeResponse = pending.promise.then(() => Response.json({ themes: [], folderError: false }));
+        setup();
+      } else {
+        const view = {
+          approvedActiveHours: defaultSetting,
+          approvedActiveLimit: defaultLimit,
+          doneDays: defaultDays,
+          keys: defaultKeys,
+          serverTime: "2026-11-04T10:00:00.000Z",
+        };
+        setup(
+          {},
+          "/settings",
+          undefined,
+          undefined,
+          200,
+          {},
+          pending.promise.then(() => Response.json(view)),
+        );
+      }
+      const section = await screen.findByRole("region", { name: "Done" });
+      await within(section).findByText("No done items.");
+      expect(scroll.mock.contexts.includes(section)).toBe(false);
+      await act(async () => pending.resolve());
+      await waitFor(() => expect(scroll.mock.contexts.filter((element) => element === section)).toHaveLength(1));
+    } finally {
+      window.history.replaceState(originalState, "", originalUrl);
+    }
+  },
+);
+
+test.each(["#done", "#done-later"])("Settings scrolls to the loaded Done section only for #done (%s)", async (hash) => {
+  const pending = Promise.withResolvers<void>();
+  const page: DoneView = { items: [], total: 0, more: false, machines: [], projects: [] };
+  doneResponse = () => pending.promise.then(() => Response.json(page));
+  const originalUrl = window.location.href;
+  const originalState = window.history.state;
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  try {
+    window.history.replaceState(null, "", `/settings${hash}`);
+    setup();
+    const section = await screen.findByRole("region", { name: "Done" });
+    await within(section).findByText("Loading done items…");
+    expect(scroll.mock.contexts).not.toContain(section);
+    const lookup = vi.spyOn(document, "getElementById");
+    await act(async () => pending.resolve());
+    await within(section).findByText("No done items.");
+    expect(scroll.mock.contexts.filter((element) => element === section)).toHaveLength(hash === "#done" ? 1 : 0);
+    expect(lookup).not.toHaveBeenCalledWith("done");
+  } finally {
+    window.history.replaceState(originalState, "", originalUrl);
+  }
+});
+
+test("Done search flags nine words without sending them and accepts the corrected eight", async () => {
+  const { fetcher } = setup();
+  await screen.findByText("No done items.");
+  const field = screen.getByRole("searchbox", { name: "Search done items" });
+  const eight = "one two three four five six seven eight";
+  const searched = () => fetcher.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/v1/done?"));
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(field, { target: { value: `${eight} nine` } });
+    expect(screen.getByText("Use at most 8 words.")).toBeTruthy();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(searched()).toEqual([]);
+    fireEvent.change(field, { target: { value: eight } });
+    expect(screen.queryByText("Use at most 8 words.")).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(searched()).toEqual([`/api/v1/done?${new URLSearchParams({ q: eight })}`]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("Settings Done reports a pending or failed request", async () => {
+  const pending = Promise.withResolvers<Response>();
+  doneResponse = () => pending.promise;
+  setup();
+  const done = within(await screen.findByRole("region", { name: "Done" }));
+  expect(await done.findByText("Loading done items…")).toBeTruthy();
+  await act(async () => pending.resolve(new Response(null, { status: 500 })));
+  expect((await done.findByRole("alert")).textContent).toBe("Could not load done items. Try again");
 });
 
 const binId = "33333333-3333-4333-8333-333333333333";
@@ -708,6 +960,7 @@ test("theme events apply valid edits without reloading; refused and missing upda
   expect(document.documentElement.style.getPropertyValue("--n-950")).toBe("#223344");
   expect(JSON.parse(localStorage.getItem(customThemeKey) ?? "null")).toEqual(changed);
   themeResponse = { themes: [], folderError: false };
+  doneResponse = () => ({ items: [], total: 0, more: false, machines: [], projects: [] });
   act(() => Events.opened.at(-1)?.emit("themes", {}));
   await screen.findByText(/The theme is no longer available on this server/);
   expect(document.documentElement.style.getPropertyValue("--n-950")).toBe("#223344");
@@ -733,6 +986,7 @@ test("Appearance shows the empty hint, folder error, loading and retry states", 
   expect(await screen.findByText("Could not load themes.", { exact: false })).toBeTruthy();
   expectPrompt();
   themeResponse = { themes: [], folderError: false };
+  doneResponse = () => ({ items: [], total: 0, more: false, machines: [], projects: [] });
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("recense theme copy dark mine")).toBeTruthy();
   expectPrompt();

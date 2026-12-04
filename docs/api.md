@@ -140,6 +140,7 @@ a machine token reaches only reviews from its own instance.
 | DELETE | `/api/v1/reviews/:id` | Reviewer | Delete the review and its records for good (204), in the bin or not. |
 | POST | `/api/v1/reviews/:id/bin` | Reviewer | Move the review to the bin (204); see "Snooze, retire, delete and the bin". |
 | POST | `/api/v1/reviews/:id/restore` | Reviewer | Take the review out of the bin (204). |
+| GET | `/api/v1/done` | Reviewer | Page through done reviews and pubs as `DoneView` (200). Requires `read`. |
 | GET | `/api/v1/bin` | Reviewer | Page through binned reviews as `BinView` (200), with optional `beforeAt` and `beforeId` together. |
 | DELETE | `/api/v1/bin` | Reviewer | Delete the confirmed bin if its version matches `EmptyBinRequest.version` (204). |
 | DELETE | `/api/v1/bin/:id` | Reviewer | Delete a review for good only while it is still in the bin (204). |
@@ -583,31 +584,34 @@ their normal focus behavior; no unconditional focus refetch is required.
 
 `ApprovedActiveHours` is an integer from 0 to `MAX_APPROVED_ACTIVE_HOURS` (720).
 `ApprovedActiveLimit` is an integer from 0 to `MAX_APPROVED_ACTIVE_LIMIT` (200, the Active list's cap).
+`DoneDays` is an integer from 0 to `MAX_DONE_DAYS` (365).
 `SettingSource = "default" | "file" | "override"`.
 `HoursSetting = { value: ApprovedActiveHours, source: SettingSource, default: ApprovedActiveHours,
 file: ApprovedActiveHours | null, override: ApprovedActiveHours | null, fileError: boolean }`.
 `LimitSetting` has the same shape as `HoursSetting`, with `ApprovedActiveLimit` values.
+`DaysSetting` has the same shape as `HoursSetting`, with `DoneDays` values.
 `KeyBinding = ShortcutKey | null`; null turns a shortcut off.
 `KeySetting = { value: KeyBinding, source: SettingSource, default: ShortcutKey, file?: KeyBinding,
 override?: KeyBinding, fileError: boolean, clashWith: ShortcutCommand | null }`.
 `KeysSetting = { commands: Record<ShortcutCommand, KeySetting>, fileError: boolean }`; every command is present.
 `SettingsView = { approvedActiveHours: HoursSetting, approvedActiveLimit: LimitSetting,
-keys: KeysSetting, serverTime: string }`. `serverTime` is the server's clock (ISO 8601) when it
+doneDays: DaysSetting, keys: KeysSetting, serverTime: string }`. `serverTime` is the server's clock (ISO 8601) when it
 answered; a client compares it with `InboxList.serverTime` to tell which window and cap are newer.
 `SettingsUpdate = { approvedActiveHours?: ApprovedActiveHours | null, approvedActiveLimit?: ApprovedActiveLimit | null,
-keys?: Partial<Record<ShortcutCommand, { key: KeyBinding } | null>> }` is strict, including each
+doneDays?: DoneDays | null, keys?: Partial<Record<ShortcutCommand, { key: KeyBinding } | null>> }` is strict, including each
 `{ key }` object; extra keys, unknown commands and non-normalized keys are refused (400).
 An empty update is accepted. Omitted settings stay unchanged. Updates to all settings share one transaction.
 
 The effective `value` uses the owner's database override, then the config file, then
-`APPROVED_ACTIVE_HOURS` (12) for the window and `APPROVED_ACTIVE_LIMIT` (5) for the cap.
-The file keys are `approvedActiveHours` and `approvedActiveLimit`. Zero hours moves an approved
+the default for that setting. The file keys are `approvedActiveHours` (default `APPROVED_ACTIVE_HOURS`,
+12), `approvedActiveLimit` (default `APPROVED_ACTIVE_LIMIT`, 5) and `doneDays` (default `DONE_DAYS`,
+14). Zero days keeps only pinned items in the inbox's Done section. Zero hours moves an approved
 review out of Active at once; a cap of 0 shows no approved review in Active.
 PATCH stores an override on this server; null clears it. Only a reviewer session can change it.
 Each server reads its own global config file on every settings or review read. It never writes
 or migrates that file. `file` is its usable value, or null when absent or invalid.
 `fileError` is true when the file cannot be read, is not a JSON object, or contains an unusable
-`approvedActiveHours` or `approvedActiveLimit` value. Each numeric setting has its own `fileError`;
+`approvedActiveHours`, `approvedActiveLimit` or `doneDays` value. Each numeric setting has its own `fileError`;
 an unreadable or non-object file sets every `fileError`. An invalid file does not prevent the
 default or override from working.
 A missing file or absent key is not an error. `docRoots` and `openBrowser` are not settings in this API.
@@ -635,7 +639,7 @@ An unusable `inbox.jump10` file entry counts as absent. The filled off value app
 level's `override` or `file` field.
 
 The global config file format is `"keys": { "<command>": "<key>" | null }`. It is read once
-alongside `approvedActiveHours` and `approvedActiveLimit`. An absent `file` or `override` in a
+alongside `approvedActiveHours`, `approvedActiveLimit` and `doneDays`. An absent `file` or `override` in a
 `KeySetting` means that
 source sets nothing usable; a present null explicitly turns the command off. An unusable file
 entry is ignored and sets that command's `fileError`. `keys.fileError` is true if the file
@@ -992,13 +996,17 @@ An open review is
 `snoozed` while its snooze is in effect, `active` otherwise.
 `project` is the name the review's newest publish sent with its `repo`; for any review not published
 since this field was added, it falls back to its repository row's name unless that is `.git`; it is null when none.
-`activeUntil` is when an approved review in Active moves to Done; it is null otherwise. The server
-sends no event when an approval's window ends. A client estimates the server's clock from
-`serverTime` and the time elapsed since the response, refetches when `activeUntil` passes on that
-clock, and may show the row under Done from that moment.
+`activeUntil` gives the end of the approval window for an ungrouped approval in inbox Active.
+Other ungrouped inbox rows carry null. When an ungrouped approval leaves Active, it qualifies
+for inbox Done if its last change is inside the Done window or it has a live pin.
+Otherwise it leaves the inbox. It stays in Settings → Done unless it is a moved local copy.
+The server sends no event when the approval window ends. A client estimates the server's clock
+from `serverTime` and the time elapsed since the response and refetches when `activeUntil` passes
+on that clock.
 The approval time is recorded when the review is approved; a later comment, reply or Send does
 not move it. A new revision clears it when it reopens the review. A review approved before this
-version or copied in by attach has no approval time and is in Done.
+version or copied in by attach has no approval time. An ungrouped approval like this skips
+Active and follows the same Done rule.
 `snoozed` is true while a snooze is in effect; `snoozedUntil` is its wake time, null for a snooze
 that lasts until the next revision (and null when not snoozed). `releasedAt` is the last time an
 agent confirmed a `closed` answer, so recense ended a wait; it is null when that never happened. Timestamps are ISO 8601 UTC strings; sequences are positive integers.
@@ -1039,8 +1047,9 @@ then id ascending, up to `inboxItems` (200). Open reviews take the places first.
 qualify only inside the approval window (12 hours by default), up to `approvedActiveLimit`
 (5 by default) or the number of remaining Active places, whichever is smaller. These places go
 to the newest approvals by approval time, then id ascending, regardless of later activity.
-Every other ungrouped approved review is in Done with `activeUntil: null`. Because every approval has the
-same window length, a window ending cannot bring an older approval back into Active.
+Other ungrouped approvals have `activeUntil: null` and follow the Done window and pin rules
+below. Because every approval has the same window length, a window ending cannot bring an
+older approval back into Active.
 
 Active is ordered by priority, first match wins: open with an agent waiting; open with unsent
 comments; open without a live Send on its newest revision (To review); open reviews with such a Send
@@ -1051,7 +1060,10 @@ The priority is not a wire field. Within each priority, newest activity comes fi
 review uses `updatedAt`. Id ascending breaks ties. Approved reviews always follow every open review.
 Next is Snoozed (soonest wake first, a snooze until the next revision last), then the grouped
 block, then Done (retired reviews and approvals without an Active place, newest `updatedAt`
-first). Grouped reviews are in none of Active, Snoozed or Done and take no Active place or
+first). Done includes items whose `updatedAt` is strictly newer than the server's clock minus
+`doneDays` whole days (14 by default). A live pin qualifies even outside the window. A moved
+review follows the window even if it had a pin before the move. The Done section heading
+has no count. Grouped reviews are in none of Active, Snoozed or Done and take no Active place or
 approval-cap place. Their block is newest activity first: an open review uses the later of
 `updatedAt` and the wake time of a timed snooze that has passed; others use `updatedAt`.
 Id ascending breaks ties in every block. Each block has a row cap of `inboxItems` (200).
@@ -1061,7 +1073,7 @@ also carries its pinned reviews beyond its row cap, after its capped rows and in
 These rows are at most `pins` (50) in all, shared across the blocks in block order.
 Every pinned review outside the bin, except moved reviews, is in the response while the owner
 has at most `pins` (50) live pins.
-The approval cap still applies: a pinned approval without an Active place is in Done.
+An ungrouped approval with a live pin appears in Done when it has no Active place.
 Moved reviews show as unpinned. The response carries each review once, at most 850 rows in all.
 Clients show a pinned review in Pinned, and also in its own section unless that section is Active.
 Pinned is ordered by `pinOrder`, then pin time, then id ascending.
@@ -2810,6 +2822,30 @@ occur exactly once across the title and summary. A whole-title or whole-summary 
 empty prefix and suffix. Otherwise it is unplaced as `ambiguous` or `block-gone`; a gone topic
 is `topic-gone`.
 
+### Done list
+
+`GET /api/v1/done` requires `read` scope. It lists all of the owner's ungrouped, unbinned
+reviews and pubs in state `approved` or `settled`, including approvals still in Active.
+Like the bin, it excludes moved local copies.
+The inbox's Done window and row cap apply only to the inbox.
+
+All query parameters are optional. Supply `beforeAt` (ISO datetime) and `beforeId` (UUID)
+together to continue strictly after the last row, ordered by `updatedAt` descending and `id`
+ascending. Filter by `kind` (`review` or `publish`), `machine` (origin instance UUID), `project`
+(exact name, 1 to `titleChars` characters), or `q` (1 to `doneQueryChars` characters).
+A search accepts up to 8 whitespace-separated words (`doneQueryWords`). It filters every done item that
+passes the other filters. Whitespace-only search matches everything. Each word must match
+letters in order within one field, as in the command palette. The fields are title, machine
+name, branch and project, each cut to `titleChars` characters.
+Matches retain newest-first order. An invalid query returns 400 `invalid_request`.
+
+`DoneView = { items: DoneItem[], total: number, more: boolean, machines: { id, name }[], projects: string[] }`.
+Each `DoneItem` carries `id`, `title`, `kind`, `state`, `origin: { id, name }`, nullable `project`
+and `branch`, `updatedAt` and `newestRevision` as in the inbox. Each page holds up to `doneItems`
+(100) matches. `total` counts all matches before paging and `more` indicates further matches.
+`machines` lists distinct origins by name then id. `projects` lists distinct non-null project
+names in sorted order. Both cover every done item before filtering and paging.
+
 ### Snooze, retire, delete and the bin
 
 All ten routes (the five below, bin, restore and the three `/bin` routes) are reviewer-only (scope `send`): an agent or admin bearer, or a reviewer token
@@ -2846,9 +2882,9 @@ Capabilities lists the features `review-lifecycle` and `review-bin`.
   viewed marks stay. A moved review is `409 review_moved`; a review already in the bin is
   `409 review_in_bin`. Returns 204; emits `bin` (its `revision` is the newest). Nothing leaves the
   bin on its own: no timer or purge removes a binned review.
-- `POST /reviews/:id/restore` clears `binnedAt` and nothing else, so the review returns to the list
-  and place it had. A review that is not in the bin is `409 invalid_state`. Returns 204; emits
-  `restore`.
+- `POST /reviews/:id/restore` clears `binnedAt` and nothing else. The review's group membership,
+  state, windows, pins and row caps determine where it appears. A review that is not in the bin
+  is `409 invalid_state`. Returns 204; emits `restore`.
 - `GET /bin` returns `BinView = { items: BinItem[], total: number, more: boolean, version: string }` with
   `BinItem = { id, title, machine, binnedAt }`. `machine` is the name of the review's origin
   instance. Items run in `binnedAt` descending, `id` ascending order, at most `binItems` (200)
@@ -2911,8 +2947,8 @@ UUID is 404. Each write runs in one transaction and emits its `groups` event aft
 
 - `POST /groups`, body `GroupRequest = { name: GroupName }`, returns 201 `InboxGroup = { id, name }`.
 - `PATCH /groups/:id`, the same body, returns 200 `InboxGroup`. Renaming to its own name is allowed.
-- `DELETE /groups/:id` returns 204. It removes membership and the group; its items return to
-  Active, Snoozed or Done according to their state and the normal caps.
+- `DELETE /groups/:id` returns 204. It removes membership and the group. The inbox places
+  former members according to their state, windows, pins and row caps.
 - `PUT /reviews/:id/group`, body `ReviewGroupRequest = { groupId: UUID | null }`, returns 204.
   A UUID moves the review or pub to that group, replacing its previous membership; null removes
   it from its group. A binned review is `409 review_in_bin`; a moved review is `409 review_moved`.
@@ -3184,6 +3220,9 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `groupNameChars` | 80 characters per trimmed group name |
 | `agentReviews` | 100 reviews returned in the agent list |
 | `relatedReviews` | 8 code reviews related to one intent review |
+| `doneItems` | 100 items returned per page of the Done list |
+| `doneQueryChars` | 200 characters in a Done search |
+| `doneQueryWords` | 8 whitespace-separated words in a Done search |
 | `binItems` | 200 reviews returned in the bin list |
 | `importRevisions` | 1000 revisions per import |
 | `importThreads` | 1000 threads per import |

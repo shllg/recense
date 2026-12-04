@@ -48,6 +48,7 @@ function defaultSettings(): SettingsView {
   return {
     approvedActiveHours: { value: 12, source: "default", default: 12, file: null, override: null, fileError: false },
     approvedActiveLimit: { value: 5, source: "default", default: 5, file: null, override: null, fileError: false },
+    doneDays: { value: 14, source: "default", default: 14, file: null, override: null, fileError: false },
     keys: KeysSetting.parse({
       commands: Object.fromEntries(
         Object.entries(SHORTCUT_DEFAULTS).map(([command, key]) => [
@@ -347,7 +348,7 @@ test.each([
     const pinned = within(await screen.findByRole("region", { name: "Pinned" }));
     await ready();
     const own = within(screen.getByRole("region", { name: title }));
-    fireEvent.click(own.getByRole("button", { name: `${title} 1` }));
+    fireEvent.click(own.getByRole("button", { name: title === "Done" ? title : `${title} 1` }));
     const copy = own.getByRole("link");
     expect(own.getByRole("img", { name: "Pinned" })).toBeTruthy();
     expect(pinned.queryByRole("img", { name: "Pinned" })).toBeNull();
@@ -387,7 +388,7 @@ test("folded Pinned and Active sections contribute no jump badges", async () => 
   expect(document.querySelectorAll("[data-jump-number]")).toHaveLength(0);
   press("1", { altKey: true, code: "Digit1" });
   expect(history.location.pathname).toBe("/");
-  fireEvent.click(screen.getByRole("button", { name: "Done 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   const done = within(screen.getByRole("region", { name: "Done" })).getByRole("link");
   expect(done.querySelector("[data-jump-number]")?.textContent).toBe("1");
   expect(document.querySelectorAll("[data-jump-number]")).toHaveLength(1);
@@ -400,7 +401,7 @@ test("j and k visit a pinned Done item once, in Pinned", async () => {
   mount();
   const pinned = within(await screen.findByRole("region", { name: "Pinned" })).getByRole("link");
   await ready();
-  fireEvent.click(screen.getByRole("button", { name: "Done 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   const active = within(screen.getByRole("region", { name: "Active" })).getByRole("link");
   const last = within(screen.getByRole("region", { name: "Done" })).getByRole("link", { name: /Item 3/ });
   for (const row of [pinned, active, last]) {
@@ -418,7 +419,7 @@ test("j and k start from the focused Done duplicate's position", async () => {
   mount();
   await screen.findByRole("region", { name: "Pinned" });
   await ready();
-  fireEvent.click(screen.getByRole("button", { name: "Done 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   const done = within(screen.getByRole("region", { name: "Done" }));
   const duplicate = done.getByRole("link", { name: /Item 2/ });
   duplicate.focus();
@@ -644,7 +645,7 @@ test.each([
   items = items.map((row) => (row.id === id(2) ? { ...row, ...patch } : row));
   mount();
   const own = within(await screen.findByRole("region", { name: title }));
-  fireEvent.click(own.getByRole("button", { name: `${title} 1` }));
+  fireEvent.click(own.getByRole("button", { name: title === "Done" ? title : `${title} 1` }));
   const menu = within(await pinMenu(own.getByRole("link")));
   expect(menu.getByRole("menuitem", { name: "Unpin" })).toBeTruthy();
   expect(menu.queryByRole("menuitem", { name: "Move up" })).toBeNull();

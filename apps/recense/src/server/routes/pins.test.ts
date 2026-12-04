@@ -254,6 +254,21 @@ test("a moved pin keeps its row but leaves room for a new pin among 49 other pin
   await error(await pin(await seed()), 409, "invalid_state");
 });
 
+test("only a live pin keeps an old settled review in inbox Done", async () => {
+  const old = { state: "settled", updatedAt: f.deps.now() - 15 * 86_400_000 } as const;
+  const live = await seed(old);
+  const moved = await seed(old);
+  const recent = await seed({ state: "settled" });
+  for (const id of [live, moved, recent]) expect((await pin(id)).status).toBe(204);
+  await markMoved(moved);
+  await markMoved(recent);
+
+  const doneIds = async () => (await inbox()).items.filter((item) => item.list === "done").map((item) => item.id);
+  expect(await doneIds()).toEqual([recent, live]);
+  expect((await f.request("/settings", "PATCH", { doneDays: 0 })).status).toBe(200);
+  expect(await doneIds()).toEqual([live]);
+});
+
 test("a pinned open review takes an Active place and stays in the sorted Active part at the cap", async () => {
   expect((await pin(f.reviewId)).status).toBe(204);
   const ids = await seedMany(LIMITS.inboxItems, (i) => ({ updatedAt: f.deps.now() - i - 1 }));
