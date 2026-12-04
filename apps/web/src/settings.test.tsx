@@ -546,6 +546,31 @@ test("Settings Done keeps its selects and Clear filters when a filtered request 
   expect(done.queryByRole("alert")).toBeNull();
 });
 
+test("Settings Done shows one Clear filters while a refetch fails for a cached no-match list", async () => {
+  let fail = false;
+  doneResponse = (params) => {
+    if (params.size > 0 && fail) return Promise.resolve(new Response("boom", { status: 500 }));
+    return { items: [], total: 0, more: false, machines: [], projects: [] };
+  };
+  setup();
+  const done = within(await screen.findByRole("region", { name: "Done" }));
+  await done.findByText("No done items.");
+  fireEvent.click(done.getByRole("radio", { name: "Pubs" }));
+  await done.findByText("No done item matches.");
+  fail = true;
+  fireEvent.click(done.getByRole("radio", { name: "Reviews" }));
+  fireEvent.click(done.getByRole("radio", { name: "Pubs" }));
+  await done.findByRole("alert");
+  expect(done.queryByText("No done item matches.")).toBeNull();
+  expect(done.getAllByRole("button", { name: "Clear filters" })).toHaveLength(1);
+  expect(done.getByRole("button", { name: "Try again" })).toBeTruthy();
+  fail = false;
+  fireEvent.click(done.getByRole("button", { name: "Try again" }));
+  await done.findByText("No done item matches.");
+  expect(done.queryByRole("alert")).toBeNull();
+  expect(done.getAllByRole("button", { name: "Clear filters" })).toHaveLength(1);
+});
+
 test("Settings Done handles an empty list and hides unused filters", async () => {
   setup();
   const section = await screen.findByRole("region", { name: "Done" });
@@ -555,6 +580,47 @@ test("Settings Done handles an empty list and hides unused filters", async () =>
   expect(done.queryByRole("combobox")).toBeNull();
   expect(done.queryByRole("button", { name: "Show older" })).toBeNull();
 });
+
+test.each(["themes", "settings"])(
+  "Settings #done waits for the %s data before it scrolls, then scrolls once",
+  async (late) => {
+    const pending = Promise.withResolvers<void>();
+    const originalUrl = window.location.href;
+    const originalState = window.history.state;
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+    try {
+      window.history.replaceState(null, "", "/settings#done");
+      if (late === "themes") {
+        themeResponse = pending.promise.then(() => Response.json({ themes: [], folderError: false }));
+        setup();
+      } else {
+        const view = {
+          approvedActiveHours: defaultSetting,
+          approvedActiveLimit: defaultLimit,
+          doneDays: defaultDays,
+          keys: defaultKeys,
+          serverTime: "2026-11-04T10:00:00.000Z",
+        };
+        setup(
+          {},
+          "/settings",
+          undefined,
+          undefined,
+          200,
+          {},
+          pending.promise.then(() => Response.json(view)),
+        );
+      }
+      const section = await screen.findByRole("region", { name: "Done" });
+      await within(section).findByText("No done items.");
+      expect(scroll.mock.contexts.includes(section)).toBe(false);
+      await act(async () => pending.resolve());
+      await waitFor(() => expect(scroll.mock.contexts.filter((element) => element === section)).toHaveLength(1));
+    } finally {
+      window.history.replaceState(originalState, "", originalUrl);
+    }
+  },
+);
 
 test.each(["#done", "#done-later"])("Settings scrolls to the loaded Done section only for #done (%s)", async (hash) => {
   const pending = Promise.withResolvers<void>();

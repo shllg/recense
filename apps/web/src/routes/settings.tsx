@@ -409,6 +409,7 @@ function AppearanceSettings() {
 
 export function SettingsPage() {
   const settings = useQuery(settingsQuery());
+  const themes = useQuery(themesQuery());
   return (
     <AppFrame>
       <main className="relative min-h-0 flex-1 overflow-y-auto">
@@ -428,7 +429,7 @@ export function SettingsPage() {
               <Link to="/settings/integrations">Open integrations</Link>
             </p>
           </section>
-          <DoneSettings />
+          <DoneSettings sectionsAboveSettled={!settings.isPending && !themes.isPending} />
           <BinSettings />
         </div>
       </main>

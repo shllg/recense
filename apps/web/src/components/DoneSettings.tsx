@@ -10,7 +10,8 @@ import { SegmentedControl } from "./ui/SegmentedControl.tsx";
 import { Select } from "./ui/Select.tsx";
 import { TextField } from "./ui/TextField.tsx";
 
-export function DoneSettings() {
+// The sections above load their own data and grow the page; a #done landing waits for them.
+export function DoneSettings({ sectionsAboveSettled = true }: { sectionsAboveSettled?: boolean }) {
   const [search, setSearch] = useState("");
   const [q, setQuery] = useState("");
   const [kind, setKind] = useState<InboxKind>("");
@@ -35,7 +36,7 @@ export function DoneSettings() {
   const section = useRef<HTMLElement>(null);
   // A link to /settings#done lands here once the page above has settled; the browser's own jump
   // runs before this section exists.
-  const loaded = first !== undefined;
+  const loaded = first !== undefined && sectionsAboveSettled;
   useEffect(() => {
     if (loaded && window.location.hash === "#done") section.current?.scrollIntoView();
   }, [loaded]);
@@ -124,7 +125,7 @@ export function DoneSettings() {
           )}
         </div>
       )}
-      {first && !done.isPlaceholderData && items.length === 0 && (
+      {first && !done.isError && !done.isPlaceholderData && items.length === 0 && (
         <div>
           <p className="text-14 text-fg-3">{filtered ? "No done item matches." : "No done items."}</p>
           {filtered && (
