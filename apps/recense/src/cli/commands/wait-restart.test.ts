@@ -45,7 +45,7 @@ function attach(dir: string, url: string = hub.url) {
   writeSecretFile(join(dir, "hub.token"), hub.token);
 }
 
-function cutAnswer(error = new TypeError("connection reset")) {
+function cutAnswer(status = 200, error = new TypeError("connection reset")) {
   return new Response(
     new ReadableStream({
       start(stream) {
@@ -55,6 +55,7 @@ function cutAnswer(error = new TypeError("connection reset")) {
         stream.error(error);
       },
     }),
+    { status },
   );
 }
 
@@ -166,7 +167,8 @@ test.each([
   if (via === "hub") attach(f.dir);
   const pause = clock();
   const denied = new TypeError("fetch failed", { cause: { code } });
-  const take = stage === "fetch" ? vi.fn().mockRejectedValue(denied) : vi.fn().mockResolvedValue(cutAnswer(denied));
+  const take =
+    stage === "fetch" ? vi.fn().mockRejectedValue(denied) : vi.fn().mockResolvedValue(cutAnswer(200, denied));
   f.setResponse(take);
   expect(await run(["wait", reviewId, "--timeout", "60"], f.io)).toBe(1);
   expect(take).toHaveBeenCalledTimes(1);
@@ -301,6 +303,18 @@ test("a lost take response is delivered once after its lease expires", async () 
   expect(f.stderr).toEqual([]);
   mailbox.advance(LEASE_SECONDS * 1000 + 1);
   expect((await mailbox.take()).kind).toBe("pending");
+});
+
+test.each([401, 404])("a cut local %i answer ends the wait on the first take", async (status) => {
+  const f = await commandFixture();
+  const pause = clock();
+  const take = vi.fn(async () => cutAnswer(status));
+  f.setResponse(take);
+  expect(await run(["wait", reviewId, "--timeout", "5"], f.io)).toBe(1);
+  expect(take).toHaveBeenCalledTimes(1);
+  expect(pause).not.toHaveBeenCalled();
+  expect(f.stdout).toEqual([]);
+  expect(f.stderr).toEqual(["recense: The recense server returned an invalid response.\n"]);
 });
 
 test("a local wait on a deleted review fails on the first take", async () => {
@@ -449,6 +463,19 @@ test("a slow lost round reports progress and the recovered go returns without an
   expect(progress.mock.calls).toEqual([[52]]);
 });
 
+test("a lost round that overruns a 20-second wait reports its total only once", async () => {
+  const f = await commandFixture();
+  clock();
+  f.setResponse(async () => {
+    await pauses.pause(26_000);
+    throw refused();
+  });
+  // Sending the final notification takes long enough to cross the next progress interval.
+  const progress = vi.fn(async (_seconds: number) => pauses.pause(25_000));
+  await expect(takeFeedback(f.dir, hub, reviewId, 20, { progress })).rejects.toThrow("connection refused");
+  expect(progress.mock.calls).toEqual([[20]]);
+});
+
 test("direct fallback reports progress and pending from the start of the HTTP wait", async () => {
   workInThread(executors);
   const f = await directFixture();
@@ -467,14 +494,19 @@ test("direct fallback reports progress and pending from the start of the HTTP wa
   });
   clock();
   vi.spyOn(Math, "random").mockReturnValue(1);
-  const progress = vi.fn(async (_seconds: number) => {});
+  let lastNotification = performance.now();
+  const progress = vi.fn(async (_seconds: number) => {
+    const now = performance.now();
+    expect(now - lastNotification).toBeLessThanOrEqual(26_000);
+    lastNotification = now;
+  });
   const target = await resolveTarget(f.stateDir);
   const delivery = await takeFeedback(f.stateDir, target, reviewId, 85, {
     progress,
     signal: new AbortController().signal,
   });
   expect(delivery).toEqual({ result: { kind: "pending", reviewId, waitedSeconds: 85 }, target: { via: "direct" } });
-  expect(progress.mock.calls).toEqual([[25], [50], [80]]);
+  expect(progress.mock.calls).toEqual([[25], [50], [75]]);
   expect(takes).toBe(2);
 });
 

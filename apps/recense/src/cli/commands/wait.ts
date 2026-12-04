@@ -56,14 +56,16 @@ export async function takeFeedback(
   const reportProgress = async () => {
     const elapsed = elapsedSeconds();
     if (elapsed < nextProgress) return;
-    nextProgress = elapsed - (elapsed % MAX_TAKE_WAIT_SECONDS) + MAX_TAKE_WAIT_SECONDS;
-    await options.progress?.(elapsed);
+    nextProgress =
+      elapsed >= timeoutSeconds ? Infinity : elapsed - (elapsed % MAX_TAKE_WAIT_SECONDS) + MAX_TAKE_WAIT_SECONDS;
+    await options.progress?.(Math.min(elapsed, timeoutSeconds));
   };
   const direct = async (seconds: number, signal?: AbortSignal) => {
     const answer = await takeDirect(stateDir, reviewId, seconds, {
       ...options,
       signal,
-      progress: async () => options.progress?.(elapsedSeconds()),
+      firstProgressAt: target.via === "direct" ? undefined : start + nextProgress * 1000,
+      progress: reportProgress,
     });
     const result = parseFeedback(answer, reviewId);
     if (result.kind === "pending") result.waitedSeconds = timeoutSeconds === 0 ? 0 : elapsedSeconds();

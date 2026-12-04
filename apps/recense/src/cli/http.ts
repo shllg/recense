@@ -265,7 +265,7 @@ export async function apiRequest(
   } catch (error) {
     opts.signal?.throwIfAborted();
     const cut = !(error instanceof SyntaxError) && !(error instanceof ReplyTooLarge);
-    const lost = (gateway || cut) && !connectionDenied(error);
+    const lost = (gateway || (response.ok && cut)) && !connectionDenied(error);
     throw requestError(unreadableReply(error, target, opts.method, path, response.status, signal), lost);
   }
   if (!response.ok) {

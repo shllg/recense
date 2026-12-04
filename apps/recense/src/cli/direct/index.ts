@@ -120,7 +120,12 @@ export function takeDirect(
   stateDir: string,
   reviewId: string,
   timeoutSeconds: number,
-  options: { signal?: AbortSignal; progress?: (seconds: number) => Promise<void>; maxBytes?: number } = {},
+  options: {
+    signal?: AbortSignal;
+    progress?: (seconds: number) => Promise<void>;
+    firstProgressAt?: number;
+    maxBytes?: number;
+  } = {},
 ): Promise<WaitResult> {
   options.signal?.throwIfAborted();
   return withState(stateDir, async ({ db }, principal) => {
@@ -128,7 +133,7 @@ export function takeDirect(
     const start = performance.now();
     const deadline = start + timeoutSeconds * 1000;
     let renewAt = start + 10000;
-    let progressAt = start + MAX_TAKE_WAIT_SECONDS * 1000;
+    let progressAt = options.firstProgressAt ?? start + MAX_TAKE_WAIT_SECONDS * 1000;
     const waiterId =
       timeoutSeconds > 0 ? await beginWait(principal.ownerId, db, principal, reviewId, Date.now()) : undefined;
     try {
