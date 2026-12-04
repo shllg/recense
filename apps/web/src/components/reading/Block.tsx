@@ -57,7 +57,7 @@ export function Block({
   const menuLabel = `${noun.charAt(0).toUpperCase()}${noun.slice(1)} actions`;
   return (
     <div
-      className="em-reading-block relative rounded-sm"
+      className={jump ? "em-reading-block relative" : "em-reading-block relative rounded-sm"}
       data-pick-block={actions ? block.id : undefined}
       data-picked={picked ? "" : undefined}
       aria-current={picked || undefined}

@@ -103,11 +103,11 @@ export function CommentBar() {
           <Button
             variant="ghost"
             icon={Link}
-            className="min-h-[44px]"
+            className="min-h-[44px] max-md:min-w-[44px]"
             onPointerDown={(event) => press(event, true)}
             onClick={() => act("copy")}
           >
-            Copy link
+            <span className="max-md:sr-only">Copy link</span>
           </Button>
         </Tooltip>
       )}

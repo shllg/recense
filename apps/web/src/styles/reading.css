@@ -365,6 +365,9 @@
   .em-reading-block:has(> .em-reading-block__marker) > .em-reading-block__comment {
     top: calc(2px + 1.25rem + var(--space-1-5));
   }
+  .em-reading-block:is(:has(> .em-reading-block__marker), [data-change-continuation]) > .em-reading-block__comment {
+    right: calc(100% + var(--reading-inset) + var(--space-3));
+  }
   @media (hover: hover) and (pointer: fine) {
     .em-reading-block__comment {
       display: flex;
@@ -915,7 +918,9 @@
   }
   .em-reading-block[data-jump] {
     background: var(--bg-active);
-    box-shadow: 0 0 0 4px var(--bg-active);
+    box-shadow:
+      -4px 0 0 var(--bg-active),
+      4px 0 0 var(--bg-active);
   }
   .em-reading-block[data-jump] + .em-reading-block[data-jump]::before {
     content: "";
