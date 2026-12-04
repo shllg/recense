@@ -184,6 +184,93 @@ test("the old layout keeps its introduction, then index and ranked topics, then 
   ).toEqual(["overview", "tldr", "topics-map", "t-seed-why", "t-water-why", "decisions", "glossary"]);
 });
 
+async function deviationsWriteup(openingCard: boolean) {
+  return RenderedWriteup.parse(
+    await renderWriteup(
+      {
+        ...(openingCard ? { area: "Garden", whyItMatters: "More plants survive." } : {}),
+        tldr: "The seed bed is ready.",
+        overview: "- **Goal:** Grow seedlings.\n- **Change:** Add mulch.\n- Keep the soil loose.",
+        checked: "The soil drains.",
+        outOfScope: "The greenhouse.",
+        whereToLook: "- **Biggest risk:** Flooding.\n- Inspect the soil.",
+        context: "A small garden.",
+        deviations: "We planted in rows instead of pots.",
+        decisions: "Keep the raised bed.",
+        topics: { seed: { why: "Plant the seeds." }, water: { why: "Water the seedlings." } },
+      },
+      [topic, second],
+    ),
+  );
+}
+
+test.each([false, true])("Deviations precedes the index in both orders (opening card=%s)", async (openingCard) => {
+  const writeup = await deviationsWriteup(openingCard);
+  const deviationsFirst = [
+    ...writeup.sections.filter((section) => section.key === "deviations"),
+    ...writeup.sections.filter((section) => section.key !== "deviations"),
+  ];
+  const expected = [
+    ["tldr", "decide", "TL;DR"],
+    ...(openingCard
+      ? [
+          ["risk", "decide", "Risk"],
+          ["whereToLook", "decide", "Where to look"],
+          ["frame", "frame", "Frame"],
+          ["overview", "frame", "Overview"],
+        ]
+      : [
+          ["overview", "decide", "Overview"],
+          ["whereToLook", "decide", "Where to look"],
+          ["checked", "frame", "Checked"],
+          ["outOfScope", "frame", "Out of scope"],
+        ]),
+    ["deviations", "frame", "Deviations from the approved intent"],
+    ["topics-map", "frame", null],
+    ["t-seed-why", "topics", topic.title],
+    ["t-water-why", "topics", second.title],
+    ["decisions", "trail", "Decisions & drift"],
+    ["context", "trail", "Context"],
+  ];
+  for (const sections of [writeup.sections, deviationsFirst]) {
+    const view = mount(<Writeup {...props} topics={[topic, second]} writeup={{ ...writeup, sections }} />);
+    const groups = [...view.container.querySelectorAll<HTMLElement>("[data-reading-section]")];
+    expect(groups.map(({ dataset }) => [dataset.readingSection, dataset.depthLayer])).toEqual(
+      expected.map(([key, layer]) => [key, layer]),
+    );
+    const outline = view.getByRole("navigation", { name: "Writeup outline" });
+    expect([...outline.querySelectorAll(".em-dash-outline__text")].map((item) => item.textContent)).toEqual(
+      expected.map(([, , label]) => label).filter((label) => label !== null),
+    );
+    view.unmount();
+  }
+});
+
+test.each([false, true])("the depth marker names Frame at Deviations (opening card=%s)", async (openingCard) => {
+  const writeup = await deviationsWriteup(openingCard);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.hasAttribute("data-reading-scroll")) return new DOMRect(0, 0, 800, 400);
+    if (!this.hasAttribute("data-reading-section")) return new DOMRect();
+    const sections = [...document.querySelectorAll<HTMLElement>("[data-reading-section]")];
+    const deviationsIndex = sections.findIndex((section) => section.dataset.readingSection === "deviations");
+    const top = (sections.indexOf(this) - deviationsIndex) * 200 + 60;
+    return new DOMRect(0, top, 800, 200);
+  });
+  const depthSlot = document.createElement("div");
+  document.body.append(depthSlot);
+  try {
+    mount(
+      <div data-reading-scroll>
+        <Writeup {...props} topics={[topic, second]} writeup={writeup} depthSlot={depthSlot} />
+      </div>,
+    );
+    const marker = within(depthSlot).getByRole("list", { name: "Writeup depth" });
+    expect(marker.querySelector('[aria-current="step"]')?.textContent).toBe("Frame");
+  } finally {
+    depthSlot.remove();
+  }
+});
+
 test("legacy news and needs sections remain in Decide ahead of Risk", async () => {
   const writeup = await newsWriteup();
   const { container } = mount(

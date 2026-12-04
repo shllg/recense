@@ -31,11 +31,14 @@ export const DEPTH_LAYER_NAMES: Readonly<Record<DepthLayer, string>> = {
 };
 
 const decideSections: readonly WriteupSectionKey[] = ["tldr", "newInRevision", "needsYou", "whereToLook"];
+/** Like Goal, Change and Out of scope, Deviations frames what to review, so it closes Frame before the topic index. */
+export const FRAME_CLOSING_SECTION: WriteupSectionKey = "deviations";
 export const TRAIL_SECTIONS: readonly WriteupSectionKey[] = ["decisions", "context", "glossary"];
 
 export function writeupSectionLayer(key: string, newLayout: boolean): DepthLayer {
   if (!isWriteupSectionKey(key)) return topicSlugFromSectionKey(key) === undefined ? "frame" : "topics";
   if (decideSections.includes(key) || (!newLayout && key === "overview")) return "decide";
+  if (key === FRAME_CLOSING_SECTION) return "frame";
   return TRAIL_SECTIONS.includes(key) ? "trail" : "frame";
 }
 

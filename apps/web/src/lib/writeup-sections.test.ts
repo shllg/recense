@@ -4,6 +4,7 @@ import { WRITEUP_SECTION_KEYS, type WriteupSectionKey } from "@recense/contract"
 import { expect, test } from "vitest";
 import {
   type DepthLayer,
+  FRAME_CLOSING_SECTION,
   topicSlugFromBlockId,
   topicSlugFromSectionKey,
   WRITEUP_SECTION_NAMES,
@@ -39,6 +40,12 @@ const layers: Record<WriteupSectionKey, [legacy: DepthLayer, newLayout: DepthLay
 test.each(WRITEUP_SECTION_KEYS)("places %s in the expected layer in both layouts", (key) => {
   expect(writeupSectionLayer(key, false)).toBe(layers[key][0]);
   expect(writeupSectionLayer(key, true)).toBe(layers[key][1]);
+});
+
+test("Deviations closes Frame in both layouts", () => {
+  expect(FRAME_CLOSING_SECTION).toBe("deviations");
+  expect(writeupSectionLayer(FRAME_CLOSING_SECTION, false)).toBe("frame");
+  expect(writeupSectionLayer(FRAME_CLOSING_SECTION, true)).toBe("frame");
 });
 
 test.each([false, true])("places topic sections in the topics layer (new layout %s)", (newLayout) => {
