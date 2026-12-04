@@ -34,8 +34,9 @@ Set `doneDays` in the global config file to a whole number from 0 to 365, or cha
 “Keep done items in the inbox for” under Settings → Inbox. An item in inbox Done with a live
 pin stays in Pinned and Done even after the window ends. Set it to 0 to keep only pinned items in Done.
 
-Open Settings → Done to find any ungrouped approved or retired review or pub outside the bin,
-including older items. Search by title, machine, branch or project with the command palette's
+Open Settings → Done to find ungrouped approved or retired reviews and pubs outside the bin,
+including older items. Like the bin, it excludes moved local copies.
+Search by title, machine, branch or project with the command palette's
 fuzzy matching, or filter by kind, machine and project. Search and filters cover the whole list.
 Choose “Show older” for the next page, or open a row to read its newest revision.
 

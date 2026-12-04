@@ -2824,6 +2824,7 @@ is `topic-gone`.
 
 `GET /api/v1/done` requires `read` scope. It lists all of the owner's ungrouped, unbinned
 reviews and pubs in state `approved` or `settled`, including approvals still in Active.
+Like the bin, it excludes moved local copies.
 The inbox's Done window and row cap apply only to the inbox.
 
 All query parameters are optional. Supply `beforeAt` (ISO datetime) and `beforeId` (UUID)
@@ -2879,9 +2880,9 @@ Capabilities lists the features `review-lifecycle` and `review-bin`.
   viewed marks stay. A moved review is `409 review_moved`; a review already in the bin is
   `409 review_in_bin`. Returns 204; emits `bin` (its `revision` is the newest). Nothing leaves the
   bin on its own: no timer or purge removes a binned review.
-- `POST /reviews/:id/restore` clears `binnedAt` and nothing else, so the review returns to the list
-  and place it had. A review that is not in the bin is `409 invalid_state`. Returns 204; emits
-  `restore`.
+- `POST /reviews/:id/restore` clears `binnedAt` and nothing else. The review's state, windows, pins
+  and row caps determine where it appears. A review that is not in the bin is `409 invalid_state`.
+  Returns 204; emits `restore`.
 - `GET /bin` returns `BinView = { items: BinItem[], total: number, more: boolean, version: string }` with
   `BinItem = { id, title, machine, binnedAt }`. `machine` is the name of the review's origin
   instance. Items run in `binnedAt` descending, `id` ascending order, at most `binItems` (200)

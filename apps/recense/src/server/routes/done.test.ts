@@ -211,12 +211,13 @@ test("filtered and searched Done pages keep every match across timestamp ties", 
   }
 });
 
-test("Done includes active approvals and excludes open, grouped, binned and foreign items from rows and facets", async () => {
+test("Done includes active approvals and excludes open, grouped, binned, moved and foreign items", async () => {
   const now = f.deps.now();
   const repoId = randomUUID();
   const machine = { id: randomUUID(), name: "Synthetic instance" };
+  const movedMachine = { id: randomUUID(), name: "Moved source" };
   await f.db.transaction(async (q) => {
-    await q.insert(t.instances).values(machine);
+    await q.insert(t.instances).values([machine, movedMachine]);
     await q.insert(t.repos).values({ id: repoId, ownerId: f.ownerId, key: "c".repeat(64), name: ".git" });
   });
   const approved = row({ state: "approved", approvedAt: now, repoId, title: "New atlas brief" });
@@ -230,6 +231,7 @@ test("Done includes active approvals and excludes open, grouped, binned and fore
     foreign,
     row({ project: "Open", state: "open" }),
     row({ project: "Bin", binnedAt: now }),
+    row({ project: "Moved", originInstanceId: movedMachine.id, movedToUrl: "https://example.com/r/synthetic" }),
   ]);
   await f.db.transaction(async (q) => {
     const groupId = randomUUID();

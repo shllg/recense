@@ -37,6 +37,7 @@ export function doneRowsQuery(ownerId: string, q: Queries) {
         eq(reviews.ownerId, ownerId),
         inArray(reviews.state, ["approved", "settled"]),
         isNull(reviews.binnedAt),
+        isNull(reviews.movedToUrl),
         isNull(reviewGroupMembers.reviewId),
       ),
     )
