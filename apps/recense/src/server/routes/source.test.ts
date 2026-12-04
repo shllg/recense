@@ -221,7 +221,7 @@ it.each([false, true])("tracks changes after a source parts timeout (also render
   ]);
 });
 
-it("an unknown previous source suppresses a rendered edit when its blob differs", async () => {
+it("an unknown divergent source leaves the rendered edit marked", async () => {
   const path = "guide.md";
   f.deps.publishExecutor = (work) => {
     if (work.kind === "source" && work.parts) throw new WorkTimeout();
@@ -236,8 +236,9 @@ it("an unknown previous source suppresses a rendered edit when its blob differs"
     ).json(),
   );
   expect((await publish([{ path, text: "Edited." }])).status).toBe(200);
-  expect((await view(first.reviewId, 2)).changedBlocks).toEqual([]);
-  expect(await importedChangeIds(first.reviewId)).toEqual([]);
+  const blockId = `doc-${await blockHash(path)}-${await blockHash("Edited.")}`;
+  expect((await view(first.reviewId, 2)).changedBlocks).toEqual([{ blockId, revision: 2 }]);
+  expect(await importedChangeIds(first.reviewId)).toEqual([blockId]);
 });
 
 it("a source view added after a rendered edit shows the revision that changed the paragraph", async () => {
@@ -254,14 +255,60 @@ it("a source view added after a rendered edit shows the revision that changed th
   expect(revision.changedBlocks).toEqual([{ blockId: rendered.blocks[1]?.id, revision: 2 }]);
 });
 
-it("marks a rendered edit while different source text at the same path stays unchanged", async () => {
+it("marks the rendered edit and omits changes on its divergent source view", async () => {
   const source = { path: "guide.md", text: "Source only.", view: "source" as const };
   const first = PublishResponse.parse(await (await publish([{ path: source.path, text: "A" }, source])).json());
   expect((await publish([{ path: source.path, text: "B" }, source])).status).toBe(200);
   const revision = await view(first.reviewId, 2);
-  expect(revision.docs[1]).toHaveProperty("changes", []);
+  expect(revision.docs[1]).not.toHaveProperty("changes");
   expect(revision.changedBlocks).toEqual([
     { blockId: `doc-${await blockHash(source.path)}-${await blockHash("B")}`, revision: 2 },
+  ]);
+});
+
+it("marks a rendered paragraph repeated from the previous divergent source", async () => {
+  const path = "guide.md";
+  const first = PublishResponse.parse(
+    await (
+      await publish([
+        { path, view: "source", text: "Other.\n\nRepeated." },
+        { path, text: "First." },
+      ])
+    ).json(),
+  );
+  expect(
+    (
+      await publish([
+        { path, text: "Repeated." },
+        { path, view: "source", text: "New source." },
+      ])
+    ).status,
+  ).toBe(200);
+  const revision = await view(first.reviewId, 2);
+  const blockId = `doc-${await blockHash(path)}-${await blockHash("Repeated.")}`;
+  expect(revision.changedBlocks).toEqual([{ blockId, revision: 2 }]);
+  expect(revision.docs[0]).toMatchObject({ kind: "markdown", blocks: [{ id: blockId }] });
+  expect(revision.docs[1]).not.toHaveProperty("changes");
+  expect(await importedChangeIds(first.reviewId)).toEqual([blockId]);
+});
+
+it("restores window marks when a divergent source matches the rendered text again", async () => {
+  const path = "guide.html";
+  const entries = (rendered: string, source: string) => [
+    { path, view: "source" as const, text: source },
+    { path, text: rendered },
+  ];
+  const before = "<p>Fixed</p>\n<p>Before</p>";
+  const after = "<p>Fixed</p>\n<p>After</p>";
+  const first = PublishResponse.parse(await (await publish(entries(before, before))).json());
+  expect((await publish(entries(after, "<p>Different</p>"))).status).toBe(200);
+  expect((await view(first.reviewId, 2)).docs[0]).not.toHaveProperty("changes");
+  expect((await publish(entries(after, after))).status).toBe(200);
+  const revision = await view(first.reviewId, 3);
+  expect(revision.docs[0]).toHaveProperty("changes", [{ start: 2, end: 2, revision: 2 }]);
+  expect(revision.docs[1]).toHaveProperty("changes", { parts: 2, marks: [{ index: 1, revision: 2 }] });
+  expect(revision.changedBlocks).toEqual([
+    { blockId: `doc-${await blockHash(path)}-${await blockHash("After")}`, revision: 2 },
   ]);
 });
 
@@ -339,7 +386,7 @@ it("keeps identities for both source paths when the published bytes are shared",
   expect((await view(first.reviewId, 3)).changedBlocks).toEqual(revision.changedBlocks);
 });
 
-it("merges consecutive changed HTML parts and gives nested overlapping ranges the newest revision", async () => {
+it("joins sibling HTML marks across a blank line and keeps the inner revision on nested lines", async () => {
   const entries = (parent: string, child: string, sibling: string) => [
     {
       path: "page.htm",
@@ -355,7 +402,9 @@ it("merges consecutive changed HTML parts and gives nested overlapping ranges th
   ]);
   expect((await publish(entries("Updated", "Edited", "Second"))).status).toBe(200);
   expect((await view(first.reviewId, 3)).docs[0]).toHaveProperty("changes", [
-    { start: 1, end: 4, revision: 3 },
+    { start: 1, end: 1, revision: 3 },
+    { start: 2, end: 3, revision: 2 },
+    { start: 4, end: 4, revision: 3 },
     { start: 6, end: 8, revision: 2 },
   ]);
   const response = await f.request(`/reviews/${first.reviewId}/revisions/3`, "GET");
@@ -483,7 +532,8 @@ it("export/import round-trips both doc views and a source-lines thread across re
     if (rendered?.kind !== "markdown") throw new Error("Missing rendered document");
     const paragraph = rendered.blocks.find((block) => block.text === "selected");
     expect(paragraph).toBeDefined();
-    expect(revision.changedBlocks).not.toContainEqual({ blockId: paragraph?.id, revision: 2 });
+    expect(revision.changedBlocks).toContainEqual({ blockId: paragraph?.id, revision: 2 });
+    expect(revision.docs[1]).not.toHaveProperty("changes");
     const original = await view(first.reviewId, 2);
     expect(revision.changedBlocks).toEqual(original.changedBlocks);
     expect(revision.docs.filter((doc) => doc.kind === "source")).toEqual(

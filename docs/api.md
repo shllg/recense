@@ -1128,15 +1128,18 @@ Other Markdown and HTML source views charge both part budgets at their own manif
 The first row to exceed a part budget and every later row charged to that budget store no parts.
 A Markdown or HTML doc shown as source optionally includes
 `changes: { start: number, end: number, revision: number }[]`. Each mark covers an inclusive
-range of 1-based source lines. Changed parts from the same revision form one mark when
-they are consecutive in source order.
-Overlapping ranges take the newest revision. Marks are sorted by start line and never overlap.
-An empty array means no current part changed. Docs without stored source parts omit the field.
+range of 1-based source lines.
+Source marks follow changed text parts, so edits confined to link targets, link definitions, attributes or markup the sanitizer drops leave lines unmarked.
+Each line takes the newest change among the smallest parts covering it and stays unmarked when none changed.
+Consecutive lines marked with the same revision form one mark, which may span uncovered whitespace-only lines between them.
+An empty `changes` array means no line is marked, either because no part changed or because an unknown baseline suppressed marks.
+A source view omits `changes` when it lacks stored parts or its input blob differs from the rendered view at that path in the same revision.
 Source docs charge their metadata and lines-only JSON to `renderedBytesPerRevision` and, on import, `importRenderedBytes`.
 Source lines and parts consume no additional `blocksPerRevision` budget.
 Each stored source part uses at most 55 JSON bytes including its array separator.
 Rendered and source views share the change ID `doc-<blockHash(path)>-<part hash>`.
 A path's baseline combines its previous revision's rendered Markdown block IDs, stored HTML part IDs and stored source part IDs.
+A source row whose blob differs from its rendered twin contributes neither current IDs nor a baseline row.
 A previous rendered HTML row without stored parts has unknown IDs.
 A previous Markdown or HTML source row has unknown IDs if its stored rendering is missing, unreadable or has no parts.
 Another previous row at the same path with the same input blob and known IDs covers that unknown row.

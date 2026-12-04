@@ -4,7 +4,7 @@ import { LIMITS } from "./limits.ts";
 
 export const SourceDocChanges = z
   .array(z.object({ start: z.int().positive(), end: z.int().positive(), revision: z.int().positive() }))
-  .max(LIMITS.blocksPerRevision)
+  .max(LIMITS.sourceLinesPerRevision)
   .refine(
     (marks) => marks.every(({ start, end }, i) => start <= end && start > (marks[i - 1]?.end ?? 0)),
     "source marks must be ordered, inclusive, nonoverlapping ranges",

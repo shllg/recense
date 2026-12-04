@@ -71,7 +71,7 @@ import type { AppEnv } from "../auth/principal.ts";
 import { ApiError } from "../http/errors.ts";
 import { MEDIA_TYPES } from "../media.ts";
 import { noteView } from "../publish/notes.ts";
-import { sourceChanges, storedSourceParts } from "../publish/source-parts.ts";
+import { divergentSourcePaths, sourceChanges, storedSourceParts } from "../publish/source-parts.ts";
 import { type FileSetting, readFileSetting, readSettings } from "../settings.ts";
 import { commentHtml } from "./comment-html.ts";
 
@@ -537,6 +537,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .orderBy(changedBlocks.blockId)
     .all();
   const changedById = new Map(changed.map(({ blockId, revision }) => [blockId, revision]));
+  const divergent = divergentSourcePaths(fileRows);
   const docs = [];
   for (const file of fileRows) {
     if (file.role !== "doc") continue;
@@ -547,15 +548,18 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     if (file.mediaType === "text/plain") {
       const stored = file.renderedBlob ? await readJson(file.renderedBlob).catch(() => undefined) : undefined;
       const content = SourceContent.safeParse(stored);
+      const lines = content.success ? content.data.lines : [];
       const parts =
-        content.success && docViewOf({ path: file.path }) === "rendered" ? storedSourceParts(stored) : undefined;
+        content.success && !divergent.has(file.path) && docViewOf({ path: file.path }) === "rendered"
+          ? storedSourceParts(stored)
+          : undefined;
       docs.push({
         path: file.path,
         kind: "source",
         ...(file.title ? { title: file.title } : {}),
         language: content.success ? content.data.language : "text",
-        lines: content.success ? content.data.lines : [],
-        ...(parts ? { changes: sourceChanges(parts, `doc-${await blockHash(file.path)}-`, changedById) } : {}),
+        lines,
+        ...(parts ? { changes: sourceChanges(parts, `doc-${await blockHash(file.path)}-`, changedById, lines) } : {}),
         ...(!content.success ? { unrendered: true } : {}),
       });
     } else if (file.mediaType === "text/html") {

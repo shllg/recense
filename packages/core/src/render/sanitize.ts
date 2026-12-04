@@ -106,6 +106,17 @@ export function markFootnotes() {
       }
       for (const [index, child] of parent.children.entries()) {
         if (child.type === "element" && isGfmMarker(child)) {
+          // GFM appends a standalone back-reference to the definition's list item when it ends
+          // in a fence. Anchor that generated link to the last character of the definition.
+          const end = parent.position?.end;
+          if (
+            child.tagName === "a" &&
+            parent.type === "element" &&
+            parent.tagName === "li" &&
+            end?.offset &&
+            end.column > 1
+          )
+            child.position = { start: { line: end.line, column: end.column - 1, offset: end.offset - 1 }, end };
           renderData(child).recenseFootnoteMarker = true;
           const carrier: FootnoteNode = { type: FOOTNOTE_NODE, data: { element: child } };
           // rehype-raw's documented passThrough supports custom nodes, outside HAST's standard union.

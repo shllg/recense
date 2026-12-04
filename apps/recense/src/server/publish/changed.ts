@@ -6,6 +6,7 @@ import { changedBlocks, type files } from "../../db/schema.ts";
 import { yieldToLoop } from "../pacing.ts";
 import { checkPublishSignal } from "./lifecycle.ts";
 import type { renderRevision } from "./render.ts";
+import { divergentSourcePaths } from "./source-parts.ts";
 import { type ChangeDoc, packIds, type Work } from "./work.ts";
 
 export type PreviousDocRow = Pick<
@@ -35,6 +36,7 @@ export async function changeWork(
       sourceHashes: current.sourceHashes.get(path)?.slice(0),
     });
   }
+  const divergent = divergentSourcePaths(previousRows);
   for (const row of previousRows) {
     const doc = docs.get(row.path);
     if (!doc || row.role !== "doc") continue;
@@ -43,7 +45,7 @@ export async function changeWork(
       doc.previous.push({ newBlob, format: "doc", bytes: await read(renderedBlob) });
     if (row.mediaType === "text/html")
       doc.previous.push({ newBlob, format: "html", bytes: row.parts ? packIds(row.parts) : undefined });
-    if (row.mediaType === "text/plain" && docViewOf({ path: row.path }) === "rendered")
+    if (row.mediaType === "text/plain" && !divergent.has(row.path) && docViewOf({ path: row.path }) === "rendered")
       doc.previous.push({
         newBlob,
         format: "source",

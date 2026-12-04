@@ -331,7 +331,8 @@ States. A part that can be in one of these states shows it:
   it with `data-recense-widget`. A change inside it puts one bar beside the whole box. The same label
   sits at the top of the changed block, 6 px above its text or 14 px above the text of an h2, h3 or h4.
   Docs shown as source draw the same bar beside the changed lines, with one label at the top
-  of each mark. Quiet halves the bar width to 1 px at 55% opacity and reveals the label on hover or tap. In the
+  of each mark. Source bars follow changed text parts, so edits confined to link targets, link definitions,
+  attributes or markup the sanitizer drops leave the lines unmarked. Quiet halves the bar width to 1 px at 55% opacity and reveals the label on hover or tap. In the
   reading column, keyboard focus also reveals it. Closed summaries and comment cards show only the
   History icon, with the revision available to screen readers. Off hides all change marks and
   restores Show in place on comment cards. The New in this revision card appears at every level.

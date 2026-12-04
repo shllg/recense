@@ -67,6 +67,24 @@ export async function htmlPartHashes(tree: DefaultTreeAdapterTypes.Document | nu
   return hashes;
 }
 
+/** An implicitly closed element ends with its last child that occupies source, including
+ * an explicit child end tag. Generated wrappers can contain children with real locations. */
+function contentEnd(
+  node: DefaultTreeAdapterTypes.ChildNode,
+  textEnds: WeakMap<DefaultTreeAdapterTypes.TextNode, number>,
+): number | undefined {
+  if (defaultTreeAdapter.isTextNode(node)) return textEnds.get(node);
+  if (!defaultTreeAdapter.isElementNode(node)) return node.sourceCodeLocation?.endOffset;
+  const loc = node.sourceCodeLocation;
+  if (loc?.endTag) return loc.endTag.endOffset;
+  for (let i = node.childNodes.length - 1; i >= 0; i--) {
+    const child = node.childNodes[i];
+    const end = child && contentEnd(child, textEnds);
+    if (end !== undefined) return end;
+  }
+  return loc?.startTag?.endOffset;
+}
+
 export async function htmlSourceParts(
   published: string,
   maxCount: number = LIMITS.htmlPartsPerDoc,
@@ -76,15 +94,17 @@ export async function htmlSourceParts(
   const at = removed ? htmlLookInsertAt(published) : Infinity;
   const line = sourceLineAt(published);
   const originalLine = (offset: number) => line(offset < at ? offset : offset + removed);
-  const tree = parseDocHtml(source, undefined, true);
+  const textEnds = new WeakMap<DefaultTreeAdapterTypes.TextNode, number>();
+  const tree = parseDocHtml(source, undefined, textEnds);
   if (!tree) throw new Error("HTML source has no usable tree");
   const parts: SourcePart[] = [];
   let count = 0;
   for await (const { hash, element } of hashedParts(tree)) {
     if (++count > maxCount) continue;
     const loc = element.sourceCodeLocation;
-    if (!loc) throw new Error("HTML part has no source location");
-    parts.push({ hash, start: originalLine(loc.startOffset), end: originalLine(loc.endOffset - 1) });
+    const end = contentEnd(element, textEnds);
+    if (!loc || end === undefined) throw new Error("HTML part has no source location");
+    parts.push({ hash, start: originalLine(loc.startOffset), end: originalLine(end - 1) });
   }
   if (count > maxCount) throw new SourcePartOverflow(count);
   return parts;

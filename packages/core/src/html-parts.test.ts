@@ -67,6 +67,44 @@ test("source ranges use original tag lines after stripping a look, including nes
   expect(parts.map((p) => p.hash)).toEqual(await htmlPartHashes(parseDocHtml(stripHtmlLook(source))));
 });
 
+test("paragraphs with omitted end tags stop before the closing body and html tags", async () => {
+  const source = [
+    "<!doctype html>",
+    "<html>",
+    "<body>",
+    "<p>one",
+    "<p>two",
+    "<p>three  ",
+    "</body>",
+    "</html>",
+    "",
+  ].join("\n");
+  const parts = await htmlSourceParts(source);
+  expect(parts.map(({ start, end }) => [start, end])).toEqual([
+    [4, 4],
+    [5, 5],
+    [6, 6],
+  ]);
+  expect(parts.map(({ hash }) => hash)).toEqual(await htmlPartHashes(parseDocHtml(source)));
+});
+
+test("an unclosed parent ends with its nested child's last content", async () => {
+  const source = [
+    "<body>",
+    "<section>Parent",
+    "<p>Child",
+    '  <em onclick="bad()">inline &amp; text',
+    "  </em>",
+    "  ",
+    "</body>",
+    "</html>",
+  ].join("\n");
+  expect(await htmlSourceParts(source)).toEqual([
+    { hash: await blockHash("Parent"), start: 2, end: 5 },
+    { hash: await blockHash("Child inline & text"), start: 3, end: 5 },
+  ]);
+});
+
 test("the source walk stops at the same nonempty part cap as the rendered walk", async () => {
   const source = "<div></div>\n<p>Same</p>\n".repeat(LIMITS.htmlPartsPerDoc + 1);
   const parts = await htmlSourceParts(source);

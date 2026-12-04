@@ -4,7 +4,7 @@ import { blocksFromTree } from "./render/blocks.ts";
 import { blockHash } from "./render/hash.ts";
 import { markdownProcessor } from "./render/markdown.ts";
 import type { MediaSize } from "./render/sanitize.ts";
-import { sourcePartCollector } from "./render/source-positions.ts";
+import { type SourcePartOutput, sourcePartCollector } from "./render/source-positions.ts";
 import { prepareTables } from "./render/tables.ts";
 import { type SourcePart, SourcePartOverflow } from "./source-lines.ts";
 
@@ -39,26 +39,19 @@ export async function markdownSourceParts(
   const processor = await markdownProcessor();
   const tree = await processor.run(processor.parse(source), { value: source, data });
   data.restoreFences?.();
-  const parts: SourcePart[] = [];
-  const maxCount = options.maxCount ?? LIMITS.htmlPartsPerRevision;
-  let count = 0;
-  const collect = sourcePartCollector(
-    {
-      parts,
-      maxBytes: options.maxBytes,
-    },
-    source,
-    replaced,
-  );
+  const output: SourcePartOutput = {
+    parts: [],
+    count: 0,
+    maxCount: options.maxCount ?? LIMITS.htmlPartsPerRevision,
+    maxBytes: options.maxBytes,
+  };
   await blocksFromTree(
     tree,
     `doc-${await blockHash(path)}`,
     (node) => processor.stringify(node.type === "root" ? node : { type: "root", children: [node] }),
     undefined,
-    (hash, node, block) => {
-      if (++count <= maxCount) collect(hash, node, block);
-    },
+    sourcePartCollector(output, source, replaced),
   );
-  if (count > maxCount) throw new SourcePartOverflow(count);
-  return parts;
+  if (output.count > output.maxCount) throw new SourcePartOverflow(output.count);
+  return output.parts;
 }

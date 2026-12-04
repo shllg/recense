@@ -9,20 +9,49 @@ export { HTML_NESTING_LIMIT } from "../html-rules.ts";
 export const HTML_ELEMENT_LIMIT = 200_000;
 class HtmlNestingLimitError extends Error {}
 
-/** Shared by placement and doc metadata. A failed or over-nested parse has no usable tree. */
+type TextEnds = WeakMap<DefaultTreeAdapterTypes.TextNode, number>;
+
+// parse5 coalesces text on either side of ignored closing tags. Its combined location can
+// include the tags and later whitespace. Record the end of each nonblank token as it is inserted.
+function textEndLocations(ends: TextEnds): Partial<typeof defaultTreeAdapter> {
+  let inserted = "";
+  return {
+    insertText(parent, text) {
+      inserted = text;
+      defaultTreeAdapter.insertText(parent, text);
+    },
+    insertTextBefore(parent, text, before) {
+      inserted = text;
+      defaultTreeAdapter.insertTextBefore(parent, text, before);
+    },
+    setNodeSourceCodeLocation(node, location) {
+      defaultTreeAdapter.setNodeSourceCodeLocation(node, location);
+      if (location && defaultTreeAdapter.isTextNode(node) && /\S/u.test(inserted)) ends.set(node, location.endOffset);
+    },
+    updateNodeSourceCodeLocation(node, location) {
+      defaultTreeAdapter.updateNodeSourceCodeLocation(node, location);
+      if (location.endOffset !== undefined && defaultTreeAdapter.isTextNode(node) && /\S/u.test(inserted))
+        ends.set(node, location.endOffset);
+    },
+  };
+}
+
+/** Shared by placement and doc metadata. Pass a text-end map for source part ranges.
+ * A failed or over-nested parse has no usable tree. */
 export function parseDocHtml(
   html: string,
   elementLimit = Infinity,
-  sourceLocations = false,
+  sourceLocations: boolean | TextEnds = false,
 ): DefaultTreeAdapterTypes.Document | null {
   try {
     let openElements = 0;
     let elements = 0;
     return parse(html, {
       scriptingEnabled: true,
-      sourceCodeLocationInfo: sourceLocations,
+      sourceCodeLocationInfo: Boolean(sourceLocations),
       treeAdapter: {
         ...defaultTreeAdapter,
+        ...(typeof sourceLocations === "object" ? textEndLocations(sourceLocations) : {}),
         createElement(tagName, namespaceURI, attrs) {
           if (++elements > elementLimit) throw new HtmlNestingLimitError();
           return defaultTreeAdapter.createElement(tagName, namespaceURI, attrs);

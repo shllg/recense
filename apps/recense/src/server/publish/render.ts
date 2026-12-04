@@ -366,7 +366,8 @@ export async function renderRevision(
           blob = await put(stored);
         }
         sourceBlobs.set(file.path, blob);
-        if (keep && output.ids.byteLength) sourceHashes.set(file.path, output.ids);
+        if (keep && output.ids.byteLength && (twin || !renderedDocs.has(file.path)))
+          sourceHashes.set(file.path, output.ids);
         if (!keep) key = sourceCacheKey(file.path, language, file.newBlob, highlight, false);
         sourceCache.set(key, {
           blob,

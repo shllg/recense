@@ -1,9 +1,11 @@
 import { RenderedBlockKind } from "@recense/contract";
 import { expect, test } from "vitest";
-import { markdownSourceParts } from "../source-parts.ts";
+import { markdownSourceParts, type SourcePart } from "../source-parts.ts";
+import { blocksFromTree } from "./blocks.ts";
 import { hostileChartSource } from "./fixtures/chart.ts";
 import { blockHash } from "./hash.ts";
-import { renderDoc } from "./markdown.ts";
+import { markdownProcessor, renderDoc } from "./markdown.ts";
+import { sourcePartCollector } from "./source-positions.ts";
 
 test("a changed paragraph owns exactly its published source lines", async () => {
   const source = "# Keep\r\n\r\nFirst line\r\nsecond line.\r\n\r\nLast.\r\n";
@@ -120,6 +122,63 @@ test.each([
   const source = list === "loose" ? `${item}\n\n- Last` : item;
   const parts = await markdownSourceParts(source, "steps.md");
   expect(parts[2]).toEqual({ hash: await blockHash("After with emph here"), start: 7, end: 8 });
+});
+
+test("a footnote ending in an indented Mermaid fence keeps its back-reference on the closing line", async () => {
+  const path = "notes.md";
+  const source = [
+    "Read[^a].",
+    "",
+    "[^a]: Intro.",
+    "",
+    "    ```mermaid",
+    "    graph TD",
+    '    click A "https://example.test"',
+    "    ```",
+    "",
+    "After.",
+  ].join("\n");
+  const parts = await markdownSourceParts(source, path);
+  const blocks = await renderDoc(source, path);
+  const prefix = `doc-${await blockHash(path)}-`;
+  expect(parts.map((part) => prefix + part.hash)).toEqual(blocks.map((block) => block.id));
+  expect(blocks.at(-1)?.text.trim()).toBe("↩");
+  expect(parts.map(({ start, end }) => [start, end])).toEqual([
+    [1, 1],
+    [10, 10],
+    [3, 8],
+    [3, 3],
+    [5, 8],
+    [8, 8],
+  ]);
+});
+
+test("a block missing its position leaves the other source parts and duplicate IDs intact", async () => {
+  const source = "Same.\n\nSame.\n\nSame.";
+  const path = "notes.md";
+  const processor = await markdownProcessor();
+  const tree = await processor.run(processor.parse(source), { value: source });
+  const middle = tree.children.filter((node) => node.type === "element")[1];
+  if (!middle) throw new Error("Missing paragraph");
+  delete middle.position;
+  for (const child of middle.children) delete child.position;
+  const section = `doc-${await blockHash(path)}`;
+  const parts: SourcePart[] = [];
+  const output = { parts, count: 0, maxCount: 2 };
+  await blocksFromTree(
+    tree,
+    section,
+    (node) => processor.stringify(node.type === "root" ? node : { type: "root", children: [node] }),
+    undefined,
+    sourcePartCollector(output, source, []),
+  );
+  expect(output.count).toBe(2);
+  const rendered = await renderDoc(source, path);
+  expect(parts.map(({ hash }) => `${section}-${hash}`)).toEqual([rendered[0]?.id, rendered[2]?.id]);
+  expect(parts.map(({ start, end }) => [start, end])).toEqual([
+    [1, 1],
+    [5, 5],
+  ]);
 });
 
 test("a raw HTML text part excludes leading and trailing whitespace lines", async () => {

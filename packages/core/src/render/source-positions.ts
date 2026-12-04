@@ -71,13 +71,14 @@ export function rememberFencePositions(): Transformer<HtmlRoot> {
   };
 }
 
-export type SourcePartOutput = { parts: SourcePart[]; maxBytes?: number };
+export type SourcePartOutput = { parts: SourcePart[]; count: number; maxCount: number; maxBytes?: number };
 
 export function sourcePartCollector(
-  { parts, maxBytes }: SourcePartOutput,
+  output: SourcePartOutput,
   source: string,
   replaced: { start: number; end: number }[],
 ) {
+  const { parts, maxCount, maxBytes } = output;
   const line = sourceLineAt(source);
   const encoder = new TextEncoder();
   let bytes = 2; // The surrounding JSON array.
@@ -98,14 +99,15 @@ export function sourcePartCollector(
     return original[n] ?? n;
   };
   return (hash: string, node: HtmlNode, block: Block) => {
+    const position = nodePosition(node);
+    const start = position?.start.offset;
+    const end = position?.end.offset;
+    if (start === undefined || end === undefined) return;
+    if (++output.count > maxCount) return;
     if (maxBytes !== undefined) {
       bytes += encoder.encode(JSON.stringify(block)).byteLength + Number(parts.length > 0);
       if (bytes > maxBytes) throw new Error("Source parts exceed the render budget");
     }
-    const position = nodePosition(node);
-    const start = position?.start.offset;
-    const end = position?.end.offset;
-    if (start === undefined || end === undefined) throw new Error("Markdown block has no source position");
     const raw = source.slice(start, end);
     const first = end - raw.trimStart().length;
     const last = start + raw.trimEnd().length - 1;
