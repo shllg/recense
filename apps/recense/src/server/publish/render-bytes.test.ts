@@ -201,7 +201,13 @@ type Doc = { path: string; text: string; view?: "source" };
 
 async function renderDocs(
   docs: Doc[],
-  options: { writeupBytes?: number; htmlParts?: HtmlPartBudget; onRendered?: (bytes: number) => void } = {},
+  options: {
+    writeupBytes?: number;
+    htmlParts?: HtmlPartBudget;
+    onRendered?: (bytes: number) => void;
+    unrendered?: string[];
+    failFirstParts?: boolean;
+  } = {},
 ) {
   const sources = new Map<string, string>();
   const files = docs.map(({ text, ...doc }) => {
@@ -210,8 +216,15 @@ async function renderDocs(
     return { ...doc, role: "doc" as const, newBlob, oldBlob: null, oldPath: null, flag: null };
   });
   const events: string[] = [];
+  let failParts = options.failFirstParts;
   const execute = vi.fn<Executor>(async (work) => {
-    if (work.kind === "source") events.push(work.path);
+    if (work.kind === "source") {
+      events.push(work.path);
+      if (failParts && work.parts) {
+        failParts = false;
+        throw new Error("Synthetic parts timeout");
+      }
+    }
     if (work.kind === "writeup") {
       const result = serializeRendered({ sections: [] });
       return {
@@ -235,54 +248,74 @@ async function renderDocs(
     options.onRendered,
     { htmlParts: options.htmlParts },
   );
-  expect(result.unrendered).toEqual([]);
+  expect(result.unrendered).toEqual(options.unrendered ?? []);
   const stored = (path: string) => JSON.parse(result.sourceBlobs.get(path) ?? "null");
   const jobs = execute.mock.calls.flatMap(([job]) => (job.kind === "source" ? [job] : []));
   return { result, stored, jobs, events };
 }
 
-test.each(["source", "rendered"])("Markdown twins use part budgets at the block cap (%s first)", async (first) => {
-  const rendered = { path: "a.md", text: "A\n\nB" };
-  const source = { ...rendered, view: "source" as const };
-  const docs = first === "source" ? [source, rendered] : [rendered, source];
-  const { result, stored } = await renderDocs(docs);
-  expect(result.docBlobs.has(rendered.path)).toBe(true);
-  expect(stored(source.path).parts).toHaveLength(2);
+test.each(["source", "rendered"])(
+  "Markdown twins keep parts after the part budget is exhausted (%s first)",
+  async (first) => {
+    const rendered = { path: "a.md", text: "A\n\nB" };
+    const source = { ...rendered, view: "source" as const };
+    const docs = first === "source" ? [source, rendered] : [rendered, source];
+    const { result, stored, jobs } = await renderDocs([
+      { path: "over.md", text: "X\n\nY\n\nZ", view: "source" },
+      ...docs,
+    ]);
+    expect(stored("over.md")).not.toHaveProperty("parts");
+    expect(result.docBlobs.has(rendered.path)).toBe(true);
+    expect(result.count).toBe(LIMITS.blocksPerRevision);
+    expect(jobs.at(-1)?.parts?.maxCount).toBe(result.count);
+    expect(stored(source.path).parts).toHaveLength(2);
+  },
+);
+
+test("a Markdown twin stores lines only when its rendered blocks exceed the block budget", async () => {
+  const doc = { path: "over.md", text: "A\n\nB\n\nC" };
+  const { result, stored, jobs } = await renderDocs([{ ...doc, view: "source" }, doc], { unrendered: [doc.path] });
+  expect(result.docBlobs.has(doc.path)).toBe(false);
+  expect(stored(doc.path).lines).toHaveLength(5);
+  expect(stored(doc.path)).not.toHaveProperty("parts");
+  expect(jobs[0]?.parts).toBeUndefined();
+});
+
+test("a Markdown twin uses the block budget at the earlier source position", async () => {
+  const doc = { path: "first.md", text: "A\n\nB" };
+  const later = { path: "later.md", text: "C" };
+  const { result, stored } = await renderDocs([{ ...doc, view: "source" }, later, doc], { unrendered: [later.path] });
+  expect([...result.docBlobs.keys()]).toEqual([doc.path]);
+  expect(stored(doc.path).parts).toHaveLength(2);
   expect(result.count).toBe(LIMITS.blocksPerRevision);
-
-  const limited = await renderDocs([{ path: "prior.md", text: "X", view: "source" }, ...docs]);
-  expect(limited.result.docBlobs.has(rendered.path)).toBe(true);
-  expect(limited.result.count).toBe(LIMITS.blocksPerRevision);
-  expect(limited.stored(source.path)).toEqual({ language: "text", lines: stored(source.path).lines });
-  expect(limited.result.sourceHashes.has(source.path)).toBe(false);
 });
 
-test("a Markdown twin charges its parts before the next source doc", async () => {
-  const twin = { path: "a.md", text: "A" };
-  const { stored, jobs } = await renderDocs([
-    { ...twin, view: "source" },
-    { path: "over.md", text: "B\n\nC", view: "source" },
-    { path: "later.md", text: "D", view: "source" },
-    twin,
+test("Markdown twin parts leave both part budgets for other source views across revisions", async () => {
+  const htmlParts = { count: 0, exhausted: false, limit: 2 };
+  const doc = { path: "a.md", text: "A" };
+  const docs = [doc, { ...doc, view: "source" as const }];
+  const first = await renderDocs([...docs, { path: "other.md", text: "B\n\nC", view: "source" }], { htmlParts });
+  expect(first.stored(doc.path).parts).toHaveLength(1);
+  expect(first.stored("other.md").parts).toHaveLength(2);
+  expect(htmlParts.count).toBe(2);
+
+  const next = await renderDocs([{ path: "other.md", text: "D", view: "source" }, ...docs], { htmlParts });
+  expect(next.stored("other.md")).not.toHaveProperty("parts");
+  expect(htmlParts.exhausted).toBe(true);
+  expect(next.stored(doc.path).parts).toHaveLength(1);
+});
+
+test.each(["<p>A</p>", "<p></p>"])("a failed HTML parts pass allows the next alias to retry (%s)", async (text) => {
+  const docs = ["a.html", "b.html", "c.html"].map((path) => ({ path, text, view: "source" as const }));
+  const { stored, jobs } = await renderDocs(docs, { failFirstParts: true });
+  expect(stored("a.html")).not.toHaveProperty("parts");
+  expect(jobs.map((job) => [job.path, !!job.parts])).toEqual([
+    ["a.html", true],
+    ["a.html", false],
+    ["b.html", true],
   ]);
-  expect(stored(twin.path).parts).toHaveLength(1);
-  expect(jobs.map((job) => job.parts?.maxCount)).toEqual([2, 1, undefined]);
-  expect(stored("over.md")).not.toHaveProperty("parts");
-  expect(stored("later.md")).not.toHaveProperty("parts");
-});
-
-test("Markdown twin parts count toward htmlPartsPerImport across revisions", async () => {
-  const limit = LIMITS.htmlPartsPerImport;
-  const htmlParts = { count: limit - 1, exhausted: false, limit };
-  const twin = { path: "a.md", text: "A" };
-  const docs = [twin, { ...twin, view: "source" as const }];
-  const first = await renderDocs(docs, { htmlParts });
-  expect(first.stored(twin.path).parts).toHaveLength(1);
-  expect(htmlParts.count).toBe(limit);
-
-  const next = await renderDocs(docs, { htmlParts });
-  expect(next.stored(twin.path)).toEqual({ language: "text", lines: [[{ text: "A" }]] });
-  expect(htmlParts).toEqual({ count: limit, exhausted: true, limit });
+  expect(stored("b.html").parts).toHaveLength(text.includes("A") ? 1 : 0);
+  expect(stored("c.html")).toEqual(stored("b.html"));
 });
 
 test("source parts leave the full block budget for a later Markdown doc", async () => {

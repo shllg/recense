@@ -6,7 +6,6 @@ import {
   importPublishInput,
   importRowCount,
   indexImportBundle,
-  isRenderedHtmlDoc,
   LIMITS,
   PublishRequest,
   writeupIsEmpty,
@@ -18,6 +17,7 @@ import type { AppDeps } from "../app.ts";
 import { ApiError } from "../http/errors.ts";
 import { commentTargetReserve, envelopeBytes, jsonBytes } from "../mailbox/payload.ts";
 import { yieldToLoop } from "../pacing.ts";
+import { changeWork, type PreviousDocRow } from "../publish/changed.ts";
 import { countDiffFiles, createDiffCountBudget } from "../publish/counts.ts";
 import { workerExecutor } from "../publish/executor.ts";
 import { IMAGE_HEAD_BYTES } from "../publish/image-size.ts";
@@ -26,7 +26,7 @@ import { fileMediaType } from "../publish/media.ts";
 import { memoizedHeads, ownerHead } from "../publish/media-head.ts";
 import { resolveNoteRanges } from "../publish/notes.ts";
 import { renderRevision } from "../publish/render.ts";
-import { type Executor, packIds, previousHtmlIds, type Work, type WorkResult } from "../publish/work.ts";
+import type { Executor, WorkResult } from "../publish/work.ts";
 import { derivedRowBytes } from "./bytes.ts";
 import { checkImportSignal } from "./lifecycle.ts";
 import { type ImportPlacement, importPlacements } from "./placements.ts";
@@ -151,14 +151,7 @@ export async function prepareImport(
         if (++checkedComments % 500 === 0) await yieldToLoop("import-prepare-comments");
       }
     }
-    let previous:
-      | (Pick<
-          Awaited<ReturnType<typeof renderRevision>>,
-          "renderedBlob" | "docBlobs" | "sourceBlobs" | "sourceMetadata"
-        > & {
-          htmlParts: Map<string, string[] | undefined>;
-        })
-      | undefined;
+    let previous: { renderedBlob: string; docs: PreviousDocRow[] } | undefined;
     const writeupSources = new Map<string, Extract<WorkResult, { kind: "writeup-source" }>>();
     const checkedSources = new Set<string>();
     let previousSourceHash: string | undefined;
@@ -250,29 +243,7 @@ export async function prepareImport(
       });
       if (!rows) throw new ApiError("invalid_request");
       if (previous) {
-        const previousSources = new Map<string, ArrayBuffer | undefined>();
-        const previousBlobs: Extract<Work, { kind: "changed" }>["previous"] = [];
-        previousBlobs.push({ format: "writeup", bytes: await read(previous.renderedBlob) });
-        for (const hash of previous.docBlobs.values()) previousBlobs.push({ format: "doc", bytes: await read(hash) });
-        for (const path of result.sourceHashes.keys()) {
-          if (!previous.sourceMetadata.has(path)) continue;
-          const hash = previous.sourceBlobs.get(path);
-          previousSources.set(path, hash ? await read(hash).catch(() => undefined) : undefined);
-        }
-        for (const [path, ids] of previous.htmlParts) {
-          if (ids === undefined && result.sourceHashes.has(path) && !previousSources.has(path))
-            previousSources.set(path, undefined);
-          previousBlobs.push({
-            format: ids ? "ids" : "fallback",
-            bytes: packIds(previousHtmlIds([[path, ids]], result.htmlParts)),
-          });
-        }
-        const changed = await execute({
-          kind: "changed",
-          previous: previousBlobs,
-          next: [...result.ids, packIds([...result.htmlParts.values()].flat())],
-          sources: { previous: previousSources, next: result.sourceHashes },
-        });
+        const changed = await execute(await changeWork(result, previous.renderedBlob, previous.docs, read));
         if (changed.kind !== "changed") throw new ApiError("invalid_request");
         const packed = Buffer.from(changed.bytes).toString("utf8");
         let changedLines = 0;
@@ -287,13 +258,16 @@ export async function prepareImport(
       }
       previous = {
         renderedBlob: result.renderedBlob,
-        docBlobs: result.docBlobs,
-        sourceBlobs: result.sourceBlobs,
-        sourceMetadata: result.sourceMetadata,
-        // Keep paths without parts too, so their next comparison uses the same fallback as publish.
-        htmlParts: new Map(
-          input.files.filter(isRenderedHtmlDoc).map((file) => [file.path, result.htmlParts.get(file.path)]),
-        ),
+        docs: input.files
+          .filter((file) => file.role === "doc")
+          .map((file) => ({
+            role: file.role,
+            path: file.path,
+            newBlob: file.newBlob,
+            mediaType: fileMediaType(file),
+            renderedBlob: (docViewOf(file) === "source" ? result.sourceBlobs : result.docBlobs).get(file.path) ?? null,
+            parts: result.metadata.get(file.path)?.parts ?? null,
+          })),
       };
       for (const placement of await place(rows, result, read, execute, signal)) {
         addDerivedBytes(derivedRowBytes(placementTable, { ...placement, ownerId }));

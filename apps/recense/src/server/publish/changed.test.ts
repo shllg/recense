@@ -1,29 +1,40 @@
 import { randomUUID } from "node:crypto";
-import type { Block } from "@recense/core";
+import { type Block, blockHash } from "@recense/core";
 import { and, eq, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { changedBlocks, reviews, revisions } from "../../db/schema.ts";
 import { testDb } from "../../db/test-support.ts";
 import { insertChangedBlocks } from "./changed.ts";
 import { workerExecutor } from "./executor.ts";
-import { packIds, previousHtmlIds, serializeRendered } from "./work.ts";
+import { executeWork, packIds, serializeRendered } from "./work.ts";
 
 const block = (id: string): Block => ({ id, section: "overview", kind: "paragraph", html: "x", text: "x" });
-test("previous HTML IDs fall back only for existing paths with missing parts", () => {
-  const previous = new Map<string, string[] | undefined>([
-    ["known.html", ["doc-aaaaaaaa-11111111"]],
-    ["empty.html", []],
-    ["missing.html", undefined],
-    ["removed.html", undefined],
-  ]);
-  const current = new Map([
-    ["known.html", ["doc-aaaaaaaa-22222222"]],
-    ["empty.html", ["doc-bbbbbbbb-22222222"]],
-    ["missing.html", ["doc-cccccccc-22222222"]],
-    ["added.html", ["doc-dddddddd-22222222"]],
-  ]);
-  expect(previousHtmlIds(previous, current)).toEqual(["doc-aaaaaaaa-11111111", "doc-cccccccc-22222222"]);
-});
+test.each([
+  { knownBlob: "same", expected: true },
+  { knownBlob: "different", expected: false },
+])(
+  "an empty HTML baseline covers unreadable source only for the same blob ($knownBlob)",
+  async ({ knownBlob, expected }) => {
+    const path = "page.html";
+    const id = `doc-${await blockHash(path)}-bbbbbbbb`;
+    const result = await executeWork({
+      kind: "changed",
+      nextWriteup: packIds([]),
+      docs: [
+        {
+          path,
+          previous: [
+            { format: "source", bytes: new TextEncoder().encode("{").buffer, newBlob: "same" },
+            { format: "html", bytes: packIds([]), newBlob: knownBlob },
+          ],
+          nextIds: packIds([id]),
+        },
+      ],
+    });
+    if (result.kind !== "changed") throw new Error("wrong result");
+    expect(new TextDecoder().decode(result.bytes)).toBe(expected ? JSON.stringify(id) : "");
+  },
+);
 
 test("changed IDs exclude previous writeup and doc IDs, deduplicate new IDs and transfer only packed bytes", async () => {
   const execute = workerExecutor();
@@ -32,31 +43,29 @@ test("changed IDs exclude previous writeup and doc IDs, deduplicate new IDs and 
       sections: [{ key: "overview", label: "Overview", topic: null, blocks: [block("overview-aaaaaaaa")] }],
     });
     const doc = serializeRendered([block("doc-aaaaaaaa-aaaaaaaa")]);
-    const html = packIds(["doc-bbbbbbbb-aaaaaaaa", ""]);
-    const next = serializeRendered([
-      block("overview-aaaaaaaa"),
-      block("doc-aaaaaaaa-aaaaaaaa"),
-      block("doc-bbbbbbbb-aaaaaaaa"),
-      block("overview-bbbbbbbb"),
-      block("overview-bbbbbbbb"),
-    ]);
+    const html = packIds(["aaaaaaaa"]);
+    const next = packIds(["overview-aaaaaaaa", "overview-bbbbbbbb", "overview-bbbbbbbb"]);
     const changed = await execute({
       kind: "changed",
-      previous: [
-        { format: "writeup", bytes: writeup.bytes },
-        { format: "doc", bytes: doc.bytes },
-        { format: "ids", bytes: html },
+      previousWriteup: writeup.bytes,
+      nextWriteup: next,
+      docs: [
+        { path: "a.md", previous: [{ format: "doc", bytes: doc.bytes, newBlob: "a" }], nextIds: doc.ids },
+        {
+          path: "b.html",
+          previous: [{ format: "html", bytes: html, newBlob: "b" }],
+          nextIds: packIds([`doc-${await blockHash("b.html")}-aaaaaaaa`]),
+        },
       ],
-      next: [next.ids],
     });
     expect(writeup.bytes.byteLength).toBe(0);
     expect(doc.bytes.byteLength).toBe(0);
     expect(html.byteLength).toBe(0);
-    expect(next.ids.byteLength).toBe(0);
+    expect(next.byteLength).toBe(0);
     expect(changed.kind).toBe("changed");
     if (changed.kind !== "changed") throw new Error("wrong result");
     expect(new TextDecoder().decode(changed.bytes)).toBe('"overview-bbbbbbbb"');
-    expect(await execute({ kind: "changed", previous: [], next: [] })).toEqual({
+    expect(await execute({ kind: "changed", docs: [], nextWriteup: packIds([]) })).toEqual({
       kind: "changed",
       bytes: new ArrayBuffer(0),
     });

@@ -11,11 +11,10 @@ import { blockHash } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { snapshot } from "../../cli/attach/bundle.ts";
-import { files, revisions } from "../../db/schema.ts";
+import { changedBlocks, files, revisions } from "../../db/schema.ts";
 import { prepareImport } from "../import/prepare.ts";
 import { mailboxFixture } from "../mailbox/test-support.ts";
 import { WorkTimeout } from "../publish/executor.ts";
-import { sourceIdPrefix } from "../publish/source-parts.ts";
 import { executeWork } from "../publish/work.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
@@ -63,6 +62,49 @@ async function view(id: string, seq: number) {
   expect(response.status).toBe(200);
   return RevisionView.parse(await response.json());
 }
+async function exportReview(reviewId: string) {
+  const exported = await f.db.query((q) =>
+    snapshot(q, f.ownerId, f.instanceId, reviewId, "https://hub.example", Date.now(), false),
+  );
+  if (exported.kind !== "bundle") throw new Error("Missing export");
+  return exported;
+}
+
+async function importReview(hub: typeof f, exported: Awaited<ReturnType<typeof exportReview>>) {
+  const paired = PairingCreated.parse(await (await hub.request("/pairings", "POST", { purpose: "machine" })).json());
+  const machine = MachineRegistered.parse(
+    await (
+      await hub.request("/machines", "POST", {
+        secret: new URL(paired.url).hash.slice(1),
+        instance: { id: f.instanceId, name: "Synthetic source" },
+      })
+    ).json(),
+  );
+  const hashes = new Set([
+    ...exported.bundle.files.flatMap((row) => [row.oldBlob, row.newBlob, row.renderedBlob]),
+    ...exported.bundle.writeups.flatMap((row) => [row.sourceBlob, row.renderedBlob]),
+  ]);
+  for (const hash of hashes)
+    if (hash) {
+      const bytes = await f.deps.blobs.get(f.ownerId, hash);
+      if (!bytes) throw new Error("missing blob");
+      await hub.deps.blobs.put(hub.ownerId, bytes, "application/octet-stream");
+    }
+  const imported = await hub.app.request("http://127.0.0.1:3636/api/v1/import", {
+    method: "POST",
+    headers: { Host: "127.0.0.1:3636", Authorization: `Bearer ${machine.token}`, "Content-Type": "application/json" },
+    body: exported.json,
+  });
+  expect(imported.status, await imported.text()).toBe(201);
+}
+
+async function importedChangeIds(reviewId: string) {
+  const exported = await exportReview(reviewId);
+  const imported = await prepareImport(f.ownerId, exported.bundle, f.deps);
+  f.deps.blobs.release(imported.holds);
+  return imported.changedBlocks.map(({ blockId }) => blockId);
+}
+
 it("publishes highlighted source and both views of Markdown", async () => {
   const response = await publish([
     { path: "sample.ts", text: "const a: number = 1;\r\n" },
@@ -94,23 +136,49 @@ it("publishes highlighted source and both views of Markdown", async () => {
   ]);
 });
 
-it.each([false, true])("tracks the changed paragraph across publishes (also rendered: %s)", async (both) => {
-  const entries = (word: string) => {
-    const doc = { path: "guide.md", text: `# Fixed\n\nFirst\n${word}.\n\nLast.\n` };
-    return [...(both ? [doc] : []), { ...doc, view: "source" as const }];
-  };
-  const first = PublishResponse.parse(await (await publish(entries("before"))).json());
-  expect((await view(first.reviewId, 1)).docs.at(-1)).toHaveProperty("changes", []);
-  expect((await publish(entries("after"))).status).toBe(200);
-  const revision = await view(first.reviewId, 2);
-  expect(revision.docs.at(-1)).toMatchObject({ kind: "source", changes: [{ start: 3, end: 4, revision: 2 }] });
-  if (both) {
-    const rendered = revision.docs[0];
-    if (rendered?.kind !== "markdown") throw new Error("Missing rendered document");
-    const paragraph = rendered.blocks.find((block) => block.text.includes("after"));
-    expect(revision.changedBlocks).toEqual([{ blockId: paragraph?.id, revision: 2 }]);
-  } else expect(revision.changedBlocks).toEqual([]);
-});
+it.each([false, true])(
+  "stores one row for an edited source paragraph in publish and import (also rendered: %s)",
+  async (both) => {
+    const entries = (word: string) => {
+      const doc = { path: "guide.md", text: `# Fixed\n\nFirst\n${word}.\n\nLast.\n` };
+      return [...(both ? [doc] : []), { ...doc, view: "source" as const }];
+    };
+    const first = PublishResponse.parse(await (await publish(entries("before"))).json());
+    expect((await view(first.reviewId, 1)).docs.at(-1)).toHaveProperty("changes", []);
+    expect((await publish(entries("after"))).status).toBe(200);
+    const revision = await view(first.reviewId, 2);
+    expect(revision.docs.at(-1)).toMatchObject({ kind: "source", changes: [{ start: 3, end: 4, revision: 2 }] });
+    const blockId = `doc-${await blockHash("guide.md")}-${await blockHash("First after.")}`;
+    expect(revision.changedBlocks).toEqual([{ blockId, revision: 2 }]);
+    if (both) {
+      const rendered = revision.docs[0];
+      if (rendered?.kind !== "markdown") throw new Error("Missing rendered document");
+      expect(rendered.blocks.find((block) => block.text.includes("after"))?.id).toBe(blockId);
+    }
+    const rows = (fixture: typeof f) =>
+      fixture.db.read((q) =>
+        q
+          .select({ blockId: changedBlocks.blockId })
+          .from(changedBlocks)
+          .innerJoin(revisions, and(eq(revisions.ownerId, fixture.ownerId), eq(revisions.id, changedBlocks.revisionId)))
+          .where(
+            and(
+              eq(changedBlocks.ownerId, fixture.ownerId),
+              eq(revisions.reviewId, first.reviewId),
+              eq(revisions.seq, 2),
+            ),
+          ),
+      );
+    expect(await rows(f)).toEqual([{ blockId }]);
+    const hub = await mailboxFixture();
+    try {
+      await importReview(hub, await exportReview(first.reviewId));
+      expect(await rows(hub)).toEqual([{ blockId }]);
+    } finally {
+      await hub.cleanup();
+    }
+  },
+);
 
 it.each([false, true])("tracks changes after a source parts timeout (also rendered: %s)", async (both) => {
   const entries = (text: string) => {
@@ -118,7 +186,8 @@ it.each([false, true])("tracks changes after a source parts timeout (also render
     return [...(both ? [doc] : []), { ...doc, view: "source" as const }];
   };
   f.deps.publishExecutor = (work) => {
-    if (work.kind === "source" && work.parts) throw new WorkTimeout();
+    if (work.kind === "source" && work.parts && new TextDecoder().decode(work.source).includes("Earlier."))
+      throw new WorkTimeout();
     return executeWork(work);
   };
   const first = PublishResponse.parse(await (await publish(entries("Earlier."))).json());
@@ -133,7 +202,6 @@ it.each([false, true])("tracks changes after a source parts timeout (also render
   ).toBe("Fixed.Earlier.");
   expect(legacy).not.toHaveProperty("changes");
 
-  f.deps.publishExecutor = executeWork;
   expect((await publish(entries("Later."))).status).toBe(200);
   const upgraded = await view(first.reviewId, 2);
   const rendered = upgraded.docs.find((doc) => doc.kind === "markdown");
@@ -141,54 +209,76 @@ it.each([false, true])("tracks changes after a source parts timeout (also render
     const paragraph = rendered?.blocks.find((block) => block.text === "Later.");
     expect(upgraded.changedBlocks).toEqual([{ blockId: paragraph?.id, revision: 2 }]);
   } else expect(upgraded.changedBlocks).toEqual([]);
-  expect(upgraded.docs.at(-1)).toHaveProperty("changes", []);
+  expect(upgraded.docs.at(-1)).toHaveProperty("changes", both ? [{ start: 3, end: 3, revision: 2 }] : []);
   expect((await publish(entries("Later.\n\nNew."))).status).toBe(200);
-  expect((await view(first.reviewId, 3)).docs.at(-1)).toHaveProperty("changes", [{ start: 5, end: 5, revision: 3 }]);
+  expect((await view(first.reviewId, 3)).docs.at(-1)).toHaveProperty("changes", [
+    ...(both ? [{ start: 3, end: 3, revision: 2 }] : []),
+    { start: 5, end: 5, revision: 3 },
+  ]);
+  expect(await importedChangeIds(first.reviewId)).toEqual([
+    ...upgraded.changedBlocks.map(({ blockId }) => blockId),
+    `doc-${await blockHash("notes.markdown")}-${await blockHash("New.")}`,
+  ]);
 });
 
-it("keeps rendered change marks independent of different source content at the same path", async () => {
-  const marks = async (withSource: boolean) => {
-    const key = (withSource ? "c" : "d").repeat(64);
-    const publishViews = (rendered: string, source: string) =>
-      publish(
-        [
-          { path: "guide.md", text: `Fixed.\n\n${rendered}` },
-          ...(withSource ? [{ path: "guide.md", text: source, view: "source" as const }] : []),
-        ],
-        key,
-      );
-    const first = PublishResponse.parse(await (await publishViews("Earlier.", "Later.")).json());
-    expect((await publishViews("Later.", "Source only.")).status).toBe(200);
-    const revision = await view(first.reviewId, 2);
-    const doc = revision.docs.find((doc) => doc.kind === "markdown");
-    if (!doc) throw new Error("Missing rendered document");
-    return revision.changedBlocks.filter(({ blockId }) => doc.blocks.some((block) => block.id === blockId));
+it("an unknown previous source suppresses a rendered edit when its blob differs", async () => {
+  const path = "guide.md";
+  f.deps.publishExecutor = (work) => {
+    if (work.kind === "source" && work.parts) throw new WorkTimeout();
+    return executeWork(work);
   };
-  const renderedOnly = await marks(false);
-  expect(renderedOnly).toHaveLength(1);
-  expect(await marks(true)).toEqual(renderedOnly);
+  const first = PublishResponse.parse(
+    await (
+      await publish([
+        { path, text: "Unknown source.", view: "source" },
+        { path, text: "Rendered." },
+      ])
+    ).json(),
+  );
+  expect((await publish([{ path, text: "Edited." }])).status).toBe(200);
+  expect((await view(first.reviewId, 2)).changedBlocks).toEqual([]);
+  expect(await importedChangeIds(first.reviewId)).toEqual([]);
 });
 
-it.each([
-  { name: "only rendered text changes", before: ["old", "new"], after: ["new", "new"], rendered: true, source: false },
-  { name: "a rendered twin is added", before: [null, "x"], after: ["x", "x"], rendered: true, source: false },
-  { name: "only source text changes", before: ["x", "y"], after: ["x", "x"], rendered: false, source: true },
-  { name: "rendered switches to source", before: ["x", null], after: [null, "x"], rendered: false, source: false },
-])("compares each view with its own baseline when $name", async ({ before, after, rendered, source }) => {
-  const entries = ([renderedText, sourceText]: (string | null)[]) => [
-    ...(renderedText ? [{ path: "guide.md", text: renderedText }] : []),
-    ...(sourceText ? [{ path: "guide.md", text: sourceText, view: "source" as const }] : []),
-  ];
-  const first = PublishResponse.parse(await (await publish(entries(before))).json());
-  expect((await publish(entries(after))).status).toBe(200);
-  const revision = await view(first.reviewId, 2);
-  expect(revision.docs.find((doc) => doc.kind === "source")).toHaveProperty(
-    "changes",
-    source ? [{ start: 1, end: 1, revision: 2 }] : [],
-  );
-  const markdown = revision.docs.find((doc) => doc.kind === "markdown");
-  expect(revision.changedBlocks).toEqual(rendered ? [{ blockId: markdown?.blocks[0]?.id, revision: 2 }] : []);
+it("a source view added after a rendered edit shows the revision that changed the paragraph", async () => {
+  const doc = { path: "guide.md", text: "Fixed.\n\nBefore." };
+  const edited = { ...doc, text: "Fixed.\n\nAfter." };
+  const first = PublishResponse.parse(await (await publish([doc])).json());
+  expect((await publish([edited])).status).toBe(200);
+  expect((await publish([{ ...edited, view: "source" }, edited])).status).toBe(200);
+  const revision = await view(first.reviewId, 3);
+  expect(revision.docs.map(({ kind }) => kind)).toEqual(["source", "markdown"]);
+  expect(revision.docs[0]).toHaveProperty("changes", [{ start: 3, end: 3, revision: 2 }]);
+  const rendered = revision.docs[1];
+  if (rendered?.kind !== "markdown") throw new Error("Missing rendered document");
+  expect(revision.changedBlocks).toEqual([{ blockId: rendered.blocks[1]?.id, revision: 2 }]);
 });
+
+it("marks a rendered edit while different source text at the same path stays unchanged", async () => {
+  const source = { path: "guide.md", text: "Source only.", view: "source" as const };
+  const first = PublishResponse.parse(await (await publish([{ path: source.path, text: "A" }, source])).json());
+  expect((await publish([{ path: source.path, text: "B" }, source])).status).toBe(200);
+  const revision = await view(first.reviewId, 2);
+  expect(revision.docs[1]).toHaveProperty("changes", []);
+  expect(revision.changedBlocks).toEqual([
+    { blockId: `doc-${await blockHash(source.path)}-${await blockHash("B")}`, revision: 2 },
+  ]);
+});
+
+it.each(["guide.md", "guide.html"])(
+  "adding a rendered twin to source-only %s leaves both views unmarked",
+  async (path) => {
+    const doc = { path, text: path.endsWith(".md") ? "Same" : "<p>Same</p>" };
+    const source = { ...doc, view: "source" as const };
+    const first = PublishResponse.parse(await (await publish([source])).json());
+    expect((await publish([source, doc])).status).toBe(200);
+    const revision = await view(first.reviewId, 2);
+    expect(revision.docs[0]).toHaveProperty("changes", []);
+    expect(revision.changedBlocks).toEqual([]);
+    if (path.endsWith(".html")) expect(revision.docs[1]).toHaveProperty("changes", { parts: 1, marks: [] });
+    expect(await importedChangeIds(first.reviewId)).toEqual([]);
+  },
+);
 
 it.each([
   { name: "source only", twin: false, previousSource: false },
@@ -214,20 +304,10 @@ it.each([
   expect(htmlRows).toEqual([{ parts: null }]);
   expect((await publish([...(twin ? [after] : []), { ...after, view: "source" }])).status).toBe(200);
   const revision = await view(first.reviewId, 2);
-  expect(revision.docs.find((doc) => doc.kind === "source")).toHaveProperty(
-    "changes",
-    previousSource ? [{ start: 1, end: 1, revision: 2 }] : [],
-  );
-
-  const exported = await f.db.query((q) =>
-    snapshot(q, f.ownerId, f.instanceId, first.reviewId, "https://hub.example", Date.now(), false),
-  );
-  if (exported.kind !== "bundle") throw new Error("Missing export");
-  const imported = await prepareImport(f.ownerId, exported.bundle, f.deps);
-  f.deps.blobs.release(imported.holds);
-  expect(imported.changedBlocks.map(({ blockId }) => blockId)).toEqual(
-    previousSource ? [(await sourceIdPrefix(path)) + (await blockHash("Edited"))] : [],
-  );
+  expect(revision.docs.find((doc) => doc.kind === "source")).toHaveProperty("changes", []);
+  if (twin) expect(revision.docs.find((doc) => doc.kind === "html")).toHaveProperty("changes", { parts: 1, marks: [] });
+  expect(revision.changedBlocks).toEqual([]);
+  expect(await importedChangeIds(first.reviewId)).toEqual([]);
 });
 
 it("keeps an unchanged paragraph between changed footnotes outside the source marks", async () => {
@@ -251,10 +331,12 @@ it("keeps identities for both source paths when the published bytes are shared",
   const first = PublishResponse.parse(await (await publish(entries("Fixed.\n\nBefore."))).json());
   expect((await publish(entries("Fixed.\n\nAfter."))).status).toBe(200);
   const revision = await view(first.reviewId, 2);
-  expect(revision.changedBlocks).toEqual([]);
+  const suffix = await blockHash("After.");
+  const ids = await Promise.all(["a.md", "b.md"].map(async (path) => `doc-${await blockHash(path)}-${suffix}`));
+  expect(revision.changedBlocks).toEqual(ids.sort().map((blockId) => ({ blockId, revision: 2 })));
   for (const doc of revision.docs) expect(doc).toHaveProperty("changes", [{ start: 3, end: 3, revision: 2 }]);
   expect((await publish([])).status).toBe(200);
-  expect((await view(first.reviewId, 3)).changedBlocks).toEqual([]);
+  expect((await view(first.reviewId, 3)).changedBlocks).toEqual(revision.changedBlocks);
 });
 
 it("merges consecutive changed HTML parts and gives nested overlapping ranges the newest revision", async () => {
@@ -381,10 +463,7 @@ it("export/import round-trips both doc views and a source-lines thread across re
       ])
     ).status,
   ).toBe(200);
-  const exported = await f.db.query((q) =>
-    snapshot(q, f.ownerId, f.instanceId, first.reviewId, "https://hub.example", Date.now(), false),
-  );
-  if (exported.kind !== "bundle") throw new Error("missing export");
+  const exported = await exportReview(first.reviewId);
   expect(exported.bundle.files.map((row) => row.view)).toEqual([
     undefined,
     "source",
@@ -395,31 +474,7 @@ it("export/import round-trips both doc views and a source-lines thread across re
   ]);
   const hub = await mailboxFixture();
   try {
-    const paired = PairingCreated.parse(await (await hub.request("/pairings", "POST", { purpose: "machine" })).json());
-    const machine = MachineRegistered.parse(
-      await (
-        await hub.request("/machines", "POST", {
-          secret: new URL(paired.url).hash.slice(1),
-          instance: { id: f.instanceId, name: "Synthetic source" },
-        })
-      ).json(),
-    );
-    const hashes = new Set([
-      ...exported.bundle.files.flatMap((row) => [row.oldBlob, row.newBlob, row.renderedBlob]),
-      ...exported.bundle.writeups.flatMap((row) => [row.sourceBlob, row.renderedBlob]),
-    ]);
-    for (const hash of hashes)
-      if (hash) {
-        const bytes = await f.deps.blobs.get(f.ownerId, hash);
-        if (!bytes) throw new Error("missing blob");
-        await hub.deps.blobs.put(hub.ownerId, bytes, "application/octet-stream");
-      }
-    const imported = await hub.app.request("http://127.0.0.1:3636/api/v1/import", {
-      method: "POST",
-      headers: { Host: "127.0.0.1:3636", Authorization: `Bearer ${machine.token}`, "Content-Type": "application/json" },
-      body: exported.json,
-    });
-    expect(imported.status, await imported.text()).toBe(201);
+    await importReview(hub, exported);
     const revision = RevisionView.parse(
       await (await hub.request(`/reviews/${first.reviewId}/revisions/2`, "GET")).json(),
     );
@@ -427,7 +482,8 @@ it("export/import round-trips both doc views and a source-lines thread across re
     const rendered = revision.docs[0];
     if (rendered?.kind !== "markdown") throw new Error("Missing rendered document");
     const paragraph = rendered.blocks.find((block) => block.text === "selected");
-    expect(revision.changedBlocks).toContainEqual({ blockId: paragraph?.id, revision: 2 });
+    expect(paragraph).toBeDefined();
+    expect(revision.changedBlocks).not.toContainEqual({ blockId: paragraph?.id, revision: 2 });
     const original = await view(first.reviewId, 2);
     expect(revision.changedBlocks).toEqual(original.changedBlocks);
     expect(revision.docs.filter((doc) => doc.kind === "source")).toEqual(

@@ -89,7 +89,7 @@ test("HTML metadata shares parsing but full part IDs remain path-specific and se
     async () => "stored",
   );
   const hashes = await htmlPartHashes(parseDocHtml(source));
-  const ids = result.ids.flatMap((bytes) => new TextDecoder().decode(bytes).split("\n"));
+  const ids = new TextDecoder().decode(result.writeupIds).split("\n");
   expect(execute.mock.calls.filter(([work]) => work.kind === "doc-metadata")).toHaveLength(1);
   for (const path of ["one.html", "two.html"]) {
     expect(result.metadata.get(path)?.parts).toEqual(hashes);
@@ -97,7 +97,7 @@ test("HTML metadata shares parsing but full part IDs remain path-specific and se
     expect(result.htmlParts.get(path)).toEqual(hashes.map((hash) => `${prefix}${hash}`));
     expect(ids.some((id) => id.startsWith(prefix))).toBe(false);
   }
-  expect(result.ids).toHaveLength(1);
+  expect(result.markdownBlocks.size).toBe(0);
 });
 
 test("HTML part charging releases cut and later cached parts while retaining charged parts", () => {

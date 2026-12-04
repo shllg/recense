@@ -65,7 +65,7 @@ export async function renderRevision(
   const sourceBlobs = new Map<string, string>();
   const metadata = new Map<string, DocMetadata>();
   const htmlParts = new Map<string, string[]>();
-  const renderedHtmlInputs = new Map<string, string>();
+  const renderedDocs = new Map<string, PublishRequest["files"][number]>();
   const metadataCache = new Map<string, DocMetadata>();
   const failedMetadata = new Set<string>();
   const unrendered: string[] = [];
@@ -77,7 +77,7 @@ export async function renderRevision(
     if (file.role !== "doc") continue;
     const source = docViewOf(file) === "source";
     const format = isRenderedHtmlDoc(file) ? "html" : "markdown";
-    if (format === "html" && file.newBlob) renderedHtmlInputs.set(file.path, file.newBlob);
+    if (!source) renderedDocs.set(file.path, file);
     const media = mediaByDoc.get(file.path);
     // Exhaustion never resets within this call, so the cache key need not include the parts request.
     const key = JSON.stringify([format, file.newBlob, media]);
@@ -229,7 +229,7 @@ export async function renderRevision(
     throw new ApiError("invalid_request", "writeup_failed");
   }
   if (options.refuseUnlistedMedia && unlistedMedia.length) throw new ApiError("invalid_request", "media_unlisted");
-  const ids = [rendered.ids];
+  const markdownBlocks = new Map<string, { ids: ArrayBuffer; count: number }>();
   const renderedBytes = Buffer.from(rendered.bytes);
   onRendered?.(renderedBytes.length);
   let count = rendered.count;
@@ -259,9 +259,10 @@ export async function renderRevision(
   const docBlobs = new Map<string, string>();
   // Terms belong to a stored blob: same blocks, same terms. A resection rewrites both together.
   const termsByBlob = new Map<string, GlossaryTerm[]>();
-  const markUnrendered = (path: string) => {
-    unrendered.push(path);
-    const doc = metadata.get(path);
+  const skipped = new Set<PublishRequest["files"][number]>();
+  const markUnrendered = (file: PublishRequest["files"][number]) => {
+    skipped.add(file);
+    const doc = metadata.get(file.path);
     if (doc) {
       doc.headings = [];
       delete doc.terms;
@@ -275,12 +276,26 @@ export async function renderRevision(
   let sourceBytes = 0;
   let highlightBytes = 0;
   let exhausted = false;
+  const renderedTwin = (source: PublishRequest["files"][number]) => {
+    const rendered = renderedDocs.get(source.path);
+    return rendered?.newBlob && rendered.newBlob === source.newBlob ? rendered : undefined;
+  };
+  const renderOrder = new Set<PublishRequest["files"][number]>();
   for (const file of input.files) {
-    checkPublishSignal(signal);
     if (file.role !== "doc" || !file.newBlob || isRenderedHtmlDoc(file)) continue;
+    const twin = docViewOf(file) === "source" ? renderedTwin(file) : undefined;
+    if (twin && !isRenderedHtmlDoc(twin)) renderOrder.add(twin);
+    renderOrder.add(file);
+  }
+  for (const file of renderOrder) {
+    checkPublishSignal(signal);
+    if (!file.newBlob) continue;
     if (docViewOf(file) === "source") {
-      if (exhausted) {
-        unrendered.push(file.path);
+      const twin = renderedTwin(file);
+      const markdownTwin = twin && !isRenderedHtmlDoc(twin);
+      const linesOnlyTwin = markdownTwin && !markdownBlocks.has(file.path);
+      if (exhausted && !linesOnlyTwin) {
+        skipped.add(file);
         continue;
       }
       let key: string | undefined;
@@ -300,7 +315,7 @@ export async function renderRevision(
           sourceLines + size.lines > LIMITS.sourceLinesPerRevision ||
           sourceBytes + size.bytes > LIMITS.sourceBytesPerRevision
         ) {
-          unrendered.push(file.path);
+          skipped.add(file);
           continue;
         }
         const language = sourceLanguage(file.path);
@@ -308,15 +323,14 @@ export async function renderRevision(
           language !== "text" &&
           size.bytes <= HIGHLIGHT_SOURCE_BYTES &&
           highlightBytes + size.bytes <= HIGHLIGHT_SOURCE_REVISION_BYTES;
-        const htmlTwin = renderedHtmlInputs.get(file.path) === file.newBlob;
         let maxCount: number | undefined;
-        if (htmlTwin) maxCount = htmlParts.get(file.path)?.length;
+        if (twin) maxCount = markdownTwin ? markdownBlocks.get(file.path)?.count : htmlParts.get(file.path)?.length;
         else if ((language === "md" || language === "html") && !htmlPartBudgets.some((budget) => budget.exhausted))
           maxCount = Math.min(...htmlPartBudgets.map((budget) => budget.limit - budget.count));
         key = sourceCacheKey(file.path, language, file.newBlob, highlight, maxCount !== undefined);
         const shared = sourceCache.get(key);
         if (shared === null) {
-          unrendered.push(file.path);
+          skipped.add(file);
           continue;
         }
         // Charge before dispatch: failed/timed-out work consumes the budget too.
@@ -326,7 +340,7 @@ export async function renderRevision(
         onRendered?.(output.linesBytes);
         if (bytes + output.linesBytes > LIMITS.renderedBytesPerRevision) {
           exhausted = true;
-          unrendered.push(file.path);
+          skipped.add(file);
           continue;
         }
         bytes += output.linesBytes;
@@ -334,11 +348,16 @@ export async function renderRevision(
         sourceBytes += size.bytes;
         await yieldToLoop("publish-render");
         checkPublishSignal(signal);
-        // Every kept source part is charged here or was charged to its HTML twin in the metadata pass.
-        const keep = maxCount !== undefined && (htmlTwin || chargeHtmlPartCount(htmlPartBudgets, output.count));
-        if (keep && !htmlTwin) chargedParts = output.count;
+        // HTML twins were charged in metadata. Each Markdown twin part matches a rendered block
+        // already charged to blocksPerRevision and the import limits. Other source parts charge here.
+        const fits =
+          maxCount !== undefined && (twin !== undefined || chargeHtmlPartCount(htmlPartBudgets, output.count));
+        if (fits && !twin) chargedParts = output.count;
+        // Even an empty parts array adds bytes to the lines-only JSON. Cached entries use separate keys.
+        const hasParts = "blob" in output ? maxCount !== undefined : output.bytes.byteLength > output.linesBytes;
+        const keep = fits && hasParts;
         let blob: string;
-        if ("blob" in output && (keep || !output.ids.byteLength)) blob = output.blob;
+        if ("blob" in output && (keep || !hasParts)) blob = output.blob;
         else {
           const json = Buffer.from("blob" in output ? await read(output.blob) : output.bytes);
           // On overflow the worker returns lines alone. A cached alias may still include parts.
@@ -360,12 +379,12 @@ export async function renderRevision(
         checkPublishSignal(signal);
         if (error instanceof ApiError) throw error;
         if (key) sourceCache.set(key, null);
-        unrendered.push(file.path);
+        skipped.add(file);
       }
       continue;
     }
     if (exhausted) {
-      markUnrendered(file.path);
+      markUnrendered(file);
       continue;
     }
     let result: RenderedBytes;
@@ -376,7 +395,7 @@ export async function renderRevision(
     const source = cache.get(cacheKey);
     const shared = source === undefined ? folderCache.get(folderKey) : source;
     if (shared === null) {
-      markUnrendered(file.path);
+      markUnrendered(file);
       continue;
     }
     try {
@@ -402,7 +421,7 @@ export async function renderRevision(
       checkPublishSignal(signal);
       // A source with this image map that fails once stays unrendered in every folder.
       cache.set(cacheKey, null);
-      markUnrendered(file.path);
+      markUnrendered(file);
       continue;
     }
     const json = Buffer.from(result.bytes);
@@ -413,7 +432,7 @@ export async function renderRevision(
       bytes + json.length + termsBytes > LIMITS.renderedBytesPerRevision
     ) {
       exhausted = true;
-      markUnrendered(file.path);
+      markUnrendered(file);
       continue;
     }
     count += result.count;
@@ -431,10 +450,13 @@ export async function renderRevision(
       if (!result.pathDependent) cache.set(cacheKey, blob);
       else if (!result.selfDependent) folderCache.set(folderKey, blob);
     }
-    ids.push(result.ids);
+    markdownBlocks.set(file.path, { ids: result.ids, count: result.count });
   }
+  // Report render failures in manifest order, after the HTML metadata failures.
+  for (const file of input.files) if (skipped.has(file)) unrendered.push(file.path);
   return {
-    ids,
+    writeupIds: rendered.ids,
+    markdownBlocks,
     sourceHashes,
     htmlParts,
     renderedBlob,

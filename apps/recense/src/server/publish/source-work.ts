@@ -1,6 +1,5 @@
 import { LIMITS } from "@recense/contract";
 import {
-  blockHash,
   type DocLinks,
   decodeText,
   htmlSourceParts,
@@ -9,7 +8,6 @@ import {
   SourcePartOverflow,
 } from "@recense/core";
 import type { ImageSize } from "./image-size.ts";
-import { sourceIdPrefix, storedSourceParts } from "./source-parts.ts";
 import type { RenderedBytes } from "./work.ts";
 
 export type SourceWork = {
@@ -71,33 +69,4 @@ export async function renderSourceWork(work: SourceWork, packIds: PackIds): Prom
   }
   const bytes = encoder.encode(json).buffer;
   return { kind: "source", bytes, linesBytes: bytes.byteLength, ids: new ArrayBuffer(0), count };
-}
-
-export type SourceHistory = {
-  previous: Map<string, ArrayBuffer | undefined>;
-  next: Map<string, ArrayBuffer>;
-};
-
-export async function changedSourceIds(history: SourceHistory, renderedBaseline: ReadonlySet<string>) {
-  const decoder = new TextDecoder();
-  const changed: string[] = [];
-  for (const [path, packed] of history.next) {
-    let baseline: ReadonlySet<string> = renderedBaseline;
-    let baselinePrefix = "";
-    if (history.previous.has(path)) {
-      const bytes = history.previous.get(path);
-      if (!bytes) continue;
-      try {
-        const parts = storedSourceParts(JSON.parse(decoder.decode(bytes)));
-        if (!parts) continue;
-        baseline = new Set(parts.map(({ hash }) => hash));
-      } catch {
-        continue; // An unreadable source has no marks on the next publish.
-      }
-    } else baselinePrefix = `doc-${await blockHash(path)}-`;
-    const prefix = await sourceIdPrefix(path);
-    for (const hash of decoder.decode(packed).split("\n"))
-      if (hash && !baseline.has(baselinePrefix + hash)) changed.push(prefix + hash);
-  }
-  return changed;
 }

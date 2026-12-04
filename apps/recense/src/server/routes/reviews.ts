@@ -71,7 +71,7 @@ import type { AppEnv } from "../auth/principal.ts";
 import { ApiError } from "../http/errors.ts";
 import { MEDIA_TYPES } from "../media.ts";
 import { noteView } from "../publish/notes.ts";
-import { sourceChanges, sourceIdPrefix, storedSourceParts } from "../publish/source-parts.ts";
+import { sourceChanges, storedSourceParts } from "../publish/source-parts.ts";
 import { type FileSetting, readFileSetting, readSettings } from "../settings.ts";
 import { commentHtml } from "./comment-html.ts";
 
@@ -536,17 +536,6 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .groupBy(changedBlocks.blockId)
     .orderBy(changedBlocks.blockId)
     .all();
-  // The change window can include source paths that have since been removed.
-  const sourcePrefixes = new Set<string>();
-  if (changed.some(({ blockId }) => blockId.startsWith("doc-"))) {
-    const paths = await q
-      .selectDistinct({ path: files.path })
-      .from(files)
-      .innerJoin(revisions, and(reviewWindow, eq(revisions.id, files.revisionId)))
-      .where(and(eq(files.ownerId, ownerId), eq(files.role, "doc"), eq(files.mediaType, "text/plain")));
-    for (const { path } of paths)
-      if (docViewOf({ path }) === "rendered") sourcePrefixes.add(await sourceIdPrefix(path));
-  }
   const changedById = new Map(changed.map(({ blockId, revision }) => [blockId, revision]));
   const docs = [];
   for (const file of fileRows) {
@@ -566,7 +555,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
         ...(file.title ? { title: file.title } : {}),
         language: content.success ? content.data.language : "text",
         lines: content.success ? content.data.lines : [],
-        ...(parts ? { changes: sourceChanges(parts, await sourceIdPrefix(file.path), changedById) } : {}),
+        ...(parts ? { changes: sourceChanges(parts, `doc-${await blockHash(file.path)}-`, changedById) } : {}),
         ...(!content.success ? { unrendered: true } : {}),
       });
     } else if (file.mediaType === "text/html") {
@@ -716,7 +705,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
           ? { status: "placed", location: placement.location }
           : { status: "unplaced", reason: placement?.reason ?? "not-placed" },
     })),
-    changedBlocks: changed.filter(({ blockId }) => !sourcePrefixes.has(blockId.slice(0, "doc-00000000-".length))),
+    changedBlocks: changed,
     changedSince,
   });
   if (topicMarks.length) {

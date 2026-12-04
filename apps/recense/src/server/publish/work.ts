@@ -51,13 +51,8 @@ import {
 } from "@recense/core";
 import { type ImageSize, imageSize } from "./image-size.ts";
 import { matchNoteQuotes, type QuoteMatch } from "./note-quotes.ts";
-import {
-  changedSourceIds,
-  renderSourceWork,
-  type SourceHistory,
-  type SourceResult,
-  type SourceWork,
-} from "./source-work.ts";
+import { storedSourceParts } from "./source-parts.ts";
+import { renderSourceWork, type SourceResult, type SourceWork } from "./source-work.ts";
 
 /** One comment's rendered HTML is at most this many characters; a larger one is null. */
 export const COMMENT_HTML_CHARS = 262144;
@@ -67,6 +62,12 @@ export type WorkLast = { location: PlacementLocation; sides?: SharedSides } | nu
 export type PlacementDoc = PlaceContext["docs"] extends Map<string, infer T> ? T : never;
 /** Import caches opaque worker output; parsed content never crosses by structured clone. */
 export type EncodedPlacementDoc = { bytes: ArrayBuffer; textBytes: number; encodedBytes: number };
+export type ChangeDoc = {
+  path: string;
+  previous: { newBlob: string | null; format: "doc" | "html" | "source"; bytes?: ArrayBuffer }[];
+  nextIds?: ArrayBuffer;
+  sourceHashes?: ArrayBuffer;
+};
 export type Work =
   | { kind: "diff-counts"; old: ArrayBuffer | null; next: ArrayBuffer | null }
   | {
@@ -117,9 +118,9 @@ export type Work =
   | { kind: "code-colours"; page: string }
   | {
       kind: "changed";
-      previous: { format: "writeup" | "doc" | "ids" | "fallback"; bytes: ArrayBuffer }[];
-      next: ArrayBuffer[];
-      sources?: SourceHistory;
+      previousWriteup?: ArrayBuffer;
+      nextWriteup: ArrayBuffer;
+      docs: ChangeDoc[];
     }
   | {
       kind: "place";
@@ -193,13 +194,46 @@ const parse = (bytes: ArrayBuffer, format: "writeup" | "doc"): Block[] => {
 export function packIds(ids: string[]): ArrayBuffer {
   return new TextEncoder().encode(ids.join("\n")).buffer;
 }
-export function previousHtmlIds(
-  previous: Iterable<[path: string, ids: string[] | undefined]>,
-  current: ReadonlyMap<string, string[]>,
-): string[] {
-  const seen: string[] = [];
-  for (const [path, ids] of previous) for (const id of ids ?? current.get(path) ?? []) seen.push(id);
-  return seen;
+function previousDocIds(row: ChangeDoc["previous"][number], prefix: string): string[] | undefined {
+  if (!row.bytes) return;
+  if (row.format === "doc") return parse(row.bytes, "doc").map((block) => block.id);
+  if (row.format === "html")
+    return decode(row.bytes)
+      .split("\n")
+      .filter(Boolean)
+      .map((hash) => prefix + hash);
+  try {
+    return storedSourceParts(JSON.parse(decode(row.bytes)))?.map(({ hash }) => prefix + hash);
+  } catch {
+    return undefined;
+  }
+}
+
+async function changedIds(work: Extract<Work, { kind: "changed" }>) {
+  const changed = new Set<string>();
+  const writeup = new Set(work.previousWriteup ? parse(work.previousWriteup, "writeup").map((block) => block.id) : []);
+  for (const id of decode(work.nextWriteup).split("\n")) if (id && !writeup.has(id)) changed.add(id);
+  for (const doc of work.docs) {
+    const prefix = `doc-${await blockHash(doc.path)}-`;
+    const baseline = new Set<string>();
+    const known = new Set<string>();
+    const unknown = new Set<string | null>();
+    for (const row of doc.previous) {
+      const ids = previousDocIds(row, prefix);
+      if (ids === undefined) unknown.add(row.newBlob);
+      else {
+        if (row.newBlob) known.add(row.newBlob);
+        for (const id of ids) baseline.add(id);
+      }
+    }
+    if ([...unknown].some((blob) => !blob || !known.has(blob))) continue;
+    if (doc.nextIds) for (const id of decode(doc.nextIds).split("\n")) if (id && !baseline.has(id)) changed.add(id);
+    if (doc.sourceHashes)
+      for (const hash of decode(doc.sourceHashes).split("\n"))
+        if (hash && !baseline.has(prefix + hash)) changed.add(prefix + hash);
+  }
+  // JSON strings separated by newlines let the server insert bounded batches without escaping per ID.
+  return new TextEncoder().encode(Array.from(changed, (id) => JSON.stringify(id)).join("\n")).buffer;
 }
 export function serializeRendered(value: RenderedWriteup | Block[], pathDependent = false): RenderedBytes {
   const blocks = Array.isArray(value) ? value : value.sections.flatMap((s) => s.blocks);
@@ -363,31 +397,7 @@ export const executeWork: Executor = async (work) => {
       ...(terms.length ? { terms } : {}),
     };
   }
-  if (work.kind === "changed") {
-    const seen = new Set<string>();
-    for (const blob of work.previous) {
-      if (blob.format === "fallback") continue;
-      if (blob.format === "ids") {
-        for (const id of decode(blob.bytes).split("\n")) if (id) seen.add(id);
-      } else for (const block of parse(blob.bytes, blob.format)) seen.add(block.id);
-    }
-    const changed = work.sources ? await changedSourceIds(work.sources, seen) : [];
-    // A previous HTML row without parts suppresses marks only in the rendered view.
-    for (const blob of work.previous)
-      if (blob.format === "fallback") for (const id of decode(blob.bytes).split("\n")) seen.add(id);
-    for (const packed of work.next)
-      for (const id of decode(packed).split("\n"))
-        if (id && !seen.has(id)) {
-          seen.add(id);
-          changed.push(id);
-        }
-    // Newline-delimited JSON strings allow bounded JSON-array inserts without per-id
-    // objects or escaping on the main thread. Block IDs never contain newlines.
-    return {
-      kind: "changed",
-      bytes: new TextEncoder().encode(changed.map((id) => JSON.stringify(id)).join("\n")).buffer,
-    };
-  }
+  if (work.kind === "changed") return { kind: "changed", bytes: await changedIds(work) };
   const parsed = new Map<ArrayBuffer, PlacementDoc>();
   const placementDoc = ({ bytes }: EncodedPlacementDoc): PlacementDoc => {
     let doc = parsed.get(bytes);

@@ -1118,28 +1118,31 @@ not count. Script, style, template and noscript subtrees are skipped in every na
 Text is NFC-normalized, Unicode whitespace collapsed and trimmed; empty parts are dropped,
 then only the first 10000 remain. Part hashes use the normalized own text, with duplicate hashes
 suffixed `-2`, `-3`, and so on in occurrence order.
-Rendered HTML parts and the parts of every doc shown as source share `htmlPartsPerRevision`
-(100000) and, across imported revisions in order, `htmlPartsPerImport` (1000000).
-Rendered HTML docs charge first, then source docs, each group in manifest order. Each row
-counts, including aliases. From the first doc that exceeds a budget, that doc and every
-later doc within that budget store no parts. Markdown source views charge their own parts,
-and only HTML twins with the same path and blob share one charge and keep or drop their
-parts together.
-A rendered HTML row without parts suppresses rendered marks on its next comparison.
+Rendered HTML parts charge `htmlPartsPerRevision` (100000) and, across imported revisions in order, `htmlPartsPerImport` (1000000).
+Rendered HTML docs charge first in manifest order.
+A Markdown or HTML source view with the same path and input blob as its rendered view follows that twin.
+An HTML source twin keeps parts only if its rendered twin kept them.
+A Markdown source twin keeps parts only if its rendered twin rendered successfully.
+Each Markdown twin part matches a rendered block counted toward `blocksPerRevision` and the import limits.
+Other Markdown and HTML source views charge both part budgets at their own manifest positions, including aliases.
+The first row to exceed a part budget and every later row charged to that budget store no parts.
 A Markdown or HTML doc shown as source optionally includes
 `changes: { start: number, end: number, revision: number }[]`. Each mark covers an inclusive
 range of 1-based source lines. Changed parts from the same revision form one mark when
 they are consecutive in source order.
 Overlapping ranges take the newest revision. Marks are sorted by start line and never overlap.
 An empty array means no current part changed. Docs without stored source parts omit the field.
-Source docs charge only their lines-only JSON bytes to `renderedBytesPerRevision` and, on
-import, `importRenderedBytes`. Source lines and parts consume no `blocksPerRevision` budget.
+Source docs charge their metadata and lines-only JSON to `renderedBytesPerRevision` and, on import, `importRenderedBytes`.
+Source lines and parts consume no additional `blocksPerRevision` budget.
 Each stored source part uses at most 55 JSON bytes including its array separator.
-Source marks compare part hashes with the previous source view of the same path. A previous
-source view without stored parts suppresses marks in this comparison. With no previous
-source view, the baseline is the path's previous rendered blocks or HTML parts.
-If the path had only a rendered HTML view and it stored no parts, source marks are suppressed.
-`changedBlocks` lists only rendered changes, compared with the previous rendered revision.
+Rendered and source views share the change ID `doc-<blockHash(path)>-<part hash>`.
+A path's baseline combines its previous revision's rendered Markdown block IDs, stored HTML part IDs and stored source part IDs.
+A previous rendered HTML row without stored parts has unknown IDs.
+A previous Markdown or HTML source row has unknown IDs if its stored rendering is missing, unreadable or has no parts.
+Another previous row at the same path with the same input blob and known IDs covers that unknown row.
+An uncovered unknown row suppresses all new marks for that path in the next revision.
+Otherwise, from revision 2, each current ID absent from the baseline is recorded once, including every ID of a newly added path.
+`changedBlocks` lists changed IDs from the writeup and both doc views in the change window, including source-only changes.
 `links`, `repoUrl` and `issueRefs` are the revision's publish-level fields (see "Links and repoUrl" below);
 all three are optional in the view, and revisions published before they existed omit them.
 `RenderedWriteup.area?: WriteupArea` is the plain-text area, with whitespace collapsed and trimmed.
@@ -2099,8 +2102,10 @@ revisions migrate their parent associations and retain parent-only asset access.
 and HTML docs whose metadata work (title, Contents headings, look) failed or timed out
 (at most `filesPerRevision`). Such an HTML doc still shows, as a custom page.
 Rendered blocks and JSON bytes count every path, including the writeup.
-Docs render in manifest order; once a doc exceeds either budget it and all later Markdown docs
-remain unrendered. A writeup alone exceeding either budget returns 413 `too_large` with
+Docs render in manifest order, with a matching Markdown twin rendered at the earlier of the two rows before its source view.
+The revision lists the files in their original order.
+Once a doc exceeds either budget, it and all later rendered Markdown docs remain unrendered.
+A writeup alone exceeding either budget returns 413 `too_large` with
 "The writeup has too many blocks."
 The CLI warns `recense: could not render <path>` for Markdown docs. When `htmlLooks` is present,
 it reports only that a failed HTML doc shows as custom because recense could not read its structure.
@@ -3258,7 +3263,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `titleChars` | 200 characters |
 | `headingsPerDoc` | 1024 h2/h3 entries per doc |
 | `htmlPartsPerDoc` | 10000 nonempty own-text parts per HTML doc |
-| `htmlPartsPerRevision` | The 100000-part budget covers rendered HTML and all source views, charging Markdown source rows separately and matching HTML twins once. |
+| `htmlPartsPerRevision` | 100000 parts across rendered HTML docs and Markdown or HTML source views without a matching rendered twin |
 | `htmlPartsPerImport` | 1000000 parts across imported revisions, counted in the same order as the revision budget |
 | `headingTextChars` | 200 characters per cleaned heading label |
 | `headingIdChars` | 256 characters per declared Markdown heading ID, including its prefix |

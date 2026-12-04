@@ -59,13 +59,23 @@ test("source parts follow the sanitized doc and a Mermaid click directive stays 
   const source = [
     '<div style="color:red"><script>void 0</script><img src="x" onerror="bad()"><p>Raw <a href="javascript:bad()">text</a></p></div>',
     "<p>Figure <svg><title>Hidden</title></svg></p>",
-    `\`\`\`mermaid\n${diagram}\n\`\`\``,
+    [
+      "- Before",
+      "  ```mermaid",
+      ...diagram.split("\n").map((line) => `  ${line}`),
+      "  ```",
+      "  <!-- <script>hidden()</script> -->",
+      "  After <span onclick='bad()'>the fence</span>",
+      "- Next",
+    ].join("\n"),
     "## Glossary",
     '- **Seed**: a <span onclick="bad()" style="color:red">synthetic</span> value.',
   ].join("\n\n");
   const blocks = await renderDoc(source, path);
   const html = blocks.map((block) => block.html).join("\n");
   expect(html).toContain("synthetic");
+  expect(html).toContain("the fence");
+  expect(html).not.toContain("hidden()");
   expect(html).not.toMatch(/<script|<svg|\son[^\s=]*\s*=|javascript:|\sstyle\s*=/i);
   expect(blocks.find((block) => block.kind === "diagram")).toMatchObject({ html: "", text: diagram, source: diagram });
   const parts = await markdownSourceParts(source, path);
@@ -98,6 +108,18 @@ test.each(["tight", "loose"])("the %s list piece after a Mermaid fence includes 
     [8, 8],
     ...(list === "loose" ? [[10, 10]] : []),
   ]);
+});
+
+test.each([
+  ["tight", "[label]: /url"],
+  ["loose", "[label]: /url"],
+  ["tight", "<!-- comment -->"],
+  ["loose", "<!-- comment -->"],
+])("a %s list excludes %s before the paragraph following a Mermaid fence", async (list, hidden) => {
+  const item = `- Before\n  \`\`\`mermaid\n  graph TD\n  A-->B\n  \`\`\`\n  ${hidden}\n  After\n  with *emph* here\n- Next`;
+  const source = list === "loose" ? `${item}\n\n- Last` : item;
+  const parts = await markdownSourceParts(source, "steps.md");
+  expect(parts[2]).toEqual({ hash: await blockHash("After with emph here"), start: 7, end: 8 });
 });
 
 test("a raw HTML text part excludes leading and trailing whitespace lines", async () => {

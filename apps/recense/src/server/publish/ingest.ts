@@ -11,7 +11,7 @@ import {
   wireHtmlLook,
   writeupIsEmpty,
 } from "@recense/contract";
-import { blockHash, composeRenames, decodeText, type PlaceContext } from "@recense/core";
+import { composeRenames, decodeText, type PlaceContext } from "@recense/core";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import { DuplicateReviewKeyError } from "../../db/repo/reviews.ts";
@@ -32,7 +32,7 @@ import {
 import type { BlobStore } from "../../store/blobs.ts";
 import { ApiError } from "../http/errors.ts";
 import { yieldToLoop } from "../pacing.ts";
-import { insertChangedBlocks } from "./changed.ts";
+import { changeWork, insertChangedBlocks } from "./changed.ts";
 import { countDiffFiles } from "./counts.ts";
 import { WorkTimeout, workerExecutor } from "./executor.ts";
 import { abortable, checkPublishSignal, PublishAborted, publishSlots } from "./lifecycle.ts";
@@ -41,7 +41,7 @@ import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
 import { renderRevision } from "./render.ts";
 import { revisionTransition } from "./transitions.ts";
-import { type Executor, packIds, previousHtmlIds, type SharedSides, type Work, type WorkLast } from "./work.ts";
+import type { Executor, SharedSides, Work, WorkLast } from "./work.ts";
 
 type Deps = { db: Db; blobs: BlobStore; baseUrl: string; executor?: Executor; signal?: AbortSignal };
 type FileRow = typeof files.$inferSelect;
@@ -336,7 +336,7 @@ async function computePublish(
       { refuseUnlistedMedia: true },
     );
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
-    const { ids, renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata } = prepared;
+    const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata } = prepared;
     const { unrendered, unmatchedQuotes } = prepared;
     const unrenderedPaths = new Set(unrendered);
     const sideTexts = new Map<string, ArrayBuffer>();
@@ -474,39 +474,7 @@ async function computePublish(
     }
     let changedBytes: ArrayBuffer | undefined;
     if (previous) {
-      const previousSources = new Map<string, ArrayBuffer | undefined>();
-      const previousBlobs: Extract<Work, { kind: "changed" }>["previous"] = [];
-      if (writeup) previousBlobs.push({ format: "writeup", bytes: await read(writeup.renderedBlob) });
-      for (const file of getFiles(previous.id)) {
-        if (file.renderedBlob && file.mediaType === "text/markdown")
-          previousBlobs.push({ format: "doc", bytes: await read(file.renderedBlob) });
-        if (file.role === "doc" && file.mediaType === "text/plain" && prepared.sourceHashes.has(file.path))
-          previousSources.set(
-            file.path,
-            file.renderedBlob ? await read(file.renderedBlob).catch(() => undefined) : undefined,
-          );
-        if (file.role === "doc" && file.mediaType === "text/html") {
-          if (file.parts === null && prepared.sourceHashes.has(file.path) && !previousSources.has(file.path))
-            previousSources.set(file.path, undefined);
-          const prefix = `doc-${await blockHash(file.path)}-`;
-          const previousIds = file.parts !== null ? file.parts.map((hash) => `${prefix}${hash}`) : undefined;
-          previousBlobs.push({
-            format: previousIds ? "ids" : "fallback",
-            bytes: packIds(previousHtmlIds([[file.path, previousIds]], prepared.htmlParts)),
-          });
-        }
-      }
-      // Rendering survives retries. Copy only the packed IDs before transferring them;
-      // previous rendered bytes are read fresh from the current snapshot each attempt.
-      const changed = await execute({
-        kind: "changed",
-        previous: previousBlobs,
-        next: [...ids.map((bytes) => bytes.slice(0)), packIds([...prepared.htmlParts.values()].flat())],
-        sources: {
-          previous: previousSources,
-          next: new Map(Array.from(prepared.sourceHashes, ([path, bytes]) => [path, bytes.slice(0)])),
-        },
-      });
+      const changed = await execute(await changeWork(prepared, writeup?.renderedBlob, getFiles(previous.id), read));
       if (changed.kind !== "changed") throw new Error("wrong result");
       changedBytes = changed.bytes;
     }
