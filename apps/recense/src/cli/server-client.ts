@@ -17,6 +17,7 @@ import {
 import { serverProof } from "../server/auth/server-proof.ts";
 import { ensureStateDir, StateFolderWriteError, stateAccessError } from "../state/files.ts";
 import { clientHeaders } from "./client-headers.ts";
+import { CliError } from "./error.ts";
 import { cliRuntime } from "./runtime.ts";
 
 export interface ServerRecord {
@@ -112,7 +113,14 @@ async function capabilitiesBody(response: Response): Promise<Capabilities | null
 
 export type ServerProbe =
   | { kind: "verified"; capabilities: Capabilities | null }
-  | { kind: "absent" | "unverified" | "unanswered" };
+  | { kind: "absent" | "unverified" | "unanswered" | "denied" };
+
+export function connectionDenied(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error.cause as NodeJS.ErrnoException | undefined)?.code ?? (error as NodeJS.ErrnoException).code;
+  return code === "EACCES" || code === "EPERM";
+}
+
 export async function probeServer(
   record: ServerRecord,
   timeoutMs: number,
@@ -148,19 +156,24 @@ export async function probeServer(
     }
     return { kind: "verified", capabilities: await capabilitiesBody(response) };
   } catch (error) {
+    if (connectionDenied(error)) return { kind: "denied" };
     const cause = error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined) : undefined;
     return { kind: cause?.code === "ECONNREFUSED" ? "absent" : "unanswered" };
   }
 }
 
+export const localAuthenticationFailure = "Could not authenticate the recense server.";
+
 export async function discoverCapabilities(
   stateDir: string,
   timeoutMs: number,
   expectedUrl?: string,
+  denial: "ignore" | "fail" = "ignore",
 ): Promise<{ url: string; capabilities: Capabilities } | null> {
   const record = await serverRecord(stateDir, expectedUrl);
   if (!record) return null;
   const result = await probeServer(record, timeoutMs);
+  if (result.kind === "denied" && denial === "fail") throw new CliError(localAuthenticationFailure);
   return result.kind === "verified" && result.capabilities
     ? { url: record.url, capabilities: result.capabilities }
     : null;

@@ -83,8 +83,9 @@ The CLI runs in repos under review: treat them as hostile.
   change nothing. A local server that is down is not an error: `publish`, `wait`, `feedback`,
   `reply` and `mcp` then work on the state directory's database directly and never start a server.
   Only `recense` with no arguments and the service start one.
-- A wait (`recense wait`, MCP `wait_for_review`) that loses its server (a dropped or refused
-  connection, no proven local server, a hub's 502, 503 or 504) retries with jittered backoff until
-  its timeout and proves a local server again each time. A local server still lost after 30 s
-  moves it to direct mode; a hub still lost at the timeout ends it with the hub's line.
+- A wait (`recense wait`, MCP `wait_for_review`) that loses a local server or an https hub (a
+  dropped, cut or refused connection, no proven local server, a hub's 502, 503 or 504; never
+  EACCES or EPERM) retries with jittered backoff until its timeout and proves a local server again
+  each time. A local server still lost after 30 s moves it to direct mode; a hub still lost at the
+  timeout ends it with the hub's line.
 - `recense wait` confirms a delivery only after its stdout has flushed.

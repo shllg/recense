@@ -2,18 +2,7 @@ import { MAX_TAKE_WAIT_SECONDS, WaitResult } from "@recense/contract";
 import type { Io } from "../../main.ts";
 import { stateFolderWritable } from "../../state/files.ts";
 import { confirmDirect, takeDirect } from "../direct/index.ts";
-import {
-  apiRequest,
-  CliConnectionError,
-  CliError,
-  CliHttpError,
-  CliServerLostError,
-  CliSignalExit,
-  CliUnansweredError,
-  CliUsageError,
-  jsonLine,
-  printJson,
-} from "../http.ts";
+import { apiRequest, CliError, CliSignalExit, CliUsageError, isServerLost, jsonLine, printJson } from "../http.ts";
 import { binnedError, deletedError, movedError } from "../moved.ts";
 import { pause } from "../pause.ts";
 import {
@@ -23,7 +12,7 @@ import {
   saveFeedback,
   verifySavedFeedback,
 } from "../save-feedback.ts";
-import { discover } from "../server-client.ts";
+import { discoverCapabilities } from "../server-client.ts";
 import { type HttpTarget, resolveTarget, type Target } from "../target.ts";
 
 export const RETRY_FIRST_MS = 500;
@@ -41,13 +30,11 @@ function parseFeedback(value: unknown, reviewId: string): WaitResult {
 }
 
 function serverLost(error: unknown, target: HttpTarget, stateDir: string): boolean {
-  const lost =
-    target.via === "local"
-      ? error instanceof CliServerLostError
-      : error instanceof CliConnectionError ||
-        (error instanceof CliUnansweredError && error.status === 0) ||
-        (error instanceof CliHttpError && [502, 503, 504].includes(error.status));
-  return lost && stateFolderWritable(stateDir);
+  return (
+    isServerLost(error) &&
+    (target.via === "local" || new URL(target.url).protocol === "https:") &&
+    stateFolderWritable(stateDir)
+  );
 }
 
 function backoff(attempt: number): number {
@@ -65,6 +52,13 @@ export async function takeFeedback(
   const start = performance.now();
   const deadline = start + timeoutSeconds * 1000;
   const elapsedSeconds = () => Math.floor((performance.now() - start) / 1000);
+  let nextProgress = MAX_TAKE_WAIT_SECONDS;
+  const reportProgress = async () => {
+    const elapsed = elapsedSeconds();
+    if (elapsed < nextProgress) return;
+    nextProgress = elapsed - (elapsed % MAX_TAKE_WAIT_SECONDS) + MAX_TAKE_WAIT_SECONDS;
+    await options.progress?.(elapsed);
+  };
   const direct = async (seconds: number, signal?: AbortSignal) => {
     const answer = await takeDirect(stateDir, reviewId, seconds, {
       ...options,
@@ -84,19 +78,20 @@ export async function takeFeedback(
     do {
       options.signal?.throwIfAborted();
       if (current.via === "local" && lostSince !== undefined) {
-        if (performance.now() - lostSince >= LOCAL_GRACE_MS) {
+        const found = await discoverCapabilities(stateDir, 5000, undefined, "fail");
+        if (found) current = { ...current, url: found.url };
+        else if (performance.now() - lostSince >= LOCAL_GRACE_MS) {
           const remainingSeconds = (deadline - performance.now()) / 1000;
           if (remainingSeconds <= 0) break;
           if (options.signal) return await direct(remainingSeconds, options.signal);
           return await withSignals((signal) => direct(remainingSeconds, signal));
         }
-        const found = await discover(stateDir, 5000);
-        if (found) current = { ...current, url: found.url };
       }
       const roundStart = performance.now();
       const remaining = Math.max(0, (deadline - roundStart) / 1000);
       if (timeoutSeconds > 0 && remaining < 0.05) {
         await pause(remaining * 1000, options.signal);
+        await reportProgress();
         break;
       }
       const waitSeconds = Math.min(MAX_TAKE_WAIT_SECONDS, remaining);
@@ -116,11 +111,13 @@ export async function takeFeedback(
       } catch (error) {
         options.signal?.throwIfAborted();
         if (timeoutSeconds <= 0 || !serverLost(error, current, stateDir)) throw error;
-        const now = performance.now();
-        lostSince ??= now;
+        lostSince ??= performance.now();
         lastLost = error;
+        await reportProgress();
+        const now = performance.now();
         const graceLeft = current.via === "local" ? lostSince + LOCAL_GRACE_MS - now : Infinity;
-        await pause(Math.min(backoff(attempt++), deadline - now, graceLeft), options.signal);
+        await pause(Math.min(backoff(attempt++), deadline - now, graceLeft > 0 ? graceLeft : Infinity), options.signal);
+        await reportProgress();
         continue;
       }
       lostSince = undefined;
@@ -130,7 +127,7 @@ export async function takeFeedback(
       const result = parseFeedback(answer, reviewId);
       if (result.kind !== "pending") return { result, target: current };
       await pause(Math.min(deadline, roundStart + waitSeconds * 1000) - performance.now(), options.signal);
-      if (waitSeconds === MAX_TAKE_WAIT_SECONDS) await options.progress?.(elapsedSeconds());
+      await reportProgress();
     } while (performance.now() < deadline);
     if (current.via === "hub" && lastLost !== undefined) throw lastLost;
     return {
