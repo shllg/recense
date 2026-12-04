@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { DoneView, InboxList, LIMITS } from "@recense/contract";
 import { sql } from "drizzle-orm";
@@ -260,6 +261,18 @@ test("Done includes active approvals and excludes open, grouped, binned, moved a
   const other = await list({}, "foreign");
   expect(other.items.map(({ id }) => id)).toEqual([foreign.id]);
   expect(other.projects).toEqual(["Foreign"]);
+});
+
+test("docs name the moved local copy exception when an item stays in Settings → Done", async () => {
+  for (const file of ["docs/api.md", "docs/usage.md"]) {
+    const doc = await readFile(new URL(`../../../../../${file}`, import.meta.url), "utf8");
+    const sentences = doc.replace(/\s+/g, " ").split(/[.!?] /);
+    const promises = sentences.filter(
+      (sentence) => sentence.includes("Settings → Done") && /\b(stays in|still available in)\b/i.test(sentence),
+    );
+    expect(promises.length, file).toBeGreaterThan(0);
+    for (const sentence of promises) expect(sentence, file).toMatch(/moved local cop/i);
+  }
 });
 
 test("Done rejects malformed queries and requires read scope", async () => {

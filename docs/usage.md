@@ -336,7 +336,8 @@ the same groups as a desktop.
 Choose “Move to group…” in a review's or doc's ⋯ menu to keep it in a named group, with its own
 section between Snoozed and Done. Rename or delete a group from the group's ⋯ menu.
 Deleting a group makes its items eligible for the usual inbox sections. An unpinned item
-that has left Active and aged out of Done is still available in Settings → Done.
+that has left Active and aged out of Done is still available in Settings → Done unless it is a
+moved local copy.
 
 Choose “Pin” in a review's or doc's ⋯ menu, or “Pin or unpin the review” in the command palette
 (Shift+P), to keep it in Pinned at the top of the inbox. A new pin joins at the bottom of Pinned.

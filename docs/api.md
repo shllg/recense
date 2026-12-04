@@ -999,9 +999,10 @@ since this field was added, it falls back to its repository row's name unless th
 `activeUntil` gives the end of the approval window for an ungrouped approval in inbox Active.
 Other ungrouped inbox rows carry null. When an ungrouped approval leaves Active, it qualifies
 for inbox Done if its last change is inside the Done window or it has a live pin.
-Otherwise it leaves the inbox and stays in Settings → Done. The server sends no event when the
-approval window ends. A client estimates the server's clock from `serverTime` and the time
-elapsed since the response and refetches when `activeUntil` passes on that clock.
+Otherwise it leaves the inbox. It stays in Settings → Done unless it is a moved local copy.
+The server sends no event when the approval window ends. A client estimates the server's clock
+from `serverTime` and the time elapsed since the response and refetches when `activeUntil` passes
+on that clock.
 The approval time is recorded when the review is approved; a later comment, reply or Send does
 not move it. A new revision clears it when it reopens the review. A review approved before this
 version or copied in by attach has no approval time. An ungrouped approval like this skips
@@ -2880,9 +2881,9 @@ Capabilities lists the features `review-lifecycle` and `review-bin`.
   viewed marks stay. A moved review is `409 review_moved`; a review already in the bin is
   `409 review_in_bin`. Returns 204; emits `bin` (its `revision` is the newest). Nothing leaves the
   bin on its own: no timer or purge removes a binned review.
-- `POST /reviews/:id/restore` clears `binnedAt` and nothing else. The review's state, windows, pins
-  and row caps determine where it appears. A review that is not in the bin is `409 invalid_state`.
-  Returns 204; emits `restore`.
+- `POST /reviews/:id/restore` clears `binnedAt` and nothing else. The review's group membership,
+  state, windows, pins and row caps determine where it appears. A review that is not in the bin
+  is `409 invalid_state`. Returns 204; emits `restore`.
 - `GET /bin` returns `BinView = { items: BinItem[], total: number, more: boolean, version: string }` with
   `BinItem = { id, title, machine, binnedAt }`. `machine` is the name of the review's origin
   instance. Items run in `binnedAt` descending, `id` ascending order, at most `binItems` (200)
