@@ -8,7 +8,6 @@ import {
   type UnmatchedQuote,
 } from "@recense/contract";
 import {
-  blockHash,
   cleanDocTitle,
   type DocLinks,
   decodeText,
@@ -22,6 +21,7 @@ import { yieldToLoop } from "../pacing.ts";
 import { WorkTimeout } from "./executor.ts";
 import { IMAGE_HEAD_BYTES, type ImageSize } from "./image-size.ts";
 import { checkPublishSignal } from "./lifecycle.ts";
+import { docChangePrefix } from "./source-parts.ts";
 import {
   chargeHtmlParts as chargeHtmlPartCount,
   type HtmlPartBudget,
@@ -125,7 +125,7 @@ export async function renderRevision(
     if (metadataBytes > LIMITS.renderedBytesPerRevision) throw new ApiError("too_large");
     (source ? sourceMetadata : metadata).set(file.path, doc);
     if (format === "html" && doc.parts !== undefined) {
-      const prefix = `doc-${await blockHash(file.path)}-`;
+      const prefix = await docChangePrefix(file.path);
       htmlParts.set(
         file.path,
         doc.parts.map((hash) => `${prefix}${hash}`),
@@ -269,7 +269,7 @@ export async function renderRevision(
     }
   };
   const sourceCounts = new Map<string, { lines: number; bytes: number }>();
-  const sourceHashes = new Map<string, ArrayBuffer>();
+  const sourceHashes = new Map<string, { hashes: ArrayBuffer; view: "joined" | "divergent" | "alone" }>();
   const sourceCache = new Map<string, { blob: string; linesBytes: number; count: number; ids: ArrayBuffer } | null>();
   const renderSource = sourceRenderer(execute, read, { docs, repoUrl: input.repoUrl, mediaByDoc, imageSizes, signal });
   let sourceLines = 0;
@@ -366,8 +366,10 @@ export async function renderRevision(
           blob = await put(stored);
         }
         sourceBlobs.set(file.path, blob);
-        if (keep && output.ids.byteLength && (twin || !renderedDocs.has(file.path)))
-          sourceHashes.set(file.path, output.ids);
+        if (keep) {
+          const view = twin ? "joined" : renderedDocs.has(file.path) ? "divergent" : "alone";
+          sourceHashes.set(file.path, { hashes: output.ids, view });
+        }
         if (!keep) key = sourceCacheKey(file.path, language, file.newBlob, highlight, false);
         sourceCache.set(key, {
           blob,

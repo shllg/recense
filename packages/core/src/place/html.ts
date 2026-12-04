@@ -14,6 +14,8 @@ type TextEnds = WeakMap<DefaultTreeAdapterTypes.TextNode, number>;
 // parse5 coalesces text on either side of ignored closing tags. Its combined location can
 // include the tags and later whitespace. Record the end of each nonblank token as it is inserted.
 function textEndLocations(ends: TextEnds): Partial<typeof defaultTreeAdapter> {
+  // normalizeText collapses Unicode White_Space and trims the BOM as well.
+  const nonblank = /[^\p{White_Space}\uFEFF]/u;
   let inserted = "";
   return {
     insertText(parent, text) {
@@ -26,11 +28,12 @@ function textEndLocations(ends: TextEnds): Partial<typeof defaultTreeAdapter> {
     },
     setNodeSourceCodeLocation(node, location) {
       defaultTreeAdapter.setNodeSourceCodeLocation(node, location);
-      if (location && defaultTreeAdapter.isTextNode(node) && /\S/u.test(inserted)) ends.set(node, location.endOffset);
+      if (location && defaultTreeAdapter.isTextNode(node) && nonblank.test(inserted))
+        ends.set(node, location.endOffset);
     },
     updateNodeSourceCodeLocation(node, location) {
       defaultTreeAdapter.updateNodeSourceCodeLocation(node, location);
-      if (location.endOffset !== undefined && defaultTreeAdapter.isTextNode(node) && /\S/u.test(inserted))
+      if (location.endOffset !== undefined && defaultTreeAdapter.isTextNode(node) && nonblank.test(inserted))
         ends.set(node, location.endOffset);
     },
   };

@@ -67,22 +67,25 @@ export async function htmlPartHashes(tree: DefaultTreeAdapterTypes.Document | nu
   return hashes;
 }
 
-/** An implicitly closed element ends with its last child that occupies source, including
- * an explicit child end tag. Generated wrappers can contain children with real locations. */
-function contentEnd(
-  node: DefaultTreeAdapterTypes.ChildNode,
-  textEnds: WeakMap<DefaultTreeAdapterTypes.TextNode, number>,
-): number | undefined {
-  if (defaultTreeAdapter.isTextNode(node)) return textEnds.get(node);
-  if (!defaultTreeAdapter.isElementNode(node)) return node.sourceCodeLocation?.endOffset;
-  const loc = node.sourceCodeLocation;
-  if (loc?.endTag) return loc.endTag.endOffset;
-  for (let i = node.childNodes.length - 1; i >= 0; i--) {
-    const child = node.childNodes[i];
-    const end = child && contentEnd(child, textEnds);
-    if (end !== undefined) return end;
-  }
-  return loc?.startTag?.endOffset;
+/** An implicit end follows the last text-bearing descendant, including its explicit closing tag. */
+function contentEnds(textEnds: WeakMap<DefaultTreeAdapterTypes.TextNode, number>) {
+  const ends = new WeakMap<DefaultTreeAdapterTypes.ChildNode, number | null>();
+  return function contentEnd(node: DefaultTreeAdapterTypes.ChildNode): number | null {
+    const cached = ends.get(node);
+    if (cached !== undefined) return cached;
+    let end: number | null = null;
+    if (defaultTreeAdapter.isTextNode(node)) end = textEnds.get(node) ?? null;
+    else if (defaultTreeAdapter.isElementNode(node) && !omitted.has(node.tagName)) {
+      const children = defaultTreeAdapter.getChildNodes(node);
+      for (let i = children.length - 1; i >= 0 && end === null; i--) {
+        const child = children[i];
+        if (child) end = contentEnd(child);
+      }
+      if (end !== null) end = node.sourceCodeLocation?.endTag?.endOffset ?? end;
+    }
+    ends.set(node, end);
+    return end;
+  };
 }
 
 export async function htmlSourceParts(
@@ -97,13 +100,14 @@ export async function htmlSourceParts(
   const textEnds = new WeakMap<DefaultTreeAdapterTypes.TextNode, number>();
   const tree = parseDocHtml(source, undefined, textEnds);
   if (!tree) throw new Error("HTML source has no usable tree");
+  const contentEnd = contentEnds(textEnds);
   const parts: SourcePart[] = [];
   let count = 0;
   for await (const { hash, element } of hashedParts(tree)) {
     if (++count > maxCount) continue;
     const loc = element.sourceCodeLocation;
-    const end = contentEnd(element, textEnds);
-    if (!loc || end === undefined) throw new Error("HTML part has no source location");
+    const end = loc?.endTag?.endOffset ?? contentEnd(element);
+    if (!loc || end === null) throw new Error("HTML part has no source location");
     parts.push({ hash, start: originalLine(loc.startOffset), end: originalLine(end - 1) });
   }
   if (count > maxCount) throw new SourcePartOverflow(count);

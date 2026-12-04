@@ -1,10 +1,12 @@
 import { BlockId, LIMITS } from "@recense/contract";
 import { defaultTreeAdapter } from "parse5";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { applyHtmlLook, stripHtmlLook } from "./html-look-file.ts";
 import { htmlPartHashes, htmlPartTexts, htmlSourceParts } from "./html-parts.ts";
-import { docNodes, parseDocHtml } from "./place/html.ts";
+import * as html from "./place/html.ts";
 import { blockHash } from "./render/hash.ts";
+
+const { docNodes, parseDocHtml } = html;
 
 test.each([
   ["<ul><li><p>Nested paragraph</p></li></ul>", ["Nested paragraph"]],
@@ -103,6 +105,47 @@ test("an unclosed parent ends with its nested child's last content", async () =>
     { hash: await blockHash("Parent"), start: 2, end: 5 },
     { hash: await blockHash("Child inline & text"), start: 3, end: 5 },
   ]);
+});
+
+test.each(["script", "style", "template", "noscript"])(
+  "an unclosed paragraph ends before a trailing %s and comment",
+  async (tag) => {
+    const source = ["<body>", "<p>Para", `<${tag}>`, "ignored", "text", `</${tag}>`, "<!-- note -->", "</body>"].join(
+      "\n",
+    );
+    expect(await htmlSourceParts(source)).toEqual([{ hash: await blockHash("Para"), start: 2, end: 2 }]);
+  },
+);
+
+test("empty inline elements and wrappers around omitted text do not extend an implicit end", async () => {
+  const source = '<p>Para\n<span><script>throw 1</script></span>\n<img src=x onerror="throw 2">\n<span>\u0085</span>';
+  expect(await htmlSourceParts(source)).toEqual([{ hash: await blockHash("Para"), start: 1, end: 1 }]);
+});
+
+test("deeply nested implicit ends share one subtree walk per element", async () => {
+  const labels = Array.from({ length: 128 }, (_, i) => `Part ${i}`);
+  const source = labels.map((label) => `<div>${label}`).join("\n");
+  const expected = await Promise.all(
+    labels.map(async (label, i) => ({
+      hash: await blockHash(label),
+      start: i + 1,
+      end: labels.length,
+    })),
+  );
+  const children = vi.spyOn(defaultTreeAdapter, "getChildNodes");
+  const parse = vi.spyOn(html, "parseDocHtml").mockImplementation((...args) => {
+    const tree = parseDocHtml(...args);
+    children.mockClear(); // Count range lookups after parse5 has built the tree.
+    return tree;
+  });
+  try {
+    expect(await htmlSourceParts(source)).toEqual(expected);
+    expect(children).toHaveBeenCalledTimes(labels.length);
+    expect(new Set(children.mock.calls.map(([node]) => node)).size).toBe(labels.length);
+  } finally {
+    parse.mockRestore();
+    children.mockRestore();
+  }
 });
 
 test("the source walk stops at the same nonempty part cap as the rendered walk", async () => {

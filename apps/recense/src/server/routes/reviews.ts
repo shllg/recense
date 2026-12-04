@@ -14,7 +14,7 @@ import {
   type ThreadView,
   wireHtmlLook,
 } from "@recense/contract";
-import { blockHash, topicDigest } from "@recense/core";
+import { topicDigest } from "@recense/core";
 import {
   and,
   asc,
@@ -71,7 +71,7 @@ import type { AppEnv } from "../auth/principal.ts";
 import { ApiError } from "../http/errors.ts";
 import { MEDIA_TYPES } from "../media.ts";
 import { noteView } from "../publish/notes.ts";
-import { divergentSourcePaths, sourceChanges, storedSourceParts } from "../publish/source-parts.ts";
+import { divergentSourcePaths, docChangePrefix, sourceChanges, storedSourceParts } from "../publish/source-parts.ts";
 import { type FileSetting, readFileSetting, readSettings } from "../settings.ts";
 import { commentHtml } from "./comment-html.ts";
 
@@ -550,22 +550,23 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
       const content = SourceContent.safeParse(stored);
       const lines = content.success ? content.data.lines : [];
       const parts =
-        content.success && !divergent.has(file.path) && docViewOf({ path: file.path }) === "rendered"
-          ? storedSourceParts(stored)
-          : undefined;
+        content.success && docViewOf({ path: file.path }) === "rendered" ? storedSourceParts(stored) : undefined;
+      const changes = parts
+        ? sourceChanges(parts, await docChangePrefix(file.path, divergent.has(file.path)), changedById, lines)
+        : undefined;
       docs.push({
         path: file.path,
         kind: "source",
         ...(file.title ? { title: file.title } : {}),
         language: content.success ? content.data.language : "text",
         lines,
-        ...(parts ? { changes: sourceChanges(parts, `doc-${await blockHash(file.path)}-`, changedById, lines) } : {}),
+        ...(changes ? { changes } : {}),
         ...(!content.success ? { unrendered: true } : {}),
       });
     } else if (file.mediaType === "text/html") {
       let changes: HtmlDocChanges | undefined;
       if (file.parts !== null) {
-        const prefix = `doc-${await blockHash(file.path)}-`;
+        const prefix = await docChangePrefix(file.path);
         const marks: HtmlDocChanges["marks"] = [];
         for (const [index, hash] of file.parts.entries()) {
           const revision = changedById.get(prefix + hash);

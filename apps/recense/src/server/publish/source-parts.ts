@@ -1,7 +1,11 @@
 import { LIMITS, type SourceContent, type SourceDocChanges } from "@recense/contract";
-import type { SourcePart } from "@recense/core";
+import { blockHash, type SourcePart } from "@recense/core";
 
 type DocRow = { role: string; mediaType: string; path: string; newBlob: string | null };
+
+export async function docChangePrefix(path: string, divergentSource = false): Promise<string> {
+  return `doc-${await blockHash(divergentSource ? `${path}\0source` : path)}-`;
+}
 
 /** A source row can share change IDs only with a rendering of the same input. */
 export function divergentSourcePaths(rows: readonly DocRow[]): Set<string> {
@@ -88,25 +92,27 @@ export function sourceChanges(
 ): SourceDocChanges {
   const marks: SourceDocChanges = [];
   if (!changed.size || !parts.length) return marks;
-  const sorted = parts.toSorted((a, b) => a.start - b.start);
+  const sorted: (LinePart & { start: number })[] = [];
+  for (const { start, end, hash } of parts) {
+    const revision = changed.get(prefix + hash);
+    if (revision != null) sorted.push({ start, end, span: end - start, revision });
+  }
+  sorted.sort((a, b) => a.start - b.start);
   const active: LinePart[] = [];
   let next = 0;
   let run: SourceDocChanges[number] | undefined;
   for (const [index, tokens] of lines.entries()) {
     const line = index + 1;
-    while (sorted[next]?.start === line) {
-      const part = sorted[next++] as SourcePart;
-      pushPart(active, { end: part.end, span: part.end - part.start, revision: changed.get(prefix + part.hash) ?? 0 });
-    }
+    while (sorted[next]?.start === line) pushPart(active, sorted[next++] as LinePart);
     while (active[0] && active[0].end < line) popPart(active);
     const inner = active[0];
-    if (inner?.revision) {
+    if (inner) {
       if (run?.revision === inner.revision) run.end = line;
       else {
         run = { start: line, end: line, revision: inner.revision };
         marks.push(run);
       }
-    } else if (run && (inner || tokens.some((token) => /\S/u.test(token.text)))) run = undefined;
+    } else if (run && tokens.some((token) => /\S/u.test(token.text))) run = undefined;
     if (!inner && next === sorted.length) break;
   }
   return marks;

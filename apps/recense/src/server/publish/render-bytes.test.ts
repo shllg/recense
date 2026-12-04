@@ -426,6 +426,17 @@ test("cached HTML source aliases charge per row and store only lines after overf
   expect(htmlParts).toMatchObject({ count: 2, exhausted: true });
 });
 
+test.each(["alone", "joined", "divergent"])(
+  "keeps an empty hash list for a %s source view with parts",
+  async (view) => {
+    const doc = { path: "page.html", text: "<!-- empty -->" };
+    const rendered = view === "alone" ? [] : [{ ...doc, text: view === "joined" ? doc.text : "<p>Rendered</p>" }];
+    const { result, stored } = await renderDocs([{ ...doc, view: "source" }, ...rendered]);
+    expect(stored(doc.path).parts).toEqual([]);
+    expect(result.sourceHashes.get(doc.path)).toEqual({ view, hashes: new ArrayBuffer(0) });
+  },
+);
+
 test("the largest stored source part uses at most 55 JSON bytes including its separator", async () => {
   const { LIMITS: limits } = await vi.importActual<typeof import("@recense/contract")>("@recense/contract");
   const { stored } = await renderDocs([{ path: "a.md", text: "A", view: "source" }]);

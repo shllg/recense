@@ -1130,22 +1130,29 @@ A Markdown or HTML doc shown as source optionally includes
 `changes: { start: number, end: number, revision: number }[]`. Each mark covers an inclusive
 range of 1-based source lines.
 Source marks follow changed text parts, so edits confined to link targets, link definitions, attributes or markup the sanitizer drops leave lines unmarked.
-Each line takes the newest change among the smallest parts covering it and stays unmarked when none changed.
+A changed part marks every line it covers, including lines shared with unchanged children or siblings.
+Where changed parts overlap, the smallest line range supplies the revision. Ties use the newest revision.
 Consecutive lines marked with the same revision form one mark, which may span uncovered whitespace-only lines between them.
-An empty `changes` array means no line is marked, either because no part changed or because an unknown baseline suppressed marks.
-A source view omits `changes` when it lacks stored parts or its input blob differs from the rendered view at that path in the same revision.
+An empty `changes` array means no stored part matches a change under the view's current ID prefix in the change window.
+This includes the first revision, unchanged parts and changes suppressed by an unknown baseline.
+A source view omits `changes` when it lacks stored parts.
 Source docs charge their metadata and lines-only JSON to `renderedBytesPerRevision` and, on import, `importRenderedBytes`.
 Source lines and parts consume no additional `blocksPerRevision` budget.
 Each stored source part uses at most 55 JSON bytes including its array separator.
-Rendered and source views share the change ID `doc-<blockHash(path)>-<part hash>`.
-A path's baseline combines its previous revision's rendered Markdown block IDs, stored HTML part IDs and stored source part IDs.
-A source row whose blob differs from its rendered twin contributes neither current IDs nor a baseline row.
-A previous rendered HTML row without stored parts has unknown IDs.
-A previous Markdown or HTML source row has unknown IDs if its stored rendering is missing, unreadable or has no parts.
-Another previous row at the same path with the same input blob and known IDs covers that unknown row.
-An uncovered unknown row suppresses all new marks for that path in the next revision.
-Otherwise, from revision 2, each current ID absent from the baseline is recorded once, including every ID of a newly added path.
-`changedBlocks` lists changed IDs from the writeup and both doc views in the change window, including source-only changes.
+The rendered view of path `P` records changes under `doc-<blockHash(P)>-<part hash>`.
+A source view with the same input blob shares the rendered view's changes. A source view alone uses the same prefix.
+A source view whose input blob differs from the rendered view at that path in the same revision uses
+`doc-<blockHash(P + "\0source")>-<part hash>`, where `\0` is a NUL character.
+If the source view changes prefix inside the change window, it shows only changes recorded under its current prefix.
+
+From revision 2, a view that records changes compares part hashes against its own row in the previous revision.
+If that row is absent, it uses the other view's previous row at the same path. Every hash changes at a newly added path.
+A rendered HTML baseline without stored parts has unknown hashes. A source baseline has unknown hashes if its
+stored rendering is missing, unreadable or lacks parts. An unknown baseline can use the other previous row's
+known hashes when the input blobs match. Otherwise the view using that baseline records no changes.
+Each hash absent from the baseline is recorded under the view's current prefix, once per revision.
+`changedBlocks` lists changes to the writeup and both doc views
+in the window, including divergent source IDs that match no rendered block.
 `links`, `repoUrl` and `issueRefs` are the revision's publish-level fields (see "Links and repoUrl" below);
 all three are optional in the view, and revisions published before they existed omit them.
 `RenderedWriteup.area?: WriteupArea` is the plain-text area, with whitespace collapsed and trimmed.

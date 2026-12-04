@@ -51,7 +51,7 @@ import {
 } from "@recense/core";
 import { type ImageSize, imageSize } from "./image-size.ts";
 import { matchNoteQuotes, type QuoteMatch } from "./note-quotes.ts";
-import { storedSourceParts } from "./source-parts.ts";
+import { docChangePrefix, storedSourceParts } from "./source-parts.ts";
 import { renderSourceWork, type SourceResult, type SourceWork } from "./source-work.ts";
 
 /** One comment's rendered HTML is at most this many characters; a larger one is null. */
@@ -67,6 +67,7 @@ export type ChangeDoc = {
   previous: { newBlob: string | null; format: "doc" | "html" | "source"; bytes?: ArrayBuffer }[];
   nextIds?: ArrayBuffer;
   sourceHashes?: ArrayBuffer;
+  divergentSource?: boolean;
 };
 export type Work =
   | { kind: "diff-counts"; old: ArrayBuffer | null; next: ArrayBuffer | null }
@@ -194,19 +195,26 @@ const parse = (bytes: ArrayBuffer, format: "writeup" | "doc"): Block[] => {
 export function packIds(ids: string[]): ArrayBuffer {
   return new TextEncoder().encode(ids.join("\n")).buffer;
 }
-function previousDocIds(row: ChangeDoc["previous"][number], prefix: string): string[] | undefined {
+function previousHashes(row: ChangeDoc["previous"][number], prefix: string): Set<string> | undefined {
+  if (row.format === "doc")
+    return new Set(row.bytes && parse(row.bytes, "doc").map((block) => block.id.slice(prefix.length)));
   if (!row.bytes) return;
-  if (row.format === "doc") return parse(row.bytes, "doc").map((block) => block.id);
-  if (row.format === "html")
-    return decode(row.bytes)
-      .split("\n")
-      .filter(Boolean)
-      .map((hash) => prefix + hash);
+  if (row.format === "html") return new Set(decode(row.bytes).split("\n").filter(Boolean));
   try {
-    return storedSourceParts(JSON.parse(decode(row.bytes)))?.map(({ hash }) => prefix + hash);
+    const parts = storedSourceParts(JSON.parse(decode(row.bytes)));
+    if (parts) return new Set(parts.map(({ hash }) => hash));
   } catch {
     return undefined;
   }
+}
+
+type PreviousView = { blob: string | null; hashes?: Set<string> };
+const emptyBaseline: ReadonlySet<string> = new Set();
+
+function baseline(own?: PreviousView, other?: PreviousView): ReadonlySet<string> | undefined {
+  if (!own) return other ? other.hashes : emptyBaseline;
+  if (own.hashes) return own.hashes;
+  if (own.blob && own.blob === other?.blob) return other.hashes;
 }
 
 async function changedIds(work: Extract<Work, { kind: "changed" }>) {
@@ -214,23 +222,27 @@ async function changedIds(work: Extract<Work, { kind: "changed" }>) {
   const writeup = new Set(work.previousWriteup ? parse(work.previousWriteup, "writeup").map((block) => block.id) : []);
   for (const id of decode(work.nextWriteup).split("\n")) if (id && !writeup.has(id)) changed.add(id);
   for (const doc of work.docs) {
-    const prefix = `doc-${await blockHash(doc.path)}-`;
-    const baseline = new Set<string>();
-    const known = new Set<string>();
-    const unknown = new Set<string | null>();
+    const prefix = await docChangePrefix(doc.path);
+    let rendered: PreviousView | undefined;
+    let source: PreviousView | undefined;
     for (const row of doc.previous) {
-      const ids = previousDocIds(row, prefix);
-      if (ids === undefined) unknown.add(row.newBlob);
-      else {
-        if (row.newBlob) known.add(row.newBlob);
-        for (const id of ids) baseline.add(id);
-      }
+      const view = { blob: row.newBlob, hashes: previousHashes(row, prefix) };
+      if (row.format === "source") source = view;
+      else rendered = view;
     }
-    if ([...unknown].some((blob) => !blob || !known.has(blob))) continue;
-    if (doc.nextIds) for (const id of decode(doc.nextIds).split("\n")) if (id && !baseline.has(id)) changed.add(id);
-    if (doc.sourceHashes)
+    if (doc.nextIds) {
+      const before = baseline(rendered, source);
+      if (before)
+        for (const id of decode(doc.nextIds).split("\n"))
+          if (id && !before.has(id.slice(prefix.length))) changed.add(id);
+    }
+    if (doc.sourceHashes) {
+      const before = baseline(source, rendered);
+      if (!before) continue;
+      const sourcePrefix = doc.divergentSource ? await docChangePrefix(doc.path, true) : prefix;
       for (const hash of decode(doc.sourceHashes).split("\n"))
-        if (hash && !baseline.has(prefix + hash)) changed.add(prefix + hash);
+        if (hash && !before.has(hash)) changed.add(sourcePrefix + hash);
+    }
   }
   // JSON strings separated by newlines let the server insert bounded batches without escaping per ID.
   return new TextEncoder().encode(Array.from(changed, (id) => JSON.stringify(id)).join("\n")).buffer;

@@ -57,10 +57,13 @@ async function publish(
     "agent",
   );
 }
-async function view(id: string, seq: number) {
-  const response = await f.request(`/reviews/${id}/revisions/${seq}`, "GET");
+async function view(id: string, seq: number, fixture = f) {
+  const response = await fixture.request(`/reviews/${id}/revisions/${seq}`, "GET");
   expect(response.status).toBe(200);
   return RevisionView.parse(await response.json());
+}
+async function changeId(path: string, text: string, divergent = false) {
+  return `doc-${await blockHash(divergent ? `${path}\0source` : path)}-${await blockHash(text)}`;
 }
 async function exportReview(reviewId: string) {
   const exported = await f.db.query((q) =>
@@ -224,7 +227,8 @@ it.each([false, true])("tracks changes after a source parts timeout (also render
 it("an unknown divergent source leaves the rendered edit marked", async () => {
   const path = "guide.md";
   f.deps.publishExecutor = (work) => {
-    if (work.kind === "source" && work.parts) throw new WorkTimeout();
+    if (work.kind === "source" && work.parts && new TextDecoder().decode(work.source) === "Unknown source.")
+      throw new WorkTimeout();
     return executeWork(work);
   };
   const first = PublishResponse.parse(
@@ -235,9 +239,18 @@ it("an unknown divergent source leaves the rendered edit marked", async () => {
       ])
     ).json(),
   );
-  expect((await publish([{ path, text: "Edited." }])).status).toBe(200);
+  expect(
+    (
+      await publish([
+        { path, text: "Edited." },
+        { path, view: "source", text: "New source." },
+      ])
+    ).status,
+  ).toBe(200);
   const blockId = `doc-${await blockHash(path)}-${await blockHash("Edited.")}`;
-  expect((await view(first.reviewId, 2)).changedBlocks).toEqual([{ blockId, revision: 2 }]);
+  const revision = await view(first.reviewId, 2);
+  expect(revision.changedBlocks).toEqual([{ blockId, revision: 2 }]);
+  expect(revision.docs[1]).toHaveProperty("changes", []);
   expect(await importedChangeIds(first.reviewId)).toEqual([blockId]);
 });
 
@@ -255,15 +268,54 @@ it("a source view added after a rendered edit shows the revision that changed th
   expect(revision.changedBlocks).toEqual([{ blockId: rendered.blocks[1]?.id, revision: 2 }]);
 });
 
-it("marks the rendered edit and omits changes on its divergent source view", async () => {
+it("marks the rendered edit while its divergent source stays unchanged", async () => {
   const source = { path: "guide.md", text: "Source only.", view: "source" as const };
   const first = PublishResponse.parse(await (await publish([{ path: source.path, text: "A" }, source])).json());
   expect((await publish([{ path: source.path, text: "B" }, source])).status).toBe(200);
   const revision = await view(first.reviewId, 2);
-  expect(revision.docs[1]).not.toHaveProperty("changes");
+  expect(revision.docs[1]).toHaveProperty("changes", []);
   expect(revision.changedBlocks).toEqual([
     { blockId: `doc-${await blockHash(source.path)}-${await blockHash("B")}`, revision: 2 },
   ]);
+  expect(await importedChangeIds(first.reviewId)).toEqual(revision.changedBlocks.map(({ blockId }) => blockId));
+});
+
+it.each(["A", "B"])("a source-only %s uses the previous divergent source B as its baseline", async (text) => {
+  const path = "guide.md";
+  const source = { path, view: "source" as const, text: "B" };
+  const first = PublishResponse.parse(await (await publish([{ path, text: "A" }, source])).json());
+  expect((await publish([{ ...source, text }])).status).toBe(200);
+  const revision = await view(first.reviewId, 2);
+  const ids = text === "A" ? [await changeId(path, text)] : [];
+  expect(revision.docs[0]).toHaveProperty("changes", text === "A" ? [{ start: 1, end: 1, revision: 2 }] : []);
+  expect(revision.changedBlocks).toEqual(ids.map((blockId) => ({ blockId, revision: 2 })));
+  expect(await importedChangeIds(first.reviewId)).toEqual(ids);
+});
+
+it("records edits to two divergent source paths once each in publish and import", async () => {
+  const paths = ["first.html", "second.html"];
+  const entries = (source: string) =>
+    paths.flatMap((path) => [
+      { path, text: "<p>Edited</p><p>Rendered</p>" },
+      { path, view: "source" as const, text: `<p>${source}</p>` },
+    ]);
+  const first = PublishResponse.parse(await (await publish(entries("Before"))).json());
+  expect((await publish(entries("Edited"))).status).toBe(200);
+  const ids = await Promise.all(paths.map((path) => changeId(path, "Edited", true)));
+  const hub = await mailboxFixture();
+  try {
+    await importReview(hub, await exportReview(first.reviewId));
+    for (const fixture of [f, hub]) {
+      const revision = await view(first.reviewId, 2, fixture);
+      expect(revision.changedBlocks).toEqual(ids.toSorted().map((blockId) => ({ blockId, revision: 2 })));
+      for (const doc of revision.docs) {
+        if (doc.kind === "html") expect(doc.changes).toEqual({ parts: 2, marks: [] });
+        else expect(doc).toHaveProperty("changes", [{ start: 1, end: 1, revision: 2 }]);
+      }
+    }
+  } finally {
+    await hub.cleanup();
+  }
 });
 
 it("marks a rendered paragraph repeated from the previous divergent source", async () => {
@@ -285,11 +337,33 @@ it("marks a rendered paragraph repeated from the previous divergent source", asy
     ).status,
   ).toBe(200);
   const revision = await view(first.reviewId, 2);
-  const blockId = `doc-${await blockHash(path)}-${await blockHash("Repeated.")}`;
-  expect(revision.changedBlocks).toEqual([{ blockId, revision: 2 }]);
+  const blockId = await changeId(path, "Repeated.");
+  const ids = [blockId, await changeId(path, "New source.", true)].sort();
+  expect(revision.changedBlocks).toEqual(ids.map((blockId) => ({ blockId, revision: 2 })));
   expect(revision.docs[0]).toMatchObject({ kind: "markdown", blocks: [{ id: blockId }] });
-  expect(revision.docs[1]).not.toHaveProperty("changes");
-  expect(await importedChangeIds(first.reviewId)).toEqual([blockId]);
+  expect(revision.docs[1]).toHaveProperty("changes", [{ start: 1, end: 1, revision: 2 }]);
+  expect((await importedChangeIds(first.reviewId)).sort()).toEqual(ids);
+});
+
+it("records both views of a new divergent path including repeated parts", async () => {
+  const path = "added.html";
+  const first = PublishResponse.parse(await (await publish([])).json());
+  const text = "<p>Same</p>\n<p>Same</p>";
+  expect(
+    (
+      await publish([
+        { path, text },
+        { path, view: "source", text: `${text}\n` },
+      ])
+    ).status,
+  ).toBe(200);
+  const revision = await view(first.reviewId, 2);
+  const ids = (await Promise.all([changeId(path, "Same"), changeId(path, "Same", true)]))
+    .flatMap((id) => [id, `${id}-2`])
+    .sort();
+  expect(revision.changedBlocks).toEqual(ids.map((blockId) => ({ blockId, revision: 2 })));
+  expect(revision.docs[1]).toHaveProperty("changes", [{ start: 1, end: 2, revision: 2 }]);
+  expect((await importedChangeIds(first.reviewId)).sort()).toEqual(ids);
 });
 
 it("restores window marks when a divergent source matches the rendered text again", async () => {
@@ -298,18 +372,23 @@ it("restores window marks when a divergent source matches the rendered text agai
     { path, view: "source" as const, text: source },
     { path, text: rendered },
   ];
-  const before = "<p>Fixed</p>\n<p>Before</p>";
-  const after = "<p>Fixed</p>\n<p>After</p>";
-  const first = PublishResponse.parse(await (await publish(entries(before, before))).json());
-  expect((await publish(entries(after, "<p>Different</p>"))).status).toBe(200);
-  expect((await view(first.reviewId, 2)).docs[0]).not.toHaveProperty("changes");
+  const before = "<p>Fixed</p>\n<p>Before</p>\n<p>Stable</p>";
+  const after = "<p>Fixed</p>\n<p>After</p>\n<p>Stable</p>";
+  const first = PublishResponse.parse(await (await publish(entries(before, "<p>After</p>"))).json());
+  expect((await publish(entries(after, "<p>After</p>\n<p>Fixed</p>"))).status).toBe(200);
+  const divergent = await view(first.reviewId, 2);
+  expect(divergent.docs[0]).toHaveProperty("changes", [{ start: 2, end: 2, revision: 2 }]);
   expect((await publish(entries(after, after))).status).toBe(200);
   const revision = await view(first.reviewId, 3);
   expect(revision.docs[0]).toHaveProperty("changes", [{ start: 2, end: 2, revision: 2 }]);
-  expect(revision.docs[1]).toHaveProperty("changes", { parts: 2, marks: [{ index: 1, revision: 2 }] });
-  expect(revision.changedBlocks).toEqual([
-    { blockId: `doc-${await blockHash(path)}-${await blockHash("After")}`, revision: 2 },
-  ]);
+  expect(revision.docs[1]).toHaveProperty("changes", { parts: 3, marks: [{ index: 1, revision: 2 }] });
+  const ids = [await changeId(path, "After"), await changeId(path, "Fixed", true)].sort();
+  expect(revision.changedBlocks).toEqual(ids.map((blockId) => ({ blockId, revision: 2 })));
+  expect((await publish(entries(after, `${after}\n`))).status).toBe(200);
+  const apart = await view(first.reviewId, 4);
+  expect(apart.docs[0]).toHaveProperty("changes", [{ start: 1, end: 1, revision: 2 }]);
+  expect(apart.changedBlocks).toEqual(revision.changedBlocks);
+  expect((await importedChangeIds(first.reviewId)).sort()).toEqual(ids);
 });
 
 it.each(["guide.md", "guide.html"])(
@@ -410,6 +489,22 @@ it("joins sibling HTML marks across a blank line and keeps the inner revision on
   const response = await f.request(`/reviews/${first.reviewId}/revisions/3`, "GET");
   expect(await response.json()).not.toHaveProperty("docs.0.parts");
 });
+
+it.each([
+  { name: "middle paragraph", html: "<p>First</p><p>Before\ncontinued</p><p>Last</p>", index: 1 },
+  { name: "parent list item", html: "<ul><li>Before<ul><li>First</li>\n<li>Last</li></ul></li></ul>", index: 0 },
+  { name: "parent div", html: "<div>Before<p>First</p>\n<p>Last</p></div>", index: 0 },
+])("a changed $name marks both lines it shares with shorter unchanged parts", async ({ html, index }) => {
+  const entries = (text: string) => {
+    const doc = { path: "page.html", text };
+    return [doc, { ...doc, view: "source" as const }];
+  };
+  const first = PublishResponse.parse(await (await publish(entries(html))).json());
+  expect((await publish(entries(html.replace("Before", "After")))).status).toBe(200);
+  const revision = await view(first.reviewId, 2);
+  expect(revision.docs[0]).toHaveProperty("changes", { parts: 3, marks: [{ index, revision: 2 }] });
+  expect(revision.docs[1]).toHaveProperty("changes", [{ start: 1, end: 2, revision: 2 }]);
+});
 it.each([new Uint8Array([255]), new Uint8Array([97, 0])])("refuses non-text stored bytes", async (text) => {
   const response = await publish([{ path: "sample.ts", text }]);
   expect(response.status).toBe(400);
@@ -479,7 +574,7 @@ it.each([false, true])("carries source lines across insertion and deletion (BOM 
   expect((await view(first.reviewId, 3)).threads[0]?.placement).toEqual({ status: "unplaced", reason: "lines-gone" });
 });
 
-it("export/import round-trips both doc views and a source-lines thread across revisions", async () => {
+it("export/import round-trips divergent source marks and a source-lines thread across revisions", async () => {
   const first = PublishResponse.parse(
     await (
       await publish([
@@ -524,16 +619,14 @@ it("export/import round-trips both doc views and a source-lines thread across re
   const hub = await mailboxFixture();
   try {
     await importReview(hub, exported);
-    const revision = RevisionView.parse(
-      await (await hub.request(`/reviews/${first.reviewId}/revisions/2`, "GET")).json(),
-    );
+    const revision = await view(first.reviewId, 2, hub);
     expect(revision.docs.map((doc) => doc.kind)).toEqual(["markdown", "source", "source"]);
     const rendered = revision.docs[0];
     if (rendered?.kind !== "markdown") throw new Error("Missing rendered document");
     const paragraph = rendered.blocks.find((block) => block.text === "selected");
     expect(paragraph).toBeDefined();
     expect(revision.changedBlocks).toContainEqual({ blockId: paragraph?.id, revision: 2 });
-    expect(revision.docs[1]).not.toHaveProperty("changes");
+    expect(revision.docs[1]).toHaveProperty("changes", [{ start: 2, end: 3, revision: 2 }]);
     const original = await view(first.reviewId, 2);
     expect(revision.changedBlocks).toEqual(original.changedBlocks);
     expect(revision.docs.filter((doc) => doc.kind === "source")).toEqual(

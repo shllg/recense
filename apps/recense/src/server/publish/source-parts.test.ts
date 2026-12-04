@@ -25,12 +25,19 @@ test("only interior blank lines join marks of the same revision", () => {
   ]);
 });
 
-test.each(["child", "unchanged"])("the innermost %s part owns its lines inside a changed parent", (hash) => {
-  const parts = [part(hash, 2, 3), part("parent", 1, 4)];
+test("the changed child keeps its own revision inside a changed parent", () => {
+  const parts = [part("child", 2, 3), part("parent", 1, 4)];
   expect(sourceChanges(parts, prefix, changed, lines("parent", "child", "child", "parent"))).toEqual([
     { start: 1, end: 1, revision: 2 },
-    ...(hash === "child" ? [{ start: 2, end: 3, revision: 3 }] : []),
+    { start: 2, end: 3, revision: 3 },
     { start: 4, end: 4, revision: 2 },
+  ]);
+});
+
+test("a changed parent marks every line of an unchanged child", () => {
+  const parts = [part("unchanged", 2, 3), part("parent", 1, 4)];
+  expect(sourceChanges(parts, prefix, changed, lines("parent", "child", "child", "parent"))).toEqual([
+    { start: 1, end: 4, revision: 2 },
   ]);
 });
 

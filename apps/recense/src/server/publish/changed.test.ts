@@ -27,7 +27,7 @@ test.each([
             { format: "source", bytes: new TextEncoder().encode("{").buffer, newBlob: "same" },
             { format: "html", bytes: packIds([]), newBlob: knownBlob },
           ],
-          nextIds: packIds([id]),
+          sourceHashes: packIds(["bbbbbbbb"]),
         },
       ],
     });
@@ -35,6 +35,35 @@ test.each([
     expect(new TextDecoder().decode(result.bytes)).toBe(expected ? JSON.stringify(id) : "");
   },
 );
+
+test.each(["same", "different"])("unknown HTML uses known source hashes only for the same input (%s)", async (blob) => {
+  const path = "page.html";
+  const prefix = `doc-${await blockHash(path)}-`;
+  const source = { lines: [[]], parts: [{ hash: "aaaaaaaa", start: 1, end: 1 }] };
+  const result = await executeWork({
+    kind: "changed",
+    nextWriteup: packIds([]),
+    docs: [
+      {
+        path,
+        previous: [
+          { format: "html", newBlob: "same" },
+          { format: "source", bytes: new TextEncoder().encode(JSON.stringify(source)).buffer, newBlob: blob },
+        ],
+        nextIds: packIds([`${prefix}aaaaaaaa`, `${prefix}bbbbbbbb`]),
+        sourceHashes: packIds(["aaaaaaaa", "bbbbbbbb"]),
+        divergentSource: true,
+      },
+    ],
+  });
+  if (result.kind !== "changed") throw new Error("wrong result");
+  const sourceId = `doc-${await blockHash(`${path}\0source`)}-bbbbbbbb`;
+  const ids = new TextDecoder()
+    .decode(result.bytes)
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(ids).toEqual(blob === "same" ? [`${prefix}bbbbbbbb`, sourceId] : [sourceId]);
+});
 
 test("changed IDs exclude previous writeup and doc IDs, deduplicate new IDs and transfer only packed bytes", async () => {
   const execute = workerExecutor();
