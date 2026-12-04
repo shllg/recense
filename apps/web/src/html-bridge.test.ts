@@ -2323,11 +2323,6 @@ test("a passage jump marks and centres the unique quote and clears its own highl
     expect(b.highlights.get("recense-jump").range.toString()).toBe("seeds");
     expect(scroll).toHaveBeenCalledWith({ block: "center" });
     expect(scroll.mock.instances[0]).toBe(b.window.document.querySelector("p"));
-    expect(
-      b.replaceSync.mock.calls.some(
-        ([css]) => css.includes("@layer recense") && css.includes("::highlight(recense-jump)"),
-      ),
-    ).toBe(true);
     expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
     b.message({ type: "recense:jump-clear" });
     expect(b.highlights.has("recense-jump")).toBe(false);
@@ -2340,6 +2335,19 @@ test("a passage jump marks and centres the unique quote and clears its own highl
       expect(b.highlights.has("recense-jump")).toBe(false);
     }
     expect(clobbered).not.toHaveBeenCalled();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("the passage jump sheet uses the dark pair only under a dark root", async () => {
+  const b = bridge("<p>seeds</p>");
+  try {
+    b.message({ type: "recense:jump", quote: "seeds", prefix: "", suffix: "" });
+    expect(b.replaceSync.mock.calls.map(([css]) => css.replace(/\s+/g, " ").trim())).toEqual([
+      "@layer recense { ::highlight(recense-jump) { background-color: #cbd5e1; color: #17212d; } " +
+        ':root[data-theme="dark"] ::highlight(recense-jump) { background-color: #475569; color: #f8fafc; } }',
+    ]);
   } finally {
     await b.window.happyDOM.close();
   }

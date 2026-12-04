@@ -248,7 +248,10 @@ function paint(name: string, css: string, marks: Range[]) {
   dom(window.HighlightRegistry.prototype, "set", CSS.highlights, name, new Highlight(...marks));
 }
 
-const jumpCss = "@layer recense { ::highlight(recense-jump) { background-color: #cbd5e1; color: #17212d; } }";
+const jumpCss = `@layer recense {
+  ::highlight(recense-jump) { background-color: #cbd5e1; color: #17212d; }
+  :root[data-theme="dark"] ::highlight(recense-jump) { background-color: #475569; color: #f8fafc; }
+}`;
 function setJump(range: Range | null) {
   jumpRange = range;
   paint("recense-jump", jumpCss, range ? [range] : []);

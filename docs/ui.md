@@ -441,7 +441,8 @@ Below 768 px; check at 390×844.
   names the count and the revision.
 - Phone paragraphs have no gutter comment icon or ⋯ menu. Tap a paragraph or a Markdown heading to pick it, or select text. The comment
   bar takes the Send bar's place, quotes the passage, and offers Cancel, Copy link and Comment with a fixed
-  minimum button height of 44 px at every density. With a keyboard, Tab through intervening links
+  minimum button height of 44 px at every density. Copy link is icon-only with the accessible name "Copy link".
+  With a keyboard, Tab through intervening links
   and controls to Comment and press Enter. Focus entering a field, form, thread popover or open
   overlay in the app ends the offer and brings back the Send bar.
 - A new comment's composer opens in a bottom sheet; a reply stays inline. Bottom sheets sit above

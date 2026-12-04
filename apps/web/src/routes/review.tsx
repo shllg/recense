@@ -56,6 +56,7 @@ import type { MenuOrigin } from "../components/ui/menu-origin.ts";
 import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
 import { Tooltip } from "../components/ui/Tooltip.tsx";
+import { cn } from "../components/ui/utils.ts";
 import { type CodeFocus, resolveCodeFocus, sameCodeFocus } from "../lib/code-focus.ts";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
 import { claimDraft } from "../lib/composer-owner.ts";
@@ -1138,7 +1139,14 @@ function LoadedReview({
                 />
               )}
               {(landing.note || landing.reserve) && (
-                <div className={landing.note ? undefined : "invisible"} aria-hidden={landing.note ? undefined : true}>
+                <div
+                  className={cn(
+                    "shrink-0 border-b border-line-1 bg-surface px-4",
+                    layout === "phone" ? "py-3" : "py-2",
+                    !landing.note && "invisible",
+                  )}
+                  aria-hidden={landing.note ? undefined : true}
+                >
                   <Banner tone="info" onDismiss={landing.dismiss}>
                     {landing.note ?? landing.reserve}
                   </Banner>
