@@ -17,6 +17,7 @@ import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { loadReadingPosition, saveReadingPosition } from "../../lib/reading-position.ts";
 import { paragraphHint, parseShortcut, shortcutHint } from "../../lib/shortcuts.ts";
 import { pickedTheme, themeColors, useResolvedTheme, useThemeState } from "../../lib/theme.ts";
+import type { PassageJump } from "../../lib/use-link-landing.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { Composer } from "../threads/Composer.tsx";
@@ -44,6 +45,7 @@ export function HtmlDocFrame({
   changes,
   navigation,
   docNavigation,
+  jump,
   onNavigate,
   composerOpen = false,
   headings = [],
@@ -63,6 +65,7 @@ export function HtmlDocFrame({
   colorScheme?: "light";
   navigation?: HtmlNavigation;
   docNavigation?: DocNavigation;
+  jump?: PassageJump;
   onNavigate?: (navigation: DocNavigation) => void;
   composerOpen?: boolean;
   headings?: readonly DocHeading[];
@@ -118,6 +121,9 @@ export function HtmlDocFrame({
   const [away, setAway] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [src, setSrc] = useState(() => frameSrc());
+  const passage = jump?.path === path ? jump : undefined;
+  const sentJump = useRef<PassageJump>(undefined);
+  const awaitingJump = useRef<PassageJump>(undefined);
   const readyNow = useRef(false);
   const repoSent = useRef(false);
   const [ready, setReady] = useState(0);
@@ -144,6 +150,7 @@ export function HtmlDocFrame({
       gone.current = false;
       readyNow.current = false;
       repoSent.current = false;
+      sentJump.current = awaitingJump.current = undefined;
     }
   }, []);
   useEffect(() => {
@@ -199,6 +206,19 @@ export function HtmlDocFrame({
   const post = useCallback((message: ParentToFrame) => {
     if (readyNow.current && !gone.current) frame.current?.contentWindow?.postMessage(message, "*");
   }, []);
+  const postJump = useCallback(() => {
+    if (!readyNow.current || gone.current || !frame.current?.contentWindow || sentJump.current === passage) return;
+    if (passage) {
+      // Replies carry only a boolean. Finish the previous request before sending a different passage.
+      if (awaitingJump.current) return;
+      awaitingJump.current = passage;
+      const { quote, prefix, suffix } = passage;
+      post({ type: "recense:jump", quote, prefix, suffix });
+    } else {
+      post({ type: "recense:jump-clear" });
+    }
+    sentJump.current = passage;
+  }, [passage, post]);
   const retireSelection = useCallback(() => {
     dismiss();
     post({ type: "recense:clear-selection" });
@@ -255,6 +275,12 @@ export function HtmlDocFrame({
         }
         readyNow.current = true;
         setReady((value) => value + 1);
+      } else if (parsed.data.type === "recense:jumped") {
+        const pending = awaitingJump.current;
+        if (!readyNow.current || !pending) return;
+        awaitingJump.current = undefined;
+        if (pending === passage && sentJump.current === passage) pending.onResult(parsed.data.found);
+        postJump();
       } else if (parsed.data.type === "recense:issue") {
         if (readyNow.current && checkedRepoUrl)
           window.open(
@@ -337,6 +363,8 @@ export function HtmlDocFrame({
     path,
     contentUrl,
     checkedRepoUrl,
+    passage,
+    postJump,
     images,
     composing,
     commentsOpen,
@@ -393,7 +421,7 @@ export function HtmlDocFrame({
     if (ready && !gone.current) post({ type: "recense:docs", paths: JSON.parse(paths) });
   }, [ready, paths, post]);
   useEffect(() => {
-    if (readOnly || !ready || gone.current || !reading) return;
+    if (readOnly || !ready || gone.current || !reading || passage) return;
     const currentWindow = frame.current?.contentWindow ?? null;
     const previous = handledPosition.current;
     if (previous?.reading === reading && previous.window === currentWindow) return;
@@ -437,7 +465,7 @@ export function HtmlDocFrame({
       setGeneration((value) => value + 1);
     }
     if (!navigation && !docNavigation) reading.entry.positions.set(reading.key, null);
-  }, [readOnly, ready, reading, headings, navigation, docNavigation, post, frameSrc]);
+  }, [readOnly, ready, reading, headings, navigation, docNavigation, post, frameSrc, passage]);
   useEffect(() => {
     setShow(navigation);
   }, [navigation]);
@@ -455,6 +483,9 @@ export function HtmlDocFrame({
     frame.current?.contentWindow?.postMessage({ type: "recense:scroll", threadId: show.threadId }, "*");
     lastScroll.current = show;
   }, [ready, show, placed, reading]);
+  useEffect(() => {
+    if (ready) postJump();
+  }, [ready, postJump]);
   const close = () => {
     setFormTarget(null);
     dismiss();

@@ -44,7 +44,7 @@ import {
   scroll,
   scrollTo,
 } from "./position.ts";
-import { clearSelection, highlight, ranges } from "./selection.ts";
+import { clearJump, clearSelection, highlight, jump, ranges } from "./selection.ts";
 import { theme } from "./theme.ts";
 
 addLayoutFallback();
@@ -88,6 +88,8 @@ listen(window, "message", (event) => {
     syncStop();
   } else if (data.type === "recense:commenting") commenting(data);
   else if (data.type === "recense:theme") theme(data);
+  else if (data.type === "recense:jump") jump(data);
+  else if (data.type === "recense:jump-clear" && Object.keys(data).length === 1) clearJump();
   else if (data.type === "recense:goto") goTo(data);
   else if (data.type === "recense:repo") linkIssues(data);
   else if (data.type === "recense:docs" && Array.isArray(data.paths)) {

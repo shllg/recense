@@ -1,6 +1,17 @@
 import { type DocSpanTarget, type HtmlSpanTarget, ReviewLinkSearch, type WriteupSpanTarget } from "@recense/contract";
 import type { RegisteredRouter } from "@tanstack/react-router";
 import type { ToastMessage } from "../components/ui/Toast.tsx";
+import type { ReviewSearch } from "../router.tsx";
+
+export function leaveReviewSpot({
+  from: _from,
+  quote: _quote,
+  prefix: _prefix,
+  suffix: _suffix,
+  ...search
+}: ReviewSearch) {
+  return search;
+}
 
 export type ReviewLinkSpot =
   | Pick<WriteupSpanTarget, "kind" | "blockId">

@@ -255,7 +255,9 @@ included, needs the owner's approval.
   36 px `--bg-sunken` head with the target in `--type-path` and a state pill; a 3 px left bar in
   `--thread-open` (draft or unsent), `--border-strong` (open), `--thread-sent` or `--thread-answered`.
   A resolved card has no bar. Hover uses a `--border-strong` edge, a 3 px `--bg-hover` ring and `--shadow-2`.
-  A jump target (`data-jump`) uses the same edge with a 3 px `--bg-active` ring.
+  A jump target (`data-jump`) uses the same edge with a 3 px `--bg-active` ring. A linked block
+  gets a neutral tint, extending through its section for a heading. An older link names its
+  revision in a dismissible note, which also explains a fallback or a missing spot.
   The composer has an `--accent` edge. A card with focus inside has a `--border-focus` edge and a 3 px `--accent-tint-2` ring.
   A card fills its column and never widens it; Split stays 50/50.
 - Inbox sections: Pinned (open at start, above Active), Active (open at start, foldable),
@@ -437,7 +439,7 @@ Below 768 px; check at 390×844.
 - The Send bar sits above the tabs: unsent count and revision, Approve and Send at `lg`. Send
   opens the bottom sheet "Send feedback": mode cards, instructions and a full-width button that
   names the count and the revision.
-- Tap a paragraph or a Markdown heading to pick it, or select text. The comment
+- Phone paragraphs have no gutter comment icon or ⋯ menu. Tap a paragraph or a Markdown heading to pick it, or select text. The comment
   bar takes the Send bar's place, quotes the passage, and offers Cancel, Copy link and Comment with a fixed
   minimum button height of 44 px at every density. With a keyboard, Tab through intervening links
   and controls to Comment and press Enter. Focus entering a field, form, thread popover or open

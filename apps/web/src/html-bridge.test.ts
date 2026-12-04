@@ -2307,3 +2307,62 @@ test("a clipped paragraph keeps surrogate pairs with the suffix and ignores shad
     await b.window.happyDOM.close();
   }
 });
+
+test("a passage jump marks and centres the unique quote and clears its own highlight", async () => {
+  const scroll = vi.fn();
+  const b = bridge("<body><p>dry seeds grow</p><p>seeds</p></body>", true, (window) => {
+    vi.spyOn(window.Element.prototype, "scrollIntoView").mockImplementation(scroll);
+  });
+  const clobbered = vi.fn();
+  Object.defineProperty(b.window.Element.prototype, "scrollIntoView", { configurable: true, value: clobbered });
+  Object.defineProperties(b.highlights, { set: { value: clobbered }, delete: { value: clobbered } });
+  const jump = { type: "recense:jump", quote: "seeds", prefix: "dry ", suffix: " grow" };
+  try {
+    b.message({ type: "recense:highlight", anchors: [{ ...jump, threadId: "one" }] });
+    b.message(jump);
+    expect(b.highlights.get("recense-jump").range.toString()).toBe("seeds");
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+    expect(scroll.mock.instances[0]).toBe(b.window.document.querySelector("p"));
+    expect(
+      b.replaceSync.mock.calls.some(
+        ([css]) => css.includes("@layer recense") && css.includes("::highlight(recense-jump)"),
+      ),
+    ).toBe(true);
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
+    b.message({ type: "recense:jump-clear" });
+    expect(b.highlights.has("recense-jump")).toBe(false);
+    expect(b.highlights.has("recense-quotes")).toBe(true);
+    for (const quote of ["seeds", "absent"]) {
+      b.message(jump);
+      b.post.mockClear();
+      b.message({ ...jump, quote, prefix: "", suffix: "" });
+      expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: false }, "*");
+      expect(b.highlights.has("recense-jump")).toBe(false);
+    }
+    expect(clobbered).not.toHaveBeenCalled();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("invalid passage anchors and foreign jump requests receive no answer", async () => {
+  const b = bridge("<body><p>seeds</p></body>");
+  const jump = { type: "recense:jump", quote: "seeds", prefix: "", suffix: "" };
+  try {
+    b.post.mockClear();
+    for (const change of [
+      { quote: "" },
+      { quote: 4 },
+      { quote: "x".repeat(2001) },
+      { prefix: "x".repeat(33) },
+      { suffix: "x".repeat(33) },
+    ])
+      b.message({ ...jump, ...change });
+    b.message({ type: "recense:jump", quote: "seeds", prefix: "" });
+    b.message(jump, null);
+    expect(b.post.mock.calls.filter(([data]) => data.type === "recense:jumped")).toHaveLength(0);
+    expect(b.highlights.size).toBe(0);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});

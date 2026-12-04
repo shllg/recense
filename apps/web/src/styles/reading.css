@@ -913,6 +913,17 @@
       0 0 0 4px var(--bg-reading-card),
       0 0 0 5px var(--border-1);
   }
+  .em-reading-block[data-jump] {
+    background: var(--bg-active);
+    box-shadow: 0 0 0 4px var(--bg-active);
+  }
+  .em-reading-block[data-jump] + .em-reading-block[data-jump]::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--reading-block-gap)) -4px 100%;
+    background: var(--bg-active);
+    pointer-events: none;
+  }
   .em-reading-block[data-picked] {
     background: color-mix(in oklch, var(--fg-reading) 5%, transparent);
   }

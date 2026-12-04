@@ -48,6 +48,7 @@ import { SendBar } from "../components/send/SendBar.tsx";
 import { threadCounts } from "../components/status/ThreadStateBadge.tsx";
 import { Composer } from "../components/threads/Composer.tsx";
 import { ThreadList } from "../components/threads/ThreadList.tsx";
+import { Banner } from "../components/ui/Banner.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Dialog } from "../components/ui/Dialog.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -71,9 +72,11 @@ import { openingView } from "../lib/opening-view.ts";
 import { focusReadingTarget } from "../lib/reading-focus.ts";
 import { readingPositionKey } from "../lib/reading-position.ts";
 import { revealReadingTarget } from "../lib/reading-reveal.ts";
+import { leaveReviewSpot } from "../lib/review-link.ts";
 import { ignoreShortcut } from "../lib/shortcuts.ts";
 import { useDownloadTheme } from "../lib/theme.ts";
 import { TopicProgress, useTopicFoldDefaults } from "../lib/topic-folds.ts";
+import { type PassageJump, useLinkLanding } from "../lib/use-link-landing.ts";
 import {
   captureReadingPosition,
   type IntentState,
@@ -100,6 +103,7 @@ function Reading({
   tab,
   onResume,
   htmlNavigation,
+  jump,
   composingPath,
   resumedBlockId,
   activeThreadId,
@@ -130,6 +134,7 @@ function Reading({
   tab: string;
   onResume: (draft: SavedDraft) => void;
   htmlNavigation?: HtmlNavigation;
+  jump?: PassageJump;
   composingPath?: string;
   resumedBlockId?: string;
   activeThreadId?: string;
@@ -209,6 +214,7 @@ function Reading({
         back={back}
         onOpenDoc={onOpenDoc}
         navigation={htmlNavigation}
+        jump={jump}
         composingPath={composingPath}
         resumedBlockId={resumedBlockId}
       />
@@ -282,6 +288,10 @@ function resolveOpenDoc(
   openingDoc: string | undefined,
   docsVisible: boolean,
 ) {
+  if (search.tab === "docs" && search.doc && (search.quote !== undefined || intent.elementId.startsWith("block-")))
+    return revision.docs.find(
+      (doc) => doc.path === search.doc && doc.kind === (search.quote !== undefined ? "html" : "markdown"),
+    );
   const selected = findDoc(revision.docs, search.doc, search.view);
   if (selected) return selected;
   if (search.doc !== undefined) return undefined;
@@ -342,6 +352,14 @@ function LoadedReview({
   const [initialRevision] = useState(review.newestRevision);
   const seq = search.rev ?? initialRevision;
   const query = useQuery(revisionQuery(review.id, seq));
+  const landing = useLinkLanding(
+    review.id,
+    query.data,
+    Math.max(published, review.newestRevision),
+    search,
+    hash,
+    isOwnLocation ? location?.href : undefined,
+  );
   const { mutate: markViewed } = useViewedMutation(review.id);
   const topicFolds = useTopicFoldDefaults(review.id, query.data);
   const viewedErrors = useViewedErrors(review.id);
@@ -529,7 +547,7 @@ function LoadedReview({
         ? /^(0|[1-9]\d*)$/.test(currentIntent.headingId) && openDoc.headings?.[Number(currentIntent.headingId)]
         : openDoc.kind === "markdown" && openDoc.headings?.some((heading) => heading.id === currentIntent.headingId)));
   const setRevision = (rev: number) => {
-    void navigate({ search: { ...search, tab, rev } });
+    void navigate({ search: { ...leaveReviewSpot(search), tab, rev } });
   };
   const [requested, setRequested] = useState<PendingReadingIntent | null>(null);
   const [threadJump, setThreadJump] = useState<ThreadJump & { navigation: string }>();
@@ -568,7 +586,8 @@ function LoadedReview({
     };
   }, [currentIntent, requested, restoreEntry, trail.entry]);
   const navigateReading = useCallback(
-    (next: ReviewSearch, nextHash = "", replace = false) => {
+    (destination: ReviewSearch, nextHash = "", replace = false) => {
+      const next = leaveReviewSpot(destination);
       // A repeated Resume or link click is a new intent even when the URL is unchanged.
       setRequested({ ...readingIntent(next, nextHash, next.rev ?? initialRevision), token: {}, jumpThread: true });
       void navigate({ search: next, hash: nextHash, replace });
@@ -578,7 +597,11 @@ function LoadedReview({
   const onNote = useCallback(
     (id: string) =>
       navigateReading(
-        { ...search, tab: paneMode === "tabs" || layout === "phone" ? "diff" : "writeup", thread: undefined },
+        {
+          ...search,
+          tab: paneMode === "tabs" || layout === "phone" ? "diff" : "writeup",
+          thread: undefined,
+        },
         `diff-note-${id}`,
       ),
     [navigateReading, search, paneMode, layout],
@@ -600,6 +623,8 @@ function LoadedReview({
       return;
     const url = new URL(link.href);
     if (url.origin !== window.location.origin || url.pathname !== `/r/${encodeURIComponent(review.id)}`) return;
+    // A copied spot link carries its own revision and router-encoded passage.
+    if (url.searchParams.has("from") || url.searchParams.has("quote")) return;
     const next = validateReviewSearch(Object.fromEntries(url.searchParams));
     const modified = event.button === 1 || event.metaKey || event.ctrlKey || event.shiftKey;
     if (modified && next.tab !== "docs") return;
@@ -680,7 +705,13 @@ function LoadedReview({
     if (draft.target.kind === "html-span") {
       setResumed({ ...draft, tab: "docs" });
       navigateReading(
-        { ...search, tab: "docs", doc: draft.target.path, view: docView(undefined, search.view), thread: undefined },
+        {
+          ...search,
+          tab: "docs",
+          doc: draft.target.path,
+          view: docView(undefined, search.view),
+          thread: undefined,
+        },
         `html-doc-${draft.target.path}`,
       );
       return;
@@ -815,7 +846,7 @@ function LoadedReview({
           location?.kind === "source-lines" &&
           revision.docs.find((doc) => doc.kind === "source" && doc.path === location.path && !doc.unrendered);
         const next: ReviewSearch = {
-          ...search,
+          ...leaveReviewSpot(search),
           tab: placed ? "docs" : "comments",
           doc: placed ? placed.path : search.doc,
           view: placed ? "source" : search.view,
@@ -834,7 +865,7 @@ function LoadedReview({
           location?.kind === "html-span" &&
           revision.docs.some((doc) => doc.kind === "html" && doc.path === location.path);
         const next: ReviewSearch = {
-          ...search,
+          ...leaveReviewSpot(search),
           tab: placed ? "docs" : "comments",
           doc: placed ? (openDoc?.path ?? location.path) : search.doc,
           view: placed ? docView(undefined, search.view) : search.view,
@@ -891,7 +922,7 @@ function LoadedReview({
     }
     if (intent.elementId.startsWith("diff-")) {
       if (paneMode === "tabs" && hasDiff && tab !== "diff") {
-        const next = { ...search, tab: "diff" as const };
+        const next = { ...leaveReviewSpot(search), tab: "diff" as const };
         intent.navigation = readingIntent(next, hash, seq).navigation;
         replaceAddress(next, hash);
         return;
@@ -906,7 +937,8 @@ function LoadedReview({
       revealReadingTarget(element);
       element.scrollIntoView?.({ block: intent.block });
     }
-    complete(intent.jumpThread);
+    // A fallback keeps the hash across the revision change. Its landing also stops saved-position retries.
+    complete(intent.jumpThread || (search.from === seq && intent.elementId.startsWith("block-")));
     if (element.hasAttribute("data-thread-card") && element.closest(".em-source")) {
       element.tabIndex = -1;
       element.focus({ preventScroll: true });
@@ -1105,6 +1137,13 @@ function LoadedReview({
                   actionsSlot={setHeaderActions}
                 />
               )}
+              {(landing.note || landing.reserve) && (
+                <div className={landing.note ? undefined : "invisible"} aria-hidden={landing.note ? undefined : true}>
+                  <Banner tone="info" onDismiss={landing.dismiss}>
+                    {landing.note ?? landing.reserve}
+                  </Banner>
+                </div>
+              )}
             </>
           }
           reading={
@@ -1149,7 +1188,11 @@ function LoadedReview({
                         onViewed={onViewed}
                         onNavigate={(file) =>
                           navigateReading(
-                            { ...search, tab: paneMode === "tabs" ? "diff" : "files", thread: undefined },
+                            {
+                              ...search,
+                              tab: paneMode === "tabs" ? "diff" : "files",
+                              thread: undefined,
+                            },
                             `diff-file-${file.id}`,
                           )
                         }
@@ -1196,6 +1239,7 @@ function LoadedReview({
                         phone={layout === "phone"}
                         onResume={resume}
                         htmlNavigation={htmlNavigation}
+                        jump={landing.jump}
                         composingPath={resumed?.target?.kind === "html-span" ? resumed.target.path : undefined}
                         resumedBlockId={resumedBlockId}
                         onCurrentTopic={layout !== "phone" && hasDiff ? setCurrentTopic : undefined}

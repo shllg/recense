@@ -10,10 +10,10 @@ export type Diagram = {
   sourceShown?: boolean;
 };
 export const diagrams: Diagram[] = [];
-export function diagramSourceShown(diagram: Diagram, ranges: ReadonlyMap<string, Range>) {
-  return !diagram.host || Array.from(ranges.values()).some((range) => rangeCall("intersectsNode", range, diagram.pre));
+export function diagramSourceShown(diagram: Diagram, ranges: Iterable<Range>) {
+  return !diagram.host || Array.from(ranges).some((range) => rangeCall("intersectsNode", range, diagram.pre));
 }
-export function updateDiagramSource(diagram: Diagram, ranges: ReadonlyMap<string, Range>) {
+export function updateDiagramSource(diagram: Diagram, ranges: Iterable<Range>) {
   const style = styleOf(diagram.pre);
   const shown = diagramSourceShown(diagram, ranges);
   if (!shown) styleCall("setProperty", style, "display", "none", "important");

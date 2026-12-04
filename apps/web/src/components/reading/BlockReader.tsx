@@ -19,6 +19,7 @@ import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
 import { paragraphHint } from "../../lib/shortcuts.ts";
+import { useBlockJump } from "../../lib/thread-jump.ts";
 import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import type { DepthLayer } from "../../lib/writeup-sections.ts";
 import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
@@ -144,6 +145,28 @@ export function BlockReader({
   const [formTarget, setFormTarget] = useState<Target | null>(null);
   const composing = formTarget !== null;
   const phone = useLayout() === "phone";
+  const jumpId = useBlockJump();
+  const marked = useMemo(() => {
+    const ids = new Set<string>();
+    if (!jumpId) return ids;
+    const level = (block: RenderedBlock) => block.kind === "heading" && Number(/^<h([1-6])[\s>]/.exec(block.html)?.[1]);
+    for (const group of groups) {
+      let section = 0;
+      for (const block of groupBlocks(group)) {
+        if (block.id === jumpId) {
+          ids.add(block.id);
+          section = level(block) || 0;
+          if (!section) return ids;
+        } else if (section) {
+          const next = level(block);
+          if (next && next <= section) return ids;
+          ids.add(block.id);
+        }
+      }
+      if (section) break;
+    }
+    return ids;
+  }, [jumpId, groups]);
   const blocksById = useMemo(
     () =>
       new Map(
@@ -364,6 +387,7 @@ export function BlockReader({
         <Block
           key={block.id}
           block={block}
+          jump={marked.has(block.id)}
           drift={presentation === "decisions" && /^drift:/i.test(block.text.trimStart())}
           changedIn={presentation === "newInRevision" ? undefined : changes.get(block.id)}
           continuesChange={index > 0 && changes.get(blocks[index - 1]?.id ?? "") === changes.get(block.id)}

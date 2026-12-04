@@ -10,6 +10,7 @@ import {
   dom,
   localName,
   nodeType,
+  nodeValue,
   omitted,
   post,
   rangeCall,
@@ -17,11 +18,16 @@ import {
   textData,
   write,
 } from "./dom.ts";
-import { holdPosition } from "./position.ts";
+import { holdPosition, releasePin, schedulePosition } from "./position.ts";
 
 type Anchor = Partial<Record<"threadId" | "quote" | "prefix" | "suffix", unknown>>;
 export const ranges = new Map<string, Range>();
-let highlightStyle = false;
+const installedStyles = new Set<string>();
+const jumpScroll = window.Element.prototype.scrollIntoView;
+let jumpRange: Range | null = null;
+export function markedRanges() {
+  return jumpRange ? [...ranges.values(), jumpRange] : ranges.values();
+}
 
 // Map normalized UTF-16 offsets back to body text nodes without modifying the DOM.
 function model() {
@@ -200,64 +206,92 @@ export function proposeQuote(range: Range, type: "recense:pick" | "recense:ancho
   post({ type, quote, prefix, suffix });
   return type;
 }
+type Passage = { quote: string; prefix: string; suffix: string };
+function validPassage(anchor: Anchor): anchor is Anchor & Passage {
+  return (
+    !!anchor &&
+    typeof anchor.quote === "string" &&
+    anchor.quote.length > 0 &&
+    anchor.quote.length <= FRAME_LIMITS.quoteChars &&
+    typeof anchor.prefix === "string" &&
+    anchor.prefix.length <= FRAME_LIMITS.prefixSuffixChars &&
+    typeof anchor.suffix === "string" &&
+    anchor.suffix.length <= FRAME_LIMITS.prefixSuffixChars
+  );
+}
+function passageRange(value: ReturnType<typeof model>, anchor: Passage) {
+  const offset = uniqueOffset(value.text, anchor.prefix + anchor.quote + anchor.suffix);
+  if (offset < 0) return null;
+  const start = offset + anchor.prefix.length;
+  return value.range(start, start + anchor.quote.length);
+}
+function paint(name: string, css: string, marks: Range[]) {
+  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
+  if (!marks.length) {
+    dom(window.HighlightRegistry.prototype, "delete", CSS.highlights, name);
+    return;
+  }
+  if (
+    !installedStyles.has(name) &&
+    typeof CSSStyleSheet !== "undefined" &&
+    descriptor(window.Document.prototype, "adoptedStyleSheets")
+  ) {
+    try {
+      const sheet = new CSSStyleSheet();
+      dom(window.CSSStyleSheet.prototype, "replaceSync", sheet, css);
+      write(window.Document.prototype, "adoptedStyleSheets", document, [...documentValue("adoptedStyleSheets"), sheet]);
+      installedStyles.add(name);
+    } catch {
+      /* Highlight support never requires a DOM fallback. */
+    }
+  }
+  dom(window.HighlightRegistry.prototype, "set", CSS.highlights, name, new Highlight(...marks));
+}
+
+const jumpCss = "@layer recense { ::highlight(recense-jump) { background-color: #cbd5e1; color: #17212d; } }";
+function setJump(range: Range | null) {
+  jumpRange = range;
+  paint("recense-jump", jumpCss, range ? [range] : []);
+  updateSources();
+}
+export function clearJump() {
+  setJump(null);
+}
+export function jump(data: Record<string, unknown>) {
+  if (Object.keys(data).length !== 4 || !validPassage(data)) return;
+  const range = passageRange(model(), data);
+  setJump(range);
+  if (range) {
+    const node = read(window.Range.prototype, "startContainer", range);
+    const element = nodeValue("parentElement", node);
+    releasePin();
+    if (element) jumpScroll.call(element, { block: "center" });
+    schedulePosition();
+  }
+  post({ type: "recense:jumped", found: range !== null });
+}
+
 export let lastAnchors: Anchor[] | undefined;
 export function highlight(anchors: Anchor[]) {
   lastAnchors = anchors;
   ranges.clear();
-  const supported = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight !== "undefined";
-  if (supported) dom(window.HighlightRegistry.prototype, "delete", CSS.highlights, "recense-quotes");
   const value = model();
   for (const anchor of anchors) {
-    if (
-      !anchor ||
-      typeof anchor.threadId !== "string" ||
-      typeof anchor.quote !== "string" ||
-      !anchor.quote ||
-      anchor.quote.length > FRAME_LIMITS.quoteChars ||
-      typeof anchor.prefix !== "string" ||
-      anchor.prefix.length > FRAME_LIMITS.prefixSuffixChars ||
-      typeof anchor.suffix !== "string" ||
-      anchor.suffix.length > FRAME_LIMITS.prefixSuffixChars
-    )
-      continue;
-    const pattern = anchor.prefix + anchor.quote + anchor.suffix;
-    const found = uniqueOffset(value.text, pattern);
-    if (found < 0) continue;
-    const start = found + anchor.prefix.length;
-    const range = value.range(start, start + anchor.quote.length);
-    if (!range) continue;
-    ranges.set(anchor.threadId, range);
+    if (!validPassage(anchor) || typeof anchor.threadId !== "string") continue;
+    const range = passageRange(value, anchor);
+    if (range) ranges.set(anchor.threadId, range);
   }
-  if (supported && ranges.size) {
-    if (
-      !highlightStyle &&
-      typeof CSSStyleSheet !== "undefined" &&
-      descriptor(window.Document.prototype, "adoptedStyleSheets")
-    ) {
-      try {
-        const sheet = new CSSStyleSheet();
-        dom(
-          window.CSSStyleSheet.prototype,
-          "replaceSync",
-          sheet,
-          "::highlight(recense-quotes) { background-color: #fde68a; color: #171717; }",
-        );
-        write(window.Document.prototype, "adoptedStyleSheets", document, [
-          ...documentValue("adoptedStyleSheets"),
-          sheet,
-        ]);
-        highlightStyle = true;
-      } catch {
-        /* Highlight support never requires a DOM fallback. */
-      }
-    }
-    dom(window.HighlightRegistry.prototype, "set", CSS.highlights, "recense-quotes", new Highlight(...ranges.values()));
-  }
+  paint("recense-quotes", "::highlight(recense-quotes) { background-color: #fde68a; color: #171717; }", [
+    ...ranges.values(),
+  ]);
+  updateSources();
+}
+function updateSources() {
   const changed = diagrams.filter(
-    (diagram) => diagram.host && diagramSourceShown(diagram, ranges) !== diagram.sourceShown,
+    (diagram) => diagram.host && diagramSourceShown(diagram, markedRanges()) !== diagram.sourceShown,
   );
   if (changed.length)
     holdPosition(() => {
-      for (const diagram of changed) updateDiagramSource(diagram, ranges);
+      for (const diagram of changed) updateDiagramSource(diagram, markedRanges());
     });
 }

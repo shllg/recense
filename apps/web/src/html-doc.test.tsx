@@ -1909,3 +1909,61 @@ test.each(["away", "generation", "unmount"])("diagram jobs stop on content %s", 
     expect(screen.queryByTitle("HTML diagram renderer")).toBeNull();
   }
 });
+
+test("passage jumps belong to the named ready frame, with one answer per post", () => {
+  const onResult = vi.fn();
+  const jump = { ...anchor, path, onResult };
+  const content = (passage?: typeof jump) => (
+    <QueryClientProvider client={client}>
+      <HtmlDocFrame
+        reviewId={id}
+        revision={2}
+        changedBlocks={[]}
+        threads={[]}
+        path={path}
+        contentUrl={doc.contentUrl}
+        jump={passage}
+      />
+    </QueryClientProvider>
+  );
+  const view = render(content({ ...jump, path: "other.html" }));
+  function attach() {
+    const frame = frameByTitle();
+    const post = vi.fn();
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage: post } });
+    fireEvent.load(frame);
+    return {
+      frame,
+      post,
+      message: (data: unknown, source = frame.contentWindow) =>
+        fireEvent(window, new MessageEvent("message", { data, source })),
+    };
+  }
+  const first = attach();
+  const reply = { type: "recense:jumped", found: true };
+  const request = { type: "recense:jump", ...anchor };
+  first.message(reply);
+  first.message({ type: "recense:ready" });
+  expect(first.post).not.toHaveBeenCalledWith(request, "*");
+  view.rerender(content(jump));
+  expect(first.post).toHaveBeenCalledWith(request, "*");
+  first.message(reply, window);
+  first.message({ ...reply, extra: true });
+  first.message({ ...reply, found: 1 });
+  expect(onResult).not.toHaveBeenCalled();
+  first.message(reply);
+  first.message(reply);
+  expect(onResult).toHaveBeenCalledExactlyOnceWith(true);
+  fireEvent.load(first.frame);
+  fireEvent.click(screen.getByText(`Reload ${path}`));
+  const next = attach();
+  expect(next.post).not.toHaveBeenCalledWith(request, "*");
+  next.message({ type: "recense:ready" });
+  expect(next.post).toHaveBeenCalledWith(request, "*");
+  next.message(reply, first.frame.contentWindow);
+  expect(onResult).toHaveBeenCalledTimes(1);
+  view.rerender(content());
+  expect(next.post).toHaveBeenCalledWith({ type: "recense:jump-clear" }, "*");
+  next.message(reply);
+  expect(onResult).toHaveBeenCalledTimes(1);
+});

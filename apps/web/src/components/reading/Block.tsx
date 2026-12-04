@@ -35,6 +35,7 @@ function BlockChange({ revision, continues }: { revision: number; continues: boo
 export function Block({
   block,
   drift,
+  jump,
   changedIn,
   continuesChange,
   commenting,
@@ -44,6 +45,7 @@ export function Block({
 }: {
   block: RenderedBlock;
   drift?: boolean;
+  jump: boolean;
   changedIn?: number;
   continuesChange: boolean;
   commenting: boolean;
@@ -59,6 +61,7 @@ export function Block({
       data-pick-block={actions ? block.id : undefined}
       data-picked={picked ? "" : undefined}
       aria-current={picked || undefined}
+      data-jump={jump ? "" : undefined}
       data-drift={drift ? "" : undefined}
       data-commenting={commenting ? "" : undefined}
       data-change-continuation={changedIn !== undefined && continuesChange ? "" : undefined}

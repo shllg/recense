@@ -1413,6 +1413,12 @@ navigating to another doc under the current doc's key still returns 404 and trig
 Other frame messages carry ready notifications, proposed quotes, quote highlights and thread
 scroll requests; saving a comment requires the reviewer's explicit action.
 
+A passage link sends `{ type: "recense:jump", quote, prefix, suffix }` only to the linked doc's
+ready frame, with the same span limits as a selection. The bridge replaces the previous jump mark,
+highlights the quote when its context matches uniquely, centres it, and answers
+`{ type: "recense:jumped", found: boolean }`. The parent takes one answer per jump from the current
+trusted frame. Leaving the passage sends `{ type: "recense:jump-clear" }` to remove its mark.
+
 After layout on each ready, and whenever the setting changes, the parent sends
 `{ type: "recense:commenting", enabled: boolean, key, hint }`. The bridge starts disabled.
 The plain-text hint is 1 to 200 UTF-16 code units and contains no control characters.
@@ -1688,7 +1694,7 @@ the supplied width and height, and CSSOM-set `display: block; max-width: 100%; h
 Its last-set attribute is `src`, containing `data:image/svg+xml;charset=utf-8,` plus the encoded
 SVG. Later answers update only image dimensions and source. No doc attributes are copied.
 The bridge remembers the `pre`'s inline display value and priority, then hides it with
-`display: none !important` unless a current comment highlight intersects it. While a comment's
+`display: none !important` unless a comment or jump highlight intersects it. While a highlighted
 quote lies in the source, it shows below the image with its original inline display restored;
 when no highlight intersects it, it is hidden again. A null answer removes the host and restores
 display exactly, removing the property if originally absent. It never changes the `pre`'s children.

@@ -50,6 +50,8 @@ with the reviewer's session can send instructions to the waiting agent in the re
   `recense:unpick` drops a pick; `recense:clear-selection` clears both. The parent posts only
   that doc's quotes into the frame, never comment bodies. A link to another doc arrives as
   `recense:navigate`; the parent opens only a doc of the same revision, in that doc's own section.
+  `recense:jump` sends one address passage anchor to its doc's ready frame and `recense:jump-clear` drops it.
+  `recense:jumped` carries only `found`, accepted from the current trusted frame only for the parent's pending jump.
   No doc script runs, so only recense's code can send. After a load it did not cause, the parent takes
   nothing from the frame until it reloads it. `doc-navigation.md` adds `recense:goto` and
   `recense:position`.
