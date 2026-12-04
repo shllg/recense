@@ -280,7 +280,7 @@ test.each([false, true])("downloads every shown section in reading order (openin
   }
 });
 
-test("downloads revision news and Needs you before Overview when there is no stored TL;DR", async () => {
+test("downloads plain news and Needs you in stored order after Overview when there is no TL;DR", async () => {
   const html = await buildWriteupDownload({
     title: "Library catalog",
     details: { ...details, seq: 2 },
@@ -296,9 +296,9 @@ test("downloads revision news and Needs you before Overview when there is no sto
   });
   const nodes = parsed(html);
   expect(nodes.filter((el) => el.tagName === "h2").map((el) => hastText(el))).toEqual([
+    "Overview",
     "New in this revision",
     "Needs you",
-    "Overview",
   ]);
 });
 

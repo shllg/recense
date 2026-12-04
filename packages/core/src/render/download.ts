@@ -996,12 +996,7 @@ export async function buildWriteupDownload(
         ]),
       });
     }
-    groups.sort(
-      writeupOrder(
-        input.writeup.sections.map((section) => section.key),
-        openingCard,
-      ),
-    );
+    groups.sort(writeupOrder(input.writeup, openingCard));
     const result = groups.map((group) => group.node);
     if (input.diff) result.push(await diffContent(input.diff, input.topics, state, ctx));
     return result;

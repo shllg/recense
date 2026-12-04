@@ -1,5 +1,5 @@
-import { OTHER_TOPIC, WRITEUP_SECTION_KEYS, type WriteupSectionKey } from "@recense/contract";
-import { expect, test } from "vitest";
+import { OTHER_TOPIC, type RenderedWriteup, WRITEUP_SECTION_KEYS, type WriteupSectionKey } from "@recense/contract";
+import { describe, expect, test } from "vitest";
 import {
   type DepthLayer,
   FRAME_CARD,
@@ -71,23 +71,39 @@ test("only stored sections shown in the opening cards take their card's place", 
   }
 });
 
-const topicKeys = ["t-other-why", "t-other-body", "t-water-why", "t-seed-why"];
+const topicKeys = ["t-other-why", "t-other-body", "t-water-why", "t-seed-why"] as const;
 const ranks = new Map([
   ["t-seed-why", 1],
   ["t-water-why", 2],
 ]);
 
-function order(stored: string[], readerParts: string[], openingCard: boolean) {
+type SectionKey = RenderedWriteup["sections"][number]["key"];
+type CardMetadata = Pick<RenderedWriteup, "newInRevision" | "needsYou">;
+const cards = {
+  newInRevision: [{ blockIds: ["newInRevision-12345678"] }],
+  needsYou: [{ kind: "answer", blockIds: ["needsYou-12345678"] }],
+} satisfies CardMetadata;
+
+function storedSections(keys: readonly SectionKey[]): RenderedWriteup["sections"] {
+  return keys.map((key) => ({ key, label: key, topic: null, blocks: [] }));
+}
+
+function order(
+  stored: readonly SectionKey[],
+  readerParts: string[],
+  openingCard: boolean,
+  metadata: CardMetadata = {},
+) {
   // Start in reverse so a passing order cannot rely on the sequence in which groups were pushed.
   return [...stored, ...readerParts]
     .reverse()
     .map((key) => ({ key, rank: ranks.get(key) }))
-    .sort(writeupOrder(stored, openingCard))
+    .sort(writeupOrder({ sections: storedSections(stored), ...metadata }, openingCard))
     .map(({ key }) => key);
 }
 
 test("an older TL;DR after Overview anchors revision news and Needs you there", () => {
-  expect(order(["needsYou", "overview", "tldr", "newInRevision"], [], false)).toEqual([
+  expect(order(["needsYou", "overview", "tldr", "newInRevision"], [], false, cards)).toEqual([
     "overview",
     "tldr",
     "newInRevision",
@@ -96,7 +112,7 @@ test("an older TL;DR after Overview anchors revision news and Needs you there", 
 });
 
 test("a stored opening TL;DR keeps Why it matters ahead of revision news and Needs you", () => {
-  expect(order(["tldr", "needsYou", "newInRevision", "whyItMatters"], [], true)).toEqual([
+  expect(order(["tldr", "needsYou", "newInRevision", "whyItMatters"], [], true, cards)).toEqual([
     "tldr",
     "whyItMatters",
     "newInRevision",
@@ -105,7 +121,7 @@ test("a stored opening TL;DR keeps Why it matters ahead of revision news and Nee
 });
 
 test("without TL;DR revision news and Needs you open Decide before a stored Overview", () => {
-  expect(order(["overview", "needsYou", "newInRevision"], [], false)).toEqual([
+  expect(order(["overview", "needsYou", "newInRevision"], [], false, cards)).toEqual([
     "newInRevision",
     "needsYou",
     "overview",
@@ -113,7 +129,7 @@ test("without TL;DR revision news and Needs you open Decide before a stored Over
 });
 
 test("a TL;DR card without a stored TL;DR still leads Why it matters, revision news and Needs you", () => {
-  expect(order(["needsYou", "newInRevision", "whyItMatters"], ["tldr"], true)).toEqual([
+  expect(order(["needsYou", "newInRevision", "whyItMatters"], ["tldr"], true, cards)).toEqual([
     "tldr",
     "whyItMatters",
     "newInRevision",
@@ -121,8 +137,58 @@ test("a TL;DR card without a stored TL;DR still leads Why it matters, revision n
   ]);
 });
 
+describe.each([
+  {
+    name: "two plain sections",
+    metadata: {},
+    afterTldr: ["newInRevision", "needsYou"],
+    olderWithoutTldr: ["overview", "newInRevision", "needsYou"],
+  },
+  {
+    name: "only a news card",
+    metadata: { newInRevision: cards.newInRevision },
+    afterTldr: ["newInRevision", "needsYou"],
+    olderWithoutTldr: ["newInRevision", "overview", "needsYou"],
+  },
+  {
+    name: "only a Needs you card",
+    metadata: { needsYou: cards.needsYou },
+    afterTldr: ["needsYou", "newInRevision"],
+    olderWithoutTldr: ["needsYou", "overview", "newInRevision"],
+  },
+  {
+    name: "both cards",
+    metadata: cards,
+    afterTldr: ["newInRevision", "needsYou"],
+    olderWithoutTldr: ["newInRevision", "needsYou", "overview"],
+  },
+])("Decide with $name", ({ metadata, afterTldr, olderWithoutTldr }) => {
+  test("older layout with a stored TL;DR", () => {
+    expect(order(["overview", "tldr", "newInRevision", "needsYou"], [], false, metadata)).toEqual([
+      "overview",
+      "tldr",
+      ...afterTldr,
+    ]);
+  });
+
+  test("older layout without a stored TL;DR", () => {
+    expect(order(["overview", "newInRevision", "needsYou"], [], false, metadata)).toEqual(olderWithoutTldr);
+  });
+
+  test.each([true, false])("opening card with stored TL;DR=%s", (hasTldr) => {
+    const stored: SectionKey[] = ["whyItMatters", "newInRevision", "needsYou", "overview"];
+    if (hasTldr) stored.unshift("tldr");
+    expect(order(stored, hasTldr ? [] : ["tldr"], true, metadata)).toEqual([
+      "tldr",
+      "whyItMatters",
+      ...afterTldr,
+      "overview",
+    ]);
+  });
+});
+
 test("opening cards lead their sections, Deviations closes Frame before Topics, and Trail follows ranked and unranked topics", () => {
-  const stored = [
+  const stored: SectionKey[] = [
     "tldr",
     "whyItMatters",
     "newInRevision",
@@ -164,7 +230,16 @@ test("opening cards lead their sections, Deviations closes Frame before Topics, 
 });
 
 test("older writeups keep their stored introduction and put ranked topics between Frame and Trail", () => {
-  const stored = ["overview", "tldr", "newInRevision", "needsYou", "deviations", "decisions", "glossary", ...topicKeys];
+  const stored: SectionKey[] = [
+    "overview",
+    "tldr",
+    "newInRevision",
+    "needsYou",
+    "deviations",
+    "decisions",
+    "glossary",
+    ...topicKeys,
+  ];
   expect(order(stored, [TOPIC_INDEX, HIDDEN_COMMENTS_GROUP], false)).toEqual([
     "overview",
     "tldr",
@@ -183,7 +258,7 @@ test("older writeups keep their stored introduction and put ranked topics betwee
 });
 
 test("ranked and unranked topics compare antisymmetrically, including to themselves", () => {
-  const compare = writeupOrder(topicKeys, true);
+  const compare = writeupOrder({ sections: storedSections(topicKeys) }, true);
   const groups = topicKeys.map((key) => ({ key, rank: ranks.get(key) }));
   for (const a of groups) {
     for (const b of groups) {

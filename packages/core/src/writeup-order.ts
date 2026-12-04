@@ -73,17 +73,20 @@ function placeInLayer(layer: DepthLayer, part: string, rank?: number): number {
   }
 }
 
-/** The TL;DR card leads into what changed this revision, then what needs the reviewer.
- * Without a stored TL;DR, these sections open Decide. */
-export function writeupOrder(sectionKeys: readonly string[], openingCard: boolean) {
+/** Cards built from revision news and Needs you metadata follow TL;DR, or open Decide when it is absent.
+ * Plain news and Needs you sections keep their stored places. */
+export function writeupOrder(
+  writeup: Pick<RenderedWriteup, "sections" | "newInRevision" | "needsYou">,
+  openingCard: boolean,
+) {
   const positions = new Map<string, number>();
-  for (const [index, key] of sectionKeys.entries()) {
+  for (const [index, { key }] of writeup.sections.entries()) {
     if (!positions.has(key)) positions.set(key, index);
   }
   const tldr = positions.get("tldr") ?? -1;
   if (openingCard) positions.set("whyItMatters", tldr + 0.25);
-  positions.set("newInRevision", tldr + 0.5);
-  positions.set("needsYou", tldr + 0.75);
+  if (writeup.newInRevision !== undefined) positions.set("newInRevision", tldr + 0.5);
+  if (writeup.needsYou !== undefined) positions.set("needsYou", tldr + 0.75);
   type Group = { key: string; rank?: number };
   return (a: Group, b: Group): number => {
     const partA = writeupPart(a.key, openingCard);

@@ -489,7 +489,7 @@ export function Writeup({
     for (const group of groups) group.layer = writeupSectionLayer(group.key, newLayout);
     groups.sort(
       writeupOrder(
-        writeup.sections.map((section) => section.key),
+        { sections: writeup.sections, newInRevision: writeup.newInRevision, needsYou: writeup.needsYou },
         newLayout,
       ),
     );
