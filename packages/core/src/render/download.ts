@@ -3,12 +3,10 @@ import {
   HIDDEN_WRITEUP_SECTIONS,
   LIMITS,
   type NeedsYouKind,
-  OTHER_TOPIC,
   type PublishLinks,
   pubStylesheetSafe,
   type RenderedBlock,
   type RenderedWriteup,
-  SHOWN_WRITEUP_SECTION_KEYS,
   type SourceContent,
   ThemeBase,
   ThemeColor,
@@ -23,6 +21,7 @@ import { isLockfile } from "../lockfiles.ts";
 import { HTML_ELEMENT_LIMIT, parseDocHtml } from "../place/html.ts";
 import type { DownloadLook } from "../theme/download.ts";
 import { resolveTheme } from "../theme/theme.ts";
+import { rankedTopics, TOPIC_INDEX, usesOpeningCard, writeupOrder } from "../writeup-order.ts";
 import type { HtmlElement as Element, HtmlRoot as Root } from "./blocks.ts";
 import { checkedProofs } from "./checked.ts";
 import {
@@ -880,10 +879,10 @@ export async function buildWriteupDownload(
   input: PageInput & { writeup: RenderedWriteup; topics: TopicMeta[]; diff?: DownloadDiff },
 ): Promise<string> {
   const state = resolverState(input.resolveMedia, input.inlineBudget, input.pause, input.work);
-  // Revisions arrive in review order. The reserved Other topic never receives a rank.
-  const ranked = input.topics.filter((topic) => topic.slug !== OTHER_TOPIC.slug);
-  const bySlug = new Map(ranked.map((topic) => [topic.slug, topic]));
-  const groups: { key: string; node: Element }[] = [];
+  const ranked = rankedTopics(input.topics);
+  const openingCard = usesOpeningCard(input.writeup);
+  const bySlug = new Map(ranked.map((entry) => [entry.topic.slug, entry]));
+  const groups: { key: string; rank?: number; node: Element }[] = [];
   const written = new Map<string, Element>();
   const checkedLabels: Record<CheckedKind, string> = { ran: "Ran", read: "Read", reasoned: "Reasoned" };
   const needsYouLabels: Record<NeedsYouKind, string> = {
@@ -934,9 +933,9 @@ export async function buildWriteupDownload(
         groups.push({ key: section.key, node: element("section", content) });
         continue;
       }
-      const topic = section.topic ? bySlug.get(section.topic) : undefined;
+      const entry = section.topic ? bySlug.get(section.topic) : undefined;
       const content = await blocksContent(section.blocks, state, ctx);
-      if (!topic) {
+      if (!entry) {
         groups.push({
           key: section.key,
           node: element("section", [
@@ -946,6 +945,7 @@ export async function buildWriteupDownload(
         });
         continue;
       }
+      const { topic, rank } = entry;
       let group = written.get(topic.slug);
       if (!group) {
         group = element("section", [element("h2", [text(topic.title)]), element("p", [text(topic.summary)])], {
@@ -965,7 +965,7 @@ export async function buildWriteupDownload(
           );
         if (ctx) group.children.push(...(await threadCards(ctx.threads.topics.get(topic.slug), ctx)));
         written.set(topic.slug, group);
-        groups.push({ key: section.key, node: group });
+        groups.push({ key: section.key, rank, node: group });
       }
       const suffix = section.key.slice(section.key.lastIndexOf("-") + 1);
       group.children.push(
@@ -974,15 +974,13 @@ export async function buildWriteupDownload(
       );
     }
     if (ranked.length) {
-      const intro: readonly string[] = SHOWN_WRITEUP_SECTION_KEYS;
-      const index = groups.findLastIndex((group) => intro.includes(group.key)) + 1;
-      groups.splice(index, 0, {
-        key: "topics",
+      groups.push({
+        key: TOPIC_INDEX,
         node: element("section", [
           element("h2", [text("Topics")]),
           element(
             "ol",
-            ranked.map((topic, index) =>
+            ranked.map(({ topic, rank }) =>
               element(
                 "li",
                 [
@@ -991,13 +989,14 @@ export async function buildWriteupDownload(
                     : element("span", [text(topic.title)]),
                   element("p", [text(topic.summary)]),
                 ],
-                { value: String(index + 1) },
+                { value: String(rank) },
               ),
             ),
           ),
         ]),
       });
     }
+    groups.sort(writeupOrder(input.writeup, openingCard));
     const result = groups.map((group) => group.node);
     if (input.diff) result.push(await diffContent(input.diff, input.topics, state, ctx));
     return result;

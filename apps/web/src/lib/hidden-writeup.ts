@@ -2,7 +2,7 @@ import { hidesWriteupBlock, type Placement, type Target } from "@recense/contrac
 
 export { HIDDEN_WRITEUP_SECTIONS, hidesWriteupBlock } from "@recense/contract";
 
-export const HIDDEN_COMMENTS_GROUP = "hidden-comments";
+export { HIDDEN_COMMENTS_GROUP } from "../../../../packages/core/src/writeup-order.ts";
 
 export function hidesThreadQuote(target: Target, placement?: Placement): boolean {
   return (

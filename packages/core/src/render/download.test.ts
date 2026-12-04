@@ -195,9 +195,9 @@ test("renders the ranked Topics list and written Why Example and Details section
   });
   const nodes = parsed(html);
   expect(nodes.filter((el) => el.tagName === "h2").map((node) => hastText(node))).toEqual([
-    "Decisions & drift",
     "Topics",
     "Second",
+    "Decisions & drift",
   ]);
   expect(nodes.filter((el) => el.tagName === "h3").map((node) => hastText(node))).toEqual([
     "Why",
@@ -207,6 +207,99 @@ test("renders the ranked Topics list and written Why Example and Details section
   expect(nodes.filter((el) => el.tagName === "a").map((el) => el.properties.href)).toEqual(["#topic-second"]);
   expect(html).toContain("Blast radius: <strong>module</strong> — One module");
   expect(html).not.toContain("Other changes");
+});
+
+test.each([false, true])("downloads every shown section in reading order (opening card=%s)", async (openingCard) => {
+  const topics: TopicMeta[] = [
+    { slug: "labels", title: "Shelf labels", summary: "Name the shelves.", importance: 20 },
+    { slug: "search", title: "Catalog search", summary: "Look up a book.", importance: 10 },
+  ];
+  const writeup = RenderedWriteup.parse(
+    await renderWriteup(
+      {
+        tldr: "The catalog is ready.",
+        needsYou: [{ kind: "decide", text: "Choose the default shelf." }],
+        overview: "The catalog lists each shelf.",
+        deviations: "Kept the original shelf names.",
+        decisions: "Use a printed label.",
+        glossary: "Shelf means a row of books.",
+        topics: {
+          labels: { why: "Make each shelf recognizable.", example: "The fiction label." },
+          search: { why: "Find a book by title." },
+        },
+        ...(openingCard
+          ? {
+              whyItMatters: "Readers can find books.",
+              checked: [{ kind: "ran", text: "Checked the catalog." }],
+              notChecked: "Rare books need a second pass.",
+              whereToLook: "Inspect the labels.",
+              outOfScope: "Loans are separate.",
+              context: "The library has two floors.",
+            }
+          : {}),
+      },
+      topics,
+    ),
+  );
+  if (!openingCard) {
+    // Older revisions could store a verdict alongside the sections that are still shown.
+    writeup.sections.push({
+      key: "review",
+      topic: null,
+      label: "Review",
+      blocks: [
+        { ...block("<p>Stored verdict.</p>"), id: "review-12345678", section: "review", text: "Stored verdict." },
+      ],
+    });
+  }
+  const html = await buildWriteupDownload({
+    title: "Library catalog",
+    topics,
+    writeup,
+    details: { ...details, seq: openingCard ? 2 : 1 },
+    resolveMedia: async () => null,
+  });
+  const nodes = parsed(html);
+  expect(nodes.filter((el) => el.tagName === "h2").map((el) => hastText(el))).toEqual([
+    ...(openingCard
+      ? ["TL;DR", "Why it matters", "Needs you", "Checked", "Not checked", "Where to look", "Overview", "Out of scope"]
+      : ["Overview", "TL;DR", "Needs you"]),
+    "Deviations from the approved intent",
+    "Topics",
+    "Shelf labels",
+    "Catalog search",
+    "Decisions & drift",
+    ...(openingCard ? ["Context"] : []),
+    "Glossary",
+  ]);
+  const paragraphs = nodes.filter((el) => el.tagName === "p").map((el) => hastText(el));
+  for (const section of writeup.sections) {
+    for (const block of section.blocks) {
+      expect(paragraphs.filter((text) => text === block.text)).toHaveLength(section.key === "review" ? 0 : 1);
+    }
+  }
+});
+
+test("downloads plain news and Needs you in stored order after Overview when there is no TL;DR", async () => {
+  const html = await buildWriteupDownload({
+    title: "Library catalog",
+    details: { ...details, seq: 2 },
+    topics: [],
+    writeup: {
+      sections: [
+        { key: "overview", label: "Overview", topic: null, blocks: [] },
+        { key: "newInRevision", label: "New in this revision", topic: null, blocks: [] },
+        { key: "needsYou", label: "Needs you", topic: null, blocks: [] },
+      ],
+    },
+    resolveMedia: async () => null,
+  });
+  const nodes = parsed(html);
+  expect(nodes.filter((el) => el.tagName === "h2").map((el) => hastText(el))).toEqual([
+    "Overview",
+    "New in this revision",
+    "Needs you",
+  ]);
 });
 
 test.each([
@@ -340,6 +433,90 @@ test.each([undefined, "dark", "light"] as const)("drops active hostile block HTM
     for (const [key, value] of Object.entries(el.properties)) {
       expect(key).not.toMatch(/^on/i);
       expect(String(value)).not.toMatch(/^javascript:/i);
+    }
+  }
+});
+
+test.each([false, true])("escapes hostile input in ranked downloads (opening card=%s)", async (openingCard) => {
+  const search = {
+    slug: "search",
+    title: "Search <script>alert(1)</script>",
+    summary: "See <img src=x onerror=alert(1)>",
+    importance: 20,
+  };
+  const labels = {
+    slug: "labels",
+    title: "Labels <svg onload=alert(1)></svg>",
+    summary: "See javascript:alert(1)",
+    importance: 10,
+  };
+  const topics = [search, labels];
+  const overview = "Overview <img src=x onerror=alert(1)>";
+  function section(key: RenderedWriteup["sections"][number]["key"], label: string, topic: string | null = null) {
+    const body = block(
+      `<p onclick="alert(1)">Body for ${key}</p><script>alert(1)</script><img src=x onerror=alert(1)>` +
+        '<a href="javascript:alert(1)">Link</a><svg onload="alert(1)"><script>alert(1)</script>' +
+        '<a xlink:href="javascript:alert(1)">SVG link</a></svg><iframe></iframe><object></object><embed><style>p{}</style>',
+    );
+    return { key, label, topic, blocks: [{ ...body, section: key, id: `${key}-12345678` }] };
+  }
+  const sections = [
+    section("overview", overview),
+    section("tldr", "TL;DR"),
+    section("decisions", "Decisions"),
+    section("glossary", "Glossary"),
+    section("deviations", "Deviations"),
+    section("outOfScope", "Out of scope"),
+    section("t-labels-body", "Details", labels.slug),
+    section("t-search-body", "Details", search.slug),
+  ];
+  const html = await buildWriteupDownload({
+    title: "Catalog",
+    topics,
+    details,
+    writeup: { sections, ...(openingCard ? { area: "Catalog" } : {}) },
+    resolveMedia: async () => null,
+  });
+  expectHead(html);
+  const nodes = parsed(html);
+  expect(nodes.filter((el) => el.tagName === "h2").map(hastText)).toEqual([
+    ...(openingCard ? ["TL;DR", overview] : [overview, "TL;DR"]),
+    "Out of scope",
+    "Deviations",
+    "Topics",
+    search.title,
+    labels.title,
+    "Decisions & drift",
+    "Glossary",
+  ]);
+  const literal = (value: string) => [{ type: "text", value }];
+  const index = nodes.find((el) => el.tagName === "ol");
+  expect(index?.children).toMatchObject(
+    topics.map(({ slug, title, summary }) => ({
+      tagName: "li",
+      children: [
+        { tagName: "a", properties: { href: `#topic-${slug}` }, children: literal(title) },
+        { tagName: "p", children: literal(summary) },
+      ],
+    })),
+  );
+  for (const { slug, title, summary } of topics) {
+    const group = nodes.find((el) => el.tagName === "section" && el.properties.id === `topic-${slug}`);
+    expect(group?.children.slice(0, 2)).toMatchObject([
+      { tagName: "h2", children: literal(title) },
+      { tagName: "p", children: literal(summary) },
+    ]);
+  }
+  const paragraphs = nodes.filter((el) => el.tagName === "p").map(hastText);
+  for (const { key } of sections) expect(paragraphs).toContain(`Body for ${key}`);
+  const body = nodes.find((el) => el.tagName === "body");
+  const bodyTags = body && elements(body).map((el) => el.tagName);
+  for (const removed of ["script", "iframe", "object", "embed", "style"]) expect(bodyTags).not.toContain(removed);
+  for (const el of nodes) {
+    if (el.tagName === "svg") expect(elements(el).map((child) => child.tagName)).not.toContain("script");
+    for (const [key, value] of Object.entries(el.properties)) {
+      expect(key).not.toMatch(/^on/i);
+      if (/^(?:xlink:?)?href$/i.test(key)) expect(String(value)).not.toMatch(/^\s*javascript:/i);
     }
   }
 });

@@ -271,6 +271,22 @@ test.each([false, true])("the depth marker names Frame at Deviations (opening ca
   }
 });
 
+test.each([
+  { metadata: true, expected: ["newInRevision", "needsYou", "overview"] },
+  { metadata: false, expected: ["overview", "newInRevision", "needsYou"] },
+])("without TL;DR only the cards precede Overview (metadata=$metadata)", async ({ metadata, expected }) => {
+  const writeup = await newsWriteup();
+  writeup.sections = ["overview", "newInRevision", "needsYou"].map((key) => newsSection(writeup, key));
+  if (!metadata) {
+    writeup.newInRevision = undefined;
+    writeup.needsYou = undefined;
+  }
+  const { container } = mount(<Writeup {...props} writeup={writeup} />);
+  expect(
+    [...container.querySelectorAll<HTMLElement>("[data-reading-section]")].map((group) => group.dataset.readingSection),
+  ).toEqual(expected);
+});
+
 test("legacy news and needs sections remain in Decide ahead of Risk", async () => {
   const writeup = await newsWriteup();
   const { container } = mount(
@@ -2939,12 +2955,13 @@ test("revision news folds after four lines and suppresses only its own changed m
   await waitFor(() => expect(fold?.open).toBe(true));
 });
 
-test("revision news without metadata stays a generic section, with the Since fact", async () => {
+test("revision news without metadata stays a generic section after the Needs you card, with the Since fact", async () => {
   const rendered = await newsWriteup();
   const { newInRevision: _metadata, ...writeup } = rendered;
   const { container } = mount(<Writeup {...props} writeup={writeup} changedSince={1} />);
   expect(container.querySelector(".em-writeup-news")).toBeNull();
   const generic = container.querySelector('[data-reading-section="newInRevision"]');
+  expect(generic?.previousElementSibling?.getAttribute("data-reading-section")).toBe("needsYou");
   expect(generic?.textContent).toContain("Corrected seed spacing.");
   expect(generic?.querySelectorAll("[data-block-id]")).toHaveLength(3);
   expect(container.querySelector('[data-fact="since"]')?.textContent).toContain("Since revision 1:");

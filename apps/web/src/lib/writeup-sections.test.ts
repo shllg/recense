@@ -1,14 +1,11 @@
 // @vitest-environment node
 import { readFile } from "node:fs/promises";
-import { WRITEUP_SECTION_KEYS, type WriteupSectionKey } from "@recense/contract";
+import { WRITEUP_SECTION_KEYS } from "@recense/contract";
 import { expect, test } from "vitest";
 import {
-  type DepthLayer,
-  FRAME_CLOSING_SECTION,
   topicSlugFromBlockId,
   topicSlugFromSectionKey,
   WRITEUP_SECTION_NAMES,
-  writeupSectionLayer,
   writeupSectionName,
 } from "./writeup-sections.ts";
 
@@ -18,39 +15,6 @@ test("names the fixed sections in contract order", () => {
   expect(writeupSectionName("t-search-why")).toBeUndefined();
   expect(writeupSectionName("constructor")).toBeUndefined();
   expect(writeupSectionName("__proto__")).toBeUndefined();
-});
-
-const layers: Record<WriteupSectionKey, [legacy: DepthLayer, newLayout: DepthLayer]> = {
-  overview: ["decide", "frame"],
-  tldr: ["decide", "decide"],
-  whyItMatters: ["frame", "frame"],
-  newInRevision: ["decide", "decide"],
-  needsYou: ["decide", "decide"],
-  review: ["frame", "frame"],
-  checked: ["frame", "frame"],
-  notChecked: ["frame", "frame"],
-  outOfScope: ["frame", "frame"],
-  whereToLook: ["decide", "decide"],
-  context: ["trail", "trail"],
-  deviations: ["frame", "frame"],
-  decisions: ["trail", "trail"],
-  glossary: ["trail", "trail"],
-};
-
-test.each(WRITEUP_SECTION_KEYS)("places %s in the expected layer in both layouts", (key) => {
-  expect(writeupSectionLayer(key, false)).toBe(layers[key][0]);
-  expect(writeupSectionLayer(key, true)).toBe(layers[key][1]);
-});
-
-test("Deviations closes Frame in both layouts", () => {
-  expect(FRAME_CLOSING_SECTION).toBe("deviations");
-  expect(writeupSectionLayer(FRAME_CLOSING_SECTION, false)).toBe("frame");
-  expect(writeupSectionLayer(FRAME_CLOSING_SECTION, true)).toBe("frame");
-});
-
-test.each([false, true])("places topic sections in the topics layer (new layout %s)", (newLayout) => {
-  expect(writeupSectionLayer("t-shelf-search-body", newLayout)).toBe("topics");
-  expect(writeupSectionLayer("t-shelf-search-missing", newLayout)).toBe("frame");
 });
 
 test.each(["why", "example", "body"])("reads a hyphenated topic slug from %s sections and blocks", (part) => {
