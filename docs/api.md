@@ -1122,8 +1122,9 @@ Rendered HTML parts and the parts of every doc shown as source share `htmlPartsP
 (100000) and, across imported revisions in order, `htmlPartsPerImport` (1000000).
 Rendered HTML docs charge first, then source docs, each group in manifest order. Each row
 counts, including aliases. From the first doc that exceeds a budget, that doc and every
-later doc within that budget store no parts. A source view with a rendered twin at the same
-path and blob takes no charge. It keeps its Markdown parts or follows its HTML twin's decision.
+later doc within that budget store no parts. Markdown source views charge their own parts,
+and only HTML twins with the same path and blob share one charge and keep or drop their
+parts together.
 A rendered HTML row without parts suppresses rendered marks on its next comparison.
 A Markdown or HTML doc shown as source optionally includes
 `changes: { start: number, end: number, revision: number }[]`. Each mark covers an inclusive
@@ -3257,7 +3258,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `titleChars` | 200 characters |
 | `headingsPerDoc` | 1024 h2/h3 entries per doc |
 | `htmlPartsPerDoc` | 10000 nonempty own-text parts per HTML doc |
-| `htmlPartsPerRevision` | 100000 parts per revision across rendered HTML docs and docs shown as source, with matching twins charged once |
+| `htmlPartsPerRevision` | The 100000-part budget covers rendered HTML and all source views, charging Markdown source rows separately and matching HTML twins once. |
 | `htmlPartsPerImport` | 1000000 parts across imported revisions, counted in the same order as the revision budget |
 | `headingTextChars` | 200 characters per cleaned heading label |
 | `headingIdChars` | 256 characters per declared Markdown heading ID, including its prefix |

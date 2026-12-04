@@ -65,7 +65,7 @@ export async function renderRevision(
   const sourceBlobs = new Map<string, string>();
   const metadata = new Map<string, DocMetadata>();
   const htmlParts = new Map<string, string[]>();
-  const renderedInputs = new Map<string, string | null>();
+  const renderedHtmlInputs = new Map<string, string>();
   const metadataCache = new Map<string, DocMetadata>();
   const failedMetadata = new Set<string>();
   const unrendered: string[] = [];
@@ -76,8 +76,8 @@ export async function renderRevision(
     checkPublishSignal(signal);
     if (file.role !== "doc") continue;
     const source = docViewOf(file) === "source";
-    if (!source) renderedInputs.set(file.path, file.newBlob);
     const format = isRenderedHtmlDoc(file) ? "html" : "markdown";
+    if (format === "html" && file.newBlob) renderedHtmlInputs.set(file.path, file.newBlob);
     const media = mediaByDoc.get(file.path);
     // Exhaustion never resets within this call, so the cache key need not include the parts request.
     const key = JSON.stringify([format, file.newBlob, media]);
@@ -308,13 +308,11 @@ export async function renderRevision(
           language !== "text" &&
           size.bytes <= HIGHLIGHT_SOURCE_BYTES &&
           highlightBytes + size.bytes <= HIGHLIGHT_SOURCE_REVISION_BYTES;
-        const twin = renderedInputs.get(file.path) === file.newBlob;
+        const htmlTwin = renderedHtmlInputs.get(file.path) === file.newBlob;
         let maxCount: number | undefined;
-        if (language === "md" || language === "html") {
-          if (twin) maxCount = language === "html" ? htmlParts.get(file.path)?.length : LIMITS.htmlPartsPerRevision;
-          else if (!htmlPartBudgets.some((budget) => budget.exhausted))
-            maxCount = Math.min(...htmlPartBudgets.map((budget) => budget.limit - budget.count));
-        }
+        if (htmlTwin) maxCount = htmlParts.get(file.path)?.length;
+        else if ((language === "md" || language === "html") && !htmlPartBudgets.some((budget) => budget.exhausted))
+          maxCount = Math.min(...htmlPartBudgets.map((budget) => budget.limit - budget.count));
         key = sourceCacheKey(file.path, language, file.newBlob, highlight, maxCount !== undefined);
         const shared = sourceCache.get(key);
         if (shared === null) {
@@ -336,8 +334,9 @@ export async function renderRevision(
         sourceBytes += size.bytes;
         await yieldToLoop("publish-render");
         checkPublishSignal(signal);
-        const keep = maxCount !== undefined && (twin || chargeHtmlPartCount(htmlPartBudgets, output.count));
-        if (keep && !twin) chargedParts = output.count;
+        // Every kept source part is charged here or was charged to its HTML twin in the metadata pass.
+        const keep = maxCount !== undefined && (htmlTwin || chargeHtmlPartCount(htmlPartBudgets, output.count));
+        if (keep && !htmlTwin) chargedParts = output.count;
         let blob: string;
         if ("blob" in output && (keep || !output.ids.byteLength)) blob = output.blob;
         else {
