@@ -161,7 +161,6 @@
   .em-reading-column {
     position: relative;
     --reading-inset: 0px;
-    --reading-comment-offset: 40px;
     --reading-max: 68ch;
     --topic: var(--topic-line);
     font: var(--type-prose);
@@ -342,6 +341,9 @@
     opacity: 1;
   }
   @media (hover: hover) and (pointer: fine) {
+    .em-writeup-pair:has([data-block-actions]) {
+      column-gap: 48px;
+    }
     .em-reading-block__overlay[data-hovered] {
       opacity: 1;
     }
@@ -357,7 +359,7 @@
     display: none;
     width: fit-content;
     position: absolute;
-    left: calc(-1 * var(--reading-comment-offset) - var(--reading-inset));
+    right: calc(100% + var(--reading-inset));
     top: 2px;
   }
   .em-reading-block:has(> .em-reading-block__marker) > .em-reading-block__comment {
@@ -365,7 +367,7 @@
   }
   @media (hover: hover) and (pointer: fine) {
     .em-reading-block__comment {
-      display: block;
+      display: flex;
       opacity: 0;
       transition: opacity var(--dur-1);
     }
@@ -889,9 +891,6 @@
     margin-top: 0;
     --reading-block-gap: 0px;
   }
-  .em-writeup-pair > .em-reading-block:last-child {
-    --reading-comment-offset: 24px;
-  }
   .em-writeup-pair .em-prose :is(ul, ol) {
     list-style: none;
     padding-left: 0;
@@ -906,9 +905,6 @@
     }
     .em-needs-you dd {
       --reading-inset: 23px;
-    }
-    .em-writeup-pair > .em-reading-block:last-child {
-      --reading-comment-offset: 32px;
     }
   }
   .em-reading-block[data-drift] {
@@ -943,7 +939,6 @@
   }
   @media (max-width: 767px) {
     .em-reading-column {
-      --reading-comment-offset: 32px;
       padding-left: 40px;
       padding-right: 40px;
     }

@@ -1,4 +1,4 @@
-import { FilePath } from "@recense/contract";
+import { FilePath, ReviewLinkFrom, ReviewLinkPassage } from "@recense/contract";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, type RouterHistory } from "@tanstack/react-router";
 import { cancelThreadActionFocus } from "./lib/thread-action-focus.ts";
 import { DevicesPage } from "./routes/devices.tsx";
@@ -15,10 +15,16 @@ export type ReviewSearch = {
   tab?: "writeup" | "files" | "diff" | "docs" | "comments";
   thread?: string;
   doc?: string;
+  from?: number;
+  quote?: string;
+  prefix?: string;
+  suffix?: string;
   view?: "reading" | "original" | "source";
 };
 export function validateReviewSearch(input: Record<string, unknown>): ReviewSearch {
   const rev = typeof input.rev === "string" || typeof input.rev === "number" ? Number(input.rev) : NaN;
+  const doc = FilePath.safeParse(input.doc).data;
+  const passage = doc !== undefined && input.quote !== undefined ? ReviewLinkPassage.safeParse(input).data : undefined;
   const tab =
     input.tab === "writeup" ||
     input.tab === "files" ||
@@ -32,7 +38,11 @@ export function validateReviewSearch(input: Record<string, unknown>): ReviewSear
     view: input.view === "reading" || input.view === "original" || input.view === "source" ? input.view : undefined,
     // Router merges validation over the raw search: explicitly clear rejected values.
     rev: Number.isSafeInteger(rev) && rev > 0 ? rev : undefined,
-    doc: FilePath.safeParse(input.doc).data,
+    doc,
+    from: ReviewLinkFrom.safeParse(input.from).data,
+    quote: passage?.quote,
+    prefix: passage?.prefix,
+    suffix: passage?.suffix,
     thread:
       typeof input.thread === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.thread)
         ? input.thread

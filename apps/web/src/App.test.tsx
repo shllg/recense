@@ -198,6 +198,30 @@ test("review search leaves an absent tab unset", () => {
   expect(validateReviewSearch({ tab: "writeup" }).tab).toBe("writeup");
 });
 
+test("review links accept a positive safe integer for the revision on screen", () => {
+  for (const from of [1, Number.MAX_SAFE_INTEGER]) expect(validateReviewSearch({ from }).from).toBe(from);
+  for (const from of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN, "2", true, null, [1]]) {
+    expect(validateReviewSearch({ from })).toHaveProperty("from", undefined);
+  }
+});
+
+test("review links keep a complete well-formed passage only with a valid document path", () => {
+  const passage = { doc: "seed.html", quote: "芽", prefix: "", suffix: "" };
+  expect(validateReviewSearch(passage)).toMatchObject(passage);
+  for (const invalid of [
+    { doc: undefined },
+    { doc: "../seed.html" },
+    { quote: "" },
+    { quote: "x".repeat(2001) },
+    { prefix: "x".repeat(33) },
+    { suffix: "x".repeat(33) },
+    ...["quote", "prefix", "suffix"].flatMap((key) => [{ [key]: undefined }, { [key]: "\ud800" }]),
+  ]) {
+    const search = validateReviewSearch({ ...passage, ...invalid });
+    for (const key of ["quote", "prefix", "suffix"]) expect(search).toHaveProperty(key, undefined);
+  }
+});
+
 test.each([
   {
     name: "diff-only",

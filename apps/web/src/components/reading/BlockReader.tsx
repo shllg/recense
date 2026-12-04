@@ -36,7 +36,6 @@ import { WriteupDetails } from "./WriteupDetails.tsx";
 
 const emptyFiles: RevisionView["files"] = [];
 function paragraphTarget(block: RenderedBlock, path?: string) {
-  if (block.kind === "heading") return;
   const anchor = blockAnchor(block);
   if (!anchor.quote) return;
   return path === undefined
@@ -139,7 +138,7 @@ export function BlockReader({
   const hint = paragraphHint(useShortcutHints()("thread.comment").kbd);
   const root = useRef<HTMLDivElement>(null);
   useAgentNoteRefs(root, groups, files, onNote);
-  const { offer, propose, dismiss, bar, guardUntil, mouseHeld } = useCommentSurface(root);
+  const { offer, propose, dismiss, copySpot, bar, guardUntil, mouseHeld } = useCommentSurface(root);
   const editorWrapper = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [formTarget, setFormTarget] = useState<Target | null>(null);
@@ -177,7 +176,7 @@ export function BlockReader({
   const changes = new Map(changedBlocks.map((block) => [block.blockId, block.revision]));
   const latestChange = (blocks: RenderedBlock[]) =>
     blocks.reduce((latest, block) => Math.max(latest, changes.get(block.id) ?? 0), 0) || undefined;
-  const screenshotTarget = (item: LightboxItem): Target | undefined => {
+  const screenshotTarget = (item: LightboxItem) => {
     const entry = blocksById.get(item.blockId);
     return entry && paragraphTarget(entry.block, entry.path);
   };
@@ -244,10 +243,12 @@ export function BlockReader({
       if (target)
         propose({
           kind: "pick",
+          heading: entry.block.kind === "heading",
           blockId: id,
           quote: target.quote,
           cancel: dismiss,
           comment: () => openComposer(target, block),
+          copy: () => copySpot(reviewId, revision, target),
           returnFocus: () => readingTarget(block),
         });
     },
@@ -297,6 +298,7 @@ export function BlockReader({
     propose({
       kind: "selection",
       quote: anchor.quote,
+      copy: target.kind === "topic" ? undefined : () => copySpot(reviewId, revision, target),
       comment: () => {
         selection.removeAllRanges();
         openComposer(target, block ?? reader);
@@ -369,7 +371,11 @@ export function BlockReader({
             resumedBlockId === block.id || (!!formTarget && "blockId" in formTarget && formTarget.blockId === block.id)
           }
           picked={offer?.kind === "pick" && offer.blockId === block.id}
-          onComment={target ? () => openComposer(target) : undefined}
+          actions={
+            target
+              ? { comment: () => openComposer(target), copy: () => copySpot(reviewId, revision, target) }
+              : undefined
+          }
         >
           {formTarget && "blockId" in formTarget && formTarget.blockId === block.id && composer}
         </Block>
@@ -538,13 +544,16 @@ export function BlockReader({
         <Lightbox
           gallery={gallery}
           onClose={closeGallery}
-          canComment={(item) => !!screenshotTarget(item)}
-          onComment={(item) => {
+          actionsFor={(item) => {
             const next = screenshotTarget(item);
-            if (next) {
-              if (item.element.isConnected) revealReadingTarget(item.element);
-              openComposer(next, item.element);
-            }
+            if (!next) return;
+            return {
+              comment: () => {
+                if (item.element.isConnected) revealReadingTarget(item.element);
+                openComposer(next, item.element);
+              },
+              copy: () => copySpot(reviewId, revision, next),
+            };
           }}
         />
       )}

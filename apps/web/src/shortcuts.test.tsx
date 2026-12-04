@@ -1053,7 +1053,7 @@ test.each([390, 820, 1280])("a Markdown doc pick occupies the bottom slot at %i 
     if (!stop || !tabs || !send) throw new Error("Missing phone controls");
     act(() => stop.focus());
     expect(send.hidden).toBe(true);
-    for (const name of ["Cancel", "Comment"]) {
+    for (const name of ["Cancel", "Copy link", "Comment"]) {
       act(() => screen.getByRole("button", { name }).focus());
       expect(send.hidden).toBe(true);
     }
@@ -1117,7 +1117,12 @@ test("at 390 px a keyboard pick survives the Tab walk through a writeup link to 
   const { link, paragraph } = await pickLinkedParagraph();
   const comment = screen.getByRole("button", { name: "Comment" });
   // happy-dom leaves Tab traversal and a button's keyboard-generated click to the test.
-  for (const next of [link, screen.getByRole("button", { name: "Cancel" }), comment]) {
+  for (const next of [
+    link,
+    screen.getByRole("button", { name: "Cancel" }),
+    screen.getByRole("button", { name: "Copy link" }),
+    comment,
+  ]) {
     expect(press("Tab", {}, document.activeElement as HTMLElement).defaultPrevented).toBe(false);
     act(() => next.focus());
     expect(paragraph.hasAttribute("data-picked")).toBe(true);

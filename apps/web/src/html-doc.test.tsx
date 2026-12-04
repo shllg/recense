@@ -982,6 +982,37 @@ test("a second ready frame cannot use or withdraw the first frame's offer", () =
   expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
 });
 
+test.each(["recense:pick", "recense:anchor"])(
+  "%s copies the displayed revision and its exact passage",
+  async (type) => {
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const { message, post } = mount();
+    message({ type: "recense:ready" });
+    message({ type, ...anchor });
+    post.mockClear();
+    const copy = screen.getByRole("button", { name: "Copy link" });
+    const mouse = { button: 0, pointerType: "mouse" };
+    fireEvent.pointerDown(copy, mouse);
+    fireEvent.pointerUp(copy, mouse);
+    fireEvent.click(copy);
+    await screen.findByText("Link copied");
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      `${location.origin}/r/${id}?tab=docs&doc=docs%2Fseed.html&from=2&quote=seeds&prefix=dry+&suffix=+grow`,
+    );
+    expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(copy, mouse);
+    message({ type: type === "recense:pick" ? "recense:unpick" : "recense:deselect" });
+    message({ type: "recense:comment" });
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+    fireEvent.pointerUp(copy, mouse);
+    fireEvent.click(copy);
+    expect(write.mock.calls[1]).toEqual(write.mock.calls[0]);
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  },
+);
+
 test.each(["button", "frame"])("Comment from the %s opens a draft for the picked HTML span", (method) => {
   const { message, post } = mount();
   message({ type: "recense:ready" });
@@ -1034,6 +1065,7 @@ test("only a strict ambiguity message from the current ready frame replaces Comm
   expect(screen.getByText("1 paragraph picked")).toBeTruthy();
   message(ambiguous);
   expect(screen.getByText(error)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   message({ type: "recense:comment" });
   expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();

@@ -112,7 +112,7 @@ export function HtmlDocFrame({
   ) as ReturnType<typeof listDrafts>;
   const frame = useRef<HTMLIFrameElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const { offer, currentOffer, propose, dismiss, bar } = useCommentSurface(root);
+  const { offer, currentOffer, propose, dismiss, copySpot, bar } = useCommentSurface(root);
   const loads = useRef(0);
   const gone = useRef(false);
   const [away, setAway] = useState(false);
@@ -318,6 +318,7 @@ export function HtmlDocFrame({
         propose({
           kind: parsed.data.type === "recense:pick" ? "pick" : "selection",
           quote,
+          copy: () => copySpot(reviewId, revision, target),
           cancel: retireSelection,
           comment: () => {
             claimDraft(draftKey(reviewId, target), "reading");
@@ -350,6 +351,8 @@ export function HtmlDocFrame({
     dismiss,
     retireSelection,
     reviewId,
+    revision,
+    copySpot,
     onCommentsOpenChange,
   ]);
   useEffect(() => {

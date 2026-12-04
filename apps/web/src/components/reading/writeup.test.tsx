@@ -371,6 +371,7 @@ test.each(["title", "summary"] as const)("mouse selection on the topic %s saves 
   const { element } = selectTopic(container, part);
   expect(element.hasAttribute("data-block-id")).toBe(false);
   fireEvent.mouseUp(element);
+  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Comment" }));
   expect(await saveTopicComment()).toEqual({
     kind: "topic",
@@ -554,7 +555,7 @@ test("new writeups show the opening hierarchy before topics", async () => {
     expect(group).toBeTruthy();
     for (const name of classes) expect(group?.classList.contains(name)).toBe(true);
     expect(group?.querySelector("h2")?.className).toBe("em-writeup-kicker");
-    expect(group?.querySelector("details, [hidden], [aria-expanded]")).toBeNull();
+    expect(group?.querySelector("details, [hidden], [aria-expanded]:not([data-block-actions])")).toBeNull();
     expect(group?.querySelector("[data-block-id]")).toBeTruthy();
   }
   expect(screen.getByRole("heading", { name: "Overview" }).classList.contains("em-writeup-kicker")).toBe(false);
@@ -751,6 +752,9 @@ test.each(["writeup", "doc"])(
       ),
     );
     expect(screen.getAllByRole("button", { name: "Comment on block" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Comment on heading" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Heading actions" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Diagram actions" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Comment on diagram" })).toHaveLength(1);
     expect(screen.getAllByText("Changed in rev 2")).toHaveLength(1);
     const changed = screen.getByText("Changed in rev 2").closest(".em-reading-block");

@@ -12,6 +12,20 @@ here **before** writing the route. This includes `PublishRequest` (plan task 1.6
 `ReviewView`, `RevisionView`, `FileView` and `ThreadView` (plan task 1.9), and `ImportBundle`
 (plan task 1.14).
 
+## Review links
+
+Spot links use the page's origin and open the latest revision. `from` names the positive revision
+number on screen when the link was copied. Values use the app router's JSON-aware search encoding.
+
+| Spot | URL |
+|---|---|
+| Writeup block | `/r/<reviewId>?tab=writeup&from=<n>#block-<blockId>` |
+| Markdown doc block | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>#block-<blockId>` |
+| HTML passage | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>&quote=<q>&prefix=<p>&suffix=<s>` |
+
+A heading block link covers its section, up to the next heading of the same or higher level.
+An HTML passage carries the exact quote, prefix and suffix of its `html-span` comment target.
+
 ## Credentials and headers
 
 - CLI and MCP requests carry `Authorization: Bearer <token>`. Admin and agent tokens have separate

@@ -3,7 +3,7 @@
 import { ok } from "node:assert/strict";
 import { type RenderedBlock, SHORTCUT_DEFAULTS } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { BlockReader, type ReaderGroup } from "./components/reading/BlockReader.tsx";
@@ -282,6 +282,7 @@ test("a mouse drag across paragraphs flashes no error until the button is releas
   fireEvent.pointerUp(required(paragraphs[1]), { pointerType: "mouse" });
   fireEvent.mouseUp(required(paragraphs[1]));
   expect(screen.getByText("Select text within one paragraph")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
   expect(screen.queryByRole("button", promptName)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
@@ -296,7 +297,9 @@ function tap(element: Element, pointerType = "touch") {
 test.each([undefined, "docs/seed.md"])(
   "a pick and a selection share the bar and keep the icon's anchor (path %s)",
   async (path) => {
-    const { paragraphs, reveal } = touchReader([{ key: "overview", blocks: [block], path }]);
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const url = `${location.origin}/r/${id}?${path ? "tab=docs&doc=docs%2Fseed.md" : "tab=writeup"}&from=1#block-${block.id}`;
+    const { paragraphs, reveal, settle } = touchReader([{ key: "overview", blocks: [block], path }]);
     const paragraph = required(paragraphs[0]);
     const wrapper = required(paragraph.closest("[data-pick-block]"));
     const icon = screen.getByRole("button", { name: "Comment on block" });
@@ -308,10 +311,32 @@ test.each([undefined, "docs/seed.md"])(
     expect(bar.querySelector("bdi")?.textContent).toBe("seed");
     expect(bar.querySelector("bdi")?.dir).toBe("auto");
     expect(screen.getByRole("group", { name: "Paragraphs" }).contains(bar)).toBe(false);
+    const copy = within(bar).getByRole("button", { name: "Copy link" });
+    expect(
+      within(bar)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Cancel", "Copy link", "Comment"]);
+    fireEvent.pointerMove(copy, { pointerType: "mouse" });
+    settle(350);
+    expect(screen.getByRole("tooltip").textContent).toBe("Copy a link to the picked paragraph");
+    await act(async () => fireEvent.click(copy));
+    expect(write).toHaveBeenCalledExactlyOnceWith(url);
+    expect(screen.getByText("Link copied")).toBeTruthy();
+    expect(wrapper.hasAttribute("data-picked")).toBe(true);
 
     const { selection } = reveal();
     expect(bar.querySelector("bdi")?.textContent).toBe("ee");
     expect(screen.getByText("Text selected")).toBeTruthy();
+    act(() => copy.focus());
+    expect(screen.getByRole("tooltip").textContent).toBe("Copy a link to the selected text");
+    await act(async () => fireEvent.click(copy));
+    expect(write).toHaveBeenNthCalledWith(2, url);
+    expect(selection.toString()).toBe("ee");
+    write.mockRejectedValueOnce(new Error("denied"));
+    await act(async () => fireEvent.click(copy));
+    expect(screen.getByText("Could not copy the link.")).toBeTruthy();
+    expect(bar.isConnected).toBe(true);
     expect(wrapper.hasAttribute("data-picked")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(selection.isCollapsed).toBe(true);
@@ -361,6 +386,38 @@ test("a pending save from a paragraph pick keeps focus in the field the reviewer
   await act(async () => pending.resolve(Response.json({ threadId: id, commentId: id }, { status: 201 })));
   await waitFor(() => expect(editor.isConnected).toBe(false));
   expect(document.activeElement).toBe(otherField);
+});
+
+test("the gutter menu opens at the paragraph Tab stop and returns focus after copying", async () => {
+  vi.useRealTimers();
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const { paragraphs } = touchReader();
+  const first = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
+  const next = required(paragraphs[1]?.closest<HTMLElement>("[data-pick-block]"));
+  const menuButton = (block: HTMLElement) => within(block).getByRole("button", { name: "Block actions" });
+  expect(menuButton(first).tabIndex).toBe(0);
+  expect(menuButton(next).tabIndex).toBe(-1);
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(next);
+  expect(menuButton(first).tabIndex).toBe(-1);
+  // happy-dom leaves native Tab traversal to the browser. The menu is the next tabbable descendant.
+  expect(fireEvent.keyDown(next, { key: "Tab" })).toBe(true);
+  expect(next.querySelector('[tabindex="0"]')).toBe(menuButton(next));
+  act(() => menuButton(next).focus());
+  fireEvent.keyDown(menuButton(next), { key: "Enter" });
+  const menu = await screen.findByRole("menu");
+  expect(menu.contains(document.activeElement)).toBe(true);
+  expect(within(menu).getByRole("menuitem", { name: "Comment" })).toBeTruthy();
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy link" }));
+  expect(write).toHaveBeenCalledExactlyOnceWith(`${location.origin}/r/${id}?tab=writeup&from=1#block-${second.id}`);
+  await waitFor(() => expect(document.activeElement).toBe(menuButton(next)));
+
+  fireEvent.pointerDown(menuButton(first), { button: 0, pointerType: "mouse" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Comment" }));
+  const editor = await screen.findByRole("textbox", { name: "Comment" });
+  expect(first.contains(editor)).toBe(true);
+  expect(document.activeElement).toBe(editor);
 });
 
 test("taps move or clear the pick and leave links, scrolling and mouse input alone", () => {
@@ -545,7 +602,7 @@ test.each([
   expect(next.hasAttribute("tabindex")).toBe(false);
 });
 
-test("keyboard focus picks the roving paragraph, arrows skip headings, and Escape keeps focus", () => {
+test("keyboard focus picks the roving paragraph, arrows include headings, and Escape keeps focus", () => {
   const heading = { ...block, id: "overview-00000000", kind: "heading" as const, html: "<h2>Grow</h2>" };
   const { paragraphs, reveal } = touchReader([{ key: "overview", blocks: [block, heading, second] }]);
   const first = required(paragraphs[0]?.closest<HTMLElement>("[data-pick-block]"));
@@ -556,6 +613,10 @@ test("keyboard focus picks the roving paragraph, arrows skip headings, and Escap
   act(() => first.focus());
   expect(first.hasAttribute("data-picked")).toBe(true);
   expect(fireEvent.keyDown(first, { key: "ArrowDown" })).toBe(false);
+  const headingStop = required(screen.getByRole("heading", { name: "Grow" }).closest<HTMLElement>("[data-pick-block]"));
+  expect(document.activeElement).toBe(headingStop);
+  expect(screen.getByText("1 heading picked")).toBeTruthy();
+  expect(fireEvent.keyDown(headingStop, { key: "ArrowDown" })).toBe(false);
   expect(document.activeElement).toBe(next);
   expect(next.getAttribute("aria-current")).toBe("true");
   expect(first.hasAttribute("tabindex")).toBe(false);
@@ -565,6 +626,8 @@ test("keyboard focus picks the roving paragraph, arrows skip headings, and Escap
   expect(next.tabIndex).toBe(0);
   expect(next.hasAttribute("data-picked")).toBe(false);
   expect(fireEvent.keyDown(next, { key: "ArrowUp" })).toBe(false);
+  expect(document.activeElement).toBe(headingStop);
+  fireEvent.keyDown(headingStop, { key: "ArrowUp" });
   expect(document.activeElement).toBe(first);
   const { selection } = reveal();
   expect(first.hasAttribute("data-picked")).toBe(false);

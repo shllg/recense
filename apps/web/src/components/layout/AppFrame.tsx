@@ -20,6 +20,7 @@ import { useLayout } from "../../lib/layout.ts";
 import { layoutStore, readingMeasure, useLayoutPreferences, useReadingLayout } from "../../lib/layout-store.ts";
 import { requestPairingFromLink } from "../../lib/pairing-intent.ts";
 import { useRefresh } from "../../lib/refresh.ts";
+import { copyLink } from "../../lib/review-link.ts";
 import { ShortcutProvider, useRunShortcut } from "../../lib/use-shortcut.tsx";
 import { CommandPalette } from "../CommandPalette.tsx";
 import { changesItems, readingWidthItems, textSizeItems, ViewMenu } from "../review/LayoutControls.tsx";
@@ -70,14 +71,12 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
           ]
         : [];
   const refreshItem: MenuItem = { label: "Refresh", icon: RefreshCw, disabled: busy, onSelect: () => void refresh() };
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(location.origin + location.pathname + location.search);
-      toast.show({ title: "Link copied" });
-    } catch {
-      toast.show({ title: "Could not copy the link. Copy it from the address bar.", tone: "danger" });
-    }
-  }
+  const copyPageLink = () =>
+    copyLink(
+      () => location.origin + location.pathname + location.search,
+      toast.show,
+      "Could not copy the link. Copy it from the address bar.",
+    );
   const devices: MenuItem = {
     label: "Devices",
     icon: Smartphone,
@@ -103,7 +102,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
           opensDialog: true,
           onSelect: () => void runShortcut("palette.open"),
         },
-        { label: "Copy link", icon: LinkIcon, onSelect: () => void copyLink() },
+        { label: "Copy link", icon: LinkIcon, onSelect: copyPageLink },
         ...(actions?.onCommentReview
           ? [{ label: "Comment on review", icon: MessageSquarePlus, onSelect: actions.onCommentReview }]
           : []),

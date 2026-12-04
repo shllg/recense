@@ -47,8 +47,8 @@ differs from a principle, that rule describes today's code and stays until an is
 6. **Quiet, not hidden.**
    - Rule: actions used on every review stay in reach: comment, Send, Approve. An action for one
      item shows when the reader points at it, focuses it or picks it, never as a permanent icon
-     beside every paragraph. A pick or a text selection offers Comment in one bottom bar, on every
-     surface.
+     beside every paragraph. A pick or text selection offers Cancel, Copy link and Comment in one
+     bottom bar. Copy link copies one URL that opens the review at that spot and confirms with "Link copied".
    - Check: on the phone, count controls that are not content in the first screen.
 7. **Never move under the reader; resume exactly.**
    - Rule: live updates never shift what the reader sees. Position, open folds and unsent drafts
@@ -85,7 +85,8 @@ differs from a principle, that rule describes today's code and stays until an is
 6. **The page never moves under the reader.** No live update switches the revision, takes focus
    or shifts the pane being read.
 7. **Nothing essential hides behind hover.** Keyboard focus reveals the action. On touch, tapping a paragraph
-   picks it and the bottom bar offers Comment.
+   or Markdown heading picks it. The bottom bar offers Cancel, Copy link and Comment for a pick or selection.
+   A topic title or summary selection offers Cancel and Comment.
 8. **Choices stay in the browser**: pane mode, widths, text sizes, Changes level, diff layout, wrap, agent notes,
    resolved threads, file order, topic details and inbox collapse in `localStorage` key
    `recense.layout.v1` (`lib/layout-store.ts`), with the Tabs move marked in
@@ -143,7 +144,8 @@ differs from a principle, that rule describes today's code and stays until an is
 - Reading column (`.em-reading-column`): View → Reading width offers Narrow 56ch (the default for
   a browser with nothing stored), Comfortable 1024 px and Wide 1248 px. A stored layout keeps its
   width. A layout saved without a valid width reads as Comfortable. From 768 px a 56 px left
-  gutter holds change bars and, with a fine hovering pointer, the block comment button. Right padding
+  gutter holds change bars and, with a fine hovering pointer, the comment icon and a ⋯ menu with
+  Comment and Copy link. Heading blocks take comments like paragraphs. Right padding
   is 32–56 px. Below 768 px, both sides have 40 px of padding. HTML docs in recense's look follow the same measure and text sizes.
 - No sideways page scroll: `scrollWidth <= innerWidth`. Code, tables, diffs and long paths scroll
   or truncate inside their own box.
@@ -380,7 +382,8 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
   adds its hidden hint element to that list instead. The hint names the current comment key and
   the Up and Down keys. On a phone or with the comment key off, it names only Up and Down.
   Keyboard focus picks the paragraph and keeps the focus ring. Up and Down move the pick and focus.
-  Tab through links, thread marks or Contents to reach the comment bar. In the app, the comment
+  In the app, Tab from the paragraph stop reaches its gutter ⋯ when shown. Enter, Space or Down
+  opens its menu. Tab through links, thread marks or Contents to reach the comment bar. The app's comment
   key acts on the shown offer even after focus moves to a link or the reading pane.
   Focus entering an app field, form, thread popover or open overlay ends the offer.
   In an HTML doc frame, moving focus away leaves the pick in place. The comment key acts on the focused pick,
@@ -434,8 +437,8 @@ Below 768 px; check at 390×844.
 - The Send bar sits above the tabs: unsent count and revision, Approve and Send at `lg`. Send
   opens the bottom sheet "Send feedback": mode cards, instructions and a full-width button that
   names the count and the revision.
-- Paragraphs have no gutter comment icon. Tap a paragraph to pick it, or select text. The comment
-  bar takes the Send bar's place, quotes the passage, and offers Cancel and Comment with a fixed
+- Tap a paragraph or a Markdown heading to pick it, or select text. The comment
+  bar takes the Send bar's place, quotes the passage, and offers Cancel, Copy link and Comment with a fixed
   minimum button height of 44 px at every density. With a keyboard, Tab through intervening links
   and controls to Comment and press Enter. Focus entering a field, form, thread popover or open
   overlay in the app ends the offer and brings back the Send bar.
