@@ -128,7 +128,8 @@ test.each(["cut hub answer", "dropped hub", "refused hub", "refused local"])(
   "%s take retries and returns go",
   async (failure) => {
     const f = await commandFixture();
-    const target = failure === "refused local" ? await resolveTarget(f.dir) : hub;
+    if (failure !== "refused local") attach(f.dir);
+    const target = await resolveTarget(f.dir);
     clock();
     const take = vi.fn();
     if (failure === "cut hub answer") take.mockResolvedValueOnce(cutAnswer());
@@ -229,6 +230,7 @@ test("a local restart on a different port sends the next take and confirm to the
 
 test.each([502, 503, 504])("a hub %i retries and returns go", async (status) => {
   const f = await commandFixture();
+  attach(f.dir);
   clock();
   const gateway =
     status === 502
@@ -263,6 +265,7 @@ test("a server returning in the final grace pause gets the next takes, with back
 
 test.each([1, 0])("backoff grows to its cap and resets after pending (random %i)", async (random) => {
   const f = await commandFixture();
+  attach(f.dir);
   clock();
   vi.spyOn(Math, "random").mockReturnValue(random);
   const times: number[] = [];
@@ -361,15 +364,63 @@ test.skipIf(process.getuid?.() === 0)(
   },
 );
 
-test("a hub that stays down fails with its last error at the wait deadline", async () => {
+test.each([
+  { outcome: "go", jitter: 1, rounds: [1, 0.5, 0] },
+  // The second backoff ends 25 ms before the deadline.
+  { outcome: "pending", jitter: 0.3, rounds: [1, 0.675, 0] },
+  { outcome: "refused", jitter: 1, rounds: [1, 0.5, 0] },
+])("the final hub take answers $outcome at the deadline", async ({ outcome, jitter, rounds }) => {
   const f = await commandFixture();
   attach(f.dir);
   clock();
-  const take = vi.fn().mockRejectedValueOnce(new Error("dropped")).mockRejectedValue(refused());
+  vi.spyOn(Math, "random").mockReturnValue(jitter);
+  const waits: number[] = [];
+  const pending = { kind: "pending", reviewId, waitedSeconds: 0 };
+  f.setResponse(async (url, init) => {
+    if (String(url).endsWith("/confirm")) return new Response(null, { status: 204 });
+    waits.push(JSON.parse(String(init?.body)).waitSeconds);
+    if (performance.now() < 1000) throw new Error("dropped");
+    if (outcome === "refused") throw refused();
+    return Response.json(outcome === "go" ? go : pending);
+  });
+  const code = await run(["wait", reviewId, "--timeout", "1"], f.io);
+  expect(waits).toEqual(rounds);
+  expect(performance.now()).toBe(1000);
+  if (outcome === "refused") {
+    expect(code).toBe(1);
+    expect(f.stdout).toEqual([]);
+    expect(f.stderr).toEqual([`${refusalLine}\n`]);
+  } else {
+    expect(code).toBe(0);
+    expect(f.stdout.map((line) => JSON.parse(line))).toEqual([
+      outcome === "go" ? go : { ...pending, waitedSeconds: 1 },
+    ]);
+    expect(f.stderr).toEqual([]);
+  }
+});
+
+test.each([
+  { change: "detached", at: 500, takes: 1 },
+  { change: "token rotated", at: 1000, takes: 2 },
+  { change: "hub changed", at: 500, takes: 1 },
+  { change: "invalid attachment", at: 1000, takes: 2 },
+])("a hub wait stops before retrying when $change during backoff", async ({ change, at, takes }) => {
+  const f = await commandFixture();
+  attach(f.dir);
+  vi.spyOn(Math, "random").mockReturnValue(1);
+  clock(async () => {
+    if (performance.now() !== at) return;
+    const record = join(f.dir, "attach.json");
+    if (change === "detached") await rm(record);
+    else if (change === "token rotated") writeSecretFile(join(f.dir, "hub.token"), `em_${"c".repeat(43)}`);
+    else if (change === "hub changed") attach(f.dir, "https://replacement.example");
+    else writeSecretFile(record, "{}");
+  });
+  const take = vi.fn().mockRejectedValue(refused());
   f.setResponse(take);
-  expect(await run(["wait", reviewId, "--timeout", "60"], f.io)).toBe(1);
-  expect(take.mock.calls.length).toBeGreaterThan(1);
-  expect(performance.now()).toBe(60000);
+  expect(await run(["wait", reviewId, "--timeout", "1"], f.io)).toBe(1);
+  expect(take).toHaveBeenCalledTimes(takes);
+  expect(performance.now()).toBe(at);
   expect(f.stdout).toEqual([]);
   expect(f.stderr).toEqual([`${refusalLine}\n`]);
 });
@@ -441,6 +492,7 @@ test.each(["missing", "unproven"])(
 
 test("a slow lost round reports progress and the recovered go returns without another notification", async () => {
   const f = await commandFixture();
+  attach(f.dir);
   clock();
   vi.spyOn(Math, "random").mockReturnValue(1);
   const progress = vi
@@ -465,6 +517,7 @@ test("a slow lost round reports progress and the recovered go returns without an
 
 test("a lost round that overruns a 20-second wait reports its total only once", async () => {
   const f = await commandFixture();
+  attach(f.dir);
   clock();
   f.setResponse(async () => {
     await pauses.pause(26_000);

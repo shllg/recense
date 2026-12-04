@@ -13,7 +13,7 @@ import {
   verifySavedFeedback,
 } from "../save-feedback.ts";
 import { discoverCapabilities } from "../server-client.ts";
-import { type HttpTarget, resolveTarget, type Target } from "../target.ts";
+import { type HttpTarget, readAttachmentPair, resolveTarget, type Target } from "../target.ts";
 
 export const RETRY_FIRST_MS = 500;
 export const RETRY_CAP_MS = 10_000;
@@ -77,6 +77,26 @@ export async function takeFeedback(
     let lostSince: number | undefined;
     let lastLost: unknown;
     let attempt = 0;
+    const checkHubAttachment = async () => {
+      const pair = await readAttachmentPair(stateDir).catch(() => null);
+      options.signal?.throwIfAborted();
+      if (!pair || pair.attachment.hubUrl !== current.url || pair.token !== current.token) throw lastLost;
+    };
+    const takeRound = async (waitSeconds: number) => {
+      const answer = await apiRequest(stateDir, current, `/reviews/${reviewId}/take`, {
+        method: "POST",
+        body: {
+          waitSeconds,
+          // This CLI parses the closed result, so a retired or snoozed review may answer with it.
+          accepts: ["closed"],
+          ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
+        },
+        timeoutMs: Math.ceil((waitSeconds + 10) * 1000),
+        signal: options.signal,
+      });
+      options.signal?.throwIfAborted();
+      return parseFeedback(answer, reviewId);
+    };
     do {
       options.signal?.throwIfAborted();
       if (current.via === "local" && lostSince !== undefined) {
@@ -88,7 +108,7 @@ export async function takeFeedback(
           if (options.signal) return await direct(remainingSeconds, options.signal);
           return await withSignals((signal) => direct(remainingSeconds, signal));
         }
-      }
+      } else if (current.via === "hub" && lastLost !== undefined) await checkHubAttachment();
       const roundStart = performance.now();
       const remaining = Math.max(0, (deadline - roundStart) / 1000);
       if (timeoutSeconds > 0 && remaining < 0.05) {
@@ -97,19 +117,9 @@ export async function takeFeedback(
         break;
       }
       const waitSeconds = Math.min(MAX_TAKE_WAIT_SECONDS, remaining);
-      let answer: unknown;
+      let result: WaitResult;
       try {
-        answer = await apiRequest(stateDir, current, `/reviews/${reviewId}/take`, {
-          method: "POST",
-          body: {
-            waitSeconds,
-            // This CLI parses the closed result, so a retired or snoozed review may answer with it.
-            accepts: ["closed"],
-            ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
-          },
-          timeoutMs: Math.ceil((waitSeconds + 10) * 1000),
-          signal: options.signal,
-        });
+        result = await takeRound(waitSeconds);
       } catch (error) {
         options.signal?.throwIfAborted();
         if (timeoutSeconds <= 0 || !serverLost(error, current, stateDir)) throw error;
@@ -125,13 +135,15 @@ export async function takeFeedback(
       lostSince = undefined;
       attempt = 0;
       lastLost = undefined;
-      options.signal?.throwIfAborted();
-      const result = parseFeedback(answer, reviewId);
       if (result.kind !== "pending") return { result, target: current };
       await pause(Math.min(deadline, roundStart + waitSeconds * 1000) - performance.now(), options.signal);
       await reportProgress();
     } while (performance.now() < deadline);
-    if (current.via === "hub" && lastLost !== undefined) throw lastLost;
+    if (current.via === "hub" && lastLost !== undefined) {
+      await checkHubAttachment();
+      const result = await takeRound(0);
+      if (result.kind !== "pending") return { result, target: current };
+    }
     return {
       result: { kind: "pending", reviewId, waitedSeconds: timeoutSeconds === 0 ? 0 : elapsedSeconds() },
       target: current,
