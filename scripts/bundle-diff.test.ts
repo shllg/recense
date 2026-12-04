@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import {
-  checkBase, compareBundles, formatBundleSummary, ignoredEnvFiles, measureCheckout, parseArgs, readCache, USAGE, validateBaseCache, writeCache,
+  bundleReport, checkBase, compareBundles, formatBundleSummary, ignoredEnvFiles, isBundleInput, measureCheckout, parseArgs, readCache, USAGE, validateBaseCache, writeCache,
 } from "./bundle-diff.ts";
 
 const sha = "abcdef0123456789abcdef0123456789abcdef01";
@@ -209,4 +209,23 @@ test("arguments accept base and JSON output and reject unknown flags or missing 
     { base: "main~1", json: resolve("result.json") });
   for (const args of [["--unknown"], ["main"], ["--base"], ["--json"], ["--base", "--json", "file"], ["--json", "--base", "main"], ["--base", ""]])
     assert.throws(() => parseArgs(args), { message: USAGE });
+});
+
+test("only web, package and root build inputs require bundle measurements", () => {
+  for (const path of ["apps/recense/package.json", "apps/web/src/page.ts", "apps/web/bundle-budget.json", "packages/core/src/code.ts",
+    "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.mjs", "tsconfig.json", "tsconfig.base.json"])
+    assert(isBundleInput(path), path);
+  for (const path of ["apps/recense/src/version.ts", "apps/website/index.html", "scripts/build.ts", "docs/tsconfig.json",
+    "tsconfig/config.json", "packages.md", "tsconfig.ts", "test/pnpm-lock.yaml"])
+    assert(!isBundleInput(path), path);
+});
+
+test("a non-bundle diff keeps the report shape without invoking either build", async () => {
+  const head = "b".repeat(40);
+  const report = await bundleReport(sha, head, ["docs/one.md", "scripts/check.ts"], () => assert.fail("unexpected build"));
+  assert.deepEqual(report, { schemaVersion: 1, base: sha, head, thresholdBytes: 5000, rows: [], over: [], ceilings: [],
+    skipped: "no bundle input changed", summary: "Bundle vs main abcdef0: no bundle input changed." });
+  const changes = compareBundles(bundles({ app: 10 }), bundles({ app: 6010 }));
+  assert.deepEqual(await bundleReport(sha, head, ["docs/one.md", "apps/web/removed.ts"], async () => changes),
+    { schemaVersion: 1, base: sha, head, thresholdBytes: 5000, ...changes, summary: formatBundleSummary(changes, sha) });
 });

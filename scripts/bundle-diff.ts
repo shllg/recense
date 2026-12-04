@@ -162,6 +162,24 @@ export function checkBase(base: string, head: string, git: (...args: string[]) =
   }
 }
 
+const buildInputs = new Set(["apps/recense/package.json", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".pnpmfile.mjs"]);
+
+export function isBundleInput(path: string): boolean {
+  return /^(apps\/web|packages)\//.test(path) || buildInputs.has(path) || /^tsconfig[^/]*\.json$/.test(path);
+}
+
+export async function bundleReport(
+  base: string, head: string, changed: string[], measure: () => Promise<ReturnType<typeof compareBundles>>,
+) {
+  const header = { schemaVersion: 1, base, head, thresholdBytes: THRESHOLD_BYTES };
+  if (!changed.some(isBundleInput)) {
+    const skipped = "no bundle input changed";
+    return { ...header, rows: [], over: [], ceilings: [], skipped, summary: `Bundle vs main ${base.slice(0, 7)}: ${skipped}.` };
+  }
+  const result = await measure();
+  return { ...header, ...result, summary: formatBundleSummary(result, base) };
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const out = join(checkout, ".wt/bundle-base");
@@ -180,33 +198,35 @@ async function main() {
     const head = git(checkout, "rev-parse", "HEAD");
     const base = resolveCommit(options.base ?? git(checkout, "merge-base", "origin/main", "HEAD"), (...args) => git(checkout, ...args));
     checkBase(base, head, (...args) => git(checkout, ...args));
-    const measurer = git(checkout, "rev-parse", "HEAD:scripts");
-    const pnpm = pnpmExecutable();
-    const build = async (source: string) => {
-      const result = await sealed.run(pnpm, ["--dir", "apps/web", "build"], {
-        cwd: source, env: buildEnvironment(env, pnpm), group: true, timeoutMs: 600_000,
-      });
-      checkBuildResult(result, `Web build exited with code ${result.code}`, failurePaths);
-    };
-    await build(checkout);
-    const headSizes = measureCheckout(checkout);
-    const cachePath = join(out, `${base}.json`);
-    let baseSizes: BundleSizes | undefined = readCache(cachePath, base, measurer);
-    if (!baseSizes) {
-      const source = await exportMainCommit({
-        sealed, env, sealedRoot, sha: base, keep: false, protectedDirs: realStateDirs, failurePaths, git,
-      });
-      await build(source);
-      baseSizes = measureCheckout(source, true);
-      writeCache(cachePath, { schemaVersion: 2, sha: base, measurer, ...baseSizes });
-    }
-    const result = compareBundles(baseSizes, headSizes);
-    const summary = formatBundleSummary(result, base);
+    const changed = git(checkout, "diff", "--name-only", "--no-renames", "-z", base, head, "--").split("\0");
+    const report = await bundleReport(base, head, changed, async () => {
+      const measurer = git(checkout, "rev-parse", "HEAD:scripts");
+      const pnpm = pnpmExecutable();
+      const build = async (source: string) => {
+        const result = await sealed.run(pnpm, ["--dir", "apps/web", "build"], {
+          cwd: source, env: buildEnvironment(env, pnpm), group: true, timeoutMs: 600_000,
+        });
+        checkBuildResult(result, `Web build exited with code ${result.code}`, failurePaths);
+      };
+      await build(checkout);
+      const headSizes = measureCheckout(checkout);
+      const cachePath = join(out, `${base}.json`);
+      let baseSizes: BundleSizes | undefined = readCache(cachePath, base, measurer);
+      if (!baseSizes) {
+        const source = await exportMainCommit({
+          sealed, env, sealedRoot, sha: base, keep: false, protectedDirs: realStateDirs, failurePaths, git,
+        });
+        await build(source);
+        baseSizes = measureCheckout(source, true);
+        writeCache(cachePath, { schemaVersion: 2, sha: base, measurer, ...baseSizes });
+      }
+      return compareBundles(baseSizes, headSizes);
+    });
     if (options.json) {
       mkdirSync(dirname(options.json), { recursive: true });
-      writeFileSync(options.json, `${JSON.stringify({ schemaVersion: 1, base, head, thresholdBytes: THRESHOLD_BYTES, ...result, summary }, null, 2)}\n`);
+      writeFileSync(options.json, `${JSON.stringify(report, null, 2)}\n`);
     }
-    console.log(summary);
+    console.log(report.summary);
   } catch (error) {
     failure = new Error(redactFailure(error, failurePaths));
   } finally {

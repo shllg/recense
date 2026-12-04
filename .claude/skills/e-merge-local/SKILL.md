@@ -37,7 +37,9 @@ local `main` as one signed commit. The owner pushes `main` later.
    If `.wt/worktree.json` has `findings`, stop. A findings bundle lands only through a PR. Use `/e-pr`.
    `git -C <top> ls-files -- .wt` must succeed and print nothing: the review folder holds local
    feedback files.
-2. `pnpm verify` must be green at exactly this HEAD. Run it unless a green run on this HEAD is on record.
+2. `RECENSE_HARNESS=all pnpm gate` must be green at exactly this HEAD: a local landing has no CI,
+   so its gate runs every harness file (`.claude/rules/gates.md`). It returns at once when
+   `.wt/gate.json` holds a green run of this tree.
 3. Get the commit: `git rev-parse HEAD`.
 
 ## 2. Publish the review
@@ -49,9 +51,9 @@ local `main` as one signed commit. The owner pushes `main` later.
    to use `<top>/.wt/review` as the review folder, in place of a new temporary one. It returns the
    review id, the revision, the URL, the literal review folder, the directory it published from and
    the wait command.
-3. The subagent set `decisions` to `null`. If this session holds the conversation in which the owner
-   asked for the change, write `decisions` into `review.json` in that folder from that conversation,
-   then run the republish command from the directory it named. Otherwise leave it `null`.
+3. The subagent set `decisions` to `null`. When this session holds the owner's request first-hand,
+   write `decisions` and `needsYou` into `review.json` in that folder as `/e-pr-finalize` step 8.4
+   says, then run the republish command from the directory it named. Otherwise leave it `null`.
 4. Run `<main>/bin/wt notify review-ready`. Give the owner the URL on its own line.
 
 ## 3. Wait
@@ -59,7 +61,7 @@ local `main` as one signed commit. The owner pushes `main` later.
 Wait as the `recense-review` skill, "Wait for the reviewer", and the `recense-feedback` skill say. Do not
 restate them here.
 
-- `go`: handle it with `recense-feedback`. Commit the fixes, run `pnpm verify`,
+- `go`: handle it with `recense-feedback`. Commit the fixes, run `RECENSE_HARNESS=all pnpm gate`,
   publish the next revision with `head` at the new commit, run
   `<main>/bin/wt notify review-ready`, and wait again.
 - `approve`: run `<main>/bin/wt approval --onto main` in the worktree. It checks that the approved
@@ -85,10 +87,12 @@ restate them here.
       that error holds the old tip. Report it and stop.
    3. Run `<main>/bin/wt digest --base main` again.
    4. Digests equal and the result was `rebased`: the change itself is unchanged and the approval
-      still covers it. Keep the new head from `git rev-parse HEAD` and run `pnpm verify` on it.
+      still covers it. Keep the new head from `git rev-parse HEAD` and run
+      `RECENSE_HARNESS=all pnpm gate` on it.
       Step 4.3 uses `land --match-head <new head> --approved-head <approved head>`.
    5. Otherwise (`restacked`, or different digests): the content changed. Resolve it as `/e-rebase`
-      says (without its push step; this path has no remote), commit, run `pnpm verify`, publish a new
+      says (without its push step; this path has no remote), commit, run
+      `RECENSE_HARNESS=all pnpm gate`, publish a new
       revision with `head` at the new commit, and wait for a new approval before you go on.
 2. Write `<top>/.wt/land-body.md`. The subject is a Conventional Commits line of at most 72
    characters. The body has `## Summary` with one to three bullets, then every distinct `Sync:`

@@ -41,7 +41,7 @@ stdout line is exactly `up-to-date`, `rebased` or `restacked`. Then come `backup
 `conflict: <path>` lines after a restack. Keep the `backup:` ref; step 3 and the report use it.
 
 - `up-to-date`: report it and stop.
-- `rebased`: the replay was clean. Go to step 4. Do not rerun `pnpm verify` for a clean replay of
+- `rebased`: the replay was clean. Go to step 4. Do not rerun a gate for a clean replay of
   commits that already passed; CI runs on the new head.
 - `restacked`: the replay conflicted. The tool aborted it and rebuilt the branch as one change on
   top of the new base. The `conflict:` lines name the conflicted files. Go to step 3.
@@ -60,7 +60,8 @@ working tree holds the branch's change, with conflict markers in the listed file
    a side by default. Never delete a side to make the marker go away. If the intent stays unclear,
    run `<main>/bin/wt notify question` and ask the owner.
 2. Remove every marker. Search for the leftovers: `rg -n '^(<{7}|={7}|>{7})' <files>`.
-3. Run `pnpm verify` until green.
+3. Run `pnpm gate --quick` until green. On the PR path, CI is the full gate on the pushed head;
+   `/e-merge-local` runs its own gate after the commit.
 4. Commit the whole change as one commit with plain `git commit`. Write a Conventional Commits
    message that summarizes the branch, not the rebase. The commit signs through git's configured signer; on failure, stop and run
    `<main>/bin/wt notify blocked`. Keep every distinct `Sync:` trailer the branch had; read them from the ref on the `backup:` line with

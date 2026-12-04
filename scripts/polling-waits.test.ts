@@ -1,5 +1,6 @@
 // Polling uses the running test's budget. Keep this text guard independent of test discovery.
 import assert from "node:assert/strict";
+import { harnessFiles } from "./harness.ts";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -109,7 +110,8 @@ test("polling waits inherit the test deadline", () => {
   checkSerial("vitest.config.ts", tokens(read("vitest.config.ts")));
   assert(sources.includes(helper) && sources.includes(webSetup), "missing polling helper or web setup");
   const { scripts } = JSON.parse(read("package.json"));
-  assert(scripts["test:harness"].split(" ").includes("scripts/polling-waits.test.ts"), "the harness must run this guard");
+  assert.equal(scripts["test:harness"], "node scripts/harness.ts");
+  assert(harnessFiles.includes("scripts/polling-waits.test.ts"), "the harness must run this guard");
 });
 
 test("the guard rejects multiline waits, aliases and hidden options", () => {

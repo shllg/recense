@@ -14,11 +14,11 @@ start a fresh workspace-write session at the repository root. Always pass
 `sandbox: "workspace-write"` for builds and `"read-only"` for reviews; never `danger-full-access`.
 Decline every escalation request Codex raises, and report it instead. Reply to, steer or fork only
 threads you started in this session. Preserve unrelated dirty work, and require changes that follow
-`AGENTS.md`, with focused verification (`pnpm verify`, or the narrower check the commission names).
+`AGENTS.md`, with focused verification (`pnpm gate --quick`, or the narrower check the commission names).
 For reviews, start a fresh read-only session and point Codex at the working tree and the base the
 commission names (`origin/main` by default) instead of pasting a diff or the author's summary.
 Codex's workspace-write sandbox can reach the harness files, so after every build run
-`git status --short -- .claude .codex .github scripts bin` in the build's checkout, and also in every
+`git status --short -- .claude .codex .github scripts bin .box.conf` in the build's checkout, and also in every
 linked worktree (`git worktree list`) when the build ran in the main checkout, because
 `.claude/worktrees/` is gitignored there. Report any change the commission did not ask for as a
 blocker. A build for a worktree's work starts in that worktree. Never inspect or transmit secret

@@ -45,9 +45,15 @@ the plan; do not invent work.
 - `pnpm verify`: the local gate chains `verify:static` (lint, typecheck, check:sync, check:public), `verify:test`
   (Vitest), `verify:build` (build, check:package, check:budget, check:bundle)
   and `verify:harness` (test:harness). CI runs them in parallel on Node 24 and 26 with 4 Vitest shards.
+- `pnpm gate`: what `pnpm verify` checks, with the tests, build and harness handed to `bin/box`,
+  which uses an optional remote box and runs here without one. `pnpm gate --quick`: static checks,
+  the Vitest tests the change reaches and its harness files, no build. `.claude/rules/gates.md`.
+- `pnpm test:harness` and `pnpm verify` run every harness file; `pnpm gate` runs only the files
+  the paths changed since main can affect, and `RECENSE_HARNESS=all` and CI run every file.
 - `pnpm lint`: Biome checks formatting and lint. `pnpm typecheck`: TypeScript project references.
 - `pnpm test`: Vitest (Node for packages and CLI, happy-dom for the web app), with temporary state.
-  Local runs use half the CPU cores as Vitest workers; CI (the CI variable set) keeps Vitest's default.
+  Local Vitest and harness runs use a quarter of the CPU cores, so three gates fit at once;
+  `RECENSE_TEST_WORKERS` (`3` or `40%`) changes it. CI (the CI variable set) keeps the defaults.
 - `pnpm bench`: non-gating measurements with temporary state; prints JSON lines, with no timing assertions.
 - `pnpm perf`: sealed browser measurements and a history report in `.wt/perf/`; timings never gate.
 - `pnpm build`: builds the web app, then bundles the CLI and copies the web build into its dist.
@@ -139,9 +145,9 @@ Each line prevents a real failure. "Before you touch" names the rule file with t
   `model: "sonnet"`. Start it with `sandbox: "workspace-write"`, never `danger-full-access`, and
   decline its escalation requests. It never commits, pushes or installs dependencies, and it
   never edits `.claude/`, `.codex/`, `.github/`, `scripts/` or a dependency unless the commission
-  says so. After every build, `git status --short -- .claude .codex .github scripts bin` must be
-  empty, also in every linked worktree when the build ran in the main checkout; anything else is a
-  blocker.
+  says so. After every build, `git status --short -- .claude .codex .github scripts bin .box.conf`
+  must be empty, also in every linked worktree when the build ran in the main checkout; anything
+  else is a blocker.
 - **UI finisher** (`recense-ui-finisher`, Sonnet): takes the visible part after the Codex build
   when `apps/web/src/`, `apps/web/public/` or `apps/web/index.html` changed. It edits only its
   allowlist and checks the result in its sealed headless browser. It never commits.
@@ -153,8 +159,8 @@ Each line prevents a real failure. "Before you touch" names the rule file with t
   `recense-security-reviewer` (Opus) when the change touches
   auth, tokens, pairing or attach, owner isolation, rendering of agent content, the content
   frames, hand-off, wait, take or claim, the MCP endpoint, CLI file or git access, a hook or rule
-  (`.claude/hooks/`, `.codex/`, CI), a skill an agent follows from a link (`docs/skills/`)
-  or dependencies; `recense-react-reviewer` (Sonnet) when
+  (`.claude/hooks/`, `.codex/`, CI, `.box.conf`, `bin/box`), a skill an agent follows from a link
+  (`docs/skills/`) or dependencies; `recense-react-reviewer` (Sonnet) when
   `apps/web/src` changed; `recense-architecture-reviewer` (Opus) when the structure moves. It checks
   and confirms the findings, records bugs the change did not cause, and returns one list to fix.
   Rounds with a fixed budget:
@@ -162,6 +168,8 @@ Each line prevents a real failure. "Before you touch" names the rule file with t
 - Every sub-agent dispatch names its model. `.claude/hooks/enforce-subagent-model.sh` blocks a
   mismatch.
 - The owner approves each new dependency.
+- Workers decide and record what `.claude/rules/decisions.md` allows, and ask the owner only what
+  it lists. The owner reads the recorded decisions in recense at the hand-off.
 
 ## Before you touch
 
@@ -177,6 +185,7 @@ Codex reads only this file. Open the matching rule file before you edit these pa
 | `apps/recense/src/cli.ts`, `apps/recense/src/cli/`, `apps/recense/bin/` | `.claude/rules/cli.md`, `.claude/rules/cli-runtime.md` |
 | `apps/recense/src/cli/commands/look.ts`, `packages/core/src/html-look*.ts` | `.claude/rules/cli-look.md` |
 | `docs/setup.md`, `docs/setup/`, `docs/usage.md`, `docs/site.json`, `docs/images/` | `.claude/rules/public-docs.md` |
+| `scripts/gate.ts`, `scripts/harness.ts`, `bin/box`, `.box.conf`, `vitest.config.ts` | `.claude/rules/gates.md` |
 | `sync/`, a path in `sync/manifest.json`, review wording, topics, modes, outcomes | "Sync with hunk-review-skill" below |
 
 ## Sync with hunk-review-skill

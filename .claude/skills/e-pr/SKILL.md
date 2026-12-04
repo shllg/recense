@@ -93,7 +93,7 @@ A findings bundle PR has no `Closes` line or closing reference anywhere in its t
   "Follow-ups", one line each. They become issues only through the owner.
 - Not changed: findings left as they are under `.claude/rules/review-rounds.md`, listed under
   the Summary as "Not changed", one line each with the reason.
-- Evidence: the `pnpm verify` result, the tests added or changed, the reviewer verdicts
+- Evidence: the `pnpm gate` result, the tests added or changed, the reviewer verdicts
   (`recense-reviewer`, the Codex review, and `recense-security-reviewer` when it ran), and the review
   rounds used.
 - Sync: the `Sync:` trailers of the branch's commits, or "No shared surface touched."
@@ -113,10 +113,10 @@ Without one, run `<main>/bin/wt notify question`, show the title and body, and a
 
 ## 5. Gate, push, create
 
-1. `pnpm verify` must be green at exactly the content you push, and the tree must be clean. Run it
-   now unless a green run on this exact HEAD is on record. Red: stop. Never publish red, not even
-   as a draft.
-   After the green `pnpm verify`, run `pnpm bundle:diff --json <top>/.wt/bundle-diff.json` unless
+1. `pnpm gate` must be green at exactly the content you push, and the tree must be clean. Run it
+   now; it returns at once when `.wt/gate.json` already holds a green run of this tree. Red: stop.
+   Never publish red, not even as a draft.
+   After the green `pnpm gate`, run `pnpm bundle:diff --json <top>/.wt/bundle-diff.json` unless
    that file's `head` already equals HEAD.
 2. Write the body to `<top>/.wt/pr-body.md` with the Write tool.
 3. Run `<main>/bin/wt push`. It pushes the checked HEAD commit and sets the upstream.

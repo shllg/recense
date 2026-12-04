@@ -1,0 +1,546 @@
+// Run the local static checks before dispatching a full gate's heavy checks.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants, devNull } from "node:os";
+import { dirname, isAbsolute, join } from "node:path";
+import { createInterface } from "node:readline";
+import { changedPaths, git, harnessFiles, selectHarness, type HarnessSelection } from "./harness.ts";
+
+const usage = "Usage: pnpm gate [--quick] [--force]\n       node scripts/gate.ts --heavy";
+type Mode = "full" | "quick";
+type Options = { mode: Mode | "heavy"; force: boolean; help: boolean };
+type Command = { step: string; argv: [string, ...string[]]; env?: Record<string, string> };
+const boxCheck: Command = { step: "bin/box", argv: ["bin/box", "--check"] };
+
+function withBoxHead(command: Command, head?: string): Command {
+  if (head === undefined || command.argv[0] !== "bin/box" || command.argv[1] !== "env") return command;
+  return { ...command, argv: ["bin/box", "env", `RECENSE_GATE_HEAD=${head}`, ...command.argv.slice(2)] };
+}
+
+export function parseArgs(argv: string[]): Options {
+  if (argv.some((arg) => !["--quick", "--force", "--heavy", "--help"].includes(arg)) ||
+      (argv.includes("--heavy") && argv.length !== 1)) throw new Error(usage);
+  return { mode: argv.includes("--heavy") ? "heavy" : argv.includes("--quick") ? "quick" : "full",
+    force: argv.includes("--force"), help: argv.includes("--help") };
+}
+
+export function commandPlan(mode: Options["mode"], options: {
+  checkout?: Checkout; base?: string; harness?: HarnessSelection; workers?: string; boxHead?: string;
+}): Command[] {
+  const verify = (step: string): Command => ({ step, argv: ["pnpm", step] });
+  if (mode === "heavy") {
+    const install: Command = { step: "install", argv: ["pnpm", "install", "--frozen-lockfile", "--prefer-offline"] };
+    const stages = ["verify:test", "verify:build", "verify:harness"].map(verify);
+    if (options.checkout === "plain" || options.checkout === "snapshot") stages.unshift(install);
+    return stages;
+  }
+  const harness = options.harness ?? "all";
+  const selection = harness === "all" ? harness : harness.join(",");
+  if (mode === "quick") {
+    const vitest: Command["argv"] = ["pnpm", "exec", "vitest", "run"];
+    if (options.base) vitest.push("--changed", options.base);
+    return [verify("verify:static"), verify("check:budget"), { step: "vitest", argv: vitest },
+      { ...verify("verify:harness"), env: { RECENSE_HARNESS: selection } }];
+  }
+  const env = [`RECENSE_HARNESS=${selection}`];
+  if (options.workers !== undefined) env.push(`RECENSE_TEST_WORKERS=${options.workers}`);
+  const dispatch: Command = { step: "bin/box", argv: ["bin/box", "env", ...env, "node", "scripts/gate.ts", "--heavy"] };
+  return [verify("verify:static"), boxCheck, withBoxHead(dispatch, options.boxHead)];
+}
+
+interface Snapshot { head: string; tree: string; clean: boolean }
+interface Receipt {
+  version: 1;
+  mode: Mode;
+  head: string;
+  tree: string;
+  base: string | null;
+  harness: HarnessSelection;
+  startedAt: string;
+  endedAt: string;
+}
+
+function currentHead(): string | undefined {
+  try {
+    return git("rev-parse", "HEAD").trim();
+  } catch {
+    return undefined;
+  }
+}
+
+function preflightGit(cwd: string, ...args: string[]): Buffer {
+  return execFileSync("git", ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", ...args], {
+    cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function uncleanTreeReason(cwd: string): string | undefined {
+  // Only the ASCII tag matters here. Keep the rest of each NUL-terminated record opaque.
+  const tagged = preflightGit(cwd, "ls-files", "-v", "-z").toString("latin1");
+  if (tagged.split("\0").some((row) => row !== "" && !row.startsWith("H "))) {
+    return "a tracked file has an index flag (assume-unchanged or skip-worktree)";
+  }
+  if (preflightGit(cwd, "status", "--porcelain", "--untracked-files=all").length) return "the tree has uncommitted changes";
+}
+
+function snapshot(head = currentHead()): Snapshot | undefined {
+  if (!head) return undefined;
+  try {
+    const tree = git("rev-parse", `${head}^{tree}`).trim();
+    const clean = uncleanTreeReason(process.cwd()) === undefined;
+    return { head, tree, clean };
+  } catch {
+    return undefined;
+  }
+}
+
+const receiptPath = ".wt/gate.json";
+export const validSha = (sha: unknown): sha is string => typeof sha === "string" && /^(?:[\da-f]{40}|[\da-f]{64})$/i.test(sha);
+const isoDate = (s: unknown): s is string => typeof s === "string" && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s;
+
+export function covers(
+  receipt: unknown, state: Snapshot | undefined, mode: Mode, force: boolean, required: HarnessSelection, base: string | null,
+): receipt is Receipt {
+  if ((base !== null && !validSha(base)) || force || !state?.clean || typeof receipt !== "object" || receipt === null) return false;
+  const r = receipt as Partial<Receipt>;
+  if (r.version !== 1 || (r.mode !== mode && r.mode !== "full") || !validSha(r.head) || !validSha(r.tree) ||
+      r.head !== state.head || r.tree !== state.tree || r.base !== base || !isoDate(r.startedAt) || !isoDate(r.endedAt) || r.startedAt > r.endedAt) return false;
+  if (r.harness === "all") return true;
+  const files = r.harness;
+  return required !== "all" && Array.isArray(files) && files.length > 0 &&
+    files.every((p) => harnessFiles.includes(p)) && required.every((p) => files.includes(p));
+}
+
+export function canRecord(before?: Snapshot, after?: Snapshot): boolean {
+  return !!before?.clean && !!after?.clean && before.head === after.head && before.tree === after.tree;
+}
+
+function readReceipt(): unknown {
+  try {
+    return JSON.parse(readFileSync(receiptPath, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function writeReceipt(receipt: Receipt) {
+  mkdirSync(".wt", { recursive: true });
+  const temp = `${receiptPath}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
+    renameSync(temp, receiptPath);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+type Checkout = "worktree" | "snapshot" | "plain";
+type Entry = "missing" | "file" | "directory" | "other";
+const snapshotMarker = "recense-gate-snapshot";
+
+export function classifyCheckout(probes: {
+  localGitDir: string; gitDir?: string; dotGit: Entry; marker: Entry;
+}): Checkout {
+  const { localGitDir, gitDir, dotGit, marker } = probes;
+  if (marker !== "missing") {
+    if (marker === "file" && dotGit === "directory" && (!gitDir || gitDir === localGitDir)) return "snapshot";
+    throw new Error("the gate snapshot must have a regular marker in this directory's own .git directory");
+  }
+  if (gitDir && (dotGit === "file" || dotGit === "missing" || (dotGit === "directory" && gitDir === localGitDir))) {
+    return "worktree";
+  }
+  if (!gitDir && dotGit === "missing") return "plain";
+  throw new Error("cannot prepare a gate snapshot: the existing .git entry is unmarked and is not a valid work tree");
+}
+
+function entry(path: string): Entry {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return "missing";
+  if (stat.isFile()) return "file";
+  if (stat.isDirectory()) return "directory";
+  return "other";
+}
+
+export function writeHeadPack(cwd: string, head: string): void {
+  if (!validSha(head)) throw new Error("packing HEAD requires a full Git commit id");
+  const dir = join(cwd, ".gate");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (entry(dir) !== "directory") throw new Error(".gate must be a directory in the checkout");
+
+  // Enumerating the pinned tree includes every tree and blob without walking the commit's parents.
+  const objects = execFileSync("git", ["--no-replace-objects", "rev-list", "--objects", "--no-object-names", `${head}^{tree}`], {
+    cwd, encoding: "utf8", maxBuffer: Infinity, stdio: ["ignore", "pipe", "inherit"],
+  });
+  const temp = join(dir, `head-${randomUUID()}.tmp`);
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    try {
+      execFileSync("git", ["--no-replace-objects", "pack-objects", "--stdout"], {
+        cwd, input: `${head}\n${objects}`, stdio: ["pipe", fd, "inherit"],
+      });
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, join(dir, "head.pack"));
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+function workTreeGitDir(): string | undefined {
+  const result = spawnSync("git", ["rev-parse", "--is-inside-work-tree", "--absolute-git-dir"], {
+    encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.error) throw result.error;
+  if (result.status === 0 && result.stdout.startsWith("true\n")) return result.stdout.slice(5, -1);
+  if (result.status === 128 && result.stderr.startsWith("fatal: not a git repository")) return undefined;
+  throw new Error(`cannot prepare a gate snapshot: ${result.stderr.trim() || "Git did not identify a work tree"}`);
+}
+
+function snapshotEnvironment(gitDir: string) {
+  return {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1",
+    GIT_DIR: gitDir, GIT_WORK_TREE: process.cwd(), GIT_NO_REPLACE_OBJECTS: "1",
+  };
+}
+
+function snapshotGit(gitDir: string, ...args: string[]): string {
+  return execFileSync("git", args, { env: snapshotEnvironment(gitDir), encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+}
+
+function verifyOldSnapshot(dir: string) {
+  const shallow = join(dir, "shallow");
+  const head = join(dir, "HEAD");
+  if (entry(join(dir, snapshotMarker)) === "file" && entry(shallow) === "file" && entry(head) === "file") {
+    const boundary = readFileSync(shallow, "utf8");
+    const id = boundary.trimEnd();
+    if (validSha(id) && boundary === `${id}\n` && readFileSync(head, "utf8") === boundary &&
+        snapshotGit(dir, "rev-parse", "--verify", "HEAD^{commit}").trim() === id &&
+        snapshotGit(dir, "for-each-ref") === "") {
+      // A detached commit can survive a reset only in the reflog or object store.
+      const types = snapshotGit(dir, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)");
+      if (types.split("\n").filter((type) => type === "commit").length === 1) return;
+    }
+  }
+  throw new Error("refusing to replace .git: expected a detached, single-commit gate snapshot with no refs");
+}
+
+function prepareCheckout(): Checkout {
+  const localGitDir = join(process.cwd(), ".git");
+  const dotGit = entry(localGitDir);
+  const gitDir = workTreeGitDir();
+  const markerDir = gitDir ?? (dotGit === "directory" ? localGitDir : undefined);
+  const marker = markerDir ? entry(join(markerDir, snapshotMarker)) : "missing";
+  const checkout = classifyCheckout({ localGitDir, gitDir, dotGit, marker });
+  if (checkout === "worktree") return checkout;
+
+  const head = process.env.RECENSE_GATE_HEAD?.toLowerCase();
+  if (!validSha(head)) throw new Error("a box copy needs pnpm gate, which sends HEAD as a full commit id");
+  const pack = join(".gate", "head.pack");
+  if (entry(".gate") !== "directory" || entry(pack) !== "file") throw new Error(".gate/head.pack must be a regular file");
+  const fd = openSync(pack, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(".gate/head.pack must be a regular file");
+    // Prepare off to the side. A failed import leaves the previous checkout usable for a retry.
+    const staged = mkdtempSync(join(process.cwd(), ".gate", "snapshot-"));
+    try {
+      snapshotGit(staged, "init", "-q", `--object-format=${head.length === 64 ? "sha256" : "sha1"}`);
+      execFileSync("git", ["index-pack", "--stdin"], { env: snapshotEnvironment(staged), stdio: [fd, "ignore", "inherit"] });
+      writeFileSync(join(staged, "shallow"), `${head}\n`);
+      snapshotGit(staged, "update-ref", "--no-deref", "HEAD", head);
+      if (snapshotGit(staged, "cat-file", "-t", head).trim() !== "commit") throw new Error("the packed HEAD must be a commit");
+      snapshotGit(staged, "read-tree", "HEAD");
+      snapshotGit(staged, "update-index", "-q", "--refresh");
+      writeFileSync(join(staged, snapshotMarker),
+        "The gate made this shallow snapshot for the checks. Its index comes from HEAD and the gate made no commit.\n");
+      if (checkout === "snapshot") {
+        verifyOldSnapshot(localGitDir);
+        rmSync(localGitDir, { recursive: true });
+      }
+      renameSync(staged, localGitDir);
+    } finally {
+      rmSync(staged, { recursive: true, force: true });
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return checkout;
+}
+
+export function boxExcludes(recipe: string): Set<string> {
+  const allowed = ["BOX_APT", "BOX_BOOTSTRAP", "BOX_UPLOAD", "BOX_SYNC_EXCLUDE"];
+  const assignments = new Map<string, string>();
+  for (const [index, line] of recipe.split("\n").entries()) {
+    if (/^[ \t]*$/.test(line) || /^[ \t]*#/.test(line)) continue;
+    const location = `.box.conf line ${index + 1}`;
+    const match = /^([a-zA-Z_][a-zA-Z0-9_]*)="([^"$`\\\p{Cc}]*)"$/u.exec(line);
+    if (!match) throw new Error(`${location} is not a comment or a NAME="literal" line`);
+    const name = match[1]!, value = match[2]!;
+    if (!allowed.includes(name)) throw new Error(`${location} uses ${name}. Allowed names are ${allowed.join(", ")}`);
+    if (assignments.has(name)) throw new Error(`${location} repeats ${name}`);
+    if (name === "BOX_UPLOAD" && value !== "") throw new Error(`${location} must set BOX_UPLOAD=""`);
+    assignments.set(name, value);
+  }
+  if (!assignments.has("BOX_UPLOAD")) throw new Error('missing BOX_UPLOAD=""');
+  const excludes = assignments.get("BOX_SYNC_EXCLUDE");
+  if (excludes === undefined) throw new Error("missing BOX_SYNC_EXCLUDE");
+  const words = excludes.split(" ").filter(Boolean);
+  const valid = (word: string) => {
+    if (!word.startsWith("/")) return /^[\w.-]+$/.test(word) && word !== "." && word !== "..";
+    const parts = word.slice(1).replace(/\/$/, "").split("/");
+    // U+FFFD can stand for an undecodable Git filename byte, which rsync still matches literally.
+    return parts.every((part) => part !== "" && part !== "." && part !== ".." && !/[\s\p{Cc}\uFFFD\\$`*?[\]]/u.test(part));
+  };
+  if (!words.length || !words.every(valid)) {
+    throw new Error("BOX_SYNC_EXCLUDE must contain plain names or literal root-anchored paths");
+  }
+  return new Set(words);
+}
+
+function boxExcludesPath(excludes: Set<string>, path: string): boolean {
+  if (path.split("/").some((part) => excludes.has(part))) return true;
+  const rooted = `/${path}`;
+  for (const word of excludes) {
+    if (word.startsWith("/") && (rooted === word || rooted.startsWith(word.endsWith("/") ? word : `${word}/`))) return true;
+  }
+  return false;
+}
+
+export function boxSkipReason(cwd = process.cwd()): string | undefined {
+  try {
+    const dirty = uncleanTreeReason(cwd);
+    if (dirty) return dirty;
+    const common = preflightGit(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").toString("utf8").replace(/\n$/, "");
+    if (!isAbsolute(common)) return "cannot locate the main checkout";
+    for (const root of [cwd, dirname(common)]) {
+      if (entry(join(root, ".env")) !== "missing" || entry(join(root, ".env.local")) !== "missing") {
+        return "the box dispatcher uploads the main checkout's .env files";
+      }
+    }
+    if (entry(join(cwd, ".box.conf")) !== "file") return "cannot read the box sync excludes";
+    const excludes = boxExcludes(readFileSync(join(cwd, ".box.conf"), "utf8"));
+    const ignored = preflightGit(cwd, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z");
+    let names: string;
+    try {
+      // Even a leading BOM is part of the first filename.
+      names = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(ignored);
+    } catch {
+      return "an ignored path name is not valid UTF-8";
+    }
+    const paths = names.split("\0").filter(Boolean).sort();
+    for (const [index, path] of paths.entries()) {
+      // --directory also lists untracked parent directories before their ignored descendants.
+      if (path.endsWith("/") && paths[index + 1]?.startsWith(path)) continue;
+      if (path.startsWith("plugin/")) return `${path} is ignored under plugin/ and the build checks untracked plugin files`;
+      if (boxExcludesPath(excludes, path)) continue;
+      if (path === ".gate/") {
+        for (const item of readdirSync(join(cwd, path), { withFileTypes: true })) {
+          const child = path + item.name + (item.isDirectory() ? "/" : "");
+          if (item.name !== "head.pack" && !boxExcludesPath(excludes, child)) return `${child} is ignored here but would be copied`;
+        }
+        continue;
+      }
+      return `${path} is ignored here but would be copied`;
+    }
+  } catch (error) {
+    return `cannot verify box sync excludes (${(error as Error).message.split("\n")[0]})`;
+  }
+}
+
+function run(command: Command): number {
+  const [program, ...args] = command.argv;
+  const env = { ...process.env, ...command.env };
+  // Only the pack successfully produced by this gate supplies a HEAD to the dispatcher.
+  if (program === "bin/box") delete env.RECENSE_GATE_HEAD;
+  const child = spawnSync(program, args, { stdio: "inherit", env });
+  if (child.error) throw child.error;
+  return child.status ?? (child.signal ? 128 + constants.signals[child.signal] : 1);
+}
+
+type Red = { kind: "red"; step: string; code: number };
+type HeavyResult = Red | { kind: "green" } | { kind: "unavailable"; reason: string };
+const red = (step: string, code: number): Red => ({ kind: "red", step, code });
+
+function elapsed(start: number): string {
+  const seconds = Math.floor((Date.now() - start) / 1000);
+  return `${Math.floor(seconds / 60)}m${seconds % 60}s`;
+}
+
+function heavy(): number {
+  const nonce = process.env.RECENSE_GATE_NONCE;
+  delete process.env.RECENSE_GATE_NONCE;
+  const start = Date.now();
+  let step = "prepare";
+  let code = 1;
+  let result = "green";
+  try {
+    const checkout = prepareCheckout();
+    for (const command of commandPlan("heavy", { checkout })) {
+      step = command.step;
+      code = run(command);
+      if (code !== 0) {
+        result = step === "install" ? "unavailable install failed" : `red ${step} ${code}`;
+        break;
+      }
+    }
+  } catch (error) {
+    console.error((error as Error).message);
+    code = 1;
+    if (step === "prepare") {
+      const reason = (error as Error).message.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim();
+      result = `unavailable prepare: ${reason || "snapshot setup failed"}`;
+    } else if (step === "install") {
+      result = (error as NodeJS.ErrnoException).code === "ENOENT" ? "unavailable pnpm missing" : "unavailable install failed";
+    } else {
+      result = `red ${step} ${code}`;
+    }
+  }
+  if (code === 0) console.log(`gate: heavy green in ${elapsed(start)}`);
+  else console.error(`gate: heavy red at ${step} (exit ${code}) in ${elapsed(start)}`);
+  // On failure the human summary goes to stderr, and the stage may have left stdout mid-line.
+  if (nonce) console.log(`${code === 0 ? "" : "\n"}gate-heavy: ${nonce} ${result}`);
+  return code;
+}
+
+function parseHeavyResult(line: string): HeavyResult | undefined {
+  if (line === "green") return { kind: "green" };
+  const failed = /^red ([\w:-]+) ([1-9]\d{0,2})$/.exec(line);
+  if (failed && Number(failed[2]) <= 255) return red(failed[1]!, Number(failed[2]));
+  const unavailable = /^unavailable ([^\p{Cc}\p{Zl}\p{Zp}]+)$/u.exec(line);
+  if (unavailable) return { kind: "unavailable", reason: unavailable[1]! };
+}
+
+// Forward the original bytes. Decode lines separately to authenticate exactly one heavy result.
+async function dispatch(command: Command, local: boolean): Promise<{ code: number; result?: HeavyResult }> {
+  const nonce = randomUUID();
+  const prefix = `gate-heavy: ${nonce} `;
+  const env = { ...process.env };
+  delete env.RECENSE_GATE_HEAD;
+  delete env.RECENSE_GATE_NONCE;
+  if (local) env.RECENSE_BOX = "0";
+  const child = spawn("bin/box", ["env", `RECENSE_GATE_NONCE=${nonce}`, ...command.argv.slice(2)], {
+    stdio: ["inherit", "pipe", "inherit"], env,
+  });
+  let count = 0;
+  let result: HeavyResult | undefined;
+  child.stdout.pipe(process.stdout, { end: false });
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  lines.on("line", (line) => {
+    if (line.startsWith(prefix)) {
+      count++;
+      result = parseHeavyResult(line.slice(prefix.length));
+    }
+  });
+  const code = await new Promise<number>((resolve) => {
+    child.once("error", (error) => {
+      console.error(error.message);
+      resolve(127);
+    });
+    child.once("close", (status, signal) => resolve(status ?? (signal ? 128 + constants.signals[signal] : 1)));
+  });
+  return { code, result: count === 1 ? result : undefined };
+}
+
+async function checkedHeavy(command: Command, local: boolean, head?: string): Promise<Red | undefined> {
+  let attempt = await dispatch(withBoxHead(command, head), local);
+  if (!local && (!attempt.result || attempt.result.kind === "unavailable")) {
+    const reason = attempt.result?.reason ?? `exit ${attempt.code}`;
+    console.log(`gate: the box gave no result (${reason}); running the heavy checks here`);
+    local = true;
+    attempt = await dispatch(command, local);
+  }
+  if (attempt.result?.kind === "green" && attempt.code === 0) return;
+  if (attempt.result?.kind === "unavailable" && attempt.result.reason.startsWith("prepare: ")) return red("prepare", attempt.code || 1);
+  if (attempt.result?.kind === "red") {
+    if (!local || attempt.result.code === attempt.code) return attempt.result;
+    console.error(`gate: local heavy reported exit ${attempt.result.code} but exited ${attempt.code}`);
+  }
+  return red("bin/box", attempt.code || 1);
+}
+
+async function main(options: Options): Promise<number> {
+  if (options.help) {
+    console.log(usage);
+    return 0;
+  }
+  if (options.mode === "heavy") return heavy();
+  delete process.env.RECENSE_GATE_NONCE;
+  const start = Date.now();
+  const mode = options.mode;
+  const head = currentHead();
+  const before = head ? snapshot(head) : undefined;
+  const green = () => {
+    console.log(`gate: green ${mode} ${head?.slice(0, 7) ?? "unknown"} in ${elapsed(start)}`);
+    return 0;
+  };
+  const failed = (failure: Red) => {
+    console.error(`gate: red ${mode} at ${failure.step} (exit ${failure.code}) in ${elapsed(start)}`);
+    return failure.code;
+  };
+  let step = "harness selection";
+  try {
+    const env = process.env;
+    const changes = changedPaths(env.RECENSE_GATE_BASE);
+    const base = changes.base ?? null;
+    let harness: HarnessSelection;
+    let cached = false;
+    try {
+      const selection = selectHarness({ ...env, RECENSE_HARNESS: env.RECENSE_HARNESS ?? "auto" }, changes);
+      harness = selection.harness;
+      const receipt = readReceipt();
+      if (covers(receipt, before, mode, options.force, harness, base)) {
+        cached = true;
+        console.log(`gate: green on record for tree ${receipt.tree.slice(0, 7)} (${receipt.mode}, ${receipt.endedAt})`);
+        return green();
+      }
+      console.log(selection.line);
+    } finally {
+      if (!cached) rmSync(receiptPath, { force: true });
+    }
+
+    let local = true;
+    for (const command of commandPlan(mode, { base: changes.base, harness, workers: env.RECENSE_TEST_WORKERS })) {
+      step = command.step;
+      if (command === boxCheck) {
+        const code = run(command);
+        if (code === 1) continue;
+        if (code !== 0) return failed(red(step, code));
+        const skip = boxSkipReason();
+        if (skip) console.log(`gate: box skipped: ${skip}; running here`);
+        else if (head) {
+          writeHeadPack(process.cwd(), head);
+          local = false;
+        }
+      } else if (step === "bin/box") {
+        const failure = await checkedHeavy(command, local, local ? undefined : head);
+        if (failure) return failed(failure);
+      } else {
+        const code = run(command);
+        if (code !== 0) return failed(red(step, code));
+      }
+    }
+    step = "receipt";
+    const afterHead = currentHead();
+    const after = before?.clean && afterHead ? snapshot(afterHead) : undefined;
+    if (head !== afterHead || (before?.clean && !canRecord(before, after))) {
+      console.error(`gate: red ${mode} at receipt: HEAD or the tree changed during the run`);
+      return 1;
+    }
+    if (after) writeReceipt({ version: 1, mode, tree: after.tree, head: after.head, base,
+      harness, startedAt: new Date(start).toISOString(), endedAt: new Date().toISOString() });
+    return green();
+  } catch (error) {
+    console.error((error as Error).message);
+    return failed(red(step, step === "harness selection" ? 2 : 1));
+  }
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = await main(parseArgs(process.argv.slice(2)));
+  } catch {
+    console.error(usage);
+    process.exitCode = 2;
+  }
+}

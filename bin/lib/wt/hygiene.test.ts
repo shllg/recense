@@ -320,7 +320,7 @@ test("local landing checks saved feedback and returns to the wait step when land
   );
   assert.match(wait, cannotMatchStop);
   const land = skill.slice(skill.indexOf("## 4. Land"), skill.indexOf("## 5."));
-  const verify = land.lastIndexOf("pnpm verify");
+  const verify = land.lastIndexOf("RECENSE_HARNESS=all pnpm gate");
   const tracked = land.indexOf("3. Run `git -C <top> ls-files -- .wt`");
   const check = land.indexOf("check the folder and its entries");
   const saved = land.indexOf("List saved results");

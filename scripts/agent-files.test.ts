@@ -192,7 +192,7 @@ test("the orchestrator snapshots and checks each finisher pass with the committe
     "If `.wt/ui-demo.json` still exists, run `<main>/bin/wt notify blocked` and wait for the owner",
     "Then run the check again. Continue only at exit 0.",
     "Remove `node_modules/.vitest-cache`, `.tsbuild`, `apps/*/.tsbuild` and `packages/*/.tsbuild`",
-    "then run `pnpm verify`",
+    "then run `pnpm gate --quick --force`",
     "Stage the finish and run the check once more right before the commit. " +
       "Continue only at exit 0.",
     "Commit the finish separately, then remove the temp folder",

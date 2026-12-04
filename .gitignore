@@ -14,6 +14,8 @@ dist
 .claude/worktrees/
 # bin/wt state for each worktree
 .wt/
+# The gate's pack of HEAD for a remote box.
+/.gate/
 
 # Throwaway spikes (plan tasks 0.3 and 0.4)
 spikes/

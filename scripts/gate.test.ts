@@ -1,0 +1,715 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { basename, delimiter, join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { boxExcludes, boxSkipReason, canRecord, classifyCheckout, commandPlan, covers, parseArgs, validSha, writeHeadPack } from "./gate.ts";
+
+test("gate arguments default to full and distinguish the public and internal modes", () => {
+  assert.deepEqual(parseArgs([]), { mode: "full", force: false, help: false });
+  assert.deepEqual(parseArgs(["--force", "--quick"]), { mode: "quick", force: true, help: false });
+  assert.deepEqual(parseArgs(["--heavy"]), { mode: "heavy", force: false, help: false });
+  assert(parseArgs(["--help"]).help);
+  for (const args of [["--other"], ["quick"], ["--heavy", "--quick"]])
+    assert.throws(() => parseArgs(args), /Usage: pnpm gate/);
+});
+
+test("full keeps static here and dispatches one command with the exact selection and override", () => {
+  const harness = ["scripts/box.test.ts", "scripts/gate.test.ts"];
+  const steps = commandPlan("full", { harness, workers: "40%" });
+  assert.deepEqual(steps.map((step) => step.argv), [["pnpm", "verify:static"], ["bin/box", "--check"],
+    ["bin/box", "env", `RECENSE_HARNESS=${harness.join(",")}`, "RECENSE_TEST_WORKERS=40%", "node", "scripts/gate.ts", "--heavy"]]);
+  assert.deepEqual(commandPlan("full", { harness: "all", boxHead: head }).at(-1)?.argv,
+    ["bin/box", "env", `RECENSE_GATE_HEAD=${head}`, "RECENSE_HARNESS=all", "node", "scripts/gate.ts", "--heavy"]);
+});
+
+test("a gate head must be a full hexadecimal SHA-1 or SHA-256 id", () => {
+  for (const id of ["aB01".repeat(10), "F".repeat(64)]) assert(validSha(id));
+  for (const id of [undefined, "", "HEAD", "a".repeat(39), "b".repeat(41), "c".repeat(63), "d".repeat(65),
+    "x".repeat(40), ` ${head}`, `${head}\n`]) assert(!validSha(id));
+});
+
+test("heavy installs before the verify steps on both fresh and previously indexed copies", () => {
+  const stages = ["verify:test", "verify:build", "verify:harness"].map((name) => ["pnpm", name]);
+  assert.deepEqual(commandPlan("heavy", { checkout: "worktree" }).map((step) => step.argv), stages);
+  for (const checkout of ["plain", "snapshot"] as const) {
+    assert.deepEqual(commandPlan("heavy", { checkout }).map((step) => step.argv),
+      [["pnpm", "install", "--frozen-lockfile", "--prefer-offline"], ...stages]);
+  }
+});
+
+test("heavy classifies plain directories, real repositories, gitfiles and gate-owned snapshots", () => {
+  const localGitDir = "/copy/.git";
+  const plain = { localGitDir, dotGit: "missing", marker: "missing" } as const;
+  const repo = { ...plain, gitDir: localGitDir, dotGit: "directory" } as const;
+  assert.equal(classifyCheckout(plain), "plain");
+  assert.equal(classifyCheckout(repo), "worktree");
+  assert.equal(classifyCheckout({ ...repo, dotGit: "file", gitDir: "/main/.git/worktrees/linked" }), "worktree");
+  assert.equal(classifyCheckout({ ...plain, gitDir: "/parent/.git" }), "worktree");
+  assert.equal(classifyCheckout({ ...repo, marker: "file" }), "snapshot");
+  assert.equal(classifyCheckout({ ...repo, marker: "file", gitDir: undefined }), "snapshot");
+  for (const dotGit of ["directory", "file", "other"] as const) {
+    assert.throws(() => classifyCheckout({ ...plain, dotGit }), /existing .git entry/);
+    assert.throws(() => classifyCheckout({ ...repo, dotGit, gitDir: "/other/.git", marker: "file" }), /own .git/);
+  }
+  assert.throws(() => classifyCheckout({ ...plain, gitDir: "/parent/.git", marker: "file" }), /own .git/);
+  assert.throws(() => classifyCheckout({ ...repo, gitDir: "/other/.git" }), /existing .git entry/);
+  for (const marker of ["other", "directory"] as const) {
+    assert.throws(() => classifyCheckout({ ...repo, marker }), /regular marker/);
+  }
+});
+
+test("quick checks locally and falls back to all Vitest tests without a base", () => {
+  const harness = ["scripts/box.test.ts"];
+  for (const base of [undefined, "abc1234"]) {
+    const steps = commandPlan("quick", { base, harness });
+    assert.deepEqual(steps.map((step) => step.argv), [["pnpm", "verify:static"],
+      ["pnpm", "check:budget"], ["pnpm", "exec", "vitest", "run", ...(base ? ["--changed", base] : [])], ["pnpm", "verify:harness"]]);
+    assert.deepEqual(steps[3]?.env, { RECENSE_HARNESS: harness[0] });
+  }
+});
+
+const head = "1".repeat(40), tree = "2".repeat(40);
+const before = { head, tree, clean: true };
+const stamp = "2026-01-01T00:00:00.000Z";
+const receipt = { version: 1, mode: "full", head, tree, base: head, startedAt: stamp, endedAt: stamp, harness: "all" };
+
+test("reusable receipts match clean tree content and cover the requested mode", () => {
+  for (const mode of ["full", "quick"] as const) {
+    assert(!covers(receipt, { ...before, head: "3".repeat(40) }, mode, false, ["scripts/box.test.ts"], head));
+    assert(!covers(receipt, before, mode, true, "all", head));
+    assert(!covers(receipt, { ...before, clean: false }, mode, false, ["scripts/box.test.ts"], head));
+    assert(!covers(receipt, { ...before, tree: "4".repeat(40) }, mode, false, ["scripts/box.test.ts"], head));
+  }
+  assert(covers(receipt, before, "full", false, "all", head));
+  assert(!covers({ ...receipt, harness: ["scripts/box.test.ts"] }, before, "full", false, "all", head));
+  assert(!covers({ ...receipt, mode: "quick" }, before, "full", false, ["scripts/box.test.ts"], head));
+  assert(covers({ ...receipt, mode: "quick", harness: ["scripts/box.test.ts"] }, before, "quick", false, ["scripts/box.test.ts"], head));
+  assert.equal(covers(receipt, before, "full", false, "all", tree), false);
+  assert.equal(covers(receipt, before, "full", false, "all", null), false);
+  assert(covers({ ...receipt, base: null }, before, "full", false, "all", null));
+  assert(!covers({ ...receipt, base: undefined }, before, "full", false, "all", null));
+  for (const invalid of [null, {}, { ...receipt, version: 2 }, { ...receipt, head: "" }, { ...receipt, mode: "other" },
+    { ...receipt, startedAt: 8 }, { ...receipt, endedAt: "invalid" }, { ...receipt, harness: ["nope"] }])
+    assert(!covers(invalid, before, "quick", false, ["scripts/box.test.ts"], head));
+});
+
+test("write receipts only for a tree that was clean at both ends and stayed on the same content", () => {
+  assert(canRecord(before, before));
+  assert(!canRecord(undefined, before));
+  assert(!canRecord(before, undefined));
+  assert(!canRecord({ ...before, clean: false }, before));
+  assert(!canRecord(before, { ...before, clean: false }));
+  assert(!canRecord(before, { ...before, head: "3".repeat(40) }));
+  assert(!canRecord(before, { ...before, tree: "3".repeat(40) }));
+});
+
+function fixture(t: TestContext, { realGit = false } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), "recense-gate-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const bin = join(cwd, "bin");
+  mkdirSync(bin);
+  if (!realGit) writeFileSync(join(bin, "git"), `#!/bin/sh
+if [ "$1 $2 $3 $4" = "-c core.fsmonitor=false -c core.untrackedCache=false" ]; then
+  shift 4
+  case "$1 $2" in
+    "ls-files -v") printf 'H tracked\\0'; exit 0;;
+    "status --porcelain") [ ! -f dirty ] || echo ' M test'; exit 0;;
+  esac
+fi
+case "$1 $2" in
+  "rev-parse HEAD") if [ -f moved ]; then echo ${"3".repeat(40)}; else echo ${head}; fi;;
+  "rev-parse ${head}^{tree}") if [ -f changed-tree ]; then echo ${head}; else echo ${tree}; fi;;
+  "rev-parse --is-inside-work-tree")
+    printf 'true\\n%s/.git\\n' "$PWD";;
+  "for-each-ref "*) echo refs/heads/main;;
+  "merge-base HEAD") echo "\${BASE_ID:-${head}}";;
+  "diff --name-only") printf 'README.md\\0';;
+  "ls-files --others") ;;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
+  writeFileSync(join(bin, "pnpm"), `#!/bin/sh
+echo "$* $RECENSE_HARNESS" >> steps
+if [ "$1" = "$FAIL" ]; then printf '%s' "$PARTIAL_OUTPUT"; exit 41; fi
+if [ "$1" = "$DIRTY_STEP" ]; then : > dirty; fi
+if [ "$1" = "$MOVE_STEP" ]; then : > moved; fi
+if [ "$1" = "$TREE_STEP" ]; then : > changed-tree; fi
+if [ "\${RECENSE_GATE_NONCE+x}" = x ]; then exit 56; fi
+`, { mode: 0o755 });
+  const env = realGit ? {
+    PATH: [bin, process.env.PATH].join(delimiter), HOME: cwd,
+    GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: tmpdir(),
+  } : { PATH: bin };
+  const gitBytes = (...args: string[]) => execFileSync("git", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+  return {
+    cwd, receiptPath: join(cwd, ".wt/gate.json"),
+    gitBytes, git: (...args: string[]) => gitBytes(...args).toString("utf8"),
+    steps: () => readFileSync(join(cwd, "steps"), "utf8").trimEnd().split("\n"),
+    run: (args: string[], extraEnv = {}) => {
+      const script = fileURLToPath(new URL("./gate.ts", import.meta.url));
+      const child = spawnSync("/bin/sh", ["-c", 'exec "$@" >stdout 2>stderr', "sh", process.execPath, script, ...args], {
+        cwd, env: { ...env, ...extraEnv }, stdio: "ignore",
+      });
+      assert.ifError(child.error);
+      return { status: child.status, stdout: readFileSync(join(cwd, "stdout"), "utf8"),
+        stderr: readFileSync(join(cwd, "stderr"), "utf8") };
+    },
+  };
+}
+
+test("quick writes a receipt, uses it on a clean tree and ignores it when forced or malformed", (t) => {
+  const gate = fixture(t);
+  const first = gate.run(["--quick"]);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout.trimEnd(), /gate: green quick 1111111 in \d+m\d+s$/);
+  assert.deepEqual(gate.steps(), ["verify:static ", "check:budget ", `exec vitest run --changed ${head} `,
+    "verify:harness bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts"]);
+  const cached = JSON.parse(readFileSync(gate.receiptPath, "utf8"));
+  assert(covers(cached, before, "quick", false, cached.harness, head));
+  assert.deepEqual(cached.harness, ["bin/lib/wt/hygiene.test.ts", "scripts/polling-waits.test.ts"]);
+  assert.match(gate.run(["--quick"]).stdout, /green on record for tree 2222222 \(quick, /);
+  assert.equal(gate.steps().length, 4);
+  assert.equal(gate.run(["--quick", "--force"]).status, 0);
+  writeFileSync(gate.receiptPath, "{");
+  assert.equal(gate.run(["--quick"]).status, 0);
+  assert.equal(gate.steps().length, 12);
+});
+
+test("the full gate dispatches heavy once and a scoped receipt cannot satisfy a request for all files", (t) => {
+  const gate = fixture(t);
+  const bin = join(gate.cwd, "bin");
+  symlinkSync(process.execPath, join(bin, "node"));
+  symlinkSync("/usr/bin/env", join(bin, "env"));
+  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(gate.cwd, "scripts"), "dir");
+  writeFileSync(join(bin, "box"), `#!/bin/sh
+if [ "$1" = --check ]; then exit 1; fi
+echo dispatched >> boxes
+printf '%s\\n' "$@" > local-argv
+printf '%s' "\${RECENSE_GATE_HEAD-unset}" > inherited-head
+exec "$@"
+`, { mode: 0o755 });
+  assert.equal(gate.run([], { RECENSE_GATE_HEAD: "stale" }).status, 0);
+  const scoped = "bin/lib/wt/hygiene.test.ts,scripts/polling-waits.test.ts";
+  assert.equal(readFileSync(join(gate.cwd, "inherited-head"), "utf8"), "unset");
+  const argv = readFileSync(join(gate.cwd, "local-argv"), "utf8").trimEnd().split("\n");
+  assert.match(argv[1]!, /^RECENSE_GATE_NONCE=[a-f0-9-]+$/);
+  assert.deepEqual(argv.toSpliced(1, 1),
+    ["env", `RECENSE_HARNESS=${scoped}`, "node", "scripts/gate.ts", "--heavy"]);
+  assert.deepEqual(gate.steps(), ["verify:static ", `verify:test ${scoped}`, `verify:build ${scoped}`, `verify:harness ${scoped}`]);
+  assert.match(gate.run(["--quick"]).stdout, /green on record for tree 2222222 \(full, /);
+  assert.equal(gate.run([], { RECENSE_HARNESS: "all" }).status, 0);
+  assert.deepEqual(gate.steps().slice(4), ["verify:static all", "verify:test all", "verify:build all", "verify:harness all"]);
+  assert.equal(readFileSync(join(gate.cwd, "boxes"), "utf8"), "dispatched\ndispatched\n");
+  assert(!existsSync(join(gate.cwd, ".gate")));
+});
+
+test("red and dirty runs leave no receipt", (t) => {
+  const gate = fixture(t);
+  assert.equal(gate.run(["--quick"]).status, 0);
+  const failed = gate.run(["--quick", "--force"], { FAIL: "exec" });
+  assert.equal(failed.status, 41, failed.stderr);
+  assert.match(failed.stderr.trimEnd(), /gate: red quick at vitest \(exit 41\) in \d+m\d+s$/);
+  assert.equal(gate.steps().length, 7);
+  assert(!existsSync(gate.receiptPath));
+  const dirtied = gate.run(["--quick"], { DIRTY_STEP: "verify:static" });
+  assert.equal(dirtied.status, 1);
+  assert.match(dirtied.stderr, /red quick at receipt: HEAD or the tree changed during the run/);
+  assert(!existsSync(gate.receiptPath));
+  assert.equal(gate.run(["--quick"]).status, 0);
+  assert(!existsSync(gate.receiptPath));
+});
+
+test("heavy stops at the failing step and never writes a receipt", (t) => {
+  const gate = fixture(t, { realGit: true });
+  gate.git("init", "-q");
+  const result = gate.run(["--heavy"], { FAIL: "verify:build" });
+  assert.equal(result.status, 41);
+  assert.deepEqual(gate.steps().map((row) => row.trim()), ["verify:test", "verify:build"]);
+  assert(!existsSync(gate.receiptPath));
+});
+
+function committedFixture(t: TestContext, format: "sha1" | "sha256") {
+  const source = fixture(t, { realGit: true });
+  source.git("init", "-q", `--object-format=${format}`);
+  const commit = (subject: string) => source.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "commit.gpgsign=false", "commit", "-qm", subject);
+  writeFileSync(join(source.cwd, ".gitignore"), "/.gate/\n/bin/\nsteps\nstdout\nstderr\n");
+  mkdirSync(join(source.cwd, "nested"));
+  writeFileSync(join(source.cwd, "nested/file"), "old version\n");
+  source.git("add", "-A");
+  commit("first");
+  const parent = source.git("rev-parse", "HEAD").trim();
+  writeFileSync(join(source.cwd, "nested/file"), "committed version\n");
+  source.git("add", "-A");
+  commit("second");
+  const id = source.git("rev-parse", "HEAD").trim();
+  writeFileSync(join(source.cwd, "nested/file"), "working version\n");
+  writeFileSync(join(source.cwd, "new"), "untracked\n");
+  return { source, parent, id };
+}
+
+for (const format of ["sha1", "sha256"] as const) {
+  test(`heavy restores the exact ${format} HEAD and tree, and keeps HEAD as the index on each run`, (t) => {
+    const { source, parent, id } = committedFixture(t, format);
+    const index = readFileSync(join(source.cwd, ".git/index"));
+    const real = source.run(["--heavy"], { RECENSE_GATE_HEAD: "irrelevant" });
+    assert.equal(real.status, 0, real.stderr);
+    assert.deepEqual(readFileSync(join(source.cwd, ".git/index")), index);
+    assert(!existsSync(join(source.cwd, ".gate")));
+    assert(!existsSync(join(source.cwd, ".git/recense-gate-snapshot")));
+    const stages = ["verify:test", "verify:build", "verify:harness"];
+    assert.deepEqual(source.steps().map((row) => row.trim()), stages);
+    rmSync(join(source.cwd, "steps"));
+
+    // Local replacement refs must not change the bytes sent for the real HEAD.
+    const commit = source.gitBytes("cat-file", "commit", "HEAD");
+    source.git("replace", id, parent);
+    writeHeadPack(source.cwd, id);
+    const copy = fixture(t, { realGit: true });
+    cpSync(source.cwd, copy.cwd, { recursive: true, filter: (path) => basename(path) !== ".git" });
+    const prepare = () => {
+      const run = copy.run(["--heavy"], { RECENSE_GATE_HEAD: id });
+      assert.equal(run.status, 0, run.stderr);
+      assert.match(run.stdout, /gate: heavy green in/);
+      assert.doesNotMatch(run.stdout, /gate-heavy:/);
+      assert.equal(copy.git("rev-parse", "HEAD").trim(), id);
+      assert.deepEqual(copy.gitBytes("cat-file", "commit", "HEAD"), commit);
+      assert.equal(copy.git("show", "HEAD:nested/file"), "committed version\n");
+      assert.equal(copy.git("show", ":nested/file"), "committed version\n");
+      assert.equal(copy.git("diff", "--name-only"), "nested/file\n");
+      assert.equal(copy.git("rev-parse", "--is-shallow-repository").trim(), "true");
+      assert.equal(copy.git("log", "--oneline").trim().split("\n").length, 1);
+      assert.throws(() => copy.git("cat-file", "-e", parent));
+      assert.match(readFileSync(join(copy.cwd, ".git/recense-gate-snapshot"), "utf8"), /shallow.*index.*made no commit/);
+    };
+    prepare();
+    assert.equal(copy.git("ls-files"), ".gitignore\nnested/file\n");
+    assert.equal(copy.git("ls-files", "--others", "--exclude-standard"), "new\n");
+    writeFileSync(join(copy.cwd, ".git/previous-run"), "previous\n");
+    rmSync(join(copy.cwd, "new"));
+    writeFileSync(join(copy.cwd, "another"), "added later\n");
+    prepare();
+    assert(!existsSync(join(copy.cwd, ".git/previous-run")));
+    assert.equal(copy.git("ls-files"), ".gitignore\nnested/file\n");
+    assert.equal(copy.git("ls-files", "--others", "--exclude-standard"), "another\n");
+    const withInstall = ["install --frozen-lockfile --prefer-offline", ...stages];
+    assert.deepEqual(copy.steps().map((row) => row.trim()), [...withInstall, ...withInstall]);
+  });
+}
+
+test("a box copy stops before install for a missing or invalid id, unusable pack or absent commit", (t) => {
+  const copy = fixture(t, { realGit: true });
+  for (const env of [{}, { RECENSE_GATE_HEAD: "HEAD" }]) {
+    const result = copy.run(["--heavy"], env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /box copy needs pnpm gate, which sends HEAD/);
+    assert(!existsSync(join(copy.cwd, ".git")));
+  }
+  const { source, id, parent } = committedFixture(t, "sha1");
+  const missing = copy.run(["--heavy"], { RECENSE_GATE_HEAD: id, RECENSE_GATE_NONCE: "fixture-nonce" });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /head.pack must be a regular file/);
+  assert.equal(missing.stdout.trim(), "gate-heavy: fixture-nonce unavailable prepare: .gate/head.pack must be a regular file");
+  assert(!existsSync(join(copy.cwd, ".git")));
+  writeHeadPack(source.cwd, id);
+  const dir = join(copy.cwd, ".gate");
+  mkdirSync(dir);
+  const pack = join(dir, "head.pack");
+  const original = join(source.cwd, ".gate/head.pack");
+  symlinkSync(original, pack);
+  assert.equal(copy.run(["--heavy"], { RECENSE_GATE_HEAD: id }).status, 1);
+  rmSync(pack);
+  cpSync(original, pack);
+  for (const wrong of [parent, source.git("rev-parse", "HEAD:nested/file").trim()]) {
+    assert.equal(copy.run(["--heavy"], { RECENSE_GATE_HEAD: wrong }).status, 1);
+  }
+  assert(!existsSync(join(copy.cwd, "steps")));
+});
+
+test("heavy stops before running stages or replacing invalid or externally marked Git metadata", (t) => {
+  const invalid = fixture(t, { realGit: true });
+  writeFileSync(join(invalid.cwd, ".git"), "gitdir: missing-directory\n");
+  assert.equal(invalid.run(["--heavy"]).status, 1);
+  assert.equal(readFileSync(join(invalid.cwd, ".git"), "utf8"), "gitdir: missing-directory\n");
+  const unmarked = fixture(t, { realGit: true });
+  mkdirSync(join(unmarked.cwd, ".git"));
+  writeFileSync(join(unmarked.cwd, ".git/keep"), "unmarked\n");
+  assert.equal(unmarked.run(["--heavy"]).status, 1);
+  assert.equal(readFileSync(join(unmarked.cwd, ".git/keep"), "utf8"), "unmarked\n");
+
+  const gate = fixture(t, { realGit: true });
+  const local = join(gate.cwd, ".git");
+  const foreign = join(gate.cwd, "separate-git-dir");
+  gate.git("init", "-q", `--separate-git-dir=${foreign}`);
+  const gitfile = readFileSync(local, "utf8");
+  const marker = join(foreign, "recense-gate-snapshot");
+  writeFileSync(marker, "from another copy\n");
+  const result = gate.run(["--heavy"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /own .git directory/);
+  assert.equal(readFileSync(local, "utf8"), gitfile);
+  assert.equal(readFileSync(marker, "utf8"), "from another copy\n");
+  for (const checkout of [invalid, unmarked, gate]) assert(!existsSync(join(checkout.cwd, "steps")));
+});
+
+test("help and invalid arguments have distinct channels and exit codes", (t) => {
+  const gate = fixture(t);
+  const help = gate.run(["--help"]), invalid = gate.run(["unexpected"]);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /Usage:/);
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /Usage:/);
+});
+
+const fixtureExcludes = "bin steps stdout stderr .git .wt scripts dist node_modules .env .env.local /.claude/settings.local.json /root-cache";
+const recipe = `BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="${fixtureExcludes}"\n`;
+
+function dispatcherFixture(t: TestContext, boxRecipe = recipe) {
+  const { source } = committedFixture(t, "sha1");
+  source.git("restore", "nested/file");
+  rmSync(join(source.cwd, "new"));
+  writeFileSync(join(source.cwd, ".box.conf"), boxRecipe);
+  writeFileSync(join(source.cwd, ".gitignore"), "/.gate/\n/.wt/\nbin/\nscripts\nsteps\nstdout\nstderr\ndist/\n*.local-only\n.env\n.env.local\nsettings.local.json\n");
+  source.git("add", ".gitignore", ".box.conf");
+  source.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "box recipe");
+  mkdirSync(join(source.cwd, ".wt"));
+  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(source.cwd, "scripts"), "dir");
+  writeFileSync(join(source.cwd, "bin/box"), `#!/bin/sh
+if [ "$1" = --check ]; then echo probe >> steps; exit "\${PROBE:-0}"; fi
+for arg do
+  case "$arg" in RECENSE_GATE_NONCE=*) nonce=\${arg#*=};; esac
+done
+if [ "$RECENSE_BOX" = 0 ]; then
+  echo "local $nonce" >> .wt/dispatch
+  if [ "$LOCAL_SILENT" = 1 ]; then exit 0; fi
+  if [ "$REPLY" = local-mismatch ]; then echo "gate-heavy: $nonce red verify:test 41"; exit 23; fi
+  exec "$@"
+fi
+echo "remote $nonce" >> .wt/dispatch
+printf '%s\\n' "$@" > .wt/box-argv
+case "$REPLY" in
+  missing) exit 0;;
+  forged) echo "gate-heavy: wrong-nonce green"; exit 0;;
+  duplicate) echo "gate-heavy: $nonce green"; echo "gate-heavy: $nonce green"; exit 0;;
+  unavailable) echo "gate-heavy: $nonce unavailable install failed"; exit 0;;
+  inconsistent) echo "gate-heavy: $nonce green"; exit 23;;
+esac
+if [ -n "$BOX_COPY" ]; then
+  cp .gate/head.pack "$BOX_COPY/.gate/head.pack" && cd "$BOX_COPY" || exit 1
+fi
+"$@" || :
+`, { mode: 0o755 });
+  return source;
+}
+
+test("a failed box probe is red and a successful probe sends the checked HEAD only after static", (t) => {
+  const gate = dispatcherFixture(t);
+  assert.equal(gate.run(["--force"], { FAIL: "verify:static" }).status, 41);
+  assert.deepEqual(gate.steps(), ["verify:static"]);
+  const bad = gate.run(["--force"], { PROBE: "37" });
+  assert.equal(bad.status, 37);
+  assert.match(bad.stderr, /red full at bin\/box \(exit 37\)/);
+  assert(!existsSync(join(gate.cwd, ".gate")));
+  const sent = gate.run(["--force"], { RECENSE_HARNESS: "all", RECENSE_TEST_WORKERS: "3" });
+  assert.equal(sent.status, 0, sent.stderr);
+  const argv = readFileSync(join(gate.cwd, ".wt/box-argv"), "utf8").trimEnd().split("\n");
+  assert.match(argv[1]!, /^RECENSE_GATE_NONCE=[a-f0-9-]+$/);
+  assert.deepEqual(argv.toSpliced(1, 1), ["env", `RECENSE_GATE_HEAD=${gate.git("rev-parse", "HEAD").trim()}`,
+    "RECENSE_HARNESS=all", "RECENSE_TEST_WORKERS=3", "node", "scripts/gate.ts", "--heavy"]);
+  assert.equal(sent.stdout.match(/^gate: green full /gm)?.length, 1);
+  assert.equal(sent.stdout.match(/^gate-heavy: .* green$/gm)?.length, 1);
+  assert(existsSync(gate.receiptPath));
+});
+
+test("a dispatcher swallowing a real failing stage's exit still gives a red gate and invalidates the receipt", (t) => {
+  const gate = dispatcherFixture(t);
+  assert.equal(gate.run([]).status, 0);
+  assert(existsSync(gate.receiptPath));
+  const failed = gate.run(["--force"], { FAIL: "verify:build", PARTIAL_OUTPUT: "partial stdout" });
+  assert.equal(failed.status, 41);
+  assert.match(failed.stderr, /gate: red full at verify:build \(exit 41\)/);
+  assert.match(failed.stdout, /^partial stdout\ngate-heavy: \S+ red verify:build 41$/m);
+  assert(!failed.stdout.includes("running the heavy checks here"));
+  assert(!existsSync(gate.receiptPath));
+});
+
+for (const reply of ["missing", "forged", "duplicate", "unavailable"]) {
+  test(`${reply} box result reruns heavy locally with a fresh nonce`, (t) => {
+    const gate = dispatcherFixture(t);
+    const result = gate.run([], { REPLY: reply });
+    assert.equal(result.status, 0, result.stderr);
+    const reason = reply === "unavailable" ? "install failed" : "exit 0";
+    assert(result.stdout.includes(`gate: the box gave no result (${reason}); running the heavy checks here`));
+    const attempts = readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8").trim().split("\n");
+    assert.equal(attempts.length, 2);
+    assert.match(attempts[0]!, /^remote [a-f0-9-]+$/);
+    assert.match(attempts[1]!, /^local [a-f0-9-]+$/);
+    assert.notEqual(attempts[0]!.split(" ")[1], attempts[1]!.split(" ")[1]);
+    assert(existsSync(gate.receiptPath));
+  });
+}
+
+test("green requires a matching result and zero exit, including on the local path", (t) => {
+  const gate = dispatcherFixture(t);
+  assert.equal(gate.run([], { REPLY: "inconsistent" }).status, 23);
+  assert.equal(gate.run([], { PROBE: "1", LOCAL_SILENT: "1" }).status, 1);
+  const mismatch = gate.run([], { PROBE: "1", REPLY: "local-mismatch" });
+  assert.equal(mismatch.status, 23);
+  assert.match(mismatch.stderr, /local heavy reported exit 41 but exited 23/);
+  assert(!existsSync(gate.receiptPath));
+});
+
+test("the recipe resets uploads and gives rsync literal component names or root-anchored excludes", () => {
+  const actual = boxExcludes(readFileSync(new URL("../.box.conf", import.meta.url), "utf8"));
+  assert.deepEqual(actual, new Set(["node_modules", ".git", ".wt", ".tsbuild", "dist", "coverage", ".env", ".env.local",
+    ".mcp.json", ".private-terms", ".sync-counterpart-path", "/.claude/settings.local.json"]));
+  assert.deepEqual(boxExcludes(" \t\n\t # comment ends in a backslash \\\n" + recipe), new Set(fixtureExcludes.split(" ")));
+  for (const bad of ["nested/file", "*.log", "name?", "name[1]", "..", "two\u00a0names", "/a/*", "/a/../b", "/a/\uFFFD"])
+    assert.throws(() => boxExcludes(`BOX_UPLOAD=""\nBOX_SYNC_EXCLUDE="${bad}"`), /plain names or literal root-anchored paths/);
+  assert.throws(() => boxExcludes('BOX_UPLOAD=""'), /missing BOX_SYNC_EXCLUDE/);
+});
+
+test("every non-comment recipe line must be a unique literal assignment to an allowed name", () => {
+  for (const line of ['BOX_APT="git rsync"; BOX_UPLOAD="x"', ': "${BOX_UPLOAD:=x}"', ". other.conf",
+    "declare BOX_UPLOAD=x", 'export BOX_UPLOAD=""', 'BOX_BOOTSTRAP="$other"', "BOX_APT='git'",
+    'BOX_APT="git"\r', 'BOX_APT="git\trs"', 'BOX_APT="git\\rs"', 'BOX_APT="`other`"', 'BOX_APT="git" ',
+    'BOX_SYNC_EXCLUDE="dist" && false', 'BOX_SYNC_EXCLUDE="/a/$other"']) {
+    assert.throws(() => boxExcludes(recipe + line), /\.box\.conf line 3 is not a comment or a NAME="literal" line/);
+  }
+  assert.throws(() => boxExcludes(recipe + 'OTHER="value"'),
+    /\.box\.conf line 3 uses OTHER\. Allowed names are BOX_APT, BOX_BOOTSTRAP, BOX_UPLOAD, BOX_SYNC_EXCLUDE/);
+  for (const name of ["BOX_APT", "BOX_BOOTSTRAP", "BOX_UPLOAD", "BOX_SYNC_EXCLUDE"]) {
+    assert.throws(() => boxExcludes(`${name}=""\n${name}=""`), { message: `.box.conf line 2 repeats ${name}` });
+  }
+  assert.throws(() => boxExcludes(recipe.replaceAll("\n", "\r\n")), /\.box\.conf line 1 /);
+});
+
+function assertRunsHere(gate: ReturnType<typeof dispatcherFixture>, reason: string) {
+  const result = gate.run(["--force"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert(result.stdout.includes(`gate: box skipped: ${reason}; running here`), result.stdout);
+  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^local \S+\n$/);
+  assert(!existsSync(join(gate.cwd, ".gate/head.pack")));
+}
+
+test("a missing, non-empty or reassigned BOX_UPLOAD keeps a clean gate local", (t) => {
+  for (const [upload, reason] of [
+    ["", 'missing BOX_UPLOAD=""'],
+    ['BOX_UPLOAD="extra"', '.box.conf line 1 must set BOX_UPLOAD=""'],
+    ['BOX_UPLOAD=""\nexport BOX_UPLOAD="extra"', '.box.conf line 2 is not a comment or a NAME="literal" line'],
+    ["BOX_UPLOAD=''", '.box.conf line 1 is not a comment or a NAME="literal" line'],
+  ] as const) {
+    const gate = dispatcherFixture(t, recipe.replace('BOX_UPLOAD=""', upload));
+    assertRunsHere(gate, `cannot verify box sync excludes (${reason})`);
+  }
+});
+
+test("modified, untracked and staged files each keep the heavy checks on the local tree", (t) => {
+  for (const change of ["modified", "untracked", "staged"]) {
+    const gate = dispatcherFixture(t);
+    writeFileSync(join(gate.cwd, change === "modified" ? "nested/file" : "new-file"), "local change\n");
+    if (change === "staged") gate.git("add", "new-file");
+    assertRunsHere(gate, "the tree has uncommitted changes");
+  }
+});
+
+for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+  test(`an edited ${flag} file keeps the gate local and prevents receipt reuse`, (t) => {
+    const gate = dispatcherFixture(t);
+    assert.equal(gate.run(["--quick"]).status, 0);
+    assert(existsSync(gate.receiptPath));
+    gate.git("update-index", flag, "nested/file");
+    writeFileSync(join(gate.cwd, "nested/file"), "hidden edit\n");
+    assert.equal(gate.git("status", "--porcelain", "--untracked-files=all"), "");
+    const quick = gate.run(["--quick"]);
+    assert.equal(quick.status, 0, quick.stderr);
+    assert(!quick.stdout.includes("green on record"));
+    assert(!existsSync(gate.receiptPath));
+    assertRunsHere(gate, "a tracked file has an index flag (assume-unchanged or skip-worktree)");
+    assert(!existsSync(gate.receiptPath));
+  });
+}
+
+for (const collision of [false, true]) {
+  const scenario = collision ? "next to a different invalid name with a tracked file" : "on its own";
+  test(`an ignored directory with invalid UTF-8 ${scenario} keeps the gate local`, { skip: process.platform !== "linux" }, (t) => {
+    const gate = dispatcherFixture(t);
+    const ignoredName = Buffer.from([0x61, 0xfe]);
+    const neighborName = Buffer.from([0x61, 0xff]);
+    const path = (name: Buffer, suffix = "") => Buffer.concat([Buffer.from(gate.cwd + "/"), name, Buffer.from(suffix)]);
+    writeFileSync(join(gate.cwd, ".git/info/exclude"), Buffer.concat([Buffer.from("/"), ignoredName, Buffer.from("/\nnode_modules/\n")]));
+    mkdirSync(path(ignoredName));
+    writeFileSync(path(ignoredName, "/file"), "ignored\n");
+    if (collision) {
+      mkdirSync(path(neighborName, "/node_modules"), { recursive: true });
+      writeFileSync(path(neighborName, "/tracked"), "tracked\n");
+      writeFileSync(path(neighborName, "/node_modules/file"), "ignored\n");
+      gate.git("add", "-A");
+      gate.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
+        "commit", "-qm", "tracked neighbor");
+    }
+    const entries = gate.gitBytes("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z");
+    assert(entries.includes(Buffer.concat([ignoredName, Buffer.from("/\0")])));
+    if (collision) {
+      assert(entries.includes(Buffer.concat([neighborName, Buffer.from("/node_modules/\0")])));
+      assert(gate.gitBytes("ls-files", "-z").includes(Buffer.concat([neighborName, Buffer.from("/tracked\0")])));
+    }
+    assertRunsHere(gate, "an ignored path name is not valid UTF-8");
+  });
+}
+
+test("an ignored entry under plugin keeps the gate local even when rsync would exclude it", (t) => {
+  const gate = dispatcherFixture(t);
+  mkdirSync(join(gate.cwd, "plugin/skills/dist"), { recursive: true });
+  writeFileSync(join(gate.cwd, "plugin/skills/dist/output"), "ignored\n");
+  assertRunsHere(gate, "plugin/skills/dist/ is ignored under plugin/ and the build checks untracked plugin files");
+});
+
+test("ignored descendants of untracked directories are checked against the anchored transfer path", (t) => {
+  const gate = dispatcherFixture(t);
+  for (const dir of [".claude", "root-cache/part", "nested/.claude", "root-cache-other"]) {
+    mkdirSync(join(gate.cwd, dir), { recursive: true });
+  }
+  writeFileSync(join(gate.cwd, ".claude/settings.local.json"), "{}");
+  writeFileSync(join(gate.cwd, "root-cache/part/output.local-only"), "ignored\n");
+  assert.equal(boxSkipReason(gate.cwd), undefined);
+  for (const file of ["nested/.claude/settings.local.json", "root-cache-other/output.local-only"]) {
+    writeFileSync(join(gate.cwd, file), "ignored\n");
+    const entries = gate.git("ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").split("\0");
+    assert(entries.includes(file), JSON.stringify(entries));
+    assert.equal(boxSkipReason(gate.cwd), `${file} is ignored here but would be copied`);
+    rmSync(join(gate.cwd, file));
+  }
+});
+
+test("covered ignored components and the HEAD pack can be synced, uncovered ignored files force local execution", (t) => {
+  const gate = dispatcherFixture(t);
+  mkdirSync(join(gate.cwd, "nested/dist"), { recursive: true });
+  writeFileSync(join(gate.cwd, "nested/dist/output"), "ignored\n");
+  mkdirSync(join(gate.cwd, ".gate"));
+  writeFileSync(join(gate.cwd, ".gate/head.pack"), "previous pack\n");
+  mkdirSync(join(gate.cwd, ".gate/dist"));
+  assert.equal(boxSkipReason(gate.cwd), undefined);
+  writeFileSync(join(gate.cwd, ".gate/extra"), "ignored\n");
+  assert.equal(boxSkipReason(gate.cwd), ".gate/extra is ignored here but would be copied");
+  rmSync(join(gate.cwd, ".gate/extra"));
+  writeFileSync(join(gate.cwd, "nested/file.local-only"), "ignored\n");
+  const result = gate.run([]);
+  assert.equal(result.status, 0, result.stderr);
+  assert(result.stdout.includes("gate: box skipped: nested/file.local-only is ignored here but would be copied; running here"));
+  assert.equal(readFileSync(join(gate.cwd, ".gate/head.pack"), "utf8"), "previous pack\n");
+  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^local \S+\n$/);
+});
+
+test("both dispatcher env files in either the main checkout or worktree make the box ineligible", (t) => {
+  const main = dispatcherFixture(t);
+  const worker = mkdtempSync(join(tmpdir(), "recense-gate-linked-"));
+  t.after(() => rmSync(worker, { recursive: true, force: true }));
+  main.git("worktree", "add", "--quiet", "--detach", worker, "HEAD");
+  assert.equal(boxSkipReason(worker), undefined);
+  for (const root of [main.cwd, worker]) {
+    for (const file of [".env", ".env.local"]) {
+      const path = join(root, file);
+      // A dangling link exercises existence-only inspection without creating any env contents.
+      symlinkSync("absent", path);
+      assert.equal(boxSkipReason(worker), "the box dispatcher uploads the main checkout's .env files");
+      rmSync(path);
+    }
+  }
+});
+
+test("moving HEAD, even from a dirty start, or changing an initially clean tree makes the run red", (t) => {
+  for (const [variable, dirty] of [["MOVE_STEP", true], ["MOVE_STEP", false], ["TREE_STEP", false]] as const) {
+    const gate = fixture(t);
+    assert.equal(gate.run(["--quick"]).status, 0);
+    if (dirty) writeFileSync(join(gate.cwd, "dirty"), "");
+    const result = gate.run(["--quick", "--force"], { [variable]: "verify:harness" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr.trimEnd(), /gate: red quick at receipt: HEAD or the tree changed during the run$/);
+    assert(!existsSync(gate.receiptPath));
+  }
+});
+
+test("a changed merge base reruns a clean quick gate and records the new base", (t) => {
+  const gate = fixture(t);
+  assert.equal(gate.run(["--quick"]).status, 0);
+  const result = gate.run(["--quick"], { BASE_ID: tree });
+  assert.equal(result.status, 0);
+  assert(!result.stdout.includes("green on record"));
+  assert(gate.steps().includes(`exec vitest run --changed ${tree} `));
+  assert.equal(JSON.parse(readFileSync(gate.receiptPath, "utf8")).base, tree);
+});
+
+function copiedFixture(t: TestContext) {
+  const { source, id } = committedFixture(t, "sha1");
+  writeHeadPack(source.cwd, id);
+  const copy = fixture(t, { realGit: true });
+  cpSync(source.cwd, copy.cwd, { recursive: true, filter: (path) => basename(path) !== ".git" });
+  return { copy, env: { RECENSE_GATE_HEAD: id, RECENSE_GATE_NONCE: "fixture-nonce" }, id };
+}
+
+test("a refused box snapshot is preserved and the full gate uses the local verdict", (t) => {
+  const gate = dispatcherFixture(t);
+  const { copy, env, id } = copiedFixture(t);
+  assert.equal(copy.run(["--heavy"], env).status, 0);
+  copy.git("branch", "keep");
+  const previousSteps = copy.steps();
+  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), join(copy.cwd, "scripts"), "dir");
+
+  const result = gate.run([], { BOX_COPY: copy.cwd });
+  const reason = "prepare: refusing to replace .git: expected a detached, single-commit gate snapshot with no refs";
+  assert.equal(result.status, 0, result.stderr);
+  assert(result.stdout.split("\n").some((line) => /^gate-heavy: \S+ unavailable /.test(line) && line.endsWith(reason)));
+  assert(result.stdout.includes(`gate: the box gave no result (${reason}); running the heavy checks here`));
+  assert.match(result.stdout.trimEnd(), /gate: green full \w+ in \d+m\d+s$/);
+  assert.match(readFileSync(join(gate.cwd, ".wt/dispatch"), "utf8"), /^remote \S+\nlocal \S+\n$/);
+  assert.deepEqual(gate.steps().map((step) => step.split(" ")[0]), ["verify:static", "probe", "verify:test", "verify:build", "verify:harness"]);
+  assert.deepEqual(copy.steps(), previousSteps);
+  assert.equal(copy.git("rev-parse", "keep").trim(), id);
+  assert(existsSync(gate.receiptPath));
+});
+
+test("a box copy reports unavailable for a failed install or missing pnpm", (t) => {
+  const { copy, env } = copiedFixture(t);
+  const failed = copy.run(["--heavy"], { ...env, FAIL: "install" });
+  assert.equal(failed.status, 41);
+  assert.equal(failed.stdout.trim(), "gate-heavy: fixture-nonce unavailable install failed");
+  const bin = join(copy.cwd, "bin");
+  rmSync(join(bin, "pnpm"));
+  const gitPath = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  symlinkSync(gitPath, join(bin, "git"));
+  const missing = copy.run(["--heavy"], { ...env, PATH: bin });
+  assert.equal(missing.status, 1);
+  assert.equal(missing.stdout.trim(), "gate-heavy: fixture-nonce unavailable pnpm missing");
+  assert.deepEqual(copy.steps(), ["install --frozen-lockfile --prefer-offline"]);
+});
+
+test("a marked snapshot with a branch or an additional commit is retained", (t) => {
+  const { copy, env, id } = copiedFixture(t);
+  assert.equal(copy.run(["--heavy"], env).status, 0);
+  const entries = copy.steps();
+  const sentinel = join(copy.cwd, ".git/previous-run");
+  writeFileSync(sentinel, "keep");
+  const refuse = () => {
+    const result = copy.run(["--heavy"], env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /refusing to replace .git/);
+    assert.equal(readFileSync(sentinel, "utf8"), "keep");
+    assert.deepEqual(copy.steps(), entries);
+  };
+  copy.git("branch", "keep");
+  refuse();
+  assert.equal(copy.git("rev-parse", "keep").trim(), id);
+  copy.git("branch", "-D", "keep");
+  copy.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false",
+    "commit", "--allow-empty", "-qm", "additional commit");
+  const second = copy.git("rev-parse", "HEAD");
+  refuse();
+  assert.equal(copy.git("rev-parse", "HEAD"), second);
+  copy.git("update-ref", "--no-deref", "HEAD", id);
+  refuse();
+  assert.equal(copy.git("cat-file", "-t", second.trim()), "commit\n");
+});

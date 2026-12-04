@@ -1,6 +1,13 @@
+import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { parseTestWorkers } from "./scripts/test-workers.mjs";
 
+// Vitest matches absolute filenames. Treat the checkout directory as literal glob text.
+const root = fileURLToPath(new URL("./", import.meta.url))
+  .split(sep)
+  .join("/")
+  .replace(/[\\*?[\]{}()!+@|"]/g, "\\$&");
 const globalSetup = fileURLToPath(new URL("./test/global-setup.ts", import.meta.url));
 const isolationTest = fileURLToPath(new URL("./test/state-isolation.test.ts", import.meta.url));
 const launcherTest = fileURLToPath(new URL("./test/launcher.test.ts", import.meta.url));
@@ -12,8 +19,25 @@ const execArgv = process.versions.node.split(".")[0] === "24" ? ["--no-wasm-code
 export default defineConfig({
   test: {
     fileParallelism: process.env.RECENSE_BENCH !== "1",
-    // Local runs leave half the cores for git, Vite and server processes tests start; CI keeps Vitest's default.
-    maxWorkers: process.env.CI ? undefined : "50%",
+    // The local default leaves room for three gates at once. CI keeps Vitest's default.
+    maxWorkers: process.env.CI !== undefined ? undefined : parseTestWorkers(process.env.RECENSE_TEST_WORKERS),
+    forceRerunTriggers: [
+      ...configDefaults.forceRerunTriggers,
+      "**/*.css",
+      "**/*.html",
+      "**/*.md",
+      "**/*.json",
+      "**/*.sql",
+      `${root}apps/web/public/**`,
+      `${root}apps/web/src/fonts/**`,
+      `${root}apps/web/build/**`,
+      `${root}apps/recense/bin/**`,
+      `${root}docs/**`,
+      `${root}plugin/**`,
+      `${root}sync/**`,
+      `${root}test/**`,
+      `${root}.claude/rules/**`,
+    ],
     projects: [
       // Only pnpm bench opts in; ordinary and sharded runs never discover this project.
       ...(process.env.RECENSE_BENCH === "1"

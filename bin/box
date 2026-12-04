@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run a command through the optional box dispatcher. Run it here when RECENSE_BOX is 0,
+# box is missing from PATH, or the per-user box configuration for recense is missing.
+# With --check alone, silently exit 0 for the dispatcher or 1 for local execution.
+if [ "$#" -eq 0 ]; then
+  echo 'Usage: bin/box --check | command [argument ...]' >&2
+  exit 2
+fi
+use_box() {
+  [ "${RECENSE_BOX:-}" != 0 ] && command -v box >/dev/null 2>&1 && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/box/recense.conf" ]
+}
+if [ "$#" -eq 1 ] && [ "$1" = --check ]; then
+  if use_box; then exit 0; fi
+  exit 1
+fi
+if use_box; then exec box "$@"; fi
+exec "$@"

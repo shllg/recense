@@ -1,0 +1,72 @@
+---
+paths:
+  - ".wt/gate.json"
+  - "scripts/gate.ts"
+  - "scripts/harness.ts"
+  - "bin/box"
+  - ".box.conf"
+  - "vitest.config.ts"
+---
+
+# Gates
+
+Two commands check a change. Both size their local test runs so that three gates fit on one
+machine at once: Vitest and the harness use a quarter of the cores each, and
+`RECENSE_TEST_WORKERS` (a count such as `3`, or a share such as `40%`) changes that. CI keeps the
+tools' defaults and always runs everything.
+
+- `pnpm gate --quick`: `verify:static`, `check:budget`, the Vitest tests the change can reach and
+  the harness files the change can affect. No build. It always runs on this machine. Vitest runs
+  `vitest run --changed` against main: the tests that import a changed file, and the whole suite
+  when a file matched by `forceRerunTriggers` in `vitest.config.ts` changed (CSS, HTML, Markdown,
+  JSON, SQL and some folders). A test that reads TypeScript source as text runs only when it
+  imports the change; the full gate runs it.
+- `pnpm gate`: everything `pnpm verify` checks, in the same order. `verify:static` runs here; the
+  tests, the build and the harness run through `bin/box`, so an optional remote box takes them
+  when one is set up, and this machine runs them otherwise.
+
+`pnpm verify` and `pnpm test:harness` run every harness file. The gate picks harness files from
+the paths changed since main: a change to anything but product code and docs runs every file, a
+product-only change runs the few that read product files. `RECENSE_HARNESS=all` runs every file.
+
+## The box
+
+- `bin/box --check` exits 0 only when `box` is on PATH and `~/.config/box/recense.conf` exists.
+  `RECENSE_BOX=0` turns the box off.
+- What leaves this machine: the worktree's files minus `BOX_SYNC_EXCLUDE` in `.box.conf`, and
+  HEAD's commit and tree as `.gate/head.pack`. `.box.conf` empties `BOX_UPLOAD`. The gate runs
+  here instead when the tree has uncommitted changes, a tracked file is marked assume-unchanged or
+  skip-worktree, an ignored file would go along, sits under `plugin/` or has a name that is not
+  valid UTF-8, the main checkout has a `.env` or `.env.local`, which the dispatcher uploads, or
+  `.box.conf` holds more than comments and `NAME="literal"` lines for its four names.
+- Green needs the result line of the gate's own heavy run and a zero exit; the dispatcher's exit
+  status alone never counts. No result line, or a box that cannot set up its copy: the gate runs
+  the heavy checks here and prints why.
+
+## When
+
+- While building and before each review round: `pnpm gate --quick` at the committed head. Run
+  `pnpm bundle:diff --json .wt/bundle-diff.json` after it; it builds only when a bundle input
+  changed.
+- Once before the hand-off: `pnpm gate` at the head you push.
+- On the PR path, CI is the full gate after the push. A later fix needs `pnpm gate --quick` before
+  its push and green CI before the next hand-off, not another `pnpm gate`.
+- A local landing has no CI: run `RECENSE_HARNESS=all pnpm gate` at the head that lands.
+- A green run on a clean tree writes `.wt/gate.json`. The gate then skips the same head, tree and
+  base it already passed; `--force` runs it again. A run removes the receipt when it starts, and a
+  run during which HEAD or the tree changed is red.
+
+## Side by side
+
+- Run a gate whenever you need one, beside other workers' gates, Codex builds, finisher passes
+  and review rounds. Ask nobody for a slot and wait for no load threshold.
+- Run one gate of your own at a time.
+
+## A red gate
+
+- Fix a failure in what the change touches at its root cause.
+- A timeout in a file the change does not touch: run that file alone
+  (`pnpm exec vitest run <file>`, or `node --test <file>` for a harness file under `scripts/` or
+  `bin/lib/wt/`). Green alone: run the gate once more. Red alone: it is a real failure; trace it.
+- A second red gate on one head for the same untouched file: stop, run
+  `<main>/bin/wt notify blocked`, and name the file and its error. Never stack reruns.

@@ -15,7 +15,7 @@ registry, through `<main>/bin/findings add`. Find `<main>` as the parent of
 The orchestrator gives:
 
 - Mode: `round` (default), `dispute` or `confirm`.
-- Round: `1`, `check-1`, `check-2`, `final`, `final-check`, `owner-check` or `extra-<n>`, as
+- Round: `1`, `check-1`, `final`, `owner-check` or `extra-<n>`, as
   `.claude/rules/review-rounds.md` says.
 - Range: `origin/main...HEAD` for a full round, the fix commits for a check round.
 - Task: `.wt/issue.md`, the findings bundle `.wt/bundle.json` for a fixer run, or task text.
@@ -46,7 +46,7 @@ For a full round, or `owner-check` over the owner's fix range only, pick:
   fixtures, lockfiles and `docs/vendor/`. Far past the usual size means a non-test source file
   that ends above 800 lines or grows by more than 300 lines in the range.
 
-For `check-<n>`, `final-check` and `extra-<n>`, pick the `reviewers` of the earlier findings under
+For `check-1` and `extra-<n>`, pick the `reviewers` of the earlier findings under
 check in `.wt/review-findings.json` only when the range holds just fixes for those findings,
 plus security when the fixes touch its triggers. If the range holds other changes (such as CI
 or PR-thread fixes), or no earlier finding is under check, pick as for a full round over the fix
@@ -118,7 +118,8 @@ It stays local; the orchestrator never copies it into a PR body.
 ## Bundle growth
 
 The orchestrator runs `pnpm bundle:diff --json .wt/bundle-diff.json` at the committed head under
-review, after a green `pnpm verify` at that commit and before each round. The command refuses
+review, after a green `pnpm gate --quick` at that commit and before each round. When no bundle
+input changed, it writes the file without building, with an empty `over`. The command refuses
 uncommitted changes. It builds the checkout and the merge base on main, and compares each route's
 gzip size. A route in its `over` list grew by more than 5 KB gzip against main. After that finding
 exists, the orchestrator answers it with a change that shrinks the route, or accepts the growth:

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { harnessFiles } from "./harness.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -748,7 +749,8 @@ test("settings register both main-checkout hooks and eight cross-checkout file d
     assert.ok(settings.permissions.deny.includes(rule), rule);
   }
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.ok(pkg.scripts["test:harness"].includes("scripts/guard-github-writes.test.ts"));
+  assert.equal(pkg.scripts["test:harness"], "node scripts/harness.ts");
+  assert.ok(harnessFiles.includes("scripts/guard-github-writes.test.ts"));
 });
 
 test("configured commands ignore replaced worker hooks and fail closed outside a repository", () => {

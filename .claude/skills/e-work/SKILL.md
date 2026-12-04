@@ -26,6 +26,8 @@ stop.
   `check-public: allow` marker only with the owner's OK; `bin/wt push` refuses a new one until the
   owner pushes it, and you never pass `--accept-new-markers`. Never read, create, edit or remove
   `.private-terms`, and never set `RECENSE_PRIVATE_TERMS`.
+- Decide what `.claude/rules/decisions.md` lets you decide, record it in `.wt/decisions.md`, and
+  ask the owner only what that rule lists. Check as `.claude/rules/gates.md` says.
 
 ## 1. Preflight
 
@@ -149,14 +151,14 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      `<main>/bin/wt notify blocked` and wait for the owner. Then run the check again.
      Continue only at exit 0.
    - Remove `node_modules/.vitest-cache`, `.tsbuild`, `apps/*/.tsbuild` and `packages/*/.tsbuild`,
-     then run `pnpm verify`. Clearing the Vitest cache and TypeScript build folders keeps
+     then run `pnpm gate --quick --force`. Clearing the Vitest cache and TypeScript build folders keeps
      verification from reading entries the pass left there.
    - Stage the finish and run the check once more right before the commit. Continue only at exit 0.
      Commit the finish separately, then remove the temp folder.
-3. Run `pnpm verify`. Fix failures at the root cause. Headless browser checks run Chromium directly
-   (`chromium --headless=new …`).
-   Before each review round, with the change committed and `pnpm verify` green at that commit,
-   run `pnpm bundle:diff --json .wt/bundle-diff.json`.
+3. Run `pnpm gate --quick`. Fix failures at the root cause. Headless browser checks run Chromium
+   directly (`chromium --headless=new …`).
+   Before each review round, with the change committed and `pnpm gate --quick` green at that
+   commit, run `pnpm bundle:diff --json .wt/bundle-diff.json`.
 4. Before "done": dispatch `recense-review-manager` (`model: "opus"`) with the round, the range
    (`origin/main...HEAD` for a full round, the fix commits for a check round), the task file
    (`.wt/issue.md`, `.wt/bundle.json` for a fixer, or the description), `.wt/bundle-diff.json`,
@@ -165,7 +167,7 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
    to `recense-ui-finisher` (`model: "sonnet"`) and its `code` fixes to Codex. For each finisher
    pass, follow step 2 from a clean tree using the pass's starting commit as the build commit.
    Follow `.claude/rules/review-rounds.md`. Commit first, run round 1 over the whole change, then
-   run at most two check rounds over the fixes. Log each round in `.wt/review-log.md`. Append each
+   at most one check round over the fixes. Log each round in `.wt/review-log.md`. Append each
    manager JSON to `.wt/review-findings.json` as the rule says.
    A fixer change under `bin/` or `.claude/` gets `recense-security-reviewer` as usual.
 5. Apply the sync rule in `AGENTS.md`: check the change against the sibling project and add the
@@ -198,8 +200,9 @@ A finding this branch no longer holds, other than a stale or dismissed one, is n
 Keep its id and reason under "Follow-ups".
 If a read fails, run `<main>/bin/wt notify blocked` and stop.
 
-`pnpm verify` must be green at exactly this content, and the tree must be clean. An issue PR
-closes its issue on merge.
+`pnpm gate --quick` must be green at exactly this content, and the tree must be clean. The
+hand-off gate runs in the route's skill: `pnpm gate` in `/e-pr`, `RECENSE_HARNESS=all pnpm gate` in
+`/e-merge-local`. An issue PR closes its issue on merge.
 
 ## 5. Closing
 
@@ -232,7 +235,7 @@ stopped, and stop.
   - **Finishing or polishing?** Use the issue's "Done when" or the fixer run's "Done when".
     When it holds, complete the rounds `.claude/rules/review-rounds.md` requires, then close out (step 4). Do not look for
     more to improve.
-  - **Converging?** A test or `pnpm verify` that fails again after a fix, or a fix a check round
+  - **Converging?** A test or a gate that fails again after a fix, or a fix a check round
     calls NOT FIXED or REGRESSED, means the cause is not found. Revert that fix and trace the root
     cause within the remaining budget; never stack fixes.
   - **In scope?** A new idea or an adjacent cleanup goes under "Follow-ups", not into the change.

@@ -1,10 +1,13 @@
 // Guards accidental drift between pnpm verify and CI; unexpected keys or layout fail closed.
 // Deliberate CI changes are reviewed like any other code.
 import assert from "node:assert/strict";
+import { harnessFiles } from "./harness.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { posix, sep } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
   scripts: Record<string, string>;
@@ -109,7 +112,8 @@ test("verify chains every verify:* script exactly once", () => {
   assert.equal(scripts["verify:test"], "vitest run", "shard arguments must reach Vitest directly");
   assert.equal(scripts.test, "pnpm verify:test");
   assert.equal(scripts["verify:harness"], "pnpm test:harness");
-  assert(scripts["test:harness"].split(" ").includes("scripts/verify-layout.test.ts"), "the gate must run this guard");
+  assert.equal(scripts["test:harness"], "node scripts/harness.ts");
+  assert(harnessFiles.includes("scripts/verify-layout.test.ts"), "the gate must run this guard");
 });
 
 test("CI jobs run exactly the local verify chain, with only a frozen install before each check", () => {
@@ -161,8 +165,8 @@ function checkVitestConfig(source: string): void {
   assert.equal([...source.matchAll(/\bfileParallelism\s*:/g)].length, 1, "no parallelism override");
   assert.match(source, /^    fileParallelism: process\.env\.RECENSE_BENCH !== "1",$/m);
   const workerComment =
-    "    // Local runs leave half the cores for git, Vite and server processes tests start; CI keeps Vitest's default.";
-  const maxWorkers = '    maxWorkers: process.env.CI ? undefined : "50%",';
+    "    // The local default leaves room for three gates at once. CI keeps Vitest's default.";
+  const maxWorkers = '    maxWorkers: process.env.CI !== undefined ? undefined : parseTestWorkers(process.env.RECENSE_TEST_WORKERS),';
   assert.doesNotMatch(
     source.replace(maxWorkers, ""),
     /\b(?:execArgv|env|pool|poolOptions|maxWorkers)["']?\s*:|NODE_OPTIONS/,
@@ -192,7 +196,7 @@ function checkVitestConfig(source: string): void {
   assert.doesNotMatch(remaining, /process\s*\.\s*env|RECENSE_BENCH|\bCI\b/);
   assert.deepEqual(
     source.match(/process\s*\.\s*env[^\n]*/g),
-    ['process.env.RECENSE_BENCH !== "1",', 'process.env.CI ? undefined : "50%",', 'process.env.RECENSE_BENCH === "1"'],
+    ['process.env.RECENSE_BENCH !== "1",', 'process.env.CI !== undefined ? undefined : parseTestWorkers(process.env.RECENSE_TEST_WORKERS),', 'process.env.RECENSE_BENCH === "1"'],
     "only the two bench conditions and local worker cap may read the environment",
   );
   assert.deepEqual(
@@ -242,6 +246,26 @@ test("Vitest only opts into benches through RECENSE_BENCH and excludes them from
   checkVitestConfig(readFileSync(new URL("../vitest.config.ts", import.meta.url), "utf8"));
 });
 
+test("root force-rerun globs cover files read outside Vitest's import graph", async () => {
+  const { configDefaults } = await import("vitest/config");
+  const { default: config } = await import("../vitest.config.ts");
+  const extensions = [
+    ...configDefaults.forceRerunTriggers,
+    "**/*.css", "**/*.html", "**/*.md", "**/*.json", "**/*.sql",
+  ];
+  const triggers = config.test?.forceRerunTriggers ?? [];
+  assert.deepEqual(triggers.slice(0, extensions.length), extensions);
+  const directoryGlobs = triggers.slice(extensions.length);
+  const root = fileURLToPath(new URL("../", import.meta.url)).split(sep).join("/");
+  const matches = (path: string) => directoryGlobs.some((glob) => posix.matchesGlob(path, glob));
+  for (const dir of ["apps/web/public", "apps/web/src/fonts", "apps/web/build", "apps/recense/bin",
+    "docs", "plugin", "sync", "test", ".claude/rules"]) {
+    assert(matches(`${root}${dir}/nested/file.ts`), dir);
+    assert(!matches(`${root}nested/${dir}/file.ts`), dir);
+    assert(!matches(`/another/docs/checkout/${dir}/file.ts`), dir);
+  }
+});
+
 test("the Vitest guard rejects changed worker flags, missing project flags and pool overrides", () => {
   const source = readFileSync(new URL("../vitest.config.ts", import.meta.url), "utf8");
   for (const flag of ["--env-file=synthetic.env", "--import=./synthetic.mjs", "--inspect"]) {
@@ -278,8 +302,8 @@ test("the Vitest guard rejects changed worker flags, missing project flags and p
 test("the Vitest guard rejects changed worker caps, missing CI conditions and project overrides", () => {
   const source = readFileSync(new URL("../vitest.config.ts", import.meta.url), "utf8");
   const mutations = [
-    source.replace('maxWorkers: process.env.CI ? undefined : "50%",', 'maxWorkers: process.env.CI ? undefined : "75%",'),
-    source.replace('maxWorkers: process.env.CI ? undefined : "50%",', 'maxWorkers: "50%",'),
+    source.replace('maxWorkers: process.env.CI !== undefined ? undefined : parseTestWorkers(process.env.RECENSE_TEST_WORKERS),', 'maxWorkers: process.env.CI ? undefined : "75%",'),
+    source.replace('maxWorkers: process.env.CI !== undefined ? undefined : parseTestWorkers(process.env.RECENSE_TEST_WORKERS),', 'maxWorkers: "25%",'),
     source.replace(/^( {8}test: \{\n)/m, '$1          maxWorkers: "50%",\n'),
   ];
   for (const mutated of mutations) {
@@ -288,15 +312,17 @@ test("the Vitest guard rejects changed worker caps, missing CI conditions and pr
   }
 });
 
-test("local Vitest runs use half the cores as workers and CI keeps Vitest's default", () => {
+test("local Vitest runs use a quarter of the cores as workers and CI keeps Vitest's default", () => {
   const env = { ...process.env };
   delete env.CI;
+  delete env.RECENSE_TEST_WORKERS;
   delete env.VITEST_MAX_WORKERS;
   const script = `
     import { createVitest } from "vitest/node";
     const extra = JSON.parse(process.argv[1]);
     const v = await createVitest("test", { run: true, watch: false, ...extra });
-    console.log(JSON.stringify({
+    const { writeSync } = await import("node:fs");
+    writeSync(1, JSON.stringify({
       root: v.config.maxWorkers,
       projects: v.projects.map((p) => [p.name, p.config.maxWorkers]),
     }));
@@ -307,16 +333,26 @@ test("local Vitest runs use half the cores as workers and CI keeps Vitest's defa
       cwd: new URL("../", import.meta.url),
       env: childEnv,
       encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
     });
     const lastLine = stdout.split("\n").filter((line) => line.trim()).at(-1);
     assert(lastLine, "expected resolved Vitest worker counts");
     return JSON.parse(lastLine);
   }
   const local = workers(env);
-  const ci = workers({ ...env, CI: "true" });
+  const ci = workers({ ...env, CI: "true", RECENSE_TEST_WORKERS: "invalid" });
+  const invalid = execFileSync(process.execPath, ["--input-type=module", "-e", `
+    import { writeSync } from "node:fs";
+    try { await import("./vitest.config.ts"); }
+    catch (error) { writeSync(1, error.message); }
+  `], { cwd: new URL("../", import.meta.url), env: { ...env, RECENSE_TEST_WORKERS: "101%" },
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.match(invalid, /RECENSE_TEST_WORKERS must be a positive integer or a percentage from 1% to 100%/);
   const defaults = workers({ ...env, CI: "true" }, { config: false });
   for (const [actual, expected] of [
-    [local, Math.max(1, Math.round(availableParallelism() / 2))],
+    [local, Math.max(1, Math.round(availableParallelism() / 4))],
+    [workers({ ...env, RECENSE_TEST_WORKERS: "3" }), 3],
+    [workers({ ...env, RECENSE_TEST_WORKERS: "40%" }), Math.max(1, Math.round(availableParallelism() * 0.4))],
     [ci, defaults.root],
   ] as const) {
     assert.equal(actual.root, expected);

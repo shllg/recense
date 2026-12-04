@@ -67,26 +67,28 @@ or with counts that do not match its lists is no round; dispatch the manager onc
 
 ## Budget
 
-- `/e-work`: round 1, then at most two check rounds, `check-1` and `check-2`.
-- `/e-pr-finalize`: one `final` round over the whole change, then at most one `final-check`. Skip
-  the final round, and log `final-skipped`, when `/e-work`'s round 1 found no blocking finding or
-  defect at the current head.
-- Each batch of owner feedback from recense: one `owner-check` over its fixes, outside the finalize
-  budget.
+Three rounds in all:
+
+- `/e-work`: round 1, then at most one check round, `check-1`.
+- `/e-pr-finalize`: one `final` round over the whole change, with no check round after it. Skip
+  it, and log `final-skipped`, when `/e-work`'s round 1 found no blocking finding or defect at the
+  current head.
+- Each batch of owner feedback from recense: one `owner-check` over its fixes, outside the budget.
 - A rebase alone needs no round.
 
 ## At the budget
 
 - Defects and preferences still open go under "Not changed", with the reason.
-- A blocking finding from the last allowed round: fix it, prove the fix with a test and
-  `pnpm verify`, and name it under Evidence in the PR body. A fix you cannot prove stays open.
-- An open blocking finding stops the work: run `<main>/bin/wt notify blocked`, name the finding and
-  why the fixes did not hold, and wait for the owner.
-- When another round seems worth it, ask the owner before you start it: run
-  `<main>/bin/wt notify question`, say what the round would fix, and offer two choices, stop here
-  or one more round. Without a yes, stop. Log a granted round as `extra-1`, `extra-2` and so on,
-  and ask again after each one.
-- Never start a round past the budget without the owner's yes.
+- A blocking finding from the last allowed round: fix it, prove the fix with a test and the gate
+  `.claude/rules/gates.md` names, and name it under Evidence in the PR body.
+- Run one `extra-1` round without asking over the commits since the last round when one is a
+  blocking fix no test can prove (a race, a layout, wording), a blocking security fix, or a
+  commit that fixes no finding of the last round (a CI, thread or restack fix). Log it. Name a
+  later commit that fixes no `extra-1` finding in one `accept` item of `needsYou` at the hand-off.
+- An open blocking finding after that stops the work: run `<main>/bin/wt notify blocked`, name the
+  finding and why the fixes did not hold, and wait for the owner.
+- Start no other round past the budget without the owner's yes. Log a granted round as `extra-2`,
+  `extra-3` and so on.
 
 ## Log
 
@@ -102,7 +104,8 @@ blocking findings still open, then the recorded count:
 
 `2026-11-09 10:12 e-work check-1 3f2a91c blocking 1/1 defect 2/2 preference 3 follow-up 1 open 0 recorded 2`
 
-Round names: `1`, `check-1`, `check-2`, `final`, `final-skipped`, `final-check`, `owner-check`, and
-`extra-1`, `extra-2` for rounds the owner granted. A second manager call inside a round (a dispute
-or re-confirmation) adds no log line. The work loop reads only lines in this format, with or
-without the trailing `recorded N`, and from them only the round names and numbers.
+Round names: `1`, `check-1`, `final`, `final-skipped`, `owner-check`, and `extra-1`, `extra-2` and
+so on past the budget. Logs from before this budget may also hold `check-2` and `final-check`.
+A second manager call inside a round (a dispute or re-confirmation) adds no log line. The work
+loop reads only lines in this format, with or without the trailing `recorded N`, and from them
+only the round names and numbers.

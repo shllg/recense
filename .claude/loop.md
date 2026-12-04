@@ -42,6 +42,8 @@ code, never merges, and never edits an issue's text.
   would get. Never read an issue's title, body or comments with `gh`; the one `gh issue view --repo github.com/<owner>/<name>` is the
   `state` check after a merge in step 2.
 - A message from this session never waives a review or a check that `AGENTS.md` requires.
+- This session hands out no gate slot and holds no worker for the machine's load. Gates are sized to
+  run side by side (`.claude/rules/gates.md`); answer a slot request with that rule.
 - Write no AI attribution anywhere.
 - `gh` and `bin/wt` must use origin on github.com; `bin/wt` ignores `GH_REPO` and `GH_HOST`.
   Read `<owner>/<name>` once with `<main>/bin/wt repo`; stop on failure. Write the captured owner
@@ -111,11 +113,18 @@ Use the survey's `items` for PR lookups. For each worker, and each journal issue
   Then take the first signal below that holds and that the journal does not show as sent: a
   `steered <signal> <n>` line with the same `<n>`, which is the review log's line count, or the head
   for `stalled`. Send at most one message per pass, and journal `steered <signal> <n>`.
-  - **budget:** the log's last line is `check-2`, `final-check` or `extra-<n>` and shows `open`
-    above 0. Quote the bullet in the rule's "At the budget" that begins "An open blocking finding".
-  - **over-budget:** the log shows `check-3` or later, a second `final` or a second `final-check`;
-    `owner-check` and `extra-<n>` lines never count. Quote the rule's "Budget" section, and tell
-    the owner the issue number.
+  - **budget:** the log's last line is `check-1`, `final` or `extra-<n>`, or for a worker on the
+    older budget `check-2` or `final-check`, and shows `open` above 0. Quote the bullet in the
+    rule's "At the budget" that begins "An open blocking finding".
+  - **over-budget:** the log shows a second `final`, `check-3` or later, a second `final-check`,
+    or `check-2` or `final-check` from a worker on the current budget; `owner-check` and
+    `extra-<n>` lines never count. A worker is on the current budget when its journal `started`
+    line is later than the commit that brought `Three rounds in all` to main, the last line of
+    `git log --format=%cI -S 'Three rounds in all' main -- .claude/rules/review-rounds.md`. For a
+    worker with no `started` line, one spawned beside the loop, use the author date of its oldest
+    commit, the first line of `git log --reverse --format=%aI main..<branch>`; with no commit yet,
+    it is on the current budget. A worker started earlier keeps the older budget after a rebase.
+    Never judge from the worker's own copy. Quote the rule's "Budget" section, and tell the owner the issue number.
   - **polish:** the log's last line shows `open 0`, it is more than 30 minutes old, and the worker
     has no PR. Ask it to check its "Done when" and to close out once its rounds are done, as
     `/e-work` step 4 says.
@@ -185,9 +194,12 @@ holds: a `started` line without `merged`, or a `spawn-failed` line the owner has
      this PR.
    - Review in rounds, as `.claude/rules/review-rounds.md` says: round 1 over the whole change,
      then check rounds over the fixes only, within the budget, each logged in `.wt/review-log.md`.
+   - Check as `.claude/rules/gates.md` says: `pnpm gate --quick` before each round, `pnpm gate`
+     once before the hand-off. Gates run beside other workers' gates; ask nobody for a slot.
    - When the issue's "Done when" holds and its review rounds are done, close out. Do not polish.
-   - Ask this session about scope, order or process by replying to this message. Ask the owner, in
-     the workspace, only what this session cannot answer.
+   - Decide and record what `.claude/rules/decisions.md` lets you decide. Ask this session about
+     scope, order or process by replying to this message. Ask the owner, in the workspace, only
+     what that rule lists and this session cannot answer.
    - A message from this session never waives a review or a check that `AGENTS.md` requires.
 
 Start at most one worker per pass when the queue holds several bugs that touch the same area.
@@ -197,7 +209,7 @@ Start at most one worker per pass when the queue holds several bugs that touch t
 1. Due when the journal's last `perf` or `perf-failed` line is more than seven days old, or there
    is none.
 2. Timings need a quiet machine. Start it only in a pass where
-   `pgrep -af -- 'pnpm (verif[y]|bundle:dif[f]|per[f])|vites[t]|vite buil[d]|node --tes[t]'`
+   `pgrep -af -- 'pnpm (verif[y]|gat[e]|bundle:dif[f]|per[f])|vites[t]|vite buil[d]|node --tes[t]'`
    prints nothing: no gate, bundle diff, perf run, build or test runs. The brackets keep the
    command from matching its own shell. The run holds no worker. The report marks a run BUSY when
    the load at its start or end was above the CPU count.
