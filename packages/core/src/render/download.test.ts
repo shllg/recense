@@ -280,6 +280,28 @@ test.each([false, true])("downloads every shown section in reading order (openin
   }
 });
 
+test("downloads revision news and Needs you before Overview when there is no stored TL;DR", async () => {
+  const html = await buildWriteupDownload({
+    title: "Library catalog",
+    details: { ...details, seq: 2 },
+    topics: [],
+    writeup: {
+      sections: [
+        { key: "overview", label: "Overview", topic: null, blocks: [] },
+        { key: "newInRevision", label: "New in this revision", topic: null, blocks: [] },
+        { key: "needsYou", label: "Needs you", topic: null, blocks: [] },
+      ],
+    },
+    resolveMedia: async () => null,
+  });
+  const nodes = parsed(html);
+  expect(nodes.filter((el) => el.tagName === "h2").map((el) => hastText(el))).toEqual([
+    "New in this revision",
+    "Needs you",
+    "Overview",
+  ]);
+});
+
 test.each([
   ["whyItMatters", "Why it matters"],
   ["checked", "Checked"],

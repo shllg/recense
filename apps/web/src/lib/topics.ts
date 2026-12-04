@@ -1,9 +1,7 @@
-import { OTHER_TOPIC, type TopicMeta } from "@recense/contract";
+import type { TopicMeta } from "@recense/contract";
+import { rankedTopics } from "../../../../packages/core/src/writeup-order.ts";
 
-// The revision is already in review order; Other never consumes a rank.
-export function rankedTopics(topics: TopicMeta[]) {
-  return topics.filter((topic) => topic.slug !== OTHER_TOPIC.slug).map((topic, index) => ({ topic, rank: index + 1 }));
-}
+export { rankedTopics };
 
 export function topicLabel(slug: string, topics: TopicMeta[]): string {
   const topic = topics.find((topic) => topic.slug === slug);

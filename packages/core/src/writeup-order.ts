@@ -1,4 +1,4 @@
-import type { RenderedWriteup, WriteupSectionKey } from "@recense/contract";
+import { OTHER_TOPIC, type RenderedWriteup, type WriteupSectionKey } from "@recense/contract";
 
 export const depthLayers = ["decide", "frame", "topics", "trail"] as const;
 export type DepthLayer = (typeof depthLayers)[number];
@@ -7,6 +7,11 @@ export const TOPIC_INDEX = "topics-map";
 export const RISK_CARD = "risk";
 export const FRAME_CARD = "frame";
 export const HIDDEN_COMMENTS_GROUP = "hidden-comments";
+
+// The revision is already in review order; Other never consumes a rank.
+export function rankedTopics<T extends { slug: string }>(topics: readonly T[]) {
+  return topics.filter((topic) => topic.slug !== OTHER_TOPIC.slug).map((topic, index) => ({ topic, rank: index + 1 }));
+}
 
 /** Like Goal, Change and Out of scope, Deviations frames what to review, so it closes Frame before the topic index. */
 export const FRAME_CLOSING_SECTION: WriteupSectionKey = "deviations";
@@ -68,11 +73,17 @@ function placeInLayer(layer: DepthLayer, part: string, rank?: number): number {
   }
 }
 
+/** The TL;DR card leads into what changed this revision, then what needs the reviewer.
+ * Without a stored TL;DR, these sections open Decide. */
 export function writeupOrder(sectionKeys: readonly string[], openingCard: boolean) {
-  const stored = new Map<string, number>();
+  const positions = new Map<string, number>();
   for (const [index, key] of sectionKeys.entries()) {
-    if (!stored.has(key)) stored.set(key, index);
+    if (!positions.has(key)) positions.set(key, index);
   }
+  const tldr = positions.get("tldr") ?? -1;
+  if (openingCard) positions.set("whyItMatters", tldr + 0.25);
+  positions.set("newInRevision", tldr + 0.5);
+  positions.set("needsYou", tldr + 0.75);
   type Group = { key: string; rank?: number };
   return (a: Group, b: Group): number => {
     const partA = writeupPart(a.key, openingCard);
@@ -83,6 +94,6 @@ export function writeupOrder(sectionKeys: readonly string[], openingCard: boolea
     const placeA = placeInLayer(layerA, partA, a.rank);
     const placeB = placeInLayer(layerB, partB, b.rank);
     if (placeA !== placeB) return placeA < placeB ? -1 : 1;
-    return (stored.get(a.key) ?? -1) - (stored.get(b.key) ?? -1);
+    return (positions.get(a.key) ?? -1) - (positions.get(b.key) ?? -1);
   };
 }

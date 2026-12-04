@@ -1,15 +1,25 @@
-import { WRITEUP_SECTION_KEYS, type WriteupSectionKey } from "@recense/contract";
+import { OTHER_TOPIC, WRITEUP_SECTION_KEYS, type WriteupSectionKey } from "@recense/contract";
 import { expect, test } from "vitest";
 import {
   type DepthLayer,
   FRAME_CARD,
   HIDDEN_COMMENTS_GROUP,
   RISK_CARD,
+  rankedTopics,
   TOPIC_INDEX,
   writeupOrder,
   writeupPart,
   writeupSectionLayer,
 } from "./writeup-order.ts";
+
+test("ranks topics by their 1-based position in review order, skipping Other", () => {
+  const first = { slug: "water", importance: 20 };
+  const second = { slug: "seed", importance: 10 };
+  expect(rankedTopics([first, { slug: OTHER_TOPIC.slug, importance: 0 }, second])).toEqual([
+    { topic: first, rank: 1 },
+    { topic: second, rank: 2 },
+  ]);
+});
 
 const layers: Record<WriteupSectionKey, [legacy: DepthLayer, openingCard: DepthLayer]> = {
   overview: ["decide", "frame"],
@@ -75,6 +85,41 @@ function order(stored: string[], readerParts: string[], openingCard: boolean) {
     .sort(writeupOrder(stored, openingCard))
     .map(({ key }) => key);
 }
+
+test("an older TL;DR after Overview anchors revision news and Needs you there", () => {
+  expect(order(["needsYou", "overview", "tldr", "newInRevision"], [], false)).toEqual([
+    "overview",
+    "tldr",
+    "newInRevision",
+    "needsYou",
+  ]);
+});
+
+test("a stored opening TL;DR keeps Why it matters ahead of revision news and Needs you", () => {
+  expect(order(["tldr", "needsYou", "newInRevision", "whyItMatters"], [], true)).toEqual([
+    "tldr",
+    "whyItMatters",
+    "newInRevision",
+    "needsYou",
+  ]);
+});
+
+test("without TL;DR revision news and Needs you open Decide before a stored Overview", () => {
+  expect(order(["overview", "needsYou", "newInRevision"], [], false)).toEqual([
+    "newInRevision",
+    "needsYou",
+    "overview",
+  ]);
+});
+
+test("a TL;DR card without a stored TL;DR still leads Why it matters, revision news and Needs you", () => {
+  expect(order(["needsYou", "newInRevision", "whyItMatters"], ["tldr"], true)).toEqual([
+    "tldr",
+    "whyItMatters",
+    "newInRevision",
+    "needsYou",
+  ]);
+});
 
 test("opening cards lead their sections, Deviations closes Frame before Topics, and Trail follows ranked and unranked topics", () => {
   const stored = [

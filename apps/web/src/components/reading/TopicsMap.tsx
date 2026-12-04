@@ -1,3 +1,4 @@
+import type { TopicMeta } from "@recense/contract";
 import type { rankedTopics } from "../../lib/topics.ts";
 import { TopicRank } from "../status/TopicRank.tsx";
 import { AttentionChip } from "./TopicChips.tsx";
@@ -6,7 +7,7 @@ export function TopicsMap({
   topics,
   href,
 }: {
-  topics: ReturnType<typeof rankedTopics>;
+  topics: ReturnType<typeof rankedTopics<TopicMeta>>;
   href: (slug: string) => string | undefined;
 }) {
   return (

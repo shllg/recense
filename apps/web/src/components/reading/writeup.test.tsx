@@ -271,13 +271,13 @@ test.each([false, true])("the depth marker names Frame at Deviations (opening ca
   }
 });
 
-test("without TL;DR the revision news and Needs you cards follow a stored Overview", async () => {
+test("without TL;DR the revision news and Needs you cards precede a stored Overview", async () => {
   const writeup = await newsWriteup();
   writeup.sections = ["overview", "newInRevision", "needsYou"].map((key) => newsSection(writeup, key));
   const { container } = mount(<Writeup {...props} writeup={writeup} />);
   expect(
     [...container.querySelectorAll<HTMLElement>("[data-reading-section]")].map((group) => group.dataset.readingSection),
-  ).toEqual(["overview", "newInRevision", "needsYou"]);
+  ).toEqual(["newInRevision", "needsYou", "overview"]);
 });
 
 test("legacy news and needs sections remain in Decide ahead of Risk", async () => {
@@ -2948,7 +2948,7 @@ test("revision news folds after four lines and suppresses only its own changed m
   await waitFor(() => expect(fold?.open).toBe(true));
 });
 
-test("revision news without metadata stays a generic section, with the Since fact", async () => {
+test("revision news without metadata stays a generic section before the Needs you card, with the Since fact", async () => {
   const rendered = await newsWriteup();
   const { newInRevision: _metadata, ...writeup } = rendered;
   const { container } = mount(<Writeup {...props} writeup={writeup} changedSince={1} />);

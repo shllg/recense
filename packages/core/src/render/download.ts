@@ -3,7 +3,6 @@ import {
   HIDDEN_WRITEUP_SECTIONS,
   LIMITS,
   type NeedsYouKind,
-  OTHER_TOPIC,
   type PublishLinks,
   pubStylesheetSafe,
   type RenderedBlock,
@@ -22,7 +21,7 @@ import { isLockfile } from "../lockfiles.ts";
 import { HTML_ELEMENT_LIMIT, parseDocHtml } from "../place/html.ts";
 import type { DownloadLook } from "../theme/download.ts";
 import { resolveTheme } from "../theme/theme.ts";
-import { TOPIC_INDEX, usesOpeningCard, writeupOrder } from "../writeup-order.ts";
+import { rankedTopics, TOPIC_INDEX, usesOpeningCard, writeupOrder } from "../writeup-order.ts";
 import type { HtmlElement as Element, HtmlRoot as Root } from "./blocks.ts";
 import { checkedProofs } from "./checked.ts";
 import {
@@ -880,10 +879,9 @@ export async function buildWriteupDownload(
   input: PageInput & { writeup: RenderedWriteup; topics: TopicMeta[]; diff?: DownloadDiff },
 ): Promise<string> {
   const state = resolverState(input.resolveMedia, input.inlineBudget, input.pause, input.work);
-  // Revisions arrive in review order. The reserved Other topic never receives a rank.
-  const ranked = input.topics.filter((topic) => topic.slug !== OTHER_TOPIC.slug);
+  const ranked = rankedTopics(input.topics);
   const openingCard = usesOpeningCard(input.writeup);
-  const bySlug = new Map(ranked.map((topic, index) => [topic.slug, { topic, rank: index + 1 }]));
+  const bySlug = new Map(ranked.map((entry) => [entry.topic.slug, entry]));
   const groups: { key: string; rank?: number; node: Element }[] = [];
   const written = new Map<string, Element>();
   const checkedLabels: Record<CheckedKind, string> = { ran: "Ran", read: "Read", reasoned: "Reasoned" };
@@ -982,7 +980,7 @@ export async function buildWriteupDownload(
           element("h2", [text("Topics")]),
           element(
             "ol",
-            ranked.map((topic, index) =>
+            ranked.map(({ topic, rank }) =>
               element(
                 "li",
                 [
@@ -991,7 +989,7 @@ export async function buildWriteupDownload(
                     : element("span", [text(topic.title)]),
                   element("p", [text(topic.summary)]),
                 ],
-                { value: String(index + 1) },
+                { value: String(rank) },
               ),
             ),
           ),

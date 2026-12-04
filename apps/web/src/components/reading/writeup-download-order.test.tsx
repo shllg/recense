@@ -4,7 +4,6 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { buildWriteupDownload } from "../../../../../packages/core/src/render/download.ts";
 import { renderWriteup } from "../../../../../packages/core/src/render/writeup.ts";
-import { TOPIC_INDEX, usesOpeningCard, writeupPart } from "../../../../../packages/core/src/writeup-order.ts";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { Writeup } from "./Writeup.tsx";
@@ -37,8 +36,28 @@ function mount(writeup: RenderedWriteup, revision: number) {
   );
 }
 
-function readingParts(keys: string[], openingCard: boolean) {
-  return keys.map((key) => writeupPart(key, openingCard)).filter((part, index, parts) => part !== parts[index - 1]);
+const cardOnlySections = new Map<string, readonly string[]>([
+  ["tldr", ["whyItMatters"]],
+  ["risk", ["checked", "notChecked"]],
+  ["frame", ["outOfScope"]],
+]);
+
+function readerSectionKeys(container: HTMLElement, writeup: RenderedWriteup, openingCard: boolean) {
+  const sectionByBlock = new Map(
+    writeup.sections.flatMap((section) => section.blocks.map((block) => [block.id, section.key] as const)),
+  );
+  return [...container.querySelectorAll<HTMLElement>("[data-reading-section]")].flatMap((group) => {
+    const key = group.dataset.readingSection ?? "";
+    const cardSections = openingCard ? cardOnlySections.get(key) : undefined;
+    if (!cardSections) return [key];
+    const seen = new Set<string>();
+    if (key === "tldr") seen.add(key);
+    for (const block of group.querySelectorAll<HTMLElement>("[data-block-id]")) {
+      const section = sectionByBlock.get(block.dataset.blockId ?? "");
+      if (section !== undefined && cardSections.includes(section)) seen.add(section);
+    }
+    return [...seen];
+  });
 }
 
 test.each([1, 2])("the laptop reader and download show the same reading order for revision %i", async (revision) => {
@@ -46,7 +65,7 @@ test.each([1, 2])("the laptop reader and download show the same reading order fo
     await renderWriteup(
       {
         tldr: "The bed is ready.",
-        overview: "- **Goal:** Grow more plants.\n- Keep the soil loose.",
+        overview: "- **Goal:** Grow more plants.\n- **Change:** Add a raised bed.\n- Keep the soil loose.",
         needsYou: [{ kind: "decide", text: "Choose a seed." }],
         deviations: "Use a raised bed.",
         decisions: "Keep the soil.",
@@ -69,12 +88,9 @@ test.each([1, 2])("the laptop reader and download show the same reading order fo
     ),
   );
 
-  const openingCard = usesOpeningCard(writeup);
-  expect(openingCard).toBe(revision === 2);
+  const openingCard = revision === 2;
   const { container } = mount(writeup, revision);
-  const appKeys = [...container.querySelectorAll<HTMLElement>("[data-reading-section]")].map(
-    (group) => group.dataset.readingSection ?? "",
-  );
+  const appKeys = readerSectionKeys(container, writeup, openingCard);
 
   const html = await buildWriteupDownload({
     title: "Garden review",
@@ -85,7 +101,7 @@ test.each([1, 2])("the laptop reader and download show the same reading order fo
   });
   const doc = new DOMParser().parseFromString(html, "text/html");
   const headingKeys = new Map<string, string>(writeup.sections.map((section) => [section.label, section.key]));
-  headingKeys.set("Topics", TOPIC_INDEX);
+  headingKeys.set("Topics", "topics-map");
   headingKeys.set("Decisions & drift", "decisions");
   headingKeys.set("Checked", "checked");
   headingKeys.set("Needs you", "needsYou");
@@ -98,5 +114,15 @@ test.each([1, 2])("the laptop reader and download show the same reading order fo
     if (key === undefined) throw new Error(`Unexpected writeup heading: ${heading.textContent}`);
     return key;
   });
-  expect(readingParts(downloadKeys, openingCard)).toEqual(readingParts(appKeys, openingCard));
+  if (openingCard) {
+    expect(container.querySelector('[data-reading-section="whereToLook"]')).not.toBeNull();
+    expect(container.querySelector('[data-reading-section="overview"]')).not.toBeNull();
+    // The Frame card lifts Goal and Change from Overview and shows Out of scope before the remaining
+    // Overview group. The download keeps Overview whole, immediately before Out of scope.
+    const scope = appKeys.indexOf("outOfScope");
+    expect(appKeys.slice(scope, scope + 2)).toEqual(["outOfScope", "overview"]);
+    expect(downloadKeys).toEqual(appKeys.toSpliced(scope, 2, "overview", "outOfScope"));
+  } else {
+    expect(downloadKeys).toEqual(appKeys);
+  }
 });
