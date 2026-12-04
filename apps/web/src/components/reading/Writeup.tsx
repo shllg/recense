@@ -14,6 +14,7 @@ import { rankedTopics } from "../../lib/topics.ts";
 import { type FactPart, labelledFact, sinceFact, undoFact, usesOpeningCard } from "../../lib/writeup-facts.ts";
 import {
   depthLayers,
+  FRAME_CLOSING_SECTION,
   TRAIL_SECTIONS,
   topicSlugFromSectionKey,
   WRITEUP_SECTION_NAMES,
@@ -465,11 +466,15 @@ export function Writeup({
         content: <TopicsMap topics={ranked} href={topicHref} />,
       });
     }
-    // Stable sorting retains the section order within each layer. The inserted facts
-    // bracket the opening, and the index always closes Frame.
+    // Stable sorting preserves section order at each rank. Deviations follows the other Frame
+    // sections, and the topic index closes Frame.
     const withinLayer = (group: ReaderGroup) => {
       if (group.layer === "decide") return group.key === "whereToLook" ? 2 : group.key === "risk" ? 1 : 0;
-      if (group.layer === "frame") return group.key === "frame" ? -1 : group.key === "topics-map" ? 1 : 0;
+      if (group.layer === "frame") {
+        if (group.key === "frame") return -1;
+        if (group.key === FRAME_CLOSING_SECTION) return 1;
+        return group.key === "topics-map" ? 2 : 0;
+      }
       if (group.layer === "topics") return group.rank ?? ranked.length + 1;
       return [...TRAIL_SECTIONS, HIDDEN_COMMENTS_GROUP].indexOf(group.key);
     };
