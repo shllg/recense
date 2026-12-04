@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { DoneView, InboxList, LIMITS } from "@recense/contract";
 import { sql } from "drizzle-orm";
-import { afterEach, beforeEach, expect, test } from "vitest";
-import { doneQueries } from "../../db/repo/done.ts";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { doneRowsQuery, listDone } from "../../db/repo/done.ts";
 import * as t from "../../db/schema.ts";
 import { error, mailboxFixture } from "../mailbox/test-support.ts";
 
@@ -124,18 +125,31 @@ test("Done pages through timestamp ties and searches and filters beyond the inbo
   });
 });
 
-test("the Done row and facet plans each read done items without joining them back to facets", async () => {
+test("the Done plan reads reviews once without joining done rows back to a derived set", async () => {
   await seed([row({ project: "Atlas" }), row({ project: "Charts" }), row({ project: null })]);
-  await f.db.read(async (q) => {
-    const statements = doneQueries(f.ownerId, q, {});
-    for (const [name, statement] of Object.entries(statements)) {
-      const plan = await q.values<[number, number, number, string]>(sql`EXPLAIN QUERY PLAN ${statement.getSQL()}`);
-      const details = plan.map((step) => step[3]);
-      expect(details.length, name).toBeGreaterThan(0);
-      expect(details.join("\n"), name).not.toMatch(/\bfacets\b/i);
-      expect(details.filter((line) => /\bdone\b/i.test(line)).length, name).toBeLessThanOrEqual(1);
-    }
+  const plan = await f.db.read((q) => {
+    const statement = doneRowsQuery(f.ownerId, q);
+    return q.values<[number, number, number, string]>(sql`EXPLAIN QUERY PLAN ${statement.getSQL()}`);
   });
+  const details = plan.map((step) => step[3]);
+  expect(details.filter((line) => /^(SEARCH|SCAN) reviews\b/i.test(line))).toHaveLength(1);
+  expect(details.join("\n")).not.toMatch(/\b(done|facets)\b/i);
+});
+
+test("listDone uses one SQL statement for filtered rows and all facet options", async () => {
+  const atlas = row({ project: "Atlas" });
+  await seed([atlas, row({ project: "Charts" })]);
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+  try {
+    const view = await listDone(f.ownerId, f.db, { project: "Atlas" });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(exec).not.toHaveBeenCalled();
+    expect(view).toMatchObject({ items: [{ id: atlas.id }], total: 1, projects: ["Atlas", "Charts"] });
+  } finally {
+    exec.mockRestore();
+    prepare.mockRestore();
+  }
 });
 
 test("machine and project filters keep distinct facets across machines that share a project", async () => {
