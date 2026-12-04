@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck } from "lucide-reac
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { checkedProofs } from "../../../../../packages/core/src/render/checked.ts";
+import { FRAME_CARD, RISK_CARD, TOPIC_INDEX, writeupOrder } from "../../../../../packages/core/src/writeup-order.ts";
 import { checkedLabels } from "../../lib/checked.ts";
 import { type CodeFocus, sameCodeFocus } from "../../lib/code-focus.ts";
 import { plural } from "../../lib/count.ts";
@@ -13,9 +14,6 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { rankedTopics } from "../../lib/topics.ts";
 import { type FactPart, labelledFact, sinceFact, undoFact, usesOpeningCard } from "../../lib/writeup-facts.ts";
 import {
-  depthLayers,
-  FRAME_CLOSING_SECTION,
-  TRAIL_SECTIONS,
   topicSlugFromSectionKey,
   WRITEUP_SECTION_NAMES,
   writeupSectionLayer,
@@ -140,7 +138,6 @@ export function Writeup({
       const matters = writeup.sections.find((section) => section.key === "whyItMatters");
       groups.push({
         key: "tldr",
-        layer: "decide",
         heading: "TL;DR",
         presentation: "tldr",
         blocks: tldr?.blocks ?? [],
@@ -158,7 +155,7 @@ export function Writeup({
       const rows = (facts: ReaderFact[], key: string, label: string, blocks: ReaderFact["blocks"]) => {
         if (blocks?.length) facts.push({ key, label, blocks });
       };
-      lift(risk, "risk", "Biggest risk", "whereToLook");
+      lift(risk, RISK_CARD, "Biggest risk", "whereToLook");
       computed(risk, "undo", "Undo", undoFact({ sections: writeup.sections }, topics));
       const first = proofs?.[0];
       if (first) risk.push({ key: "proof", label: "Proof", blocks: first.blocks, proofs: [first] });
@@ -193,7 +190,6 @@ export function Writeup({
       if (!entry) {
         groups.push({
           key: section.key,
-          layer: writeupSectionLayer(section.key, newLayout),
           heading: section.key === "decisions" ? "Decisions & drift" : section.label,
           blocks: section.key === "checked" && proofs ? proofs.flatMap((item) => item.blocks) : blocks,
           proofs: section.key === "checked" ? proofs : undefined,
@@ -229,7 +225,6 @@ export function Writeup({
         group = {
           key: section.key,
           id: `topic-${topic.slug}`,
-          layer: "topics",
           topic,
           rank,
           commentCount: commentCounts.get(topic.slug) ?? 0,
@@ -353,9 +348,8 @@ export function Writeup({
             ) : undefined,
         };
       });
-      groups.splice(groups.findIndex((group) => group.key === "tldr") + 1, 0, {
+      groups.push({
         key: "needsYou",
-        layer: "decide",
         heading: "Needs you",
         presentation: "needsYou",
         blocks: [],
@@ -428,9 +422,8 @@ export function Writeup({
       });
       showNews = news.length > 0;
       if (showNews)
-        groups.splice(groups.findIndex((group) => group.key === "tldr") + 1, 0, {
+        groups.push({
           key: "newInRevision",
-          layer: "decide",
           heading: "New in this revision",
           presentation: "newInRevision",
           blocks: [],
@@ -440,51 +433,68 @@ export function Writeup({
     if (newLayout) {
       groups.push(
         {
-          key: "risk",
+          key: RISK_CARD,
           heading: "Risk",
-          layer: "decide",
           presentation: "facts",
           blocks: [],
-          factGroups: [{ key: "risk", label: "Risk", facts: risk }],
+          factGroups: [{ key: RISK_CARD, label: "Risk", facts: risk }],
         },
         {
-          key: "frame",
+          key: FRAME_CARD,
           heading: "Frame",
-          layer: "frame",
           presentation: "facts",
           blocks: [],
-          factGroups: [{ key: "frame", label: "Frame", facts: frame }],
+          factGroups: [{ key: FRAME_CARD, label: "Frame", facts: frame }],
         },
       );
     }
     if (ranked.length) {
       groups.push({
-        key: "topics-map",
+        key: TOPIC_INDEX,
         heading: "Topics",
-        layer: "frame",
         blocks: [],
         content: <TopicsMap topics={ranked} href={topicHref} />,
       });
     }
-    // Stable sorting preserves section order at each rank. Deviations follows the other Frame
-    // sections, and the topic index closes Frame.
-    const withinLayer = (group: ReaderGroup) => {
-      if (group.layer === "decide") return group.key === "whereToLook" ? 2 : group.key === "risk" ? 1 : 0;
-      if (group.layer === "frame") {
-        if (group.key === "frame") return -1;
-        if (group.key === FRAME_CLOSING_SECTION) return 1;
-        return group.key === "topics-map" ? 2 : 0;
-      }
-      if (group.layer === "topics") return group.rank ?? ranked.length + 1;
-      return [...TRAIL_SECTIONS, HIDDEN_COMMENTS_GROUP].indexOf(group.key);
-    };
+    const shownBlocks = new Set(groups.flatMap((group) => groupBlocks(group).map((block) => block.id)));
+    const hiddenThreads = props.threads.filter(
+      (thread) =>
+        thread.placement.status === "placed" &&
+        thread.placement.location.kind === "writeup-span" &&
+        !shownBlocks.has(thread.placement.location.blockId),
+    );
+    if (hiddenThreads.length) {
+      groups.push({
+        key: HIDDEN_COMMENTS_GROUP,
+        heading: "Comments on hidden text",
+        blocks: [],
+        content: (
+          <div className="space-y-3">
+            {hiddenThreads.map((thread) => (
+              <ThreadCard
+                key={thread.id}
+                surface="reading"
+                reviewId={props.reviewId}
+                revision={props.revision}
+                thread={thread}
+                changedBlocks={props.changedBlocks}
+                topics={topics}
+                note="The writeup no longer shows the text this comment is on."
+              />
+            ))}
+          </div>
+        ),
+      });
+    }
+    for (const group of groups) group.layer = writeupSectionLayer(group.key, newLayout);
     groups.sort(
-      (a, b) =>
-        depthLayers.indexOf(a.layer ?? "frame") - depthLayers.indexOf(b.layer ?? "frame") ||
-        withinLayer(a) - withinLayer(b),
+      writeupOrder(
+        writeup.sections.map((section) => section.key),
+        newLayout,
+      ),
     );
     if (newLayout) {
-      const furtherDown = groups.slice(groups.findIndex((group) => group.key === "topics-map") + 1).flatMap((group) => {
+      const furtherDown = groups.slice(groups.findIndex((group) => group.key === TOPIC_INDEX) + 1).flatMap((group) => {
         const first = group.blocks[0];
         return first && group.layer === "trail" && group.key !== HIDDEN_COMMENTS_GROUP ? [{ group, first }] : [];
       });
@@ -516,37 +526,6 @@ export function Writeup({
         }),
       );
     }
-    const shownBlocks = new Set(groups.flatMap((group) => groupBlocks(group).map((block) => block.id)));
-    const hiddenThreads = props.threads.filter(
-      (thread) =>
-        thread.placement.status === "placed" &&
-        thread.placement.location.kind === "writeup-span" &&
-        !shownBlocks.has(thread.placement.location.blockId),
-    );
-    if (hiddenThreads.length) {
-      groups.push({
-        key: HIDDEN_COMMENTS_GROUP,
-        layer: "trail",
-        heading: "Comments on hidden text",
-        blocks: [],
-        content: (
-          <div className="space-y-3">
-            {hiddenThreads.map((thread) => (
-              <ThreadCard
-                key={thread.id}
-                surface="reading"
-                reviewId={props.reviewId}
-                revision={props.revision}
-                thread={thread}
-                changedBlocks={props.changedBlocks}
-                topics={topics}
-                note="The writeup no longer shows the text this comment is on."
-              />
-            ))}
-          </div>
-        ),
-      });
-    }
     return groups.filter(
       (group) => group.presentation !== "facts" || group.factGroups?.some((part) => part.facts.length),
     );
@@ -569,7 +548,7 @@ export function Writeup({
   ]);
   const layout = useMemo(() => groups.map((group) => `${group.key}:${group.layer ?? ""}`).join("|"), [groups]);
   const depth = useDepthLayer(root, visible && !!depthSlot, layout);
-  const outline = !phone && groups.filter((group) => group.key !== "topics-map").length >= 2;
+  const outline = !phone && groups.filter((group) => group.key !== TOPIC_INDEX).length >= 2;
   const status = needsYouStatus(writeup.needsYou);
   const openNeeds = (writeup.needsYou?.length ?? 0) > 0;
   const firstNeedBlock = writeup.needsYou?.[0]?.blockIds[0];

@@ -3,9 +3,7 @@ import { plural } from "./count.ts";
 import { rankedTopics } from "./topics.ts";
 import { writeupSectionName } from "./writeup-sections.ts";
 
-export function usesOpeningCard(writeup: RenderedWriteup): boolean {
-  return writeup.area !== undefined || writeup.sections.some((section) => section.key === "whyItMatters");
-}
+export { usesOpeningCard } from "../../../../packages/core/src/writeup-order.ts";
 
 export type FactPart = { text: string; agent?: true; target?: string };
 

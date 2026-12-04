@@ -271,6 +271,15 @@ test.each([false, true])("the depth marker names Frame at Deviations (opening ca
   }
 });
 
+test("without TL;DR the revision news and Needs you cards follow a stored Overview", async () => {
+  const writeup = await newsWriteup();
+  writeup.sections = ["overview", "newInRevision", "needsYou"].map((key) => newsSection(writeup, key));
+  const { container } = mount(<Writeup {...props} writeup={writeup} />);
+  expect(
+    [...container.querySelectorAll<HTMLElement>("[data-reading-section]")].map((group) => group.dataset.readingSection),
+  ).toEqual(["overview", "newInRevision", "needsYou"]);
+});
+
 test("legacy news and needs sections remain in Decide ahead of Risk", async () => {
   const writeup = await newsWriteup();
   const { container } = mount(
@@ -2945,6 +2954,7 @@ test("revision news without metadata stays a generic section, with the Since fac
   const { container } = mount(<Writeup {...props} writeup={writeup} changedSince={1} />);
   expect(container.querySelector(".em-writeup-news")).toBeNull();
   const generic = container.querySelector('[data-reading-section="newInRevision"]');
+  expect(generic?.nextElementSibling?.getAttribute("data-reading-section")).toBe("needsYou");
   expect(generic?.textContent).toContain("Corrected seed spacing.");
   expect(generic?.querySelectorAll("[data-block-id]")).toHaveLength(3);
   expect(container.querySelector('[data-fact="since"]')?.textContent).toContain("Since revision 1:");

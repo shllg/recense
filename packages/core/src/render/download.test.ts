@@ -195,9 +195,9 @@ test("renders the ranked Topics list and written Why Example and Details section
   });
   const nodes = parsed(html);
   expect(nodes.filter((el) => el.tagName === "h2").map((node) => hastText(node))).toEqual([
-    "Decisions & drift",
     "Topics",
     "Second",
+    "Decisions & drift",
   ]);
   expect(nodes.filter((el) => el.tagName === "h3").map((node) => hastText(node))).toEqual([
     "Why",
@@ -207,6 +207,77 @@ test("renders the ranked Topics list and written Why Example and Details section
   expect(nodes.filter((el) => el.tagName === "a").map((el) => el.properties.href)).toEqual(["#topic-second"]);
   expect(html).toContain("Blast radius: <strong>module</strong> — One module");
   expect(html).not.toContain("Other changes");
+});
+
+test.each([false, true])("downloads every shown section in reading order (opening card=%s)", async (openingCard) => {
+  const topics: TopicMeta[] = [
+    { slug: "labels", title: "Shelf labels", summary: "Name the shelves.", importance: 20 },
+    { slug: "search", title: "Catalog search", summary: "Look up a book.", importance: 10 },
+  ];
+  const writeup = RenderedWriteup.parse(
+    await renderWriteup(
+      {
+        tldr: "The catalog is ready.",
+        needsYou: [{ kind: "decide", text: "Choose the default shelf." }],
+        overview: "The catalog lists each shelf.",
+        deviations: "Kept the original shelf names.",
+        decisions: "Use a printed label.",
+        glossary: "Shelf means a row of books.",
+        topics: {
+          labels: { why: "Make each shelf recognizable.", example: "The fiction label." },
+          search: { why: "Find a book by title." },
+        },
+        ...(openingCard
+          ? {
+              whyItMatters: "Readers can find books.",
+              checked: [{ kind: "ran", text: "Checked the catalog." }],
+              notChecked: "Rare books need a second pass.",
+              whereToLook: "Inspect the labels.",
+              outOfScope: "Loans are separate.",
+              context: "The library has two floors.",
+            }
+          : {}),
+      },
+      topics,
+    ),
+  );
+  if (!openingCard) {
+    // Older revisions could store a verdict alongside the sections that are still shown.
+    writeup.sections.push({
+      key: "review",
+      topic: null,
+      label: "Review",
+      blocks: [
+        { ...block("<p>Stored verdict.</p>"), id: "review-12345678", section: "review", text: "Stored verdict." },
+      ],
+    });
+  }
+  const html = await buildWriteupDownload({
+    title: "Library catalog",
+    topics,
+    writeup,
+    details: { ...details, seq: openingCard ? 2 : 1 },
+    resolveMedia: async () => null,
+  });
+  const nodes = parsed(html);
+  expect(nodes.filter((el) => el.tagName === "h2").map((el) => hastText(el))).toEqual([
+    ...(openingCard
+      ? ["TL;DR", "Why it matters", "Needs you", "Checked", "Not checked", "Where to look", "Overview", "Out of scope"]
+      : ["Overview", "TL;DR", "Needs you"]),
+    "Deviations from the approved intent",
+    "Topics",
+    "Shelf labels",
+    "Catalog search",
+    "Decisions & drift",
+    ...(openingCard ? ["Context"] : []),
+    "Glossary",
+  ]);
+  const paragraphs = nodes.filter((el) => el.tagName === "p").map((el) => hastText(el));
+  for (const section of writeup.sections) {
+    for (const block of section.blocks) {
+      expect(paragraphs.filter((text) => text === block.text)).toHaveLength(section.key === "review" ? 0 : 1);
+    }
+  }
 });
 
 test.each([

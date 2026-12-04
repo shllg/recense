@@ -1,5 +1,6 @@
 import type { RevisionView } from "@recense/contract";
 import { type RefObject, useEffect, useMemo, useState } from "react";
+import { TOPIC_INDEX } from "../../../../../packages/core/src/writeup-order.ts";
 import { HIDDEN_COMMENTS_GROUP } from "../../lib/hidden-writeup.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { groupBlocks, type ReaderGroup } from "./BlockReader.tsx";
@@ -19,7 +20,7 @@ export function WriteupOutline({
   visible: boolean;
   onCurrentTopic?: (slug: string | undefined) => void;
 }) {
-  const sections = useMemo(() => groups.filter((group) => group.key !== "topics-map"), [groups]);
+  const sections = useMemo(() => groups.filter((group) => group.key !== TOPIC_INDEX), [groups]);
   const [current, setCurrent] = useState(sections[0]?.key);
   const counts = useMemo(() => {
     const blocks = new Map(
