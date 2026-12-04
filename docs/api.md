@@ -1119,13 +1119,28 @@ Text is NFC-normalized, Unicode whitespace collapsed and trimmed; empty parts ar
 then only the first 10000 remain. Part hashes use the normalized own text, with duplicate hashes
 suffixed `-2`, `-3`, and so on in occurrence order.
 Across a revision, at most `htmlPartsPerRevision` (100000) parts are stored, counted per path
-even when paths share a blob. In manifest order, the first HTML doc that would exceed the cap
-and every later HTML doc store no parts. They still render and are served, but show no marks;
+even when paths share a blob. Among rendered HTML docs, the first doc in manifest order that
+would exceed the cap and every later HTML doc store no parts. They still render and are served, but show no marks;
 their null parts also suppress marks in the next revision's comparison.
 Across an import, at most `htmlPartsPerImport` (1000000) parts are stored, counted the same way
 in revision order. The first HTML doc that would exceed this cap and every later HTML doc in
 that or later revisions store no parts; they still render, show no marks, and their null parts
 suppress marks in the next comparison.
+A Markdown or HTML doc shown as source optionally includes
+`changes: { start: number, end: number, revision: number }[]`. Each mark covers an inclusive
+range of 1-based source lines. Changed parts from the same revision form one mark when
+they are consecutive in source order.
+Overlapping ranges take the newest revision. Marks are sorted by start line and never overlap.
+An empty array means no current part changed. Docs without stored source parts omit the field.
+Source docs charge their lines-only JSON bytes to `renderedBytesPerRevision` in manifest order.
+The lines consume no blocks. After charging every doc in the revision, the server considers
+source parts in manifest order. Each retained part counts toward `blocksPerRevision`, and the
+extra bytes of the stored JSON count toward `renderedBytesPerRevision` and, on import,
+`importRenderedBytes`. HTML source parts also count toward `htmlPartsPerRevision` and, on
+import, `htmlPartsPerImport`. If a doc's parts would exceed any of these limits, the server
+drops the parts and stores its lines alone. Only stored parts contribute source IDs
+to the change comparison. A previous source view without parts starts tracking from the
+current source IDs for its path. Rendered views always compare against rendered history.
 `links`, `repoUrl` and `issueRefs` are the revision's publish-level fields (see "Links and repoUrl" below);
 all three are optional in the view, and revisions published before they existed omit them.
 `RenderedWriteup.area?: WriteupArea` is the plain-text area, with whitespace collapsed and trimmed.

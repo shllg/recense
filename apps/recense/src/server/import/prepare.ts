@@ -26,6 +26,7 @@ import { fileMediaType } from "../publish/media.ts";
 import { memoizedHeads, ownerHead } from "../publish/media-head.ts";
 import { resolveNoteRanges } from "../publish/notes.ts";
 import { renderRevision } from "../publish/render.ts";
+import { type PreviousSource, withSourceHistory } from "../publish/source-work.ts";
 import { type Executor, packIds, previousHtmlIds, type Work, type WorkResult } from "../publish/work.ts";
 import { derivedRowBytes } from "./bytes.ts";
 import { checkImportSignal } from "./lifecycle.ts";
@@ -54,8 +55,8 @@ export async function prepareImport(
   addRows(0);
   let renderedBytes = 0;
   const onRendered = (bytes: number) => {
+    if (renderedBytes + bytes > LIMITS.importRenderedBytes) throw new ApiError("too_large");
     renderedBytes += bytes;
-    if (renderedBytes > LIMITS.importRenderedBytes) throw new ApiError("too_large");
   };
   const placements: ImportPlacement[] = [];
   const changedBlocks: (typeof changedTable.$inferInsert)[] = [];
@@ -152,7 +153,7 @@ export async function prepareImport(
       }
     }
     let previous:
-      | (Pick<Awaited<ReturnType<typeof renderRevision>>, "renderedBlob" | "docBlobs"> & {
+      | (Pick<Awaited<ReturnType<typeof renderRevision>>, "renderedBlob" | "docBlobs" | "sourceBlobs"> & {
           htmlParts: Map<string, string[] | undefined>;
         })
       | undefined;
@@ -247,15 +248,25 @@ export async function prepareImport(
       });
       if (!rows) throw new ApiError("invalid_request");
       if (previous) {
+        const previousSources: PreviousSource[] = [];
         const previousBlobs: Extract<Work, { kind: "changed" }>["previous"] = [];
         previousBlobs.push({ format: "writeup", bytes: await read(previous.renderedBlob) });
         for (const hash of previous.docBlobs.values()) previousBlobs.push({ format: "doc", bytes: await read(hash) });
+        for (const [path, hash] of previous.sourceBlobs)
+          if (result.sourceIds.size > 0 && docViewOf({ path }) === "rendered")
+            previousSources.push({ path, bytes: await read(hash) });
         previousBlobs.push({ format: "ids", bytes: packIds(previousHtmlIds(previous.htmlParts, result.htmlParts)) });
-        const changed = await execute({
-          kind: "changed",
-          previous: previousBlobs,
-          next: [...result.ids, packIds([...result.htmlParts.values()].flat())],
-        });
+        const changed = await execute(
+          withSourceHistory(
+            {
+              kind: "changed",
+              previous: previousBlobs,
+              next: [...result.ids, packIds([...result.htmlParts.values()].flat())],
+            },
+            previousSources,
+            result.sourceIds,
+          ),
+        );
         if (changed.kind !== "changed") throw new ApiError("invalid_request");
         const packed = Buffer.from(changed.bytes).toString("utf8");
         let changedLines = 0;
@@ -271,6 +282,7 @@ export async function prepareImport(
       previous = {
         renderedBlob: result.renderedBlob,
         docBlobs: result.docBlobs,
+        sourceBlobs: result.sourceBlobs,
         // Keep paths without parts too, so their next comparison uses the same fallback as publish.
         htmlParts: new Map(
           input.files.filter(isRenderedHtmlDoc).map((file) => [file.path, result.htmlParts.get(file.path)]),

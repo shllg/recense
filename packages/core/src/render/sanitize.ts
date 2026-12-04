@@ -97,6 +97,13 @@ export function markFootnotes() {
     const pending: HtmlNode[] = [tree];
     for (let parent = pending.pop(); parent; parent = pending.pop()) {
       if (!("children" in parent)) continue;
+      // The generated Footnotes heading belongs to the first definition in the rendered footer.
+      if (parent.type === "element" && parent.properties.dataFootnotes) {
+        const heading = parent.children[0];
+        const list = parent.children.find((child) => child.type === "element" && child.tagName === "ol");
+        if (heading?.type === "element" && list?.type === "element")
+          heading.position = list.children.find((child) => child.type === "element")?.position;
+      }
       for (const [index, child] of parent.children.entries()) {
         if (child.type === "element" && isGfmMarker(child)) {
           renderData(child).recenseFootnoteMarker = true;

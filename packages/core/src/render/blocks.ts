@@ -3,6 +3,7 @@ import { fromHtml } from "hast-util-from-html";
 import { toString as hastText } from "hast-util-to-string";
 import { blockHash } from "./hash.ts";
 import { normalizeText } from "./normalize.ts";
+import { childrenPosition } from "./source-positions.ts";
 
 export type Block = {
   id: BlockId;
@@ -122,6 +123,7 @@ function* divideAtDiagrams(node: HtmlElement): Generator<HtmlElement> {
     return;
   }
   let children: HtmlElement["children"] = [];
+  let start = node.position?.start;
   for (const child of node.children) {
     if (child.type !== "element") {
       children.push(child);
@@ -129,13 +131,16 @@ function* divideAtDiagrams(node: HtmlElement): Generator<HtmlElement> {
     }
     for (const piece of divideAtDiagrams(child)) {
       if (isDiagram(piece)) {
-        if (hasContent(children)) yield { ...node, children };
+        if (hasContent(children))
+          yield { ...node, children, position: childrenPosition(children, start, piece.position?.start) };
         children = [];
+        start = piece.position?.end;
         yield piece;
       } else children.push(piece);
     }
   }
-  if (hasContent(children)) yield { ...node, children };
+  if (hasContent(children))
+    yield { ...node, children, position: childrenPosition(children, start, node.position?.end) };
 }
 
 function diagramFragment(node: HtmlElement): Fragment | undefined {
@@ -221,7 +226,10 @@ function* splitBlocks(node: HtmlNode, depth = 0): Generator<Fragment> {
       for (const fragment of atomicBlock("item", child)) {
         if (fragment.source !== undefined) yield fragment;
         else if (fragment.node.type === "element") {
-          yield { ...fragment, node: { ...node, properties, children: [fragment.node] } };
+          yield {
+            ...fragment,
+            node: { ...node, position: fragment.node.position, properties, children: [fragment.node] },
+          };
         }
       }
     }
@@ -275,6 +283,7 @@ export async function blocksFromTree(
   stringify: (node: HtmlNode) => string,
   /** Receives the first block cut from each glossary list item, by the item's number. */
   itemIds?: Map<number, BlockId>,
+  collectPart?: (hash: string, node: HtmlNode, block: Block) => void,
 ): Promise<Block[]> {
   const blocks: Block[] = [];
   const elementIds = new Map<string, number>();
@@ -311,21 +320,24 @@ export async function blocksFromTree(
         node.properties.id = `heading-${hash}${count === 1 ? "" : `-${count}`}`;
       html = stringifyBlock(node, stringify);
     }
-    const id = sectionBlockId(section, `${hash}${count === 1 ? "" : `-${count}`}`) as BlockId;
+    const suffix = count === 1 ? hash : `${hash}-${count}`;
+    const id = sectionBlockId(section, suffix) as BlockId;
     if (itemIds && node.type === "element") {
       // A list wrapper holds the item; pieces cut at a diagram keep the item's data.
       const item = renderData(node).recenseGlossaryItem === undefined ? node.children.find(isElement) : node;
       const number = item ? renderData(item).recenseGlossaryItem : undefined;
       if (number !== undefined && !itemIds.has(number)) itemIds.set(number, id);
     }
-    blocks.push({
+    const block = {
       id,
       section,
       kind,
       html,
       text,
       ...(source === undefined ? {} : { source }),
-    });
+    };
+    if (collectPart) collectPart(suffix, node, block);
+    else blocks.push(block);
   };
   tree.children = flattenRoots(tree);
   for (const fragment of splitBlocks(tree)) await append(fragment);

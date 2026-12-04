@@ -98,7 +98,12 @@ export function workerExecutor(timeouts = { render: 10000, place: 30000 }): Work
                           ...(work.parsedWriteup ? [work.parsedWriteup.bytes] : []),
                         ]
                       : [];
-        if (work.kind === "doc" || work.kind === "writeup") {
+        if (work.kind === "source-history") {
+          for (const { bytes } of work.sources) buffers.push(bytes);
+          for (const { bytes } of work.comparison.previous) buffers.push(bytes);
+          buffers.push(...work.comparison.next, ...work.nextSource.values());
+        }
+        if (work.kind === "doc" || work.kind === "writeup" || (work.kind === "source" && work.parts)) {
           const { docs, ...job } = work;
           // Each revision owns one immutable map. Transport it once per worker, including
           // after a restart, and replace/clear it when another revision or bare job arrives.

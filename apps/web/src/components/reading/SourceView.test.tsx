@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey, editDraftKey, loadDraft } from "../../lib/drafts.ts";
+import { setChangeLevel } from "../../lib/layout-store.ts";
 import { stubIntersectionObserver } from "../../test/intersection.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
@@ -329,4 +330,58 @@ test("selection across chunks opens a composer with the exact source range", asy
 test.each([false, true])("empty and unrendered files are distinct (unrendered: %s)", (unrendered) => {
   mount([], { lines: [], ...(unrendered ? { unrendered: true } : {}) });
   expect(screen.getByText(unrendered ? "This file could not be shown." : "This file is empty.")).toBeTruthy();
+});
+
+test("Full keeps a label above each run and the bar alongside commented and selected lines", () => {
+  const changes = [
+    { start: 2, end: 3, revision: 2 },
+    { start: 5, end: 5, revision: 3 },
+  ];
+  const { container } = mount([placedThread(3)], { lines: lines.slice(0, 6), changes });
+  const bars = [...container.querySelectorAll('[data-change="full"]')];
+  expect(bars.map((row) => row.getAttribute("data-source-line"))).toEqual(["2", "3", "5"]);
+  const mark = bars[0]?.closest(".em-source-mark");
+  expect(mark?.firstElementChild?.textContent).toContain("Changed in rev 2");
+  expect(screen.getAllByText("Changed in revision 2")).toHaveLength(1);
+  expect(bars[1]?.hasAttribute("data-commented")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Comment on line 3" }));
+  expect(bars[1]?.hasAttribute("data-selected")).toBe(true);
+  expect(bars[1]?.getAttribute("data-change")).toBe("full");
+});
+
+test("Quiet reveals one cross-chunk label on keyboard focus, and Off hides the whole mark", () => {
+  const changes = [{ start: 200, end: 202, revision: 4 }];
+  const { container } = mount([], { lines: lines.slice(0, 204), changes });
+  act(() => setChangeLevel("quiet"));
+  const bars = [...container.querySelectorAll('[data-change="quiet"]')];
+  expect(bars.map((row) => row.getAttribute("data-source-line"))).toEqual(["200", "201", "202"]);
+  const mark = bars[0]?.closest(".em-source-mark");
+  const label = mark?.firstElementChild;
+  expect(label?.textContent).toContain("Changed in rev 4");
+  expect(label?.hasAttribute("data-focused")).toBe(false);
+  fireEvent.focusIn(screen.getByRole("button", { name: "Comment on line 202" }));
+  expect(label?.hasAttribute("data-focused")).toBe(true);
+  expect(screen.getAllByText("Changed in revision 4")).toHaveLength(1);
+  fireEvent.focusOut(screen.getByRole("button", { name: "Comment on line 202" }), {
+    relatedTarget: screen.getByRole("button", { name: "Comment on line 203" }),
+  });
+  expect(label?.hasAttribute("data-focused")).toBe(false);
+  act(() => setChangeLevel("off"));
+  expect(container.querySelector("[data-change], .em-reading-block__overlay, .em-source-label")).toBeNull();
+  expect(screen.queryByText("Changed in revision 4")).toBeNull();
+});
+
+test("Full and Quiet label rows count toward placeholder height before the chunk mounts", () => {
+  const { container } = mount([], { lines: lines.slice(0, 600), changes: [{ start: 550, end: 551, revision: 2 }] });
+  const chunk = container.querySelector<HTMLElement>('[data-source-chunk="401"]');
+  expect(chunk?.style.height).toBe("calc(201 * var(--source-line-height))");
+  act(() => setChangeLevel("quiet"));
+  expect(chunk?.style.height).toBe("calc(201 * var(--source-line-height))");
+  act(() => setChangeLevel("off"));
+  expect(chunk?.style.height).toBe("calc(200 * var(--source-line-height))");
+});
+
+test("a doc without changes has no source bars or labels", () => {
+  const { container } = mount([], { lines: lines.slice(0, 3) });
+  expect(container.querySelector("[data-change], .em-source-mark")).toBeNull();
 });

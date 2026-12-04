@@ -22,29 +22,21 @@ import { yieldToLoop } from "../pacing.ts";
 import { WorkTimeout } from "./executor.ts";
 import { IMAGE_HEAD_BYTES, type ImageSize } from "./image-size.ts";
 import { checkPublishSignal } from "./lifecycle.ts";
+import {
+  chargeHtmlParts as chargeHtmlPartCount,
+  type HtmlPartBudget,
+  sourceCacheKey,
+  sourceRenderer,
+  storeSourceParts,
+} from "./source-render.ts";
+import type { SourceResult } from "./source-work.ts";
 import type { DocMetadata, Executor, RenderedBytes } from "./work.ts";
 
-export type HtmlPartBudget = { count: number; exhausted: boolean; limit: number };
+export type { HtmlPartBudget } from "./source-render.ts";
 
 export function chargeHtmlParts(budgets: readonly HtmlPartBudget[], own: DocMetadata): string[] | undefined {
-  const parts = own.parts;
-  if (parts === undefined) return;
-  // Across all retained revisions, cache plus stored docs stay within the operation's budget:
-  // htmlPartsPerRevision for publish, htmlPartsPerImport for import. Only the current worker
-  // result (at most htmlPartsPerDoc) is extra. After exhaustion, later docs are not hashed.
-  let cut = false;
-  for (const budget of budgets) {
-    if (budget.exhausted || budget.count + parts.length > budget.limit) {
-      budget.exhausted = true;
-      cut = true;
-    }
-  }
-  if (cut) {
-    delete own.parts;
-    return;
-  }
-  for (const budget of budgets) budget.count += parts.length;
-  return parts;
+  if (own.parts && !chargeHtmlPartCount(budgets, own.parts.length)) delete own.parts;
+  return own.parts;
 }
 
 export async function renderRevision(
@@ -276,7 +268,9 @@ export async function renderRevision(
     }
   };
   const sourceCounts = new Map<string, { lines: number; bytes: number }>();
+  const pendingParts = new Map<string, SourceResult>();
   const sourceCache = new Map<string, { blob: string; bytes: number } | null>();
+  const renderSource = sourceRenderer(execute, read, { docs, repoUrl: input.repoUrl, mediaByDoc, imageSizes, signal });
   let sourceLines = 0;
   let sourceBytes = 0;
   let highlightBytes = 0;
@@ -313,7 +307,7 @@ export async function renderRevision(
           language !== "text" &&
           size.bytes <= HIGHLIGHT_SOURCE_BYTES &&
           highlightBytes + size.bytes <= HIGHLIGHT_SOURCE_REVISION_BYTES;
-        key = `${language}:${file.newBlob}:${highlight}`;
+        key = sourceCacheKey(file.path, language, file.newBlob, highlight);
         let shared = sourceCache.get(key);
         if (shared === null) {
           unrendered.push(file.path);
@@ -322,18 +316,8 @@ export async function renderRevision(
         // Charge before dispatch: failed/timed-out work consumes the budget too.
         // Successful aliases still count per row, even when reusing cached tokens.
         if (highlight) highlightBytes += size.bytes;
-        let json: Buffer | undefined;
-        if (!shared) {
-          const result = await execute({
-            kind: "source",
-            path: file.path,
-            source: content ?? (await read(file.newBlob)),
-            highlight,
-          });
-          if (result.kind !== "source") throw new Error("wrong result");
-          json = Buffer.from(result.bytes);
-        }
-        const renderedSize = shared?.bytes ?? json?.length ?? 0;
+        const result = shared ? undefined : await renderSource(file.path, file.newBlob, highlight, content);
+        const renderedSize = shared?.bytes ?? result?.linesBytes ?? 0;
         onRendered?.(renderedSize);
         if (bytes + renderedSize > LIMITS.renderedBytesPerRevision) {
           exhausted = true;
@@ -345,8 +329,12 @@ export async function renderRevision(
         sourceBytes += size.bytes;
         await yieldToLoop("publish-render");
         checkPublishSignal(signal);
-        if (!shared && json) {
-          shared = { blob: await put(json), bytes: renderedSize };
+        if (result && result.bytes.byteLength > result.linesBytes) {
+          pendingParts.set(file.path, result);
+          continue;
+        }
+        if (!shared && result) {
+          shared = { blob: await put(Buffer.from(result.bytes)), bytes: renderedSize };
           sourceCache.set(key, shared);
         }
         if (shared) sourceBlobs.set(file.path, shared.blob);
@@ -427,13 +415,22 @@ export async function renderRevision(
     }
     ids.push(result.ids);
   }
+  const budget = { count, bytes };
+  const sourceIds = await storeSourceParts(pendingParts, budget, htmlPartBudgets, {
+    put,
+    sourceBlobs,
+    unrendered,
+    onRendered,
+    signal,
+  });
   return {
     ids,
+    sourceIds,
     htmlParts,
     renderedBlob,
     sourceBlob,
     docBlobs,
-    count,
+    count: budget.count,
     unrendered,
     unlistedMedia,
     unmatchedQuotes,

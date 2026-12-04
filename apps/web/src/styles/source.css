@@ -8,6 +8,37 @@
   .em-source-scroll {
     width: 100%;
     overflow-x: auto;
+    container-type: inline-size;
+  }
+  .em-source-sheet {
+    width: max-content;
+    min-width: 100%;
+  }
+  .em-source-mark > .em-reading-block__overlay,
+  .em-source-label {
+    position: sticky;
+    left: 8px;
+    bottom: auto;
+    display: flex;
+    width: max-content;
+  }
+  .em-source-mark > .em-reading-block__overlay {
+    /* No height: the label hangs above the first changed row, in the gap the mark keeps there. */
+    height: 0;
+    left: auto;
+    right: 12px;
+    margin-left: auto;
+    z-index: 2;
+    align-items: flex-end;
+    font: var(--type-code);
+    font-feature-settings: var(--mono-features);
+  }
+  .em-source-mark[data-quiet] {
+    margin-top: var(--source-line-height);
+  }
+  .em-source-label {
+    height: var(--source-line-height);
+    align-items: center;
   }
   .em-source-show {
     position: sticky;
@@ -45,6 +76,19 @@
     color: var(--fg-1);
     background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-surface);
   }
+  .em-source-line[data-change] .em-source-number::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    width: 2px;
+    background: var(--changed-line);
+    pointer-events: none;
+  }
+  .em-source-line[data-change="quiet"] .em-source-number::after {
+    width: 1px;
+    opacity: 0.55;
+  }
   .em-source-number:focus-visible {
     z-index: 1;
     box-shadow: var(--focus-ring);
@@ -73,7 +117,7 @@
   .em-source-discussion {
     position: sticky;
     left: 0;
-    width: 100%;
+    width: 100cqi;
     padding: 12px;
     display: grid;
     gap: 12px;

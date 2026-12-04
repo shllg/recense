@@ -197,6 +197,13 @@ export function markTerms() {
         const advance = (index: number) => index + ((view.codePointAt(index) ?? 0) > 0xffff ? 2 : 1);
         const replacements: HtmlElement["children"] = [];
         let end = 0;
+        const replace = () => {
+          if (end < node.value.length) replacements.push({ type: "text", value: node.value.slice(end) });
+          // All pieces stay in this inline run. Its wrapper may have no source position of its own.
+          for (const part of replacements) part.position = node.position;
+          frame.parent.children.splice(frame.index - 1, 1, ...replacements);
+          frame.index += replacements.length - 1;
+        };
         const place = (entry: number, start: number, finish: number) => {
           if (start > end) replacements.push({ type: "text", value: node.value.slice(end, start) });
           replacements.push({
@@ -225,9 +232,7 @@ export function markTerms() {
           );
           if (!scanned) return;
           if (!replacements.length) continue;
-          if (end < node.value.length) replacements.push({ type: "text", value: node.value.slice(end) });
-          frame.parent.children.splice(frame.index - 1, 1, ...replacements);
-          frame.index += replacements.length - 1;
+          replace();
           continue;
         }
         // The same matcher carries the remaining work across every writeup section.
@@ -266,9 +271,7 @@ export function markTerms() {
           if (seen.size === matcher.count) break;
         }
         if (!replacements.length) continue;
-        if (end < node.value.length) replacements.push({ type: "text", value: node.value.slice(end) });
-        frame.parent.children.splice(frame.index - 1, 1, ...replacements);
-        frame.index += replacements.length - 1;
+        replace();
       }
     }
   };

@@ -258,6 +258,8 @@ async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry
     });
     files.push({ path: planPath, role: "doc", topic: "inbox" });
     files.push({ path: "docs/plans/pin-menu.html", role: "doc", topic: "inbox" });
+    files.push({ path: planPath, role: "doc", topic: "inbox", view: "source" });
+    files.push({ path: "docs/plans/pin-menu.html", role: "doc", topic: "inbox", view: "source" });
     return {
       version: 1,
       title: MAIN_TITLE,

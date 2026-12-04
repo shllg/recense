@@ -45,13 +45,19 @@ import {
   renderCommentHtml,
   renderDoc,
   renderMetadataBlocks,
-  renderSource,
   renderWriteup,
   resectionBlocks,
   stripHtmlLook,
 } from "@recense/core";
 import { type ImageSize, imageSize } from "./image-size.ts";
 import { matchNoteQuotes, type QuoteMatch } from "./note-quotes.ts";
+import {
+  renderSourceWork,
+  type SourceHistoryWork,
+  type SourceResult,
+  type SourceWork,
+  sourceComparison,
+} from "./source-work.ts";
 
 /** One comment's rendered HTML is at most this many characters; a larger one is null. */
 export const COMMENT_HTML_CHARS = 262144;
@@ -70,7 +76,8 @@ export type Work =
       maxLines: number;
       reveal: DownloadDiffReveal[];
     }
-  | { kind: "source"; path: string; source: ArrayBuffer; highlight?: boolean }
+  | SourceWork
+  | SourceHistoryWork
   | { kind: "doc-images"; bytes: ArrayBuffer }
   | { kind: "image-sizes"; heads: [string, ArrayBuffer][] }
   | {
@@ -159,7 +166,8 @@ export type WorkResult =
       unlistedMediaCount?: number;
       unmatchedQuotes?: UnmatchedQuote[];
     } & RenderedBytes)
-  | ({ kind: "doc" | "source" } & RenderedBytes)
+  | ({ kind: "doc" } & RenderedBytes)
+  | SourceResult
   | { kind: "changed"; bytes: ArrayBuffer }
   | { kind: "comment-md"; html: (string | null)[] }
   | { kind: "code-colours"; colours: HtmlCodeColour[] }
@@ -226,15 +234,8 @@ export const executeWork: Executor = async (work) => {
         timeout: DIFF_COUNT_TIMEOUT_MS,
       }),
     };
-  if (work.kind === "source") {
-    const content = await renderSource(decodeText(new Uint8Array(work.source)), work.path, work.highlight);
-    return {
-      kind: "source",
-      bytes: new TextEncoder().encode(JSON.stringify(content)).buffer,
-      ids: new ArrayBuffer(0),
-      count: 0,
-    };
-  }
+  if (work.kind === "source") return renderSourceWork(work, packIds);
+  if (work.kind === "source-history") return executeWork(await sourceComparison(work, packIds));
   if (work.kind === "doc-images") return { kind: "doc-images", ...markdownImageReferences(decode(work.bytes)) };
   if (work.kind === "image-sizes") return { kind: "image-sizes", sizes: [...readImageSizes(work.heads)] };
   if (work.kind === "doc-metadata") {

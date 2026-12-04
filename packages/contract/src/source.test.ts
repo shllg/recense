@@ -72,3 +72,16 @@ it("accepts all syntax roles, plain tokens and legacy colours, but rejects unkno
   for (const syntax of ["unknown", "var(--syn-keyword)", "__proto__", "constructor"])
     expect(SourceToken.safeParse({ text: "x", syntax }).success).toBe(false);
 });
+
+it("accepts absent or ordered source change marks within the published lines", () => {
+  const doc = { kind: "source", path: "guide.md", language: "md", lines: [[], [], []] };
+  const mark = (start: number, end: number) => ({ start, end, revision: 2 });
+  const docs = RevisionView.shape.docs;
+  expect(docs.safeParse([doc]).success).toBe(true);
+  expect(docs.parse([{ ...doc, changes: [mark(1, 2), mark(3, 3)] }])[0]).toHaveProperty("changes", [
+    mark(1, 2),
+    mark(3, 3),
+  ]);
+  for (const changes of [[mark(2, 1)], [mark(1, 2), mark(2, 3)], [mark(3, 3), mark(1, 1)], [mark(3, 4)]])
+    expect(docs.safeParse([{ ...doc, changes }]).success).toBe(false);
+});

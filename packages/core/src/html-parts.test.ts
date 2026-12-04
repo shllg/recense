@@ -1,7 +1,8 @@
 import { BlockId, LIMITS } from "@recense/contract";
 import { defaultTreeAdapter } from "parse5";
 import { expect, test } from "vitest";
-import { htmlPartHashes, htmlPartTexts } from "./html-parts.ts";
+import { applyHtmlLook, stripHtmlLook } from "./html-look-file.ts";
+import { htmlPartHashes, htmlPartTexts, htmlSourceParts } from "./html-parts.ts";
 import { docNodes, parseDocHtml } from "./place/html.ts";
 import { blockHash } from "./render/hash.ts";
 
@@ -49,6 +50,29 @@ test("null trees and trees without body have no parts", async () => {
   expect(await htmlPartHashes(null)).toEqual([]);
   expect(htmlPartTexts(defaultTreeAdapter.createDocument())).toEqual([]);
   expect(htmlPartTexts(parseDocHtml("<body></body>"))).toEqual([]);
+});
+
+test("source ranges use original tag lines after stripping a look, including nested and repeated parts", async () => {
+  const html = "<!doctype html>\n<section>Outer\n<p>Same</p>\n<p>Same</p>\n</section>\n<p>End\rhere</p>";
+  const source = applyHtmlLook(html, { css: "p {\ncolor: red;\n}", lightOnly: true });
+  const first = source.split("\n").findIndex((line) => line.includes("<section>")) + 1;
+  const parts = await htmlSourceParts(source);
+  const same = await blockHash("Same");
+  expect(parts).toEqual([
+    { hash: await blockHash("Outer"), start: first, end: first + 3 },
+    { hash: same, start: first + 1, end: first + 1 },
+    { hash: `${same}-2`, start: first + 2, end: first + 2 },
+    { hash: await blockHash("End here"), start: first + 4, end: first + 4 },
+  ]);
+  expect(parts.map((p) => p.hash)).toEqual(await htmlPartHashes(parseDocHtml(stripHtmlLook(source))));
+});
+
+test("the source walk stops at the same nonempty part cap as the rendered walk", async () => {
+  const source = "<div></div>\n<p>Same</p>\n".repeat(LIMITS.htmlPartsPerDoc + 1);
+  const parts = await htmlSourceParts(source);
+  expect(parts).toHaveLength(LIMITS.htmlPartsPerDoc);
+  expect(parts.at(-1)).toMatchObject({ start: 2 * LIMITS.htmlPartsPerDoc, end: 2 * LIMITS.htmlPartsPerDoc });
+  expect(parts.map((p) => p.hash)).toEqual(await htmlPartHashes(parseDocHtml(source)));
 });
 
 test("hostile markup is parsed as data, never executed or treated as HTML part text", async () => {
