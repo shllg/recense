@@ -1,6 +1,7 @@
 import {
   type DiffImageView,
   diffImageType,
+  docViewOf,
   type HtmlDocChanges,
   InboxList,
   LIMITS,
@@ -13,7 +14,7 @@ import {
   type ThreadView,
   wireHtmlLook,
 } from "@recense/contract";
-import { blockHash, topicDigest } from "@recense/core";
+import { topicDigest } from "@recense/core";
 import {
   and,
   asc,
@@ -70,6 +71,7 @@ import type { AppEnv } from "../auth/principal.ts";
 import { ApiError } from "../http/errors.ts";
 import { MEDIA_TYPES } from "../media.ts";
 import { noteView } from "../publish/notes.ts";
+import { divergentSourcePaths, docChangePrefix, sourceChanges, storedSourceParts } from "../publish/source-parts.ts";
 import { type FileSetting, readFileSetting, readSettings } from "../settings.ts";
 import { commentHtml } from "./comment-html.ts";
 
@@ -508,6 +510,34 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     imagesByDoc.set(docId, images);
   }
   for (const images of imagesByDoc.values()) images.sort();
+  const lastSend = await q
+    .select({ seq: revisions.seq })
+    .from(sends)
+    .innerJoin(
+      revisions,
+      and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.id, sends.revisionId)),
+    )
+    .where(and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId)))
+    .orderBy(desc(sql`${sends}.rowid`))
+    .limit(1)
+    .get();
+  const changedSince = Math.max(lastSend?.seq ?? 0, 1);
+  const reviewWindow = and(
+    eq(revisions.ownerId, ownerId),
+    eq(revisions.reviewId, reviewId),
+    gt(revisions.seq, changedSince),
+    lte(revisions.seq, seq),
+  );
+  const changed = await q
+    .select({ blockId: changedBlocks.blockId, revision: max(revisions.seq) })
+    .from(changedBlocks)
+    .innerJoin(revisions, and(reviewWindow, eq(revisions.id, changedBlocks.revisionId)))
+    .where(eq(changedBlocks.ownerId, ownerId))
+    .groupBy(changedBlocks.blockId)
+    .orderBy(changedBlocks.blockId)
+    .all();
+  const changedById = new Map(changed.map(({ blockId, revision }) => [blockId, revision]));
+  const divergent = divergentSourcePaths(fileRows);
   const docs = [];
   for (const file of fileRows) {
     if (file.role !== "doc") continue;
@@ -518,19 +548,37 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     if (file.mediaType === "text/plain") {
       const stored = file.renderedBlob ? await readJson(file.renderedBlob).catch(() => undefined) : undefined;
       const content = SourceContent.safeParse(stored);
+      const lines = content.success ? content.data.lines : [];
+      const parts =
+        content.success && docViewOf({ path: file.path }) === "rendered" ? storedSourceParts(stored) : undefined;
+      const changes = parts
+        ? sourceChanges(parts, await docChangePrefix(file.path, divergent.has(file.path)), changedById, lines)
+        : undefined;
       docs.push({
         path: file.path,
         kind: "source",
         ...(file.title ? { title: file.title } : {}),
         language: content.success ? content.data.language : "text",
-        lines: content.success ? content.data.lines : [],
+        lines,
+        ...(changes ? { changes } : {}),
         ...(!content.success ? { unrendered: true } : {}),
       });
     } else if (file.mediaType === "text/html") {
+      let changes: HtmlDocChanges | undefined;
+      if (file.parts !== null) {
+        const prefix = await docChangePrefix(file.path);
+        const marks: HtmlDocChanges["marks"] = [];
+        for (const [index, hash] of file.parts.entries()) {
+          const revision = changedById.get(prefix + hash);
+          if (revision !== undefined && revision !== null) marks.push({ index, revision });
+        }
+        changes = { parts: file.parts.length, marks };
+      }
       docs.push({
         ...metadata,
         path: file.path,
         kind: "html",
+        changes,
         images: imagesByDoc.get(file.id) ?? [],
         ...(file.look !== null ? { look: file.look } : {}),
         ...(file.colorScheme !== null ? { colorScheme: file.colorScheme } : {}),
@@ -605,46 +653,6 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
   everyComment.forEach((comment, index) => {
     comment.html = htmls[index] ?? null;
   });
-  const lastSend = await q
-    .select({ seq: revisions.seq })
-    .from(sends)
-    .innerJoin(
-      revisions,
-      and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.id, sends.revisionId)),
-    )
-    .where(and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId)))
-    .orderBy(desc(sql`${sends}.rowid`))
-    .limit(1)
-    .get();
-  const changed = await q
-    .select({ blockId: changedBlocks.blockId, revision: max(revisions.seq) })
-    .from(changedBlocks)
-    .innerJoin(
-      revisions,
-      and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.id, changedBlocks.revisionId)),
-    )
-    .where(
-      and(
-        eq(changedBlocks.ownerId, ownerId),
-        gt(revisions.seq, Math.max(lastSend?.seq ?? 0, 1)),
-        lte(revisions.seq, seq),
-      ),
-    )
-    .groupBy(changedBlocks.blockId)
-    .orderBy(changedBlocks.blockId)
-    .all();
-  const changedById = new Map(changed.map(({ blockId, revision }) => [blockId, revision]));
-  const htmlChanges = new Map<string, HtmlDocChanges>();
-  for (const file of fileRows) {
-    if (file.role !== "doc" || file.mediaType !== "text/html" || file.parts === null) continue;
-    const prefix = `doc-${await blockHash(file.path)}-`;
-    const marks: HtmlDocChanges["marks"] = [];
-    for (const [index, hash] of file.parts.entries()) {
-      const revision = changedById.get(`${prefix}${hash}`);
-      if (revision !== undefined && revision !== null) marks.push({ index, revision });
-    }
-    htmlChanges.set(file.path, { parts: file.parts.length, marks });
-  }
   const view = RevisionView.parse({
     seq,
     base: revision.base,
@@ -690,9 +698,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     writeup: rendered,
     // The rendered blob carries the publish-level fields beside its sections; RenderedWriteup strips them.
     ...meta,
-    docs: docs.map((doc) =>
-      doc.kind === "html" && htmlChanges.has(doc.path) ? { ...doc, changes: htmlChanges.get(doc.path) } : doc,
-    ),
+    docs,
     threads: threadRows.map(({ thread, createdOn, placement }) => ({
       id: thread.id,
       target: thread.target,
@@ -705,7 +711,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
           : { status: "unplaced", reason: placement?.reason ?? "not-placed" },
     })),
     changedBlocks: changed,
-    changedSince: Math.max(lastSend?.seq ?? 0, 1),
+    changedSince,
   });
   if (topicMarks.length) {
     const declared = topicMarks.some((mark) => mark.slug !== OTHER_TOPIC.slug);

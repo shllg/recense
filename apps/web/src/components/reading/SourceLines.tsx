@@ -1,11 +1,28 @@
-import type { RevisionView, SourceLinesTarget, SourceToken, SyntaxRole } from "@recense/contract";
-import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type {
+  ChangeLevel,
+  RevisionView,
+  SourceDocChanges,
+  SourceLinesTarget,
+  SourceToken,
+  SyntaxRole,
+} from "@recense/contract";
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ComposerVisibilityContext } from "../../lib/composer-owner.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { Composer } from "../threads/Composer.tsx";
 import { ThreadCard } from "../threads/ThreadCard.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { BlockThreads } from "./BlockThreads.tsx";
+import { SourceMark } from "./SourceMark.tsx";
 import { ThreadComposerContext } from "./ThreadComposerContext.ts";
 
 const syntaxColors = {
@@ -29,18 +46,21 @@ const SourceLine = memo(function SourceLine({
   selected,
   commented,
   active,
+  change,
 }: {
   tokens: SourceToken[];
   number: number;
   selected: boolean;
   commented: boolean;
   active: boolean;
+  change?: ChangeLevel;
 }) {
   const readOnly = useReadOnlyReview();
   return (
     <div
       className="em-source-line"
       data-source-line={number}
+      data-change={change}
       data-selected={selected ? "" : undefined}
       data-commented={commented ? "" : undefined}
       data-active={active ? "" : undefined}
@@ -90,6 +110,10 @@ export const SourceLines = memo(function SourceLines({
   target,
   byEnd,
   marked,
+  changes,
+  level,
+  labels,
+  grouped,
   active,
   onClose,
   returnFocus,
@@ -106,13 +130,17 @@ export const SourceLines = memo(function SourceLines({
   target: SourceLinesTarget | null;
   byEnd: Map<number, RevisionView["threads"]>;
   marked: Set<number>;
+  changes: ReadonlyMap<number, SourceDocChanges[number]>;
+  level: ChangeLevel;
+  labels: number;
+  grouped: boolean;
   active: Set<number>;
   onClose: () => void;
   returnFocus: () => HTMLElement | null;
 }) {
   const readOnly = useReadOnlyReview();
   const root = useRef<HTMLDivElement>(null);
-  const height = useRef<number | undefined>(undefined);
+  const height = useRef<{ pixels: number; labels: number } | undefined>(undefined);
   const [near, setNear] = useState(start <= 400);
   const [manual, setManual] = useState(false);
   const [composers, setComposers] = useState(0);
@@ -131,10 +159,10 @@ export const SourceLines = memo(function SourceLines({
     if (!needed && hasThreads && root.current?.getClientRects().length) {
       const rect = root.current.getBoundingClientRect();
       if (Number.isFinite(rect.height) && rect.height > 0 && Number.isFinite(rect.width) && rect.width > 0)
-        height.current = rect.height;
+        height.current = { pixels: rect.height, labels };
     }
     setMounted(needed);
-  }, [mounted, needed, hasThreads]);
+  }, [mounted, needed, hasThreads, labels]);
   useEffect(() => {
     if (!root.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
@@ -154,8 +182,10 @@ export const SourceLines = memo(function SourceLines({
         style={{
           height:
             hasThreads && height.current !== undefined
-              ? height.current
-              : `calc(${lines.length} * var(--source-line-height))`,
+              ? height.current.labels === labels
+                ? height.current.pixels
+                : `calc(${height.current.pixels}px + ${labels - height.current.labels} * var(--source-line-height))`
+              : `calc(${lines.length + labels} * var(--source-line-height))`,
         }}
       >
         {typeof IntersectionObserver === "undefined" && (
@@ -165,61 +195,74 @@ export const SourceLines = memo(function SourceLines({
         )}
       </div>
     );
+  const rows: ReactNode[] = [];
+  let markedRows: ReactNode[] = [];
+  for (const [index, tokens] of lines.entries()) {
+    const number = start + index;
+    const mark = changes.get(number);
+    const group = mark && !grouped ? markedRows : rows;
+    const placed = byEnd.get(number);
+    const composing = !readOnly && target?.end === number;
+    group.push(
+      <SourceLine
+        key={number}
+        tokens={tokens}
+        number={number}
+        selected={
+          selectionStart !== undefined && number >= selectionStart && number <= (selectionEnd ?? selectionStart)
+        }
+        commented={marked.has(number)}
+        active={active.has(number)}
+        change={mark && level !== "off" ? level : undefined}
+      />,
+    );
+    if (placed || composing)
+      group.push(
+        <div key={`discussion-${number}`} className="em-source-discussion" data-source-end={number}>
+          {placed && (
+            <BlockThreads>
+              <ThreadComposerContext value={registerComposer}>
+                <ComposerVisibilityContext value={composerVisibility}>
+                  {placed.map((thread) => (
+                    <ThreadCard
+                      key={thread.id}
+                      reviewId={reviewId}
+                      revision={revision}
+                      thread={thread}
+                      changedBlocks={changedBlocks}
+                      topics={topics}
+                    />
+                  ))}
+                </ComposerVisibilityContext>
+              </ThreadComposerContext>
+            </BlockThreads>
+          )}
+          {composing && target && (
+            <Composer
+              surface="reading"
+              reviewId={reviewId}
+              revision={revision}
+              target={target}
+              topics={topics}
+              onSaved={onClose}
+              onCancel={onClose}
+              returnFocus={returnFocus}
+            />
+          )}
+        </div>,
+      );
+    if (!grouped && mark?.end === number) {
+      rows.push(
+        <SourceMark key={`mark-${mark.start}`} revision={mark.revision} level={level}>
+          {markedRows}
+        </SourceMark>,
+      );
+      markedRows = [];
+    }
+  }
   return (
     <div ref={root} data-source-chunk={start}>
-      {lines.flatMap((tokens, index) => {
-        const number = start + index;
-        const placed = byEnd.get(number);
-        const composing = !readOnly && target?.end === number;
-        const row = (
-          <SourceLine
-            key={number}
-            tokens={tokens}
-            number={number}
-            selected={
-              selectionStart !== undefined && number >= selectionStart && number <= (selectionEnd ?? selectionStart)
-            }
-            commented={marked.has(number)}
-            active={active.has(number)}
-          />
-        );
-        if (!placed && !composing) return [row];
-        return [
-          row,
-          <div key={`discussion-${number}`} className="em-source-discussion" data-source-end={number}>
-            {placed && (
-              <BlockThreads>
-                <ThreadComposerContext value={registerComposer}>
-                  <ComposerVisibilityContext value={composerVisibility}>
-                    {placed.map((thread) => (
-                      <ThreadCard
-                        key={thread.id}
-                        reviewId={reviewId}
-                        revision={revision}
-                        thread={thread}
-                        changedBlocks={changedBlocks}
-                        topics={topics}
-                      />
-                    ))}
-                  </ComposerVisibilityContext>
-                </ThreadComposerContext>
-              </BlockThreads>
-            )}
-            {composing && target && (
-              <Composer
-                surface="reading"
-                reviewId={reviewId}
-                revision={revision}
-                target={target}
-                topics={topics}
-                onSaved={onClose}
-                onCancel={onClose}
-                returnFocus={returnFocus}
-              />
-            )}
-          </div>,
-        ];
-      })}
+      {rows}
     </div>
   );
 });

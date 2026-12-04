@@ -1118,14 +1118,41 @@ not count. Script, style, template and noscript subtrees are skipped in every na
 Text is NFC-normalized, Unicode whitespace collapsed and trimmed; empty parts are dropped,
 then only the first 10000 remain. Part hashes use the normalized own text, with duplicate hashes
 suffixed `-2`, `-3`, and so on in occurrence order.
-Across a revision, at most `htmlPartsPerRevision` (100000) parts are stored, counted per path
-even when paths share a blob. In manifest order, the first HTML doc that would exceed the cap
-and every later HTML doc store no parts. They still render and are served, but show no marks;
-their null parts also suppress marks in the next revision's comparison.
-Across an import, at most `htmlPartsPerImport` (1000000) parts are stored, counted the same way
-in revision order. The first HTML doc that would exceed this cap and every later HTML doc in
-that or later revisions store no parts; they still render, show no marks, and their null parts
-suppress marks in the next comparison.
+Rendered HTML parts charge `htmlPartsPerRevision` (100000) and, across imported revisions in order, `htmlPartsPerImport` (1000000).
+Rendered HTML docs charge first in manifest order.
+A Markdown or HTML source view with the same path and input blob as its rendered view follows that twin.
+An HTML source twin keeps parts only if its rendered twin kept them.
+A Markdown source twin keeps parts only if its rendered twin rendered successfully.
+Each Markdown twin part matches a rendered block counted toward `blocksPerRevision` and the import limits.
+Other Markdown and HTML source views charge both part budgets at their own manifest positions, including aliases.
+The first row to exceed a part budget and every later row charged to that budget store no parts.
+A Markdown or HTML doc shown as source optionally includes
+`changes: { start: number, end: number, revision: number }[]`. Each mark covers an inclusive
+range of 1-based source lines.
+Source marks follow changed text parts, so edits confined to link targets, link definitions, attributes or markup the sanitizer drops leave lines unmarked.
+A changed part marks every line it covers, including lines shared with unchanged children or siblings.
+Where changed parts overlap, the smallest line range supplies the revision. Ties use the newest revision.
+Consecutive lines marked with the same revision form one mark, which may span uncovered whitespace-only lines between them.
+An empty `changes` array means no stored part matches a change under the view's current ID prefix in the change window.
+This includes the first revision, unchanged parts and changes suppressed by an unknown baseline.
+A source view omits `changes` when it lacks stored parts.
+Source docs charge their metadata and lines-only JSON to `renderedBytesPerRevision` and, on import, `importRenderedBytes`.
+Source lines and parts consume no additional `blocksPerRevision` budget.
+Each stored source part uses at most 55 JSON bytes including its array separator.
+The rendered view of path `P` records changes under `doc-<blockHash(P)>-<part hash>`.
+A source view with the same input blob shares the rendered view's changes. A source view alone uses the same prefix.
+A source view whose input blob differs from the rendered view at that path in the same revision uses
+`doc-<blockHash(P + "\0source")>-<part hash>`, where `\0` is a NUL character.
+If the source view changes prefix inside the change window, it shows only changes recorded under its current prefix.
+
+From revision 2, a view that records changes compares part hashes against its own row in the previous revision.
+If that row is absent, it uses the other view's previous row at the same path. Every hash changes at a newly added path.
+A rendered HTML baseline without stored parts has unknown hashes. A source baseline has unknown hashes if its
+stored rendering is missing, unreadable or lacks parts. An unknown baseline can use the other previous row's
+known hashes when the input blobs match. Otherwise the view using that baseline records no changes.
+Each hash absent from the baseline is recorded under the view's current prefix, once per revision.
+`changedBlocks` lists changes to the writeup and both doc views
+in the window, including divergent source IDs that match no rendered block.
 `links`, `repoUrl` and `issueRefs` are the revision's publish-level fields (see "Links and repoUrl" below);
 all three are optional in the view, and revisions published before they existed omit them.
 `RenderedWriteup.area?: WriteupArea` is the plain-text area, with whitespace collapsed and trimmed.
@@ -2085,8 +2112,10 @@ revisions migrate their parent associations and retain parent-only asset access.
 and HTML docs whose metadata work (title, Contents headings, look) failed or timed out
 (at most `filesPerRevision`). Such an HTML doc still shows, as a custom page.
 Rendered blocks and JSON bytes count every path, including the writeup.
-Docs render in manifest order; once a doc exceeds either budget it and all later Markdown docs
-remain unrendered. A writeup alone exceeding either budget returns 413 `too_large` with
+Docs render in manifest order, with a matching Markdown twin rendered at the earlier of the two rows before its source view.
+The revision lists the files in their original order.
+Once a doc exceeds either budget, it and all later rendered Markdown docs remain unrendered.
+A writeup alone exceeding either budget returns 413 `too_large` with
 "The writeup has too many blocks."
 The CLI warns `recense: could not render <path>` for Markdown docs. When `htmlLooks` is present,
 it reports only that a failed HTML doc shows as custom because recense could not read its structure.
@@ -2147,10 +2176,11 @@ through this endpoint and stay local (part B reports this). There is no paginati
 metadata, revisions, topics, files, agent notes, doc assets, writeups, threads, hub-computed placements and
 changed blocks, comments, Sends and retained deliveries. Potential repo/blob inserts are counted
 conservatively even when already present. An excess is `400 invalid_request` before the writer
-transaction starts. `importRenderedBytes` (1073741824, 1 GiB) bounds cumulative rendered writeup
-and Markdown output plus doc title/heading metadata, counting each rendering even when content hashes repeat. Exceeding it stops
-the import with `413 too_large`, without database rows; immutable files already staged may remain.
-`htmlPartsPerImport` (1000000) bounds stored HTML part hashes across the import.
+transaction starts. `importRenderedBytes` (1073741824, 1 GiB) counts rendered writeups,
+Markdown blocks and glossary terms, doc metadata, and source lines. It excludes source parts
+and counts each row even when content hashes repeat. Exceeding it stops the import with
+`413 too_large` before database rows are written. Immutable files already staged may remain.
+`htmlPartsPerImport` bounds rendered HTML parts and source parts across imported revisions.
 
 `importDerivedBytes` (67108864, 64 MiB) bounds the bytes of the hub-derived placement and
 changed-block rows as stored: the UTF-8 byte lengths of every text and serialized JSON column
@@ -3243,8 +3273,8 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `titleChars` | 200 characters |
 | `headingsPerDoc` | 1024 h2/h3 entries per doc |
 | `htmlPartsPerDoc` | 10000 nonempty own-text parts per HTML doc |
-| `htmlPartsPerRevision` | 100000 HTML parts across doc paths; the first doc that would exceed this and every later HTML doc store no parts |
-| `htmlPartsPerImport` | 1000000 HTML parts across imported revisions; the first doc that would exceed this and every later HTML doc store no parts |
+| `htmlPartsPerRevision` | 100000 parts across rendered HTML docs and Markdown or HTML source views without a matching rendered twin |
+| `htmlPartsPerImport` | 1000000 parts across imported revisions, counted in the same order as the revision budget |
 | `headingTextChars` | 200 characters per cleaned heading label |
 | `headingIdChars` | 256 characters per declared Markdown heading ID, including its prefix |
 | `headingLookupBytesPerRevision` | 33554432 bytes (32 MiB) across distinct heading lookup maps: UTF-8 name and target ID bytes plus 32 bytes per entry |

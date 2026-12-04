@@ -84,3 +84,16 @@ test("source tokens share the serialized revision budget, including colors and e
   token.text += "x";
   expect(RevisionView.safeParse(view).success).toBe(false);
 });
+
+test("inner changes can split a source mark into more ranges than the block limit", () => {
+  const changes = [2, 3, 2, 3, 2].map((revision, i) => ({ start: i + 1, end: i + 1, revision }));
+  const doc = {
+    path: "a.html",
+    kind: "source",
+    language: "html",
+    lines: changes.map(() => [{ text: "line" }]),
+    changes,
+  };
+  expect(changes.length).toBeGreaterThan(LIMITS.blocksPerRevision);
+  expect(RevisionView.safeParse({ ...revision, docs: [doc] }).success).toBe(true);
+});

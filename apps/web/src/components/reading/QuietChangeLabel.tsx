@@ -14,7 +14,8 @@ function placeLabel(label: HTMLDivElement) {
   const block = label.parentElement;
   if (!block) return;
   const { top, bottom } = visibleReadingArea(block);
-  const height = label.getBoundingClientRect().height;
+  const source = block.classList.contains("em-source-mark");
+  const height = (source ? (label.firstElementChild ?? label) : label).getBoundingClientRect().height;
   const rect = block.getBoundingClientRect();
   const above = rect.top - height;
   const shift = rect.bottom > top && rect.top < bottom ? Math.max(top, Math.min(above, bottom - height)) - above : 0;
@@ -22,7 +23,7 @@ function placeLabel(label: HTMLDivElement) {
 }
 
 function labelAt(target: EventTarget | null) {
-  const block = target instanceof Element && target.closest(".em-reading-block, .em-card");
+  const block = target instanceof Element && target.closest(".em-reading-block, .em-card, .em-source-mark");
   return block ? blocks.get(block) : undefined;
 }
 

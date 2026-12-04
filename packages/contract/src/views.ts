@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AgentNoteView } from "./agent-note.ts";
 import { DiffImageView } from "./diff-image.ts";
-import { DocHeadings, DocTitle, HtmlLookValue, SourceContent } from "./doc.ts";
+import { DocHeadings, DocTitle, HtmlLookValue } from "./doc.ts";
 import { InboxListGroup } from "./groups.ts";
 import { SHOWN_WRITEUP_SECTION_KEYS } from "./hidden-writeup.ts";
 import { LIMITS } from "./limits.ts";
@@ -11,6 +11,7 @@ import { Placement } from "./placement.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { ApprovedActiveHours, ApprovedActiveLimit } from "./settings.ts";
+import { RevisionSourceContent } from "./source-doc-changes.ts";
 import { BlockId, Target } from "./target.ts";
 import { CommentBody, Outcome, ThreadState } from "./thread.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
@@ -367,6 +368,8 @@ export const HtmlDocChanges = z
   );
 export type HtmlDocChanges = z.infer<typeof HtmlDocChanges>;
 
+export { SourceDocChanges } from "./source-doc-changes.ts";
+
 export const ViewedTopic = z.object({
   slug: TopicSlug,
   viewed: FileView.shape.viewed.unwrap(),
@@ -395,7 +398,7 @@ export const RevisionView = z
     docs: z
       .array(
         z.discriminatedUnion("kind", [
-          SourceContent.extend({
+          RevisionSourceContent.safeExtend({
             path: FilePath,
             kind: z.literal("source"),
             title: DocTitle.optional(),

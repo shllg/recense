@@ -97,8 +97,26 @@ export function markFootnotes() {
     const pending: HtmlNode[] = [tree];
     for (let parent = pending.pop(); parent; parent = pending.pop()) {
       if (!("children" in parent)) continue;
+      // The generated Footnotes heading belongs to the first definition in the rendered footer.
+      if (parent.type === "element" && parent.properties.dataFootnotes) {
+        const heading = parent.children[0];
+        const list = parent.children.find((child) => child.type === "element" && child.tagName === "ol");
+        if (heading?.type === "element" && list?.type === "element")
+          heading.position = list.children.find((child) => child.type === "element")?.position;
+      }
       for (const [index, child] of parent.children.entries()) {
         if (child.type === "element" && isGfmMarker(child)) {
+          // GFM appends a standalone back-reference to the definition's list item when it ends
+          // in a fence. Anchor that generated link to the last character of the definition.
+          const end = parent.position?.end;
+          if (
+            child.tagName === "a" &&
+            parent.type === "element" &&
+            parent.tagName === "li" &&
+            end?.offset &&
+            end.column > 1
+          )
+            child.position = { start: { line: end.line, column: end.column - 1, offset: end.offset - 1 }, end };
           renderData(child).recenseFootnoteMarker = true;
           const carrier: FootnoteNode = { type: FOOTNOTE_NODE, data: { element: child } };
           // rehype-raw's documented passThrough supports custom nodes, outside HAST's standard union.

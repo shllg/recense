@@ -275,7 +275,11 @@ test("real worker reuses jobs with bounded memory and is replaced after failure 
     expect(new TextDecoder().decode(rendered.bytes)).toContain("Safe");
     const bytes = rendered.bytes;
     const ids = rendered.ids;
-    const changed = await execute({ kind: "changed", previous: [{ format: "doc", bytes }], next: [ids] });
+    const changed = await execute({
+      kind: "changed",
+      nextWriteup: new ArrayBuffer(0),
+      docs: [{ path: "plan.md", previous: [{ newBlob: hash, format: "doc", bytes }], nextIds: ids }],
+    });
     expect(bytes.byteLength).toBe(0);
     expect(ids.byteLength).toBe(0);
     expect(changed).toEqual({ kind: "changed", bytes: new ArrayBuffer(0) });

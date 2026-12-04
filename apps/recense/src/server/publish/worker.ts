@@ -10,7 +10,11 @@ parentPort?.on("message", async (work: WorkerMessage) => {
     return;
   }
   try {
-    const result = await executeWork(work.kind === "doc" || work.kind === "writeup" ? { ...work, docs } : work);
+    const result = await executeWork(
+      work.kind === "doc" || work.kind === "writeup" || (work.kind === "source" && work.parts)
+        ? { ...work, docs }
+        : work,
+    );
     parentPort?.postMessage(
       { ok: true, result },
       "ids" in result ? [result.bytes, result.ids] : "bytes" in result ? [result.bytes] : [],

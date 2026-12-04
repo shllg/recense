@@ -47,6 +47,7 @@ export function linkIssueRefs(): Transformer<HtmlRoot> {
       for (const child of children) {
         const parts = child.type === "text" ? split(child.value, base) : null;
         if (parts) {
+          for (const part of parts) part.position = child.position;
           next.push(...parts);
           changed = true;
         } else {

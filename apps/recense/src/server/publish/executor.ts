@@ -88,7 +88,7 @@ export function workerExecutor(timeouts = { render: 10000, place: 30000 }): Work
                   work.kind === "doc-images"
                 ? [work.bytes]
                 : work.kind === "changed"
-                  ? [...work.previous.map((blob) => blob.bytes), ...work.next]
+                  ? [work.nextWriteup]
                   : work.kind === "writeup" || work.kind === "image-sizes"
                     ? (work.kind === "writeup" ? (work.mediaHeads ?? []) : work.heads).map(([, head]) => head)
                     : work.kind === "place"
@@ -98,7 +98,15 @@ export function workerExecutor(timeouts = { render: 10000, place: 30000 }): Work
                           ...(work.parsedWriteup ? [work.parsedWriteup.bytes] : []),
                         ]
                       : [];
-        if (work.kind === "doc" || work.kind === "writeup") {
+        if (work.kind === "changed") {
+          if (work.previousWriteup) buffers.push(work.previousWriteup);
+          for (const doc of work.docs) {
+            if (doc.nextIds) buffers.push(doc.nextIds);
+            if (doc.sourceHashes) buffers.push(doc.sourceHashes);
+            for (const row of doc.previous) if (row.bytes) buffers.push(row.bytes);
+          }
+        }
+        if (work.kind === "doc" || work.kind === "writeup" || (work.kind === "source" && work.parts)) {
           const { docs, ...job } = work;
           // Each revision owns one immutable map. Transport it once per worker, including
           // after a restart, and replace/clear it when another revision or bare job arrives.

@@ -86,6 +86,7 @@ export { normalizeMarkdownQuote, type RenderedWriteup, renderWriteup } from "./r
 export { buildSampleView } from "./sample/build.ts";
 export { SAMPLE_HTML, SAMPLE_HTML_PATH, SAMPLE_IMAGE_HASH, SAMPLE_SVG, sampleImageHash } from "./sample/content.ts";
 export { resolveShortcuts } from "./shortcuts.ts";
+export { htmlSourceParts, markdownSourceParts, type SourcePart, SourcePartOverflow } from "./source-parts.ts";
 export * from "./text.ts";
 export * from "./theme/index.ts";
 export { type TopicContent, type TopicMedia, topicDigest } from "./topic-digest.ts";

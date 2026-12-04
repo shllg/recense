@@ -14,7 +14,7 @@ import rehypeStringify from "rehype-stringify";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
-import { unified } from "unified";
+import { type Processor, type Transformer, unified } from "unified";
 import type { DocLinks } from "../links.ts";
 import { type Block, blocksFromTree, fenceCode, type HtmlRoot, renderData, visitElements } from "./blocks.ts";
 import { markCallouts } from "./callouts.ts";
@@ -35,6 +35,7 @@ import {
   restoreFootnotes,
   sanitizeSchema,
 } from "./sanitize.ts";
+import { rememberFencePositions } from "./source-positions.ts";
 import { limitTables, prepareTables } from "./tables.ts";
 import { markTerms, type TermMatcher } from "./terms.ts";
 
@@ -69,6 +70,25 @@ function isolateDiagrams() {
   };
 }
 
+/** rehypeRaw coalesces a tight item's synthetic newlines with its paragraph text.
+ * Give those separators a zero-width position at the text they join. */
+function positionListSeparators(): Transformer<HtmlRoot> {
+  return (tree, file) => {
+    if (!file.data.trackSource) return;
+    visitElements(tree, (item) => {
+      if (item.tagName !== "li") return;
+      for (const [i, child] of item.children.entries()) {
+        if (child.type !== "text" || child.position || child.value !== "\n") continue;
+        const before = item.children[i - 1];
+        const after = item.children[i + 1];
+        const point =
+          after?.type === "text" ? after.position?.start : before?.type === "text" ? before.position?.end : undefined;
+        if (point) child.position = { start: point, end: point };
+      }
+    });
+  };
+}
+
 const keepLines = () => undefined;
 
 /** The shared parsing and sanitizing steps, before image sources and links are hardened. */
@@ -80,6 +100,7 @@ function sanitizedTreePipeline(lineBreaks = false) {
     .use(lineBreaks ? limitReferences : keepLines)
     .use(limitTables)
     .use(remarkRehype, { allowDangerousHtml: true, clobberPrefix: "" })
+    .use(positionListSeparators)
     .use(markFootnotes)
     .use(rehypeRaw, { passThrough: [FOOTNOTE_NODE] })
     .use(restoreFootnotes)
@@ -135,6 +156,7 @@ async function createProcessor() {
     .use(docGlossary)
     .use(markTerms)
     .use(limitHighlighting, highlighter.getLoadedLanguages())
+    .use(rememberFencePositions)
     .use(rehypeShiki, highlighter, {
       theme: "recense",
       transformers: [
@@ -154,6 +176,21 @@ async function createProcessor() {
 
 let processorPromise: ReturnType<typeof createProcessor> | undefined;
 
+type MarkdownRoot = Parameters<ReturnType<typeof remarkRehype>>[0];
+type MarkdownProcessor = Pick<
+  Processor<MarkdownRoot, MarkdownRoot, HtmlRoot, HtmlRoot, string>,
+  "parse" | "run" | "stringify"
+>;
+
+/** Source ranges and rendered blocks share the same configured processor. */
+export function markdownProcessor(): Promise<MarkdownProcessor> {
+  processorPromise ??= createProcessor().catch((error: unknown) => {
+    processorPromise = undefined;
+    throw error;
+  });
+  return processorPromise;
+}
+
 /** Internal entry point for composing sections under one highlighting budget. */
 export async function renderMarkdownWithBudget(
   markdown: string,
@@ -170,11 +207,7 @@ export async function renderMarkdownWithBudget(
 ): Promise<Block[]> {
   // Check even an empty document: every emitted id must satisfy the contract.
   BlockId.parse(`${section}-00000000`);
-  processorPromise ??= createProcessor().catch((error: unknown) => {
-    processorPromise = undefined;
-    throw error;
-  });
-  const processor = await processorPromise;
+  const processor = await markdownProcessor();
   const { source, tables } = prepareTables(markdown);
   const data = {
     highlightBudget,

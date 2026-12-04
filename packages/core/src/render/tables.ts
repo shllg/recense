@@ -12,6 +12,7 @@ export function prepareTables(markdown: string) {
   const lines = markdown.split("\n");
   const output: string[] = [];
   const tables = new Map<string, string>();
+  const replaced: { start: number; end: number }[] = [];
   let prefix = "recense-large-table-";
   while (markdown.includes(prefix)) prefix += "-";
   let fence: string | undefined;
@@ -51,6 +52,7 @@ export function prepareTables(markdown: string) {
       if ((end - i - 1) * cells.length > 100000) {
         const key = `${prefix}${tables.size}`;
         tables.set(key, source);
+        replaced.push({ start: i + 1, end });
         output.push("```", key, "```");
       } else output.push(source);
       i = end - 1;
@@ -58,7 +60,7 @@ export function prepareTables(markdown: string) {
     }
     output.push(line);
   }
-  return { source: output.join("\n"), tables };
+  return { source: output.join("\n"), tables, replaced };
 }
 
 /** Bound the rectangular expansion performed by mdast-util-to-hast. */
@@ -76,6 +78,7 @@ export function limitTables() {
         ) {
           const code = {
             type: "code",
+            position: node.position,
             lang: null,
             meta: null,
             value: source.slice(node.position?.start.offset, node.position?.end.offset),
