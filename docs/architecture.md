@@ -65,7 +65,10 @@ If `XDG_CONFIG_HOME` is absolute, the service install records it. Reinstall afte
 
 Agent commands (`publish`, `wait`, `feedback`, `reply` and the MCP tools) work with or without a
 running server and never start one. They use a discovered server's API, or open the same local
-state directly when discovery finds no server. Attached publish, wait, feedback, reply and MCP tools use
+state directly when discovery finds no server. A wait that loses its server (a restart, a dropped
+or refused connection, a hub's 502, 503 or 504) retries with growing, jittered pauses until its
+timeout, and proves a local server again before each retry. A local server still down after 30
+seconds moves the wait to direct mode. Attached publish, wait, feedback, reply and MCP tools use
 the hub; pairing a phone happens on the hub. Only the reviewer command `recense`, explicit
 `recense serve`, and the service start a server. Direct writes send no
 live event; the browser sees them on its next load. A direct wait polls every second, renewing a
@@ -135,4 +138,5 @@ again"; the next attach finishes it. Only one attach runs at a time per state di
 
 Reviews on the hub belong to its owner. Each records its origin instance, shown as an inbox
 badge; a machine token reaches only that instance's reviews. If the hub is unreachable,
-publish and wait fail with one clear line and change nothing. Offline queuing is deferred.
+publish fails at once with one clear line and changes nothing. A wait retries until its timeout,
+then fails with that line. Offline queuing is deferred.

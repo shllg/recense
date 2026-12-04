@@ -27,9 +27,10 @@ test("immediate pending answers wait out each round instead of spinning", async 
       { url: "https://hub.example", token: `em_${"a".repeat(43)}`, via: "hub" },
       reviewId,
       51,
-    ).catch((error: unknown) => error);
+    ).then(({ result }) => result);
+    const pending = expect(result).resolves.toEqual({ kind: "pending", reviewId, waitedSeconds: 51 });
     await vi.advanceTimersByTimeAsync(51000);
-    expect(await result).toEqual({ kind: "pending", reviewId, waitedSeconds: 51 });
+    await pending;
     expect(rounds).toEqual([25, 25, 1]);
   } finally {
     vi.useRealTimers();
@@ -51,9 +52,10 @@ test("a final round under 50 ms waits to the deadline without another take", asy
       { url: "https://hub.example", token: `em_${"a".repeat(43)}`, via: "hub" },
       reviewId,
       26,
-    ).catch((error: unknown) => error);
+    ).then(({ result }) => result);
+    const pending = expect(result).resolves.toEqual({ kind: "pending", reviewId, waitedSeconds: 26 });
     await vi.advanceTimersByTimeAsync(26000);
-    expect(await result).toEqual({ kind: "pending", reviewId, waitedSeconds: 26 });
+    await pending;
     expect(takes).toBe(1);
   } finally {
     vi.useRealTimers();
@@ -109,26 +111,25 @@ test("wait uses remaining seconds, a round plus ten-second HTTP deadline, and wh
   expect(f.stdout).toEqual([`${JSON.stringify({ kind: "pending", reviewId, waitedSeconds: 54 })}\n`]);
 });
 
-test.each(["network", "unauthorized", "invalid", "unknown_review"])(
-  "wait %s failure prints no JSON and never confirms or retries",
-  async (kind) => {
-    const f = await commandFixture();
-    let takes = 0;
-    f.setResponse(async (url) => {
-      expect(String(url)).toMatch(/\/take$/);
-      takes++;
-      if (kind === "network") throw new Error("untrusted\nsecret");
-      if (kind === "invalid") return Response.json({ kind: "bogus", body: "untrusted" });
-      return Response.json({ error: { code: kind, message: "untrusted\nsecret" } }, { status: 401 });
-    });
-    expect(await run(["wait", reviewId], f.io)).toBe(1);
-    expect(takes).toBe(1);
-    expect(f.stdout).toEqual([]);
-    expect(f.stderr).toHaveLength(1);
-    expect(f.stderr[0]).toMatch(/^recense: [^\n]+\n$/);
-    expect(f.stderr.join("")).not.toMatch(/untrusted|secret/);
-  },
-);
+test.each([
+  ["unauthorized", 401, "unauthorized"],
+  ["invalid", 200, "The recense server returned an invalid response."],
+  ["unknown_review", 404, `review ${reviewId} was deleted or never existed`],
+  ["review_in_bin", 409, `review ${reviewId} is in the bin`],
+])("wait %s failure prints no JSON and never confirms or retries", async (kind, status, message) => {
+  const f = await commandFixture();
+  const respond = vi.fn(async () =>
+    kind === "invalid"
+      ? Response.json({ kind: "bogus", body: "untrusted" })
+      : Response.json({ error: { code: kind, message: "untrusted\nsecret" } }, { status }),
+  );
+  f.setResponse(respond);
+  expect(await run(["wait", reviewId], f.io)).toBe(1);
+  expect(respond).toHaveBeenCalledTimes(1);
+  expect(f.fetcher.mock.calls.at(-1)?.[0].toString()).toMatch(/\/take$/);
+  expect(f.stdout).toEqual([]);
+  expect(f.stderr).toEqual([`recense: ${message}\n`]);
+});
 
 test.each(["write", "confirm"])("a failed %s preserves the unconfirmed delivery", async (failure) => {
   const f = await commandFixture();

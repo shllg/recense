@@ -1,7 +1,19 @@
 import { MAX_TAKE_WAIT_SECONDS, WaitResult } from "@recense/contract";
 import type { Io } from "../../main.ts";
+import { stateFolderWritable } from "../../state/files.ts";
 import { confirmDirect, takeDirect } from "../direct/index.ts";
-import { apiRequest, CliError, CliSignalExit, CliUsageError, jsonLine, printJson } from "../http.ts";
+import {
+  apiRequest,
+  CliConnectionError,
+  CliError,
+  CliHttpError,
+  CliServerLostError,
+  CliSignalExit,
+  CliUnansweredError,
+  CliUsageError,
+  jsonLine,
+  printJson,
+} from "../http.ts";
 import { binnedError, deletedError, movedError } from "../moved.ts";
 import { pause } from "../pause.ts";
 import {
@@ -11,7 +23,12 @@ import {
   saveFeedback,
   verifySavedFeedback,
 } from "../save-feedback.ts";
-import { resolveTarget, type Target } from "../target.ts";
+import { discover } from "../server-client.ts";
+import { type HttpTarget, resolveTarget, type Target } from "../target.ts";
+
+export const RETRY_FIRST_MS = 500;
+export const RETRY_CAP_MS = 10_000;
+export const LOCAL_GRACE_MS = 30_000;
 
 export const ReviewId = WaitResult.options[2].shape.reviewId;
 export const confirmWarning = "recense: Could not confirm receipt; the same feedback will be offered again.\n";
@@ -23,20 +40,59 @@ function parseFeedback(value: unknown, reviewId: string): WaitResult {
   return parsed.data;
 }
 
+function serverLost(error: unknown, target: HttpTarget, stateDir: string): boolean {
+  const lost =
+    target.via === "local"
+      ? error instanceof CliServerLostError
+      : error instanceof CliConnectionError ||
+        (error instanceof CliUnansweredError && error.status === 0) ||
+        (error instanceof CliHttpError && [502, 503, 504].includes(error.status));
+  return lost && stateFolderWritable(stateDir);
+}
+
+function backoff(attempt: number): number {
+  const step = Math.min(RETRY_CAP_MS, RETRY_FIRST_MS * 2 ** attempt);
+  return step * (0.5 + Math.random() / 2);
+}
+
 export async function takeFeedback(
   stateDir: string,
   target: Target,
   reviewId: string,
   timeoutSeconds: number,
   options: { signal?: AbortSignal; progress?: (seconds: number) => Promise<void>; maxBytes?: number } = {},
-): Promise<WaitResult> {
+): Promise<{ result: WaitResult; target: Target }> {
+  const start = performance.now();
+  const deadline = start + timeoutSeconds * 1000;
+  const elapsedSeconds = () => Math.floor((performance.now() - start) / 1000);
+  const direct = async (seconds: number, signal?: AbortSignal) => {
+    const answer = await takeDirect(stateDir, reviewId, seconds, {
+      ...options,
+      signal,
+      progress: async () => options.progress?.(elapsedSeconds()),
+    });
+    const result = parseFeedback(answer, reviewId);
+    if (result.kind === "pending") result.waitedSeconds = timeoutSeconds === 0 ? 0 : elapsedSeconds();
+    return { result, target: { via: "direct" as const } };
+  };
   try {
-    if (target.via === "direct")
-      return parseFeedback(await takeDirect(stateDir, reviewId, timeoutSeconds, options), reviewId);
-    const start = performance.now();
-    const deadline = start + timeoutSeconds * 1000;
+    if (target.via === "direct") return await direct(timeoutSeconds, options.signal);
+    let current = target;
+    let lostSince: number | undefined;
+    let lastLost: unknown;
+    let attempt = 0;
     do {
       options.signal?.throwIfAborted();
+      if (current.via === "local" && lostSince !== undefined) {
+        if (performance.now() - lostSince >= LOCAL_GRACE_MS) {
+          const remainingSeconds = (deadline - performance.now()) / 1000;
+          if (remainingSeconds <= 0) break;
+          if (options.signal) return await direct(remainingSeconds, options.signal);
+          return await withSignals((signal) => direct(remainingSeconds, signal));
+        }
+        const found = await discover(stateDir, 5000);
+        if (found) current = { ...current, url: found.url };
+      }
       const roundStart = performance.now();
       const remaining = Math.max(0, (deadline - roundStart) / 1000);
       if (timeoutSeconds > 0 && remaining < 0.05) {
@@ -44,8 +100,9 @@ export async function takeFeedback(
         break;
       }
       const waitSeconds = Math.min(MAX_TAKE_WAIT_SECONDS, remaining);
-      const result = parseFeedback(
-        await apiRequest(stateDir, target, `/reviews/${reviewId}/take`, {
+      let answer: unknown;
+      try {
+        answer = await apiRequest(stateDir, current, `/reviews/${reviewId}/take`, {
           method: "POST",
           body: {
             waitSeconds,
@@ -55,19 +112,30 @@ export async function takeFeedback(
           },
           timeoutMs: Math.ceil((waitSeconds + 10) * 1000),
           signal: options.signal,
-        }),
-        reviewId,
-      );
+        });
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (timeoutSeconds <= 0 || !serverLost(error, current, stateDir)) throw error;
+        const now = performance.now();
+        lostSince ??= now;
+        lastLost = error;
+        const graceLeft = current.via === "local" ? lostSince + LOCAL_GRACE_MS - now : Infinity;
+        await pause(Math.min(backoff(attempt++), deadline - now, graceLeft), options.signal);
+        continue;
+      }
+      lostSince = undefined;
+      attempt = 0;
+      lastLost = undefined;
       options.signal?.throwIfAborted();
-      if (result.kind !== "pending") return result;
+      const result = parseFeedback(answer, reviewId);
+      if (result.kind !== "pending") return { result, target: current };
       await pause(Math.min(deadline, roundStart + waitSeconds * 1000) - performance.now(), options.signal);
-      if (waitSeconds === MAX_TAKE_WAIT_SECONDS)
-        await options.progress?.(Math.floor((performance.now() - start) / 1000));
+      if (waitSeconds === MAX_TAKE_WAIT_SECONDS) await options.progress?.(elapsedSeconds());
     } while (performance.now() < deadline);
+    if (current.via === "hub" && lastLost !== undefined) throw lastLost;
     return {
-      kind: "pending",
-      reviewId,
-      waitedSeconds: timeoutSeconds === 0 ? 0 : Math.floor((performance.now() - start) / 1000),
+      result: { kind: "pending", reviewId, waitedSeconds: timeoutSeconds === 0 ? 0 : elapsedSeconds() },
+      target: current,
     };
   } catch (error) {
     return deletedError(stateDir, error, reviewId, target.via === "hub" ? target.url : undefined)
@@ -196,11 +264,11 @@ export async function waitCommand(stateDir: string, args: string[], io: Io) {
   const folder = saveFolder ? await checkSaveFolder(saveFolder, stateDir) : undefined;
   try {
     const target = await resolveTarget(stateDir);
-    const result =
+    const delivery =
       target.via === "direct"
         ? await withSignals((signal) => takeFeedback(stateDir, target, reviewId, timeout, { signal }))
         : await takeFeedback(stateDir, target, reviewId, timeout);
-    await deliverFeedback(stateDir, target, result, io, undefined, folder);
+    await deliverFeedback(stateDir, delivery.target, delivery.result, io, undefined, folder);
   } finally {
     await folder?.handle.close().catch(() => {});
   }

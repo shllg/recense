@@ -25,6 +25,8 @@ export const sandboxHint =
 
 export class CliUsageError extends CliError {}
 export class CliConnectionError extends CliError {}
+/** The local server could not be found, proven or reached. */
+export class CliServerLostError extends CliError {}
 function hubUnanswered(url: string): string {
   return `the hub at ${url} did not answer. The request may have reached it; check before trying again.`;
 }
@@ -163,7 +165,7 @@ export async function apiRequest(
     target.via === "local" &&
     !(opts.verifyLocal ? await opts.verifyLocal() : await discover(stateDir, 5000, target.url))
   )
-    throw new CliError("Could not authenticate the recense server.");
+    throw new CliServerLostError("Could not authenticate the recense server.");
   opts.signal?.throwIfAborted();
   let response: Response;
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? 5000);
@@ -202,7 +204,7 @@ export async function apiRequest(
     }
     if (path === "/publish" && signal.aborted)
       throw new CliError("the server did not answer in time; nothing was published");
-    throw new CliError("Could not contact the recense server.");
+    throw new CliServerLostError("Could not contact the recense server.");
   }
   opts.onSend?.();
   // Import reconciliation must distinguish a recense refusal from a gateway's

@@ -179,7 +179,9 @@ test("direct wait takes a Send that arrives during its final sleep", async () =>
     await server.request(`/reviews/${result.reviewId}/sends`, { revision: 1, kind: "approve" });
     now = 1000;
   });
-  expect(await takeFeedback(f.stateDir, { via: "direct" }, result.reviewId, 1)).toMatchObject({ kind: "approve" });
+  expect((await takeFeedback(f.stateDir, { via: "direct" }, result.reviewId, 1)).result).toMatchObject({
+    kind: "approve",
+  });
 });
 
 test("the next wait removes only its owner's expired rows", async () => {
@@ -219,7 +221,9 @@ test.each(["result", "error"])("wait cleanup failure preserves the original %s",
   await server.request(`/reviews/${result.reviewId}/sends`, { revision: 1, kind: "approve" });
   vi.spyOn(waiters, "endWait").mockRejectedValue(new Error("synthetic cleanup failure"));
   if (outcome === "result")
-    expect(await takeFeedback(f.stateDir, { via: "direct" }, result.reviewId, 1)).toMatchObject({ kind: "approve" });
+    expect((await takeFeedback(f.stateDir, { via: "direct" }, result.reviewId, 1)).result).toMatchObject({
+      kind: "approve",
+    });
   else {
     const error = new Error("synthetic original failure");
     const controller = new AbortController();
@@ -351,7 +355,7 @@ test.each(["wait", "feedback"])(
         await server.db.query((q) =>
           q.run(sql`update deliveries set lease_until = 0 where owner_id = ${server.ownerId}`),
         );
-        expect(await takeFeedback(f.stateDir, { via: "direct" }, result.reviewId, 0)).toMatchObject({
+        expect((await takeFeedback(f.stateDir, { via: "direct" }, result.reviewId, 0)).result).toMatchObject({
           kind: "approve",
         });
       } finally {

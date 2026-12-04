@@ -81,9 +81,8 @@ test("a hub 409 review_in_bin on take becomes the in-the-bin line", async () => 
   f.setResponse(async () =>
     Response.json({ error: { code: "review_in_bin", message: "The review is in the bin." } }, { status: 409 }),
   );
-  const error = await takeFeedback(f.dir, hub, id, 0).catch((e: unknown) => e);
-  expect(error).toBeInstanceOf(CliError);
-  expect((error as CliError).message).toBe(`review ${id} is in the bin`);
+  await expect(takeFeedback(f.dir, hub, id, 60)).rejects.toThrow(`review ${id} is in the bin`);
+  expect(f.fetcher).toHaveBeenCalledTimes(1);
 });
 
 test("binnedError rewrites only review_in_bin and falls back to the comment when the review is unknown", async () => {
