@@ -13,12 +13,22 @@ export function childrenPosition(
 ): Position | undefined {
   let first: Position["start"] | undefined;
   let last: Position["end"] | undefined;
+  let trailingText = false;
   for (const child of children) {
+    if (child.type === "text" && !child.value.trim()) continue;
     const position = nodePosition(child);
-    if (!position) continue;
+    if (!position) {
+      if (child.type === "text") {
+        first ??= from;
+        trailingText = true;
+      }
+      continue;
+    }
+    trailingText = false;
     if ((position.start.offset ?? Infinity) < (first?.offset ?? Infinity)) first = position.start;
     if ((position.end.offset ?? -1) > (last?.offset ?? -1)) last = position.end;
   }
+  if (trailingText && to) last = to;
   if (first && last) return { start: first, end: last };
   if (from && to) return { start: from, end: to };
 }
@@ -61,10 +71,10 @@ export function rememberFencePositions(): Transformer<HtmlRoot> {
   };
 }
 
-export type SourcePartOutput = { parts: SourcePart[]; maxCount: number; maxBytes: number };
+export type SourcePartOutput = { parts: SourcePart[]; maxBytes?: number };
 
 export function sourcePartCollector(
-  { parts, maxCount, maxBytes }: SourcePartOutput,
+  { parts, maxBytes }: SourcePartOutput,
   source: string,
   replaced: { start: number; end: number }[],
 ) {
@@ -88,8 +98,10 @@ export function sourcePartCollector(
     return original[n] ?? n;
   };
   return (hash: string, node: HtmlNode, block: Block) => {
-    bytes += encoder.encode(JSON.stringify(block)).byteLength + Number(parts.length > 0);
-    if (parts.length >= maxCount || bytes > maxBytes) throw new Error("Source parts exceed the render budget");
+    if (maxBytes !== undefined) {
+      bytes += encoder.encode(JSON.stringify(block)).byteLength + Number(parts.length > 0);
+      if (bytes > maxBytes) throw new Error("Source parts exceed the render budget");
+    }
     const position = nodePosition(node);
     const start = position?.start.offset;
     const end = position?.end.offset;

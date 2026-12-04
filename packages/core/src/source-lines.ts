@@ -1,5 +1,15 @@
 export type SourcePart = { hash: string; start: number; end: number };
 
+/** The worker returns the count so each overflowing part budget becomes sticky. */
+export class SourcePartOverflow extends Error {
+  readonly count: number;
+
+  constructor(count: number) {
+    super("Source parts exceed the count limit");
+    this.count = count;
+  }
+}
+
 /** Source selection counts LF only. Parser offsets also work with CRLF and lone CR. */
 export function sourceLineAt(text: string): (offset: number) => number {
   const starts = [0];

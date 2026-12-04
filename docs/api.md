@@ -1118,29 +1118,27 @@ not count. Script, style, template and noscript subtrees are skipped in every na
 Text is NFC-normalized, Unicode whitespace collapsed and trimmed; empty parts are dropped,
 then only the first 10000 remain. Part hashes use the normalized own text, with duplicate hashes
 suffixed `-2`, `-3`, and so on in occurrence order.
-Across a revision, at most `htmlPartsPerRevision` (100000) parts are stored, counted per path
-even when paths share a blob. Among rendered HTML docs, the first doc in manifest order that
-would exceed the cap and every later HTML doc store no parts. They still render and are served, but show no marks;
-their null parts also suppress marks in the next revision's comparison.
-Across an import, at most `htmlPartsPerImport` (1000000) parts are stored, counted the same way
-in revision order. The first HTML doc that would exceed this cap and every later HTML doc in
-that or later revisions store no parts; they still render, show no marks, and their null parts
-suppress marks in the next comparison.
+Rendered HTML parts and the parts of every doc shown as source share `htmlPartsPerRevision`
+(100000) and, across imported revisions in order, `htmlPartsPerImport` (1000000).
+Rendered HTML docs charge first, then source docs, each group in manifest order. Each row
+counts, including aliases. From the first doc that exceeds a budget, that doc and every
+later doc within that budget store no parts. A source view with a rendered twin at the same
+path and blob takes no charge. It keeps its Markdown parts or follows its HTML twin's decision.
+A rendered HTML row without parts suppresses rendered marks on its next comparison.
 A Markdown or HTML doc shown as source optionally includes
 `changes: { start: number, end: number, revision: number }[]`. Each mark covers an inclusive
 range of 1-based source lines. Changed parts from the same revision form one mark when
 they are consecutive in source order.
 Overlapping ranges take the newest revision. Marks are sorted by start line and never overlap.
 An empty array means no current part changed. Docs without stored source parts omit the field.
-Source docs charge their lines-only JSON bytes to `renderedBytesPerRevision` in manifest order.
-The lines consume no blocks. After charging every doc in the revision, the server considers
-source parts in manifest order. Each retained part counts toward `blocksPerRevision`, and the
-extra bytes of the stored JSON count toward `renderedBytesPerRevision` and, on import,
-`importRenderedBytes`. HTML source parts also count toward `htmlPartsPerRevision` and, on
-import, `htmlPartsPerImport`. If a doc's parts would exceed any of these limits, the server
-drops the parts and stores its lines alone. Only stored parts contribute source IDs
-to the change comparison. A previous source view without parts starts tracking from the
-current source IDs for its path. Rendered views always compare against rendered history.
+Source docs charge only their lines-only JSON bytes to `renderedBytesPerRevision` and, on
+import, `importRenderedBytes`. Source lines and parts consume no `blocksPerRevision` budget.
+Each stored source part uses at most 55 JSON bytes including its array separator.
+Source marks compare part hashes with the previous source view of the same path. A previous
+source view without stored parts suppresses marks in this comparison. With no previous
+source view, the baseline is the path's previous rendered blocks or HTML parts.
+If the path had only a rendered HTML view and it stored no parts, source marks are suppressed.
+`changedBlocks` lists only rendered changes, compared with the previous rendered revision.
 `links`, `repoUrl` and `issueRefs` are the revision's publish-level fields (see "Links and repoUrl" below);
 all three are optional in the view, and revisions published before they existed omit them.
 `RenderedWriteup.area?: WriteupArea` is the plain-text area, with whitespace collapsed and trimmed.
@@ -2162,10 +2160,11 @@ through this endpoint and stay local (part B reports this). There is no paginati
 metadata, revisions, topics, files, agent notes, doc assets, writeups, threads, hub-computed placements and
 changed blocks, comments, Sends and retained deliveries. Potential repo/blob inserts are counted
 conservatively even when already present. An excess is `400 invalid_request` before the writer
-transaction starts. `importRenderedBytes` (1073741824, 1 GiB) bounds cumulative rendered writeup
-and Markdown output plus doc title/heading metadata, counting each rendering even when content hashes repeat. Exceeding it stops
-the import with `413 too_large`, without database rows; immutable files already staged may remain.
-`htmlPartsPerImport` (1000000) bounds stored HTML part hashes across the import.
+transaction starts. `importRenderedBytes` (1073741824, 1 GiB) counts rendered writeups,
+Markdown blocks and glossary terms, doc metadata, and source lines. It excludes source parts
+and counts each row even when content hashes repeat. Exceeding it stops the import with
+`413 too_large` before database rows are written. Immutable files already staged may remain.
+`htmlPartsPerImport` bounds rendered HTML parts and source parts across imported revisions.
 
 `importDerivedBytes` (67108864, 64 MiB) bounds the bytes of the hub-derived placement and
 changed-block rows as stored: the UTF-8 byte lengths of every text and serialized JSON column
@@ -3258,8 +3257,8 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `titleChars` | 200 characters |
 | `headingsPerDoc` | 1024 h2/h3 entries per doc |
 | `htmlPartsPerDoc` | 10000 nonempty own-text parts per HTML doc |
-| `htmlPartsPerRevision` | 100000 HTML parts across doc paths; the first doc that would exceed this and every later HTML doc store no parts |
-| `htmlPartsPerImport` | 1000000 HTML parts across imported revisions; the first doc that would exceed this and every later HTML doc store no parts |
+| `htmlPartsPerRevision` | 100000 parts per revision across rendered HTML docs and docs shown as source, with matching twins charged once |
+| `htmlPartsPerImport` | 1000000 parts across imported revisions, counted in the same order as the revision budget |
 | `headingTextChars` | 200 characters per cleaned heading label |
 | `headingIdChars` | 256 characters per declared Markdown heading ID, including its prefix |
 | `headingLookupBytesPerRevision` | 33554432 bytes (32 MiB) across distinct heading lookup maps: UTF-8 name and target ID bytes plus 32 bytes per entry |

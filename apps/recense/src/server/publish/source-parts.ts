@@ -1,12 +1,17 @@
 import { LIMITS, type SourceDocChanges } from "@recense/contract";
-import type { SourcePart } from "@recense/core";
+import { blockHash, type SourcePart } from "@recense/core";
+
+/** File paths cannot contain NUL, so the two views hash distinct inputs. */
+export async function sourceIdPrefix(path: string) {
+  return `doc-${await blockHash(`${path}\0source`)}-`;
+}
 
 /** Source tokens and optional change data can be read independently, including from older blobs. */
 export function storedSourceParts(blob: unknown): SourcePart[] | undefined {
   if (!blob || typeof blob !== "object" || !("parts" in blob) || !("lines" in blob) || !Array.isArray(blob.lines))
     return;
   const { parts, lines } = blob;
-  if (!Array.isArray(parts) || parts.length > LIMITS.blocksPerRevision) return;
+  if (!Array.isArray(parts) || parts.length > LIMITS.htmlPartsPerRevision) return;
   if (
     parts.every(
       (p) =>

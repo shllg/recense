@@ -6,10 +6,11 @@ import {
   htmlSourceParts,
   markdownSourceParts,
   renderSource,
+  SourcePartOverflow,
 } from "@recense/core";
 import type { ImageSize } from "./image-size.ts";
-import { storedSourceParts } from "./source-parts.ts";
-import type { RenderedBytes, Work } from "./work.ts";
+import { sourceIdPrefix, storedSourceParts } from "./source-parts.ts";
+import type { RenderedBytes } from "./work.ts";
 
 export type SourceWork = {
   kind: "source";
@@ -19,7 +20,7 @@ export type SourceWork = {
   docs?: DocLinks;
   parts?: {
     language: "md" | "html";
-    maxBytes: number;
+    maxBytes?: number;
     maxCount: number;
     repoUrl?: string;
     media?: [string, string][];
@@ -29,12 +30,13 @@ export type SourceWork = {
 
 type PackIds = (ids: string[]) => ArrayBuffer;
 
+/** ids packs path-independent part hashes so cached aliases can use their own change IDs. */
 export type SourceResult = RenderedBytes & { kind: "source"; linesBytes: number };
 
 async function sourcePartsForWork(work: SourceWork, text: string) {
   const options = work.parts;
   if (!options || work.source.byteLength > LIMITS.markdownDocBytes) return;
-  if (options.language === "html") return htmlSourceParts(text);
+  if (options.language === "html") return htmlSourceParts(text, options.maxCount);
   return markdownSourceParts(text, work.path, {
     repoUrl: options.repoUrl,
     maxBytes: options.maxBytes,
@@ -48,72 +50,54 @@ async function sourcePartsForWork(work: SourceWork, text: string) {
 /** Source tokens stay available when an optional parts pass fails or exceeds its per-doc budget. */
 export async function renderSourceWork(work: SourceWork, packIds: PackIds): Promise<SourceResult> {
   const text = decodeText(new Uint8Array(work.source));
-  const parts = await sourcePartsForWork(work, text).catch(() => undefined);
+  let count = 0;
+  const parts = await sourcePartsForWork(work, text).catch((error: unknown) => {
+    if (error instanceof SourcePartOverflow) count = error.count;
+    return undefined;
+  });
   const content = await renderSource(text, work.path, work.highlight);
   const json = JSON.stringify(content);
   const encoder = new TextEncoder();
-  const options = work.parts;
-  if (options && parts && parts.length <= options.maxCount && parts.every(({ end }) => end <= content.lines.length)) {
-    // Append parts to the stored object without serializing the token lines a second time.
+  if (parts?.every(({ end }) => end <= content.lines.length)) {
+    // Append parts just before the closing brace of the lines-only JSON.
     const bytes = encoder.encode(`${json.slice(0, -1)},"parts":${JSON.stringify(parts)}}`).buffer;
-    if (bytes.byteLength <= options.maxBytes) {
-      const prefix = `doc-${await blockHash(work.path)}-`;
-      return {
-        kind: "source",
-        bytes,
-        linesBytes: Buffer.byteLength(json),
-        ids: packIds(parts.map(({ hash }) => prefix + hash)),
-        count: parts.length,
-      };
-    }
+    return {
+      kind: "source",
+      bytes,
+      linesBytes: Buffer.byteLength(json),
+      ids: packIds(parts.map(({ hash }) => hash)),
+      count: parts.length,
+    };
   }
   const bytes = encoder.encode(json).buffer;
-  return { kind: "source", bytes, linesBytes: bytes.byteLength, ids: new ArrayBuffer(0), count: 0 };
+  return { kind: "source", bytes, linesBytes: bytes.byteLength, ids: new ArrayBuffer(0), count };
 }
 
-export type PreviousSource = { path: string; bytes: ArrayBuffer };
-type ChangedWork = Extract<Work, { kind: "changed" }>;
-export type SourceHistoryWork = {
-  kind: "source-history";
-  sources: PreviousSource[];
-  nextSource: Map<string, ArrayBuffer>;
-  comparison: ChangedWork;
+export type SourceHistory = {
+  previous: Map<string, ArrayBuffer | undefined>;
+  next: Map<string, ArrayBuffer>;
 };
 
-export function withSourceHistory(
-  comparison: ChangedWork,
-  sources: PreviousSource[],
-  nextSource: Map<string, ArrayBuffer>,
-): ChangedWork | SourceHistoryWork {
-  return sources.length
-    ? { kind: "source-history", sources, nextSource, comparison }
-    : { ...comparison, next: [...comparison.next, ...nextSource.values()] };
-}
-
-/** Only source candidates consult source history. The rendered baseline then applies to both views. */
-export async function sourceComparison(
-  { sources, nextSource, comparison }: SourceHistoryWork,
-  packIds: PackIds,
-): Promise<ChangedWork> {
+export async function changedSourceIds(history: SourceHistory, renderedBaseline: ReadonlySet<string>) {
   const decoder = new TextDecoder();
-  const seen = new Set<string>();
-  for (const { path, bytes } of sources) {
-    let parts: ReturnType<typeof storedSourceParts>;
-    try {
-      parts = storedSourceParts(JSON.parse(decoder.decode(bytes)));
-    } catch {
-      // An unreadable older blob also has no baseline.
-    }
-    if (parts) {
-      const prefix = `doc-${await blockHash(path)}-`;
-      for (const { hash } of parts) seen.add(prefix + hash);
-    } else {
-      const current = nextSource.get(path);
-      if (current) for (const id of decoder.decode(current).split("\n")) seen.add(id);
-    }
+  const changed: string[] = [];
+  for (const [path, packed] of history.next) {
+    let baseline: ReadonlySet<string> = renderedBaseline;
+    let baselinePrefix = "";
+    if (history.previous.has(path)) {
+      const bytes = history.previous.get(path);
+      if (!bytes) continue;
+      try {
+        const parts = storedSourceParts(JSON.parse(decoder.decode(bytes)));
+        if (!parts) continue;
+        baseline = new Set(parts.map(({ hash }) => hash));
+      } catch {
+        continue; // An unreadable source has no marks on the next publish.
+      }
+    } else baselinePrefix = `doc-${await blockHash(path)}-`;
+    const prefix = await sourceIdPrefix(path);
+    for (const hash of decoder.decode(packed).split("\n"))
+      if (hash && !baseline.has(baselinePrefix + hash)) changed.push(prefix + hash);
   }
-  const added: string[] = [];
-  for (const packed of nextSource.values())
-    for (const id of decoder.decode(packed).split("\n")) if (!seen.has(id)) added.push(id);
-  return { ...comparison, next: [...comparison.next, packIds(added)] };
+  return changed;
 }

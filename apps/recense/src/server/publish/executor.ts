@@ -98,10 +98,9 @@ export function workerExecutor(timeouts = { render: 10000, place: 30000 }): Work
                           ...(work.parsedWriteup ? [work.parsedWriteup.bytes] : []),
                         ]
                       : [];
-        if (work.kind === "source-history") {
-          for (const { bytes } of work.sources) buffers.push(bytes);
-          for (const { bytes } of work.comparison.previous) buffers.push(bytes);
-          buffers.push(...work.comparison.next, ...work.nextSource.values());
+        if (work.kind === "changed" && work.sources) {
+          for (const bytes of work.sources.previous.values()) if (bytes) buffers.push(bytes);
+          buffers.push(...work.sources.next.values());
         }
         if (work.kind === "doc" || work.kind === "writeup" || (work.kind === "source" && work.parts)) {
           const { docs, ...job } = work;

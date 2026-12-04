@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { LIMITS, type PublishRequest } from "@recense/contract";
 import type { Block } from "@recense/core";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../http/errors.ts";
-import { renderRevision } from "./render.ts";
+import { type HtmlPartBudget, renderRevision } from "./render.ts";
 import { type Executor, executeWork, serializeRendered } from "./work.ts";
 
 vi.mock("@recense/contract", async (original) => {
@@ -196,170 +197,181 @@ test("source docs share the rendered-byte budget and skip metadata parsing", asy
   expect(result.metadata.size).toBe(0);
 });
 
-test.each(["source", "rendered"])("source parts leave room for both Markdown views (%s first)", async (first) => {
-  const [file] = input.files;
-  if (!file) throw new Error("Missing fixture doc");
-  const source = { ...file, view: "source" as const };
-  const files = first === "source" ? [source, file] : [file, source];
-  // Two paragraphs fill the block budget. Their token lines fit the byte budget along with the rendered doc.
-  const markdown = "A\n\nB";
-  const onRendered = vi.fn<(bytes: number) => void>();
-  const result = await renderRevision(
-    { ...input, files },
-    async (work) =>
-      work.kind === "writeup" ? { kind: "writeup", ...serializeRendered({ sections: [] }) } : executeWork(work),
-    async () => new TextEncoder().encode(markdown).buffer,
-    async () => new ArrayBuffer(0),
-    async (bytes) => bytes.toString("utf8"),
-    undefined,
-    onRendered,
-  );
-  expect(result.unrendered).toEqual([]);
-  expect(result.docBlobs.has(file.path)).toBe(true);
-  const stored = result.sourceBlobs.get(file.path);
-  if (!stored) throw new Error("Missing stored source");
-  const content = JSON.parse(stored);
-  expect(content).not.toHaveProperty("parts");
-  expect(content.lines).toHaveLength(3);
-  expect(result.count).toBe(LIMITS.blocksPerRevision);
-  expect(result.ids).toHaveLength(2);
-  expect(result.sourceIds.size).toBe(0);
-  expect(onRendered.mock.calls).toContainEqual([Buffer.byteLength(stored)]);
-  const charged = onRendered.mock.calls.reduce((sum, [bytes]) => sum + bytes, 0);
-  expect(charged).toBeLessThanOrEqual(LIMITS.renderedBytesPerRevision);
-});
+type Doc = { path: string; text: string; view?: "source" };
 
-test.each([15, 500])("charges only the source parts that fit after a %i byte writeup", async (size) => {
-  const files = input.files.slice(0, 1).map((file) => ({ ...file, view: "source" as const }));
-  const onRendered = vi.fn<(bytes: number) => void>();
+async function renderDocs(
+  docs: Doc[],
+  options: { writeupBytes?: number; htmlParts?: HtmlPartBudget; onRendered?: (bytes: number) => void } = {},
+) {
+  const sources = new Map<string, string>();
+  const files = docs.map(({ text, ...doc }) => {
+    const newBlob = createHash("sha256").update(text).digest("hex");
+    sources.set(newBlob, text);
+    return { ...doc, role: "doc" as const, newBlob, oldBlob: null, oldPath: null, flag: null };
+  });
+  const events: string[] = [];
+  const execute = vi.fn<Executor>(async (work) => {
+    if (work.kind === "source") events.push(work.path);
+    if (work.kind === "writeup") {
+      const result = serializeRendered({ sections: [] });
+      return {
+        kind: "writeup",
+        ...result,
+        bytes: options.writeupBytes ? new ArrayBuffer(options.writeupBytes) : result.bytes,
+      };
+    }
+    return executeWork(work.kind === "source" ? { ...work, highlight: false } : work);
+  });
   const result = await renderRevision(
     { ...input, files },
-    async (work) => {
-      if (work.kind === "writeup")
-        return {
-          kind: "writeup",
-          ...serializeRendered({ sections: [] }),
-          bytes: new TextEncoder().encode('{"sections":[]}'.padEnd(size)).buffer,
-        };
-      return executeWork(work.kind === "source" ? { ...work, highlight: false } : work);
+    execute,
+    async (hash) => new TextEncoder().encode(sources.get(hash) ?? hash).buffer,
+    async () => new ArrayBuffer(0),
+    async (bytes) => {
+      events.push("put");
+      return bytes.toString("utf8");
     },
-    async () => new TextEncoder().encode("é").buffer,
-    async () => new ArrayBuffer(0),
-    async (bytes) => bytes.toString("utf8"),
     undefined,
-    onRendered,
+    options.onRendered,
+    { htmlParts: options.htmlParts },
   );
   expect(result.unrendered).toEqual([]);
-  const stored = result.sourceBlobs.get("a.md");
-  if (!stored) throw new Error("Missing stored source");
-  const content = JSON.parse(stored);
-  expect(content.lines).toEqual([[{ text: "é" }]]);
-  if (size === 15) expect(content.parts).toHaveLength(1);
-  else expect(content).not.toHaveProperty("parts");
-  expect(result.sourceIds.has("a.md")).toBe(size === 15);
-  expect(result.count).toBe(size === 15 ? 1 : 0);
-  const charged = onRendered.mock.calls.reduce((sum, [bytes]) => sum + bytes, 0);
-  const metadataBytes = Buffer.byteLength(JSON.stringify(result.sourceMetadata.get("a.md")));
-  expect(charged).toBe(size + Buffer.byteLength(stored) + metadataBytes);
-  expect(charged).toBeLessThanOrEqual(LIMITS.renderedBytesPerRevision);
+  const stored = (path: string) => JSON.parse(result.sourceBlobs.get(path) ?? "null");
+  const jobs = execute.mock.calls.flatMap(([job]) => (job.kind === "source" ? [job] : []));
+  return { result, stored, jobs, events };
+}
+
+test.each(["source", "rendered"])("Markdown twins keep their parts at the block cap (%s first)", async (first) => {
+  const rendered = { path: "a.md", text: "A\n\nB" };
+  const source = { ...rendered, view: "source" as const };
+  const htmlParts = { count: 0, exhausted: true, limit: 0 };
+  const docs = first === "source" ? [source, rendered] : [rendered, source];
+  const { result, stored } = await renderDocs(docs, { htmlParts });
+  expect(result.docBlobs.has(rendered.path)).toBe(true);
+  expect(stored(source.path).parts).toHaveLength(2);
+  expect(result.count).toBe(LIMITS.blocksPerRevision);
+  expect(htmlParts.count).toBe(0);
 });
 
-test("an import with room for source lines and one more byte drops optional HTML parts", async () => {
-  const path = "page.html";
-  const page = "<p>A</p>";
-  const linesOnly = { language: "text", lines: [[{ text: page }]] };
-  const writeup = serializeRendered({ sections: [] });
-  const requiredBytes =
-    writeup.bytes.byteLength +
-    Buffer.byteLength(JSON.stringify({ title: path, headings: [] })) +
-    Buffer.byteLength(JSON.stringify(linesOnly));
-  let charged = LIMITS.importRenderedBytes - requiredBytes - 1;
-  const onRendered = vi.fn((bytes: number) => {
+test("source parts leave the full block budget for a later Markdown doc", async () => {
+  const { result, stored } = await renderDocs([
+    { path: "a.md", text: "A\n\nB", view: "source" },
+    { path: "other.md", text: "C\n\nD" },
+  ]);
+  expect(stored("a.md").parts).toHaveLength(2);
+  expect(result.docBlobs.has("other.md")).toBe(true);
+  expect(result.count).toBe(LIMITS.blocksPerRevision);
+});
+
+test("source parts fit alongside a writeup that leaves room only for source lines", async () => {
+  const text = "é".repeat(155);
+  const lines = { language: "text", lines: [[{ text }]] };
+  const metadata = { title: "a.md", headings: [] };
+  const writeupBytes =
+    LIMITS.renderedBytesPerRevision - Buffer.byteLength(JSON.stringify(lines) + JSON.stringify(metadata));
+  const onRendered = vi.fn<(bytes: number) => void>();
+  const { result, stored } = await renderDocs([{ path: "a.md", text, view: "source" }], {
+    writeupBytes,
+    onRendered,
+  });
+  expect(stored("a.md")).toMatchObject({ ...lines, parts: [expect.objectContaining({ start: 1, end: 1 })] });
+  expect(result.count).toBe(0);
+  expect(onRendered.mock.calls.reduce((sum, [bytes]) => sum + bytes, 0)).toBe(LIMITS.renderedBytesPerRevision);
+});
+
+test("source parts leave import bytes for the next revision's writeup", async () => {
+  const page = { path: "doc.htm", text: "<p>A</p>", view: "source" as const };
+  const lines = { language: "text", lines: [[{ text: page.text }]] };
+  const metadata = { title: page.path, headings: [] };
+  const writeupBytes = serializeRendered({ sections: [] }).bytes.byteLength;
+  const required = 2 * writeupBytes + Buffer.byteLength(JSON.stringify(metadata) + JSON.stringify(lines));
+  expect(required).toBe(114);
+  // Of the 148 remaining bytes, rev 1 would spend 147 with parts, leaving one byte for rev 2.
+  let charged = LIMITS.importRenderedBytes - 148;
+  const onRendered = (bytes: number) => {
     if (charged + bytes > LIMITS.importRenderedBytes) throw new ApiError("too_large");
     charged += bytes;
-  });
+  };
   const htmlParts = { count: 0, exhausted: false, limit: 1 };
-  const files = input.files.slice(0, 1).map((file) => ({ ...file, path, view: "source" as const }));
-  const result = await renderRevision(
-    { ...input, files },
-    async (work) => {
-      if (work.kind === "writeup") return { kind: "writeup", ...writeup };
-      return executeWork(work.kind === "source" ? { ...work, highlight: false } : work);
-    },
-    async () => new TextEncoder().encode(page).buffer,
-    async () => new ArrayBuffer(0),
-    async (bytes) => bytes.toString("utf8"),
-    undefined,
-    onRendered,
+  const { stored } = await renderDocs([page], { onRendered, htmlParts });
+  expect(stored(page.path).parts).toHaveLength(1);
+  await renderDocs([], { onRendered, htmlParts });
+  expect(charged).toBe(LIMITS.importRenderedBytes - 148 + required);
+  expect(htmlParts.count).toBe(1);
+});
+
+test.each(["import", "revision"])("rendered HTML charges first and source overflow sticks for the %s", async (cap) => {
+  const htmlParts = { count: 0, exhausted: false, limit: cap === "import" ? 2 : 10 };
+  const { result, stored, jobs } = await renderDocs(
+    [
+      { path: "over.md", text: "A\n\nB", view: "source" },
+      { path: "later.html", text: "<p>C</p>", view: "source" },
+      { path: "first.html", text: "<p>Z</p>" },
+    ],
     { htmlParts },
   );
-  expect(result.unrendered).toEqual([]);
-  expect(JSON.parse(result.sourceBlobs.get(path) ?? "null")).toEqual(linesOnly);
-  expect(result.sourceIds.has(path)).toBe(false);
-  expect(result.count).toBe(0);
-  expect(htmlParts).toEqual({ count: 0, exhausted: false, limit: 1 });
-  expect(onRendered.mock.results.at(-1)?.type).toBe("throw");
-  onRendered(1);
-  expect(charged).toBe(LIMITS.importRenderedBytes);
+  expect(result.htmlParts.get("first.html")).toHaveLength(1);
+  expect(stored("over.md")).not.toHaveProperty("parts");
+  expect(stored("later.html")).not.toHaveProperty("parts");
+  expect(jobs.map((job) => job.parts?.maxCount)).toEqual([1, undefined]);
+  expect(htmlParts).toMatchObject({ count: 1, exhausted: cap === "import" });
 });
 
-test.each(["revision", "import"])("both HTML views omit parts when the %s HTML budget is exhausted", async (budget) => {
-  const [first, , last] = input.files;
-  if (!first || !last) throw new Error("Missing fixture docs");
-  const page = { ...last, path: "page.html" };
-  const files = [{ ...page, view: "source" as const }, { ...first, path: "first.html" }, page];
-  const result = await renderRevision(
-    { ...input, files },
-    async (work) =>
-      work.kind === "writeup" ? { kind: "writeup", ...serializeRendered({ sections: [] }) } : executeWork(work),
-    async (hash) => {
-      const page = hash === first.newBlob && budget === "revision" ? "<p>A</p><p>B</p>" : "<p>C</p>";
-      return new TextEncoder().encode(page).buffer;
-    },
-    async () => new ArrayBuffer(0),
-    async (bytes) => bytes.toString("utf8"),
-    undefined,
-    undefined,
-    budget === "import" ? { htmlParts: { count: 0, exhausted: false, limit: 1 } } : {},
+test("stores source parts before rendering the next source row", async () => {
+  const htmlParts = { count: 0, exhausted: false, limit: 1 };
+  const { stored, events } = await renderDocs(
+    [
+      { path: "first.md", text: "First", view: "source" },
+      { path: "later.html", text: "<p>Other</p>", view: "source" },
+      { path: "later.html", text: "" },
+    ],
+    { htmlParts },
   );
-  expect(result.unrendered).toEqual([]);
-  expect(result.htmlParts.has("first.html")).toBe(true);
-  expect(result.htmlParts.has(page.path)).toBe(false);
-  expect(result.sourceIds.has(page.path)).toBe(false);
-  const content = JSON.parse(result.sourceBlobs.get(page.path) ?? "null");
-  expect(content.lines).toHaveLength(1);
-  expect(content).not.toHaveProperty("parts");
+  expect(events.slice(events.indexOf("first.md"))).toEqual(["first.md", "put", "later.html", "put"]);
+  expect(stored("first.md").parts).toHaveLength(1);
+  // A rendered row at the same path with different bytes gives no exemption.
+  expect(stored("later.html")).not.toHaveProperty("parts");
+  expect(htmlParts).toMatchObject({ count: 1, exhausted: true });
 });
 
-test("HTML source parts spend the remaining import budget in manifest order", async () => {
-  const imported = { count: 0, exhausted: false, limit: 1 };
-  const files = input.files.slice(0, 2).map((file) => ({
-    ...file,
-    path: file.path.replace(".md", ".html"),
-    view: "source" as const,
-  }));
-  const result = await renderRevision(
-    { ...input, files },
-    async (work) => {
-      if (work.kind === "writeup") return { kind: "writeup", ...serializeRendered({ sections: [] }) };
-      return executeWork(work.kind === "source" ? { ...work, highlight: false } : work);
-    },
-    async () => new TextEncoder().encode("<p>C</p>").buffer,
-    async () => new ArrayBuffer(0),
-    async (bytes) => bytes.toString("utf8"),
-    undefined,
-    undefined,
-    { htmlParts: imported },
-  );
-  expect(result.unrendered).toEqual([]);
-  expect(result.count).toBe(1);
-  expect([...result.sourceIds.keys()]).toEqual(["a.html"]);
-  expect(JSON.parse(result.sourceBlobs.get("a.html") ?? "null").parts).toHaveLength(1);
-  expect(JSON.parse(result.sourceBlobs.get("b.html") ?? "null")).toEqual({
-    language: "text",
-    lines: [[{ text: "<p>C</p>" }]],
-  });
-  expect(imported).toEqual({ count: 1, exhausted: true, limit: 1 });
+test.each(["kept", "dropped"])("HTML source follows its %s rendered twin without a second charge", async (decision) => {
+  const page = { path: "page.html", text: "<p>A</p><p>B</p>" };
+  const htmlParts = { count: 0, exhausted: false, limit: decision === "kept" ? 2 : 1 };
+  const { result, stored, jobs } = await renderDocs([{ ...page, view: "source" }, page], { htmlParts });
+  if (decision === "kept") {
+    expect(result.htmlParts.get(page.path)).toHaveLength(2);
+    expect(stored(page.path).parts).toHaveLength(2);
+    expect(htmlParts).toMatchObject({ count: 2, exhausted: false });
+  } else {
+    expect(result.htmlParts.has(page.path)).toBe(false);
+    expect(stored(page.path)).not.toHaveProperty("parts");
+    expect(jobs[0]?.parts).toBeUndefined();
+    expect(htmlParts).toMatchObject({ count: 0, exhausted: true });
+  }
+});
+
+test("cached HTML source aliases charge per row and store only lines after overflow", async () => {
+  const docs = ["a.html", "b.html", "c.html"].map((path) => ({ path, text: "<p>A</p>", view: "source" as const }));
+  const htmlParts = { count: 0, exhausted: false, limit: 2 };
+  const { result, stored, jobs } = await renderDocs(docs, { htmlParts });
+  expect(jobs).toHaveLength(1);
+  expect([...result.sourceHashes.keys()]).toEqual(["a.html", "b.html"]);
+  expect(stored("b.html")).toEqual(stored("a.html"));
+  expect(stored("c.html")).toEqual({ language: "text", lines: [[{ text: "<p>A</p>" }]] });
+  expect(htmlParts).toMatchObject({ count: 2, exhausted: true });
+});
+
+test("the largest stored source part uses at most 55 JSON bytes including its separator", async () => {
+  const { LIMITS: limits } = await vi.importActual<typeof import("@recense/contract")>("@recense/contract");
+  const { stored } = await renderDocs([{ path: "a.md", text: "A", view: "source" }]);
+  const count = Math.max(limits.htmlPartsPerRevision, limits.blocksPerRevision, limits.htmlPartsPerDoc);
+  const part = {
+    ...stored("a.md").parts[0],
+    hash: `ffffffff-${count}`,
+    start: limits.sourceLinesPerRevision,
+    end: limits.sourceLinesPerRevision,
+  };
+  expect(Buffer.byteLength(JSON.stringify(part)) + 1).toBeLessThanOrEqual(55);
 });
 
 test.each([

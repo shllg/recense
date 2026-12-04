@@ -52,11 +52,11 @@ import {
 import { type ImageSize, imageSize } from "./image-size.ts";
 import { matchNoteQuotes, type QuoteMatch } from "./note-quotes.ts";
 import {
+  changedSourceIds,
   renderSourceWork,
-  type SourceHistoryWork,
+  type SourceHistory,
   type SourceResult,
   type SourceWork,
-  sourceComparison,
 } from "./source-work.ts";
 
 /** One comment's rendered HTML is at most this many characters; a larger one is null. */
@@ -77,7 +77,6 @@ export type Work =
       reveal: DownloadDiffReveal[];
     }
   | SourceWork
-  | SourceHistoryWork
   | { kind: "doc-images"; bytes: ArrayBuffer }
   | { kind: "image-sizes"; heads: [string, ArrayBuffer][] }
   | {
@@ -116,7 +115,12 @@ export type Work =
   | { kind: "resection"; path: string; bytes: ArrayBuffer; terms?: GlossaryTerm[] }
   | { kind: "comment-md"; bodies: string[]; repoUrl?: string }
   | { kind: "code-colours"; page: string }
-  | { kind: "changed"; previous: { format: "writeup" | "doc" | "ids"; bytes: ArrayBuffer }[]; next: ArrayBuffer[] }
+  | {
+      kind: "changed";
+      previous: { format: "writeup" | "doc" | "ids" | "fallback"; bytes: ArrayBuffer }[];
+      next: ArrayBuffer[];
+      sources?: SourceHistory;
+    }
   | {
       kind: "place";
       writeup: string | null;
@@ -235,7 +239,6 @@ export const executeWork: Executor = async (work) => {
       }),
     };
   if (work.kind === "source") return renderSourceWork(work, packIds);
-  if (work.kind === "source-history") return executeWork(await sourceComparison(work, packIds));
   if (work.kind === "doc-images") return { kind: "doc-images", ...markdownImageReferences(decode(work.bytes)) };
   if (work.kind === "image-sizes") return { kind: "image-sizes", sizes: [...readImageSizes(work.heads)] };
   if (work.kind === "doc-metadata") {
@@ -363,11 +366,15 @@ export const executeWork: Executor = async (work) => {
   if (work.kind === "changed") {
     const seen = new Set<string>();
     for (const blob of work.previous) {
+      if (blob.format === "fallback") continue;
       if (blob.format === "ids") {
         for (const id of decode(blob.bytes).split("\n")) if (id) seen.add(id);
       } else for (const block of parse(blob.bytes, blob.format)) seen.add(block.id);
     }
-    const changed: string[] = [];
+    const changed = work.sources ? await changedSourceIds(work.sources, seen) : [];
+    // A previous HTML row without parts suppresses marks only in the rendered view.
+    for (const blob of work.previous)
+      if (blob.format === "fallback") for (const id of decode(blob.bytes).split("\n")) seen.add(id);
     for (const packed of work.next)
       for (const id of decode(packed).split("\n"))
         if (id && !seen.has(id)) {

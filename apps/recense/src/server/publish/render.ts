@@ -27,9 +27,7 @@ import {
   type HtmlPartBudget,
   sourceCacheKey,
   sourceRenderer,
-  storeSourceParts,
 } from "./source-render.ts";
-import type { SourceResult } from "./source-work.ts";
 import type { DocMetadata, Executor, RenderedBytes } from "./work.ts";
 
 export type { HtmlPartBudget } from "./source-render.ts";
@@ -67,6 +65,7 @@ export async function renderRevision(
   const sourceBlobs = new Map<string, string>();
   const metadata = new Map<string, DocMetadata>();
   const htmlParts = new Map<string, string[]>();
+  const renderedInputs = new Map<string, string | null>();
   const metadataCache = new Map<string, DocMetadata>();
   const failedMetadata = new Set<string>();
   const unrendered: string[] = [];
@@ -77,6 +76,7 @@ export async function renderRevision(
     checkPublishSignal(signal);
     if (file.role !== "doc") continue;
     const source = docViewOf(file) === "source";
+    if (!source) renderedInputs.set(file.path, file.newBlob);
     const format = isRenderedHtmlDoc(file) ? "html" : "markdown";
     const media = mediaByDoc.get(file.path);
     // Exhaustion never resets within this call, so the cache key need not include the parts request.
@@ -268,8 +268,8 @@ export async function renderRevision(
     }
   };
   const sourceCounts = new Map<string, { lines: number; bytes: number }>();
-  const pendingParts = new Map<string, SourceResult>();
-  const sourceCache = new Map<string, { blob: string; bytes: number } | null>();
+  const sourceHashes = new Map<string, ArrayBuffer>();
+  const sourceCache = new Map<string, { blob: string; linesBytes: number; count: number; ids: ArrayBuffer } | null>();
   const renderSource = sourceRenderer(execute, read, { docs, repoUrl: input.repoUrl, mediaByDoc, imageSizes, signal });
   let sourceLines = 0;
   let sourceBytes = 0;
@@ -284,6 +284,7 @@ export async function renderRevision(
         continue;
       }
       let key: string | undefined;
+      let chargedParts = 0;
       try {
         let content: ArrayBuffer | undefined;
         let size = sourceCounts.get(file.newBlob);
@@ -307,8 +308,15 @@ export async function renderRevision(
           language !== "text" &&
           size.bytes <= HIGHLIGHT_SOURCE_BYTES &&
           highlightBytes + size.bytes <= HIGHLIGHT_SOURCE_REVISION_BYTES;
-        key = sourceCacheKey(file.path, language, file.newBlob, highlight);
-        let shared = sourceCache.get(key);
+        const twin = renderedInputs.get(file.path) === file.newBlob;
+        let maxCount: number | undefined;
+        if (language === "md" || language === "html") {
+          if (twin) maxCount = language === "html" ? htmlParts.get(file.path)?.length : LIMITS.htmlPartsPerRevision;
+          else if (!htmlPartBudgets.some((budget) => budget.exhausted))
+            maxCount = Math.min(...htmlPartBudgets.map((budget) => budget.limit - budget.count));
+        }
+        key = sourceCacheKey(file.path, language, file.newBlob, highlight, maxCount !== undefined);
+        const shared = sourceCache.get(key);
         if (shared === null) {
           unrendered.push(file.path);
           continue;
@@ -316,29 +324,40 @@ export async function renderRevision(
         // Charge before dispatch: failed/timed-out work consumes the budget too.
         // Successful aliases still count per row, even when reusing cached tokens.
         if (highlight) highlightBytes += size.bytes;
-        const result = shared ? undefined : await renderSource(file.path, file.newBlob, highlight, content);
-        const renderedSize = shared?.bytes ?? result?.linesBytes ?? 0;
-        onRendered?.(renderedSize);
-        if (bytes + renderedSize > LIMITS.renderedBytesPerRevision) {
+        const output = shared ?? (await renderSource(file.path, file.newBlob, highlight, maxCount, content));
+        onRendered?.(output.linesBytes);
+        if (bytes + output.linesBytes > LIMITS.renderedBytesPerRevision) {
           exhausted = true;
           unrendered.push(file.path);
           continue;
         }
-        bytes += renderedSize;
+        bytes += output.linesBytes;
         sourceLines += size.lines;
         sourceBytes += size.bytes;
         await yieldToLoop("publish-render");
         checkPublishSignal(signal);
-        if (result && result.bytes.byteLength > result.linesBytes) {
-          pendingParts.set(file.path, result);
-          continue;
+        const keep = maxCount !== undefined && (twin || chargeHtmlPartCount(htmlPartBudgets, output.count));
+        if (keep && !twin) chargedParts = output.count;
+        let blob: string;
+        if ("blob" in output && (keep || !output.ids.byteLength)) blob = output.blob;
+        else {
+          const json = Buffer.from("blob" in output ? await read(output.blob) : output.bytes);
+          // On overflow the worker returns lines alone. A cached alias may still include parts.
+          const stored = keep ? json : json.subarray(0, output.linesBytes);
+          if (stored.length < json.length) stored[stored.length - 1] = 0x7d;
+          blob = await put(stored);
         }
-        if (!shared && result) {
-          shared = { blob: await put(Buffer.from(result.bytes)), bytes: renderedSize };
-          sourceCache.set(key, shared);
-        }
-        if (shared) sourceBlobs.set(file.path, shared.blob);
+        sourceBlobs.set(file.path, blob);
+        if (keep && output.ids.byteLength) sourceHashes.set(file.path, output.ids);
+        if (!keep) key = sourceCacheKey(file.path, language, file.newBlob, highlight, false);
+        sourceCache.set(key, {
+          blob,
+          linesBytes: output.linesBytes,
+          count: keep ? output.count : 0,
+          ids: keep ? output.ids : new ArrayBuffer(0),
+        });
       } catch (error) {
+        for (const budget of htmlPartBudgets) budget.count -= chargedParts;
         checkPublishSignal(signal);
         if (error instanceof ApiError) throw error;
         if (key) sourceCache.set(key, null);
@@ -415,22 +434,14 @@ export async function renderRevision(
     }
     ids.push(result.ids);
   }
-  const budget = { count, bytes };
-  const sourceIds = await storeSourceParts(pendingParts, budget, htmlPartBudgets, {
-    put,
-    sourceBlobs,
-    unrendered,
-    onRendered,
-    signal,
-  });
   return {
     ids,
-    sourceIds,
+    sourceHashes,
     htmlParts,
     renderedBlob,
     sourceBlob,
     docBlobs,
-    count: budget.count,
+    count,
     unrendered,
     unlistedMedia,
     unmatchedQuotes,

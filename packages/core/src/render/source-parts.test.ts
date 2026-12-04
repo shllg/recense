@@ -88,6 +88,18 @@ test("pieces of a tight list item stop at each side of its Mermaid fence", async
   expect(parts.map((part) => prefix + part.hash)).toEqual(blocks.map((block) => block.id));
 });
 
+test.each(["tight", "loose"])("the %s list piece after a Mermaid fence includes its leading text", async (list) => {
+  const item = "- Before\n  ```mermaid\n  graph TD\n  A-->B\n  ```\n  After\n  with *emph* here\n- Next";
+  const parts = await markdownSourceParts(list === "loose" ? `${item}\n\n- Last` : item, "steps.md");
+  expect(parts.map(({ start, end }) => [start, end])).toEqual([
+    [1, 1],
+    [2, 5],
+    [6, 7],
+    [8, 8],
+    ...(list === "loose" ? [[10, 10]] : []),
+  ]);
+});
+
 test("a raw HTML text part excludes leading and trailing whitespace lines", async () => {
   const parts = await markdownSourceParts("<div>\n<p>Fixed.</p>\nTrailing text.\n</div>", "notes.md");
   expect(parts).toEqual([

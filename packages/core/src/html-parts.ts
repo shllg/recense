@@ -5,7 +5,7 @@ import { HTML_PART_TAGS, omittedHtmlTags as omitted } from "./html-rules.ts";
 import { htmlPart, parseDocHtml } from "./place/html.ts";
 import { blockHash } from "./render/hash.ts";
 import { normalizeText } from "./render/normalize.ts";
-import { type SourcePart, sourceLineAt } from "./source-lines.ts";
+import { type SourcePart, SourcePartOverflow, sourceLineAt } from "./source-lines.ts";
 
 export { HTML_PART_TAGS } from "./html-rules.ts";
 
@@ -67,7 +67,10 @@ export async function htmlPartHashes(tree: DefaultTreeAdapterTypes.Document | nu
   return hashes;
 }
 
-export async function htmlSourceParts(published: string): Promise<SourcePart[]> {
+export async function htmlSourceParts(
+  published: string,
+  maxCount: number = LIMITS.htmlPartsPerDoc,
+): Promise<SourcePart[]> {
   const source = stripHtmlLook(published);
   const removed = published.length - source.length;
   const at = removed ? htmlLookInsertAt(published) : Infinity;
@@ -76,10 +79,13 @@ export async function htmlSourceParts(published: string): Promise<SourcePart[]> 
   const tree = parseDocHtml(source, undefined, true);
   if (!tree) throw new Error("HTML source has no usable tree");
   const parts: SourcePart[] = [];
+  let count = 0;
   for await (const { hash, element } of hashedParts(tree)) {
+    if (++count > maxCount) continue;
     const loc = element.sourceCodeLocation;
     if (!loc) throw new Error("HTML part has no source location");
     parts.push({ hash, start: originalLine(loc.startOffset), end: originalLine(loc.endOffset - 1) });
   }
+  if (count > maxCount) throw new SourcePartOverflow(count);
   return parts;
 }

@@ -7,12 +7,15 @@ import {
   RevisionView,
   ThreadCreated,
 } from "@recense/contract";
+import { blockHash } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { snapshot } from "../../cli/attach/bundle.ts";
 import { files, revisions } from "../../db/schema.ts";
+import { prepareImport } from "../import/prepare.ts";
 import { mailboxFixture } from "../mailbox/test-support.ts";
 import { WorkTimeout } from "../publish/executor.ts";
+import { sourceIdPrefix } from "../publish/source-parts.ts";
 import { executeWork } from "../publish/work.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
@@ -101,13 +104,12 @@ it.each([false, true])("tracks the changed paragraph across publishes (also rend
   expect((await publish(entries("after"))).status).toBe(200);
   const revision = await view(first.reviewId, 2);
   expect(revision.docs.at(-1)).toMatchObject({ kind: "source", changes: [{ start: 3, end: 4, revision: 2 }] });
-  expect(revision.changedBlocks).toHaveLength(1);
   if (both) {
     const rendered = revision.docs[0];
     if (rendered?.kind !== "markdown") throw new Error("Missing rendered document");
     const paragraph = rendered.blocks.find((block) => block.text.includes("after"));
     expect(revision.changedBlocks).toEqual([{ blockId: paragraph?.id, revision: 2 }]);
-  }
+  } else expect(revision.changedBlocks).toEqual([]);
 });
 
 it.each([false, true])("tracks changes after a source parts timeout (also rendered: %s)", async (both) => {
@@ -139,12 +141,9 @@ it.each([false, true])("tracks changes after a source parts timeout (also render
     const paragraph = rendered?.blocks.find((block) => block.text === "Later.");
     expect(upgraded.changedBlocks).toEqual([{ blockId: paragraph?.id, revision: 2 }]);
   } else expect(upgraded.changedBlocks).toEqual([]);
-  expect(upgraded.docs.at(-1)).toHaveProperty("changes", both ? [{ start: 3, end: 3, revision: 2 }] : []);
+  expect(upgraded.docs.at(-1)).toHaveProperty("changes", []);
   expect((await publish(entries("Later.\n\nNew."))).status).toBe(200);
-  expect((await view(first.reviewId, 3)).docs.at(-1)).toHaveProperty("changes", [
-    ...(both ? [{ start: 3, end: 3, revision: 2 }] : []),
-    { start: 5, end: 5, revision: 3 },
-  ]);
+  expect((await view(first.reviewId, 3)).docs.at(-1)).toHaveProperty("changes", [{ start: 5, end: 5, revision: 3 }]);
 });
 
 it("keeps rendered change marks independent of different source content at the same path", async () => {
@@ -170,6 +169,67 @@ it("keeps rendered change marks independent of different source content at the s
   expect(await marks(true)).toEqual(renderedOnly);
 });
 
+it.each([
+  { name: "only rendered text changes", before: ["old", "new"], after: ["new", "new"], rendered: true, source: false },
+  { name: "a rendered twin is added", before: [null, "x"], after: ["x", "x"], rendered: true, source: false },
+  { name: "only source text changes", before: ["x", "y"], after: ["x", "x"], rendered: false, source: true },
+  { name: "rendered switches to source", before: ["x", null], after: [null, "x"], rendered: false, source: false },
+])("compares each view with its own baseline when $name", async ({ before, after, rendered, source }) => {
+  const entries = ([renderedText, sourceText]: (string | null)[]) => [
+    ...(renderedText ? [{ path: "guide.md", text: renderedText }] : []),
+    ...(sourceText ? [{ path: "guide.md", text: sourceText, view: "source" as const }] : []),
+  ];
+  const first = PublishResponse.parse(await (await publish(entries(before))).json());
+  expect((await publish(entries(after))).status).toBe(200);
+  const revision = await view(first.reviewId, 2);
+  expect(revision.docs.find((doc) => doc.kind === "source")).toHaveProperty(
+    "changes",
+    source ? [{ start: 1, end: 1, revision: 2 }] : [],
+  );
+  const markdown = revision.docs.find((doc) => doc.kind === "markdown");
+  expect(revision.changedBlocks).toEqual(rendered ? [{ blockId: markdown?.blocks[0]?.id, revision: 2 }] : []);
+});
+
+it.each([
+  { name: "source only", twin: false, previousSource: false },
+  { name: "with a rendered twin", twin: true, previousSource: false },
+  { name: "with a previous source view", twin: true, previousSource: true },
+])("publish and import compare source after HTML without parts ($name)", async ({ twin, previousSource }) => {
+  const path = "guide.html";
+  const before = { path, text: "<p>Original HTML</p>" };
+  const after = { path, text: "<p>Edited</p>" };
+  f.deps.publishExecutor = (work) => {
+    if (work.kind === "doc-metadata" && work.format === "html" && new TextDecoder().decode(work.bytes) === before.text)
+      throw new WorkTimeout();
+    return executeWork(work);
+  };
+  const earlier = previousSource ? [{ path, view: "source" as const, text: "<p>Original source</p>" }] : [];
+  const first = PublishResponse.parse(await (await publish([...earlier, before])).json());
+  const htmlRows = await f.db.read((q) =>
+    q
+      .select({ parts: files.parts })
+      .from(files)
+      .where(and(eq(files.ownerId, f.ownerId), eq(files.path, path), eq(files.mediaType, "text/html"))),
+  );
+  expect(htmlRows).toEqual([{ parts: null }]);
+  expect((await publish([...(twin ? [after] : []), { ...after, view: "source" }])).status).toBe(200);
+  const revision = await view(first.reviewId, 2);
+  expect(revision.docs.find((doc) => doc.kind === "source")).toHaveProperty(
+    "changes",
+    previousSource ? [{ start: 1, end: 1, revision: 2 }] : [],
+  );
+
+  const exported = await f.db.query((q) =>
+    snapshot(q, f.ownerId, f.instanceId, first.reviewId, "https://hub.example", Date.now(), false),
+  );
+  if (exported.kind !== "bundle") throw new Error("Missing export");
+  const imported = await prepareImport(f.ownerId, exported.bundle, f.deps);
+  f.deps.blobs.release(imported.holds);
+  expect(imported.changedBlocks.map(({ blockId }) => blockId)).toEqual(
+    previousSource ? [(await sourceIdPrefix(path)) + (await blockHash("Edited"))] : [],
+  );
+});
+
 it("keeps an unchanged paragraph between changed footnotes outside the source marks", async () => {
   const entries = (word: string) => [
     {
@@ -191,8 +251,10 @@ it("keeps identities for both source paths when the published bytes are shared",
   const first = PublishResponse.parse(await (await publish(entries("Fixed.\n\nBefore."))).json());
   expect((await publish(entries("Fixed.\n\nAfter."))).status).toBe(200);
   const revision = await view(first.reviewId, 2);
-  expect(revision.changedBlocks).toHaveLength(2);
+  expect(revision.changedBlocks).toEqual([]);
   for (const doc of revision.docs) expect(doc).toHaveProperty("changes", [{ start: 3, end: 3, revision: 2 }]);
+  expect((await publish([])).status).toBe(200);
+  expect((await view(first.reviewId, 3)).changedBlocks).toEqual([]);
 });
 
 it("merges consecutive changed HTML parts and gives nested overlapping ranges the newest revision", async () => {
@@ -366,6 +428,11 @@ it("export/import round-trips both doc views and a source-lines thread across re
     if (rendered?.kind !== "markdown") throw new Error("Missing rendered document");
     const paragraph = rendered.blocks.find((block) => block.text === "selected");
     expect(revision.changedBlocks).toContainEqual({ blockId: paragraph?.id, revision: 2 });
+    const original = await view(first.reviewId, 2);
+    expect(revision.changedBlocks).toEqual(original.changedBlocks);
+    expect(revision.docs.filter((doc) => doc.kind === "source")).toEqual(
+      original.docs.filter((doc) => doc.kind === "source"),
+    );
     expect(revision.docs[2]).toHaveProperty("changes", [{ start: 3, end: 3, revision: 2 }]);
     expect(revision.files.map((file) => file.view)).toEqual([undefined, "source", "source"]);
     expect(revision.threads[0]?.target.kind).toBe("source-lines");

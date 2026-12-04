@@ -6,10 +6,10 @@ import { markdownProcessor } from "./render/markdown.ts";
 import type { MediaSize } from "./render/sanitize.ts";
 import { sourcePartCollector } from "./render/source-positions.ts";
 import { prepareTables } from "./render/tables.ts";
-import type { SourcePart } from "./source-lines.ts";
+import { type SourcePart, SourcePartOverflow } from "./source-lines.ts";
 
 export { htmlSourceParts } from "./html-parts.ts";
-export type { SourcePart } from "./source-lines.ts";
+export { type SourcePart, SourcePartOverflow } from "./source-lines.ts";
 
 export async function markdownSourceParts(
   markdown: string,
@@ -40,11 +40,12 @@ export async function markdownSourceParts(
   const tree = await processor.run(processor.parse(source), { value: source, data });
   data.restoreFences?.();
   const parts: SourcePart[] = [];
+  const maxCount = options.maxCount ?? LIMITS.htmlPartsPerRevision;
+  let count = 0;
   const collect = sourcePartCollector(
     {
       parts,
-      maxCount: options.maxCount ?? LIMITS.blocksPerRevision,
-      maxBytes: options.maxBytes ?? LIMITS.renderedBytesPerRevision,
+      maxBytes: options.maxBytes,
     },
     source,
     replaced,
@@ -54,7 +55,10 @@ export async function markdownSourceParts(
     `doc-${await blockHash(path)}`,
     (node) => processor.stringify(node.type === "root" ? node : { type: "root", children: [node] }),
     undefined,
-    collect,
+    (hash, node, block) => {
+      if (++count <= maxCount) collect(hash, node, block);
+    },
   );
+  if (count > maxCount) throw new SourcePartOverflow(count);
   return parts;
 }

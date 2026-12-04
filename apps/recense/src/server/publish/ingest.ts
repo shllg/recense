@@ -40,7 +40,6 @@ import { fileMediaType } from "./media.ts";
 import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
 import { renderRevision } from "./render.ts";
-import { type PreviousSource, withSourceHistory } from "./source-work.ts";
 import { revisionTransition } from "./transitions.ts";
 import { type Executor, packIds, previousHtmlIds, type SharedSides, type Work, type WorkLast } from "./work.ts";
 
@@ -475,42 +474,39 @@ async function computePublish(
     }
     let changedBytes: ArrayBuffer | undefined;
     if (previous) {
-      const previousSources: PreviousSource[] = [];
+      const previousSources = new Map<string, ArrayBuffer | undefined>();
       const previousBlobs: Extract<Work, { kind: "changed" }>["previous"] = [];
       if (writeup) previousBlobs.push({ format: "writeup", bytes: await read(writeup.renderedBlob) });
       for (const file of getFiles(previous.id)) {
         if (file.renderedBlob && file.mediaType === "text/markdown")
           previousBlobs.push({ format: "doc", bytes: await read(file.renderedBlob) });
-        if (
-          file.role === "doc" &&
-          file.mediaType === "text/plain" &&
-          file.renderedBlob &&
-          prepared.sourceIds.size > 0 &&
-          docViewOf({ path: file.path }) === "rendered"
-        )
-          previousSources.push({ path: file.path, bytes: await read(file.renderedBlob) });
+        if (file.role === "doc" && file.mediaType === "text/plain" && prepared.sourceHashes.has(file.path))
+          previousSources.set(
+            file.path,
+            file.renderedBlob ? await read(file.renderedBlob).catch(() => undefined) : undefined,
+          );
         if (file.role === "doc" && file.mediaType === "text/html") {
+          if (file.parts === null && prepared.sourceHashes.has(file.path) && !previousSources.has(file.path))
+            previousSources.set(file.path, undefined);
           const prefix = `doc-${await blockHash(file.path)}-`;
           const previousIds = file.parts !== null ? file.parts.map((hash) => `${prefix}${hash}`) : undefined;
           previousBlobs.push({
-            format: "ids",
+            format: previousIds ? "ids" : "fallback",
             bytes: packIds(previousHtmlIds([[file.path, previousIds]], prepared.htmlParts)),
           });
         }
       }
       // Rendering survives retries. Copy only the packed IDs before transferring them;
       // previous rendered bytes are read fresh from the current snapshot each attempt.
-      const changed = await execute(
-        withSourceHistory(
-          {
-            kind: "changed",
-            previous: previousBlobs,
-            next: [...ids.map((bytes) => bytes.slice(0)), packIds([...prepared.htmlParts.values()].flat())],
-          },
-          previousSources,
-          new Map(Array.from(prepared.sourceIds, ([path, bytes]) => [path, bytes.slice(0)])),
-        ),
-      );
+      const changed = await execute({
+        kind: "changed",
+        previous: previousBlobs,
+        next: [...ids.map((bytes) => bytes.slice(0)), packIds([...prepared.htmlParts.values()].flat())],
+        sources: {
+          previous: previousSources,
+          next: new Map(Array.from(prepared.sourceHashes, ([path, bytes]) => [path, bytes.slice(0)])),
+        },
+      });
       if (changed.kind !== "changed") throw new Error("wrong result");
       changedBytes = changed.bytes;
     }
