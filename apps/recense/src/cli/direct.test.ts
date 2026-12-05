@@ -305,11 +305,11 @@ test("two direct waits claim a later reviewer Send only once and clear their wai
       .status,
   ).toBe(201);
   const results = await advanceWhilePaused(Promise.all([first, second]), pauses);
-  expect(results.map((value) => value.kind).sort()).toEqual(["go", "pending"]);
-  for (const value of results) await deliverFeedback(f.stateDir, target, value, f.output().io);
+  expect(results.map(({ result }) => result.kind).sort()).toEqual(["go", "pending"]);
+  for (const delivery of results) await deliverFeedback(f.stateDir, delivery.target, delivery.result, f.output().io);
   expect(await rows()).toEqual([]);
   expect(InboxList.parse(await (await server.request("/reviews")).json()).items[0]?.agentWaiting).toBe(false);
-  expect(await takeFeedback(f.stateDir, target, result.reviewId, 0)).toMatchObject({ kind: "pending" });
+  expect((await takeFeedback(f.stateDir, target, result.reviewId, 0)).result).toMatchObject({ kind: "pending" });
 });
 
 test("failed stdout leaves a lease unconfirmed and expired feedback is offered again", async () => {
@@ -326,7 +326,7 @@ test("failed stdout leaves a lease unconfirmed and expired feedback is offered a
     await server.db.read((q) => q.values(sql`select confirmed_at from deliveries where owner_id = ${server.ownerId}`)),
   ).toEqual([[null]]);
   await server.db.query((q) => q.run(sql`update deliveries set lease_until = 0 where owner_id = ${server.ownerId}`));
-  expect(await takeFeedback(f.stateDir, await resolveTarget(f.stateDir), result.reviewId, 0)).toMatchObject({
+  expect((await takeFeedback(f.stateDir, await resolveTarget(f.stateDir), result.reviewId, 0)).result).toMatchObject({
     kind: "approve",
   });
 });
@@ -383,7 +383,7 @@ test("a direct byte-budget error keeps the Send queued and deletes the waiter", 
   expect(
     await server.db.read((q) => q.values(sql`select delivery_id from sends where owner_id = ${server.ownerId}`)),
   ).toEqual([[null]]);
-  expect(await takeFeedback(f.stateDir, await resolveTarget(f.stateDir), result.reviewId, 0)).toMatchObject({
+  expect((await takeFeedback(f.stateDir, await resolveTarget(f.stateDir), result.reviewId, 0)).result).toMatchObject({
     kind: "go",
     comments: [{}, {}],
   });
@@ -545,10 +545,11 @@ test("a listening server started after a direct wait records the claimed Send th
   const pauses = trackPauses(pauseModule);
   const wait = takeFeedback(f.stateDir, target, result.reviewId, 3, {
     signal: controller.signal,
-  }).catch((error: unknown) => error);
+  });
+  const drained = wait.catch(() => {});
   onTestFinished(async () => {
     controller.abort();
-    await wait;
+    await drained;
   });
   try {
     await untilReal("the waiter row", async () =>
@@ -567,8 +568,8 @@ test("a listening server started after a direct wait records the claimed Send th
     });
     expect(response.status).toBe(201);
     const delivery = await advanceWhilePaused(wait, pauses);
-    expect(delivery).toMatchObject({ kind: "go" });
-    await deliverFeedback(f.stateDir, target, WaitResult.parse(delivery), f.output().io);
+    expect(delivery.result).toMatchObject({ kind: "go" });
+    await deliverFeedback(f.stateDir, delivery.target, delivery.result, f.output().io);
     expect(
       await reviewer.db.read((q) =>
         q.values(sql`select confirmed_at from deliveries where owner_id = ${reviewer.ownerId}`),
@@ -576,6 +577,6 @@ test("a listening server started after a direct wait records the claimed Send th
     ).toEqual([[expect.any(Number)]]);
   } finally {
     controller.abort();
-    await wait;
+    await drained;
   }
 });

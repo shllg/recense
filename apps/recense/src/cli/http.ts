@@ -6,8 +6,8 @@ import { StateDirModeError, StateFolderWriteError, stateFolderWritable, TokenFil
 import { clientHeaders } from "./client-headers.ts";
 import { CliError } from "./error.ts";
 import { escapeJson, escapeReference, quoteShellArgument } from "./escape.ts";
-import { discover } from "./server-client.ts";
-import type { Target } from "./target.ts";
+import { connectionDenied, discoverCapabilities, localAuthenticationFailure } from "./server-client.ts";
+import type { HttpTarget, Target } from "./target.ts";
 
 export { CliError } from "./error.ts";
 
@@ -25,15 +25,28 @@ export const sandboxHint =
 
 export class CliUsageError extends CliError {}
 export class CliConnectionError extends CliError {}
+
+const serverLosses = new WeakSet<CliError>();
+function requestError(error: CliError, serverLost: boolean): CliError {
+  if (serverLost) serverLosses.add(error);
+  return error;
+}
+export function isServerLost(error: unknown): boolean {
+  return error instanceof CliError && serverLosses.has(error);
+}
+
+function causeCode(error: unknown): string | undefined {
+  return error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined)?.code : undefined;
+}
+
 function hubUnanswered(url: string): string {
   return `the hub at ${url} did not answer. The request may have reached it; check before trying again.`;
 }
 export function hubFailure(url: string, error?: unknown, signal?: AbortSignal, stateDir?: string): CliError {
-  const cause = error instanceof Error ? (error.cause as { code?: string } | undefined) : undefined;
   const reason =
     signal?.aborted || (error instanceof Error && error.name === "TimeoutError")
       ? "timed out"
-      : cause?.code === "ECONNREFUSED"
+      : causeCode(error) === "ECONNREFUSED"
         ? "connection refused"
         : "connection failed";
   return hubFailureReason(url, reason, stateDir);
@@ -140,6 +153,33 @@ async function readReplyJson(response: Response): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
 }
 
+function unreadableReply(
+  error: unknown,
+  target: HttpTarget,
+  method: string,
+  path: string,
+  status: number,
+  signal: AbortSignal,
+): CliError {
+  const publish = path === "/publish" && status === 200;
+  const hubWrite = target.via === "hub" && !["GET", "HEAD"].includes(method);
+  if (error instanceof ReplyTooLarge) {
+    if (publish) return new CliError(publishAnswerIncomplete);
+    if (hubWrite) return new CliUnansweredError(target.url, status);
+    return new CliHttpError(
+      status,
+      `the recense server's answer was larger than ${MAX_REPLY_BYTES / (1024 * 1024)} MiB.`,
+    );
+  }
+  if (hubWrite && !(error instanceof SyntaxError) && !(status >= 400 && status < 500))
+    return new CliUnansweredError(target.url, status);
+  if (publish)
+    return new CliError(
+      signal.aborted ? "the server's answer timed out; the revision may have been published" : publishAnswerIncomplete,
+    );
+  return new CliHttpError(status, "The recense server returned an invalid response.");
+}
+
 export async function apiRequest(
   stateDir: string,
   target: Target,
@@ -161,9 +201,9 @@ export async function apiRequest(
   opts.signal?.throwIfAborted();
   if (
     target.via === "local" &&
-    !(opts.verifyLocal ? await opts.verifyLocal() : await discover(stateDir, 5000, target.url))
+    !(opts.verifyLocal ? await opts.verifyLocal() : await discoverCapabilities(stateDir, 5000, target.url, "fail"))
   )
-    throw new CliError("Could not authenticate the recense server.");
+    throw requestError(new CliError(localAuthenticationFailure), true);
   opts.signal?.throwIfAborted();
   let response: Response;
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? 5000);
@@ -186,8 +226,9 @@ export async function apiRequest(
         : { body: new Uint8Array(opts.raw) }),
     });
   } catch (error) {
-    const cause = error instanceof Error ? (error.cause as { code?: string } | undefined) : undefined;
-    const unconnected = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"].includes(cause?.code ?? "");
+    const code = causeCode(error);
+    const lost = !connectionDenied(error);
+    const unconnected = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"].includes(code ?? "");
     // Fetch has no connection callback. Once it settles, exclude only proven
     // pre-connection failures; cancellation and every other failure may have sent.
     if (!unconnected) opts.onSend?.();
@@ -195,16 +236,17 @@ export async function apiRequest(
     if (target.via === "hub") {
       if (unconnected) {
         const failure = hubFailure(target.url, error, signal, stateDir);
-        throw new CliConnectionError(failure.message, failure.sandboxStateDir);
+        throw requestError(new CliConnectionError(failure.message, failure.sandboxStateDir), lost);
       }
-      if (!["GET", "HEAD"].includes(opts.method)) throw new CliUnansweredError(target.url);
-      throw hubFailure(target.url, error, signal, stateDir);
+      if (!["GET", "HEAD"].includes(opts.method)) throw requestError(new CliUnansweredError(target.url), lost);
+      throw requestError(hubFailure(target.url, error, signal, stateDir), lost);
     }
     if (path === "/publish" && signal.aborted)
-      throw new CliError("the server did not answer in time; nothing was published");
-    throw new CliError("Could not contact the recense server.");
+      throw requestError(new CliError("the server did not answer in time; nothing was published"), lost);
+    throw requestError(new CliError("Could not contact the recense server."), lost);
   }
   opts.onSend?.();
+  const gateway = target.via === "hub" && [502, 503, 504].includes(response.status);
   // Import reconciliation must distinguish a recense refusal from a gateway's
   // bare 401. Other commands retain the credential recovery diagnostic.
   if (response.status === 401 && target.via === "hub" && target.token && path !== "/import")
@@ -215,41 +257,22 @@ export async function apiRequest(
   if (opts.method === "HEAD") {
     if (response.ok) return true;
     if (response.status === 404 && opts.missingOk) return false;
-    throw new CliError("The recense request failed.");
+    throw requestError(new CliError("The recense request failed."), gateway);
   }
   let body: unknown;
   try {
     body = response.status === 204 ? null : await readReplyJson(response);
   } catch (error) {
     opts.signal?.throwIfAborted();
-    if (error instanceof ReplyTooLarge) {
-      if (path === "/publish" && response.status === 200) throw new CliError(publishAnswerIncomplete);
-      if (target.via === "hub" && !["GET", "HEAD"].includes(opts.method))
-        throw new CliUnansweredError(target.url, response.status);
-      throw new CliHttpError(
-        response.status,
-        `the recense server's answer was larger than ${MAX_REPLY_BYTES / (1024 * 1024)} MiB.`,
-      );
-    }
-    if (
-      target.via === "hub" &&
-      !["GET", "HEAD"].includes(opts.method) &&
-      !(error instanceof SyntaxError) &&
-      !(response.status >= 400 && response.status < 500)
-    )
-      throw new CliUnansweredError(target.url, response.status);
-    if (path === "/publish" && response.status === 200)
-      throw new CliError(
-        signal.aborted
-          ? "the server's answer timed out; the revision may have been published"
-          : publishAnswerIncomplete,
-      );
-    throw new CliHttpError(response.status, "The recense server returned an invalid response.");
+    const cut = !(error instanceof SyntaxError) && !(error instanceof ReplyTooLarge);
+    const lost = (gateway || (response.ok && cut)) && !connectionDenied(error);
+    throw requestError(unreadableReply(error, target, opts.method, path, response.status, signal), lost);
   }
   if (!response.ok) {
     const parsed = ErrorBody.safeParse(body);
-    if (parsed.success) throw new CliApiError(parsed.data.error.code, parsed.data.error.message, response.status);
-    throw new CliHttpError(response.status, "The recense request failed.");
+    if (parsed.success)
+      throw requestError(new CliApiError(parsed.data.error.code, parsed.data.error.message, response.status), gateway);
+    throw requestError(new CliHttpError(response.status, "The recense request failed."), gateway);
   }
   if (opts.successStatuses && !opts.successStatuses.includes(response.status))
     throw new CliHttpError(response.status, "The recense server returned an invalid response.");

@@ -1,7 +1,8 @@
 import { MAX_TAKE_WAIT_SECONDS, WaitResult } from "@recense/contract";
 import type { Io } from "../../main.ts";
+import { stateFolderWritable } from "../../state/files.ts";
 import { confirmDirect, takeDirect } from "../direct/index.ts";
-import { apiRequest, CliError, CliSignalExit, CliUsageError, jsonLine, printJson } from "../http.ts";
+import { apiRequest, CliError, CliSignalExit, CliUsageError, isServerLost, jsonLine, printJson } from "../http.ts";
 import { binnedError, deletedError, movedError } from "../moved.ts";
 import { pause } from "../pause.ts";
 import {
@@ -11,7 +12,12 @@ import {
   saveFeedback,
   verifySavedFeedback,
 } from "../save-feedback.ts";
-import { resolveTarget, type Target } from "../target.ts";
+import { discoverCapabilities } from "../server-client.ts";
+import { type HttpTarget, readAttachmentPair, resolveTarget, type Target } from "../target.ts";
+
+export const RETRY_FIRST_MS = 500;
+export const RETRY_CAP_MS = 10_000;
+export const LOCAL_GRACE_MS = 30_000;
 
 export const ReviewId = WaitResult.options[2].shape.reviewId;
 export const confirmWarning = "recense: Could not confirm receipt; the same feedback will be offered again.\n";
@@ -23,51 +29,124 @@ function parseFeedback(value: unknown, reviewId: string): WaitResult {
   return parsed.data;
 }
 
+function serverLost(error: unknown, target: HttpTarget, stateDir: string): boolean {
+  return (
+    isServerLost(error) &&
+    (target.via === "local" || new URL(target.url).protocol === "https:") &&
+    stateFolderWritable(stateDir)
+  );
+}
+
+function backoff(attempt: number): number {
+  const step = Math.min(RETRY_CAP_MS, RETRY_FIRST_MS * 2 ** attempt);
+  return step * (0.5 + Math.random() / 2);
+}
+
 export async function takeFeedback(
   stateDir: string,
   target: Target,
   reviewId: string,
   timeoutSeconds: number,
   options: { signal?: AbortSignal; progress?: (seconds: number) => Promise<void>; maxBytes?: number } = {},
-): Promise<WaitResult> {
+): Promise<{ result: WaitResult; target: Target }> {
+  const start = performance.now();
+  const deadline = start + timeoutSeconds * 1000;
+  const elapsedSeconds = () => Math.floor((performance.now() - start) / 1000);
+  let nextProgress = MAX_TAKE_WAIT_SECONDS;
+  const reportProgress = async () => {
+    const elapsed = elapsedSeconds();
+    if (elapsed < nextProgress) return;
+    nextProgress =
+      elapsed >= timeoutSeconds ? Infinity : elapsed - (elapsed % MAX_TAKE_WAIT_SECONDS) + MAX_TAKE_WAIT_SECONDS;
+    await options.progress?.(Math.min(elapsed, timeoutSeconds));
+  };
+  const direct = async (seconds: number, signal?: AbortSignal) => {
+    const answer = await takeDirect(stateDir, reviewId, seconds, {
+      ...options,
+      signal,
+      firstProgressAt: target.via === "direct" ? undefined : start + nextProgress * 1000,
+      progress: reportProgress,
+    });
+    const result = parseFeedback(answer, reviewId);
+    if (result.kind === "pending") result.waitedSeconds = timeoutSeconds === 0 ? 0 : elapsedSeconds();
+    return { result, target: { via: "direct" as const } };
+  };
   try {
-    if (target.via === "direct")
-      return parseFeedback(await takeDirect(stateDir, reviewId, timeoutSeconds, options), reviewId);
-    const start = performance.now();
-    const deadline = start + timeoutSeconds * 1000;
+    if (target.via === "direct") return await direct(timeoutSeconds, options.signal);
+    let current = target;
+    let lostSince: number | undefined;
+    let lastLost: unknown;
+    let attempt = 0;
+    const checkHubAttachment = async () => {
+      const pair = await readAttachmentPair(stateDir).catch(() => null);
+      options.signal?.throwIfAborted();
+      if (!pair || pair.attachment.hubUrl !== current.url || pair.token !== current.token) throw lastLost;
+    };
+    const takeRound = async (waitSeconds: number) => {
+      const answer = await apiRequest(stateDir, current, `/reviews/${reviewId}/take`, {
+        method: "POST",
+        body: {
+          waitSeconds,
+          // This CLI parses the closed result, so a retired or snoozed review may answer with it.
+          accepts: ["closed"],
+          ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
+        },
+        timeoutMs: Math.ceil((waitSeconds + 10) * 1000),
+        signal: options.signal,
+      });
+      options.signal?.throwIfAborted();
+      return parseFeedback(answer, reviewId);
+    };
     do {
       options.signal?.throwIfAborted();
+      if (current.via === "local" && lostSince !== undefined) {
+        const found = await discoverCapabilities(stateDir, 5000, undefined, "fail");
+        if (found) current = { ...current, url: found.url };
+        else if (performance.now() - lostSince >= LOCAL_GRACE_MS) {
+          const remainingSeconds = (deadline - performance.now()) / 1000;
+          if (remainingSeconds <= 0) break;
+          if (options.signal) return await direct(remainingSeconds, options.signal);
+          return await withSignals((signal) => direct(remainingSeconds, signal));
+        }
+      } else if (current.via === "hub" && lastLost !== undefined) await checkHubAttachment();
       const roundStart = performance.now();
       const remaining = Math.max(0, (deadline - roundStart) / 1000);
       if (timeoutSeconds > 0 && remaining < 0.05) {
         await pause(remaining * 1000, options.signal);
+        await reportProgress();
         break;
       }
       const waitSeconds = Math.min(MAX_TAKE_WAIT_SECONDS, remaining);
-      const result = parseFeedback(
-        await apiRequest(stateDir, target, `/reviews/${reviewId}/take`, {
-          method: "POST",
-          body: {
-            waitSeconds,
-            // This CLI parses the closed result, so a retired or snoozed review may answer with it.
-            accepts: ["closed"],
-            ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
-          },
-          timeoutMs: Math.ceil((waitSeconds + 10) * 1000),
-          signal: options.signal,
-        }),
-        reviewId,
-      );
-      options.signal?.throwIfAborted();
-      if (result.kind !== "pending") return result;
+      let result: WaitResult;
+      try {
+        result = await takeRound(waitSeconds);
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (timeoutSeconds <= 0 || !serverLost(error, current, stateDir)) throw error;
+        lostSince ??= performance.now();
+        lastLost = error;
+        await reportProgress();
+        const now = performance.now();
+        const graceLeft = current.via === "local" ? lostSince + LOCAL_GRACE_MS - now : Infinity;
+        await pause(Math.min(backoff(attempt++), deadline - now, graceLeft > 0 ? graceLeft : Infinity), options.signal);
+        await reportProgress();
+        continue;
+      }
+      lostSince = undefined;
+      attempt = 0;
+      lastLost = undefined;
+      if (result.kind !== "pending") return { result, target: current };
       await pause(Math.min(deadline, roundStart + waitSeconds * 1000) - performance.now(), options.signal);
-      if (waitSeconds === MAX_TAKE_WAIT_SECONDS)
-        await options.progress?.(Math.floor((performance.now() - start) / 1000));
+      await reportProgress();
     } while (performance.now() < deadline);
+    if (current.via === "hub" && lastLost !== undefined) {
+      await checkHubAttachment();
+      const result = await takeRound(0);
+      if (result.kind !== "pending") return { result, target: current };
+    }
     return {
-      kind: "pending",
-      reviewId,
-      waitedSeconds: timeoutSeconds === 0 ? 0 : Math.floor((performance.now() - start) / 1000),
+      result: { kind: "pending", reviewId, waitedSeconds: timeoutSeconds === 0 ? 0 : elapsedSeconds() },
+      target: current,
     };
   } catch (error) {
     return deletedError(stateDir, error, reviewId, target.via === "hub" ? target.url : undefined)
@@ -196,11 +275,11 @@ export async function waitCommand(stateDir: string, args: string[], io: Io) {
   const folder = saveFolder ? await checkSaveFolder(saveFolder, stateDir) : undefined;
   try {
     const target = await resolveTarget(stateDir);
-    const result =
+    const delivery =
       target.via === "direct"
         ? await withSignals((signal) => takeFeedback(stateDir, target, reviewId, timeout, { signal }))
         : await takeFeedback(stateDir, target, reviewId, timeout);
-    await deliverFeedback(stateDir, target, result, io, undefined, folder);
+    await deliverFeedback(stateDir, delivery.target, delivery.result, io, undefined, folder);
   } finally {
     await folder?.handle.close().catch(() => {});
   }

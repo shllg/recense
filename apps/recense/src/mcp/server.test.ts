@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmod, rm } from "node:fs/promises";
+import { chmod, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -7,12 +7,17 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { MODE_LABELS } from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
+import * as pauses from "../cli/pause.ts";
 import { commandFixture, provenTestServer } from "../cli/test-support.ts";
 import { createToken } from "../server/auth/tokens.ts";
 import { mailboxFixture } from "../server/mailbox/test-support.ts";
 import { writeSecretFile } from "../state/files.ts";
+import { advanceWhilePaused, trackPauses } from "../test/advance-until-settled.ts";
 import { createMcpServer } from "./server.ts";
+
+vi.mock("../cli/pause.ts", async (original) => ({ ...(await original<typeof import("../cli/pause.ts")>()) }));
 
 async function connected(withServer = true) {
   const f = await commandFixture();
@@ -84,6 +89,48 @@ test("the default MCP wait returns pending after 50 seconds without a Send", asy
   const result = await f.client.callTool({ name: "wait_for_review", arguments: { reviewId } });
   expect(result.structuredContent).toEqual({ kind: "pending", reviewId, waitedSeconds: 50 });
   expect(rounds).toEqual([25, 25]);
+});
+
+test("MCP wait_for_review survives a dropped round and a refused round and confirms on the restarted server", async () => {
+  const f = await connected();
+  const record = join(f.dir, "server.json");
+  const original = JSON.parse(await readFile(record, "utf8"));
+  const newUrl = "http://127.0.0.1:3637";
+  const go = {
+    ...approve,
+    kind: "go",
+    sentOn: 1,
+    mode: "explain",
+    modeLabel: MODE_LABELS.explain,
+    instructions: [],
+    comments: [],
+    approvalSetAside: false,
+  };
+  const confirmed = Promise.withResolvers<string>();
+  let takes = 0;
+  f.setResponse(async (url) => {
+    if (String(url).endsWith("/confirm")) {
+      confirmed.resolve(String(url));
+      return new Response(null, { status: 204 });
+    }
+    if (++takes === 1) throw new Error("dropped");
+    if (takes === 2) {
+      writeSecretFile(record, JSON.stringify({ ...original, url: newUrl }));
+      throw new Error("refused", { cause: { code: "ECONNREFUSED" } });
+    }
+    return Response.json(go);
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    const sleeping = trackPauses(pauses);
+    const call = f.client.callTool({ name: "wait_for_review", arguments: { reviewId, timeoutSeconds: 10 } });
+    const result = await advanceWhilePaused(call, sleeping);
+    expect(result.structuredContent).toEqual(go);
+    expect(takes).toBe(3);
+    expect(await confirmed.promise).toBe(`${newUrl}/api/v1/deliveries/${go.deliveryId}/confirm`);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test.each([0, "synthetic-request", ""])(

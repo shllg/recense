@@ -112,7 +112,7 @@ test("a hub take announces closed in its body and parses a closed answer", async
     bodies.push(JSON.parse(String(init?.body)));
     return Response.json(answer);
   });
-  expect(await takeFeedback(f.dir, hub, reviewId, 0)).toEqual(answer);
+  expect((await takeFeedback(f.dir, hub, reviewId, 0)).result).toEqual(answer);
   expect(bodies).toEqual([expect.objectContaining({ accepts: ["closed"] })]);
 });
 

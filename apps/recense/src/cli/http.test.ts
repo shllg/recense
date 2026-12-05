@@ -7,7 +7,7 @@ import { NewerDatabaseError } from "../db/migrate.ts";
 import { testDb } from "../db/test-support.ts";
 import { run } from "../main.ts";
 import { StateDirModeError, writeSecretFile } from "../state/files.ts";
-import { apiRequest, CliHttpError, CliUnansweredError, errorLine } from "./http.ts";
+import { apiRequest, CliHttpError, CliUnansweredError, errorLine, isServerLost } from "./http.ts";
 import { localTarget } from "./target.ts";
 import { commandFixture, provenTestServer } from "./test-support.ts";
 
@@ -100,6 +100,7 @@ test.each([200, 400, 500])("an oversized hub write reply with HTTP %i may have r
     (error: unknown) => error,
   );
   expect(error).toBeInstanceOf(CliUnansweredError);
+  expect(isServerLost(error)).toBe(false);
   expect(errorLine(error)).toBe(
     "recense: the hub at https://hub.example did not answer. The request may have reached it; check before trying again.\n",
   );
@@ -151,6 +152,7 @@ test.each([200, 400, 500])("malformed HTTP %i JSON keeps its existing error for 
   );
   expect(error).toBeInstanceOf(CliHttpError);
   expect(error).not.toBeInstanceOf(CliUnansweredError);
+  expect(isServerLost(error)).toBe(false);
   expect(errorLine(error)).toBe("recense: The recense server returned an invalid response.\n");
 });
 

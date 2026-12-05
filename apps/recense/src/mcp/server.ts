@@ -82,7 +82,7 @@ export function createMcpServer(stateDir: string, stderr: (line: string) => void
             : 0;
         const target = await resolveTarget(stateDir);
         const progressToken = extra._meta?.progressToken;
-        result = await takeFeedback(stateDir, target, input.data.reviewId, timeout, {
+        const delivery = await takeFeedback(stateDir, target, input.data.reviewId, timeout, {
           signal,
           maxBytes: 3145728,
           progress:
@@ -96,12 +96,13 @@ export function createMcpServer(stateDir: string, stderr: (line: string) => void
                 },
         });
         signal.throwIfAborted();
+        result = delivery.result;
         if (result.kind !== "pending") {
           const remove = () => {
             if (deliveries.get(extra.requestId)?.signal === signal) deliveries.delete(extra.requestId);
             signal.removeEventListener("abort", remove);
           };
-          deliveries.set(extra.requestId, { target, deliveryId: result.deliveryId, signal, remove });
+          deliveries.set(extra.requestId, { target: delivery.target, deliveryId: result.deliveryId, signal, remove });
           signal.addEventListener("abort", remove, { once: true });
         }
       } else {
