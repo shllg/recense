@@ -1,5 +1,5 @@
 import * as Primitive from "@radix-ui/react-dialog";
-import { ChevronLeft, ChevronRight, MessageSquarePlus, Minus, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Link, MessageSquarePlus, Minus, Plus, X } from "lucide-react";
 import { type RefObject, useCallback, useRef, useState } from "react";
 import { isAtFit, maxScale, type Size } from "../../lib/lightbox-view.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
@@ -16,14 +16,12 @@ export function Lightbox<T extends LightboxSubject>({
   gallery,
   imageNoun = "screenshot",
   onClose,
-  canComment,
-  onComment,
+  actionsFor,
 }: {
   gallery: { items: T[]; index: number };
   imageNoun?: ImageNoun;
   onClose: () => void;
-  canComment?: (item: T) => boolean;
-  onComment?: (item: T) => void;
+  actionsFor?: (item: T) => { comment: () => void; copy?: () => void } | undefined;
 }) {
   const [index, setIndex] = useState(gallery.index);
   const item = gallery.items[index];
@@ -37,6 +35,7 @@ export function Lightbox<T extends LightboxSubject>({
   );
   const imageView = useLightboxView(item, step, onClose);
   if (!item) return null;
+  const actions = readOnly ? undefined : actionsFor?.(item);
   return (
     <Primitive.Root
       open
@@ -81,12 +80,13 @@ export function Lightbox<T extends LightboxSubject>({
             }
             closeButton={closeButton}
             onStep={step}
+            onCopy={actions?.copy}
             onComment={
-              !readOnly && onComment && canComment?.(item)
+              actions
                 ? () => {
                     commenting.current = true;
                     onClose();
-                    onComment(item);
+                    actions.comment();
                   }
                 : undefined
             }
@@ -106,6 +106,7 @@ function LightboxImage({
   galleryNoun,
   closeButton,
   onStep,
+  onCopy,
   onComment,
 }: {
   item: LightboxSubject;
@@ -116,6 +117,7 @@ function LightboxImage({
   galleryNoun?: ImageNoun | "diagram";
   closeButton: RefObject<HTMLButtonElement | null>;
   onStep: (delta: number) => void;
+  onCopy?: () => void;
   onComment?: () => void;
 }) {
   const { setStage, image, setImage, failed, setFailed, model, zoom } = imageView;
@@ -168,6 +170,7 @@ function LightboxImage({
             if (!zoomInUnavailable) zoom(1.5);
           }}
         />
+        {onCopy && <IconButton icon={Link} label="Copy link" size="lg" onClick={onCopy} />}
         {onComment && (
           <IconButton icon={MessageSquarePlus} label={`Comment on ${noun}`} size="lg" onClick={onComment} />
         )}

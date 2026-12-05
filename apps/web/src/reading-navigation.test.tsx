@@ -1,4 +1,5 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -18,6 +19,7 @@ import type { Window } from "happy-dom";
 import { type Element as BridgeElement, Window as BridgeWindow } from "happy-dom";
 import { type ComponentProps, Profiler, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import { passageFingerprint } from "../../../packages/core/src/passage/passage.ts";
 import { renderWriteup } from "../../../packages/core/src/render/writeup.ts";
 import { App } from "./App.tsx";
 import type { InboxData } from "./api/queries.ts";
@@ -4760,4 +4762,324 @@ test("a writeup without TL;DR places the review facts in its first group", async
   expect(line.classList.contains("em-review-facts")).toBe(true);
   expect(line.closest(".em-writeup-card")).toBeNull();
   expect(document.querySelector("[data-reading-section]")?.lastElementChild).toBe(line);
+});
+
+const seedFingerprint = passageFingerprint("", "seeds", "");
+const seedSpan = `0.5.0.${seedFingerprint.hash}.${seedFingerprint.tag}`;
+
+function linkFromFirstRevision() {
+  currentReview.newestRevision = 2;
+  currentReview.revisions.push(secondRevision);
+}
+function markedIds() {
+  return Array.from(document.querySelectorAll(".em-reading-block[data-jump] > [data-block-id]"), (el) =>
+    el.getAttribute("data-block-id"),
+  );
+}
+
+test("a writeup link marks the latest copy, names the origin and leaves with the tab", async () => {
+  linkFromFirstRevision();
+  const block = "t-seed-body-12345678";
+  const { history } = mount(`?tab=writeup&from=1#block-${block}`);
+  const note = await screen.findByText("This link was made on revision 1.");
+  expect(markedIds()).toEqual([block]);
+  expect(fetch).toHaveBeenCalledWith(`/api/v1/reviews/${id}/revisions/1`, expect.anything());
+  expect(searchParams(history).get("rev")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: /^Docs/ }));
+  await waitFor(() => expect(searchParams(history).get("tab")).toBe("docs"));
+  expect(searchParams(history).has("from")).toBe(false);
+  expect(note.isConnected).toBe(false);
+  expect(history.location.hash).toBe("");
+});
+
+test("a link to a deleted Install paragraph skips the heading that inherited its id", async () => {
+  linkFromFirstRevision();
+  const section = currentRevision.writeup.sections[0];
+  const first = section?.blocks[0];
+  if (!section || !first) throw new Error("Missing synthetic section");
+  const paragraph = { ...first, text: "Install", html: "<p>Install</p>" };
+  const heading = { ...paragraph, kind: "heading" as const, html: "<h2>Install</h2>" };
+  section.blocks = [paragraph, { ...heading, id: `${heading.id}-2` }];
+  const origin = Response.json(currentRevision);
+  const read = Promise.withResolvers<Response>();
+  revisionReply = read.promise;
+  section.blocks = [heading];
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  const { history } = mount(`?tab=writeup&from=1#block-${paragraph.id}`);
+  const inherited = await screen.findByRole("heading", { name: "Install" });
+  expect(markedIds()).toEqual([]);
+  expect(scroll.mock.instances).not.toContain(inherited.closest("[data-block-id]"));
+  read.resolve(origin);
+  await screen.findByText("The linked paragraph is not in revision 2. This is revision 1, where the link was made.");
+  expect(searchParams(history).get("rev")).toBe("1");
+  expect(markedIds()).toEqual([paragraph.id]);
+  expect(document.getElementById(`block-${paragraph.id}`)?.querySelector("p")?.textContent).toBe("Install");
+});
+
+test.each([true, false])("a missing writeup block is placed across revisions (moved=%s)", async (moved) => {
+  linkFromFirstRevision();
+  revisionReply = Promise.resolve(Response.json(currentRevision));
+  const block = currentRevision.writeup.sections[0]?.blocks[0];
+  if (!block) throw new Error("Missing synthetic block");
+  const originalId = block.id;
+  block.id = "t-seed-body-abcdef12";
+  if (!moved) Object.assign(block, { text: "Different paragraph", html: "<p>Different paragraph</p>" });
+  const address = `?tab=writeup&from=1#block-${originalId}`;
+  const view = mount(address);
+  const note = moved
+    ? "This link was made on revision 1."
+    : "The linked paragraph is not in revision 2. This is revision 1, where the link was made.";
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  await screen.findByText(note);
+  expect(markedIds()).toEqual([moved ? block.id : originalId]);
+  expect(view.history.location.hash).toBe(`#block-${originalId}`);
+  expect(searchParams(view.history).get("rev")).toBe(moved ? null : "1");
+  expect(searchParams(view.history).get("from")).toBe("1");
+  expect(view.history.length).toBe(1);
+
+  const reload = view.history.location.search + view.history.location.hash;
+  view.unmount();
+  client.clear();
+  revisionReply = Promise.resolve(Response.json(revision));
+  const loaded = mount(reload);
+  await screen.findByText(note);
+  expect(markedIds()).toEqual([moved ? block.id : originalId]);
+  if (moved) {
+    await waitFor(() => expect(scroll.mock.instances).toContain(document.getElementById(`block-${block.id}`)));
+    loaded.unmount();
+    client.clear();
+    currentReview.newestRevision = 3;
+    currentReview.revisions.push({ ...secondRevision, seq: 3 });
+    block.id = "t-seed-body-aa123456";
+    client.setQueryData(["revision", id, 3], { ...currentRevision, seq: 3 });
+    revisionReply = Promise.resolve(Response.json(revision));
+    mount(reload);
+    await screen.findByText(note);
+    expect(markedIds()).toEqual([block.id]);
+  }
+});
+
+test("a Markdown doc section link marks its nested headings and paragraphs through the next peer", async () => {
+  docsFixture();
+  const part = (id: number, level?: number): RenderedBlock => {
+    const tag = level ? `h${level}` : "p";
+    return {
+      ...docBlock,
+      id: `doc-12345678-0000000${id}`,
+      kind: level ? "heading" : "paragraph",
+      text: `Part ${id}`,
+      html: `<${tag}>Part ${id}</${tag}>`,
+    };
+  };
+  const blocks = [part(1), part(2, 2), part(3), part(4, 3), part(5), part(6, 2), part(7)];
+  currentRevision.docs = [plainDoc, { ...gardenDoc, blocks }];
+  const { history } = mount(`?tab=docs&doc=${encodeURIComponent(gardenDoc.path)}&from=1#block-doc-12345678-00000002`);
+  await screen.findByRole("heading", { name: "Part 4" });
+  expect(searchParams(history).get("doc")).toBe(gardenDoc.path);
+  expect(markedIds()).toEqual(blocks.slice(1, 5).map((block) => block.id));
+});
+
+test.each([0, 1])("a heading link crosses the doc's TL;DR card only within its section (heading %s)", async (index) => {
+  docsFixture();
+  const blocks = [
+    ["h1", "Guide"],
+    ["h2", "TL;DR"],
+    ["p", "Summary"],
+    ["h2", "Details"],
+    ["p", "Detail"],
+  ].map(
+    ([tag, text], i): RenderedBlock => ({
+      ...docBlock,
+      id: `doc-12345678-0000000${i}`,
+      kind: tag === "p" ? "paragraph" : "heading",
+      text: text as string,
+      html: `<${tag}>${text}</${tag}>`,
+    }),
+  );
+  currentRevision.docs = [{ ...gardenDoc, blocks }];
+  mount(`?tab=docs&doc=${encodeURIComponent(gardenDoc.path)}&from=1#block-${blocks[index]?.id}`);
+  const heading = await screen.findByRole("heading", { name: "TL;DR" });
+  expect(heading.closest(".em-doc-tldr")).toBeTruthy();
+  expect(markedIds()).toEqual((index === 0 ? blocks : blocks.slice(1, 3)).map((block) => block.id));
+});
+
+test.each(["found", "fallback", "missing", "doc removed"])(
+  "a passage link resolves across the two frame generations (%s)",
+  async (outcome) => {
+    linkFromFirstRevision();
+    docsFixture();
+    revisionReply = Promise.resolve(Response.json(currentRevision));
+    if (outcome === "doc removed") currentRevision.docs = [];
+    const { history } = mount(`?tab=docs&doc=${encodeURIComponent(htmlDoc.path)}&from=1&span=${seedSpan}`);
+    async function answer(found: boolean) {
+      await waitFor(() => expect(document.querySelector(`iframe[title="${htmlDoc.path}"]`)).toBeTruthy());
+      const { frame, post } = prepareFrame(htmlDoc.path);
+      frameMessage(frame, { type: "recense:ready" });
+      await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*"));
+      frameMessage(frame, { type: "recense:jumped", found });
+      return frame;
+    }
+    const first = outcome !== "doc removed" ? await answer(outcome === "found") : undefined;
+    if (outcome === "found") {
+      expect((await screen.findByText("This link was made on revision 1.")).closest('[aria-hidden="true"]')).toBeNull();
+    } else {
+      await waitFor(() => expect(searchParams(history).get("rev")).toBe("1"));
+      if (first) await waitFor(() => expect(first.isConnected).toBe(false));
+      await answer(outcome !== "missing");
+      if (outcome === "missing") {
+        await waitFor(() => expect(searchParams(history).has("rev")).toBe(false));
+        await screen.findByText("Could not find the linked passage.");
+      } else
+        await screen.findByText(
+          "The linked passage is not in revision 2. This is revision 1, where the link was made.",
+        );
+    }
+    expect(history.length).toBe(1);
+    expect(searchParams(history).get("span")).toBe(seedSpan);
+    if (outcome === "found" || outcome === "fallback") {
+      const control =
+        outcome === "found"
+          ? screen.getByRole("tab", { name: "Writeup" })
+          : screen.getByRole("button", { name: "Show" });
+      fireEvent.click(control);
+      await waitFor(() => {
+        for (const field of ["from", "span"]) expect(searchParams(history).has(field)).toBe(false);
+      });
+      expect(screen.queryByText(/where the link was made|This link was made/)).toBeNull();
+    }
+  },
+);
+
+test.each([true, false])(
+  "a topic link marks title and summary in its landing revision (still present=%s)",
+  async (present) => {
+    linkFromFirstRevision();
+    revisionReply = Promise.resolve(Response.json(currentRevision));
+    if (!present) currentRevision.topics = [];
+    const { history } = mount("?tab=writeup&from=1#topic-seed");
+    await screen.findByText(
+      present
+        ? "This link was made on revision 1."
+        : "The linked topic is not in revision 2. This is revision 1, where the link was made.",
+    );
+    expect(searchParams(history).get("rev")).toBe(present ? null : "1");
+    expect(
+      Array.from(document.querySelectorAll("[data-topic-part][data-jump]"), (el) => el.getAttribute("data-topic-part")),
+    ).toEqual(["title", "summary"]);
+  },
+);
+
+test("a TL;DR heading link stops before the generated Why it matters subsection", async () => {
+  const block = {
+    ...docBlock,
+    section: "tldr",
+    id: "tldr-12345678",
+    text: "Summary",
+    kind: "heading" as const,
+    html: "<h2>Summary</h2>",
+  };
+  currentRevision.writeup.sections.unshift(
+    { key: "tldr", label: "TL;DR", topic: null, blocks: [block] },
+    {
+      key: "whyItMatters",
+      label: "Why it matters",
+      topic: null,
+      blocks: [{ ...docBlock, section: "whyItMatters", id: "whyItMatters-87654321" }],
+    },
+  );
+  mount(`?tab=writeup&from=1#block-${block.id}`);
+  await screen.findByRole("heading", { name: "Why it matters" });
+  expect(markedIds()).toEqual([block.id]);
+});
+
+test.each([
+  ["markdown", 1280],
+  ["html", 1280],
+  ["markdown", 390],
+  ["html", 390],
+] as const)("a %s spot keeps the renamed doc when switching tabs at %i px", async (kind, pixels) => {
+  width = pixels;
+  linkFromFirstRevision();
+  docsFixture();
+  const original = kind === "html" ? htmlDoc : gardenDoc;
+  const path = kind === "html" ? "guide.html" : "guide.md";
+  const file = revision.files[0];
+  if (!file) throw new Error("Missing synthetic file");
+  const basePath = kind === "html" ? "first.html" : original.path;
+  currentRevision.files = [{ ...file, path: original.path, oldPath: basePath === original.path ? null : basePath }];
+  revisionReply = Promise.resolve(Response.json(currentRevision));
+  currentRevision.docs = currentRevision.docs.map((doc) => (doc.path === original.path ? { ...doc, path } : doc));
+  currentRevision.files = [{ ...file, path, oldPath: basePath, status: "renamed" }];
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  const spot = kind === "html" ? `&span=${seedSpan}` : `#block-${docBlock.id}`;
+  const { history } = mount(`?tab=docs&from=1&doc=${encodeURIComponent(original.path)}${spot}`);
+  await screen.findByRole("heading", { name: path });
+  if (kind === "html") {
+    const { frame, post } = prepareFrame(path);
+    frameMessage(frame, { type: "recense:ready" });
+    expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*");
+    frameMessage(frame, { type: "recense:jumped", found: true });
+  } else {
+    expect(markedIds()).toEqual([docBlock.id]);
+    await waitFor(() => expect(scroll.mock.instances).toContain(document.getElementById(`block-${docBlock.id}`)));
+  }
+  await screen.findByText("This link was made on revision 1.");
+  expect(searchParams(history).has("rev")).toBe(false);
+  expect(searchParams(history).get("doc")).toBe(original.path);
+  const tabRole = pixels === 390 ? "link" : "tab";
+  fireEvent.click(screen.getByRole(tabRole, { name: "Writeup" }));
+  await waitFor(() => expect(searchParams(history).get("tab")).toBe("writeup"));
+  expect(searchParams(history).has("from")).toBe(false);
+  expect(searchParams(history).has("span")).toBe(false);
+  expect(searchParams(history).get("doc")).toBe(path);
+  fireEvent.click(screen.getByRole(tabRole, { name: /^Docs/ }));
+  await screen.findByRole("heading", { name: path });
+});
+
+test.each([null, 2])(
+  "Back to a passage with saved heading %s chooses the jump or the saved position",
+  async (heading) => {
+    htmlReadingFixture();
+    const { history } = mount(`?tab=docs&doc=seed.html&from=1&span=${seedSpan}`);
+    await screen.findByRole("heading", { name: "Seed guide" });
+    let { frame, post } = prepareFrame("seed.html");
+    frameMessage(frame, { type: "recense:ready" });
+    expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*");
+    frameMessage(frame, { type: "recense:jumped", found: true });
+    frameMessage(frame, { type: "recense:position", heading, fraction: heading === null ? 0 : 0.6 });
+    await act(async () => history.push(`/r/${id}?tab=docs&doc=water.md`));
+    await screen.findByRole("heading", { name: "water.md" });
+    await act(async () => history.back());
+    await screen.findByRole("heading", { name: "Seed guide" });
+    ({ frame, post } = prepareFrame("seed.html"));
+    frameMessage(frame, { type: "recense:ready" });
+    if (heading === null) {
+      expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*");
+      frameMessage(frame, { type: "recense:jumped", found: true });
+      frameMessage(frame, { type: "recense:position", heading: 2, fraction: 0.6 });
+      act(() => layoutStore.update({ notes: !layoutStore.getSnapshot().notes }));
+      expect(frame.isConnected).toBe(true);
+      expect(post).not.toHaveBeenCalledWith({ type: "recense:jump-clear" }, "*");
+      expect(post.mock.calls.some(([msg]) => msg.type === "recense:goto")).toBe(false);
+      return;
+    }
+    expect(post).toHaveBeenCalledWith({ type: "recense:goto", heading: 2, label: "Third", fraction: 0.6 }, "*");
+    expect(post.mock.calls.some(([msg]) => msg.type === "recense:jump")).toBe(false);
+    await act(async () => history.push(`/r/${id}?tab=docs&doc=seed.html&from=1&span=${seedSpan}`));
+    await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*"));
+  },
+);
+
+test("reloading a passage fallback shows its note and mounts only the origin frame", async () => {
+  linkFromFirstRevision();
+  docsFixture();
+  mount(`?tab=docs&doc=${encodeURIComponent(htmlDoc.path)}&from=1&rev=1&span=${seedSpan}`);
+  const note = await screen.findByText(
+    "The linked passage was missing from a newer revision. This is revision 1, where the link was made.",
+  );
+  expect(note.closest('[aria-hidden="true"]')).toBeNull();
+  const frames = document.querySelectorAll("iframe");
+  expect(frames).toHaveLength(1);
+  expect(frames[0]?.getAttribute("src")).toBe(htmlDoc.contentUrl);
+  expect(fetch).not.toHaveBeenCalledWith(`/api/v1/reviews/${id}/revisions/2`, expect.anything());
 });

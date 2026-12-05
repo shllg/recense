@@ -60,6 +60,19 @@ test("settings expose the source and nullable file and override", () => {
   }
 });
 
+test("settings validate a public HTTPS origin when URL.canParse is unavailable", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(URL, "canParse");
+  try {
+    Reflect.deleteProperty(URL, "canParse");
+    const schema = SettingsView.shape.publicOrigin;
+    expect(schema.parse("https://review.example")).toBe("https://review.example");
+    for (const invalid of ["invalid", "http://review.example", "https://review.example/path"])
+      expect(schema.safeParse(invalid).success).toBe(false);
+  } finally {
+    if (descriptor) Object.defineProperty(URL, "canParse", descriptor);
+  }
+});
+
 function defaultKeys() {
   return {
     commands: Object.fromEntries(

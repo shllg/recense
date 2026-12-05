@@ -17,6 +17,7 @@ import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { loadReadingPosition, saveReadingPosition } from "../../lib/reading-position.ts";
 import { paragraphHint, parseShortcut, shortcutHint } from "../../lib/shortcuts.ts";
 import { pickedTheme, themeColors, useResolvedTheme, useThemeState } from "../../lib/theme.ts";
+import type { PassageJump } from "../../lib/use-link-landing.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { Composer } from "../threads/Composer.tsx";
@@ -44,6 +45,7 @@ export function HtmlDocFrame({
   changes,
   navigation,
   docNavigation,
+  jump,
   onNavigate,
   composerOpen = false,
   headings = [],
@@ -63,6 +65,7 @@ export function HtmlDocFrame({
   colorScheme?: "light";
   navigation?: HtmlNavigation;
   docNavigation?: DocNavigation;
+  jump?: PassageJump;
   onNavigate?: (navigation: DocNavigation) => void;
   composerOpen?: boolean;
   headings?: readonly DocHeading[];
@@ -118,6 +121,23 @@ export function HtmlDocFrame({
   const [away, setAway] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [src, setSrc] = useState(() => frameSrc());
+  const linkedPassage = jump?.path === path ? jump : undefined;
+  // Later frame reports update the position for the next visit.
+  const captureEntry = () => ({ reading, saved: reading?.entry.positions.get(reading.key) });
+  const [arrival, setArrival] = useState(captureEntry);
+  if (
+    arrival.reading?.entry !== reading?.entry ||
+    arrival.reading?.key !== reading?.key ||
+    arrival.reading?.visit !== reading?.visit
+  )
+    setArrival(captureEntry());
+  const entrySaved = arrival.saved;
+  const restoringEntry = reading?.returning && entrySaved !== undefined && (entrySaved !== null || !linkedPassage);
+  const passage = restoringEntry ? undefined : linkedPassage;
+  const entry = reading?.entry;
+  const sentEntry = useRef<ReadingEntry>(undefined);
+  const sentJump = useRef<PassageJump>(undefined);
+  const awaitingJump = useRef<PassageJump>(undefined);
   const readyNow = useRef(false);
   const repoSent = useRef(false);
   const [ready, setReady] = useState(0);
@@ -144,6 +164,7 @@ export function HtmlDocFrame({
       gone.current = false;
       readyNow.current = false;
       repoSent.current = false;
+      sentJump.current = awaitingJump.current = undefined;
     }
   }, []);
   useEffect(() => {
@@ -199,6 +220,20 @@ export function HtmlDocFrame({
   const post = useCallback((message: ParentToFrame) => {
     if (readyNow.current && !gone.current) frame.current?.contentWindow?.postMessage(message, "*");
   }, []);
+  const postJump = useCallback(() => {
+    if (!readyNow.current || gone.current || !frame.current?.contentWindow) return;
+    if (sentJump.current === passage && (!passage || sentEntry.current === entry)) return;
+    if (passage) {
+      // Replies carry only a boolean. Finish the previous request before sending a different passage.
+      if (awaitingJump.current) return;
+      awaitingJump.current = passage;
+      post({ type: "recense:jump", ...passage.fingerprint });
+    } else {
+      post({ type: "recense:jump-clear" });
+    }
+    sentEntry.current = entry;
+    sentJump.current = passage;
+  }, [entry, passage, post]);
   const retireSelection = useCallback(() => {
     dismiss();
     post({ type: "recense:clear-selection" });
@@ -255,6 +290,12 @@ export function HtmlDocFrame({
         }
         readyNow.current = true;
         setReady((value) => value + 1);
+      } else if (parsed.data.type === "recense:jumped") {
+        const pending = awaitingJump.current;
+        if (!readyNow.current || !pending) return;
+        awaitingJump.current = undefined;
+        if (pending === passage && sentJump.current === passage) pending.onResult(parsed.data.found);
+        postJump();
       } else if (parsed.data.type === "recense:issue") {
         if (readyNow.current && checkedRepoUrl)
           window.open(
@@ -318,6 +359,7 @@ export function HtmlDocFrame({
         propose({
           kind: parsed.data.type === "recense:pick" ? "pick" : "selection",
           quote,
+          link: { reviewId, revision, spot: target },
           cancel: retireSelection,
           comment: () => {
             claimDraft(draftKey(reviewId, target), "reading");
@@ -336,6 +378,8 @@ export function HtmlDocFrame({
     path,
     contentUrl,
     checkedRepoUrl,
+    passage,
+    postJump,
     images,
     composing,
     commentsOpen,
@@ -350,6 +394,7 @@ export function HtmlDocFrame({
     dismiss,
     retireSelection,
     reviewId,
+    revision,
     onCommentsOpenChange,
   ]);
   useEffect(() => {
@@ -376,9 +421,8 @@ export function HtmlDocFrame({
     repoSent.current = true;
   }, [ready, checkedRepoUrl, post]);
   useEffect(() => {
-    if (ready && !gone.current)
-      frame.current?.contentWindow?.postMessage({ type: "recense:highlight", anchors: JSON.parse(anchors) }, "*");
-  }, [ready, anchors]);
+    if (ready) post({ type: "recense:highlight", anchors: JSON.parse(anchors) });
+  }, [ready, anchors, post]);
   const paths = JSON.stringify(docPaths);
   const changedParts = JSON.stringify(changes);
   useEffect(() => {
@@ -390,16 +434,14 @@ export function HtmlDocFrame({
     if (ready && !gone.current) post({ type: "recense:docs", paths: JSON.parse(paths) });
   }, [ready, paths, post]);
   useEffect(() => {
-    if (readOnly || !ready || gone.current || !reading) return;
+    if (readOnly || !ready || gone.current || !reading || passage) return;
     const currentWindow = frame.current?.contentWindow ?? null;
     const previous = handledPosition.current;
     if (previous?.reading === reading && previous.window === currentWindow) return;
     handledPosition.current = { reading, window: currentWindow };
-    const entrySaved = reading.entry.positions.get(reading.key);
-    const restoreEntry = reading.returning && reading.entry.positions.has(reading.key);
     const target =
       reading.target !== undefined && /^(0|[1-9]\d*)$/.test(reading.target) ? Number(reading.target) : undefined;
-    const saved = restoreEntry
+    const saved = restoringEntry
       ? entrySaved
       : reading.target !== undefined
         ? target !== undefined
@@ -412,7 +454,7 @@ export function HtmlDocFrame({
       const index = Number(saved.id.slice(2));
       const heading = headings[index];
       if (heading) {
-        const picking = !restoreEntry && reading.target !== undefined;
+        const picking = !restoringEntry && reading.target !== undefined;
         if (picking) {
           reading.entry.positions.delete(reading.key);
           reading.entry.focus = { id: `h-${index}`, children: [] };
@@ -423,18 +465,30 @@ export function HtmlDocFrame({
           label: heading.text,
           ...(picking ? {} : { fraction: saved.fraction }),
         });
-        if (reading.target !== undefined || (restoreEntry && reading.entry.focus)) focusReadingTarget(frame.current);
+        if (reading.target !== undefined || (restoringEntry && reading.entry.focus)) focusReadingTarget(frame.current);
         return;
       }
     }
     // An explicit top or missing target must also reset an already mounted frame.
-    if (previous && previous.reading !== reading && ((restoreEntry && !entrySaved) || reading.target !== undefined)) {
+    if (previous && previous.reading !== reading && ((restoringEntry && !entrySaved) || reading.target !== undefined)) {
       setSrc(frameSrc());
       setReady(0);
       setGeneration((value) => value + 1);
     }
     if (!navigation && !docNavigation) reading.entry.positions.set(reading.key, null);
-  }, [readOnly, ready, reading, headings, navigation, docNavigation, post, frameSrc]);
+  }, [
+    readOnly,
+    ready,
+    reading,
+    headings,
+    navigation,
+    docNavigation,
+    post,
+    frameSrc,
+    passage,
+    restoringEntry,
+    entrySaved,
+  ]);
   useEffect(() => {
     setShow(navigation);
   }, [navigation]);
@@ -443,7 +497,7 @@ export function HtmlDocFrame({
       !ready ||
       gone.current ||
       reading?.target !== undefined ||
-      (reading?.returning && reading.entry.positions.has(reading.key)) ||
+      restoringEntry ||
       !show ||
       lastScroll.current === show ||
       !placed.some((thread) => thread.id === show.threadId)
@@ -451,7 +505,10 @@ export function HtmlDocFrame({
       return;
     frame.current?.contentWindow?.postMessage({ type: "recense:scroll", threadId: show.threadId }, "*");
     lastScroll.current = show;
-  }, [ready, show, placed, reading]);
+  }, [ready, show, placed, reading, restoringEntry]);
+  useEffect(() => {
+    if (ready) postJump();
+  }, [ready, postJump]);
   const close = () => {
     setFormTarget(null);
     dismiss();

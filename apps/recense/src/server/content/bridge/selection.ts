@@ -1,4 +1,6 @@
+import type { PassageFingerprint } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
+import { findPassage } from "../../../../../../packages/core/src/passage/passage.ts";
 import { card } from "./card.ts";
 import { diagramSourceShown, diagrams, updateDiagramSource } from "./diagram-source.ts";
 import {
@@ -8,20 +10,32 @@ import {
   descriptor,
   documentValue,
   dom,
+  elementValue,
+  getComputedStyle,
   localName,
   nodeType,
   omitted,
   post,
   rangeCall,
   read,
+  renderedParent,
+  scroller,
+  styleCall,
   textData,
   write,
 } from "./dom.ts";
-import { holdPosition } from "./position.ts";
+import { holdPosition, releasePin, reveal, schedulePosition } from "./position.ts";
 
 type Anchor = Partial<Record<"threadId" | "quote" | "prefix" | "suffix", unknown>>;
 export const ranges = new Map<string, Range>();
-let highlightStyle = false;
+const installedStyles = new Set<string>();
+const jumpScroll = window.Element.prototype.scrollTo as (options: ScrollToOptions) => void;
+const elementRect = window.Element.prototype.getBoundingClientRect;
+const firstRects = window.Range.prototype.getClientRects;
+let jumpRange: Range | null = null;
+export function markedRanges() {
+  return jumpRange ? [...ranges.values(), jumpRange] : ranges.values();
+}
 
 // Map normalized UTF-16 offsets back to body text nodes without modifying the DOM.
 function model() {
@@ -200,64 +214,159 @@ export function proposeQuote(range: Range, type: "recense:pick" | "recense:ancho
   post({ type, quote, prefix, suffix });
   return type;
 }
+type Passage = { quote: string; prefix: string; suffix: string };
+function validPassage(anchor: Anchor): anchor is Anchor & Passage {
+  return (
+    !!anchor &&
+    typeof anchor.quote === "string" &&
+    anchor.quote.length > 0 &&
+    anchor.quote.length <= FRAME_LIMITS.quoteChars &&
+    typeof anchor.prefix === "string" &&
+    anchor.prefix.length <= FRAME_LIMITS.prefixSuffixChars &&
+    typeof anchor.suffix === "string" &&
+    anchor.suffix.length <= FRAME_LIMITS.prefixSuffixChars
+  );
+}
+function passageRange(value: ReturnType<typeof model>, anchor: Passage) {
+  const offset = uniqueOffset(value.text, anchor.prefix + anchor.quote + anchor.suffix);
+  if (offset < 0) return null;
+  const start = offset + anchor.prefix.length;
+  return value.range(start, start + anchor.quote.length);
+}
+function paint(name: string, css: string, marks: Range[]) {
+  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
+  if (!marks.length) {
+    dom(window.HighlightRegistry.prototype, "delete", CSS.highlights, name);
+    return;
+  }
+  if (
+    !installedStyles.has(name) &&
+    typeof CSSStyleSheet !== "undefined" &&
+    descriptor(window.Document.prototype, "adoptedStyleSheets")
+  ) {
+    try {
+      const sheet = new CSSStyleSheet();
+      dom(window.CSSStyleSheet.prototype, "replaceSync", sheet, css);
+      write(window.Document.prototype, "adoptedStyleSheets", document, [...documentValue("adoptedStyleSheets"), sheet]);
+      installedStyles.add(name);
+    } catch {
+      /* Highlight support never requires a DOM fallback. */
+    }
+  }
+  dom(window.HighlightRegistry.prototype, "set", CSS.highlights, name, new Highlight(...marks));
+}
+
+const jumpCss = `@layer recense {
+  ::highlight(recense-jump) { background-color: #cbd5e1; color: #17212d; }
+  :root[data-theme="dark"] ::highlight(recense-jump) { background-color: #475569; color: #f8fafc; }
+}`;
+function setJump(range: Range | null) {
+  jumpRange = range;
+  paint("recense-jump", jumpCss, range ? [range] : []);
+  updateSources();
+}
+export function clearJump() {
+  setJump(null);
+}
+function lengthIn(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+function isJump(data: Record<string, unknown>): data is Record<string, unknown> & PassageFingerprint {
+  return (
+    Object.keys(data).length === 6 &&
+    ["type", "prefixLength", "quoteLength", "suffixLength", "hash", "tag"].every((key) => Object.hasOwn(data, key)) &&
+    lengthIn(data.prefixLength, 0, FRAME_LIMITS.prefixSuffixChars) &&
+    lengthIn(data.suffixLength, 0, FRAME_LIMITS.prefixSuffixChars) &&
+    lengthIn(data.quoteLength, 1, FRAME_LIMITS.quoteChars) &&
+    typeof data.hash === "string" &&
+    data.hash.length === 16 &&
+    /^[0-9a-f]{16}$/.test(data.hash) &&
+    typeof data.tag === "string" &&
+    data.tag.length === 32 &&
+    /^[0-9a-f]{32}$/.test(data.tag)
+  );
+}
+function centrePassage(range: Range) {
+  const root = scroller();
+  const start = read(window.Range.prototype, "startContainer", range);
+  reveal(start);
+  const end = read(window.Range.prototype, "endContainer", range);
+  if (end !== start) reveal(end);
+  let rect = firstRects.call(range)[0];
+  for (let node: Node | null = start; rect && node && node !== root; node = renderedParent(node)) {
+    if (!(node instanceof window.Element)) continue;
+    const style = getComputedStyle.call(window, node);
+    const scrollable = (axis: "x" | "y") =>
+      ["auto", "scroll", "overlay"].includes(styleCall("getPropertyValue", style, `overflow-${axis}`));
+    const width = elementValue("clientWidth", node);
+    const height = elementValue("clientHeight", node);
+    const horizontal = elementValue("scrollWidth", node) > width && scrollable("x");
+    const vertical = elementValue("scrollHeight", node) > height && scrollable("y");
+    if (!horizontal && !vertical) continue;
+    const box = elementRect.call(node);
+    const options: ScrollToOptions = { behavior: "instant" };
+    if (horizontal)
+      options.left =
+        elementValue("scrollLeft", node) +
+        rect.left -
+        box.left -
+        elementValue("clientLeft", node) +
+        (rect.width - width) / 2;
+    if (vertical)
+      options.top =
+        elementValue("scrollTop", node) +
+        rect.top -
+        box.top -
+        elementValue("clientTop", node) +
+        (rect.height - height) / 2;
+    // scrollTo clamps to the container's actual range, including negative offsets in RTL.
+    jumpScroll.call(node, options);
+    rect = firstRects.call(range)[0];
+  }
+  if (!rect) return;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const centreX = elementValue("scrollLeft", root) + rect.left + (rect.width - width) / 2;
+  const centreY = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
+  const left = Math.max(0, Math.min(centreX, elementValue("scrollWidth", root) - width));
+  const top = Math.max(0, Math.min(centreY, elementValue("scrollHeight", root) - height));
+  jumpScroll.call(root, { left, top, behavior: "instant" });
+}
+export function jump(data: Record<string, unknown>) {
+  if (!isJump(data)) return;
+  const value = model();
+  const start = findPassage(value.text, data);
+  const range = start < 0 ? null : value.range(start, start + data.quoteLength);
+  setJump(range);
+  if (range) {
+    releasePin();
+    centrePassage(range);
+    schedulePosition();
+  }
+  post({ type: "recense:jumped", found: range !== null });
+}
+
 export let lastAnchors: Anchor[] | undefined;
 export function highlight(anchors: Anchor[]) {
   lastAnchors = anchors;
   ranges.clear();
-  const supported = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight !== "undefined";
-  if (supported) dom(window.HighlightRegistry.prototype, "delete", CSS.highlights, "recense-quotes");
   const value = model();
   for (const anchor of anchors) {
-    if (
-      !anchor ||
-      typeof anchor.threadId !== "string" ||
-      typeof anchor.quote !== "string" ||
-      !anchor.quote ||
-      anchor.quote.length > FRAME_LIMITS.quoteChars ||
-      typeof anchor.prefix !== "string" ||
-      anchor.prefix.length > FRAME_LIMITS.prefixSuffixChars ||
-      typeof anchor.suffix !== "string" ||
-      anchor.suffix.length > FRAME_LIMITS.prefixSuffixChars
-    )
-      continue;
-    const pattern = anchor.prefix + anchor.quote + anchor.suffix;
-    const found = uniqueOffset(value.text, pattern);
-    if (found < 0) continue;
-    const start = found + anchor.prefix.length;
-    const range = value.range(start, start + anchor.quote.length);
-    if (!range) continue;
-    ranges.set(anchor.threadId, range);
+    if (!validPassage(anchor) || typeof anchor.threadId !== "string") continue;
+    const range = passageRange(value, anchor);
+    if (range) ranges.set(anchor.threadId, range);
   }
-  if (supported && ranges.size) {
-    if (
-      !highlightStyle &&
-      typeof CSSStyleSheet !== "undefined" &&
-      descriptor(window.Document.prototype, "adoptedStyleSheets")
-    ) {
-      try {
-        const sheet = new CSSStyleSheet();
-        dom(
-          window.CSSStyleSheet.prototype,
-          "replaceSync",
-          sheet,
-          "::highlight(recense-quotes) { background-color: #fde68a; color: #171717; }",
-        );
-        write(window.Document.prototype, "adoptedStyleSheets", document, [
-          ...documentValue("adoptedStyleSheets"),
-          sheet,
-        ]);
-        highlightStyle = true;
-      } catch {
-        /* Highlight support never requires a DOM fallback. */
-      }
-    }
-    dom(window.HighlightRegistry.prototype, "set", CSS.highlights, "recense-quotes", new Highlight(...ranges.values()));
-  }
+  paint("recense-quotes", "::highlight(recense-quotes) { background-color: #fde68a; color: #171717; }", [
+    ...ranges.values(),
+  ]);
+  updateSources();
+}
+function updateSources() {
   const changed = diagrams.filter(
-    (diagram) => diagram.host && diagramSourceShown(diagram, ranges) !== diagram.sourceShown,
+    (diagram) => diagram.host && diagramSourceShown(diagram, markedRanges()) !== diagram.sourceShown,
   );
   if (changed.length)
     holdPosition(() => {
-      for (const diagram of changed) updateDiagramSource(diagram, ranges);
+      for (const diagram of changed) updateDiagramSource(diagram, markedRanges());
     });
 }

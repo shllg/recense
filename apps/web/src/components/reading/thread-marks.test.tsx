@@ -1,12 +1,13 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { type RenderedBlock, SHORTCUT_DEFAULTS, type ThreadView } from "@recense/contract";
+import { type RenderedBlock, SHORTCUT_DEFAULTS, type ThreadView, WriteupSpanTarget } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type Element as HappyElement, PropertySymbol } from "happy-dom";
 import { type ReactNode, StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { placeSpan } from "../../../../../packages/core/src/place/span.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { docHeading, findDocHeadings } from "../../lib/doc-navigation.ts";
 import { draftKey, editDraftKey, saveDraft } from "../../lib/drafts.ts";
@@ -154,6 +155,53 @@ function mount(
 }
 const chip = (count = 1) => screen.getByRole("button", { name: `${count} comment${count === 1 ? "" : "s"}` });
 const dialog = () => screen.getByRole("dialog", { name: "Comment thread" });
+
+test("a picked heading copies its section link and its saved thread opens on that heading", async () => {
+  const heading = {
+    ...block,
+    id: "overview-00000000",
+    kind: "heading" as const,
+    text: "Planting",
+    html: "<h2>Planting</h2>",
+  };
+  const blocks = [block, heading];
+  const view = mount([], [{ key: "overview", blocks }]);
+  const element = screen.getByRole("heading", { name: heading.text });
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const save = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(Response.json({ threadId: thread.id, commentId: thread.id }, { status: 201 }));
+  vi.stubGlobal("fetch", save);
+  fireEvent.pointerDown(element, { pointerType: "touch" });
+  fireEvent.pointerUp(element, { pointerType: "touch" });
+  expect(screen.getByText("1 heading picked")).toBeTruthy();
+  const copy = screen.getByRole("button", { name: "Copy link" });
+  act(() => copy.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Copy a link to the picked heading");
+  fireEvent.click(copy);
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    `${location.origin}/r/${thread.id}?tab=writeup&from=1#block-${heading.id}`,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  const body = "Explain planting";
+  fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: body } });
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull());
+  const target = WriteupSpanTarget.parse(JSON.parse(String(save.mock.calls[0]?.[1]?.body)).target);
+  expect(target).toEqual({ kind: "writeup-span", blockId: heading.id, quote: heading.text, prefix: "", suffix: "" });
+  view.update([
+    {
+      ...thread,
+      target,
+      placement: placeSpan(blocks, target),
+      comments: [{ id: thread.id, author: "user", body, sent: false, sentOn: null }],
+    },
+  ]);
+  const range = [...(highlights.get("recense-comment") ?? [])][0];
+  expect(element.contains(range?.startContainer ?? null)).toBe(true);
+  fireEvent.click(chip());
+  expect(within(dialog()).getByText(body)).toBeTruthy();
+});
 
 test("passages starting on the same line share a count chip and resolved threads have no mark", () => {
   const view = mount([thread, second, { ...thread, id: "resolved", state: "resolved" }]);

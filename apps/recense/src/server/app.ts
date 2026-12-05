@@ -67,6 +67,7 @@ export interface AppDeps {
     serverKey: string;
     allowedHosts: string[];
     appOrigins: string[];
+    publicOrigin?: string;
     secureCookieHost?: string;
     baseUrl: string;
     webRoot: string;

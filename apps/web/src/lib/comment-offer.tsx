@@ -1,3 +1,4 @@
+import { useRouter } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -6,19 +7,23 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { useToast } from "../components/ui/Toast.tsx";
 import { focusReadingTarget } from "./reading-focus.ts";
+import { buildReviewLink, copyLink, PublicOrigin, type ReviewLinkSpot } from "./review-link.ts";
 
+type SpotLink = { reviewId: string; revision: number; spot: ReviewLinkSpot };
 type Offer = {
   quote: string;
   cancel: () => void;
   returnFocus: () => HTMLElement | null;
 } & (
-  | { kind: "pick"; blockId?: string; comment: () => void; error?: never }
-  | { kind: "selection"; error?: never; comment: () => void }
-  | { kind: "selection"; error: string; comment?: never }
+  | { kind: "pick"; blockId?: string; heading?: boolean; comment: () => void; link?: SpotLink; error?: never }
+  | { kind: "selection"; error?: never; comment: () => void; link?: SpotLink }
+  | { kind: "selection"; error: string; comment?: never; link?: never }
 );
 type Surface = RefObject<HTMLElement | null>;
 
@@ -38,20 +43,39 @@ type CommentOffers = {
   state: { offer: OwnedOffer | null };
   actions: {
     current: () => OwnedOffer | null;
+    copySpot?: (link: SpotLink) => void;
     show: (offer: OwnedOffer) => void;
     clear: (owner: Surface, kind?: Offer["kind"]) => void;
   };
-  meta: { bar: RefObject<HTMLElement | null>; guardUntil: RefObject<number>; mouseHeld: RefObject<boolean> };
+  meta: {
+    bar: RefObject<HTMLElement | null>;
+    guardUntil: RefObject<number>;
+    mouseHeld: RefObject<boolean>;
+    copyPress: RefObject<OwnedOffer | null>;
+  };
 };
 
 // Read-only samples render the same readers outside a review.
 const CommentContext = createContext<CommentOffers>({
   state: { offer: null },
   actions: { current: () => null, show() {}, clear() {} },
-  meta: { bar: { current: null }, guardUntil: { current: 0 }, mouseHeld: { current: false } },
+  meta: {
+    bar: { current: null },
+    guardUntil: { current: 0 },
+    mouseHeld: { current: false },
+    copyPress: { current: null },
+  },
 });
 
 export function CommentOfferProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const { show: toast } = useToast();
+  const getPublicOrigin = use(PublicOrigin);
+  const copySpot = useMemo(() => {
+    if (!getPublicOrigin) return;
+    return ({ reviewId, revision, spot }: SpotLink) =>
+      copyLink((origin) => buildReviewLink(router, reviewId, revision, spot, origin), toast, getPublicOrigin);
+  }, [router, toast, getPublicOrigin]);
   const [offer, setOffer] = useState<OwnedOffer | null>(null);
   // Frame messages can arrive back to back before React renders the next bar.
   const latest = useRef<OwnedOffer | null>(null);
@@ -64,10 +88,15 @@ export function CommentOfferProvider({ children }: { children: ReactNode }) {
   const pendingReturn = useRef<Offer["returnFocus"] | null>(null);
   const guardUntil = useRef(0);
   const mouseHeld = useRef(false);
+  const copyPress = useRef<OwnedOffer | null>(null);
   const clear = useCallback(
     (owner: Surface, kind?: Offer["kind"]) => {
-      const previous = latest.current;
+      const previous = latest.current ?? copyPress.current;
       if (previous?.owner !== owner || (kind && previous.kind !== kind)) return;
+      latest.current = null;
+      // The frame has withdrawn the offer. Keep only the pressed button's gesture alive.
+      if (kind && copyPress.current === previous) return;
+      copyPress.current = null;
       if (bar.current?.contains(document.activeElement)) pendingReturn.current = previous.returnFocus;
       show(null);
     },
@@ -80,25 +109,45 @@ export function CommentOfferProvider({ children }: { children: ReactNode }) {
     if (!offer && restore && document.activeElement === document.body) focusReadingTarget(restore());
   }, [offer]);
   useEffect(() => {
+    let releaseTimer = 0;
+    const release = () => {
+      const held = copyPress.current;
+      if (held && !latest.current) clear(held.owner);
+      copyPress.current = null;
+    };
     const down = (event: PointerEvent) => {
+      window.clearTimeout(releaseTimer);
+      release();
       mouseHeld.current = event.pointerType === "mouse";
     };
-    const end = () => {
+    const end = (event: PointerEvent) => {
       mouseHeld.current = false;
       if (guardUntil.current === Infinity) guardUntil.current = Date.now() + 600;
+      if (copyPress.current) {
+        if (event.type === "pointercancel" || !(event.target instanceof Node && bar.current?.contains(event.target)))
+          release();
+        else releaseTimer = window.setTimeout(release, 600);
+      }
     };
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("pointerup", end, true);
     document.addEventListener("pointercancel", end, true);
+    document.addEventListener("click", release);
     return () => {
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("pointerup", end, true);
       document.removeEventListener("pointercancel", end, true);
+      document.removeEventListener("click", release);
+      window.clearTimeout(releaseTimer);
     };
-  }, []);
+  }, [clear]);
   return (
     <CommentContext
-      value={{ state: { offer }, actions: { current, show, clear }, meta: { bar, guardUntil, mouseHeld } }}
+      value={{
+        state: { offer },
+        actions: { current, show, clear, copySpot },
+        meta: { bar, guardUntil, mouseHeld, copyPress },
+      }}
     >
       {children}
     </CommentContext>
@@ -138,5 +187,12 @@ export function useCommentSurface(owner: Surface) {
       dismiss();
     };
   }, [owner, dismiss]);
-  return { offer: offer?.owner === owner ? offer : null, currentOffer, propose, dismiss, ...meta };
+  return {
+    offer: offer?.owner === owner ? offer : null,
+    currentOffer,
+    propose,
+    dismiss,
+    copySpot: actions.copySpot,
+    ...meta,
+  };
 }

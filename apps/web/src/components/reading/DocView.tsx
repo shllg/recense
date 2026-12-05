@@ -21,6 +21,8 @@ import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { readingPositionKey } from "../../lib/reading-position.ts";
+import { leaveReviewSpot } from "../../lib/review-link.ts";
+import type { PassageJump } from "../../lib/use-link-landing.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { Button } from "../ui/Button.tsx";
@@ -42,6 +44,7 @@ export function DocView({
   onOpenDoc,
   navigation,
   composingPath,
+  jump,
   onHeading = () => {},
   back,
   entry,
@@ -62,6 +65,7 @@ export function DocView({
   onOpenDoc: (doc: RevisionView["docs"][number]) => void;
   navigation?: HtmlNavigation;
   composingPath?: string;
+  jump?: PassageJump;
   onHeading?: (id: string) => void;
   back?: { title: string; go: () => void };
 }) {
@@ -185,6 +189,7 @@ export function DocView({
         colorScheme={openDoc.colorScheme}
         images={openDoc.images}
         navigation={navigation}
+        jump={jump}
         docNavigation={destination?.path === openDoc.path ? destination : undefined}
         onNavigate={follow}
         composerOpen={composingPath === openDoc.path}
@@ -230,7 +235,13 @@ export function DocView({
                   }}
                   to="/r/$reviewId"
                   params={{ reviewId: props.reviewId }}
-                  search={{ ...search, tab: "docs", doc: doc.path, view: docView(doc, search.view), thread: undefined }}
+                  search={{
+                    ...leaveReviewSpot(search),
+                    tab: "docs",
+                    doc: doc.path,
+                    view: docView(doc, search.view),
+                    thread: undefined,
+                  }}
                   hash=""
                   className="em-doc-row grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-line-1 bg-surface px-3.5 py-3 text-fg-2 no-underline hover:border-line-2 hover:bg-sunken"
                 >
@@ -357,7 +368,7 @@ export function DocView({
                 aria-label="All docs"
                 params={{ reviewId: props.reviewId }}
                 search={{
-                  ...search,
+                  ...leaveReviewSpot(search),
                   tab: "docs",
                   doc: undefined,
                   view: docView(undefined, search.view),

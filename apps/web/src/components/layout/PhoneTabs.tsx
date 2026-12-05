@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { FileDiff, Files, FileText, ListChecks, MessageSquare } from "lucide-react";
+import { leaveReviewSpot } from "../../lib/review-link.ts";
 import { formatThreadCounts } from "../status/ThreadStateBadge.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
@@ -40,7 +41,7 @@ export function PhoneTabs({
             key={tab.id}
             to="/r/$reviewId"
             params={{ reviewId: id }}
-            search={{ ...search, tab: tab.id, thread: undefined }}
+            search={{ ...leaveReviewSpot(search), tab: tab.id, thread: undefined }}
             hash=""
             aria-current={tab.id === search.tab ? "page" : undefined}
             className={cn(

@@ -1,5 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { usePaneMode } from "../../lib/layout.ts";
+import { leaveReviewSpot } from "../../lib/review-link.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import type { ReviewSearch } from "../../router.tsx";
 import { formatThreadCounts, type ThreadCounts } from "../status/ThreadStateBadge.tsx";
@@ -54,7 +55,7 @@ export function ReviewTabs({
     void navigate({
       to: "/r/$reviewId",
       params: { reviewId: id },
-      search: { ...search, tab, thread: undefined },
+      search: { ...leaveReviewSpot(search), tab, thread: undefined },
       hash: "",
     });
     return true;

@@ -26,6 +26,7 @@ export * from "./placement.ts";
 export * from "./pub-stylesheet.ts";
 export * from "./publish.ts";
 export * from "./review.ts";
+export * from "./review-link.ts";
 export * from "./sample.ts";
 export * from "./send.ts";
 export * from "./settings.ts";

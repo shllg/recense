@@ -8,6 +8,7 @@ import { createMemoryHistory, RouterContextProvider } from "@tanstack/react-rout
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { passageFingerprint } from "../../../packages/core/src/passage/passage.ts";
 import { HtmlDocFrame } from "./components/reading/HtmlDocFrame.tsx";
 import { DIAGRAM_DRAW_TIMEOUT_MS } from "./components/reading/MermaidBlock.tsx";
 import * as mermaidColors from "./components/reading/mermaid-colors.ts";
@@ -27,6 +28,7 @@ const id = "11111111-1111-4111-8111-111111111111";
 const path = "docs/seed.html";
 const doc = { kind: "html" as const, path, contentUrl: `/content/${"a".repeat(75)}/${path}` };
 const anchor = { quote: "seeds", prefix: "dry ", suffix: " grow" };
+const fingerprint = passageFingerprint(anchor.prefix, anchor.quote, anchor.suffix);
 const thread: ThreadView = {
   id,
   target: { kind: "html-span", path, ...anchor },
@@ -982,6 +984,37 @@ test("a second ready frame cannot use or withdraw the first frame's offer", () =
   expect(screen.getByRole("textbox", { name: "Comment" })).toBeTruthy();
 });
 
+test.each(["recense:pick", "recense:anchor"])(
+  "%s copies the displayed revision and its exact passage",
+  async (type) => {
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const { message, post } = mount();
+    message({ type: "recense:ready" });
+    message({ type, ...anchor });
+    post.mockClear();
+    const copy = screen.getByRole("button", { name: "Copy link" });
+    const mouse = { button: 0, pointerType: "mouse" };
+    fireEvent.pointerDown(copy, mouse);
+    fireEvent.pointerUp(copy, mouse);
+    fireEvent.click(copy);
+    await screen.findByText("Link copied");
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      `${location.origin}/r/${id}?tab=docs&doc=docs%2Fseed.html&from=2&span=4.5.5.${fingerprint.hash}.${fingerprint.tag}`,
+    );
+    expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(copy, mouse);
+    message({ type: type === "recense:pick" ? "recense:unpick" : "recense:deselect" });
+    message({ type: "recense:comment" });
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+    fireEvent.pointerUp(copy, mouse);
+    fireEvent.click(copy);
+    expect(write.mock.calls[1]).toEqual(write.mock.calls[0]);
+    expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  },
+);
+
 test.each(["button", "frame"])("Comment from the %s opens a draft for the picked HTML span", (method) => {
   const { message, post } = mount();
   message({ type: "recense:ready" });
@@ -1034,6 +1067,7 @@ test("only a strict ambiguity message from the current ready frame replaces Comm
   expect(screen.getByText("1 paragraph picked")).toBeTruthy();
   message(ambiguous);
   expect(screen.getByText(error)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
   message({ type: "recense:comment" });
   expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
@@ -1876,4 +1910,65 @@ test.each(["away", "generation", "unmount"])("diagram jobs stop on content %s", 
     fireEvent.click(screen.getByRole("button", { name: `Reload ${path}` }));
     expect(screen.queryByTitle("HTML diagram renderer")).toBeNull();
   }
+});
+
+test("passage jumps belong to the named ready frame, with one answer per post", () => {
+  const onResult = vi.fn();
+  const jump = { fingerprint, path, onResult };
+  const content = (passage?: typeof jump) => (
+    <QueryClientProvider client={client}>
+      <HtmlDocFrame
+        reviewId={id}
+        revision={2}
+        changedBlocks={[]}
+        threads={[]}
+        path={path}
+        contentUrl={doc.contentUrl}
+        jump={passage}
+      />
+    </QueryClientProvider>
+  );
+  const view = render(content({ ...jump, path: "other.html" }));
+  function attach() {
+    const frame = frameByTitle();
+    const post = vi.fn();
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage: post } });
+    fireEvent.load(frame);
+    return {
+      frame,
+      post,
+      message: (data: unknown, source = frame.contentWindow) =>
+        fireEvent(window, new MessageEvent("message", { data, source })),
+    };
+  }
+  const first = attach();
+  const reply = { type: "recense:jumped", found: true };
+  const request = { type: "recense:jump", ...fingerprint };
+  expect(ParentToFrame.parse(request)).toEqual(request);
+  for (const patch of [{ tag: undefined }, { tag: "A".repeat(32) }, { extra: true }])
+    expect(ParentToFrame.safeParse({ ...request, ...patch }).success).toBe(false);
+  first.message(reply);
+  first.message({ type: "recense:ready" });
+  expect(first.post).not.toHaveBeenCalledWith(request, "*");
+  view.rerender(content(jump));
+  expect(first.post).toHaveBeenCalledWith(request, "*");
+  first.message(reply, window);
+  first.message({ ...reply, extra: true });
+  first.message({ ...reply, found: 1 });
+  expect(onResult).not.toHaveBeenCalled();
+  first.message(reply);
+  first.message(reply);
+  expect(onResult).toHaveBeenCalledExactlyOnceWith(true);
+  fireEvent.load(first.frame);
+  fireEvent.click(screen.getByText(`Reload ${path}`));
+  const next = attach();
+  expect(next.post).not.toHaveBeenCalledWith(request, "*");
+  next.message({ type: "recense:ready" });
+  expect(next.post).toHaveBeenCalledWith(request, "*");
+  next.message(reply, first.frame.contentWindow);
+  expect(onResult).toHaveBeenCalledTimes(1);
+  view.rerender(content());
+  expect(next.post).toHaveBeenCalledWith({ type: "recense:jump-clear" }, "*");
+  next.message(reply);
+  expect(onResult).toHaveBeenCalledTimes(1);
 });
