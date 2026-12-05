@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { ThemeColor } from "@recense/contract";
 import { type Element, Window } from "happy-dom";
-import { expect, test, vi } from "vitest";
-import { passageFingerprint } from "../../../packages/core/src/passage.ts";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { passageFingerprint } from "../../../packages/core/src/passage/passage.ts";
 import { docText, placeHtmlSpan } from "../../../packages/core/src/place/html.ts";
 import { highlightHtmlCode } from "../../../packages/core/src/render/html-code.ts";
 
@@ -24,6 +24,25 @@ function bridge(html: string, customHighlights = true, prepare?: (window: Window
   vi.spyOn(window.Node.prototype, "textContent", "get").mockImplementation(function (this: Element) {
     return textContent.call(this);
   });
+  // happy-dom omits the native assignedSlot getters on both Element and Text.
+  const missingSlot = [window.Element.prototype, window.Text.prototype].filter(
+    (prototype) => !("assignedSlot" in prototype),
+  );
+  for (const prototype of missingSlot)
+    Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
+  onTestFinished(() => {
+    for (const prototype of missingSlot) Reflect.deleteProperty(prototype, "assignedSlot");
+  });
+  // Browsers expose client box metrics on Element. happy-dom implements them on HTMLElement.
+  for (const name of ["clientWidth", "clientHeight", "clientLeft", "clientTop"] as const) {
+    const metric = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, name);
+    if (metric && !(name in window.Element.prototype)) {
+      Object.defineProperty(window.Element.prototype, name, metric);
+      onTestFinished(() => {
+        Reflect.deleteProperty(window.Element.prototype, name);
+      });
+    }
+  }
   // Unlike browsers, happy-dom's Node baseURI getter cannot run on a Document.
   const baseURI = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window.Document.prototype), "baseURI")?.get;
   if (!baseURI) throw new Error("Missing document baseURI getter");
@@ -435,12 +454,6 @@ function layoutBridge(
   const attribute = (name: string) => b.window.Element.prototype.getAttribute.call(root, name);
   const headings = [...b.window.document.querySelectorAll("h2,h3")];
   Object.defineProperty(b.window, "innerHeight", { configurable: true, value: 400 });
-  // happy-dom omits the native assignedSlot getters on both Element and Text.
-  const missingSlot = [b.window.Element.prototype, b.window.Text.prototype].filter(
-    (prototype) => !("assignedSlot" in prototype),
-  );
-  for (const prototype of missingSlot)
-    Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
   const scale = () => {
     if (attribute("data-recense-width") === "wide") return wideScale;
     return attribute("data-recense-prose") === "18" ||
@@ -507,7 +520,6 @@ function layoutBridge(
   const restore = () => {
     restoreCaret?.();
     for (const spy of [visible, scrollHeight, bounds, scroll, scrollTo]) spy.mockRestore();
-    for (const prototype of missingSlot) Reflect.deleteProperty(prototype, "assignedSlot");
   };
   return { ...b, root, container, headings, visible, scroll, scrollTo, readTop, writeTop, trackReadingLine, restore };
 }
@@ -2348,6 +2360,47 @@ test("a passage jump centres the quote deep inside a tall pre and clears its own
     }
     expect(clobbered).not.toHaveBeenCalled();
   } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a passage jump centres both axes in an inner scroller before centring the document", async () => {
+  const scroll = vi.fn();
+  const b = bridge('<div style="overflow-x:auto;overflow-y:scroll"><pre>seeds</pre></div>', true, (window) => {
+    const inner = window.document.querySelector("div");
+    const proto = window.Element.prototype;
+    vi.spyOn(proto, "scrollTo").mockImplementation(scroll);
+    vi.spyOn(proto, "scrollTop", "get").mockReturnValue(0);
+    vi.spyOn(proto, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this === inner ? 1000 : 5000;
+    });
+    vi.spyOn(proto, "scrollWidth", "get").mockImplementation(function (this: Element) {
+      return this === inner ? 800 : 200;
+    });
+    vi.spyOn(proto as typeof window.HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    vi.spyOn(proto as typeof window.HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+    vi.spyOn(proto, "getBoundingClientRect").mockReturnValue(new window.DOMRect(30, 1200, 200, 100));
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(() => {
+      const rect = scroll.mock.calls.length
+        ? new window.DOMRect(120, 1240, 20, 20)
+        : new window.DOMRect(420, 1600, 20, 20);
+      return [rect] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>;
+    });
+  });
+  try {
+    b.message({ type: "recense:jump", ...passageFingerprint("", "seeds", "") });
+    expect(scroll.mock.instances).toEqual([
+      b.window.document.querySelector("div"),
+      b.window.document.scrollingElement ?? b.window.document.documentElement,
+    ]);
+    expect(scroll.mock.calls).toEqual([
+      [{ behavior: "instant", left: 300, top: 360 }],
+      [{ behavior: "instant", top: 1250 - b.window.innerHeight / 2 }],
+    ]);
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
+  } finally {
+    vi.restoreAllMocks();
     await b.window.happyDOM.close();
   }
 });
@@ -2379,6 +2432,9 @@ test("invalid passage anchors and foreign jump requests receive no answer", asyn
       { suffixLength: 33 },
       { hash: "ABCDEF0123456789" },
       { hash: "a".repeat(17) },
+      { tag: "A".repeat(32) },
+      { tag: "a".repeat(31) },
+      { tag: 42 },
       { quote: "seeds" },
     ])
       b.message({ ...jump, ...change });

@@ -8,7 +8,7 @@ import { createMemoryHistory, RouterContextProvider } from "@tanstack/react-rout
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { passageFingerprint } from "../../../packages/core/src/passage.ts";
+import { passageFingerprint } from "../../../packages/core/src/passage/passage.ts";
 import { HtmlDocFrame } from "./components/reading/HtmlDocFrame.tsx";
 import { DIAGRAM_DRAW_TIMEOUT_MS } from "./components/reading/MermaidBlock.tsx";
 import * as mermaidColors from "./components/reading/mermaid-colors.ts";
@@ -999,7 +999,7 @@ test.each(["recense:pick", "recense:anchor"])(
     fireEvent.click(copy);
     await screen.findByText("Link copied");
     expect(write).toHaveBeenCalledExactlyOnceWith(
-      `${location.origin}/r/${id}?tab=docs&doc=docs%2Fseed.html&from=2&span=4.5.5.${fingerprint.hash}`,
+      `${location.origin}/r/${id}?tab=docs&doc=docs%2Fseed.html&from=2&span=4.5.5.${fingerprint.hash}.${fingerprint.tag}`,
     );
     expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
     expect(post).not.toHaveBeenCalled();
@@ -1944,6 +1944,9 @@ test("passage jumps belong to the named ready frame, with one answer per post", 
   const first = attach();
   const reply = { type: "recense:jumped", found: true };
   const request = { type: "recense:jump", ...fingerprint };
+  expect(ParentToFrame.parse(request)).toEqual(request);
+  for (const patch of [{ tag: undefined }, { tag: "A".repeat(32) }, { extra: true }])
+    expect(ParentToFrame.safeParse({ ...request, ...patch }).success).toBe(false);
   first.message(reply);
   first.message({ type: "recense:ready" });
   expect(first.post).not.toHaveBeenCalledWith(request, "*");

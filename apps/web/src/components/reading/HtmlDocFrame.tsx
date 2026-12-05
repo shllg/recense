@@ -121,8 +121,10 @@ export function HtmlDocFrame({
   const [away, setAway] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [src, setSrc] = useState(() => frameSrc());
-  const restoringEntry = reading?.returning && reading.entry.positions.has(reading.key);
-  const passage = !restoringEntry && jump?.path === path ? jump : undefined;
+  const linkedPassage = jump?.path === path ? jump : undefined;
+  const entrySaved = reading?.entry.positions.get(reading.key);
+  const restoringEntry = reading?.returning && entrySaved !== undefined && (entrySaved !== null || !linkedPassage);
+  const passage = restoringEntry ? undefined : linkedPassage;
   const entry = reading?.entry;
   const sentEntry = useRef<ReadingEntry>(undefined);
   const sentJump = useRef<PassageJump>(undefined);
@@ -429,11 +431,9 @@ export function HtmlDocFrame({
     const previous = handledPosition.current;
     if (previous?.reading === reading && previous.window === currentWindow) return;
     handledPosition.current = { reading, window: currentWindow };
-    const entrySaved = reading.entry.positions.get(reading.key);
-    const restoreEntry = reading.returning && reading.entry.positions.has(reading.key);
     const target =
       reading.target !== undefined && /^(0|[1-9]\d*)$/.test(reading.target) ? Number(reading.target) : undefined;
-    const saved = restoreEntry
+    const saved = restoringEntry
       ? entrySaved
       : reading.target !== undefined
         ? target !== undefined
@@ -446,7 +446,7 @@ export function HtmlDocFrame({
       const index = Number(saved.id.slice(2));
       const heading = headings[index];
       if (heading) {
-        const picking = !restoreEntry && reading.target !== undefined;
+        const picking = !restoringEntry && reading.target !== undefined;
         if (picking) {
           reading.entry.positions.delete(reading.key);
           reading.entry.focus = { id: `h-${index}`, children: [] };
@@ -457,18 +457,30 @@ export function HtmlDocFrame({
           label: heading.text,
           ...(picking ? {} : { fraction: saved.fraction }),
         });
-        if (reading.target !== undefined || (restoreEntry && reading.entry.focus)) focusReadingTarget(frame.current);
+        if (reading.target !== undefined || (restoringEntry && reading.entry.focus)) focusReadingTarget(frame.current);
         return;
       }
     }
     // An explicit top or missing target must also reset an already mounted frame.
-    if (previous && previous.reading !== reading && ((restoreEntry && !entrySaved) || reading.target !== undefined)) {
+    if (previous && previous.reading !== reading && ((restoringEntry && !entrySaved) || reading.target !== undefined)) {
       setSrc(frameSrc());
       setReady(0);
       setGeneration((value) => value + 1);
     }
     if (!navigation && !docNavigation) reading.entry.positions.set(reading.key, null);
-  }, [readOnly, ready, reading, headings, navigation, docNavigation, post, frameSrc, passage]);
+  }, [
+    readOnly,
+    ready,
+    reading,
+    headings,
+    navigation,
+    docNavigation,
+    post,
+    frameSrc,
+    passage,
+    restoringEntry,
+    entrySaved,
+  ]);
   useEffect(() => {
     setShow(navigation);
   }, [navigation]);
@@ -477,7 +489,7 @@ export function HtmlDocFrame({
       !ready ||
       gone.current ||
       reading?.target !== undefined ||
-      (reading?.returning && reading.entry.positions.has(reading.key)) ||
+      restoringEntry ||
       !show ||
       lastScroll.current === show ||
       !placed.some((thread) => thread.id === show.threadId)
@@ -485,7 +497,7 @@ export function HtmlDocFrame({
       return;
     frame.current?.contentWindow?.postMessage({ type: "recense:scroll", threadId: show.threadId }, "*");
     lastScroll.current = show;
-  }, [ready, show, placed, reading]);
+  }, [ready, show, placed, reading, restoringEntry]);
   useEffect(() => {
     if (ready) postJump();
   }, [ready, postJump]);

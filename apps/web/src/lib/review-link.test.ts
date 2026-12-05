@@ -32,10 +32,15 @@ test.each([
 
 test.each([undefined, "https://review.example"])("builds a text-free passage on the configured origin %s", (origin) => {
   const link = roundTrip({ kind: "html-span", path: "123", quote: "a", prefix: "", suffix: "" }, origin);
-  expect(link.raw).toEqual({ tab: "docs", doc: "123", from, span: "0.1.0.0000006100000061" });
+  expect(link.raw).toEqual({
+    tab: "docs",
+    doc: "123",
+    from,
+    span: "0.1.0.0000006100000061.022a6979e6dab7aa5ae4c3e5e45f7e97",
+  });
   expect(link.hash).toBe("");
 });
 test("a split emoji in the captured context is copyable", () => {
   const link = roundTrip({ kind: "html-span", path, prefix: "🌱".slice(1), quote: "土".repeat(2000), suffix: "" });
-  expect(link.raw.span).toMatch(/^1\.2000\.0\.[a-f0-9]{16}$/);
+  expect(link.raw.span).toMatch(/^1\.2000\.0\.[a-f0-9]{16}\.[a-f0-9]{32}$/);
 });

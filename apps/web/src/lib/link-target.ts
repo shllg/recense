@@ -8,6 +8,9 @@ export const missingNote = (noun: Noun) => `Could not find the linked ${noun}.`;
 export const fallbackNote = (noun: Noun, shown: number, from: number) =>
   `The linked ${noun} is not in revision ${shown}. This is revision ${from}, where the link was made.`;
 
+export const passageFallbackNote = (from: number) =>
+  `The linked passage was missing from a newer revision. This is revision ${from}, where the link was made.`;
+
 type RevisionDocs = Pick<RevisionView, "base" | "docs" | "files">;
 type RevisionBlocks = RevisionDocs & Pick<RevisionView, "seq" | "writeup">;
 

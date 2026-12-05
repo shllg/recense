@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { decodeReviewLink, ReviewLinkSpan } from "./review-link.ts";
 
-const digest = "0123456789abcdef";
+const digest = "0123456789abcdef.0123456789abcdef0123456789abcdef";
 test.each(["0.1.0", "32.2000.32"])("allows bounded lengths %s", (lengths) => {
   expect(ReviewLinkSpan.parse(`${lengths}.${digest}`)).toBe(`${lengths}.${digest}`);
 });
@@ -19,4 +19,9 @@ test("decodes the typed search and matching hash as one link", () => {
   params.append("doc", "other");
   expect(decodeReviewLink(params, "")).toBeUndefined();
   expect(decodeReviewLink(new URLSearchParams("tab=writeup&from=1"), "#topic-seed")).toBeDefined();
+});
+
+test.each(["", ".abc", `.${"A".repeat(32)}`, `.${"a".repeat(33)}`])("rejects an absent or invalid tag %j", (ending) => {
+  const span = `0.1.0.0123456789abcdef${ending}`;
+  expect(decodeReviewLink(new URLSearchParams({ tab: "docs", doc: "seed", from: "1", span }), "")).toBeUndefined();
 });

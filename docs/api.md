@@ -27,15 +27,19 @@ and JSON.parse it once, keeping the decoded string if parsing fails. The contrac
 | Writeup block | `/r/<reviewId>?tab=writeup&from=<n>#block-<blockId>` |
 | Topic title or summary | `/r/<reviewId>?tab=writeup&from=<n>#topic-<slug>` |
 | Markdown doc block | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>#block-<blockId>` |
-| HTML passage | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>&span=<prefixLength>.<quoteLength>.<suffixLength>.<hash>` |
+| HTML passage | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>&span=<prefixLength>.<quoteLength>.<suffixLength>.<hash16hex>.<tag32hex>` |
 
-A heading block link covers its rendered list up to the next heading of the same or higher level.
+A heading block link covers the blocks after it in the same Markdown source (the doc, or one writeup field)
+up to the next heading of the same or a higher level.
 An HTML link carries no document text. Lengths count UTF-16 code units in decimal with no leading
 zeroes (prefix and suffix 0–32, quote 1–2000). Core's `passageFingerprint(prefix, quote, suffix)`
 hashes their concatenation in that order. Starting at zero, multiply by 31 and add the next code unit
 modulo 2^32 for the first hash, and use base 16777619 for the second. Concatenate their unsigned
-eight-digit lowercase hex encodings. For example, `passageFingerprint("dry ", "seeds", " grow")`
-gives `span=4.5.5.587d6ae6432797c6`. Only a unique matching window identifies a passage.
+eight-digit lowercase hex encodings to form the hash. For the tag, `passageFingerprint` takes the
+first 32 lowercase hex digits of SHA-256 over the same concatenation, encoding each UTF-16 code
+unit as two bytes, big-endian, including lone surrogates. For example, `passageFingerprint("dry ", "seeds", " grow")`
+gives `span=4.5.5.587d6ae6432797c6.525c72ebb1a664cc193beb0a9ae4a7bc`. Only a unique window whose hash and tag
+both match identifies a passage. More than 32 hash matches count as not found.
 
 ## Credentials and headers
 
@@ -1425,7 +1429,7 @@ navigating to another doc under the current doc's key still returns 404 and trig
 Other frame messages carry ready notifications, proposed quotes, quote highlights and thread
 scroll requests; saving a comment requires the reviewer's explicit action.
 
-A passage link sends `{ type: "recense:jump", prefixLength, quoteLength, suffixLength, hash }` only to the linked doc's
+A passage link sends `{ type: "recense:jump", prefixLength, quoteLength, suffixLength, hash, tag }` only to the linked doc's
 ready frame, with the same span limits as a selection. The bridge replaces the previous jump mark,
 highlights the quote when its context matches uniquely, centres it, and answers
 `{ type: "recense:jumped", found: boolean }`. The parent takes one answer per jump from the current

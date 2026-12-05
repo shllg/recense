@@ -75,12 +75,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
   const refreshItem: MenuItem = { label: "Refresh", icon: RefreshCw, disabled: busy, onSelect: () => void refresh() };
   const client = useQueryClient();
   // ShortcutProvider already loads settings. Read at click time, including offers made while the query was pending.
-  const getPublicOrigin = useCallback(() => {
-    const query = settingsQuery();
-    const settings = client.getQueryState(query.queryKey);
-    if (settings?.status === "pending") return client.ensureQueryData(query).then((view) => view.publicOrigin);
-    return settings?.data?.publicOrigin;
-  }, [client]);
+  const getPublicOrigin = useCallback(() => client.getQueryData(settingsQuery().queryKey)?.publicOrigin, [client]);
   const copyPageLink = () => {
     const href = location.pathname + location.search + location.hash;
     return copyLink(

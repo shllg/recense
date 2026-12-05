@@ -19,7 +19,7 @@ import type { Window } from "happy-dom";
 import { type Element as BridgeElement, Window as BridgeWindow } from "happy-dom";
 import { type ComponentProps, Profiler, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { passageFingerprint } from "../../../packages/core/src/passage.ts";
+import { passageFingerprint } from "../../../packages/core/src/passage/passage.ts";
 import { renderWriteup } from "../../../packages/core/src/render/writeup.ts";
 import { App } from "./App.tsx";
 import type { InboxData } from "./api/queries.ts";
@@ -4765,7 +4765,7 @@ test("a writeup without TL;DR places the review facts in its first group", async
 });
 
 const seedFingerprint = passageFingerprint("", "seeds", "");
-const seedSpan = `0.5.0.${seedFingerprint.hash}`;
+const seedSpan = `0.5.0.${seedFingerprint.hash}.${seedFingerprint.tag}`;
 
 function linkFromFirstRevision() {
   currentReview.newestRevision = 2;
@@ -4852,6 +4852,30 @@ test("a Markdown doc section link marks its nested headings and paragraphs throu
   await screen.findByRole("heading", { name: "Part 4" });
   expect(searchParams(history).get("doc")).toBe(gardenDoc.path);
   expect(markedIds()).toEqual(blocks.slice(1, 5).map((block) => block.id));
+});
+
+test.each([0, 1])("a heading link crosses the doc's TL;DR card only within its section (heading %s)", async (index) => {
+  docsFixture();
+  const blocks = [
+    ["h1", "Guide"],
+    ["h2", "TL;DR"],
+    ["p", "Summary"],
+    ["h2", "Details"],
+    ["p", "Detail"],
+  ].map(
+    ([tag, text], i): RenderedBlock => ({
+      ...docBlock,
+      id: `doc-12345678-0000000${i}`,
+      kind: tag === "p" ? "paragraph" : "heading",
+      text: text as string,
+      html: `<${tag}>${text}</${tag}>`,
+    }),
+  );
+  currentRevision.docs = [{ ...gardenDoc, blocks }];
+  mount(`?tab=docs&doc=${encodeURIComponent(gardenDoc.path)}&from=1#block-${blocks[index]?.id}`);
+  const heading = await screen.findByRole("heading", { name: "TL;DR" });
+  expect(heading.closest(".em-doc-tldr")).toBeTruthy();
+  expect(markedIds()).toEqual((index === 0 ? blocks : blocks.slice(1, 3)).map((block) => block.id));
 });
 
 test.each(["found", "fallback", "missing", "doc removed"])(
@@ -4943,7 +4967,13 @@ test("a TL;DR heading link stops before the generated Why it matters subsection"
   expect(markedIds()).toEqual([block.id]);
 });
 
-test.each(["markdown", "html"] as const)("a %s spot opens the renamed doc at its latest path", async (kind) => {
+test.each([
+  ["markdown", 1280],
+  ["html", 1280],
+  ["markdown", 390],
+  ["html", 390],
+] as const)("a %s spot keeps the renamed doc when switching tabs at %i px", async (kind, pixels) => {
+  width = pixels;
   linkFromFirstRevision();
   docsFixture();
   const original = kind === "html" ? htmlDoc : gardenDoc;
@@ -4970,35 +5000,52 @@ test.each(["markdown", "html"] as const)("a %s spot opens the renamed doc at its
   }
   await screen.findByText("This link was made on revision 1.");
   expect(searchParams(history).has("rev")).toBe(false);
+  expect(searchParams(history).get("doc")).toBe(original.path);
+  const tabRole = pixels === 390 ? "link" : "tab";
+  fireEvent.click(screen.getByRole(tabRole, { name: "Writeup" }));
+  await waitFor(() => expect(searchParams(history).get("tab")).toBe("writeup"));
+  expect(searchParams(history).has("from")).toBe(false);
+  expect(searchParams(history).has("span")).toBe(false);
+  expect(searchParams(history).get("doc")).toBe(path);
+  fireEvent.click(screen.getByRole(tabRole, { name: /^Docs/ }));
+  await screen.findByRole("heading", { name: path });
 });
 
-test("Back to a passage restores the entry's later reading position", async () => {
-  htmlReadingFixture();
-  const { history } = mount(`?tab=docs&doc=seed.html&from=1&span=${seedSpan}`);
-  await screen.findByRole("heading", { name: "Seed guide" });
-  let { frame, post } = prepareFrame("seed.html");
-  frameMessage(frame, { type: "recense:ready" });
-  expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*");
-  frameMessage(frame, { type: "recense:jumped", found: true });
-  frameMessage(frame, { type: "recense:position", heading: 2, fraction: 0.6 });
-  await act(async () => history.push(`/r/${id}?tab=docs&doc=water.md`));
-  await screen.findByRole("heading", { name: "water.md" });
-  await act(async () => history.back());
-  await screen.findByRole("heading", { name: "Seed guide" });
-  ({ frame, post } = prepareFrame("seed.html"));
-  frameMessage(frame, { type: "recense:ready" });
-  expect(post).toHaveBeenCalledWith({ type: "recense:goto", heading: 2, label: "Third", fraction: 0.6 }, "*");
-  expect(post.mock.calls.some(([msg]) => msg.type === "recense:jump")).toBe(false);
-  await act(async () => history.push(`/r/${id}?tab=docs&doc=seed.html&from=1&span=${seedSpan}`));
-  await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*"));
-});
+test.each([null, 2])(
+  "Back to a passage with saved heading %s chooses the jump or the saved position",
+  async (heading) => {
+    htmlReadingFixture();
+    const { history } = mount(`?tab=docs&doc=seed.html&from=1&span=${seedSpan}`);
+    await screen.findByRole("heading", { name: "Seed guide" });
+    let { frame, post } = prepareFrame("seed.html");
+    frameMessage(frame, { type: "recense:ready" });
+    expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*");
+    frameMessage(frame, { type: "recense:jumped", found: true });
+    frameMessage(frame, { type: "recense:position", heading, fraction: heading === null ? 0 : 0.6 });
+    await act(async () => history.push(`/r/${id}?tab=docs&doc=water.md`));
+    await screen.findByRole("heading", { name: "water.md" });
+    await act(async () => history.back());
+    await screen.findByRole("heading", { name: "Seed guide" });
+    ({ frame, post } = prepareFrame("seed.html"));
+    frameMessage(frame, { type: "recense:ready" });
+    if (heading === null) {
+      expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*");
+      expect(post.mock.calls.some(([msg]) => msg.type === "recense:goto")).toBe(false);
+      return;
+    }
+    expect(post).toHaveBeenCalledWith({ type: "recense:goto", heading: 2, label: "Third", fraction: 0.6 }, "*");
+    expect(post.mock.calls.some(([msg]) => msg.type === "recense:jump")).toBe(false);
+    await act(async () => history.push(`/r/${id}?tab=docs&doc=seed.html&from=1&span=${seedSpan}`));
+    await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*"));
+  },
+);
 
 test("reloading a passage fallback shows its note and mounts only the origin frame", async () => {
   linkFromFirstRevision();
   docsFixture();
   mount(`?tab=docs&doc=${encodeURIComponent(htmlDoc.path)}&from=1&rev=1&span=${seedSpan}`);
   const note = await screen.findByText(
-    "The linked passage is not in revision 2. This is revision 1, where the link was made.",
+    "The linked passage was missing from a newer revision. This is revision 1, where the link was made.",
   );
   expect(note.closest('[aria-hidden="true"]')).toBeNull();
   const frames = document.querySelectorAll("iframe");

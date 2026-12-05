@@ -7,11 +7,11 @@ import {
 } from "@recense/contract";
 import type { RegisteredRouter } from "@tanstack/react-router";
 import { createContext } from "react";
-import { passageFingerprint } from "../../../../packages/core/src/passage.ts";
+import { passageFingerprint } from "../../../../packages/core/src/passage/passage.ts";
 import type { ToastMessage } from "../components/ui/Toast.tsx";
 import type { ReviewSearch } from "../router.tsx";
 
-export const PublicOrigin = createContext<() => string | undefined | Promise<string | undefined>>(() => undefined);
+export const PublicOrigin = createContext<() => string | undefined>(() => undefined);
 export const absoluteReviewLink = (href: string, publicOrigin?: string) => (publicOrigin ?? location.origin) + href;
 
 export function leaveReviewSpot({ from: _from, span: _span, ...search }: ReviewSearch) {
@@ -39,8 +39,14 @@ export function buildReviewLink(
       quoteLength,
       suffixLength,
       hash: digest,
+      tag,
     } = passageFingerprint(spot.prefix, spot.quote, spot.suffix);
-    search = { tab: "docs", doc: spot.path, from, span: `${prefixLength}.${quoteLength}.${suffixLength}.${digest}` };
+    search = {
+      tab: "docs",
+      doc: spot.path,
+      from,
+      span: `${prefixLength}.${quoteLength}.${suffixLength}.${digest}.${tag}`,
+    };
     hash = "";
   } else {
     search = spot.kind === "doc-span" ? { tab: "docs", doc: spot.path, from } : { tab: "writeup", from };
@@ -58,12 +64,11 @@ export function buildReviewLink(
 export async function copyLink(
   url: (origin?: string) => string,
   show: (toast: ToastMessage) => void,
-  getOrigin: () => string | undefined | Promise<string | undefined>,
+  getOrigin: () => string | undefined,
   failure = "Could not copy the link.",
 ) {
   try {
-    const origin = getOrigin();
-    await navigator.clipboard.writeText(url(origin instanceof Promise ? await origin : origin));
+    await navigator.clipboard.writeText(url(getOrigin()));
     show({ title: "Link copied" });
   } catch {
     show({ title: failure, tone: "danger" });

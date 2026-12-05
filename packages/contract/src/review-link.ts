@@ -13,16 +13,26 @@ export const PassageFingerprint = z.strictObject({
     .string()
     .length(16)
     .regex(/^[0-9a-f]{16}$/),
+  tag: z
+    .string()
+    .length(32)
+    .regex(/^[0-9a-f]{32}$/),
 });
 export type PassageFingerprint = z.infer<typeof PassageFingerprint>;
 
 export function unpackSpan(span: string): PassageFingerprint {
-  const [prefix, quote, suffix, hash] = span.split(".");
-  return { prefixLength: Number(prefix), quoteLength: Number(quote), suffixLength: Number(suffix), hash: hash ?? "" };
+  const [prefix, quote, suffix, hash, tag] = span.split(".");
+  return {
+    prefixLength: Number(prefix),
+    quoteLength: Number(quote),
+    suffixLength: Number(suffix),
+    hash: hash ?? "",
+    tag: tag ?? "",
+  };
 }
 export const ReviewLinkSpan = z
   .string()
-  .regex(/^(0|[1-9]\d?)\.[1-9]\d{0,3}\.(0|[1-9]\d?)\.[0-9a-f]{16}$/)
+  .regex(/^(0|[1-9]\d?)\.[1-9]\d{0,3}\.(0|[1-9]\d?)\.[0-9a-f]{16}\.[0-9a-f]{32}$/)
   .refine((span) => PassageFingerprint.safeParse(unpackSpan(span)).success);
 
 const writeup = z.strictObject({ tab: z.literal("writeup"), from: ReviewLinkFrom });

@@ -7,7 +7,7 @@ import type { Window } from "happy-dom";
 import { afterEach, beforeEach, expect, expectTypeOf, onTestFinished, test, vi } from "vitest";
 import { resolveShortcuts } from "../../../packages/core/src/shortcuts.ts";
 import { App } from "./App.tsx";
-import { type InboxData, inboxQuery, reviewQuery } from "./api/queries.ts";
+import { type InboxData, inboxQuery, reviewQuery, settingsQuery } from "./api/queries.ts";
 import type { PhoneTabs } from "./components/layout/PhoneTabs.tsx";
 import type { ReviewTabs, ReviewTabsProps } from "./components/layout/ReviewTabs.tsx";
 import { clearDraft, draftKey, editDraftKey, saveDraft } from "./lib/drafts.ts";
@@ -207,13 +207,14 @@ test("review links accept a positive safe integer for the revision on screen", (
 });
 
 test("review links keep a bounded fingerprint only with a valid document path", () => {
-  const fields = { doc: "seed.html", span: "0.1.0.0000006100000061" };
+  const fields = { doc: "seed.html", span: "0.1.0.0000006100000061.022a6979e6dab7aa5ae4c3e5e45f7e97" };
   expect(validateReviewSearch(fields)).toMatchObject(fields);
   for (const invalid of [
     { doc: undefined },
     { doc: "../seed.html" },
     { span: "" },
-    { span: "0.0.0.0000006100000061" },
+    { span: "0.1.0.0000006100000061" },
+    { span: "0.0.0.0000006100000061.022a6979e6dab7aa5ae4c3e5e45f7e97" },
   ]) {
     expect(validateReviewSearch({ ...fields, ...invalid }).span).toBeUndefined();
   }
@@ -596,7 +597,8 @@ test("phone menu copies the complete link and links to devices; header selects r
   expect(menu.getByRole("menuitem", { name: "Inbox" }).getAttribute("href")).toBe("/");
   expect(menu.getByRole("menuitem", { name: "Devices" }).getAttribute("href")).toBe("/devices");
   fireEvent.click(menu.getByRole("menuitem", { name: "Copy link" }));
-  expect(writeText).not.toHaveBeenCalled();
+  const href = location.pathname + location.search + location.hash;
+  expect(writeText).toHaveBeenCalledWith(location.origin + href);
   const numeric = { value: 1, default: 1, file: null, override: null, fileError: false, source: "default" };
   settings.resolve(
     Response.json({
@@ -609,7 +611,12 @@ test("phone menu copies the complete link and links to devices; header selects r
     }),
   );
   expect(await screen.findByText("Link copied")).toBeTruthy();
-  expect(writeText).toHaveBeenCalledWith(publicOrigin + location.pathname + location.search + location.hash);
+  await waitFor(() => expect(client.getQueryData(settingsQuery().queryKey)?.publicOrigin).toBe(publicOrigin));
+  fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowDown" });
+  fireEvent.click(
+    within(await screen.findByRole("menu", { name: "More" })).getByRole("menuitem", { name: "Copy link" }),
+  );
+  expect(writeText).toHaveBeenLastCalledWith(publicOrigin + href);
   expect(screen.queryByRole("menu")).toBeNull();
   await chooseRevision(2);
   await waitFor(() => expect(history.location.search).toContain("rev=2"));

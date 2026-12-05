@@ -1,6 +1,6 @@
 import type { PassageFingerprint } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
-import { findPassage } from "../../../../../../packages/core/src/passage.ts";
+import { findPassage } from "../../../../../../packages/core/src/passage/passage.ts";
 import { card } from "./card.ts";
 import { diagramSourceShown, diagrams, updateDiagramSource } from "./diagram-source.ts";
 import {
@@ -11,13 +11,16 @@ import {
   documentValue,
   dom,
   elementValue,
+  getComputedStyle,
   localName,
   nodeType,
   omitted,
   post,
   rangeCall,
   read,
+  renderedParent,
   scroller,
+  styleCall,
   textData,
   write,
 } from "./dom.ts";
@@ -27,6 +30,7 @@ type Anchor = Partial<Record<"threadId" | "quote" | "prefix" | "suffix", unknown
 export const ranges = new Map<string, Range>();
 const installedStyles = new Set<string>();
 const jumpScroll = window.Element.prototype.scrollTo as (options: ScrollToOptions) => void;
+const elementRect = window.Element.prototype.getBoundingClientRect;
 const firstRects = window.Range.prototype.getClientRects;
 let jumpRange: Range | null = null;
 export function markedRanges() {
@@ -269,15 +273,58 @@ function lengthIn(value: unknown, min: number, max: number): value is number {
 }
 function isJump(data: Record<string, unknown>): data is Record<string, unknown> & PassageFingerprint {
   return (
-    Object.keys(data).length === 5 &&
-    ["type", "prefixLength", "quoteLength", "suffixLength", "hash"].every((key) => Object.hasOwn(data, key)) &&
+    Object.keys(data).length === 6 &&
+    ["type", "prefixLength", "quoteLength", "suffixLength", "hash", "tag"].every((key) => Object.hasOwn(data, key)) &&
     lengthIn(data.prefixLength, 0, FRAME_LIMITS.prefixSuffixChars) &&
     lengthIn(data.suffixLength, 0, FRAME_LIMITS.prefixSuffixChars) &&
     lengthIn(data.quoteLength, 1, FRAME_LIMITS.quoteChars) &&
     typeof data.hash === "string" &&
     data.hash.length === 16 &&
-    /^[0-9a-f]{16}$/.test(data.hash)
+    /^[0-9a-f]{16}$/.test(data.hash) &&
+    typeof data.tag === "string" &&
+    data.tag.length === 32 &&
+    /^[0-9a-f]{32}$/.test(data.tag)
   );
+}
+function centrePassage(range: Range) {
+  const root = scroller();
+  let rect = firstRects.call(range)[0];
+  const start = read(window.Range.prototype, "startContainer", range);
+  for (let node: Node | null = start; rect && node && node !== root; node = renderedParent(node)) {
+    if (!(node instanceof window.Element)) continue;
+    const style = getComputedStyle.call(window, node);
+    const scrollable = (axis: "x" | "y") =>
+      ["auto", "scroll", "overlay"].includes(styleCall("getPropertyValue", style, `overflow-${axis}`));
+    const width = elementValue("clientWidth", node);
+    const height = elementValue("clientHeight", node);
+    const horizontal = elementValue("scrollWidth", node) > width && scrollable("x");
+    const vertical = elementValue("scrollHeight", node) > height && scrollable("y");
+    if (!horizontal && !vertical) continue;
+    const box = elementRect.call(node);
+    const options: ScrollToOptions = { behavior: "instant" };
+    if (horizontal)
+      options.left =
+        elementValue("scrollLeft", node) +
+        rect.left -
+        box.left -
+        elementValue("clientLeft", node) +
+        (rect.width - width) / 2;
+    if (vertical)
+      options.top =
+        elementValue("scrollTop", node) +
+        rect.top -
+        box.top -
+        elementValue("clientTop", node) +
+        (rect.height - height) / 2;
+    // scrollTo clamps to the container's actual range, including negative offsets in RTL.
+    jumpScroll.call(node, options);
+    rect = firstRects.call(range)[0];
+  }
+  if (!rect) return;
+  const height = window.innerHeight;
+  const centre = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
+  const top = Math.max(0, Math.min(centre, elementValue("scrollHeight", root) - height));
+  jumpScroll.call(root, { top, behavior: "instant" });
 }
 export function jump(data: Record<string, unknown>) {
   if (!isJump(data)) return;
@@ -287,14 +334,7 @@ export function jump(data: Record<string, unknown>) {
   setJump(range);
   if (range) {
     releasePin();
-    const rect = firstRects.call(range)[0];
-    if (rect) {
-      const root = scroller();
-      const height = window.innerHeight;
-      const centre = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
-      const top = Math.max(0, Math.min(centre, elementValue("scrollHeight", root) - height));
-      jumpScroll.call(root, { top, behavior: "instant" });
-    }
+    centrePassage(range);
     schedulePosition();
   }
   post({ type: "recense:jumped", found: range !== null });

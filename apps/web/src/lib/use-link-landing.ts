@@ -4,12 +4,20 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { revisionQuery } from "../api/queries.ts";
 import type { ReviewSearch } from "../router.tsx";
-import { fallbackNote, linkedDoc, missingNote, originNote, resolveBlockLink } from "./link-target.ts";
+import {
+  fallbackNote,
+  linkedDoc,
+  missingNote,
+  originNote,
+  passageFallbackNote,
+  resolveBlockLink,
+} from "./link-target.ts";
 
 export type PassageJump = { path: string; fingerprint: PassageFingerprint; onResult: (found: boolean) => void };
 type Visit = {
   key: string;
   missedBoth?: boolean;
+  missedRevision?: number;
   dismissed?: boolean;
 };
 
@@ -110,7 +118,11 @@ export function useLinkLanding(
     if (visit.missedBoth) note = missingNote("passage");
     else if (pinnedToOrigin) {
       if (found === false) toRevision = "latest";
-      else note = fallbackNote("passage", newest, from);
+      else
+        note =
+          visit.missedRevision === undefined
+            ? passageFallbackNote(from)
+            : fallbackNote("passage", visit.missedRevision, from);
     } else if (found === false) {
       if (older && rev === undefined) toRevision = from;
       else note = missingNote("passage");
@@ -122,12 +134,14 @@ export function useLinkLanding(
   useEffect(() => {
     if (toRevision === undefined || router.latestLocation.href !== href) return;
     if (toRevision === "latest") setVisit((v) => ({ ...v, missedBoth: true }));
+    else if (passage && seq !== undefined)
+      setVisit((v) => (v.missedRevision === seq ? v : { ...v, missedRevision: seq }));
     void navigate({
       search: { ...search, rev: toRevision === "latest" ? undefined : toRevision },
       hash,
       replace: true,
     });
-  }, [router, href, navigate, search, hash, toRevision]);
+  }, [router, href, navigate, search, hash, toRevision, passage, seq]);
   return {
     spotDoc,
     pendingDoc: !!path && !spotDoc && lookup !== undefined && linked.isPending,

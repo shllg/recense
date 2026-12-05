@@ -363,16 +363,19 @@ export function BlockReader({
       )}
     />
   );
-  const renderBlocks = (blocks: RenderedBlock[], path?: string, presentation?: ReaderGroup["presentation"]) => {
-    const start = jumpId ? blocks.findIndex((block) => block.id === jumpId) : -1;
-    const end = start < 0 ? -1 : sectionEnd(blocks, start);
+  const renderBlocks = (
+    blocks: RenderedBlock[],
+    marked: ReadonlySet<string>,
+    path?: string,
+    presentation?: ReaderGroup["presentation"],
+  ) => {
     return blocks.map((block, index) => {
       const target = !readOnly && paragraphTarget(block, path);
       return (
         <Block
           key={block.id}
           block={block}
-          jump={index >= start && index < end}
+          jump={marked.has(block.id)}
           drift={presentation === "decisions" && /^drift:/i.test(block.text.trimStart())}
           changedIn={presentation === "newInRevision" ? undefined : changes.get(block.id)}
           continuesChange={index > 0 && changes.get(blocks[index - 1]?.id ?? "") === changes.get(block.id)}
@@ -391,6 +394,25 @@ export function BlockReader({
       );
     });
   };
+  const renderSource = (
+    blocks: RenderedBlock[],
+    path?: string,
+    presentation?: ReaderGroup["presentation"],
+    tldr?: ReaderGroup["tldr"],
+  ) => {
+    const start = jumpId ? blocks.findIndex((block) => block.id === jumpId) : -1;
+    const marked = new Set(start < 0 ? [] : blocks.slice(start, sectionEnd(blocks, start)).map((block) => block.id));
+    if (!tldr) return renderBlocks(blocks, marked, path, presentation);
+    return (
+      <>
+        {renderBlocks(blocks.slice(0, tldr.start), marked, path)}
+        <div className="em-writeup-card em-doc-tldr">
+          {renderBlocks(blocks.slice(tldr.start, tldr.end), marked, path)}
+        </div>
+        {renderBlocks(blocks.slice(tldr.end), marked, path)}
+      </>
+    );
+  };
   const renderProofsOrBlocks = (
     { proofs, blocks }: Pick<ReaderFact, "proofs" | "blocks">,
     path?: string,
@@ -401,18 +423,18 @@ export function BlockReader({
         {proofs.map((proof) => (
           <li key={proof.key} className="em-proof" data-proof-kind={proof.kind}>
             <span className="em-proof-kind">{proof.label}</span>
-            {renderBlocks(proof.blocks, path)}
+            {renderSource(proof.blocks, path)}
           </li>
         ))}
       </ul>
     ) : (
-      renderBlocks(blocks ?? [], path, presentation)
+      renderSource(blocks ?? [], path, presentation)
     );
   const renderNews = (news: NonNullable<ReaderGroup["news"]>, path?: string) => (
     <ul className="em-revision-news">
       {news.map(({ key, blocks, jump }) => (
         <li key={key}>
-          {renderBlocks(blocks, path, "newInRevision")}
+          {renderSource(blocks, path, "newInRevision")}
           {jump}
         </li>
       ))}
@@ -466,24 +488,16 @@ export function BlockReader({
                   <div key={key} className="em-writeup-fact" data-needs-kind={kind}>
                     <dt>{label}</dt>
                     <dd>
-                      {renderBlocks(blocks, group.path)}
+                      {renderSource(blocks, group.path)}
                       {jump}
                     </dd>
                   </div>
                 ))}
               </dl>
             )}
-            {group.tldr ? (
-              <>
-                {renderBlocks(group.blocks.slice(0, group.tldr.start), group.path)}
-                <div className="em-writeup-card em-doc-tldr">
-                  {renderBlocks(group.blocks.slice(group.tldr.start, group.tldr.end), group.path)}
-                </div>
-                {renderBlocks(group.blocks.slice(group.tldr.end), group.path)}
-              </>
-            ) : (
-              renderProofsOrBlocks(group, group.path, group.presentation)
-            )}
+            {group.tldr
+              ? renderSource(group.blocks, group.path, group.presentation, group.tldr)
+              : renderProofsOrBlocks(group, group.path, group.presentation)}
             {group.factGroups?.map((factGroup) => (
               <div key={factGroup.key} className="em-writeup-fact-group" data-fact-group={factGroup.key}>
                 {group.factGroups && group.factGroups.length > 1 && (
@@ -528,12 +542,12 @@ export function BlockReader({
                   sectionKey={section.key}
                   changedIn={latestChange(section.blocks)}
                 >
-                  {renderBlocks(section.blocks, group.path)}
+                  {renderSource(section.blocks, group.path)}
                 </WriteupDetails>
               ) : (
                 <div key={section.key} className={`em-writeup-${section.kind}`}>
                   <h3 className={section.kind === "why" ? "sr-only" : "em-writeup-kicker"}>{section.heading}</h3>
-                  {renderBlocks(section.blocks, group.path)}
+                  {renderSource(section.blocks, group.path)}
                 </div>
               ),
             )}

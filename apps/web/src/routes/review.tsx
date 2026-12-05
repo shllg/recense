@@ -342,7 +342,7 @@ function LoadedReview({
   const [lastOwnLocation, setLastOwnLocation] = useState(() => (isOwnLocation ? liveLocation : undefined));
   if (isOwnLocation && lastOwnLocation !== liveLocation) setLastOwnLocation(liveLocation);
   const location = isOwnLocation ? liveLocation : lastOwnLocation;
-  const search = useMemo(() => validateReviewSearch(location?.search ?? {}), [location?.search]);
+  const address = useMemo(() => validateReviewSearch(location?.search ?? {}), [location?.search]);
   const hash = location?.hash ?? "";
   const addressedThreadId = useMemo(() => {
     try {
@@ -353,15 +353,21 @@ function LoadedReview({
     }
   }, [hash]);
   const [initialRevision] = useState(review.newestRevision);
-  const seq = search.rev ?? initialRevision;
+  const seq = address.rev ?? initialRevision;
   const query = useQuery(revisionQuery(review.id, seq));
   const landing = useLinkLanding(
     review.id,
     query.data,
     Math.max(published, review.newestRevision),
-    search,
+    address,
     hash,
     isOwnLocation ? location?.href : undefined,
+  );
+  // The landing needs the path at copy time. Subsequent navigation carries the doc on screen.
+  const spotPath = landing.spotDoc?.path;
+  const search = useMemo(
+    () => (spotPath && spotPath !== address.doc ? { ...address, doc: spotPath } : address),
+    [address, spotPath],
   );
   const { mutate: markViewed } = useViewedMutation(review.id);
   const topicFolds = useTopicFoldDefaults(review.id, query.data);
