@@ -4783,12 +4783,37 @@ test("a writeup link marks the latest copy, names the origin and leaves with the
   const { history } = mount(`?tab=writeup&from=1#block-${block}`);
   const note = await screen.findByText("This link was made on revision 1.");
   expect(markedIds()).toEqual([block]);
-  expect(fetch).not.toHaveBeenCalledWith(`/api/v1/reviews/${id}/revisions/1`, expect.anything());
+  expect(fetch).toHaveBeenCalledWith(`/api/v1/reviews/${id}/revisions/1`, expect.anything());
+  expect(searchParams(history).get("rev")).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: /^Docs/ }));
   await waitFor(() => expect(searchParams(history).get("tab")).toBe("docs"));
   expect(searchParams(history).has("from")).toBe(false);
   expect(note.isConnected).toBe(false);
   expect(history.location.hash).toBe("");
+});
+
+test("a link to a deleted Install paragraph skips the heading that inherited its id", async () => {
+  linkFromFirstRevision();
+  const section = currentRevision.writeup.sections[0];
+  const first = section?.blocks[0];
+  if (!section || !first) throw new Error("Missing synthetic section");
+  const paragraph = { ...first, text: "Install", html: "<p>Install</p>" };
+  const heading = { ...paragraph, kind: "heading" as const, html: "<h2>Install</h2>" };
+  section.blocks = [paragraph, { ...heading, id: `${heading.id}-2` }];
+  const origin = Response.json(currentRevision);
+  const read = Promise.withResolvers<Response>();
+  revisionReply = read.promise;
+  section.blocks = [heading];
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  const { history } = mount(`?tab=writeup&from=1#block-${paragraph.id}`);
+  const inherited = await screen.findByRole("heading", { name: "Install" });
+  expect(markedIds()).toEqual([]);
+  expect(scroll.mock.instances).not.toContain(inherited.closest("[data-block-id]"));
+  read.resolve(origin);
+  await screen.findByText("The linked paragraph is not in revision 2. This is revision 1, where the link was made.");
+  expect(searchParams(history).get("rev")).toBe("1");
+  expect(markedIds()).toEqual([paragraph.id]);
+  expect(document.getElementById(`block-${paragraph.id}`)?.querySelector("p")?.textContent).toBe("Install");
 });
 
 test.each([true, false])("a missing writeup block is placed across revisions (moved=%s)", async (moved) => {
@@ -5030,6 +5055,11 @@ test.each([null, 2])(
     frameMessage(frame, { type: "recense:ready" });
     if (heading === null) {
       expect(post).toHaveBeenCalledWith({ type: "recense:jump", ...seedFingerprint }, "*");
+      frameMessage(frame, { type: "recense:jumped", found: true });
+      frameMessage(frame, { type: "recense:position", heading: 2, fraction: 0.6 });
+      act(() => layoutStore.update({ notes: !layoutStore.getSnapshot().notes }));
+      expect(frame.isConnected).toBe(true);
+      expect(post).not.toHaveBeenCalledWith({ type: "recense:jump-clear" }, "*");
       expect(post.mock.calls.some(([msg]) => msg.type === "recense:goto")).toBe(false);
       return;
     }

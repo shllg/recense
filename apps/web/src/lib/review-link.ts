@@ -1,6 +1,7 @@
 import {
   type DocSpanTarget,
   type HtmlSpanTarget,
+  MAX_REVIEW_LINK_HREF_LENGTH,
   ReviewLinkSearch,
   type TopicTarget,
   type WriteupSpanTarget,
@@ -11,7 +12,8 @@ import { passageFingerprint } from "../../../../packages/core/src/passage/passag
 import type { ToastMessage } from "../components/ui/Toast.tsx";
 import type { ReviewSearch } from "../router.tsx";
 
-export const PublicOrigin = createContext<() => string | undefined>(() => undefined);
+// A reader is available once settings settle. Returning undefined selects the page origin.
+export const PublicOrigin = createContext<(() => string | undefined) | null>(null);
 export const absoluteReviewLink = (href: string, publicOrigin?: string) => (publicOrigin ?? location.origin) + href;
 
 export function leaveReviewSpot({ from: _from, span: _span, ...search }: ReviewSearch) {
@@ -58,6 +60,7 @@ export function buildReviewLink(
     search: ReviewLinkSearch.parse(search),
     hash,
   });
+  if (link.href.length > MAX_REVIEW_LINK_HREF_LENGTH) throw new RangeError("Review link is too long");
   return absoluteReviewLink(link.href, publicOrigin);
 }
 

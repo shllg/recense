@@ -3,6 +3,7 @@ import { FilePath, TopicSlug } from "./review.ts";
 import { FRAME_LIMITS } from "./rules.ts";
 import { BlockId } from "./target.ts";
 
+export const MAX_REVIEW_LINK_HREF_LENGTH = 8192;
 export const ReviewLinkFrom = z.int().positive();
 const contextLength = z.int().min(0).max(FRAME_LIMITS.prefixSuffixChars);
 export const PassageFingerprint = z.strictObject({

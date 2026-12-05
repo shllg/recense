@@ -577,50 +577,95 @@ test("inbox collapse survives reload and unavailable localStorage", async () => 
   expect(screen.queryByTestId("inbox-pane")).toBeNull();
 });
 
-test("phone menu copies the complete link and links to devices; header selects revisions", async () => {
-  width = 390;
-  newest = 2;
-  const publicOrigin = "https://review.example";
+function reviewWithPendingLinkSettings() {
   const settings = Promise.withResolvers<Response>();
+  openingRevision({
+    writeupEmpty: false,
+    writeup: { sections: [{ key: "overview", label: "Overview", topic: null, blocks: [draftBlock] }] },
+  });
   const otherRequest = fetchMock.getMockImplementation();
   if (!otherRequest) throw new Error("Missing synthetic fetch");
   fetchMock.mockImplementation((path, init) =>
     path === "/api/v1/settings" ? settings.promise : otherRequest(path, init),
   );
-  window.history.replaceState(null, "", `/r/${id}?rev=1&tab=comments#thread-${id}`);
+  return settings;
+}
+
+function settingsWithPublicOrigin(publicOrigin: string) {
+  const numeric = { value: 1, default: 1, file: null, override: null, fileError: false, source: "default" };
+  return Response.json({
+    publicOrigin,
+    approvedActiveHours: numeric,
+    approvedActiveLimit: numeric,
+    doneDays: numeric,
+    keys: { commands: resolveShortcuts({ file: {}, overrides: {}, fileErrors: new Set() }), fileError: false },
+    serverTime: item.updatedAt,
+  });
+}
+
+test.each(["loaded", "failed"])("page and spot links wait for settings (%s) and copy on click", async (outcome) => {
+  width = 390;
+  newest = 2;
+  const publicOrigin = "https://review.example";
+  const settings = reviewWithPendingLinkSettings();
+  const href = `/r/${id}?rev=1&tab=writeup#block-${draftBlock.id}`;
+  window.history.replaceState(null, "", href);
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-  const { history } = mount(`/r/${id}?rev=1&tab=comments`);
-  await screen.findByRole("button", { name: /^Revision 1(?: of|,)/ });
-  fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowDown" });
-  const menu = within(await screen.findByRole("menu", { name: "More" }));
+  const { history } = mount(href);
+  const paragraph = await screen.findByText(draftBlock.text);
+  const more = screen.getByRole("button", { name: "More" });
+  fireEvent.keyDown(more, { key: "ArrowDown" });
+  const menuElement = await screen.findByRole("menu", { name: "More" });
+  const menu = within(menuElement);
   expect(menu.getByRole("menuitem", { name: "Inbox" }).getAttribute("href")).toBe("/");
   expect(menu.getByRole("menuitem", { name: "Devices" }).getAttribute("href")).toBe("/devices");
-  fireEvent.click(menu.getByRole("menuitem", { name: "Copy link" }));
-  const href = location.pathname + location.search + location.hash;
-  expect(writeText).toHaveBeenCalledWith(location.origin + href);
-  const numeric = { value: 1, default: 1, file: null, override: null, fileError: false, source: "default" };
-  settings.resolve(
-    Response.json({
-      publicOrigin,
-      approvedActiveHours: numeric,
-      approvedActiveLimit: numeric,
-      doneDays: numeric,
-      keys: { commands: resolveShortcuts({ file: {}, overrides: {}, fileErrors: new Set() }), fileError: false },
-      serverTime: item.updatedAt,
-    }),
-  );
+  const pageCopy = menu.getByRole("menuitem", { name: "Copy link" });
+  expect(pageCopy.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(pageCopy);
+  expect(writeText).not.toHaveBeenCalled();
+  fireEvent.keyDown(menuElement, { key: "Escape" });
+
+  fireEvent.pointerDown(paragraph, { button: 0, pointerType: "touch" });
+  fireEvent.pointerUp(paragraph, { button: 0, pointerType: "touch" });
+  const bar = within(await screen.findByRole("region", { name: "Comment actions" }));
+  expect(bar.getByRole("button", { name: "Comment" })).toBeTruthy();
+  expect(bar.queryByRole("button", { name: "Copy link" })).toBeNull();
+
+  settings.resolve(outcome === "failed" ? new Response(null, { status: 503 }) : settingsWithPublicOrigin(publicOrigin));
+  const origin = outcome === "loaded" ? publicOrigin : location.origin;
+  fireEvent.click(await bar.findByRole("button", { name: "Copy link" }));
+  expect(writeText).toHaveBeenLastCalledWith(`${origin}/r/${id}?tab=writeup&from=1#block-${draftBlock.id}`);
+
+  fireEvent.keyDown(more, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
+  expect(writeText).toHaveBeenLastCalledWith(origin + href);
   expect(await screen.findByText("Link copied")).toBeTruthy();
-  await waitFor(() => expect(client.getQueryData(settingsQuery().queryKey)?.publicOrigin).toBe(publicOrigin));
-  fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "ArrowDown" });
-  fireEvent.click(
-    within(await screen.findByRole("menu", { name: "More" })).getByRole("menuitem", { name: "Copy link" }),
-  );
-  expect(writeText).toHaveBeenLastCalledWith(publicOrigin + href);
   expect(screen.queryByRole("menu")).toBeNull();
+
   await chooseRevision(2);
   await waitFor(() => expect(history.location.search).toContain("rev=2"));
-  expect(history.location.search).toContain("tab=comments");
+  expect(history.location.search).toContain("tab=writeup");
+});
+
+test("an open block menu gains Copy link when the settings read finishes", async () => {
+  const settings = reviewWithPendingLinkSettings();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  mount(`/r/${id}?tab=writeup`);
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Block actions" }), { key: "ArrowDown" });
+  const menu = within(await screen.findByRole("menu", { name: "Block actions" }));
+  expect(menu.getByRole("menuitem", { name: "Comment" })).toBeTruthy();
+  expect(menu.queryByRole("menuitem", { name: "Copy link" })).toBeNull();
+
+  settings.resolve(settingsWithPublicOrigin("https://review.example"));
+  const copy = await menu.findByRole("menuitem", { name: "Copy link" });
+  // The menu stays open through a failed refetch of the previously configured origin.
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await act(() => client.refetchQueries({ queryKey: settingsQuery().queryKey }));
+  fireEvent.click(copy);
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(
+    `${location.origin}/r/${id}?tab=writeup&from=1#block-${draftBlock.id}`,
+  );
 });
 
 test("the phone menu starts with Refresh, which refetches and reconnects without touching drafts", async () => {

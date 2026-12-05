@@ -24,7 +24,7 @@ import {
   useViewedMutation,
   useViewedRevision,
 } from "../api/mutations.ts";
-import { reviewQuery, revisionQuery } from "../api/queries.ts";
+import { reviewQuery, revisionQuery, settingsQuery } from "../api/queries.ts";
 import { DiffChrome } from "../components/diff/diff-chrome.ts";
 import { LazyDiffPane } from "../components/diff/LazyDiffPane.tsx";
 import { isDiffTarget } from "../components/diff/targets.ts";
@@ -511,7 +511,7 @@ function LoadedReview({
     ? `/r/${encodeURIComponent(review.id)}?tab=diff${search.rev === undefined ? "" : `&rev=${search.rev}`}#diff-${openCode.kind === "topic" ? `topic-${openCode.slug}` : `file-${openCode.id}`}`
     : undefined;
   const docsVisible = readingTab === "docs" && (paneMode === "split" || tab !== "diff");
-  const currentIntent = readingIntent(search, landing.resolvedBlockId ? `block-${landing.resolvedBlockId}` : hash, seq);
+  const currentIntent = readingIntent(search, landing.hash, seq);
   const openDoc = revision
     ? resolveOpenDoc(
         revision,
@@ -1268,7 +1268,7 @@ function LoadedReview({
                         phone={layout === "phone"}
                         onResume={resume}
                         htmlNavigation={htmlNavigation}
-                        resolvedBlockId={landing.resolvedBlockId}
+                        resolvedBlockId={landing.hash.startsWith("block-") ? landing.hash.slice(6) : ""}
                         jump={landing.jump}
                         composingPath={resumed?.target?.kind === "html-span" ? resumed.target.path : undefined}
                         resumedBlockId={resumedBlockId}
@@ -1413,6 +1413,8 @@ function BinNotice({ reviewId }: { reviewId: string }) {
 export function ReviewPage() {
   const { reviewId } = useParams({ from: "/r/$reviewId" });
   const query = useQuery(reviewQuery(reviewId));
+  // ShortcutProvider starts the settings read in parallel with the review.
+  const linksReady = useQuery({ ...settingsQuery(), enabled: false }).isFetched;
   const published = usePublishedRevision(reviewId);
   const [collapsed, setCollapsed] = useInboxCollapsed();
   const previousReviewId = useRef(reviewId);
@@ -1465,7 +1467,7 @@ export function ReviewPage() {
       </main>
     );
   return (
-    <AppFrame isReview>
+    <AppFrame review={{ linksReady }}>
       <PaneFrame inbox={<ReviewInbox collapsed={collapsed} onCollapsedChange={setCollapsed} />}>{content}</PaneFrame>
     </AppFrame>
   );

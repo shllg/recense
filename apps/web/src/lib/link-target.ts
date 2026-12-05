@@ -33,6 +33,7 @@ function blocksAt(revision: RevisionBlocks, path?: string, original?: RevisionDo
 
 type BlockLanding =
   | { kind: "stay"; note?: string }
+  | { kind: "missing"; note: string }
   | { kind: "lookup"; revision: number }
   | { kind: "move"; blockId: string }
   | { kind: "fallback"; revision: number; note: string };
@@ -47,14 +48,19 @@ export function resolveBlockLink(
 ): BlockLanding {
   const blocks = blocksAt(shown, path, linked);
   const older = from !== undefined && from < shown.seq;
-  if (blocks.some((block) => block.id === blockId)) return { kind: "stay", note: older ? originNote(from) : undefined };
-  if (!older || pinned) return { kind: "stay", note: missingNote("paragraph") };
+  const match = blocks.find((block) => block.id === blockId);
+  const missing = { kind: "missing" as const, note: missingNote("paragraph") };
+  if (!older) return match ? { kind: "stay" } : missing;
+  if (pinned && !match) return missing;
   if (!linked) return { kind: "lookup", revision: from };
   const original = blocksAt(linked, path).find((block) => block.id === blockId);
-  if (!original) return { kind: "stay", note: missingNote("paragraph") };
+  if (!original) return missing;
+  if (match?.kind === original.kind && match.text === original.text) return { kind: "stay", note: originNote(from) };
   const anchor = blockAnchor(original);
+  // An inherited id must not win the quote search either.
+  const candidates = match ? blocks.filter((block) => block !== match && block.kind === original.kind) : blocks;
   const placement = placeSpan(
-    blocks,
+    candidates,
     path === undefined ? { kind: "writeup-span", ...anchor } : { kind: "doc-span", path, ...anchor },
   );
   if (placement.status === "placed" && "blockId" in placement.location)

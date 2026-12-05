@@ -115,14 +115,23 @@ export function HtmlDocFrame({
   ) as ReturnType<typeof listDrafts>;
   const frame = useRef<HTMLIFrameElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const { offer, currentOffer, propose, dismiss, copySpot, bar } = useCommentSurface(root);
+  const { offer, currentOffer, propose, dismiss, bar } = useCommentSurface(root);
   const loads = useRef(0);
   const gone = useRef(false);
   const [away, setAway] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [src, setSrc] = useState(() => frameSrc());
   const linkedPassage = jump?.path === path ? jump : undefined;
-  const entrySaved = reading?.entry.positions.get(reading.key);
+  // Later frame reports update the position for the next visit.
+  const captureEntry = () => ({ reading, saved: reading?.entry.positions.get(reading.key) });
+  const [arrival, setArrival] = useState(captureEntry);
+  if (
+    arrival.reading?.entry !== reading?.entry ||
+    arrival.reading?.key !== reading?.key ||
+    arrival.reading?.visit !== reading?.visit
+  )
+    setArrival(captureEntry());
+  const entrySaved = arrival.saved;
   const restoringEntry = reading?.returning && entrySaved !== undefined && (entrySaved !== null || !linkedPassage);
   const passage = restoringEntry ? undefined : linkedPassage;
   const entry = reading?.entry;
@@ -350,7 +359,7 @@ export function HtmlDocFrame({
         propose({
           kind: parsed.data.type === "recense:pick" ? "pick" : "selection",
           quote,
-          copy: () => copySpot(reviewId, revision, target),
+          link: { reviewId, revision, spot: target },
           cancel: retireSelection,
           comment: () => {
             claimDraft(draftKey(reviewId, target), "reading");
@@ -386,7 +395,6 @@ export function HtmlDocFrame({
     retireSelection,
     reviewId,
     revision,
-    copySpot,
     onCommentsOpenChange,
   ]);
   useEffect(() => {

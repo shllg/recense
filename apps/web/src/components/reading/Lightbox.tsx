@@ -21,7 +21,7 @@ export function Lightbox<T extends LightboxSubject>({
   gallery: { items: T[]; index: number };
   imageNoun?: ImageNoun;
   onClose: () => void;
-  actionsFor?: (item: T) => { comment: () => void; copy: () => void } | undefined;
+  actionsFor?: (item: T) => { comment: () => void; copy?: () => void } | undefined;
 }) {
   const [index, setIndex] = useState(gallery.index);
   const item = gallery.items[index];

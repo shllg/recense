@@ -99,7 +99,7 @@ export function useLinkLanding(
     toRevision = landing.revision;
   } else if (landing?.kind === "move") {
     if (older) note = originNote(from);
-  } else if (landing?.kind === "stay") {
+  } else if (landing?.kind === "stay" || landing?.kind === "missing") {
     note = landing.note;
     if (checkNewest && latest.data && shown && blockId) {
       const current = resolveBlockLink(latest.data, blockId, path, from, false, shown);
@@ -142,11 +142,15 @@ export function useLinkLanding(
       replace: true,
     });
   }, [router, href, navigate, search, hash, toRevision, passage, seq]);
+  let targetHash = hash;
+  if (landing?.kind === "move") targetHash = `block-${landing.blockId}`;
+  else if (older && landing && landing.kind !== "stay") targetHash = "";
   return {
     spotDoc,
     pendingDoc: !!path && !spotDoc && lookup !== undefined && linked.isPending,
     jump,
-    resolvedBlockId: landing?.kind === "move" ? landing.blockId : undefined,
+    // Both scrolling and highlighting wait for a verified destination.
+    hash: targetHash,
     note: visit.dismissed ? undefined : note,
     reserve: visit.dismissed ? undefined : reserve,
     dismiss: () => setVisit((v) => ({ ...v, dismissed: true })),

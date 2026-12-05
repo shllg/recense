@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { CommentBar } from "../components/reading/CommentBar.tsx";
 import { ToastProvider } from "../components/ui/Toast.tsx";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
+import { PublicOrigin } from "../lib/review-link.ts";
 import { createWebRouter } from "../router.tsx";
 
 export function CommentSurface({ children }: { children: ReactNode }) {
@@ -10,10 +11,12 @@ export function CommentSurface({ children }: { children: ReactNode }) {
   return (
     <RouterContextProvider router={router}>
       <ToastProvider>
-        <CommentOfferProvider>
-          {children}
-          <CommentBar />
-        </CommentOfferProvider>
+        <PublicOrigin value={() => undefined}>
+          <CommentOfferProvider>
+            {children}
+            <CommentBar />
+          </CommentOfferProvider>
+        </PublicOrigin>
       </ToastProvider>
     </RouterContextProvider>
   );

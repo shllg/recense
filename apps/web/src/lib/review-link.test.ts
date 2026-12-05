@@ -1,8 +1,8 @@
-import { decodeReviewLink } from "@recense/contract";
+import { decodeReviewLink, MAX_REVIEW_LINK_HREF_LENGTH } from "@recense/contract";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { createWebRouter, validateReviewSearch } from "../router.tsx";
-import { buildReviewLink, type ReviewLinkSpot } from "./review-link.ts";
+import { buildReviewLink, copyLink, type ReviewLinkSpot } from "./review-link.ts";
 
 const reviewId = "11111111-1111-4111-8111-111111111111";
 const from = 3;
@@ -43,4 +43,37 @@ test.each([undefined, "https://review.example"])("builds a text-free passage on 
 test("a split emoji in the captured context is copyable", () => {
   const link = roundTrip({ kind: "html-span", path, prefix: "🌱".slice(1), quote: "土".repeat(2000), suffix: "" });
   expect(link.raw.span).toMatch(/^1\.2000\.0\.[a-f0-9]{16}\.[a-f0-9]{32}$/);
+});
+
+test("copy accepts ordinary and limit-length doc links and reports an oversized encoded path", async () => {
+  const router = createWebRouter(createMemoryHistory());
+  const link = (path: string) => buildReviewLink(router, reviewId, from, { kind: "doc-span", path, blockId });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const toast = vi.fn();
+  await copyLink(
+    () => link(path),
+    toast,
+    () => undefined,
+  );
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(link(path));
+  expect(toast).toHaveBeenLastCalledWith({ title: "Link copied" });
+
+  const directory = "土".repeat(221);
+  const prefix = [directory, directory, directory, directory, "doc"].join("/");
+  const hrefLength = link(prefix).length - location.origin.length;
+  const atLimit = prefix + "a".repeat(MAX_REVIEW_LINK_HREF_LENGTH - hrefLength);
+  expect(link(atLimit).length - location.origin.length).toBe(8192);
+  const tooLong = `${atLimit}a`;
+  expect(() => link(tooLong)).toThrow(RangeError);
+  await copyLink(
+    () => link(tooLong),
+    toast,
+    () => undefined,
+  );
+  expect(writeText).toHaveBeenCalledTimes(1);
+  expect(toast).toHaveBeenLastCalledWith({ title: "Could not copy the link.", tone: "danger" });
 });

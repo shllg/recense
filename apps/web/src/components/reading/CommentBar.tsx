@@ -11,7 +11,7 @@ export function CommentBar() {
   const hint = useShortcutHints();
   const {
     state: { offer },
-    actions: { current },
+    actions: { current, copySpot },
     meta: { bar, guardUntil, copyPress },
   } = useCommentOffers();
   const latched = useRef<typeof offer>(null);
@@ -79,7 +79,9 @@ export function CommentBar() {
     const target = Date.now() < guardUntil.current && latched.current?.owner === offer.owner ? latched.current : offer;
     latched.current = null;
     guardUntil.current = 0;
-    target[action]?.();
+    if (action === "copy") {
+      if (target.link) copySpot?.(target.link);
+    } else target[action]?.();
   };
   return (
     <section
@@ -98,7 +100,7 @@ export function CommentBar() {
       <Button variant="ghost" className="min-h-[44px]" onPointerDown={press} onClick={() => act("cancel")}>
         Cancel
       </Button>
-      {offer.copy && (
+      {offer.link && copySpot && (
         <Tooltip content={`Copy a link to ${passage}`}>
           <Button
             variant="ghost"

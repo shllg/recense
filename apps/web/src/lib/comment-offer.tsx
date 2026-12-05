@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -14,14 +15,15 @@ import { useToast } from "../components/ui/Toast.tsx";
 import { focusReadingTarget } from "./reading-focus.ts";
 import { buildReviewLink, copyLink, PublicOrigin, type ReviewLinkSpot } from "./review-link.ts";
 
+type SpotLink = { reviewId: string; revision: number; spot: ReviewLinkSpot };
 type Offer = {
   quote: string;
   cancel: () => void;
   returnFocus: () => HTMLElement | null;
 } & (
-  | { kind: "pick"; blockId?: string; heading?: boolean; comment: () => void; copy?: () => void; error?: never }
-  | { kind: "selection"; error?: never; comment: () => void; copy?: () => void }
-  | { kind: "selection"; error: string; comment?: never; copy?: never }
+  | { kind: "pick"; blockId?: string; heading?: boolean; comment: () => void; link?: SpotLink; error?: never }
+  | { kind: "selection"; error?: never; comment: () => void; link?: SpotLink }
+  | { kind: "selection"; error: string; comment?: never; link?: never }
 );
 type Surface = RefObject<HTMLElement | null>;
 
@@ -41,7 +43,7 @@ type CommentOffers = {
   state: { offer: OwnedOffer | null };
   actions: {
     current: () => OwnedOffer | null;
-    copySpot: (reviewId: string, revision: number, spot: ReviewLinkSpot) => void;
+    copySpot?: (link: SpotLink) => void;
     show: (offer: OwnedOffer) => void;
     clear: (owner: Surface, kind?: Offer["kind"]) => void;
   };
@@ -56,7 +58,7 @@ type CommentOffers = {
 // Read-only samples render the same readers outside a review.
 const CommentContext = createContext<CommentOffers>({
   state: { offer: null },
-  actions: { current: () => null, show() {}, clear() {}, copySpot() {} },
+  actions: { current: () => null, show() {}, clear() {} },
   meta: {
     bar: { current: null },
     guardUntil: { current: 0 },
@@ -69,11 +71,11 @@ export function CommentOfferProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { show: toast } = useToast();
   const getPublicOrigin = use(PublicOrigin);
-  const copySpot = useCallback(
-    (reviewId: string, revision: number, spot: ReviewLinkSpot) =>
-      copyLink((origin) => buildReviewLink(router, reviewId, revision, spot, origin), toast, getPublicOrigin),
-    [router, toast, getPublicOrigin],
-  );
+  const copySpot = useMemo(() => {
+    if (!getPublicOrigin) return;
+    return ({ reviewId, revision, spot }: SpotLink) =>
+      copyLink((origin) => buildReviewLink(router, reviewId, revision, spot, origin), toast, getPublicOrigin);
+  }, [router, toast, getPublicOrigin]);
   const [offer, setOffer] = useState<OwnedOffer | null>(null);
   // Frame messages can arrive back to back before React renders the next bar.
   const latest = useRef<OwnedOffer | null>(null);

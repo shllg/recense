@@ -14,8 +14,10 @@ here **before** writing the route. This includes `PublishRequest` (plan task 1.6
 
 ## Review links
 
-Copied links use the configured public HTTPS origin, or the page origin when none is configured.
+Copy link becomes available after the settings read finishes and uses the configured public HTTPS
+origin, falling back to the page origin when none is configured or the read fails.
 Spot links open the latest revision. `from` is the positive revision number on screen at copy time.
+The encoded path, query and hash of a copied spot link together may contain at most 8,192 characters.
 Encode each field once using URLSearchParams (UTF-8 form encoding, space as `+`). Encode numbers in
 decimal. For a string that parses as JSON, encode its JSON string literal, otherwise encode the string
 itself. For example, the doc path `123` becomes `doc=%22123%22`. To decode, form-decode each value

@@ -18,6 +18,7 @@ import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
+import type { ReviewLinkSpot } from "../../lib/review-link.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
 import { paragraphHint } from "../../lib/shortcuts.ts";
 import { useBlockJump } from "../../lib/thread-jump.ts";
@@ -143,6 +144,7 @@ export function BlockReader({
   const root = useRef<HTMLDivElement>(null);
   useAgentNoteRefs(root, groups, files, onNote);
   const { offer, propose, dismiss, copySpot, bar, guardUntil, mouseHeld } = useCommentSurface(root);
+  const copyAction = (spot: ReviewLinkSpot) => copySpot && (() => copySpot({ reviewId, revision, spot }));
   const editorWrapper = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [formTarget, setFormTarget] = useState<Target | null>(null);
@@ -254,7 +256,7 @@ export function BlockReader({
           quote: target.quote,
           cancel: dismiss,
           comment: () => openComposer(target, block),
-          copy: () => copySpot(reviewId, revision, target),
+          link: { reviewId, revision, spot: target },
           returnFocus: () => readingTarget(block),
         });
     },
@@ -304,7 +306,7 @@ export function BlockReader({
     propose({
       kind: "selection",
       quote: anchor.quote,
-      copy: () => copySpot(reviewId, revision, target),
+      link: { reviewId, revision, spot: target },
       comment: () => {
         selection.removeAllRanges();
         openComposer(target, block ?? reader);
@@ -383,11 +385,7 @@ export function BlockReader({
             resumedBlockId === block.id || (!!formTarget && "blockId" in formTarget && formTarget.blockId === block.id)
           }
           picked={offer?.kind === "pick" && offer.blockId === block.id}
-          actions={
-            target
-              ? { comment: () => openComposer(target), copy: () => copySpot(reviewId, revision, target) }
-              : undefined
-          }
+          actions={target ? { comment: () => openComposer(target), copy: copyAction(target) } : undefined}
         >
           {formTarget && "blockId" in formTarget && formTarget.blockId === block.id && composer}
         </Block>
@@ -576,7 +574,7 @@ export function BlockReader({
                 if (item.element.isConnected) revealReadingTarget(item.element);
                 openComposer(next, item.element);
               },
-              copy: () => copySpot(reviewId, revision, next),
+              copy: copyAction(next),
             };
           }}
         />

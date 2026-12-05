@@ -50,7 +50,7 @@ export function Block({
   continuesChange: boolean;
   commenting: boolean;
   picked: boolean;
-  actions?: { comment: () => void; copy: () => void };
+  actions?: { comment: () => void; copy?: () => void };
   children?: ReactNode;
 }) {
   const noun = ["heading", "chart", "diagram"].includes(block.kind) ? block.kind : "block";
@@ -98,7 +98,7 @@ export function Block({
             }
             items={[
               { label: "Comment", icon: MessageSquarePlus, opensDialog: true, onSelect: actions.comment },
-              { label: "Copy link", icon: Link, onSelect: actions.copy },
+              ...(actions.copy ? [{ label: "Copy link", icon: Link, onSelect: actions.copy }] : []),
             ]}
           />
         </span>

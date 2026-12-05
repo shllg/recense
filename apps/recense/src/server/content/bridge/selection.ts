@@ -24,7 +24,7 @@ import {
   textData,
   write,
 } from "./dom.ts";
-import { holdPosition, releasePin, schedulePosition } from "./position.ts";
+import { holdPosition, releasePin, reveal, schedulePosition } from "./position.ts";
 
 type Anchor = Partial<Record<"threadId" | "quote" | "prefix" | "suffix", unknown>>;
 export const ranges = new Map<string, Range>();
@@ -288,8 +288,11 @@ function isJump(data: Record<string, unknown>): data is Record<string, unknown> 
 }
 function centrePassage(range: Range) {
   const root = scroller();
-  let rect = firstRects.call(range)[0];
   const start = read(window.Range.prototype, "startContainer", range);
+  reveal(start);
+  const end = read(window.Range.prototype, "endContainer", range);
+  if (end !== start) reveal(end);
+  let rect = firstRects.call(range)[0];
   for (let node: Node | null = start; rect && node && node !== root; node = renderedParent(node)) {
     if (!(node instanceof window.Element)) continue;
     const style = getComputedStyle.call(window, node);
@@ -321,10 +324,13 @@ function centrePassage(range: Range) {
     rect = firstRects.call(range)[0];
   }
   if (!rect) return;
+  const width = window.innerWidth;
   const height = window.innerHeight;
-  const centre = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
-  const top = Math.max(0, Math.min(centre, elementValue("scrollHeight", root) - height));
-  jumpScroll.call(root, { top, behavior: "instant" });
+  const centreX = elementValue("scrollLeft", root) + rect.left + (rect.width - width) / 2;
+  const centreY = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
+  const left = Math.max(0, Math.min(centreX, elementValue("scrollWidth", root) - width));
+  const top = Math.max(0, Math.min(centreY, elementValue("scrollHeight", root) - height));
+  jumpScroll.call(root, { left, top, behavior: "instant" });
 }
 export function jump(data: Record<string, unknown>) {
   if (!isJump(data)) return;

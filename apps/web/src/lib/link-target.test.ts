@@ -21,11 +21,34 @@ function revision(seq: number, blocks: RenderedBlock[], docs: RevisionView["docs
 }
 const linked = revision(1, [original]);
 
-test("an existing block lands without loading another revision", () => {
-  expect(resolveBlockLink(revision(2, [original]), original.id, undefined, 1, false)).toEqual({
+test("an existing id lands directly on its own revision and is verified for an older link", () => {
+  const shown = revision(2, [original]);
+  expect(resolveBlockLink(shown, original.id, undefined, 2, false)).toEqual({ kind: "stay" });
+  expect(resolveBlockLink(shown, original.id, undefined, 1, false)).toEqual({ kind: "lookup", revision: 1 });
+  expect(resolveBlockLink(shown, original.id, undefined, 1, false, linked)).toEqual({
     kind: "stay",
     note: "This link was made on revision 1.",
   });
+});
+
+test("a heading that inherits a paragraph's id cannot take its place", () => {
+  const paragraph = { ...original, text: "Install", html: "<p>Install</p>" };
+  const heading = { ...paragraph, kind: "heading" as const, html: "<h2>Install</h2>" };
+  const doc = {
+    path: "setup.md",
+    kind: "markdown" as const,
+    blocks: [paragraph, { ...heading, id: `${heading.id}-2` }],
+  };
+  const from = revision(1, [], [doc]);
+  const resolve = (blocks: RenderedBlock[]) =>
+    resolveBlockLink(revision(2, [], [{ ...doc, blocks }]), paragraph.id, doc.path, 1, false, from);
+  expect(resolve([heading])).toEqual({
+    kind: "fallback",
+    revision: 1,
+    note: "The linked paragraph is not in revision 2. This is revision 1, where the link was made.",
+  });
+  expect(resolve([heading, { ...paragraph, id: moved.id }])).toEqual({ kind: "move", blockId: moved.id });
+  expect(resolve([{ ...paragraph, text: "Install updates" }]).kind).toBe("fallback");
 });
 
 test("a missing block loads its origin and places its quote in a different section", () => {
@@ -67,6 +90,6 @@ test("a block missing in both revisions, or in a pinned revision, stays missing"
     resolveBlockLink(shown, original.id, undefined, 1, true),
     resolveBlockLink(shown, original.id, undefined, 2, false),
   ]) {
-    expect(result).toEqual({ kind: "stay", note: "Could not find the linked paragraph." });
+    expect(result).toEqual({ kind: "missing", note: "Could not find the linked paragraph." });
   }
 });

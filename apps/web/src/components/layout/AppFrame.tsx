@@ -45,7 +45,7 @@ export function AppFrame(props: ComponentProps<typeof AppFrameContent>) {
   );
 }
 
-function AppFrameContent({ isReview = false, children }: { isReview?: boolean; children: ReactNode }) {
+function AppFrameContent({ review, children }: { review?: { linksReady: boolean }; children: ReactNode }) {
   const layout = useLayout();
   const runShortcut = useRunShortcut();
   const preferences = useLayoutPreferences();
@@ -74,8 +74,11 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
         : [];
   const refreshItem: MenuItem = { label: "Refresh", icon: RefreshCw, disabled: busy, onSelect: () => void refresh() };
   const client = useQueryClient();
-  // ShortcutProvider already loads settings. Read at click time, including offers made while the query was pending.
-  const getPublicOrigin = useCallback(() => client.getQueryData(settingsQuery().queryKey)?.publicOrigin, [client]);
+  // Read at click time so even an open menu uses the latest cached origin.
+  const getPublicOrigin = useCallback(() => {
+    const settings = client.getQueryState(settingsQuery().queryKey);
+    return settings?.status === "success" ? settings.data?.publicOrigin : undefined;
+  }, [client]);
   const copyPageLink = () => {
     const href = location.pathname + location.search + location.hash;
     return copyLink(
@@ -99,7 +102,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
   };
   const [diffItems, setDiffItems] = useState<MenuItem[]>();
   const phoneDiff = layout === "phone" && diffItems ? diffItems : undefined;
-  const menuItems: MenuItem[] = isReview
+  const menuItems: MenuItem[] = review
     ? [
         ...updateItems,
         ...(phoneDiff?.length ? [...phoneDiff, { separator: true } as const] : []),
@@ -110,7 +113,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
           opensDialog: true,
           onSelect: () => void runShortcut("palette.open"),
         },
-        { label: "Copy link", icon: LinkIcon, onSelect: copyPageLink },
+        { label: "Copy link", icon: LinkIcon, disabled: !review.linksReady, onSelect: copyPageLink },
         ...(actions?.onCommentReview
           ? [{ label: "Comment on review", icon: MessageSquarePlus, onSelect: actions.onCommentReview }]
           : []),
@@ -214,7 +217,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
             : "h-(--topbar-h)",
         )}
       >
-        {layout === "phone" && isReview ? (
+        {layout === "phone" && review ? (
           <Link
             to="/"
             className="inline-flex min-h-11 items-center gap-1 text-13 font-medium text-fg-2 no-underline hover:text-fg-1"
@@ -252,7 +255,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
             <IconButton label="Devices" icon={Smartphone} asChild>
               <Link to="/devices" />
             </IconButton>
-            {isReview && <ViewMenu />}
+            {review && <ViewMenu />}
             <IconButton label="Settings" icon={Settings} asChild>
               <Link to="/settings" />
             </IconButton>
@@ -272,7 +275,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
       <UpdateGateContext.Provider value={gate.request}>
         <MoreMenuItems value={setDiffItems}>
           <ReviewFrameContext.Provider value={reviewFrame}>
-            <PublicOrigin value={getPublicOrigin}>{children}</PublicOrigin>
+            <PublicOrigin value={review?.linksReady ? getPublicOrigin : null}>{children}</PublicOrigin>
           </ReviewFrameContext.Provider>
         </MoreMenuItems>
       </UpdateGateContext.Provider>

@@ -27,7 +27,7 @@ type Section = { top: number; bottom: number };
 type View = { sections: (Section | null)[]; heading: number | null; line: number; end: number; changed: boolean };
 type Position = { heading: number | null; fraction: number };
 type Step = { container: Node; before: number; moved: number };
-function reveal(element: Node) {
+export function reveal(element: Node) {
   for (let node: Node | null = element; node; node = renderedParent(node)) {
     if (nodeType(node) === 1 && namespace(node) === "http://www.w3.org/1999/xhtml" && localName(node) === "details")
       elementCall("setAttribute", node, "open", "");
