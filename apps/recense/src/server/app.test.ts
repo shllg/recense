@@ -416,6 +416,26 @@ test("code failures use a sliding window, malformed inputs do not count, links w
   expect((await request("/session", "POST", {}, { code: fresh.code })).status).toBe(204);
 });
 
+test.each([undefined, "https://review.example"])(
+  "paired settings expose the configured public origin %s on loopback",
+  async (publicOrigin) => {
+    app = createApp({
+      db: fixture.db,
+      blobs: new BlobStore(fixture.db, join(fixture.dir, "state")),
+      instance: { id: fixture.instanceId, name: "Synthetic" },
+      now: () => now,
+      config: serverConfig("127.0.0.1", 3636, webRoot, publicOrigin),
+    });
+    const cookie = await login();
+    const response = await request("/settings", "GET", { Cookie: cookie });
+    expect(response.status).toBe(200);
+    const settings = await response.json();
+    if (publicOrigin) expect(settings).toHaveProperty("publicOrigin", publicOrigin);
+    else expect(settings).not.toHaveProperty("publicOrigin");
+    expect((await request("/settings")).status).toBe(401);
+  },
+);
+
 test.each([
   { publicOrigin: true, method: "GET", requestHost: host, renewal: "none" },
   { publicOrigin: true, method: "HEAD", requestHost: host, renewal: "none" },

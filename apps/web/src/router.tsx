@@ -1,4 +1,4 @@
-import { FilePath, ReviewLinkFrom, ReviewLinkPassage } from "@recense/contract";
+import { FilePath, ReviewLinkFrom, ReviewLinkSpan } from "@recense/contract";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, type RouterHistory } from "@tanstack/react-router";
 import { cancelThreadActionFocus } from "./lib/thread-action-focus.ts";
 import { DevicesPage } from "./routes/devices.tsx";
@@ -16,15 +16,12 @@ export type ReviewSearch = {
   thread?: string;
   doc?: string;
   from?: number;
-  quote?: string;
-  prefix?: string;
-  suffix?: string;
+  span?: string;
   view?: "reading" | "original" | "source";
 };
 export function validateReviewSearch(input: Record<string, unknown>): ReviewSearch {
   const rev = typeof input.rev === "string" || typeof input.rev === "number" ? Number(input.rev) : NaN;
   const doc = FilePath.safeParse(input.doc).data;
-  const passage = doc !== undefined && input.quote !== undefined ? ReviewLinkPassage.safeParse(input).data : undefined;
   const tab =
     input.tab === "writeup" ||
     input.tab === "files" ||
@@ -40,9 +37,7 @@ export function validateReviewSearch(input: Record<string, unknown>): ReviewSear
     rev: Number.isSafeInteger(rev) && rev > 0 ? rev : undefined,
     doc,
     from: ReviewLinkFrom.safeParse(input.from).data,
-    quote: passage?.quote,
-    prefix: passage?.prefix,
-    suffix: passage?.suffix,
+    span: doc !== undefined ? ReviewLinkSpan.safeParse(input.span).data : undefined,
     thread:
       typeof input.thread === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.thread)
         ? input.thread

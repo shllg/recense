@@ -23,6 +23,7 @@ export {
 export { HTML_PART_TAGS, htmlPartHashes, htmlPartTexts } from "./html-parts.ts";
 export { type DocLinks, resolveDocLink } from "./links.ts";
 export { isLockfile } from "./lockfiles.ts";
+export { findPassage, passageFingerprint } from "./passage.ts";
 export { docText, parseDocHtml, placeHtmlSpan } from "./place/html.ts";
 export { lineMap } from "./place/linemap.ts";
 export { type FileSides, placeLines } from "./place/lines.ts";

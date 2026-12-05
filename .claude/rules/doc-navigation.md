@@ -32,14 +32,13 @@ to it. Any change here needs `recense-security-reviewer`.
   doc, and finds it by comparing ids inside the open doc's container, for links, Contents,
   `recense:goto` and position restore. `document.getElementById` takes only the app's own block,
   thread, diff, writeup topic, doc section and HTML-doc frame ids (`block-`, `thread-`, `diff-`,
-  `topic-`, `doc-`, `html-doc-`); any other hash is ignored. A heading never becomes a thread,
+  `topic-`, `doc-`, `html-doc-`); any other hash is ignored. A declared heading id (`#h-`) never becomes a thread,
   block or diff target. A not-found line never echoes the request. Only a heading that is the
   direct child of one of the open doc's own heading blocks counts; nothing inside comment HTML, a
   thread or a form.
 - `recense:goto` carries only a declared heading and is posted only to a ready frame that has not
   navigated away. `recense:position` is accepted only from the current trusted frame after its
   ready, parsed with zod, with a declared heading and a fraction in [0, 1].
-- A matched `recense:jump` centres the quote and releases the heading pin.
 - `recense:layout` goes first to each ready frame. `wide` is the app's 768px breakpoint boolean.
   Only recense's look gets the View menu's `width` (`comfortable`, `wide`, `narrow`), `prose` (15 to 18)
   and `code` (12 to 15). The bridge rejects the whole message, `wide` included, for partial or

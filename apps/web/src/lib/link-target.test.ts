@@ -11,7 +11,13 @@ const original: RenderedBlock = {
 };
 const moved = { ...original, section: "notes", id: "notes-12345678" };
 function revision(seq: number, blocks: RenderedBlock[], docs: RevisionView["docs"] = []) {
-  return { seq, writeup: { sections: [{ key: "overview" as const, label: "Plan", topic: null, blocks }] }, docs };
+  return {
+    seq,
+    files: [],
+    base: null,
+    writeup: { sections: [{ key: "overview" as const, label: "Plan", topic: null, blocks }] },
+    docs,
+  };
 }
 const linked = revision(1, [original]);
 

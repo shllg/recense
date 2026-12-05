@@ -158,6 +158,10 @@ export const DaysSetting = z.object({
 export type DaysSetting = z.infer<typeof DaysSetting>;
 
 export const SettingsView = z.object({
+  publicOrigin: z
+    .url({ protocol: /^https$/ })
+    .refine((value) => URL.canParse(value) && new URL(value).origin === value)
+    .optional(),
   approvedActiveHours: HoursSetting,
   approvedActiveLimit: LimitSetting,
   doneDays: DaysSetting,

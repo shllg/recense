@@ -12,7 +12,7 @@ import {
 } from "react";
 import { useToast } from "../components/ui/Toast.tsx";
 import { focusReadingTarget } from "./reading-focus.ts";
-import { buildReviewLink, copyLink, type ReviewLinkSpot } from "./review-link.ts";
+import { buildReviewLink, copyLink, PublicOrigin, type ReviewLinkSpot } from "./review-link.ts";
 
 type Offer = {
   quote: string;
@@ -68,10 +68,11 @@ const CommentContext = createContext<CommentOffers>({
 export function CommentOfferProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { show: toast } = useToast();
+  const getPublicOrigin = use(PublicOrigin);
   const copySpot = useCallback(
     (reviewId: string, revision: number, spot: ReviewLinkSpot) =>
-      copyLink(() => buildReviewLink(router, reviewId, revision, spot), toast),
-    [router, toast],
+      copyLink((origin) => buildReviewLink(router, reviewId, revision, spot, origin), toast, getPublicOrigin),
+    [router, toast, getPublicOrigin],
   );
   const [offer, setOffer] = useState<OwnedOffer | null>(null);
   // Frame messages can arrive back to back before React renders the next bar.

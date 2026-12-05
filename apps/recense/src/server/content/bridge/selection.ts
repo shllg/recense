@@ -1,4 +1,6 @@
+import type { PassageFingerprint } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
+import { findPassage } from "../../../../../../packages/core/src/passage.ts";
 import { card } from "./card.ts";
 import { diagramSourceShown, diagrams, updateDiagramSource } from "./diagram-source.ts";
 import {
@@ -8,13 +10,14 @@ import {
   descriptor,
   documentValue,
   dom,
+  elementValue,
   localName,
   nodeType,
-  nodeValue,
   omitted,
   post,
   rangeCall,
   read,
+  scroller,
   textData,
   write,
 } from "./dom.ts";
@@ -23,7 +26,8 @@ import { holdPosition, releasePin, schedulePosition } from "./position.ts";
 type Anchor = Partial<Record<"threadId" | "quote" | "prefix" | "suffix", unknown>>;
 export const ranges = new Map<string, Range>();
 const installedStyles = new Set<string>();
-const jumpScroll = window.Element.prototype.scrollIntoView;
+const jumpScroll = window.Element.prototype.scrollTo as (options: ScrollToOptions) => void;
+const firstRects = window.Range.prototype.getClientRects;
 let jumpRange: Range | null = null;
 export function markedRanges() {
   return jumpRange ? [...ranges.values(), jumpRange] : ranges.values();
@@ -260,15 +264,37 @@ function setJump(range: Range | null) {
 export function clearJump() {
   setJump(null);
 }
+function lengthIn(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+}
+function isJump(data: Record<string, unknown>): data is Record<string, unknown> & PassageFingerprint {
+  return (
+    Object.keys(data).length === 5 &&
+    ["type", "prefixLength", "quoteLength", "suffixLength", "hash"].every((key) => Object.hasOwn(data, key)) &&
+    lengthIn(data.prefixLength, 0, FRAME_LIMITS.prefixSuffixChars) &&
+    lengthIn(data.suffixLength, 0, FRAME_LIMITS.prefixSuffixChars) &&
+    lengthIn(data.quoteLength, 1, FRAME_LIMITS.quoteChars) &&
+    typeof data.hash === "string" &&
+    data.hash.length === 16 &&
+    /^[0-9a-f]{16}$/.test(data.hash)
+  );
+}
 export function jump(data: Record<string, unknown>) {
-  if (Object.keys(data).length !== 4 || !validPassage(data)) return;
-  const range = passageRange(model(), data);
+  if (!isJump(data)) return;
+  const value = model();
+  const start = findPassage(value.text, data);
+  const range = start < 0 ? null : value.range(start, start + data.quoteLength);
   setJump(range);
   if (range) {
-    const node = read(window.Range.prototype, "startContainer", range);
-    const element = nodeValue("parentElement", node);
     releasePin();
-    if (element) jumpScroll.call(element, { block: "center" });
+    const rect = firstRects.call(range)[0];
+    if (rect) {
+      const root = scroller();
+      const height = window.innerHeight;
+      const centre = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
+      const top = Math.max(0, Math.min(centre, elementValue("scrollHeight", root) - height));
+      jumpScroll.call(root, { top, behavior: "instant" });
+    }
     schedulePosition();
   }
   post({ type: "recense:jumped", found: range !== null });

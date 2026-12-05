@@ -17,3 +17,7 @@ export function useThreadJump(id: string) {
 export function useBlockJump() {
   return useHashSnapshot((hash) => (hash.startsWith("block-") ? hash.slice(6) : undefined));
 }
+
+export function useTopicJump() {
+  return useHashSnapshot((hash) => (hash.startsWith("topic-") ? hash.slice(6) : undefined));
+}

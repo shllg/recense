@@ -5,6 +5,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Window } from "happy-dom";
 import { afterEach, beforeEach, expect, expectTypeOf, onTestFinished, test, vi } from "vitest";
+import { resolveShortcuts } from "../../../packages/core/src/shortcuts.ts";
 import { App } from "./App.tsx";
 import { type InboxData, inboxQuery, reviewQuery } from "./api/queries.ts";
 import type { PhoneTabs } from "./components/layout/PhoneTabs.tsx";
@@ -205,20 +206,16 @@ test("review links accept a positive safe integer for the revision on screen", (
   }
 });
 
-test("review links keep a complete well-formed passage only with a valid document path", () => {
-  const passage = { doc: "seed.html", quote: "芽", prefix: "", suffix: "" };
-  expect(validateReviewSearch(passage)).toMatchObject(passage);
+test("review links keep a bounded fingerprint only with a valid document path", () => {
+  const fields = { doc: "seed.html", span: "0.1.0.0000006100000061" };
+  expect(validateReviewSearch(fields)).toMatchObject(fields);
   for (const invalid of [
     { doc: undefined },
     { doc: "../seed.html" },
-    { quote: "" },
-    { quote: "x".repeat(2001) },
-    { prefix: "x".repeat(33) },
-    { suffix: "x".repeat(33) },
-    ...["quote", "prefix", "suffix"].flatMap((key) => [{ [key]: undefined }, { [key]: "\ud800" }]),
+    { span: "" },
+    { span: "0.0.0.0000006100000061" },
   ]) {
-    const search = validateReviewSearch({ ...passage, ...invalid });
-    for (const key of ["quote", "prefix", "suffix"]) expect(search).toHaveProperty(key, undefined);
+    expect(validateReviewSearch({ ...fields, ...invalid }).span).toBeUndefined();
   }
 });
 
@@ -582,7 +579,14 @@ test("inbox collapse survives reload and unavailable localStorage", async () => 
 test("phone menu copies the complete link and links to devices; header selects revisions", async () => {
   width = 390;
   newest = 2;
-  window.history.replaceState(null, "", `/r/${id}?rev=1&tab=comments`);
+  const publicOrigin = "https://review.example";
+  const settings = Promise.withResolvers<Response>();
+  const otherRequest = fetchMock.getMockImplementation();
+  if (!otherRequest) throw new Error("Missing synthetic fetch");
+  fetchMock.mockImplementation((path, init) =>
+    path === "/api/v1/settings" ? settings.promise : otherRequest(path, init),
+  );
+  window.history.replaceState(null, "", `/r/${id}?rev=1&tab=comments#thread-${id}`);
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
   const { history } = mount(`/r/${id}?rev=1&tab=comments`);
@@ -592,8 +596,20 @@ test("phone menu copies the complete link and links to devices; header selects r
   expect(menu.getByRole("menuitem", { name: "Inbox" }).getAttribute("href")).toBe("/");
   expect(menu.getByRole("menuitem", { name: "Devices" }).getAttribute("href")).toBe("/devices");
   fireEvent.click(menu.getByRole("menuitem", { name: "Copy link" }));
-  expect(writeText).toHaveBeenCalledWith(location.origin + location.pathname + location.search);
+  expect(writeText).not.toHaveBeenCalled();
+  const numeric = { value: 1, default: 1, file: null, override: null, fileError: false, source: "default" };
+  settings.resolve(
+    Response.json({
+      publicOrigin,
+      approvedActiveHours: numeric,
+      approvedActiveLimit: numeric,
+      doneDays: numeric,
+      keys: { commands: resolveShortcuts({ file: {}, overrides: {}, fileErrors: new Set() }), fileError: false },
+      serverTime: item.updatedAt,
+    }),
+  );
   expect(await screen.findByText("Link copied")).toBeTruthy();
+  expect(writeText).toHaveBeenCalledWith(publicOrigin + location.pathname + location.search + location.hash);
   expect(screen.queryByRole("menu")).toBeNull();
   await chooseRevision(2);
   await waitFor(() => expect(history.location.search).toContain("rev=2"));

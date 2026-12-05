@@ -1,46 +1,69 @@
-import { type DocSpanTarget, type HtmlSpanTarget, ReviewLinkSearch, type WriteupSpanTarget } from "@recense/contract";
+import {
+  type DocSpanTarget,
+  type HtmlSpanTarget,
+  ReviewLinkSearch,
+  type TopicTarget,
+  type WriteupSpanTarget,
+} from "@recense/contract";
 import type { RegisteredRouter } from "@tanstack/react-router";
+import { createContext } from "react";
+import { passageFingerprint } from "../../../../packages/core/src/passage.ts";
 import type { ToastMessage } from "../components/ui/Toast.tsx";
 import type { ReviewSearch } from "../router.tsx";
 
-export function leaveReviewSpot({
-  from: _from,
-  quote: _quote,
-  prefix: _prefix,
-  suffix: _suffix,
-  ...search
-}: ReviewSearch) {
+export const PublicOrigin = createContext<() => string | undefined | Promise<string | undefined>>(() => undefined);
+export const absoluteReviewLink = (href: string, publicOrigin?: string) => (publicOrigin ?? location.origin) + href;
+
+export function leaveReviewSpot({ from: _from, span: _span, ...search }: ReviewSearch) {
   return search;
 }
 
 export type ReviewLinkSpot =
   | Pick<WriteupSpanTarget, "kind" | "blockId">
   | Pick<DocSpanTarget, "kind" | "path" | "blockId">
+  | Pick<TopicTarget, "kind" | "slug">
   | HtmlSpanTarget;
 
-export function buildReviewLink(router: RegisteredRouter, reviewId: string, from: number, spot: ReviewLinkSpot) {
-  const search: ReviewLinkSearch =
-    spot.kind === "writeup-span"
-      ? { tab: "writeup", from }
-      : spot.kind === "doc-span"
-        ? { tab: "docs", doc: spot.path, from }
-        : { tab: "docs", doc: spot.path, from, quote: spot.quote, prefix: spot.prefix, suffix: spot.suffix };
+export function buildReviewLink(
+  router: RegisteredRouter,
+  reviewId: string,
+  from: number,
+  spot: ReviewLinkSpot,
+  publicOrigin?: string,
+) {
+  let search: ReviewLinkSearch;
+  let hash: string;
+  if (spot.kind === "html-span") {
+    const {
+      prefixLength,
+      quoteLength,
+      suffixLength,
+      hash: digest,
+    } = passageFingerprint(spot.prefix, spot.quote, spot.suffix);
+    search = { tab: "docs", doc: spot.path, from, span: `${prefixLength}.${quoteLength}.${suffixLength}.${digest}` };
+    hash = "";
+  } else {
+    search = spot.kind === "doc-span" ? { tab: "docs", doc: spot.path, from } : { tab: "writeup", from };
+    hash = spot.kind === "topic" ? `topic-${spot.slug}` : `block-${spot.blockId}`;
+  }
   const link = router.buildLocation({
     to: "/r/$reviewId",
     params: { reviewId },
     search: ReviewLinkSearch.parse(search),
-    hash: spot.kind === "html-span" ? "" : `block-${spot.blockId}`,
+    hash,
   });
-  return location.origin + link.href;
+  return absoluteReviewLink(link.href, publicOrigin);
 }
 
 export async function copyLink(
-  url: () => string,
+  url: (origin?: string) => string,
   show: (toast: ToastMessage) => void,
+  getOrigin: () => string | undefined | Promise<string | undefined>,
   failure = "Could not copy the link.",
 ) {
   try {
-    await navigator.clipboard.writeText(url());
+    const origin = getOrigin();
+    await navigator.clipboard.writeText(url(origin instanceof Promise ? await origin : origin));
     show({ title: "Link copied" });
   } catch {
     show({ title: failure, tone: "danger" });

@@ -14,17 +14,28 @@ here **before** writing the route. This includes `PublishRequest` (plan task 1.6
 
 ## Review links
 
-Spot links use the page's origin and open the latest revision. `from` names the positive revision
-number on screen when the link was copied. Values use the app router's JSON-aware search encoding.
+Copied links use the configured public HTTPS origin, or the page origin when none is configured.
+Spot links open the latest revision. `from` is the positive revision number on screen at copy time.
+Encode each field once using URLSearchParams (UTF-8 form encoding, space as `+`). Encode numbers in
+decimal. For a string that parses as JSON, encode its JSON string literal, otherwise encode the string
+itself. For example, the doc path `123` becomes `doc=%22123%22`. To decode, form-decode each value
+and JSON.parse it once, keeping the decoded string if parsing fails. The contract exports
+`ReviewLink` and `decodeReviewLink(params, hash)` for the search fields and literal URL hash.
 
 | Spot | URL |
 |---|---|
 | Writeup block | `/r/<reviewId>?tab=writeup&from=<n>#block-<blockId>` |
+| Topic title or summary | `/r/<reviewId>?tab=writeup&from=<n>#topic-<slug>` |
 | Markdown doc block | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>#block-<blockId>` |
-| HTML passage | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>&quote=<q>&prefix=<p>&suffix=<s>` |
+| HTML passage | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>&span=<prefixLength>.<quoteLength>.<suffixLength>.<hash>` |
 
-A heading block link covers its section, up to the next heading of the same or higher level.
-An HTML passage carries the exact quote, prefix and suffix of its `html-span` comment target.
+A heading block link covers its rendered list up to the next heading of the same or higher level.
+An HTML link carries no document text. Lengths count UTF-16 code units in decimal with no leading
+zeroes (prefix and suffix 0–32, quote 1–2000). Core's `passageFingerprint(prefix, quote, suffix)`
+hashes their concatenation in that order. Starting at zero, multiply by 31 and add the next code unit
+modulo 2^32 for the first hash, and use base 16777619 for the second. Concatenate their unsigned
+eight-digit lowercase hex encodings. For example, `passageFingerprint("dry ", "seeds", " grow")`
+gives `span=4.5.5.587d6ae6432797c6`. Only a unique matching window identifies a passage.
 
 ## Credentials and headers
 
@@ -609,7 +620,8 @@ file: ApprovedActiveHours | null, override: ApprovedActiveHours | null, fileErro
 override?: KeyBinding, fileError: boolean, clashWith: ShortcutCommand | null }`.
 `KeysSetting = { commands: Record<ShortcutCommand, KeySetting>, fileError: boolean }`; every command is present.
 `SettingsView = { approvedActiveHours: HoursSetting, approvedActiveLimit: LimitSetting,
-doneDays: DaysSetting, keys: KeysSetting, serverTime: string }`. `serverTime` is the server's clock (ISO 8601) when it
+doneDays: DaysSetting, keys: KeysSetting, publicOrigin?: string, serverTime: string }`. The server includes
+`publicOrigin` only for a configured public HTTPS origin (no path, query or fragment). `serverTime` is the server's clock (ISO 8601) when it
 answered; a client compares it with `InboxList.serverTime` to tell which window and cap are newer.
 `SettingsUpdate = { approvedActiveHours?: ApprovedActiveHours | null, approvedActiveLimit?: ApprovedActiveLimit | null,
 doneDays?: DoneDays | null, keys?: Partial<Record<ShortcutCommand, { key: KeyBinding } | null>> }` is strict, including each
@@ -1413,7 +1425,7 @@ navigating to another doc under the current doc's key still returns 404 and trig
 Other frame messages carry ready notifications, proposed quotes, quote highlights and thread
 scroll requests; saving a comment requires the reviewer's explicit action.
 
-A passage link sends `{ type: "recense:jump", quote, prefix, suffix }` only to the linked doc's
+A passage link sends `{ type: "recense:jump", prefixLength, quoteLength, suffixLength, hash }` only to the linked doc's
 ready frame, with the same span limits as a selection. The bridge replaces the previous jump mark,
 highlights the quote when its context matches uniquely, centres it, and answers
 `{ type: "recense:jumped", found: boolean }`. The parent takes one answer per jump from the current

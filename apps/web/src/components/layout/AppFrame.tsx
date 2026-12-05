@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import {
   ChevronLeft,
@@ -14,13 +15,14 @@ import {
   Settings,
   Smartphone,
 } from "lucide-react";
-import { type ComponentProps, type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type CSSProperties, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { settingsQuery } from "../../api/queries.ts";
 import { useAppUpdate } from "../../lib/app-update.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { layoutStore, readingMeasure, useLayoutPreferences, useReadingLayout } from "../../lib/layout-store.ts";
 import { requestPairingFromLink } from "../../lib/pairing-intent.ts";
 import { useRefresh } from "../../lib/refresh.ts";
-import { copyLink } from "../../lib/review-link.ts";
+import { absoluteReviewLink, copyLink, PublicOrigin } from "../../lib/review-link.ts";
 import { ShortcutProvider, useRunShortcut } from "../../lib/use-shortcut.tsx";
 import { CommandPalette } from "../CommandPalette.tsx";
 import { changesItems, readingWidthItems, textSizeItems, ViewMenu } from "../review/LayoutControls.tsx";
@@ -71,12 +73,23 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
           ]
         : [];
   const refreshItem: MenuItem = { label: "Refresh", icon: RefreshCw, disabled: busy, onSelect: () => void refresh() };
-  const copyPageLink = () =>
-    copyLink(
-      () => location.origin + location.pathname + location.search,
+  const client = useQueryClient();
+  // ShortcutProvider already loads settings. Read at click time, including offers made while the query was pending.
+  const getPublicOrigin = useCallback(() => {
+    const query = settingsQuery();
+    const settings = client.getQueryState(query.queryKey);
+    if (settings?.status === "pending") return client.ensureQueryData(query).then((view) => view.publicOrigin);
+    return settings?.data?.publicOrigin;
+  }, [client]);
+  const copyPageLink = () => {
+    const href = location.pathname + location.search + location.hash;
+    return copyLink(
+      (origin) => absoluteReviewLink(href, origin),
       toast.show,
+      getPublicOrigin,
       "Could not copy the link. Copy it from the address bar.",
     );
+  };
   const devices: MenuItem = {
     label: "Devices",
     icon: Smartphone,
@@ -263,7 +276,9 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
       </div>
       <UpdateGateContext.Provider value={gate.request}>
         <MoreMenuItems value={setDiffItems}>
-          <ReviewFrameContext.Provider value={reviewFrame}>{children}</ReviewFrameContext.Provider>
+          <ReviewFrameContext.Provider value={reviewFrame}>
+            <PublicOrigin value={getPublicOrigin}>{children}</PublicOrigin>
+          </ReviewFrameContext.Provider>
         </MoreMenuItems>
       </UpdateGateContext.Provider>
       {gate.dialog}

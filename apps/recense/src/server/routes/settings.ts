@@ -13,7 +13,13 @@ export function settingsRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       ...(await readSettings(ownerId, q, file)),
       keys: await readKeySettings(ownerId, q, file),
     }));
-    return c.json(SettingsView.parse({ ...view, serverTime: new Date(deps.now()).toISOString() }));
+    return c.json(
+      SettingsView.parse({
+        ...view,
+        publicOrigin: deps.config.publicOrigin,
+        serverTime: new Date(deps.now()).toISOString(),
+      }),
+    );
   });
   app.patch("/api/v1/settings", async (c) => {
     const { ownerId } = c.get("principal");
@@ -32,6 +38,12 @@ export function settingsRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       ...(await readSettings(ownerId, q, file)),
       keys: await readKeySettings(ownerId, q, file),
     }));
-    return c.json(SettingsView.parse({ ...view, serverTime: new Date(deps.now()).toISOString() }));
+    return c.json(
+      SettingsView.parse({
+        ...view,
+        publicOrigin: deps.config.publicOrigin,
+        serverTime: new Date(deps.now()).toISOString(),
+      }),
+    );
   });
 }

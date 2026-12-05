@@ -1,19 +1,53 @@
 import { z } from "zod";
-import { FilePath } from "./review.ts";
-import { HtmlSpanTarget } from "./target.ts";
+import { FilePath, TopicSlug } from "./review.ts";
+import { FRAME_LIMITS } from "./rules.ts";
+import { BlockId } from "./target.ts";
 
 export const ReviewLinkFrom = z.int().positive();
-const wellFormed = (text: string) => text.isWellFormed();
-export const ReviewLinkPassage = z.object({
-  quote: HtmlSpanTarget.shape.quote.refine(wellFormed),
-  prefix: HtmlSpanTarget.shape.prefix.refine(wellFormed),
-  suffix: HtmlSpanTarget.shape.suffix.refine(wellFormed),
+const contextLength = z.int().min(0).max(FRAME_LIMITS.prefixSuffixChars);
+export const PassageFingerprint = z.strictObject({
+  prefixLength: contextLength,
+  quoteLength: z.int().positive().max(FRAME_LIMITS.quoteChars),
+  suffixLength: contextLength,
+  hash: z
+    .string()
+    .length(16)
+    .regex(/^[0-9a-f]{16}$/),
 });
+export type PassageFingerprint = z.infer<typeof PassageFingerprint>;
 
+export function unpackSpan(span: string): PassageFingerprint {
+  const [prefix, quote, suffix, hash] = span.split(".");
+  return { prefixLength: Number(prefix), quoteLength: Number(quote), suffixLength: Number(suffix), hash: hash ?? "" };
+}
+export const ReviewLinkSpan = z
+  .string()
+  .regex(/^(0|[1-9]\d?)\.[1-9]\d{0,3}\.(0|[1-9]\d?)\.[0-9a-f]{16}$/)
+  .refine((span) => PassageFingerprint.safeParse(unpackSpan(span)).success);
+
+const writeup = z.strictObject({ tab: z.literal("writeup"), from: ReviewLinkFrom });
 const doc = z.strictObject({ tab: z.literal("docs"), doc: FilePath, from: ReviewLinkFrom });
-export const ReviewLinkSearch = z.union([
-  z.strictObject({ tab: z.literal("writeup"), from: ReviewLinkFrom }),
-  doc,
-  doc.extend(ReviewLinkPassage.shape),
-]);
+const passage = doc.extend({ span: ReviewLinkSpan });
+export const ReviewLinkSearch = z.union([writeup, doc, passage]);
 export type ReviewLinkSearch = z.infer<typeof ReviewLinkSearch>;
+const blockHash = z.string().refine((hash) => hash.startsWith("#block-") && BlockId.safeParse(hash.slice(7)).success);
+const topicHash = z.string().refine((hash) => hash.startsWith("#topic-") && TopicSlug.safeParse(hash.slice(7)).success);
+export const ReviewLink = z.union([
+  z.strictObject({ search: writeup, hash: blockHash.or(topicHash) }),
+  z.strictObject({ search: doc, hash: blockHash }),
+  z.strictObject({ search: passage, hash: z.literal("") }),
+]);
+
+/** Decode a copied spot link. Each query field occurs exactly once. */
+export function decodeReviewLink(params: URLSearchParams, hash: string) {
+  const search: Record<string, unknown> = Object.create(null);
+  for (const [key, value] of params) {
+    if (Object.hasOwn(search, key)) return undefined;
+    try {
+      search[key] = JSON.parse(value);
+    } catch {
+      search[key] = value;
+    }
+  }
+  return ReviewLink.safeParse({ search, hash }).data;
+}

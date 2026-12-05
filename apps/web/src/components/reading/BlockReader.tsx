@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { sectionEnd } from "../../lib/block-section.ts";
 import { useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey } from "../../lib/drafts.ts";
@@ -50,6 +51,7 @@ export type ReaderProps = {
   changedBlocks: RevisionView["changedBlocks"];
   threads: RevisionView["threads"];
   topics?: RevisionView["topics"];
+  resolvedBlockId?: string;
   resumedBlockId?: string;
   activeThreadId?: string;
   threadJump?: ThreadJump;
@@ -119,6 +121,7 @@ export function BlockReader({
   threads,
   topics,
   groups,
+  resolvedBlockId,
   resumedBlockId,
   activeThreadId,
   threadJump,
@@ -145,28 +148,8 @@ export function BlockReader({
   const [formTarget, setFormTarget] = useState<Target | null>(null);
   const composing = formTarget !== null;
   const phone = useLayout() === "phone";
-  const jumpId = useBlockJump();
-  const marked = useMemo(() => {
-    const ids = new Set<string>();
-    if (!jumpId) return ids;
-    const level = (block: RenderedBlock) => block.kind === "heading" && Number(/^<h([1-6])[\s>]/.exec(block.html)?.[1]);
-    for (const group of groups) {
-      let section = 0;
-      for (const block of groupBlocks(group)) {
-        if (block.id === jumpId) {
-          ids.add(block.id);
-          section = level(block) || 0;
-          if (!section) return ids;
-        } else if (section) {
-          const next = level(block);
-          if (next && next <= section) return ids;
-          ids.add(block.id);
-        }
-      }
-      if (section) break;
-    }
-    return ids;
-  }, [jumpId, groups]);
+  const hashBlock = useBlockJump();
+  const jumpId = resolvedBlockId ?? hashBlock;
   const blocksById = useMemo(
     () =>
       new Map(
@@ -321,7 +304,7 @@ export function BlockReader({
     propose({
       kind: "selection",
       quote: anchor.quote,
-      copy: target.kind === "topic" ? undefined : () => copySpot(reviewId, revision, target),
+      copy: () => copySpot(reviewId, revision, target),
       comment: () => {
         selection.removeAllRanges();
         openComposer(target, block ?? reader);
@@ -380,14 +363,16 @@ export function BlockReader({
       )}
     />
   );
-  const renderBlocks = (blocks: RenderedBlock[], path?: string, presentation?: ReaderGroup["presentation"]) =>
-    blocks.map((block, index) => {
+  const renderBlocks = (blocks: RenderedBlock[], path?: string, presentation?: ReaderGroup["presentation"]) => {
+    const start = jumpId ? blocks.findIndex((block) => block.id === jumpId) : -1;
+    const end = start < 0 ? -1 : sectionEnd(blocks, start);
+    return blocks.map((block, index) => {
       const target = !readOnly && paragraphTarget(block, path);
       return (
         <Block
           key={block.id}
           block={block}
-          jump={marked.has(block.id)}
+          jump={index >= start && index < end}
           drift={presentation === "decisions" && /^drift:/i.test(block.text.trimStart())}
           changedIn={presentation === "newInRevision" ? undefined : changes.get(block.id)}
           continuesChange={index > 0 && changes.get(blocks[index - 1]?.id ?? "") === changes.get(block.id)}
@@ -405,6 +390,7 @@ export function BlockReader({
         </Block>
       );
     });
+  };
   const renderProofsOrBlocks = (
     { proofs, blocks }: Pick<ReaderFact, "proofs" | "blocks">,
     path?: string,

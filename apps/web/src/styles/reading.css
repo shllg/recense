@@ -916,6 +916,7 @@
       0 0 0 4px var(--bg-reading-card),
       0 0 0 5px var(--border-1);
   }
+  [data-topic-part][data-jump],
   .em-reading-block[data-jump] {
     background: var(--bg-active);
     box-shadow:

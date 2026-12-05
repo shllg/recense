@@ -11,6 +11,7 @@ import { diffGroups } from "../../lib/diff-groups.ts";
 import { HIDDEN_COMMENTS_GROUP, HIDDEN_WRITEUP_SECTIONS } from "../../lib/hidden-writeup.ts";
 import { needsYouLabels, needsYouStatus } from "../../lib/needs-you.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { useTopicJump } from "../../lib/thread-jump.ts";
 import { rankedTopics } from "../../lib/topics.ts";
 import { type FactPart, labelledFact, sinceFact, undoFact, usesOpeningCard } from "../../lib/writeup-facts.ts";
 import {
@@ -88,6 +89,7 @@ export function Writeup({
     },
     [readOnly, phone, search.tab, search.rev, props.reviewId],
   );
+  const topicJump = useTopicJump();
   const groups = useMemo(() => {
     const ranked = rankedTopics(topics);
     const bySlug = new Map(ranked.map((entry) => [entry.topic.slug, entry]));
@@ -232,7 +234,12 @@ export function Writeup({
             <>
               <span>
                 <span className="sr-only">Topic {rank}: </span>
-                <span data-topic-slug={topic.slug} data-topic-part="title" data-block-text={topic.title}>
+                <span
+                  data-topic-slug={topic.slug}
+                  data-jump={topicJump === topic.slug ? "" : undefined}
+                  data-topic-part="title"
+                  data-block-text={topic.title}
+                >
                   {topic.title}
                 </span>
               </span>
@@ -298,6 +305,7 @@ export function Writeup({
               <p
                 className="em-topic-summary"
                 data-topic-slug={topic.slug}
+                data-jump={topicJump === topic.slug ? "" : undefined}
                 data-topic-part="summary"
                 data-block-text={topic.summary}
               >
@@ -545,6 +553,7 @@ export function Writeup({
     props.reviewId,
     props.revision,
     props.changedBlocks,
+    topicJump,
   ]);
   const layout = useMemo(() => groups.map((group) => `${group.key}:${group.layer ?? ""}`).join("|"), [groups]);
   const depth = useDepthLayer(root, visible && !!depthSlot, layout);

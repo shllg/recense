@@ -121,7 +121,10 @@ export function HtmlDocFrame({
   const [away, setAway] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [src, setSrc] = useState(() => frameSrc());
-  const passage = jump?.path === path ? jump : undefined;
+  const restoringEntry = reading?.returning && reading.entry.positions.has(reading.key);
+  const passage = !restoringEntry && jump?.path === path ? jump : undefined;
+  const entry = reading?.entry;
+  const sentEntry = useRef<ReadingEntry>(undefined);
   const sentJump = useRef<PassageJump>(undefined);
   const awaitingJump = useRef<PassageJump>(undefined);
   const readyNow = useRef(false);
@@ -207,18 +210,19 @@ export function HtmlDocFrame({
     if (readyNow.current && !gone.current) frame.current?.contentWindow?.postMessage(message, "*");
   }, []);
   const postJump = useCallback(() => {
-    if (!readyNow.current || gone.current || !frame.current?.contentWindow || sentJump.current === passage) return;
+    if (!readyNow.current || gone.current || !frame.current?.contentWindow) return;
+    if (sentJump.current === passage && (!passage || sentEntry.current === entry)) return;
     if (passage) {
       // Replies carry only a boolean. Finish the previous request before sending a different passage.
       if (awaitingJump.current) return;
       awaitingJump.current = passage;
-      const { quote, prefix, suffix } = passage;
-      post({ type: "recense:jump", quote, prefix, suffix });
+      post({ type: "recense:jump", ...passage.fingerprint });
     } else {
       post({ type: "recense:jump-clear" });
     }
+    sentEntry.current = entry;
     sentJump.current = passage;
-  }, [passage, post]);
+  }, [entry, passage, post]);
   const retireSelection = useCallback(() => {
     dismiss();
     post({ type: "recense:clear-selection" });
@@ -407,9 +411,8 @@ export function HtmlDocFrame({
     repoSent.current = true;
   }, [ready, checkedRepoUrl, post]);
   useEffect(() => {
-    if (ready && !gone.current)
-      frame.current?.contentWindow?.postMessage({ type: "recense:highlight", anchors: JSON.parse(anchors) }, "*");
-  }, [ready, anchors]);
+    if (ready) post({ type: "recense:highlight", anchors: JSON.parse(anchors) });
+  }, [ready, anchors, post]);
   const paths = JSON.stringify(docPaths);
   const changedParts = JSON.stringify(changes);
   useEffect(() => {

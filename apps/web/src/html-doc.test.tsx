@@ -8,6 +8,7 @@ import { createMemoryHistory, RouterContextProvider } from "@tanstack/react-rout
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { passageFingerprint } from "../../../packages/core/src/passage.ts";
 import { HtmlDocFrame } from "./components/reading/HtmlDocFrame.tsx";
 import { DIAGRAM_DRAW_TIMEOUT_MS } from "./components/reading/MermaidBlock.tsx";
 import * as mermaidColors from "./components/reading/mermaid-colors.ts";
@@ -27,6 +28,7 @@ const id = "11111111-1111-4111-8111-111111111111";
 const path = "docs/seed.html";
 const doc = { kind: "html" as const, path, contentUrl: `/content/${"a".repeat(75)}/${path}` };
 const anchor = { quote: "seeds", prefix: "dry ", suffix: " grow" };
+const fingerprint = passageFingerprint(anchor.prefix, anchor.quote, anchor.suffix);
 const thread: ThreadView = {
   id,
   target: { kind: "html-span", path, ...anchor },
@@ -997,7 +999,7 @@ test.each(["recense:pick", "recense:anchor"])(
     fireEvent.click(copy);
     await screen.findByText("Link copied");
     expect(write).toHaveBeenCalledExactlyOnceWith(
-      `${location.origin}/r/${id}?tab=docs&doc=docs%2Fseed.html&from=2&quote=seeds&prefix=dry+&suffix=+grow`,
+      `${location.origin}/r/${id}?tab=docs&doc=docs%2Fseed.html&from=2&span=4.5.5.${fingerprint.hash}`,
     );
     expect(screen.getByRole("button", { name: "Comment" })).toBeTruthy();
     expect(post).not.toHaveBeenCalled();
@@ -1912,7 +1914,7 @@ test.each(["away", "generation", "unmount"])("diagram jobs stop on content %s", 
 
 test("passage jumps belong to the named ready frame, with one answer per post", () => {
   const onResult = vi.fn();
-  const jump = { ...anchor, path, onResult };
+  const jump = { fingerprint, path, onResult };
   const content = (passage?: typeof jump) => (
     <QueryClientProvider client={client}>
       <HtmlDocFrame
@@ -1941,7 +1943,7 @@ test("passage jumps belong to the named ready frame, with one answer per post", 
   }
   const first = attach();
   const reply = { type: "recense:jumped", found: true };
-  const request = { type: "recense:jump", ...anchor };
+  const request = { type: "recense:jump", ...fingerprint };
   first.message(reply);
   first.message({ type: "recense:ready" });
   expect(first.post).not.toHaveBeenCalledWith(request, "*");

@@ -371,7 +371,11 @@ test.each(["title", "summary"] as const)("mouse selection on the topic %s saves 
   const { element } = selectTopic(container, part);
   expect(element.hasAttribute("data-block-id")).toBe(false);
   fireEvent.mouseUp(element);
-  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+  expect(writeText).toHaveBeenCalledWith(
+    expect.stringContaining(`?tab=writeup&from=${props.revision}#topic-${topic.slug}`),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Comment" }));
   expect(await saveTopicComment()).toEqual({
     kind: "topic",

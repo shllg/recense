@@ -104,6 +104,7 @@ function Reading({
   tab,
   onResume,
   htmlNavigation,
+  resolvedBlockId,
   jump,
   composingPath,
   resumedBlockId,
@@ -136,6 +137,7 @@ function Reading({
   onResume: (draft: SavedDraft) => void;
   htmlNavigation?: HtmlNavigation;
   jump?: PassageJump;
+  resolvedBlockId?: string;
   composingPath?: string;
   resumedBlockId?: string;
   activeThreadId?: string;
@@ -179,6 +181,7 @@ function Reading({
   const props = {
     reviewId,
     revision: revision.seq,
+    resolvedBlockId,
     threads: revision.threads,
     changedBlocks: revision.changedBlocks,
     topics: revision.topics,
@@ -288,11 +291,10 @@ function resolveOpenDoc(
   intent: ReturnType<typeof readingIntent>,
   openingDoc: string | undefined,
   docsVisible: boolean,
+  spotDoc: RevisionView["docs"][number] | undefined,
 ) {
-  if (search.tab === "docs" && search.doc && (search.quote !== undefined || intent.elementId.startsWith("block-")))
-    return revision.docs.find(
-      (doc) => doc.path === search.doc && doc.kind === (search.quote !== undefined ? "html" : "markdown"),
-    );
+  if (search.tab === "docs" && search.doc && (search.span !== undefined || intent.elementId.startsWith("block-")))
+    return spotDoc;
   const selected = findDoc(revision.docs, search.doc, search.view);
   if (selected) return selected;
   if (search.doc !== undefined) return undefined;
@@ -503,9 +505,16 @@ function LoadedReview({
     ? `/r/${encodeURIComponent(review.id)}?tab=diff${search.rev === undefined ? "" : `&rev=${search.rev}`}#diff-${openCode.kind === "topic" ? `topic-${openCode.slug}` : `file-${openCode.id}`}`
     : undefined;
   const docsVisible = readingTab === "docs" && (paneMode === "split" || tab !== "diff");
-  const currentIntent = readingIntent(search, hash, seq);
+  const currentIntent = readingIntent(search, landing.resolvedBlockId ? `block-${landing.resolvedBlockId}` : hash, seq);
   const openDoc = revision
-    ? resolveOpenDoc(revision, search, currentIntent, useOpening ? opening.doc : undefined, docsVisible)
+    ? resolveOpenDoc(
+        revision,
+        search,
+        currentIntent,
+        useOpening ? opening.doc : undefined,
+        docsVisible,
+        landing.spotDoc,
+      )
     : undefined;
   const trail = useReadingTrail(
     tab === "diff"
@@ -527,7 +536,7 @@ function LoadedReview({
     () => ({ reviewId: review.id, revision: seq, choices: trail.entry.folds }),
     [review.id, seq, trail.entry],
   );
-  const missingDoc = docsVisible && search.doc !== undefined && !openDoc;
+  const missingDoc = docsVisible && search.doc !== undefined && !openDoc && !landing.pendingDoc;
   const positionKey = readingPositionKey(
     review.id,
     readingTab,
@@ -625,7 +634,7 @@ function LoadedReview({
     const url = new URL(link.href);
     if (url.origin !== window.location.origin || url.pathname !== `/r/${encodeURIComponent(review.id)}`) return;
     // A copied spot link carries its own revision and router-encoded passage.
-    if (url.searchParams.has("from") || url.searchParams.has("quote")) return;
+    if (url.searchParams.has("from") || url.searchParams.has("span")) return;
     const next = validateReviewSearch(Object.fromEntries(url.searchParams));
     const modified = event.button === 1 || event.metaKey || event.ctrlKey || event.shiftKey;
     if (modified && next.tab !== "docs") return;
@@ -816,7 +825,7 @@ function LoadedReview({
       complete();
       return;
     }
-    if (!revision) return;
+    if (!revision || landing.pendingDoc) return;
     const opensThread =
       intent.jumpThread && !intent.reply && intent.threadId && intent.elementId === `thread-${intent.threadId}`;
     if (opensThread && intent.threadId) {
@@ -829,7 +838,13 @@ function LoadedReview({
       setThreadJump(undefined);
       return;
     }
-    if (docsVisible && !missingDoc && (search.doc !== openDoc?.path || search.view !== docView(openDoc, search.view))) {
+    const spotDoc = search.from !== undefined && (search.span !== undefined || hash.startsWith("block-"));
+    if (
+      docsVisible &&
+      !missingDoc &&
+      !spotDoc &&
+      (search.doc !== openDoc?.path || search.view !== docView(openDoc, search.view))
+    ) {
       const next: ReviewSearch = { ...search, doc: openDoc?.path, view: docView(openDoc, search.view) };
       intent.navigation = readingIntent(next, hash, seq).navigation;
       replaceAddress(next, hash);
@@ -1247,6 +1262,7 @@ function LoadedReview({
                         phone={layout === "phone"}
                         onResume={resume}
                         htmlNavigation={htmlNavigation}
+                        resolvedBlockId={landing.resolvedBlockId}
                         jump={landing.jump}
                         composingPath={resumed?.target?.kind === "html-span" ? resumed.target.path : undefined}
                         resumedBlockId={resumedBlockId}

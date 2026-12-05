@@ -86,7 +86,6 @@ differs from a principle, that rule describes today's code and stays until an is
    or shifts the pane being read.
 7. **Nothing essential hides behind hover.** Keyboard focus reveals the action. On touch, tapping a paragraph
    or Markdown heading picks it. The bottom bar offers Cancel, Copy link and Comment for a pick or selection.
-   A topic title or summary selection offers Cancel and Comment.
 8. **Choices stay in the browser**: pane mode, widths, text sizes, Changes level, diff layout, wrap, agent notes,
    resolved threads, file order, topic details and inbox collapse in `localStorage` key
    `recense.layout.v1` (`lib/layout-store.ts`), with the Tabs move marked in

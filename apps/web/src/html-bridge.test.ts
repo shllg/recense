@@ -1,9 +1,11 @@
 // @vitest-environment node
+
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { ThemeColor } from "@recense/contract";
 import { type Element, Window } from "happy-dom";
 import { expect, test, vi } from "vitest";
+import { passageFingerprint } from "../../../packages/core/src/passage.ts";
 import { docText, placeHtmlSpan } from "../../../packages/core/src/place/html.ts";
 import { highlightHtmlCode } from "../../../packages/core/src/render/html-code.ts";
 
@@ -2308,21 +2310,31 @@ test("a clipped paragraph keeps surrogate pairs with the suffix and ignores shad
   }
 });
 
-test("a passage jump marks and centres the unique quote and clears its own highlight", async () => {
+test("a passage jump centres the quote deep inside a tall pre and clears its own highlight", async () => {
   const scroll = vi.fn();
-  const b = bridge("<body><p>dry seeds grow</p><p>seeds</p></body>", true, (window) => {
-    vi.spyOn(window.Element.prototype, "scrollIntoView").mockImplementation(scroll);
+  const b = bridge("<body><pre>dry seeds grow</pre><p>seeds</p></body>", true, (window) => {
+    vi.spyOn(window.Element.prototype, "scrollTo").mockImplementation(scroll);
+    vi.spyOn(window.Element.prototype, "scrollHeight", "get").mockReturnValue(10000);
+    vi.spyOn(window.Element.prototype, "scrollTop", "get").mockReturnValue(250);
+    vi.spyOn(window.Element.prototype, "getBoundingClientRect").mockReturnValue(new window.DOMRect(0, -250, 400, 9000));
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      expect(this.toString()).toBe("seeds");
+      return [new window.DOMRect(0, 3300, 40, 20)] as unknown as ReturnType<
+        typeof window.Range.prototype.getClientRects
+      >;
+    });
   });
   const clobbered = vi.fn();
-  Object.defineProperty(b.window.Element.prototype, "scrollIntoView", { configurable: true, value: clobbered });
+  Object.defineProperty(b.window.document.documentElement, "scrollTo", { value: clobbered });
   Object.defineProperties(b.highlights, { set: { value: clobbered }, delete: { value: clobbered } });
-  const jump = { type: "recense:jump", quote: "seeds", prefix: "dry ", suffix: " grow" };
+  const anchor = { quote: "seeds", prefix: "dry ", suffix: " grow" };
+  const jump = { type: "recense:jump", ...passageFingerprint(anchor.prefix, anchor.quote, anchor.suffix) };
   try {
-    b.message({ type: "recense:highlight", anchors: [{ ...jump, threadId: "one" }] });
+    b.message({ type: "recense:highlight", anchors: [{ ...anchor, threadId: "one" }] });
     b.message(jump);
     expect(b.highlights.get("recense-jump").range.toString()).toBe("seeds");
-    expect(scroll).toHaveBeenCalledWith({ block: "center" });
-    expect(scroll.mock.instances[0]).toBe(b.window.document.querySelector("p"));
+    expect(scroll).toHaveBeenCalledWith({ top: 3560 - b.window.innerHeight / 2, behavior: "instant" });
+    expect(scroll.mock.instances[0]).toBe(b.window.document.scrollingElement ?? b.window.document.documentElement);
     expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
     b.message({ type: "recense:jump-clear" });
     expect(b.highlights.has("recense-jump")).toBe(false);
@@ -2330,7 +2342,7 @@ test("a passage jump marks and centres the unique quote and clears its own highl
     for (const quote of ["seeds", "absent"]) {
       b.message(jump);
       b.post.mockClear();
-      b.message({ ...jump, quote, prefix: "", suffix: "" });
+      b.message({ type: "recense:jump", ...passageFingerprint("", quote, "") });
       expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: false }, "*");
       expect(b.highlights.has("recense-jump")).toBe(false);
     }
@@ -2343,7 +2355,7 @@ test("a passage jump marks and centres the unique quote and clears its own highl
 test("the passage jump sheet uses the dark pair only under a dark root", async () => {
   const b = bridge("<p>seeds</p>");
   try {
-    b.message({ type: "recense:jump", quote: "seeds", prefix: "", suffix: "" });
+    b.message({ type: "recense:jump", ...passageFingerprint("", "seeds", "") });
     expect(b.replaceSync.mock.calls.map(([css]) => css.replace(/\s+/g, " ").trim())).toEqual([
       "@layer recense { ::highlight(recense-jump) { background-color: #cbd5e1; color: #17212d; } " +
         ':root[data-theme="dark"] ::highlight(recense-jump) { background-color: #475569; color: #f8fafc; } }',
@@ -2355,15 +2367,19 @@ test("the passage jump sheet uses the dark pair only under a dark root", async (
 
 test("invalid passage anchors and foreign jump requests receive no answer", async () => {
   const b = bridge("<body><p>seeds</p></body>");
-  const jump = { type: "recense:jump", quote: "seeds", prefix: "", suffix: "" };
+  const jump = { type: "recense:jump", ...passageFingerprint("", "seeds", "") };
   try {
     b.post.mockClear();
     for (const change of [
-      { quote: "" },
-      { quote: 4 },
-      { quote: "x".repeat(2001) },
-      { prefix: "x".repeat(33) },
-      { suffix: "x".repeat(33) },
+      { quoteLength: 0 },
+      { quoteLength: 2001 },
+      { quoteLength: "2" },
+      { prefixLength: -1 },
+      { prefixLength: 0.1 },
+      { suffixLength: 33 },
+      { hash: "ABCDEF0123456789" },
+      { hash: "a".repeat(17) },
+      { quote: "seeds" },
     ])
       b.message({ ...jump, ...change });
     b.message({ type: "recense:jump", quote: "seeds", prefix: "" });

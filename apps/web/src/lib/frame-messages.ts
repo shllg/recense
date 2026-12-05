@@ -7,6 +7,7 @@ import {
   HtmlDocPosition,
   HtmlSpanTarget,
   LIMITS,
+  PassageFingerprint,
   RepoUrl,
   ThemeBase,
   ThemeValid,
@@ -135,7 +136,7 @@ export const FrameToParent = span
 export type DocNavigation = Extract<typeof FrameToParent._output, { type: "recense:navigate" }>;
 export const ParentToFrame = empty
   .extend({ type: literal("recense:highlight"), anchors: span.extend({ threadId }).array() })
-  .or(span.extend({ type: literal("recense:jump") }))
+  .or(PassageFingerprint.extend({ type: literal("recense:jump") }))
   .or(empty.extend({ type: literal("recense:jump-clear") }))
   .or(empty.extend({ type: literal("recense:clear-selection") }))
   .or(
