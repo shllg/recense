@@ -74,11 +74,8 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
         : [];
   const refreshItem: MenuItem = { label: "Refresh", icon: RefreshCw, disabled: busy, onSelect: () => void refresh() };
   const client = useQueryClient();
-  // Read at click time so even an open menu uses the latest cached origin.
-  const getPublicOrigin = useCallback(() => {
-    const settings = client.getQueryState(settingsQuery().queryKey);
-    return settings?.status === "success" ? settings.data?.publicOrigin : undefined;
-  }, [client]);
+  // Read at click time. A failed refetch keeps the last loaded origin.
+  const getPublicOrigin = useCallback(() => client.getQueryData(settingsQuery().queryKey)?.publicOrigin, [client]);
   const copyPageLink = () => {
     const href = location.pathname + location.search + location.hash;
     return copyLink(

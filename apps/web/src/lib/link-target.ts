@@ -1,5 +1,7 @@
-import type { RevisionView } from "@recense/contract";
+import type { RenderedBlock, RevisionView } from "@recense/contract";
 import { placeSpan } from "../../../../packages/core/src/place/span.ts";
+import { blockIdentity } from "../../../../packages/core/src/render/block-id.ts";
+import { headingLevel } from "./block-section.ts";
 import { blockAnchor } from "./selection.ts";
 
 type Noun = "paragraph" | "section" | "passage" | "topic";
@@ -38,6 +40,28 @@ type BlockLanding =
   | { kind: "move"; blockId: string }
   | { kind: "fallback"; revision: number; note: string };
 
+function sameBlock(linkedBlocks: RenderedBlock[], index: number, shownBlocks: RenderedBlock[]) {
+  const original = linkedBlocks[index];
+  if (!original) return;
+  const identity = blockIdentity(original.id);
+  const shownIds = shownBlocks.map((block) => blockIdentity(block.id));
+  const repeated =
+    shownIds.indexOf(identity) !== shownIds.lastIndexOf(identity) ||
+    linkedBlocks.some((block, i) => i !== index && blockIdentity(block.id) === identity);
+  const previous = linkedBlocks[index - 1];
+  const next = linkedBlocks[index + 1];
+  const level = headingLevel(original);
+  const candidates = shownBlocks.filter((block, i) => {
+    if (shownIds[i] !== identity || block.kind !== original.kind || headingLevel(block) !== level) return false;
+    return (
+      !repeated ||
+      (previous && shownIds[i - 1] === blockIdentity(previous.id)) ||
+      (next && shownIds[i + 1] === blockIdentity(next.id))
+    );
+  });
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 export function resolveBlockLink(
   shown: RevisionBlocks,
   blockId: string,
@@ -48,23 +72,27 @@ export function resolveBlockLink(
 ): BlockLanding {
   const blocks = blocksAt(shown, path, linked);
   const older = from !== undefined && from < shown.seq;
-  const match = blocks.find((block) => block.id === blockId);
   const missing = { kind: "missing" as const, note: missingNote("paragraph") };
-  if (!older) return match ? { kind: "stay" } : missing;
-  if (pinned && !match) return missing;
+  if (!older) return blocks.some((block) => block.id === blockId) ? { kind: "stay" } : missing;
   if (!linked) return { kind: "lookup", revision: from };
-  const original = blocksAt(linked, path).find((block) => block.id === blockId);
+  const linkedBlocks = blocksAt(linked, path);
+  const index = linkedBlocks.findIndex((block) => block.id === blockId);
+  const original = linkedBlocks[index];
   if (!original) return missing;
-  if (match?.kind === original.kind && match.text === original.text) return { kind: "stay", note: originNote(from) };
+  const match = sameBlock(linkedBlocks, index, blocks);
+  if (match)
+    return match.id === blockId ? { kind: "stay", note: originNote(from) } : { kind: "move", blockId: match.id };
   const anchor = blockAnchor(original);
-  // An inherited id must not win the quote search either.
-  const candidates = match ? blocks.filter((block) => block !== match && block.kind === original.kind) : blocks;
+  // An unverified repeat must not win the quote search.
+  const identity = blockIdentity(blockId);
+  const candidates = blocks.filter((block) => block.kind === original.kind && blockIdentity(block.id) !== identity);
   const placement = placeSpan(
     candidates,
     path === undefined ? { kind: "writeup-span", ...anchor } : { kind: "doc-span", path, ...anchor },
   );
   if (placement.status === "placed" && "blockId" in placement.location)
     return { kind: "move", blockId: placement.location.blockId };
+  if (pinned) return missing;
   return {
     kind: "fallback",
     revision: from,

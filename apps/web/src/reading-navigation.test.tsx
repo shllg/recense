@@ -4792,29 +4792,38 @@ test("a writeup link marks the latest copy, names the origin and leaves with the
   expect(history.location.hash).toBe("");
 });
 
-test("a link to a deleted Install paragraph skips the heading that inherited its id", async () => {
-  linkFromFirstRevision();
-  const section = currentRevision.writeup.sections[0];
-  const first = section?.blocks[0];
-  if (!section || !first) throw new Error("Missing synthetic section");
-  const paragraph = { ...first, text: "Install", html: "<p>Install</p>" };
-  const heading = { ...paragraph, kind: "heading" as const, html: "<h2>Install</h2>" };
-  section.blocks = [paragraph, { ...heading, id: `${heading.id}-2` }];
-  const origin = Response.json(currentRevision);
-  const read = Promise.withResolvers<Response>();
-  revisionReply = read.promise;
-  section.blocks = [heading];
-  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
-  const { history } = mount(`?tab=writeup&from=1#block-${paragraph.id}`);
-  const inherited = await screen.findByRole("heading", { name: "Install" });
-  expect(markedIds()).toEqual([]);
-  expect(scroll.mock.instances).not.toContain(inherited.closest("[data-block-id]"));
-  read.resolve(origin);
-  await screen.findByText("The linked paragraph is not in revision 2. This is revision 1, where the link was made.");
-  expect(searchParams(history).get("rev")).toBe("1");
-  expect(markedIds()).toEqual([paragraph.id]);
-  expect(document.getElementById(`block-${paragraph.id}`)?.querySelector("p")?.textContent).toBe("Install");
-});
+test.each([true, false])(
+  "a link to a deleted Install paragraph skips the heading that inherited its id (pinned=%s)",
+  async (pinned) => {
+    linkFromFirstRevision();
+    const section = currentRevision.writeup.sections[0];
+    const first = section?.blocks[0];
+    if (!section || !first) throw new Error("Missing synthetic section");
+    const paragraph = { ...first, text: "Install", html: "<p>Install</p>" };
+    const heading = { ...paragraph, kind: "heading" as const, html: "<h2>Install</h2>" };
+    section.blocks = [paragraph, { ...heading, id: `${heading.id}-2` }];
+    const origin = Response.json(currentRevision);
+    const read = Promise.withResolvers<Response>();
+    revisionReply = read.promise;
+    section.blocks = [heading];
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    const { history } = mount(`?tab=writeup&from=1${pinned ? "&rev=2" : ""}#block-${paragraph.id}`);
+    const inherited = await screen.findByRole("heading", { name: "Install" });
+    expect(markedIds()).toEqual([]);
+    expect(scroll.mock.instances).not.toContain(inherited.closest("[data-block-id]"));
+    read.resolve(origin);
+    if (pinned) {
+      await screen.findByText("Could not find the linked paragraph.");
+      expect(searchParams(history).get("rev")).toBe("2");
+      expect(markedIds()).toEqual([]);
+      return;
+    }
+    await screen.findByText("The linked paragraph is not in revision 2. This is revision 1, where the link was made.");
+    expect(searchParams(history).get("rev")).toBe("1");
+    expect(markedIds()).toEqual([paragraph.id]);
+    expect(document.getElementById(`block-${paragraph.id}`)?.querySelector("p")?.textContent).toBe("Install");
+  },
+);
 
 test.each([true, false])("a missing writeup block is placed across revisions (moved=%s)", async (moved) => {
   linkFromFirstRevision();
@@ -4857,6 +4866,25 @@ test.each([true, false])("a missing writeup block is placed across revisions (mo
     await screen.findByText(note);
     expect(markedIds()).toEqual([block.id]);
   }
+});
+
+test("an older block link opens the Markdown doc while verifying and after landing at a shared source path", async () => {
+  linkFromFirstRevision();
+  currentRevision.docs = [
+    { path: gardenDoc.path, kind: "source", language: "md", lines: [[{ text: "Synthetic source line" }]] },
+    gardenDoc,
+  ];
+  const read = Promise.withResolvers<Response>();
+  revisionReply = read.promise;
+  mount(`?tab=docs&doc=${encodeURIComponent(gardenDoc.path)}&view=source&from=1#block-${docBlock.id}`);
+  await screen.findByText(docBlock.text);
+  expect(screen.queryByText("Synthetic source line")).toBeNull();
+  expect(markedIds()).toEqual([]);
+  read.resolve(Response.json(currentRevision));
+  await screen.findByText("This link was made on revision 1.");
+  expect(screen.getByText(docBlock.text)).toBeTruthy();
+  expect(screen.queryByText("Synthetic source line")).toBeNull();
+  expect(markedIds()).toEqual([docBlock.id]);
 });
 
 test("a Markdown doc section link marks its nested headings and paragraphs through the next peer", async () => {

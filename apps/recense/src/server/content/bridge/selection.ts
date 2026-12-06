@@ -289,10 +289,12 @@ function isJump(data: Record<string, unknown>): data is Record<string, unknown> 
 function centrePassage(range: Range) {
   const root = scroller();
   const start = read(window.Range.prototype, "startContainer", range);
-  reveal(start);
   const end = read(window.Range.prototype, "endContainer", range);
+  // Open the start's details last so an exclusive accordion keeps it open.
   if (end !== start) reveal(end);
+  reveal(start);
   let rect = firstRects.call(range)[0];
+  // scrollTo clamps each container and the root to its actual range, including negative offsets in RTL.
   for (let node: Node | null = start; rect && node && node !== root; node = renderedParent(node)) {
     if (!(node instanceof window.Element)) continue;
     const style = getComputedStyle.call(window, node);
@@ -319,17 +321,14 @@ function centrePassage(range: Range) {
         box.top -
         elementValue("clientTop", node) +
         (rect.height - height) / 2;
-    // scrollTo clamps to the container's actual range, including negative offsets in RTL.
     jumpScroll.call(node, options);
     rect = firstRects.call(range)[0];
   }
   if (!rect) return;
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  const centreX = elementValue("scrollLeft", root) + rect.left + (rect.width - width) / 2;
-  const centreY = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
-  const left = Math.max(0, Math.min(centreX, elementValue("scrollWidth", root) - width));
-  const top = Math.max(0, Math.min(centreY, elementValue("scrollHeight", root) - height));
+  const width = elementValue("clientWidth", root);
+  const height = elementValue("clientHeight", root);
+  const left = elementValue("scrollLeft", root) + rect.left + (rect.width - width) / 2;
+  const top = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
   jumpScroll.call(root, { left, top, behavior: "instant" });
 }
 export function jump(data: Record<string, unknown>) {

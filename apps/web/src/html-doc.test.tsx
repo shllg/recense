@@ -295,7 +295,10 @@ test.each(
         contentUrl={doc.contentUrl}
         threads={[]}
         look={look}
-        headings={[{ level: 2, text: "Part" }]}
+        headings={[
+          { level: 2, text: "Part" },
+          { level: 2, text: "Next part" },
+        ]}
         docPaths={[path]}
         reading={reading}
       />
@@ -322,6 +325,13 @@ test.each(
     [layoutMessage(!initialWide), "*"],
     [commenting(!initialWide), "*"],
   ]);
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      source: frame.contentWindow,
+      data: { type: "recense:position", heading: 1, fraction: 0.75 },
+    }),
+  );
   fireEvent.load(frame);
   post.mockClear();
   resize(initialWide);
@@ -342,7 +352,7 @@ test.each(
     [commenting(!initialWide), "*"],
     [{ type: "recense:highlight", anchors: [] }, "*"],
     [{ type: "recense:docs", paths: [path] }, "*"],
-    [{ type: "recense:goto", heading: 0, label: "Part", fraction: 0.5 }, "*"],
+    [{ type: "recense:goto", heading: 1, label: "Next part", fraction: 0.75 }, "*"],
   ]);
   nextPost.mockClear();
   view.unmount();

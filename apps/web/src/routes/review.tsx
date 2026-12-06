@@ -288,13 +288,13 @@ type PendingReadingIntent = ReturnType<typeof readingIntent> & {
 function resolveOpenDoc(
   revision: RevisionView,
   search: ReviewSearch,
+  hash: string,
   intent: ReturnType<typeof readingIntent>,
   openingDoc: string | undefined,
   docsVisible: boolean,
   spotDoc: RevisionView["docs"][number] | undefined,
 ) {
-  if (search.tab === "docs" && search.doc && (search.span !== undefined || intent.elementId.startsWith("block-")))
-    return spotDoc;
+  if (search.tab === "docs" && search.doc && (search.span !== undefined || hash.startsWith("block-"))) return spotDoc;
   const selected = findDoc(revision.docs, search.doc, search.view);
   if (selected) return selected;
   if (search.doc !== undefined) return undefined;
@@ -516,6 +516,7 @@ function LoadedReview({
     ? resolveOpenDoc(
         revision,
         search,
+        hash,
         currentIntent,
         useOpening ? opening.doc : undefined,
         docsVisible,

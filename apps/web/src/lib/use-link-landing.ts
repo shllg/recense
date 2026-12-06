@@ -78,9 +78,9 @@ export function useLinkLanding(
   const landing = useMemo(
     () =>
       lookup && linked.data && shown && blockId
-        ? resolveBlockLink(shown, blockId, path, lookup, false, linked.data)
+        ? resolveBlockLink(shown, blockId, path, lookup, rev !== undefined, linked.data)
         : block,
-    [lookup, linked.data, shown, blockId, path, block],
+    [lookup, linked.data, shown, blockId, path, rev, block],
   );
 
   const spotDoc = exactDoc ?? (shown && path && linked.data ? linkedDoc(shown, path, docKind, linked.data) : undefined);

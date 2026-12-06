@@ -15,7 +15,7 @@ here **before** writing the route. This includes `PublishRequest` (plan task 1.6
 ## Review links
 
 Copy link becomes available after the settings read finishes and uses the configured public HTTPS
-origin, falling back to the page origin when none is configured or the read fails.
+origin, falling back to the page origin when none is configured or no settings read has succeeded.
 Spot links open the latest revision. `from` is the positive revision number on screen at copy time.
 The encoded path, query and hash of a copied spot link together may contain at most 8,192 characters.
 Encode each field once using URLSearchParams (UTF-8 form encoding, space as `+`). Encode numbers in

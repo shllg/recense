@@ -2326,12 +2326,15 @@ test("a passage jump centres the quote deep inside a tall pre and clears its own
   const scroll = vi.fn();
   const b = bridge("<body><pre>dry seeds grow</pre><p>seeds</p></body>", true, (window) => {
     vi.spyOn(window.Element.prototype, "scrollTo").mockImplementation(scroll);
+    const metrics = window.Element.prototype as typeof window.HTMLElement.prototype;
+    vi.spyOn(metrics, "clientWidth", "get").mockReturnValue(400);
+    vi.spyOn(metrics, "clientHeight", "get").mockReturnValue(600);
     vi.spyOn(window.Element.prototype, "scrollHeight", "get").mockReturnValue(10000);
     vi.spyOn(window.Element.prototype, "scrollTop", "get").mockReturnValue(250);
     vi.spyOn(window.Element.prototype, "getBoundingClientRect").mockReturnValue(new window.DOMRect(0, -250, 400, 9000));
     vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
       expect(this.toString()).toBe("seeds");
-      return [new window.DOMRect(0, 3300, 40, 20)] as unknown as ReturnType<
+      return [new window.DOMRect(180, 3300, 40, 20)] as unknown as ReturnType<
         typeof window.Range.prototype.getClientRects
       >;
     });
@@ -2345,7 +2348,7 @@ test("a passage jump centres the quote deep inside a tall pre and clears its own
     b.message({ type: "recense:highlight", anchors: [{ ...anchor, threadId: "one" }] });
     b.message(jump);
     expect(b.highlights.get("recense-jump").range.toString()).toBe("seeds");
-    expect(scroll).toHaveBeenCalledWith({ left: 0, top: 3560 - b.window.innerHeight / 2, behavior: "instant" });
+    expect(scroll).toHaveBeenCalledWith({ left: 0, top: 3260, behavior: "instant" });
     expect(scroll.mock.instances[0]).toBe(b.window.document.scrollingElement ?? b.window.document.documentElement);
     expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
     b.message({ type: "recense:jump-clear" });
@@ -2383,6 +2386,50 @@ test("a passage jump opens enclosing details before measuring the range and answ
   }
 });
 
+test("a passage across exclusive accordion items opens the start's details last", async () => {
+  const b = bridge('<details name="garden">Plant </details><details name="garden">seeds</details>');
+  try {
+    const [start, end] = b.window.document.querySelectorAll("details");
+    const set = vi.spyOn(b.window.Element.prototype, "setAttribute");
+    b.message({ type: "recense:jump", ...passageFingerprint("", "Plant seeds", "") });
+    const opened = set.mock.instances.filter((_, i) => set.mock.calls[i]?.[0] === "open");
+    expect(opened).toEqual([end, start]);
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("an RTL passage jump scrolls left within the viewport excluding classic scrollbars", async () => {
+  const scroll = vi.fn();
+  const b = bridge('<html dir="rtl"><body><p>seeds</p></body></html>', true, (window) => {
+    const proto = window.Element.prototype;
+    const metrics = proto as typeof window.HTMLElement.prototype;
+    vi.spyOn(proto, "scrollTo").mockImplementation(scroll);
+    vi.spyOn(proto, "scrollLeft", "get").mockReturnValue(-120);
+    vi.spyOn(proto, "scrollWidth", "get").mockReturnValue(4000);
+    vi.spyOn(metrics, "clientWidth", "get").mockReturnValue(window.innerWidth - 16);
+    vi.spyOn(metrics, "clientHeight", "get").mockReturnValue(window.innerHeight - 16);
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(
+      () =>
+        [new window.DOMRect(-100, 800, 40, 20)] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>,
+    );
+  });
+  try {
+    b.message({ type: "recense:jump", ...passageFingerprint("", "seeds", "") });
+    expect(scroll.mock.instances).toEqual([b.window.document.scrollingElement ?? b.window.document.documentElement]);
+    expect(scroll).toHaveBeenCalledWith({
+      left: -200 - (b.window.innerWidth - 16) / 2,
+      top: 810 - (b.window.innerHeight - 16) / 2,
+      behavior: "instant",
+    });
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
 test("a passage jump centres both axes in an inner scroller and then in the document", async () => {
   const scroll = vi.fn();
   const b = bridge('<div style="overflow-x:auto;overflow-y:scroll"><pre>seeds</pre></div>', true, (window) => {
@@ -2414,7 +2461,7 @@ test("a passage jump centres both axes in an inner scroller and then in the docu
     ]);
     expect(scroll.mock.calls).toEqual([
       [{ behavior: "instant", left: 300, top: 360 }],
-      [{ behavior: "instant", left: 2130 - b.window.innerWidth / 2, top: 1250 - b.window.innerHeight / 2 }],
+      [{ behavior: "instant", left: 2030, top: 1200 }],
     ]);
     expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
   } finally {

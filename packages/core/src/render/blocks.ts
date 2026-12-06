@@ -1,6 +1,7 @@
 import { type BlockId, LIMITS, type RenderedBlockKind } from "@recense/contract";
 import { fromHtml } from "hast-util-from-html";
 import { toString as hastText } from "hast-util-to-string";
+import { sectionBlockId } from "./block-id.ts";
 import { blockHash } from "./hash.ts";
 import { normalizeText } from "./normalize.ts";
 import { childrenPosition } from "./source-positions.ts";
@@ -14,7 +15,6 @@ export type Block = {
   source?: string;
 };
 
-const sectionBlockId = (section: string, identity: string) => `${section}-${identity}`;
 /** Keep content identities and duplicate suffixes when a shared render gets its own section. */
 export function resectionBlocks(blocks: Block[], section: string): Block[] {
   return blocks.map((block) => ({

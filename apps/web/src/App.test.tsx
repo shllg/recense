@@ -659,12 +659,12 @@ test("an open block menu gains Copy link when the settings read finishes", async
 
   settings.resolve(settingsWithPublicOrigin("https://review.example"));
   const copy = await menu.findByRole("menuitem", { name: "Copy link" });
-  // The menu stays open through a failed refetch of the previously configured origin.
+  // A failed refetch leaves the last loaded origin available to the open menu.
   fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await act(() => client.refetchQueries({ queryKey: settingsQuery().queryKey }));
   fireEvent.click(copy);
   expect(writeText).toHaveBeenCalledExactlyOnceWith(
-    `${location.origin}/r/${id}?tab=writeup&from=1#block-${draftBlock.id}`,
+    `https://review.example/r/${id}?tab=writeup&from=1#block-${draftBlock.id}`,
   );
 });
 

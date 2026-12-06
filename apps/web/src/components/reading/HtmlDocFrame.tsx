@@ -122,7 +122,7 @@ export function HtmlDocFrame({
   const [generation, setGeneration] = useState(0);
   const [src, setSrc] = useState(() => frameSrc());
   const linkedPassage = jump?.path === path ? jump : undefined;
-  // Later frame reports update the position for the next visit.
+  // Decide whether to jump from the position saved when this visit began.
   const captureEntry = () => ({ reading, saved: reading?.entry.positions.get(reading.key) });
   const [arrival, setArrival] = useState(captureEntry);
   if (
@@ -442,7 +442,7 @@ export function HtmlDocFrame({
     const target =
       reading.target !== undefined && /^(0|[1-9]\d*)$/.test(reading.target) ? Number(reading.target) : undefined;
     const saved = restoringEntry
-      ? entrySaved
+      ? reading.entry.positions.get(reading.key)
       : reading.target !== undefined
         ? target !== undefined
           ? { id: `h-${target}`, fraction: 0 }
@@ -470,25 +470,13 @@ export function HtmlDocFrame({
       }
     }
     // An explicit top or missing target must also reset an already mounted frame.
-    if (previous && previous.reading !== reading && ((restoringEntry && !entrySaved) || reading.target !== undefined)) {
+    if (previous && previous.reading !== reading && ((restoringEntry && !saved) || reading.target !== undefined)) {
       setSrc(frameSrc());
       setReady(0);
       setGeneration((value) => value + 1);
     }
     if (!navigation && !docNavigation) reading.entry.positions.set(reading.key, null);
-  }, [
-    readOnly,
-    ready,
-    reading,
-    headings,
-    navigation,
-    docNavigation,
-    post,
-    frameSrc,
-    passage,
-    restoringEntry,
-    entrySaved,
-  ]);
+  }, [readOnly, ready, reading, headings, navigation, docNavigation, post, frameSrc, passage, restoringEntry]);
   useEffect(() => {
     setShow(navigation);
   }, [navigation]);

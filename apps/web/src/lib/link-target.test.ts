@@ -21,6 +21,10 @@ function revision(seq: number, blocks: RenderedBlock[], docs: RevisionView["docs
 }
 const linked = revision(1, [original]);
 
+const repeat = { ...original, id: `${original.id}-2` };
+const before = { ...original, id: "plan-23456789", text: "Prepare soil", html: "<p>Prepare soil</p>" };
+const after = { ...original, id: "plan-34567890", text: "Water seeds", html: "<p>Water seeds</p>" };
+
 test("an existing id lands directly on its own revision and is verified for an older link", () => {
   const shown = revision(2, [original]);
   expect(resolveBlockLink(shown, original.id, undefined, 2, false)).toEqual({ kind: "stay" });
@@ -60,6 +64,74 @@ test("a missing block loads its origin and places its quote in a different secti
   });
 });
 
+test("a paragraph keeps its identity when its footnote number changes", () => {
+  const paragraph = (number: number) => ({ ...original, text: `A${number}`, html: `<p>A<sup>${number}</sup></p>` });
+  expect(
+    resolveBlockLink(revision(2, [paragraph(2)]), original.id, undefined, 1, false, revision(1, [paragraph(1)])),
+  ).toEqual({ kind: "stay", note: "This link was made on revision 1." });
+});
+
+test.each(["deleted", "changed level"])("a heading that was %s cannot land on a different level", (change) => {
+  const heading = { ...original, kind: "heading" as const, text: "Install", html: "<h2>Install</h2>" };
+  const nested = { ...heading, html: "<h3>Install</h3>" };
+  const old = change === "deleted" ? [heading, { ...nested, id: repeat.id }] : [heading];
+  expect(resolveBlockLink(revision(2, [nested]), heading.id, undefined, 1, false, revision(1, old))).toEqual({
+    kind: "fallback",
+    revision: 1,
+    note: "The linked section is not in revision 2. This is revision 1, where the link was made.",
+  });
+});
+
+test("deleting the first of two equal paragraphs leaves its link unverified", () => {
+  expect(
+    resolveBlockLink(revision(2, [original]), original.id, undefined, 1, false, revision(1, [original, repeat])).kind,
+  ).toBe("fallback");
+});
+
+test("adding a repeat after the linked paragraph preserves its id", () => {
+  expect(
+    resolveBlockLink(
+      revision(2, [before, original, repeat]),
+      original.id,
+      undefined,
+      1,
+      false,
+      revision(1, [before, original]),
+    ),
+  ).toEqual({ kind: "stay", note: "This link was made on revision 1." });
+});
+
+test("adding a repeat before the linked paragraph moves its link to the new id", () => {
+  expect(
+    resolveBlockLink(
+      revision(2, [original, before, repeat]),
+      original.id,
+      undefined,
+      1,
+      false,
+      revision(1, [before, original]),
+    ),
+  ).toEqual({ kind: "move", blockId: repeat.id });
+});
+
+test("two repeats with matching neighbours leave the link unverified", () => {
+  const shown = revision(2, [before, original, repeat, after]);
+  expect(resolveBlockLink(shown, original.id, undefined, 1, false, revision(1, [before, original, after])).kind).toBe(
+    "fallback",
+  );
+});
+
+test("a pinned link moves only within the shown revision", () => {
+  const inherited = { ...original, kind: "heading" as const, html: "<h2>Plant in spring</h2>" };
+  expect(resolveBlockLink(revision(2, [inherited]), original.id, undefined, 1, true, linked)).toEqual({
+    kind: "missing",
+    note: "Could not find the linked paragraph.",
+  });
+  const shown = revision(2, [moved]);
+  expect(resolveBlockLink(shown, original.id, undefined, 1, true)).toEqual({ kind: "lookup", revision: 1 });
+  expect(resolveBlockLink(shown, original.id, undefined, 1, true, linked)).toEqual({ kind: "move", blockId: moved.id });
+});
+
 test.each(["paragraph", "heading"] as const)("changed %s text falls back with the original noun", (kind) => {
   const shown = revision(2, [{ ...moved, text: "Water in summer" }]);
   expect(resolveBlockLink(shown, original.id, undefined, 1, false, revision(1, [{ ...original, kind }]))).toEqual({
@@ -87,7 +159,7 @@ test("a block missing in both revisions, or in a pinned revision, stays missing"
   const shown = revision(2, []);
   for (const result of [
     resolveBlockLink(shown, "absent", undefined, 1, false, linked),
-    resolveBlockLink(shown, original.id, undefined, 1, true),
+    resolveBlockLink(shown, original.id, undefined, 1, true, linked),
     resolveBlockLink(shown, original.id, undefined, 2, false),
   ]) {
     expect(result).toEqual({ kind: "missing", note: "Could not find the linked paragraph." });
