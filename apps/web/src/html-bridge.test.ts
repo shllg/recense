@@ -2386,17 +2386,68 @@ test("a passage jump opens enclosing details before measuring the range and answ
   }
 });
 
-test("a passage across exclusive accordion items opens the start's details last", async () => {
-  const b = bridge('<details name="garden">Plant </details><details name="garden">seeds</details>');
+test.each([
+  {
+    name: "a passage across exclusive accordion items opens the start's details last",
+    html: '<details id="a" name="garden">Plant </details><details id="b" name="garden">seeds</details>',
+    opens: ["b", "a"],
+    visibleBodies: ["a"],
+  },
+  {
+    name: "a passage from a closed summary keeps the other item's body open",
+    html:
+      '<details id="a" name="garden"><i></i><summary><span>Plant </span></summary></details>' +
+      '<details id="b" name="garden" open>seeds</details>',
+    opens: ["b"],
+    visibleBodies: ["b"],
+  },
+  {
+    name: "a passage ending in a summary opens only the starting body",
+    html:
+      '<details id="a" name="garden"><summary></summary><summary>Plant </summary></details>' +
+      '<details id="b" name="garden"><summary>seeds</summary></details>',
+    opens: ["a"],
+    visibleBodies: ["a"],
+  },
+  {
+    name: "a passage in a closed item's summary opens its enclosing details",
+    html:
+      '<details id="outer"><details id="a" name="garden"><summary>Plant </summary></details></details>' +
+      '<details id="b" name="garden" open>seeds</details>',
+    opens: ["b", "outer"],
+    visibleBodies: ["outer", "b"],
+  },
+])("$name", async ({ html, opens, visibleBodies }) => {
+  const b = bridge(html);
   try {
-    const [start, end] = b.window.document.querySelectorAll("details");
+    const doc = b.window.document;
+    const items = doc.querySelectorAll("details[name=garden]");
+    // happy-dom toggles each item independently. A browser closes the other named items.
+    for (const item of items) {
+      item.addEventListener("toggle", () => {
+        if (item.hasAttribute("open")) {
+          for (const peer of items) if (peer !== item) peer.removeAttribute("open");
+        }
+      });
+    }
     const set = vi.spyOn(b.window.Element.prototype, "setAttribute");
     b.message({ type: "recense:jump", ...passageFingerprint("", "Plant seeds", "") });
     const opened = set.mock.instances.filter((_, i) => set.mock.calls[i]?.[0] === "open");
-    expect(opened).toEqual([end, start]);
+    expect(opened).toEqual(opens.map((id) => doc.getElementById(id)));
+    expect(Array.from(doc.querySelectorAll("details[open]"), (item) => item.id)).toEqual(visibleBodies);
     expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
   } finally {
     vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a heading goto opens the closed details containing its summary", async () => {
+  const b = bridge("<details><summary><h2>Plant seeds</h2></summary></details>");
+  try {
+    b.message({ type: "recense:goto", heading: 0, label: "Plant seeds" });
+    expect(b.window.document.querySelector("details[open]")).toBeTruthy();
+  } finally {
     await b.window.happyDOM.close();
   }
 });

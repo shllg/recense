@@ -4868,6 +4868,13 @@ test.each([true, false])("a missing writeup block is placed across revisions (mo
   }
 });
 
+test("an empty block fragment opens the requested doc", async () => {
+  docsFixture();
+  mount(`?tab=docs&doc=${encodeURIComponent(gardenDoc.path)}#block-`);
+  await screen.findByText(docBlock.text);
+  expect(screen.queryByText("Document not found. Showing all docs.")).toBeNull();
+});
+
 test("an older block link opens the Markdown doc while verifying and after landing at a shared source path", async () => {
   linkFromFirstRevision();
   currentRevision.docs = [

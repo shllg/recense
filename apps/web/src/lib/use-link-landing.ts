@@ -54,7 +54,9 @@ export function useLinkLanding(
   const { tab, doc, rev, span } = search;
   const from = search.from !== undefined && search.from <= newest ? search.from : undefined;
   const blockId =
-    hash.startsWith("block-") && (tab === "writeup" || (tab === "docs" && doc)) ? hash.slice(6) : undefined;
+    hash.startsWith("block-") && hash.length > 6 && (tab === "writeup" || (tab === "docs" && doc))
+      ? hash.slice(6)
+      : undefined;
   const topic = tab === "writeup" && hash.startsWith("topic-") ? hash.slice(6) : undefined;
   const passage = !hash && tab === "docs" && doc && span ? span : undefined;
   const key = JSON.stringify([tab, doc, hash, from, span]);
@@ -146,6 +148,7 @@ export function useLinkLanding(
   if (landing?.kind === "move") targetHash = `block-${landing.blockId}`;
   else if (older && landing && landing.kind !== "stay") targetHash = "";
   return {
+    blockLink: blockId !== undefined,
     spotDoc,
     pendingDoc: !!path && !spotDoc && lookup !== undefined && linked.isPending,
     jump,

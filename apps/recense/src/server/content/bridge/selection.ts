@@ -290,9 +290,9 @@ function centrePassage(range: Range) {
   const root = scroller();
   const start = read(window.Range.prototype, "startContainer", range);
   const end = read(window.Range.prototype, "endContainer", range);
-  // Open the start's details last so an exclusive accordion keeps it open.
-  if (end !== start) reveal(end);
-  reveal(start);
+  // A summary shows while closed. Opening the start last shows it alone only for two bodies of one exclusive accordion.
+  if (end !== start) reveal(end, true);
+  reveal(start, true);
   let rect = firstRects.call(range)[0];
   // scrollTo clamps each container and the root to its actual range, including negative offsets in RTL.
   for (let node: Node | null = start; rect && node && node !== root; node = renderedParent(node)) {

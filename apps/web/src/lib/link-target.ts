@@ -40,26 +40,61 @@ type BlockLanding =
   | { kind: "move"; blockId: string }
   | { kind: "fallback"; revision: number; note: string };
 
+export const MAX_ALIGNED_PAIRS = 1_000_000;
+
+function blockKey(block: RenderedBlock) {
+  return [blockIdentity(block.id), block.kind, headingLevel(block)].join("\0");
+}
+
+function alignedMiddleIndex(linked: string[], shown: string[], target: number) {
+  const width = shown.length + 1;
+  const pairs = (linked.length + 1) * width;
+  if (!shown.length || pairs > MAX_ALIGNED_PAIRS) return;
+
+  // Each cell holds the longest common subsequence length of the two suffixes starting there.
+  const table = new Uint32Array(pairs);
+  const lengthAt = (i: number, j: number) => table[i * width + j] as number;
+  for (let i = linked.length - 1; i >= 0; i--) {
+    for (let j = shown.length - 1; j >= 0; j--) {
+      table[i * width + j] =
+        linked[i] === shown[j] ? 1 + lengthAt(i + 1, j + 1) : Math.max(lengthAt(i + 1, j), lengthAt(i, j + 1));
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i <= target && j < shown.length) {
+    if (linked[i] === shown[j]) {
+      if (i === target) return j;
+      i++;
+      j++;
+    } else if (lengthAt(i + 1, j) >= lengthAt(i, j + 1)) i++;
+    else j++;
+  }
+}
+
 function sameBlock(linkedBlocks: RenderedBlock[], index: number, shownBlocks: RenderedBlock[]) {
-  const original = linkedBlocks[index];
-  if (!original) return;
-  const identity = blockIdentity(original.id);
-  const shownIds = shownBlocks.map((block) => blockIdentity(block.id));
-  const repeated =
-    shownIds.indexOf(identity) !== shownIds.lastIndexOf(identity) ||
-    linkedBlocks.some((block, i) => i !== index && blockIdentity(block.id) === identity);
-  const previous = linkedBlocks[index - 1];
-  const next = linkedBlocks[index + 1];
-  const level = headingLevel(original);
-  const candidates = shownBlocks.filter((block, i) => {
-    if (shownIds[i] !== identity || block.kind !== original.kind || headingLevel(block) !== level) return false;
-    return (
-      !repeated ||
-      (previous && shownIds[i - 1] === blockIdentity(previous.id)) ||
-      (next && shownIds[i + 1] === blockIdentity(next.id))
-    );
-  });
-  return candidates.length === 1 ? candidates[0] : undefined;
+  const linked = linkedBlocks.map(blockKey);
+  const shown = shownBlocks.map(blockKey);
+  const key = linked[index];
+  if (key === undefined) return;
+  const first = shown.indexOf(key);
+  if (first < 0) return;
+  if (first === shown.lastIndexOf(key) && linked.indexOf(key) === linked.lastIndexOf(key)) return shownBlocks[first];
+
+  let start = 0;
+  let linkedEnd = linked.length;
+  let shownEnd = shown.length;
+  while (start < linkedEnd && start < shownEnd && linked[start] === shown[start]) {
+    if (index === start) return shownBlocks[start];
+    start++;
+  }
+  while (start < linkedEnd && start < shownEnd && linked[linkedEnd - 1] === shown[shownEnd - 1]) {
+    linkedEnd--;
+    shownEnd--;
+    if (index === linkedEnd) return shownBlocks[shownEnd];
+  }
+  const paired = alignedMiddleIndex(linked.slice(start, linkedEnd), shown.slice(start, shownEnd), index - start);
+  if (paired !== undefined) return shownBlocks[start + paired];
 }
 
 export function resolveBlockLink(
@@ -92,10 +127,11 @@ export function resolveBlockLink(
   );
   if (placement.status === "placed" && "blockId" in placement.location)
     return { kind: "move", blockId: placement.location.blockId };
-  if (pinned) return missing;
+  const noun = original.kind === "heading" ? "section" : "paragraph";
+  if (pinned) return { kind: "missing", note: missingNote(noun) };
   return {
     kind: "fallback",
     revision: from,
-    note: fallbackNote(original.kind === "heading" ? "section" : "paragraph", shown.seq, from),
+    note: fallbackNote(noun, shown.seq, from),
   };
 }

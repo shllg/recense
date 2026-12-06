@@ -1,6 +1,6 @@
 import type { RenderedBlock, RevisionView } from "@recense/contract";
 import { expect, test } from "vitest";
-import { resolveBlockLink } from "./link-target.ts";
+import { MAX_ALIGNED_PAIRS, resolveBlockLink } from "./link-target.ts";
 
 const original: RenderedBlock = {
   id: "plan-12345678",
@@ -52,7 +52,7 @@ test("a heading that inherits a paragraph's id cannot take its place", () => {
     note: "The linked paragraph is not in revision 2. This is revision 1, where the link was made.",
   });
   expect(resolve([heading, { ...paragraph, id: moved.id }])).toEqual({ kind: "move", blockId: moved.id });
-  expect(resolve([{ ...paragraph, text: "Install updates" }]).kind).toBe("fallback");
+  expect(resolve([paragraph])).toEqual({ kind: "stay", note: "This link was made on revision 1." });
 });
 
 test("a missing block loads its origin and places its quote in a different section", () => {
@@ -82,10 +82,32 @@ test.each(["deleted", "changed level"])("a heading that was %s cannot land on a 
   });
 });
 
-test("deleting the first of two equal paragraphs leaves its link unverified", () => {
-  expect(
-    resolveBlockLink(revision(2, [original]), original.id, undefined, 1, false, revision(1, [original, repeat])).kind,
-  ).toBe("fallback");
+test("three unchanged consecutive paragraphs each keep their own link", () => {
+  const blocks = [original, repeat, { ...original, id: `${original.id}-3` }];
+  for (const { id } of blocks) {
+    expect(resolveBlockLink(revision(2, blocks), id, undefined, 1, false, revision(1, blocks))).toEqual({
+      kind: "stay",
+      note: "This link was made on revision 1.",
+    });
+  }
+});
+
+test("an h2 beside an h3 with the same text stays when its neighbours change", () => {
+  const heading = { ...original, kind: "heading" as const, text: "Install", html: "<h2>Install</h2>" };
+  const nested = { ...heading, id: repeat.id, html: "<h3>Install</h3>" };
+  const from = revision(1, [heading, nested, before]);
+  const shown = revision(2, [after, heading, before, nested]);
+  expect(resolveBlockLink(shown, heading.id, undefined, 1, false, from)).toEqual({
+    kind: "stay",
+    note: "This link was made on revision 1.",
+  });
+});
+
+test("deleting the first of two equal paragraphs preserves only the second copy's link", () => {
+  const from = revision(1, [original, before, repeat, after]);
+  const shown = revision(2, [before, original]);
+  expect(resolveBlockLink(shown, original.id, undefined, 1, false, from).kind).toBe("fallback");
+  expect(resolveBlockLink(shown, repeat.id, undefined, 1, false, from)).toEqual({ kind: "move", blockId: original.id });
 });
 
 test("adding a repeat after the linked paragraph preserves its id", () => {
@@ -114,11 +136,28 @@ test("adding a repeat before the linked paragraph moves its link to the new id",
   ).toEqual({ kind: "move", blockId: repeat.id });
 });
 
-test("two repeats with matching neighbours leave the link unverified", () => {
-  const shown = revision(2, [before, original, repeat, after]);
-  expect(resolveBlockLink(shown, original.id, undefined, 1, false, revision(1, [before, original, after])).kind).toBe(
-    "fallback",
+test("a unique paragraph moved past other blocks maps to its new id", () => {
+  const heading = { ...original, kind: "heading" as const, html: "<h2>Plant in spring</h2>" };
+  const from = revision(1, [original, before, after, { ...heading, id: repeat.id }]);
+  const shown = revision(2, [before, after, heading, repeat]);
+  expect(resolveBlockLink(shown, original.id, undefined, 1, false, from)).toEqual({ kind: "move", blockId: repeat.id });
+});
+
+test("a repeated paragraph falls back when the changed middle exceeds the alignment limit", () => {
+  const copies = Array.from({ length: Math.floor(Math.sqrt(MAX_ALIGNED_PAIRS)) }, (_, i) =>
+    i === 0 ? original : { ...original, id: `${original.id}-${i + 1}` },
   );
+  const from = revision(1, [before, ...copies, after]);
+  const shown = revision(2, [after, ...copies, before]);
+  expect(resolveBlockLink(shown, repeat.id, undefined, 1, false, from).kind).toBe("fallback");
+});
+
+test("a pinned older link to a removed heading names the missing section", () => {
+  const heading = { ...original, kind: "heading" as const, html: "<h2>Plant in spring</h2>" };
+  expect(resolveBlockLink(revision(2, []), heading.id, undefined, 1, true, revision(1, [heading]))).toEqual({
+    kind: "missing",
+    note: "Could not find the linked section.",
+  });
 });
 
 test("a pinned link moves only within the shown revision", () => {
