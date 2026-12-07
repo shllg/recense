@@ -108,6 +108,7 @@ test("Done pages through timestamp ties and searches and filters beyond the inbo
           branch: old.branch,
           updatedAt: new Date(old.updatedAt).toISOString(),
           newestRevision: 2,
+          tags: [],
         },
       ],
       total: 1,
@@ -137,16 +138,16 @@ test("the Done plan reads reviews once without joining done rows back to a deriv
   expect(details.join("\n")).not.toMatch(/\b(done|facets)\b/i);
 });
 
-test("listDone uses one SQL statement for filtered rows and all facet options", async () => {
-  const atlas = row({ project: "Atlas" });
-  await seed([atlas, row({ project: "Charts" })]);
+test("Done reads rows and facets together, then tags for the whole page in one query", async () => {
+  await seed([row({ project: "Atlas" }), row({ project: "Atlas" }), row({ project: "Charts" })]);
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   const exec = vi.spyOn(DatabaseSync.prototype, "exec");
   try {
     const view = await listDone(f.ownerId, f.db, { project: "Atlas" });
-    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(prepare.mock.calls[1]?.[0]).toContain('from "item_tags"');
     expect(exec).not.toHaveBeenCalled();
-    expect(view).toMatchObject({ items: [{ id: atlas.id }], total: 1, projects: ["Atlas", "Charts"] });
+    expect(view).toMatchObject({ items: [{ tags: [] }, { tags: [] }], total: 2, projects: ["Atlas", "Charts"] });
   } finally {
     exec.mockRestore();
     prepare.mockRestore();

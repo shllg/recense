@@ -330,6 +330,7 @@ test.each(["publish", "send", "claimed", "unsnooze", "retire", "reopen", "bin", 
       ["review"],
       ...(type === "unsnooze" ? [] : [["done"]]),
       ...(["bin", "restore", "delete"].includes(type) ? [["bin"]] : []),
+      ...(type === "delete" ? [["tags"]] : []),
       ...(["send", "claimed", "retire"].includes(type) ? [["revision", id]] : []),
     ]);
     current.stop();
@@ -754,6 +755,44 @@ test("groups refresh Done, inbox and either the moved review or all review views
   act(() => source().emit("groups", {}));
   await tick();
   expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review"], ["done"]]);
+});
+
+test.each([{}, { reviewId: id }])(
+  "tags refresh the tag counts, inbox, Done and affected reviews for %j",
+  async (event) => {
+    const { invalidate } = await mount();
+    act(() => source().emit("tags", event));
+    await tick();
+    expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
+      ["inbox"],
+      event.reviewId ? ["review", id] : ["review"],
+      ["done"],
+      ["tags"],
+    ]);
+  },
+);
+
+test.each([
+  { type: "tags", payload: {} },
+  { type: "delete", payload: { reviewId: id, revision: 1 } },
+])("a $type event during the first tag fetch loads the updated list", async ({ type, payload }) => {
+  const { client } = await mount();
+  const key = ["tags"];
+  const first = Promise.withResolvers<string[]>();
+  const fetcher = vi.fn<() => Promise<string[]>>().mockReturnValueOnce(first.promise).mockResolvedValueOnce(["new"]);
+  const observer = new QueryObserver(client, { queryKey: key, queryFn: fetcher });
+  const stop = observer.subscribe(() => {});
+  try {
+    expect(fetcher).toHaveBeenCalledOnce();
+    act(() => source().emit(type, payload));
+    await tick();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    first.resolve(["old"]);
+    await tick();
+    expect(client.getQueryData(key)).toEqual(["new"]);
+  } finally {
+    stop();
+  }
 });
 
 test("pins refresh only the inbox and the pinned review", async () => {

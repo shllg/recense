@@ -27,6 +27,7 @@ export const DoneItem = InboxItem.pick({
   kind: true,
   origin: true,
   branch: true,
+  tags: true,
   updatedAt: true,
   newestRevision: true,
 }).extend({

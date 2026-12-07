@@ -35,6 +35,12 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
         void client.cancelQueries({ queryKey: ["themes"] }).then(() => refreshQueries(client, [["themes"]]));
         return;
       }
+      if (event.type === "tags" || event.type === "delete")
+        void client.cancelQueries({ queryKey: ["tags"] }).then(() => refreshQueries(client, [["tags"]]));
+      if (event.type === "tags") {
+        refreshQueries(client, [["inbox"], event.reviewId ? ["review", event.reviewId] : ["review"], ["done"]]);
+        return;
+      }
       if (event.type === "groups" || event.type === "pins") {
         const reviewKey = event.reviewId ? ["review", event.reviewId] : ["review"];
         if (event.type === "pins" && client.isMutating({ mutationKey: ["pin-place"] })) {

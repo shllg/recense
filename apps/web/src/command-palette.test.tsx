@@ -39,6 +39,7 @@ const items: InboxItem[] = ids.map((id, index) => ({
   movedTo: null,
   list: "active",
   groupId: null,
+  tags: [],
   pinnedAt: null,
   pinOrder: null,
   snoozed: false,

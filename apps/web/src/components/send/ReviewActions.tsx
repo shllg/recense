@@ -1,4 +1,4 @@
-import { type InboxGroup, LIMITS, type ReviewState } from "@recense/contract";
+import { type InboxGroup, type ItemTag, LIMITS, type ReviewState } from "@recense/contract";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlarmClock,
@@ -8,6 +8,7 @@ import {
   FolderInput,
   Pin,
   PinOff,
+  Tag,
   Terminal,
   Trash2,
   Undo2,
@@ -26,6 +27,7 @@ import { inboxQuery } from "../../api/queries.ts";
 import { plural } from "../../lib/count.ts";
 import { type SnoozeChoice, snoozeChoices, wakeTime } from "../../lib/time.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
+import { TagEditor } from "../inbox/TagEditor.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -37,6 +39,7 @@ import { useToast } from "../ui/Toast.tsx";
 export interface ReviewLifecycle {
   title: string;
   groupId: string | null;
+  tags: ItemTag[];
   pinned: boolean;
   state: ReviewState;
   snoozed: boolean;
@@ -45,7 +48,7 @@ export interface ReviewLifecycle {
   onDeleted: () => void;
 }
 
-type Panel = "snooze" | "retire" | "delete" | "group";
+type Panel = "snooze" | "retire" | "delete" | "group" | "tags";
 /** The discard button ignores presses this long after its label changed, so a late click cannot hit it. */
 const DISCARD_GUARD_MS = 1000;
 
@@ -249,6 +252,7 @@ export function useReviewActions({
     opensDialog: true,
     onSelect: (origin) => open("group", origin),
   });
+  items.push({ label: "Edit tags…", icon: Tag, opensDialog: true, onSelect: (origin) => open("tags", origin) });
   items.push({ separator: true });
   items.push({
     label: "Delete",
@@ -259,6 +263,7 @@ export function useReviewActions({
   });
   return {
     items,
+    reviewId,
     pending,
     panel,
     origin: dialog?.origin ?? null,
@@ -325,6 +330,15 @@ export function ReviewActionDialogs({
   );
   return (
     <>
+      {panel === "tags" && (
+        <TagEditor
+          itemId={actions.reviewId}
+          tags={lifecycle.tags}
+          origin={origin}
+          returnFocus={returnFocus}
+          close={close}
+        />
+      )}
       <Dialog
         origin={origin}
         open={panel === "group"}

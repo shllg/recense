@@ -30,6 +30,7 @@ export * from "./review-link.ts";
 export * from "./sample.ts";
 export * from "./send.ts";
 export * from "./settings.ts";
+export * from "./tags.ts";
 export * from "./target.ts";
 export * from "./themes.ts";
 export * from "./thread.ts";

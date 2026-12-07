@@ -19,6 +19,7 @@ const lifecycle: ReviewLifecycle = {
   snoozed: false,
   snoozedUntil: null,
   groupId: null,
+  tags: [],
   pinned: false,
   onDeleted: vi.fn(),
 };
@@ -72,10 +73,10 @@ function sent() {
 }
 
 test.each([
-  ["open", false, ["Snooze", "Retire", "Pin", "Move to group…", "Delete"]],
-  ["open", true, ["Snooze again", "Unsnooze", "Retire", "Pin", "Move to group…", "Delete"]],
-  ["settled", false, ["Reopen", "Pin", "Move to group…", "Delete"]],
-  ["approved", false, ["Pin", "Move to group…", "Delete"]],
+  ["open", false, ["Snooze", "Retire", "Pin", "Move to group…", "Edit tags…", "Delete"]],
+  ["open", true, ["Snooze again", "Unsnooze", "Retire", "Pin", "Move to group…", "Edit tags…", "Delete"]],
+  ["settled", false, ["Reopen", "Pin", "Move to group…", "Edit tags…", "Delete"]],
+  ["approved", false, ["Pin", "Move to group…", "Edit tags…", "Delete"]],
 ] as const)("the %s review (snoozed %s) offers %j", async (state, snoozed, expected) => {
   mount({ lifecycle: { state, snoozed, snoozedUntil: snoozed ? "2026-11-05T09:00:00.000Z" : null } });
   openMenu();
@@ -420,7 +421,7 @@ test("a plain Retire sends no discardUnsent even after the count fell back to ze
   expect(sent()).toEqual([["POST", `${base}/retire`, "{}"]]);
 });
 
-test.each(["Snooze", "Retire", "Move to group…", "Delete"])(
+test.each(["Snooze", "Retire", "Move to group…", "Edit tags…", "Delete"])(
   "the %s dialog returns focus to the trigger and unlocks the page",
   async (item) => {
     if (item === "Move to group…") groupResponses();
@@ -597,6 +598,86 @@ test.each([lifecycle.title, "Synthetic \u202ereview"])("move dialog isolates the
   expect(heading.querySelector("bdi")?.textContent).toBe(title);
   expect(heading.textContent).toBe(`Move “${title}” to a group`);
   expect(heading.querySelector("b")).toBeNull();
+});
+
+test("tag validation and the item limit keep a draft local; saving creates, then changes tags in one request", async () => {
+  const tags = Array.from({ length: 16 }, (_, i) => ({ id: crypto.randomUUID(), name: `Tag ${i}`, items: 1 }));
+  const matched = { id: crypto.randomUUID(), name: "evening" };
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path === "/api/v1/tags") return Response.json(init?.method === "POST" ? matched : { tags });
+    return new Response(null, { status: 204 });
+  });
+  mount({ lifecycle: { tags } });
+  await choose("Edit tags…");
+  const field = await screen.findByRole("textbox", { name: "Find or create a tag" });
+  await screen.findByRole("checkbox", { name: "Tag 0" });
+  fireEvent.change(field, { target: { value: "x/y" } });
+  expect((screen.getByRole("button", { name: 'Create "x/y"' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(field, { target: { value: "Evening" } });
+  fireEvent.click(screen.getByRole("button", { name: 'Create "Evening"' }));
+  fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+  expect(await screen.findByText("A review or pub can carry at most 16 tags. Remove one first.")).toBeTruthy();
+  expect(sent().filter(([method]) => method)).toEqual([]);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Tag 0" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Find or create a tag" })).toBeNull());
+  expect(sent().filter(([method]) => method)).toEqual([
+    ["POST", "/api/v1/tags", JSON.stringify({ name: "Evening" })],
+    ["PATCH", `/api/v1/items/${reviewId}/tags`, JSON.stringify({ add: [matched.id], remove: [tags[0]?.id] })],
+  ]);
+});
+test("a failed tag create sends no change, even when the edit unchecks a tag the item carries", async () => {
+  const carried = { id: crypto.randomUUID(), name: "carried", items: 1 };
+  fetchMock.mockImplementation(async (path, init) =>
+    path === "/api/v1/tags" && init?.method === "POST"
+      ? Response.json({ error: { code: "invalid_state", message: "Nope." } }, { status: 409 })
+      : path === "/api/v1/tags"
+        ? Response.json({ tags: [carried] })
+        : new Response(null, { status: 204 }),
+  );
+  mount({ lifecycle: { tags: [carried] } });
+  await choose("Edit tags…");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "carried" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Find or create a tag" }), { target: { value: "fresh" } });
+  fireEvent.click(screen.getByRole("button", { name: 'Create "fresh"' }));
+  fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Nope.");
+  expect(sent().filter(([method]) => method)).toEqual([["POST", "/api/v1/tags", JSON.stringify({ name: "fresh" })]]);
+  expect(screen.getByRole("textbox", { name: "Find or create a tag" })).toBeTruthy();
+});
+test("a failed tag change keeps the editor open with the alert", async () => {
+  const carried = { id: crypto.randomUUID(), name: "carried", items: 1 };
+  fetchMock.mockImplementation(async (path, init) =>
+    init?.method === "PATCH"
+      ? Response.json({ error: { code: "invalid_state", message: "Nothing changed." } }, { status: 409 })
+      : path === "/api/v1/tags"
+        ? Response.json({ tags: [carried] })
+        : new Response(null, { status: 204 }),
+  );
+  mount({ lifecycle: { tags: [carried] } });
+  await choose("Edit tags…");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "carried" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Nothing changed.");
+  expect(sent().filter(([method]) => method === "PATCH")).toHaveLength(1);
+  expect(screen.getByRole("textbox", { name: "Find or create a tag" })).toBeTruthy();
+});
+test("a failed tag write keeps the editor open for retry or cancel", async () => {
+  const tag = { id: crypto.randomUUID(), name: "evening", items: 0 };
+  fetchMock.mockImplementation(async (_path, init) =>
+    init?.method
+      ? Response.json({ error: { code: "invalid_state", message: "Try again." } }, { status: 409 })
+      : Response.json({ tags: [tag] }),
+  );
+  mount();
+  await choose("Edit tags…");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "evening" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Try again.");
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "evening" }).checked).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
 });
 
 test("move dialog sorts groups, marks the current group, moves and invalidates its review and inbox", async () => {

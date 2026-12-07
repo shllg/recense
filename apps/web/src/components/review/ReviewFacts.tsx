@@ -235,6 +235,12 @@ export function ReviewFacts({
       ) : (
         <LinksMenu links={links} />
       )),
+    Tags: review.tags.length > 0 && (
+      <span>
+        {!details && "Tags: "}
+        {review.tags.map((tag) => tag.name).join(", ")}
+      </span>
+    ),
   };
   const present = Object.entries(rows).filter(([, value]) => value);
   if (details)

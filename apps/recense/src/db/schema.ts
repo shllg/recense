@@ -197,6 +197,47 @@ export const reviewPins = sqliteTable(
   ],
 );
 
+/** A tag keeps the owner's display spelling and a separate key for case-insensitive lookup. */
+export const tags = sqliteTable(
+  "tags",
+  {
+    id: id(),
+    ownerId: ownerId(),
+    name: text("name").notNull(),
+    nameKey: text("name_key").notNull(),
+    colorKey: text("color_key"),
+    createdBy: text("created_by", { enum: ["reviewer", "agent"] }).notNull(),
+    createdInstanceId: text("created_instance_id").references(() => instances.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    ...owned("tags", t),
+    unique("tags_owner_name_key_unique").on(t.ownerId, t.nameKey),
+    enumCheck("tags_created_by_check", t.createdBy, ["reviewer", "agent"]),
+  ],
+);
+
+/** Each contributor gets one row for a tag on an item, shared across the item's revisions. */
+export const itemTags = sqliteTable(
+  "item_tags",
+  {
+    ownerId: ownerId(),
+    itemId: text("item_id").notNull(),
+    tagId: text("tag_id").notNull(),
+    addedBy: text("added_by", { enum: ["reviewer", "agent"] }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.itemId, t.tagId, t.addedBy] }),
+    index("item_tags_owner_idx").on(t.ownerId),
+    index("item_tags_owner_tag_idx").on(t.ownerId, t.tagId),
+    foreignKey({ columns: [t.ownerId, t.itemId], foreignColumns: [reviews.ownerId, reviews.id] }),
+    foreignKey({ columns: [t.ownerId, t.tagId], foreignColumns: [tags.ownerId, tags.id] }),
+    enumCheck("item_tags_added_by_check", t.addedBy, ["reviewer", "agent"]),
+  ],
+);
+
 export const revisions = sqliteTable(
   "revisions",
   {

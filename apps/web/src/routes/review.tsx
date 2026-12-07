@@ -1137,6 +1137,7 @@ function LoadedReview({
               lifecycle={{
                 title: review.title,
                 groupId: review.groupId,
+                tags: review.tags,
                 pinned: review.pinnedAt !== null,
                 state: review.state,
                 snoozed: review.snoozed,

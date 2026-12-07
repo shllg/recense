@@ -39,6 +39,7 @@ const lifecycle: ReviewLifecycle = {
   snoozed: false,
   snoozedUntil: null,
   groupId: null,
+  tags: [],
   pinned: false,
   onDeleted: () => {},
 };

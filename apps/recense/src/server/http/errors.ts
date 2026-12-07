@@ -33,6 +33,12 @@ const DETAILS = {
   own_intent_review: { code: "invalid_request", message: "a review cannot be its own intent review" },
   group_exists: { code: "invalid_state", message: "A group with this name exists." },
   group_limit: { code: "invalid_state", message: "You have the most groups allowed. Delete one first." },
+  tag_exists: { code: "invalid_state", message: "A tag with this name exists." },
+  tag_limit: { code: "invalid_state", message: `You can have at most ${LIMITS.tags} tags. Delete one first.` },
+  item_tag_limit: {
+    code: "invalid_state",
+    message: `A review or pub can carry at most ${LIMITS.itemTags} tags. Remove one first.`,
+  },
   pin_limit: {
     code: "invalid_state",
     message: "You have the most pins allowed, pins in the bin included. Unpin one first.",

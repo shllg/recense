@@ -9,6 +9,7 @@ import { cn } from "./utils.ts";
 export interface DialogProps {
   title: ReactNode;
   titleClassName?: string;
+  contentClassName?: string;
   description: ReactNode;
   /** Mark the least destructive action (usually Cancel) with data-autofocus. */
   actions: ReactNode;
@@ -86,6 +87,7 @@ function DialogContent({
 export function Dialog({
   title,
   titleClassName,
+  contentClassName,
   description,
   actions,
   children,
@@ -102,6 +104,7 @@ export function Dialog({
       <Primitive.Portal>
         <Primitive.Overlay className={overlayClass} />
         <DialogContent
+          className={contentClassName}
           origin={origin}
           role="alertdialog"
           onInteractOutside={(event) => {

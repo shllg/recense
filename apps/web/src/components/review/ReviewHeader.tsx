@@ -186,6 +186,15 @@ function PhoneHeader({
         </>
       )}
       {depthSlot && <div ref={depthSlot} className="em-depth-slot" />}
+      {review.tags[0] && (
+        <>
+          {separator}
+          <span className={metaItem}>
+            Tags: {review.tags[0].name}
+            {review.tags.length > 1 && ` +${review.tags.length - 1}`}
+          </span>
+        </>
+      )}
     </div>
   );
   return (

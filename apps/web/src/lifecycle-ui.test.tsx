@@ -39,6 +39,7 @@ const item: InboxItem = {
   movedTo: null,
   list: "active",
   groupId: null,
+  tags: [],
   pinnedAt: null,
   pinOrder: null,
   snoozed: false,

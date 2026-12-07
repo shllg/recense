@@ -40,6 +40,7 @@ import {
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
 import { listGroups } from "../../db/repo/groups.ts";
+import { listItemTags } from "../../db/repo/items.ts";
 import { topicView } from "../../db/repo/reviews.ts";
 import { snoozeInEffect } from "../../db/repo/snooze.ts";
 import { readTopicMedia, readTopicSources, viewedGroups } from "../../db/repo/viewed.ts";
@@ -205,6 +206,7 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
   const groups = reviewId === undefined ? await listGroups(ownerId, q) : [];
   if (!rows.length) return { items: [], groups, serverTime, approvedActiveHours, approvedActiveLimit };
   const ids = rows.map((row) => row.review.id);
+  const tags = await listItemTags(ownerId, q, ids);
   const drafts = await q
     .select({ id: comments.reviewId, count: count() })
     .from(comments)
@@ -326,6 +328,7 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
     return {
       id: review.id,
       groupId,
+      tags: tags.get(review.id) ?? [],
       pinnedAt: pinnedAt === null || review.movedToUrl !== null ? null : new Date(pinnedAt).toISOString(),
       pinOrder: pinnedAt === null || review.movedToUrl !== null ? null : pinOrder,
       title: review.title,

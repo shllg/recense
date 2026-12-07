@@ -2,6 +2,7 @@ import { createItemFilter, type DoneItem, type DoneQuery, DoneView, LIMITS } fro
 import { and, asc, desc, eq, inArray, isNull, max, sql } from "drizzle-orm";
 import type { Db, Queries } from "../client.ts";
 import { instances, repos, reviewGroupMembers, reviews, revisions } from "../schema.ts";
+import { listItemTags } from "./items.ts";
 
 export function doneRowsQuery(ownerId: string, q: Queries) {
   const newestSeq = q
@@ -68,8 +69,13 @@ export function listDone(ownerId: string, db: Db, query: DoneQuery): Promise<Don
         items.push({ ...row, updatedAt: new Date(row.updatedAt).toISOString() });
       } else more = true;
     }
+    const tags = await listItemTags(
+      ownerId,
+      q,
+      items.map((item) => item.id),
+    );
     return DoneView.parse({
-      items,
+      items: items.map((item) => ({ ...item, tags: tags.get(item.id) ?? [] })),
       total,
       more,
       machines: [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),

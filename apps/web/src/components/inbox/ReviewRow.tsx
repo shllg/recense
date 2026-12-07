@@ -1,6 +1,6 @@
 import type { InboxItem, KeyBinding } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
-import { Ellipsis, GripVertical, MessageSquare, Pencil, Pin } from "lucide-react";
+import { Ellipsis, GripVertical, MessageSquare, Pencil, Pin, Tag } from "lucide-react";
 import { plural } from "../../lib/count.ts";
 import { jumpBadge, shortcutHint } from "../../lib/shortcuts.ts";
 import { relativeTime, wakeHasPassed, wakeTime } from "../../lib/time.ts";
@@ -34,6 +34,7 @@ export function ReviewRow({
   highlight = false,
   pinned = false,
   jumpBinding,
+  tagLimit,
 }: {
   review: InboxItem;
   now: number;
@@ -41,6 +42,7 @@ export function ReviewRow({
   highlight?: boolean;
   pinned?: boolean;
   jumpBinding: KeyBinding;
+  tagLimit: 1 | 3;
 }) {
   const jump = jumpBadge(jumpBinding);
   const hint = shortcutHint(jumpBinding);
@@ -122,8 +124,33 @@ export function ReviewRow({
           {review.title}
         </span>
       </span>
-      <span className="col-start-1 row-start-3 truncate font-mono text-12 leading-[1.3] text-fg-3">
-        {review.movedTo ? `Moved to ${new URL(review.movedTo).host}` : review.branch}
+      <span className="col-start-1 row-start-3 flex min-w-0 items-center text-12 leading-[1.3] text-fg-3">
+        {(review.branch || review.movedTo) && (
+          <span
+            className={cn(
+              "truncate font-mono",
+              review.tags.length > 0 && "min-w-[6ch] shrink-[4] after:inline-block after:w-1",
+            )}
+          >
+            {review.movedTo ? `Moved to ${new URL(review.movedTo).host}` : review.branch}
+          </span>
+        )}
+        {review.tags.length > 0 && (
+          <span
+            role="img"
+            aria-label={`Tags: ${review.tags.map((tag) => tag.name).join(", ")}`}
+            className="inline-flex min-w-0 items-center gap-1"
+          >
+            <Icon icon={Tag} size={14} />
+            <span className="truncate">
+              {review.tags
+                .slice(0, tagLimit)
+                .map((tag) => tag.name)
+                .join(" · ")}
+            </span>
+            {review.tags.length > tagLimit && <span className="shrink-0"> +{review.tags.length - tagLimit}</span>}
+          </span>
+        )}
       </span>
       {!review.movedTo && (
         <span className="col-start-2 row-start-3 flex items-center justify-end gap-2 text-11 font-medium leading-none text-fg-3 tabular-nums">

@@ -53,6 +53,7 @@ test.each([
     lifecycle: {
       title: "Synthetic review",
       groupId,
+      tags: [],
       pinned: false,
       state: "open",
       snoozed: false,

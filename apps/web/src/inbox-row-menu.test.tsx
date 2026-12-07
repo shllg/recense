@@ -32,6 +32,7 @@ const item: InboxItem = {
   movedTo: null,
   list: "active",
   groupId: null,
+  tags: [],
   pinnedAt: null,
   pinOrder: null,
   snoozed: false,
@@ -68,6 +69,7 @@ function matchesWidth(query: string) {
   );
 }
 let inbox: InboxItem[];
+let tags: { id: string; name: string; items: number }[];
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn<(path: string, init?: RequestInit) => Promise<Response>>>;
 beforeEach(() => {
@@ -88,7 +90,20 @@ beforeEach(() => {
     }),
   );
   inbox = [item, { ...item, id: targetId, title: "Row review" }];
+  tags = [{ id: crypto.randomUUID(), name: "later", items: 0 }];
   fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/v1/tags") {
+      if (init?.method !== "POST") return Response.json({ tags });
+      const { name } = JSON.parse(String(init.body));
+      const tag = { id: crypto.randomUUID(), name, items: 0 };
+      tags.push(tag);
+      return Response.json(tag, { status: 201 });
+    }
+    if (path === `/api/v1/items/${targetId}/tags` && init?.method === "PATCH") {
+      const { add } = JSON.parse(String(init.body)) as { add: string[] };
+      target({ tags: tags.filter((tag) => add.includes(tag.id)) });
+      return new Response(null, { status: 204 });
+    }
     const method = init?.method ?? "GET";
     const match = /^\/api\/v1\/reviews\/([^/]+)(?:\/([^/]+))?$/.exec(path);
     const entry = inbox.find((entry) => entry.id === match?.[1]);
@@ -199,7 +214,7 @@ for (const pixels of [1280, 390]) {
     target(patch);
     mount();
     const menu = await rowMenu();
-    const expected = [...(pixels === 390 ? [] : ["How to resume"]), ...items, "Move to group…", "Delete"];
+    const expected = [...(pixels === 390 ? [] : ["How to resume"]), ...items, "Move to group…", "Edit tags…", "Delete"];
     expect(labels(menu)).toEqual(expected);
     await escapeMenu();
     fireEvent.click(await rowLink());
@@ -343,6 +358,121 @@ test.each([false, true])("pin toggles the row (already pinned: %s)", async (pinn
     expect(writes()).toEqual([["PUT", `/api/v1/reviews/${targetId}/pin`, JSON.stringify({ pinned: !pinned })]]),
   );
   expectOpen(history);
+});
+
+test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx", async (pixels) => {
+  width = pixels;
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole(pixels === 390 ? "dialog" : "alertdialog", { name: "Edit tags" }));
+  const search = dialog.getByRole("textbox", { name: "Find or create a tag" });
+  await dialog.findByRole("checkbox", { name: "later" });
+  fireEvent.change(search, { target: { value: "Later" } });
+  expect(dialog.getByRole("checkbox", { name: "later" })).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: /^Create/ })).toBeNull();
+  fireEvent.change(search, { target: { value: "evening" } });
+  expect(dialog.queryAllByRole("checkbox")).toHaveLength(0);
+  fireEvent.click(dialog.getByRole("button", { name: 'Create "evening"' }));
+  expect(dialog.getByRole<HTMLInputElement>("checkbox", { name: "evening" }).checked).toBe(true);
+  expect(writes()).toHaveLength(0);
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  expect(await screen.findByRole("img", { name: "Tags: evening" })).toBeTruthy();
+});
+test("a failed tag create sends no add or remove and keeps the editor open", async () => {
+  width = 1280;
+  target({ tags: tags.map(({ id, name }) => ({ id, name })) });
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+  await dialog.findByRole("checkbox", { name: "later" });
+  fireEvent.click(dialog.getByRole("checkbox", { name: "later" }));
+  fireEvent.change(dialog.getByRole("textbox", { name: "Find or create a tag" }), { target: { value: "evening" } });
+  fireEvent.click(dialog.getByRole("button", { name: 'Create "evening"' }));
+  const original = fetchMock.getMockImplementation();
+  if (!original) throw new Error("Missing fetch mock");
+  fetchMock.mockImplementation(async (path, init) =>
+    path === "/api/v1/tags" && init?.method === "POST"
+      ? Response.json({ error: { code: "invalid_state", message: "Nope." } }, { status: 409 })
+      : original(path, init),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  expect(await dialog.findByRole("alert")).toBeTruthy();
+  expect(writes().map(([method, path]) => `${method} ${path}`)).toEqual(["POST /api/v1/tags"]);
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE" || init?.method === "PATCH")).toBe(false);
+  expect(screen.getByRole("alertdialog", { name: "Edit tags" })).toBeTruthy();
+});
+async function saveWithCreateAnswering(answerId: string, assignedIds: string[], toggle: string) {
+  width = 1280;
+  target({ tags: tags.filter((tag) => assignedIds.includes(tag.id)).map(({ id, name }) => ({ id, name })) });
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+  await dialog.findByRole("checkbox", { name: toggle });
+  fireEvent.click(dialog.getByRole("checkbox", { name: toggle }));
+  fireEvent.change(dialog.getByRole("textbox", { name: "Find or create a tag" }), { target: { value: "evening" } });
+  fireEvent.click(dialog.getByRole("button", { name: 'Create "evening"' }));
+  const original = fetchMock.getMockImplementation();
+  if (!original) throw new Error("Missing fetch mock");
+  fetchMock.mockImplementation(async (path, init) =>
+    path === "/api/v1/tags" && init?.method === "POST"
+      ? Response.json({ id: answerId, name: "later", items: 0 }, { status: 201 })
+      : original(path, init),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  const patches = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+  expect(patches).toHaveLength(1);
+  return JSON.parse(String(patches[0]?.[1]?.body)) as { add: string[]; remove: string[] };
+}
+test("a create that answers with a tag already checked sends that id once", async () => {
+  const [later] = tags;
+  if (!later) throw new Error("Missing tag");
+  const body = await saveWithCreateAnswering(later.id, [], "later");
+  expect(body.add).toEqual([later.id]);
+  expect(body.remove).toEqual([]);
+});
+test("a create that answers with a tag the reviewer unchecked adds it and does not remove it", async () => {
+  const [later] = tags;
+  if (!later) throw new Error("Missing tag");
+  const body = await saveWithCreateAnswering(later.id, [later.id], "later");
+  expect(body.add).toEqual([later.id]);
+  expect(body.remove).toEqual([]);
+});
+test("a staged name keeps the tag another device renamed to it, after an earlier uncheck", async () => {
+  width = 1280;
+  const [later] = tags;
+  if (!later) throw new Error("Missing tag");
+  target({ tags: [{ id: later.id, name: later.name }] });
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+  await dialog.findByRole("checkbox", { name: "later" });
+  fireEvent.click(dialog.getByRole("checkbox", { name: "later" }));
+  fireEvent.change(dialog.getByRole("textbox", { name: "Find or create a tag" }), { target: { value: "evening" } });
+  fireEvent.click(dialog.getByRole("button", { name: 'Create "evening"' }));
+  tags[0] = { ...later, name: "evening" };
+  await act(() => client.invalidateQueries({ queryKey: ["tags"] }));
+  await waitFor(() => expect(dialog.getAllByRole("checkbox")).toHaveLength(1));
+  expect(dialog.getByRole<HTMLInputElement>("checkbox", { name: "evening" }).checked).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(writes().some(([method, path]) => method === "POST" && path === "/api/v1/tags")).toBe(false);
+  for (const [, init] of fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH"))
+    expect((JSON.parse(String(init?.body)) as { remove: string[] }).remove).not.toContain(later.id);
+});
+test.each([
+  [1280, "/", "evening · exports · follow-up +1"],
+  [390, "/", "evening +3"],
+  [1280, `/r/${id}`, "evening +3"],
+] as const)("rows show their tag names at %dpx on %s", async (pixels, path, summary) => {
+  width = pixels;
+  target({
+    branch: null,
+    tags: ["evening", "exports", "follow-up", "night"].map((name) => ({ id: crypto.randomUUID(), name })),
+  });
+  mount(path);
+  const group = await screen.findByRole("img", { name: "Tags: evening, exports, follow-up, night" });
+  expect(group.textContent).toBe(summary);
 });
 
 test("move to group lists groups and moves the row", async () => {
@@ -619,7 +749,7 @@ test("a row moving to a folded section returns focus to its previous neighbour",
   await waitFor(() => expect(document.activeElement).toBe(previous));
 });
 
-test.each(["Snooze", "Retire", "Move to group…", "Delete", "How to resume"])(
+test.each(["Snooze", "Retire", "Move to group…", "Edit tags…", "Delete", "How to resume"])(
   "%s dialog opens at the row menu and returns focus to its row",
   async (action) => {
     mount();

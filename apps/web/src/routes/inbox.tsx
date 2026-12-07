@@ -339,6 +339,7 @@ export function Inbox({
                   const binding = command ? keys[command] : null;
                   return (
                     <ReviewRow
+                      tagLimit={compact || layout === "phone" ? 1 : 3}
                       key={review.id}
                       review={review}
                       pinned={list !== "pinned" && review.pinnedAt !== null}
