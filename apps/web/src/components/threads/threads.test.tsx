@@ -703,7 +703,7 @@ test.each(
 test.each([false, true])(
   "topic jumps use written cards and preserve the existing links for unwritten topics (phone=%s)",
   (phone) => {
-    const written = new Set(["garden"]);
+    const writtenTopics = new Set(["garden"]);
     const search = { rev: 2, tab: "comments" as const };
     for (const part of ["title", "summary", undefined] as const) {
       for (const slug of ["garden", "soil", OTHER_TOPIC.slug, "missing"]) {
@@ -714,10 +714,10 @@ test.each([false, true])(
             location: { kind: "topic", slug, ...(part ? { part, start: 0, end: 4 } : {}) },
           },
         };
-        const href = threadPlaceLink(id, thread, search, phone, written);
+        const href = threadPlaceLink(id, thread, search, { phone, hasDiff: true, writtenTopics });
         if (slug === "garden") expect(href).toBe(`/r/${id}?rev=2&tab=writeup#thread-${id}`);
         else expect(href).toBe(`/r/${id}?rev=2&tab=${phone ? "diff" : "comments"}#diff-thread-${id}`);
-        expect(threadPlaceLink(id, thread, search, phone)).toBe(
+        expect(threadPlaceLink(id, thread, search, { phone, hasDiff: true })).toBe(
           `/r/${id}?rev=2&tab=${phone ? "diff" : "comments"}#diff-thread-${id}`,
         );
       }
@@ -745,6 +745,21 @@ test.each([false, true].flatMap((phone) => (["title", undefined] as const).map((
           { slug: "garden", title: "Garden", importance: 1, summary: "" },
         ]}
         writeup={{ sections: slugs.map((slug) => ({ key: `t-${slug}-body`, label: slug, topic: slug, blocks: [] })) }}
+        files={[
+          {
+            id,
+            path: "garden.ts",
+            oldPath: null,
+            role: "diff",
+            topic: "garden",
+            order: 0,
+            status: "added",
+            mediaType: "text/plain",
+            flag: null,
+            hasOld: false,
+            hasNew: true,
+          },
+        ]}
         search={{ rev: 2, tab: "comments" }}
         phone={phone}
         onResume={() => {}}
@@ -1075,12 +1090,13 @@ test.each([
 });
 test("Show in place uses placement, preserves revision and encodes doc paths", () => {
   const path = "docs/a b#c.md";
+  const options = { phone: false, hasDiff: false };
   for (const kind of ["doc-span", "html-span"] as const) {
     const thread: ThreadView = {
       ...base,
       placement: { status: "placed", location: { kind, path, blockId: "doc-12345678-12345678", start: 0, end: 4 } },
     };
-    const url = new URL(threadPlaceLink(id, thread, { rev: 2, tab: "comments" }, false) ?? "", "http://localhost");
+    const url = new URL(threadPlaceLink(id, thread, { rev: 2, tab: "comments" }, options) ?? "", "http://localhost");
     expect(url.searchParams.get("doc")).toBe(path);
     expect(url.searchParams.get("tab")).toBe("docs");
     expect(url.searchParams.get("rev")).toBe("2");
@@ -1088,7 +1104,7 @@ test("Show in place uses placement, preserves revision and encodes doc paths", (
     expect(url.hash).toBe(`#thread-${id}`);
   }
   expect(
-    threadPlaceLink(id, { ...base, placement: { status: "placed", location: { kind: "review" } } }, {}, false),
+    threadPlaceLink(id, { ...base, placement: { status: "placed", location: { kind: "review" } } }, {}, options),
   ).toBeUndefined();
 });
 test("singular counts include nouns and irregular verb agreement", () => {

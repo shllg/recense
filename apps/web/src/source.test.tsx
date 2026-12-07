@@ -335,7 +335,7 @@ test("places a thread after its current end line and marks the current range", a
 });
 test.each(["Show in place", "Copy link"])("%s opens source and focuses its thread card", async (action) => {
   revision.threads = [thread];
-  const link = threadPlaceLink(id, thread, { rev: 1 }, false);
+  const link = threadPlaceLink(id, thread, { rev: 1 }, { phone: false, hasDiff: false });
   expect(link).toBe(`/r/${id}?rev=1&tab=docs&doc=notes.md&view=source#thread-${id}`);
   const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   const { history } = mount(action === "Copy link" ? `?tab=comments&from=1#thread-${id}` : "?tab=comments");

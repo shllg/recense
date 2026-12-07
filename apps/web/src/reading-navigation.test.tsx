@@ -4865,6 +4865,29 @@ test.each([390, 1280])("a thread link opens its diff card and keeps its origin a
   await copyThreadLink(card, 2);
 });
 
+test.each([1280, 390])(
+  "a linked topic without a writeup section or diff stays in Comments at %i px",
+  async (pixels) => {
+    width = pixels;
+    linkFromFirstRevision();
+    const target = { kind: "topic", slug: "seed" } as const;
+    currentRevision.threads = [{ ...placedWriteupThread(), target, placement: { status: "placed", location: target } }];
+    revisionReply = Promise.resolve(Response.json(currentRevision));
+    currentRevision.writeup.sections = [];
+    currentRevision.writeupEmpty = true;
+    currentRevision.files = currentRevision.files.map((file) => ({ ...file, role: "doc", path: "seed.md" }));
+
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    const { history } = mount(threadLink);
+    const group = await screen.findByRole("region", { name: "Topic 01 · Plant a seed" });
+    const card = within(group).getByRole("article");
+    await waitFor(() => expect(scroll.mock.instances).toContain(card));
+    expect(history.location.search + history.location.hash).toBe(threadLink);
+    expect(card.hasAttribute("data-jump")).toBe(true);
+    expect(within(card).queryByRole("link", { name: "Show in place" })).toBeNull();
+  },
+);
+
 test.each(["unplaced", "review"])("a resolved %s thread stays expanded and marked in Comments", async (kind) => {
   const thread = placedWriteupThread();
   thread.state = "resolved";

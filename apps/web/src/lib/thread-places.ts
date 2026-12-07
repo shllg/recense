@@ -20,11 +20,16 @@ export function writtenTopicSlugs(topics: Input["topics"], writeup: Input["write
   );
 }
 
+export interface ThreadPlaceOptions {
+  phone: boolean;
+  hasDiff: boolean;
+  writtenTopics?: ReadonlySet<string>;
+}
+
 export function threadPlaceDestination(
   thread: ThreadView,
   search: ReviewSearch,
-  phone: boolean,
-  writtenTopics?: ReadonlySet<string>,
+  { phone, hasDiff, writtenTopics }: ThreadPlaceOptions,
 ) {
   if (thread.placement.status !== "placed") return;
   const location = thread.placement.location;
@@ -39,6 +44,7 @@ export function threadPlaceDestination(
     if (location.kind === "html-span") next.thread = thread.id;
     if (location.kind === "source-lines") next.view = "source";
   } else {
+    if (!hasDiff) return;
     next.tab = phone ? "diff" : (search.tab ?? "comments");
     next.doc = search.doc;
     next.view = search.view;

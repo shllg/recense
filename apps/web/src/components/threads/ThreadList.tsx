@@ -47,7 +47,11 @@ export function ThreadList({
   );
   const hiddenCount = threads.length - shown.length;
   const groups = threadPlaces({ threads: shown, topics, writeup, docs, files });
-  const writtenTopics = writtenTopicSlugs(topics, writeup);
+  const placeOptions = {
+    phone,
+    hasDiff: files.some((file) => file.role === "diff"),
+    writtenTopics: writtenTopicSlugs(topics, writeup),
+  };
   const props = { reviewId, revision, changedBlocks, topics, surface: "comments" as const };
   return (
     <div className="space-y-6 px-4 pt-4 pb-8 md:mx-auto md:max-w-[calc(1000px+88px)] md:pt-7 md:pr-8 md:pb-[72px] md:pl-14">
@@ -83,7 +87,7 @@ export function ThreadList({
               {...props}
               thread={thread}
               expandLinked={search.from !== undefined && !search.thread && addressedThreadId === thread.id}
-              showInPlace={threadPlaceLink(reviewId, thread, search, phone, writtenTopics)}
+              showInPlace={threadPlaceLink(reviewId, thread, search, placeOptions)}
             />
           ))}
         </section>

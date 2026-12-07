@@ -21,6 +21,8 @@ type Visit = {
   dismissed?: boolean;
 };
 
+const threadHashPattern = /^(?:diff-)?thread-(.+)$/;
+
 function hasTopic(revision: RevisionView, slug: string) {
   return (
     revision.topics.some((topic) => topic.slug === slug) &&
@@ -61,7 +63,7 @@ export function useLinkLanding(
   const passage = !hash && tab === "docs" && doc && span ? span : undefined;
   const threadId =
     from !== undefined && !(tab === "comments" && search.thread)
-      ? ReviewLinkThreadId.safeParse(/^(?:diff-)?thread-(.+)$/.exec(hash)?.[1]).data
+      ? ReviewLinkThreadId.safeParse(threadHashPattern.exec(hash)?.[1]).data
       : undefined;
   const key = JSON.stringify([tab, doc, hash, from, span]);
   const [visit, setVisit] = useState<Visit>({ key });

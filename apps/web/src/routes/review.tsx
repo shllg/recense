@@ -865,12 +865,11 @@ function LoadedReview({
         return;
       }
       if (thread && landing.threadId === thread.id && search.tab === "comments" && search.rev === undefined) {
-        const destination = threadPlaceDestination(
-          thread,
-          search,
-          layout === "phone",
-          writtenTopicSlugs(revision.topics, revision.writeup),
-        );
+        const destination = threadPlaceDestination(thread, search, {
+          phone: layout === "phone",
+          hasDiff: diffFiles.length > 0,
+          writtenTopics: writtenTopicSlugs(revision.topics, revision.writeup),
+        });
         if (destination) {
           const next = { ...destination.search, from: search.from };
           Object.assign(intent, readingIntent(next, destination.hash, seq), { jumpThread: true });

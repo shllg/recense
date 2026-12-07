@@ -33,7 +33,7 @@ import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { useThreadJump } from "../../lib/thread-jump.ts";
-import { threadPlaceDestination } from "../../lib/thread-places.ts";
+import { type ThreadPlaceOptions, threadPlaceDestination } from "../../lib/thread-places.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useCommentCard } from "../diff/comment-lines.ts";
 import { targetLabel } from "../diff/targets.ts";
@@ -78,10 +78,9 @@ export function threadPlaceLink(
   reviewId: string,
   thread: ThreadView,
   search: ReviewSearch,
-  phone: boolean,
-  writtenTopics?: ReadonlySet<string>,
+  options: ThreadPlaceOptions,
 ) {
-  const destination = threadPlaceDestination(thread, search, phone, writtenTopics);
+  const destination = threadPlaceDestination(thread, search, options);
   if (!destination) return;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(destination.search))
