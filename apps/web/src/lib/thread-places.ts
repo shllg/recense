@@ -1,7 +1,8 @@
 import { OTHER_TOPIC, type PlacementLocation, type RevisionView, type ThreadView } from "@recense/contract";
+import type { ReviewSearch } from "../router.tsx";
 import { diffGroups } from "./diff-groups.ts";
 import { resolveFile } from "./resolve-file.ts";
-import { topicLabel } from "./topics.ts";
+import { rankedTopics, topicLabel } from "./topics.ts";
 import { topicSlugFromBlockId, writeupSectionName } from "./writeup-sections.ts";
 
 type Input = Pick<RevisionView, "threads" | "topics" | "writeup" | "docs" | "files">;
@@ -9,6 +10,41 @@ export interface ThreadPlace {
   key: string;
   label: string;
   threads: ThreadView[];
+}
+
+export function writtenTopicSlugs(topics: Input["topics"], writeup: Input["writeup"]) {
+  return new Set(
+    rankedTopics(topics)
+      .filter(({ topic }) => writeup.sections.some((section) => section.topic === topic.slug))
+      .map(({ topic }) => topic.slug),
+  );
+}
+
+export function threadPlaceDestination(
+  thread: ThreadView,
+  search: ReviewSearch,
+  phone: boolean,
+  writtenTopics?: ReadonlySet<string>,
+) {
+  if (thread.placement.status !== "placed") return;
+  const location = thread.placement.location;
+  if (location.kind === "review") return;
+  const next: ReviewSearch = { rev: search.rev };
+  let hash = `thread-${thread.id}`;
+  if (location.kind === "writeup-span" || (location.kind === "topic" && writtenTopics?.has(location.slug)))
+    next.tab = "writeup";
+  else if (location.kind === "doc-span" || location.kind === "html-span" || location.kind === "source-lines") {
+    next.tab = "docs";
+    next.doc = location.path;
+    if (location.kind === "html-span") next.thread = thread.id;
+    if (location.kind === "source-lines") next.view = "source";
+  } else {
+    next.tab = phone ? "diff" : (search.tab ?? "comments");
+    next.doc = search.doc;
+    next.view = search.view;
+    hash = `diff-thread-${thread.id}`;
+  }
+  return { search: next, hash };
 }
 
 /** Places and passages follow the readers, using the current placement rather than the saved target. */

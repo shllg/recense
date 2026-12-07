@@ -30,6 +30,9 @@ and JSON.parse it once, keeping the decoded string if parsing fails. The contrac
 | Topic title or summary | `/r/<reviewId>?tab=writeup&from=<n>#topic-<slug>` |
 | Markdown doc block | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>#block-<blockId>` |
 | HTML passage | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>&span=<prefixLength>.<quoteLength>.<suffixLength>.<hash16hex>.<tag32hex>` |
+| Comment thread | `/r/<reviewId>?tab=comments&from=<n>#thread-<threadId>` |
+
+A thread link opens the thread in place in the latest revision, or in Comments when it has no place there.
 
 A heading block link covers the blocks after it in the same Markdown source (the doc, or one writeup field)
 up to the next heading of the same or a higher level.

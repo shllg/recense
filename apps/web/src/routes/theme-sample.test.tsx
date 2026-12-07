@@ -367,7 +367,7 @@ test.each([390, 834, 1440])("renders real content and stays read-only at %ipx", 
     fireEvent.click(button);
   expect(
     screen.queryByRole("button", {
-      name: /^(Comment on|Reply$|Edit$|Delete$|Resolve$|Reopen$|Save$|Resume selection)/,
+      name: /^(Comment on|Thread actions$|Reply$|Edit$|Delete$|Resolve$|Reopen$|Save$|Resume selection)/,
     }),
   ).toBeNull();
   for (const link of document.querySelectorAll("a[href]"))

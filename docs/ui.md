@@ -254,6 +254,8 @@ included, needs the owner's approval.
   36 px `--bg-sunken` head with the target in `--type-path` and a state pill; a 3 px left bar in
   `--thread-open` (draft or unsent), `--border-strong` (open), `--thread-sent` or `--thread-answered`.
   A resolved card has no bar. Hover uses a `--border-strong` edge, a 3 px `--bg-hover` ring and `--shadow-2`.
+  The thread card head ends in an always-shown ⋯ menu with Copy link, which opens the thread in place
+  in the newest revision or in Comments when it has no place there, with a note naming an older link's revision.
   A jump target (`data-jump`) uses the same edge with a 3 px `--bg-active` ring. A linked block
   gets a neutral tint, extending through its section for a heading. An older link names its
   revision in a dismissible note, which also explains a fallback or a missing spot.

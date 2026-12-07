@@ -577,9 +577,10 @@ test("inbox collapse survives reload and unavailable localStorage", async () => 
   expect(screen.queryByTestId("inbox-pane")).toBeNull();
 });
 
-function reviewWithPendingLinkSettings() {
+function reviewWithPendingLinkSettings(threads: ThreadView[] = []) {
   const settings = Promise.withResolvers<Response>();
   openingRevision({
+    threads,
     writeupEmpty: false,
     writeup: { sections: [{ key: "overview", label: "Overview", topic: null, blocks: [draftBlock] }] },
   });
@@ -666,6 +667,25 @@ test("an open block menu gains Copy link when the settings read finishes", async
   expect(writeText).toHaveBeenCalledExactlyOnceWith(
     `https://review.example/r/${id}?tab=writeup&from=1#block-${draftBlock.id}`,
   );
+});
+
+test("the unsent thread's open menu enables Copy link when the public origin arrives", async () => {
+  const threadId = "22222222-2222-4222-8222-222222222222";
+  const settings = reviewWithPendingLinkSettings([{ ...diffThread, id: threadId }]);
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Thread actions" }), { key: "ArrowDown" });
+  const copy = await screen.findByRole("menuitem", { name: "Copy link" });
+  expect(copy.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(copy);
+  expect(writeText).not.toHaveBeenCalled();
+  settings.resolve(settingsWithPublicOrigin("https://review.example"));
+  await waitFor(() => expect(copy.hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(copy);
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(
+    `https://review.example/r/${id}?tab=comments&from=1#thread-${threadId}`,
+  );
+  expect(await screen.findByText("Link copied")).toBeTruthy();
 });
 
 test("the phone menu starts with Refresh, which refetches and reconnects without touching drafts", async () => {

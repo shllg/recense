@@ -3,7 +3,7 @@ import { placeSpan } from "../../../../packages/core/src/place/span.ts";
 import { headingLevel } from "./block-section.ts";
 import { blockAnchor } from "./selection.ts";
 
-type Noun = "paragraph" | "section" | "passage" | "topic";
+type Noun = "paragraph" | "section" | "passage" | "topic" | "thread";
 export const originNote = (from: number) => `This link was made on revision ${from}.`;
 export const missingNote = (noun: Noun) => `Could not find the linked ${noun}.`;
 export const fallbackNote = (noun: Noun, shown: number, from: number) =>

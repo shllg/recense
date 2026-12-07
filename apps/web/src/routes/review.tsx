@@ -76,6 +76,7 @@ import { revealReadingTarget } from "../lib/reading-reveal.ts";
 import { leaveReviewSpot } from "../lib/review-link.ts";
 import { ignoreShortcut } from "../lib/shortcuts.ts";
 import { useDownloadTheme } from "../lib/theme.ts";
+import { threadPlaceDestination, writtenTopicSlugs } from "../lib/thread-places.ts";
 import { TopicProgress, useTopicFoldDefaults } from "../lib/topic-folds.ts";
 import { type PassageJump, useLinkLanding } from "../lib/use-link-landing.ts";
 import {
@@ -270,7 +271,7 @@ function readingIntent(search: ReviewSearch, hash: string, seq: number) {
   const reply = headingId === undefined && search.tab === "comments" && !!search.thread;
   const elementId = reply ? `thread-${search.thread}` : appElementId(hash) ? hash : "";
   return {
-    navigation: JSON.stringify([seq, search.tab, search.doc, search.thread, search.view, hash]),
+    navigation: JSON.stringify([seq, search.tab, search.doc, search.thread, search.view, search.from, hash]),
     elementId,
     headingId,
     reply,
@@ -859,7 +860,24 @@ function LoadedReview({
     }
     const thread = revision.threads.find((thread) => thread.id === intent.threadId);
     if (intent.routeThread) {
-      if (intent.threadId && !thread) return;
+      if (intent.threadId && !thread) {
+        if (landing.threadId === intent.threadId) complete();
+        return;
+      }
+      if (thread && landing.threadId === thread.id && search.tab === "comments" && search.rev === undefined) {
+        const destination = threadPlaceDestination(
+          thread,
+          search,
+          layout === "phone",
+          writtenTopicSlugs(revision.topics, revision.writeup),
+        );
+        if (destination) {
+          const next = { ...destination.search, from: search.from };
+          Object.assign(intent, readingIntent(next, destination.hash, seq), { jumpThread: true });
+          replaceAddress(next, destination.hash);
+          return;
+        }
+      }
       // Placement selects the destination once for this navigation, never on a refetch.
       intent.routeThread = false;
       setHtmlNavigation(undefined);
@@ -869,7 +887,7 @@ function LoadedReview({
           location?.kind === "source-lines" &&
           revision.docs.find((doc) => doc.kind === "source" && doc.path === location.path && !doc.unrendered);
         const next: ReviewSearch = {
-          ...leaveReviewSpot(search),
+          ...(landing.threadId ? search : leaveReviewSpot(search)),
           tab: placed ? "docs" : "comments",
           doc: placed ? placed.path : search.doc,
           view: placed ? "source" : search.view,
@@ -888,7 +906,7 @@ function LoadedReview({
           location?.kind === "html-span" &&
           revision.docs.some((doc) => doc.kind === "html" && doc.path === location.path);
         const next: ReviewSearch = {
-          ...leaveReviewSpot(search),
+          ...(landing.threadId ? search : leaveReviewSpot(search)),
           tab: placed ? "docs" : "comments",
           doc: placed ? (openDoc?.path ?? location.path) : search.doc,
           view: placed ? docView(undefined, search.view) : search.view,
@@ -897,7 +915,7 @@ function LoadedReview({
         intent.elementId = placed ? `html-doc-${location.path}` : nextHash;
         if (placed) intent.block = "start";
         intent.reply ||= !placed;
-        if (placed) setHtmlNavigation({ threadId: thread.id, intent });
+        if (placed) setHtmlNavigation({ threadId: thread.id, intent, openCard: landing.threadId === thread.id });
         if (search.tab !== next.tab || search.doc !== next.doc || search.view !== next.view || hash !== nextHash) {
           // The redirect continues this intent; it does not create another one.
           intent.navigation = readingIntent(next, nextHash, seq).navigation;
@@ -945,7 +963,7 @@ function LoadedReview({
     }
     if (intent.elementId.startsWith("diff-")) {
       if (paneMode === "tabs" && hasDiff && tab !== "diff") {
-        const next = { ...leaveReviewSpot(search), tab: "diff" as const };
+        const next = { ...(landing.threadId ? search : leaveReviewSpot(search)), tab: "diff" as const };
         intent.navigation = readingIntent(next, hash, seq).navigation;
         replaceAddress(next, hash);
         return;
@@ -1268,7 +1286,9 @@ function LoadedReview({
                         }
                         phone={layout === "phone"}
                         onResume={resume}
-                        htmlNavigation={htmlNavigation}
+                        htmlNavigation={
+                          htmlNavigation?.threadId === currentIntent.threadId ? htmlNavigation : undefined
+                        }
                         resolvedBlockId={landing.hash.startsWith("block-") ? landing.hash.slice(6) : ""}
                         jump={landing.jump}
                         composingPath={resumed?.target?.kind === "html-span" ? resumed.target.path : undefined}

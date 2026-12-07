@@ -333,19 +333,23 @@ test("places a thread after its current end line and marks the current range", a
     ),
   ).toEqual(["4", "5", "6"]);
 });
-test("source thread links and Comments jumps open source and focus its card", async () => {
+test.each(["Show in place", "Copy link"])("%s opens source and focuses its thread card", async (action) => {
   revision.threads = [thread];
   const link = threadPlaceLink(id, thread, { rev: 1 }, false);
   expect(link).toBe(`/r/${id}?rev=1&tab=docs&doc=notes.md&view=source#thread-${id}`);
   const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
-  const { history } = mount("?tab=comments");
-  fireEvent.click(await screen.findByRole("link", { name: "Show in place" }));
+  const { history } = mount(action === "Copy link" ? `?tab=comments&from=1#thread-${id}` : "?tab=comments");
+  if (action === "Show in place") fireEvent.click(await screen.findByRole("link", { name: "Show in place" }));
   await screen.findByRole("button", { name: "Comment on line 6" });
   await waitFor(() => expect(document.activeElement?.id).toBe(`thread-${id}`));
   const cardScroll = scroll.mock.contexts.findIndex((element) => (element as HTMLElement).id === `thread-${id}`);
   expect(cardScroll).toBeGreaterThanOrEqual(0);
   expect(scroll.mock.calls[cardScroll]).toEqual([{ block: "center" }]);
   expect(history.location.search).toContain("view=source");
+  if (action === "Copy link") {
+    expect(history.location.search).toContain("from=1");
+    expect(document.activeElement?.hasAttribute("data-jump")).toBe(true);
+  }
 });
 test("a direct thread intent selects source and an unplaced thread stays in Comments", async () => {
   revision.threads = [thread];

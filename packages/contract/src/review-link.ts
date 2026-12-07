@@ -39,14 +39,20 @@ export const ReviewLinkSpan = z
 const writeup = z.strictObject({ tab: z.literal("writeup"), from: ReviewLinkFrom });
 const doc = z.strictObject({ tab: z.literal("docs"), doc: FilePath, from: ReviewLinkFrom });
 const passage = doc.extend({ span: ReviewLinkSpan });
-export const ReviewLinkSearch = z.union([writeup, doc, passage]);
+const comments = z.strictObject({ tab: z.literal("comments"), from: ReviewLinkFrom });
+export const ReviewLinkSearch = z.union([writeup, doc, passage, comments]);
 export type ReviewLinkSearch = z.infer<typeof ReviewLinkSearch>;
+export const ReviewLinkThreadId = z.uuid();
+const threadHash = z
+  .string()
+  .refine((hash) => hash.startsWith("#thread-") && ReviewLinkThreadId.safeParse(hash.slice(8)).success);
 const blockHash = z.string().refine((hash) => hash.startsWith("#block-") && BlockId.safeParse(hash.slice(7)).success);
 const topicHash = z.string().refine((hash) => hash.startsWith("#topic-") && TopicSlug.safeParse(hash.slice(7)).success);
 export const ReviewLink = z.union([
   z.strictObject({ search: writeup, hash: blockHash.or(topicHash) }),
   z.strictObject({ search: doc, hash: blockHash }),
   z.strictObject({ search: passage, hash: z.literal("") }),
+  z.strictObject({ search: comments, hash: threadHash }),
 ]);
 
 /** Decode a copied spot link. Each query field occurs exactly once. */

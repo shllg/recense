@@ -29,7 +29,7 @@ import { HtmlDiagramRenderer } from "./HtmlDiagramRenderer.tsx";
 import { Lightbox } from "./Lightbox.tsx";
 import type { LightboxSubject } from "./screenshots.ts";
 
-export type HtmlNavigation = { threadId: string; intent: unknown };
+export type HtmlNavigation = { threadId: string; intent: unknown; openCard?: boolean };
 export function HtmlDocFrame({
   path,
   contentUrl,
@@ -145,6 +145,7 @@ export function HtmlDocFrame({
   const [formTarget, setFormTarget] = useState<HtmlSpanTarget | null>(null);
   const composing = formTarget !== null;
   const [show, setShow] = useState<HtmlNavigation>();
+  const linkedCard = useRef<HTMLButtonElement>(null);
   const [gallery, setGallery] = useState<{ items: LightboxSubject[]; index: number } | null>(null);
   const [diagramJob, setDiagramJob] = useState<DiagramJob | null>(null);
   const closeGallery = useCallback(() => setGallery(null), []);
@@ -481,6 +482,9 @@ export function HtmlDocFrame({
     setShow(navigation);
   }, [navigation]);
   useEffect(() => {
+    if (navigation?.openCard) onCommentsOpenChange(true);
+  }, [navigation, onCommentsOpenChange]);
+  useEffect(() => {
     if (
       !ready ||
       gone.current ||
@@ -542,6 +546,7 @@ export function HtmlDocFrame({
         side={phone ? "bottom" : "right"}
         title="Comments"
         open={commentsOpen}
+        initialFocus={linkedCard}
         onOpenChange={onCommentsOpenChange}
         returnFocus={returnFocus}
       >
@@ -549,6 +554,7 @@ export function HtmlDocFrame({
           <div key={thread.id} className="space-y-2">
             {thread.placement.status === "placed" && (
               <Button
+                ref={navigation?.openCard && thread.id === navigation.threadId ? linkedCard : undefined}
                 onClick={() => {
                   if (phone) onCommentsOpenChange(false);
                   if (ready) post({ type: "recense:scroll", threadId: thread.id });

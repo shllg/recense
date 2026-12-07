@@ -24,6 +24,7 @@ export type ReviewLinkSpot =
   | Pick<WriteupSpanTarget, "kind" | "blockId">
   | Pick<DocSpanTarget, "kind" | "path" | "blockId">
   | Pick<TopicTarget, "kind" | "slug">
+  | { kind: "thread"; threadId: string }
   | HtmlSpanTarget;
 
 export function buildReviewLink(
@@ -50,6 +51,9 @@ export function buildReviewLink(
       span: `${prefixLength}.${quoteLength}.${suffixLength}.${digest}.${tag}`,
     };
     hash = "";
+  } else if (spot.kind === "thread") {
+    search = { tab: "comments", from };
+    hash = `thread-${spot.threadId}`;
   } else {
     search = spot.kind === "doc-span" ? { tab: "docs", doc: spot.path, from } : { tab: "writeup", from };
     hash = spot.kind === "topic" ? `topic-${spot.slug}` : `block-${spot.blockId}`;

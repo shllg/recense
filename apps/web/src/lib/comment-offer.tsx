@@ -43,7 +43,8 @@ type CommentOffers = {
   state: { offer: OwnedOffer | null };
   actions: {
     current: () => OwnedOffer | null;
-    copySpot?: (link: SpotLink) => void;
+    // Absent outside a review. A review supplies null until its origin settings settle.
+    copySpot?: ((link: SpotLink) => void) | null;
     show: (offer: OwnedOffer) => void;
     clear: (owner: Surface, kind?: Offer["kind"]) => void;
   };
@@ -72,7 +73,7 @@ export function CommentOfferProvider({ children }: { children: ReactNode }) {
   const { show: toast } = useToast();
   const getPublicOrigin = use(PublicOrigin);
   const copySpot = useMemo(() => {
-    if (!getPublicOrigin) return;
+    if (!getPublicOrigin) return null;
     return ({ reviewId, revision, spot }: SpotLink) =>
       copyLink((origin) => buildReviewLink(router, reviewId, revision, spot, origin), toast, getPublicOrigin);
   }, [router, toast, getPublicOrigin]);
@@ -192,7 +193,7 @@ export function useCommentSurface(owner: Surface) {
     currentOffer,
     propose,
     dismiss,
-    copySpot: actions.copySpot,
+    copySpot: actions.copySpot ?? undefined,
     ...meta,
   };
 }
