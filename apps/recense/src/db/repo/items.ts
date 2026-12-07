@@ -437,22 +437,27 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
   const { now, approvedActiveHours, approvedActiveLimit } = options;
   const activeApprovedIds = new Set<string>();
   let nextChange = Infinity;
-  if (selected.some((row) => row.groupId === null && row.state === "approved")) {
+  if (
+    approvedActiveLimit > 0 &&
+    selected.some((row) => row.groupId === null && approvalEnd(row, null, options) !== null)
+  ) {
     const selection = inboxSelection(ownerId, q, now);
     for (const row of await selection.activeApprovals(approvedActiveHours, approvedActiveLimit))
       activeApprovedIds.add(row.id);
     // A waking open item occupies an approval place even when the filter hides it.
-    const [nextWake] = await selection.select(
-      and(
-        isNull(reviewGroupMembers.groupId),
-        eq(reviews.state, "open"),
-        isNotNull(reviews.snoozedAt),
-        gt(reviews.snoozedUntil, now),
-      ),
-      [asc(reviews.snoozedUntil)],
-      1,
-    );
-    nextChange = nextWake?.snoozedUntil ?? Infinity;
+    if (selected.some((row) => activeApprovedIds.has(row.id))) {
+      const [nextWake] = await selection.select(
+        and(
+          isNull(reviewGroupMembers.groupId),
+          eq(reviews.state, "open"),
+          isNotNull(reviews.snoozedAt),
+          gt(reviews.snoozedUntil, now),
+        ),
+        [asc(reviews.snoozedUntil)],
+        1,
+      );
+      nextChange = nextWake?.snoozedUntil ?? Infinity;
+    }
   }
   const context = { ...options, activeApprovedIds };
   for (const row of selected) {

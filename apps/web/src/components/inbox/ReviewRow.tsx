@@ -247,7 +247,7 @@ export function ReviewRow({
             to="/r/$reviewId"
             params={{ reviewId: review.id }}
             search={{ rev: review.newestRevision }}
-            state={itemsOrigin ? { itemsOrigin } : undefined}
+            state={itemsOrigin ? (state) => ({ itemsOrigin, itemsOriginKey: state.__TSR_key ?? state.key }) : undefined}
             activeOptions={{ includeSearch: false }}
             activeProps={{ "aria-current": "page" }}
             onClick={(event) => {

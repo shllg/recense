@@ -20,10 +20,7 @@ import { useWakeTimer } from "../lib/wake-timer.ts";
 type Position = { top: number; row: string; pages: number };
 // Limit automatic recovery to the largest bounded view (10,000 rows).
 const maxRestorePages = Math.ceil(LIMITS.itemQueryMaxItems / LIMITS.itemQueryPage);
-// A position belongs to one history entry (its key), never to a URL: a fresh visit to the same URL starts at the top.
-// `latest` maps an Items URL to the entry last left for a review, so "Back to items" (a new entry) can find it.
-type Store = { byEntry: Map<string, Position>; latest: Map<string, string> };
-const positions = new WeakMap<QueryClient, Store>();
+const positions = new WeakMap<QueryClient, Map<string, Position>>();
 
 function BrokenLink() {
   return (
@@ -82,8 +79,8 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const layout = useLayout();
   const navigate = useNavigate({ from: "/items" });
   const entryIndex = useLocation({ select: (location) => location.state.__TSR_index });
-  const entryKey = useLocation({ select: (location) => location.state.__TSR_key }) ?? href;
-  const returning = useLocation({ select: (location) => location.state.itemsReturn === true });
+  const entryKey = useLocation({ select: (location) => location.state.__TSR_key ?? location.state.key });
+  const originKey = useLocation({ select: (location) => location.state.itemsOriginKey });
   const list = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
   const first = query.data?.pages[0];
@@ -108,10 +105,8 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   useLayoutEffect(() => {
     if (!first || restored.current) return;
     const store = positions.get(client);
-    const saved =
-      returning && !store?.byEntry.has(entryKey)
-        ? store?.byEntry.get(store.latest.get(href) ?? "")
-        : store?.byEntry.get(entryKey);
+    // Browser Back restores this entry. A new "Back to items" entry starts at its review's origin.
+    const saved = store?.get(entryKey ?? "") ?? store?.get(originKey ?? "");
     if (saved && pages < Math.min(saved.pages, maxRestorePages) && hasNextPage) {
       if (!isFetching && !isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
       return;
@@ -125,15 +120,15 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
           .querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(saved.row)}"]`)
           ?.focus({ preventScroll: true });
     }
-  }, [client, entryKey, returning, first, href, pages, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
+  }, [client, entryKey, originKey, first, pages, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
   const remember = (row: string) => {
+    if (!entryKey) return;
     let store = positions.get(client);
     if (!store) {
-      store = { byEntry: new Map(), latest: new Map() };
+      store = new Map();
       positions.set(client, store);
     }
-    store.latest.set(href, entryKey);
-    store.byEntry.set(entryKey, { top: list.current?.closest("main")?.scrollTop ?? 0, row, pages });
+    store.set(entryKey, { top: list.current?.closest("main")?.scrollTop ?? 0, row, pages });
   };
   if (broken) return <BrokenLink />;
   const change = (next: ItemQueryDefinition) =>

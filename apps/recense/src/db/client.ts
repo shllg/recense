@@ -28,6 +28,8 @@ export interface Db {
   query<T>(fn: Operation<T>): Promise<T>;
   // A separate read-only WAL connection sees committed rows during a writer transaction.
   read<T>(fn: Operation<T>): Promise<T>;
+  // The callback may await only database calls on its q. Snapshots share a serial queue
+  // and hold a WAL read mark until COMMIT, so waiting on outside work stalls every item query.
   // The version belongs to this snapshot connection. Publish derived cache entries only
   // through ifCurrent, after COMMIT confirms no writer advanced it during the snapshot.
   readSnapshot<T>(fn: SnapshotOperation<T>, ifCurrent?: (value: T) => void): Promise<T>;

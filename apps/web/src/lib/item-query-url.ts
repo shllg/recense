@@ -9,12 +9,7 @@ export function validateItemsSearch(input: Record<string, unknown>): ItemsSearch
   return {
     // Preserve the distinction between an absent view and a specified, unknown view.
     items: input.items === undefined || typeof input.items === "string" ? input.items : "unknown",
-    search:
-      search === undefined
-        ? undefined
-        : typeof search === "string" || typeof search === "number" || typeof search === "boolean"
-          ? String(search)
-          : null,
+    search: search === undefined || typeof search === "string" ? search : null,
   };
 }
 
@@ -52,11 +47,12 @@ export function itemsTagLinkProps(tag: ItemTag) {
 declare module "@tanstack/react-router" {
   interface HistoryState {
     itemsOrigin?: string;
+    itemsOriginKey?: string;
     tagVisit?: number;
   }
 }
 
-/** Internal review navigation carries only the return address into the new entry. */
+/** Keep the return address and its history entry across review tabs and deep links. */
 export function keepItemsOrigin(state: HistoryState): HistoryState {
-  return state.itemsOrigin ? { itemsOrigin: state.itemsOrigin } : {};
+  return state.itemsOrigin ? { itemsOrigin: state.itemsOrigin, itemsOriginKey: state.itemsOriginKey } : {};
 }

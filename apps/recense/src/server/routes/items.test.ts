@@ -11,6 +11,7 @@ import {
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Queries } from "../../db/client.ts";
 import * as t from "../../db/schema.ts";
 import { error, mailboxFixture } from "../mailbox/test-support.ts";
 
@@ -197,6 +198,8 @@ test("approval expiry follows the inbox's active approval places even when the f
     row({ state: "approved", approvedAt: now - i, project: i === 5 ? "Older" : "Recent" }),
   );
   await seed(rows);
+  // An unlisted wake after the active approvals expire cannot affect the older, inactive approval.
+  await seed([row({ snoozedAt: now, snoozedUntil: now + 24 * 3_600_000 })]);
   const inbox = InboxList.parse(await (await f.request("/reviews", "GET")).json());
   const recent = await list(withFilter(condition("project", "Recent")));
   expect(recent.nextChangeAt).toBe(new Date(now - 4 + inbox.approvedActiveHours * 3_600_000).toISOString());
@@ -336,23 +339,26 @@ test("a direct-mode commit between tag selection and hydration never mixes the s
   }
 });
 
-test("plain reads and concurrent item queries proceed around an open snapshot", async () => {
+test("plain reads see the commit while item queries wait for the held snapshot", async () => {
   const started = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const current = vi.fn();
+  const readTitle = (q: Queries) =>
+    q
+      .select({ title: t.reviews.title })
+      .from(t.reviews)
+      .where(and(eq(t.reviews.ownerId, f.ownerId), eq(t.reviews.id, f.reviewId)))
+      .get();
   const held = f.db.readSnapshot(async (q) => {
-    const readTitle = () =>
-      q
-        .select({ title: t.reviews.title })
-        .from(t.reviews)
-        .where(and(eq(t.reviews.ownerId, f.ownerId), eq(t.reviews.id, f.reviewId)))
-        .get();
-    const before = await readTitle();
+    const before = await readTitle(q);
     started.resolve();
+    // Test only: hold the WAL read mark across a concurrent write to check isolation and queued reads.
     await resume.promise;
-    expect(await readTitle()).toEqual(before);
+    expect(await readTitle(q)).toEqual(before);
   }, current);
   await started.promise;
+  const readNextTitle = vi.fn(readTitle);
+  const nextTitle = f.db.readSnapshot(readNextTitle);
   const pages = Promise.all([list(), list()]);
   try {
     await f.db.transaction(
@@ -365,11 +371,13 @@ test("plain reads and concurrent item queries proceed around an open snapshot", 
       { offThread: true },
     );
     expect((await f.review())?.title).toBe("After commit");
+    expect(readNextTitle).not.toHaveBeenCalled();
   } finally {
     resume.resolve();
     await held;
   }
   expect(current).not.toHaveBeenCalled();
+  expect(await nextTitle).toEqual({ title: "After commit" });
   for (const page of await pages) expect(page.items[0]?.title).toBe("After commit");
 });
 
@@ -427,3 +435,25 @@ test("a filtered-out wake takes the last active place from a listed approval", a
   f.advance(wake - now);
   expect(await list(filter)).toMatchObject({ items: [{ list: "done" }], nextChangeAt: null });
 });
+
+test.each([
+  { hours: 0, limit: 5, ageHours: 0 },
+  { hours: 12, limit: 0, ageHours: 0 },
+  { hours: 12, limit: 5, ageHours: 12 },
+])(
+  "a filtered-out wake skips an inactive approval at $hours hours, limit $limit and age $ageHours",
+  async ({ hours, limit, ageHours }) => {
+    const now = f.deps.now();
+    await seed([
+      row({ snoozedAt: now, snoozedUntil: now + 3000 }),
+      row({ state: "approved", approvedAt: now - ageHours * 3_600_000, project: "Signed" }),
+    ]);
+    expect(
+      (await f.request("/settings", "PATCH", { approvedActiveHours: hours, approvedActiveLimit: limit })).status,
+    ).toBe(200);
+    expect(await list(withFilter(condition("project", "Signed")))).toMatchObject({
+      items: [{ list: "done" }],
+      nextChangeAt: null,
+    });
+  },
+);

@@ -319,6 +319,7 @@ test.each([
   "/items#other",
   "/items?items=absent",
   "/items?items=false",
+  `/items?search=${"1".repeat(201)}`,
   "/items?search=one+two+three+four+five+six+seven+eight+nine",
   "/items?search=%5B382%5D",
   "/items?search=null",
@@ -477,8 +478,14 @@ test("UTF-8 nested filters round-trip and oversized or invalid definitions fail 
   expect(decodeItemFilters(`filters=${btoa('{"version":2}')}`)).toBeNull();
 });
 
-test.each(["382", "false"])("a primitive URL search for %s queries its text", async (search) => {
-  mount(`/items?search=${search}`);
+test.each([
+  ["1.00", "1.00"],
+  ["382", "382"],
+  ["false", "false"],
+  ["%221.00%22", "1.00"], // The router quotes numeric text in links the app writes.
+  ["%22Parcel%22", '"Parcel"'],
+])("the URL search %s queries %s", async (encoded, search) => {
+  mount(`/items?search=${encoded}`);
   await findRow(1);
   expect(requests).toEqual([{ definition: allItems, search }]);
   expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search items" }).value).toBe(search);
@@ -622,6 +629,30 @@ test("a fresh visit to the same Items URL starts at the top and Back restores it
   expect(screen.getByRole("main").scrollTop).toBe(0);
   expect(document.activeElement).not.toBe(await findRow(1));
   expect(document.activeElement).toBe(document.body);
+});
+
+test("Back to items on the first review restores its visit after a second visit to the same URL", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  const fourth = await findRow(4);
+  screen.getByRole("main").scrollTop = 320;
+  fireEvent.click(fourth);
+  const facts = await screen.findByRole("region", { name: "Review facts" });
+  client.removeQueries({ queryKey: ["items"] });
+  fireEvent.click(within(facts).getByRole("link", { name: "Show items tagged evening" }));
+  const first = await findRow(1);
+  expect(history.location.href).toBe(url);
+  expect(screen.queryByRole("link", { name: /Parcel note 4/ })).toBeNull();
+  screen.getByRole("main").scrollTop = 50;
+  fireEvent.click(first);
+  await screen.findByRole("heading", { name: "Parcel note 1", level: 1 });
+  act(() => history.go(-2));
+  await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
+  fireEvent.click(screen.getByRole("link", { name: "Back to items" }));
+  const restored = await findRow(4);
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(screen.getByRole("main").scrollTop).toBe(320);
 });
 
 test("tag links and the way back keep a 40 px touch target on coarse pointers", async () => {

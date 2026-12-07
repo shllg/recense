@@ -3244,8 +3244,11 @@ The server applies the following steps in order.
 The response is `{ items: InboxItem[], total, nextCursor, nextChangeAt, serverTime,
 machines: [{ id, name }], projects: string[] }`. Each item appears once. `total`
 counts all matches after the limit and search, before paging. The final page has
-`nextCursor: null`. Across all matching pages, `nextChangeAt` gives the earliest
-future snooze end or active approval expiry, or null when none is scheduled.
+`nextCursor: null`. `nextChangeAt` gives the earliest future snooze end or active
+approval expiry across all matching pages. If any page lists an active ungrouped
+approval, this also includes the earliest snooze end among the owner's ungrouped
+open inbox items, even one outside the result. A waking item can take an approval's
+place. When none of these times is scheduled, `nextChangeAt` is null.
 Timestamps use ISO 8601 UTC. `serverTime` supplies the clock for scheduling a refresh.
 Machines and projects are distinct choices from all candidates, ordered by name.
 

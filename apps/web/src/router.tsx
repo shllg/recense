@@ -3,6 +3,8 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  defaultParseSearch,
+  defaultStringifySearch,
   Link,
   lazyRouteComponent,
   Outlet,
@@ -29,6 +31,23 @@ export type ReviewSearch = {
   span?: string;
   view?: "reading" | "original" | "source";
 };
+
+function parseWebSearch(query: string) {
+  const params: Record<string, unknown> = defaultParseSearch(query);
+  const term = params.search;
+  if (typeof term !== "string" && typeof term !== "number" && typeof term !== "boolean") return params;
+  const raw = new URLSearchParams(query).get("search");
+  if (raw === term) return params;
+  // The router quotes JSON-like text in links it writes. Honor that encoding
+  // while preserving the original spelling of a hand-written search.
+  if (typeof term === "string") {
+    const encoded = new URLSearchParams(defaultStringifySearch({ search: term }));
+    if (encoded.get("search") === raw) return params;
+  }
+  params.search = raw;
+  return params;
+}
+
 export function validateReviewSearch(input: Record<string, unknown>): ReviewSearch {
   const rev = typeof input.rev === "string" || typeof input.rev === "number" ? Number(input.rev) : NaN;
   const doc = FilePath.safeParse(input.doc).data;
@@ -108,6 +127,7 @@ export const createWebRouter = (history?: RouterHistory) => {
       integrations,
     ]),
     history,
+    parseSearch: parseWebSearch,
     search: { strict: true },
   });
   router.subscribe("onBeforeNavigate", cancelThreadActionFocus);

@@ -54,6 +54,7 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
   const reading = useReadingLayout();
   const router = useRouter();
   const itemsOrigin = useLocation({ select: (location) => location.state.itemsOrigin });
+  const itemsOriginKey = useLocation({ select: (location) => location.state.itemsOriginKey });
   const origin =
     review && itemsOrigin && /^\/items\/?(?:[?#]|$)/.test(itemsOrigin)
       ? new URL(itemsOrigin, window.location.origin)
@@ -63,7 +64,7 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
     search: validateItemsSearch(router.options.parseSearch(origin.search)),
     hash: origin.hash.slice(1),
     // The way back is a new entry; it finds the position of the entry the reader left.
-    state: { itemsReturn: true },
+    state: { itemsOriginKey },
   };
   const toast = useToast();
   const { refresh, busy } = useRefresh();
@@ -306,10 +307,4 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
       {gate.dialog}
     </div>
   );
-}
-
-declare module "@tanstack/react-router" {
-  interface HistoryState {
-    itemsReturn?: boolean;
-  }
 }
