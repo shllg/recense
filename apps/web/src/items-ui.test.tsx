@@ -664,3 +664,65 @@ test("tag links and the way back keep a 40 px touch target on coarse pointers", 
   const back = await screen.findByRole("link", { name: "Back to items" });
   expect(back.className).toContain("[@media(pointer:coarse)]:min-h-10");
 });
+
+test("Load more in the same tick as a refresh does not cancel it or bring a removed row back", async () => {
+  mount();
+  await findRow(1);
+  const more = button("Load more");
+  items = [row(1), row(3), row(4)];
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+    fireEvent.click(more);
+  });
+  await waitFor(() => expect(button("Load more").getAttribute("aria-busy")).not.toBe("true"));
+  expect(requests).toEqual([{ definition }, { definition }]);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+});
+
+test("after a failed refresh Load more refreshes instead of appending to the stale pages", async () => {
+  mount();
+  await findRow(1);
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  fetchMock.mockImplementation(async (input, init) =>
+    String(input) === "/api/v1/items/query"
+      ? Response.json({ error: { code: "server_error", message: "Unavailable" } }, { status: 500 })
+      : base(input, init),
+  );
+  act(() => window.dispatchEvent(new Event("focus")));
+  await screen.findByRole("alert");
+  fetchMock.mockImplementation(base);
+  items = [row(1), row(3), row(4)];
+  requests.length = 0;
+  fireEvent.click(button("Load more"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(requests).toEqual([{ definition }]);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+});
+
+test("rows, then a 404, then a failed refresh never show the old rows again", async () => {
+  mount();
+  await findRow(1);
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  const answer = (code: string, status: number) =>
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input) === "/api/v1/items/query"
+        ? Response.json({ error: { code, message: "Unavailable" } }, { status })
+        : base(input, init),
+    );
+  const clock = vi.spyOn(performance, "now").mockReturnValue(5000);
+  try {
+    answer("not_found", 404);
+    act(() => window.dispatchEvent(new Event("focus")));
+    await screen.findByText("No items match these filters.");
+    answer("server_error", 500);
+    clock.mockReturnValue(9000);
+    act(() => window.dispatchEvent(new Event("focus")));
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("link", { name: /Parcel note 1/ })).toBeNull();
+    expect(screen.getByText("No items match these filters.")).toBeTruthy();
+  } finally {
+    clock.mockRestore();
+  }
+});

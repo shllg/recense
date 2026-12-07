@@ -86,7 +86,12 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const first = query.data?.pages[0];
   const missing = query.error instanceof ApiError && query.error.status === 404 && query.error.code === "not_found";
   const broken = query.error instanceof ApiError && query.error.status === 400;
-  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  // A 404 drops the loaded rows for good: a later failed refresh must not bring them back.
+  const [dropped, setDropped] = useState<typeof query.data>();
+  if (missing && query.data && dropped !== query.data) setDropped(query.data);
+  else if (dropped && query.status === "success") setDropped(undefined);
+  const gone = missing || (dropped !== undefined && dropped === query.data);
+  const items = gone ? [] : (query.data?.pages.flatMap((page) => page.items) ?? []);
 
   useWakeTimer([first?.wakeAt], () => void client.invalidateQueries({ queryKey: ["items"] }));
   const { refetch, fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
@@ -141,7 +146,6 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
       <Button onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetch())}>Retry</Button>
     </div>
   );
-  const refreshing = isFetching && !query.isFetchingNextPage;
   return (
     <div ref={list} data-row-menu-surface>
       <ItemFilters
@@ -160,12 +164,12 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
         {definition.limit === null ? "No limit" : `At most ${definition.limit} ${plural(definition.limit, "item")}`}
       </p>
       {/* A new visit discards any pending search. Replacing filters or search keeps the field mounted. */}
-      <ItemSearch key={entryIndex} search={search} count={missing ? 0 : first?.total} />
+      <ItemSearch key={entryIndex} search={search} count={gone ? 0 : first?.total} />
       {query.isPending ? (
         <p role="status">Loading items…</p>
       ) : query.isError && !missing && !query.data ? (
         failure
-      ) : missing || items.length === 0 ? (
+      ) : gone || items.length === 0 ? (
         <div className="space-y-2 py-4">
           <p>No items match these filters.</p>
           <Button
@@ -197,12 +201,19 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
           </ul>
           {query.isError && !missing && failure}
           {hasNextPage && (
-            // Wait for a background refresh: fetchNextPage would cancel it and append to stale pages.
             <Button
               className="mt-4"
               loading={isFetching}
               onClick={() => {
-                if (!refreshing) void fetchNextPage();
+                // Decide from the live query state, not the last render.
+                const key = itemsQuery(definition, search).queryKey;
+                // A refresh in flight must finish first: appending would use stale pages.
+                if (client.isFetching({ queryKey: key, exact: true }) > 0) return;
+                const state = client.getQueryState(key);
+                // After a failed refresh the loaded pages are stale: refresh them instead of appending.
+                if (state?.status === "error" && state.fetchMeta?.fetchMore?.direction !== "forward")
+                  void refetch({ cancelRefetch: false });
+                else void fetchNextPage({ cancelRefetch: false });
               }}
             >
               Load more
