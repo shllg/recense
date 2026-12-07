@@ -60,3 +60,26 @@ test("bad links fail before discovery and an older server gets an update message
   expect(f.stderr).toEqual(["recense: the recense server needs an update to read links.\n"]);
   expect(f.stdout).toEqual([]);
 });
+
+test("escapes a bidi override on stdout while preserving the original Markdown in JSON", async () => {
+  const f = await commandFixture(["link-read"]);
+  const reviewId = "11111111-1111-4111-8111-111111111111";
+  const markdown = "Seed\u202e plan";
+  f.setResponse(async () =>
+    Response.json({
+      reviewId,
+      linkedRevision: 1,
+      latestRevision: 1,
+      revision: 1,
+      title: "Plan",
+      spot: "topic",
+      where: { area: "writeup", section: "Seeds" },
+      markdown,
+    }),
+  );
+  expect(await run(["read", `/r/${reviewId}?tab=writeup&from=1#topic-seeds`], f.io)).toBe(0);
+  const stdout = f.stdout.join("");
+  expect(stdout).toContain("\\u202e");
+  expect(stdout).not.toContain("\u202e");
+  expect(JSON.parse(stdout).markdown).toBe(markdown);
+});

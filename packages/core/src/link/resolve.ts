@@ -2,11 +2,12 @@ import { LIMITS, type LinkRead, type RenderedBlock, unpackSpan } from "@recense/
 import { findPassage } from "../passage/passage.ts";
 import { docText } from "../place/html.ts";
 import { placeSpan } from "../place/span.ts";
+import { sectionBlockId } from "../render/block-id.ts";
 import { normalizeText } from "../render/normalize.ts";
 import { blocksToMarkdown } from "./markdown.ts";
 
 export type BlockSource = { where: LinkRead["where"]; blocks: RenderedBlock[] };
-export type LinkContent = Pick<LinkRead, "spot" | "where" | "markdown" | "revision" | "note">;
+export type LinkContent = Pick<LinkRead, "spot" | "where" | "markdown" | "revision" | "note" | "truncated">;
 
 function headingLevel(block: RenderedBlock) {
   return block.kind === "heading" ? Number(/^<h([1-6])[\s>]/.exec(block.html)?.[1]) || 0 : 0;
@@ -45,7 +46,15 @@ export function resolveLinkedBlock(
   const spot = old.block.kind === "heading" ? "section" : "paragraph";
   const sameKind = (b: RenderedBlock) => b.kind === old.block.kind && headingLevel(b) === headingLevel(old.block);
   let current = from === latest ? old : findBlock(newest, id);
-  let changed = false;
+  if (!current && old.where.area === "doc") {
+    const path = old.where.path;
+    const renamed = newest.find((source) => source.where.area === "doc" && source.where.path !== path);
+    const section = renamed?.blocks[0]?.section;
+    if (renamed && section) {
+      const suffix = id.slice(old.block.section.length + 1);
+      current = findBlock([renamed], sectionBlockId(section, suffix));
+    }
+  }
   if (!current || !sameKind(current.block)) {
     const quote = normalizeText(old.block.text)
       .slice(0, LIMITS.quoteChars)
@@ -64,23 +73,20 @@ export function resolveLinkedBlock(
       placement.status === "placed" && "blockId" in placement.location
         ? findBlock(newest, placement.location.blockId)
         : undefined;
-    changed = true;
-  } else if (from !== latest && spot === "section") {
-    changed = current.blocks.length !== old.blocks.length || current.blocks.some((b, i) => b.id !== old.blocks[i]?.id);
   }
-  const shown = current ?? old;
-  const note = !current
-    ? fallbackNote(spot, latest, from)
-    : changed
-      ? `The linked ${spot} changed since revision ${from}.`
-      : undefined;
-  return {
+  const content = (found: typeof old, revision: number): LinkContent => ({
     spot,
-    revision: current ? latest : from,
-    where: shown.where,
-    markdown: blocksToMarkdown(shown.blocks),
-    ...(note && { note }),
-  };
+    revision,
+    where: found.where,
+    markdown: blocksToMarkdown(found.blocks),
+  });
+  const originalContent = content(old, from);
+  return resolveLinkedContent(
+    from,
+    originalContent,
+    latest,
+    current && from < latest ? content(current, latest) : undefined,
+  );
 }
 
 type DocFile = { path: string; oldPath: string | null; role: string; mediaType: string };
@@ -121,5 +127,8 @@ export function resolveLinkedContent(
 ) {
   if (!original || from > latest) return;
   if (from === latest) return original;
-  return newest ?? { ...original, note: fallbackNote(original.spot, latest, from) };
+  if (!newest) return { ...original, note: fallbackNote(original.spot, latest, from) };
+  return original.markdown === newest.markdown
+    ? newest
+    : { ...newest, note: `The linked ${original.spot} changed since revision ${from}.` };
 }

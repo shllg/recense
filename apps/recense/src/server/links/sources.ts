@@ -1,26 +1,33 @@
-import { RenderedBlock, RenderedWriteup } from "@recense/contract";
 import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import type { Queries } from "../../db/client.ts";
 import { files, type revisions, topics, writeups } from "../../db/schema.ts";
 import type { BlobStore } from "../../store/blobs.ts";
-import { ApiError } from "../http/errors.ts";
+import type { WorkResult } from "../publish/work.ts";
+import type { LinkWork } from "./work.ts";
 
-export type ReadContext = { ownerId: string; q: Queries; blobs: BlobStore };
+export type ReadContext = {
+  ownerId: string;
+  q: Queries;
+  blobs: BlobStore;
+  run: (work: LinkWork) => WorkResult | Promise<WorkResult>;
+};
 export type Revision = Pick<typeof revisions.$inferSelect, "id" | "seq" | "base">;
 
-export async function blobText({ ownerId, q, blobs }: ReadContext, hash: string | null | undefined) {
-  const bytes = hash && (await blobs.get(ownerId, hash, q));
-  if (!bytes) throw new ApiError("not_found");
-  return new TextDecoder().decode(bytes);
+export async function blobBytes({ ownerId, q, blobs }: ReadContext, hash: string) {
+  const bytes = await blobs.get(ownerId, hash, q);
+  if (!bytes) return;
+  return bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer
+    : Uint8Array.from(bytes).buffer;
 }
 
-export async function readWriteup(ctx: ReadContext, revisionId: string) {
+export async function writeupBytes(ctx: ReadContext, revisionId: string) {
   const row = await ctx.q
     .select({ hash: writeups.renderedBlob })
     .from(writeups)
     .where(and(eq(writeups.ownerId, ctx.ownerId), eq(writeups.revisionId, revisionId)))
     .get();
-  return RenderedWriteup.parse(JSON.parse(await blobText(ctx, row?.hash)));
+  return row && blobBytes(ctx, row.hash);
 }
 
 export function readTopic({ q, ownerId }: ReadContext, revisionId: string, slug: string) {
@@ -56,14 +63,4 @@ export async function docIndex({ q, ownerId }: ReadContext, revision: Revision, 
     .where(and(owned, or(eq(files.path, path), renamed && inArray(files.path, renamed))))
     .orderBy(files.ord);
   return { base: revision.base, files: rows };
-}
-
-export async function docBlocks(ctx: ReadContext, doc?: { path: string; rendered: string | null }) {
-  if (!doc?.rendered) return [];
-  return [
-    {
-      where: { area: "doc" as const, path: doc.path },
-      blocks: RenderedBlock.array().parse(JSON.parse(await blobText(ctx, doc.rendered))),
-    },
-  ];
 }

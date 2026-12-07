@@ -1,10 +1,16 @@
-import { LINK_READ_MARKDOWN_BYTES, type LinkRead, type PlacementLocation, type Target } from "@recense/contract";
+import {
+  hidesWriteupBlock,
+  LINK_READ_MARKDOWN_BYTES,
+  type LinkRead,
+  type PlacementLocation,
+  type Target,
+} from "@recense/contract";
 import { type LinkContent, threadCommentMarkdown, threadTargetMarkdown } from "@recense/core";
 import { and, eq, gt } from "drizzle-orm";
 import { commentOrder } from "../../db/repo/thread-access.ts";
 import { comments, placements, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
-import { type ReadContext, type Revision, readTopic, readWriteup } from "./sources.ts";
+import { type ReadContext, type Revision, readTopic, writeupBytes } from "./sources.ts";
 
 async function threadWhere(
   ctx: ReadContext,
@@ -24,10 +30,11 @@ async function threadWhere(
     case "topic":
       return { area: "writeup", section: (await readTopic(ctx, revisionId, place.slug))?.title ?? place.slug };
     case "writeup-span": {
-      const { sections } = await readWriteup(ctx, revisionId);
-      const section = sections.find((s) => s.blocks.some((b) => b.id === place.blockId));
-      if (!section) throw new ApiError("not_found");
-      return { area: "writeup", section: section.label };
+      const bytes = await writeupBytes(ctx, revisionId);
+      if (!bytes) return { area: "review" };
+      const result = await ctx.run({ kind: "thread-section", bytes, blockId: place.blockId });
+      if (result.kind !== "thread-section") throw new ApiError("internal");
+      return result.label ? { area: "writeup", section: result.label } : { area: "review" };
     }
   }
 }
@@ -56,8 +63,14 @@ export async function readThread(
     .get();
   if (!row) throw new ApiError("not_found");
   const { thread, location } = row;
-  const where = await threadWhere(ctx, location ? newest.id : thread.createdRevisionId, location ?? thread.target);
-  let markdown = `${threadTargetMarkdown(thread.target, where)}\n\nState: ${thread.state}`;
+  const hidden =
+    (thread.target.kind === "writeup-span" && hidesWriteupBlock(thread.target.blockId)) ||
+    (location?.kind === "writeup-span" && hidesWriteupBlock(location.blockId));
+  const where = hidden
+    ? { area: "review" as const }
+    : await threadWhere(ctx, location ? newest.id : thread.createdRevisionId, location ?? thread.target);
+  const on = hidden ? "the whole review" : threadTargetMarkdown(thread.target, where, location);
+  let markdown = `${on}\n\nState: ${thread.state}`;
   // Stop loading bodies once even their UTF-16 length exceeds the UTF-8 output budget.
   let cursor = 0;
   while (markdown.length <= LINK_READ_MARKDOWN_BYTES) {
@@ -92,6 +105,6 @@ export async function readThread(
     revision: newest.seq,
     where,
     markdown,
-    ...(!location && { note: `The thread has no place in revision ${newest.seq}.` }),
+    ...(!location && { note: `The thread has no place in revision ${newest.seq}. Showing its original target.` }),
   };
 }

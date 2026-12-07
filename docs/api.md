@@ -61,12 +61,23 @@ label, or `{ area: "doc", path }`. A thread can also have `{ area: "diff", path 
 writeup sections, HTML passage text, or thread target, state and ordered comments including unsent
 comments and agent replies. Markdown is capped at 1048576 UTF-8 bytes at a code point boundary.
 A clipped result includes `truncated: true`.
+Each comment has an author line and a blockquoted body. Only reviewer comments awaiting a Send
+carry `(unsent)`. A placed thread uses its newest location. A thread targeting or placed in a
+hidden writeup section reads at review level with its quote omitted.
 
 A block must exist on the linked revision. The reader follows its ID or quote into the newest
-revision, including same-base doc renames. A plain-text `note` identifies a moved block or a
-changed section. If a spot has disappeared, the reader returns the linked revision and a note
-explaining the fallback. An unplaced thread uses its original area and a note naming the newest
-revision. A missing or foreign review returns `404 unknown_review`, a binned review returns
+revision, including same-base doc renames. Only shown writeup sections participate. A topic needs
+both a topic row and a shown section for its slug. A plain-text `note` identifies a spot whose
+Markdown changed since the linked revision. If a spot has disappeared, the reader returns the
+linked revision and a note explaining the fallback. Every HTML passage note ends with
+“Text from an HTML page can include parts the page hides.” An unplaced thread uses its original
+target and a note naming the newest revision.
+
+The server runs one link read per owner, with room for two more in the queue. Further requests
+receive `429 rate_limited`. A worker resolves rendered blocks, topics and HTML passages. Its
+ten-second processing limit returns `413 too_large`.
+
+A missing or foreign review returns `404 unknown_review`, a binned review returns
 `409 review_in_bin`, and a future revision or missing spot returns `404 not_found`. Reviewer and admin
 credentials receive `403 forbidden`. The CLI command `recense read <link>` and MCP `read_link`
 resolve the review on their configured hub, proven local server or local state directory. They

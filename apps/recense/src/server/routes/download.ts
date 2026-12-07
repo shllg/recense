@@ -51,6 +51,7 @@ import { pubStylesheet } from "../content/look.ts";
 import { downloadDocNames } from "../http/download-names.ts";
 import { ApiError } from "../http/errors.ts";
 import { DOWNLOAD_CSP } from "../http/headers.ts";
+import { ownerQueue } from "../http/owner-queue.ts";
 import { ZipWriter } from "../http/zip.ts";
 import { mediaAsset } from "../media.ts";
 import { type WorkerExecutor, workerExecutor } from "../publish/executor.ts";
@@ -60,20 +61,7 @@ import { publishMeta } from "./reviews.ts";
 
 export const DOWNLOAD_DIFF_BUDGET_MS = 20_000;
 const DOWNLOAD_DIFF_RENDER_MS = 10_000;
-// One builder per owner; waiting requests have not opened a database read yet.
-const downloadQueues = new Map<string, (() => void)[]>();
-async function acquireDownload(ownerId: string): Promise<() => void> {
-  const queue = downloadQueues.get(ownerId);
-  if (queue) {
-    if (queue.length >= 2) throw new ApiError("rate_limited", "download_busy");
-    await new Promise<void>((resolve) => queue.push(resolve));
-  } else downloadQueues.set(ownerId, []);
-  return () => {
-    const next = downloadQueues.get(ownerId)?.shift();
-    if (next) next();
-    else downloadQueues.delete(ownerId);
-  };
-}
+const acquireDownload = ownerQueue("download_busy");
 const pause = () => new Promise<void>((resolve) => setImmediate(resolve));
 const hasThreads = (threads: FileThreads): boolean =>
   threads.top.length > 0 ||

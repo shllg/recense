@@ -1,81 +1,57 @@
-import { LINK_READ_MARKDOWN_BYTES, type LinkRead, type ReviewLink } from "@recense/contract";
-import {
-  baseDocPath,
-  type LinkContent,
-  linkedDocFile,
-  linkedPassage,
-  resolveLinkedBlock,
-  resolveLinkedContent,
-  topicMarkdown,
-} from "@recense/core";
+import type { LinkRead, ReviewLink } from "@recense/contract";
+import { baseDocPath, linkedDocFile } from "@recense/core";
 import { and, desc, eq } from "drizzle-orm";
 import { requireReview } from "../../db/repo/thread-access.ts";
 import { revisions } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
-import { blobText, docBlocks, docIndex, type ReadContext, type Revision, readTopic, readWriteup } from "./sources.ts";
+import { blobBytes, docIndex, type ReadContext, type Revision, readTopic, writeupBytes } from "./sources.ts";
 import { readThread } from "./thread.ts";
+import { executeLinkWork, type LinkSource, limitMarkdown } from "./work.ts";
 
-async function writeupSources(ctx: ReadContext, revision: Revision) {
-  const { sections } = await readWriteup(ctx, revision.id);
-  return sections.map(({ blocks, label }) => ({ blocks, where: { area: "writeup" as const, section: label } }));
-}
-
-async function topicContent(ctx: ReadContext, revision: Revision, slug: string): Promise<LinkContent | undefined> {
-  const topic = await readTopic(ctx, revision.id, slug);
-  if (!topic) return;
-  const writeup = await readWriteup(ctx, revision.id);
-  return {
-    spot: "topic",
-    where: { area: "writeup", section: topic.title },
-    revision: revision.seq,
-    markdown: topicMarkdown({ ...topic, slug }, writeup),
-  };
-}
-
-async function spotContent(
-  ctx: ReadContext,
-  reviewId: string,
-  old: Revision,
-  latest: Revision,
-  { search, hash }: ReviewLink,
-) {
-  const same = old.id === latest.id;
-  const id = hash.slice(7);
-  if (search.tab === "comments") return readThread(ctx, reviewId, latest, hash.slice(8));
+async function spotContent(ctx: ReadContext, reviewId: string, old: Revision, latest: Revision, link: ReviewLink) {
+  const { search, hash } = link;
+  if (search.tab === "comments") return limitMarkdown(await readThread(ctx, reviewId, latest, hash.slice(8)));
+  let original: LinkSource | undefined;
+  let newest: LinkSource | undefined;
   if (search.tab === "writeup") {
-    if (hash.startsWith("#topic-")) {
-      const original = await topicContent(ctx, old, id);
-      if (!original || same) return original;
-      return resolveLinkedContent(old.seq, original, latest.seq, await topicContent(ctx, latest, id));
-    }
-    const original = await writeupSources(ctx, old);
-    return resolveLinkedBlock(id, old.seq, original, latest.seq, same ? original : await writeupSources(ctx, latest));
-  }
-
-  const mediaType = "span" in search ? "text/html" : "text/markdown";
-  const originalIndex = await docIndex(ctx, old, search.doc);
-  const original = linkedDocFile(originalIndex, search.doc, mediaType);
-  if (!original) return;
-  const basePath = old.base === latest.base ? baseDocPath(originalIndex.files, search.doc) : undefined;
-  const newest = same
-    ? original
-    : linkedDocFile(await docIndex(ctx, latest, search.doc, basePath), search.doc, mediaType, originalIndex);
-  if ("span" in search) {
-    const passage = async (doc: typeof newest, revision: Revision): Promise<LinkContent | undefined> => {
-      if (!doc?.source) return;
-      const markdown = linkedPassage(await blobText(ctx, doc.source), search.span);
-      if (markdown !== undefined)
-        return { spot: "passage", where: { area: "doc", path: doc.path }, revision: revision.seq, markdown };
+    const source = async (revision: Revision) => {
+      const topic = hash.startsWith("#topic-") ? await readTopic(ctx, revision.id, hash.slice(7)) : undefined;
+      if (hash.startsWith("#topic-") && !topic) return;
+      const bytes = await writeupBytes(ctx, revision.id);
+      return bytes && { bytes, topic };
     };
-    const linked = await passage(original, old);
-    if (!linked || same) return linked;
-    return resolveLinkedContent(old.seq, linked, latest.seq, await passage(newest, latest));
+    original = await source(old);
+    if (original && old.id !== latest.id) newest = await source(latest);
+  } else {
+    const mediaType = "span" in search ? "text/html" : "text/markdown";
+    const originalIndex = await docIndex(ctx, old, search.doc);
+    const doc = linkedDocFile(originalIndex, search.doc, mediaType);
+    const source = async (file: typeof doc) => {
+      const hash = "span" in search ? file?.source : file?.rendered;
+      if (!file || !hash) return;
+      const bytes = await blobBytes(ctx, hash);
+      return bytes && { path: file.path, bytes };
+    };
+    original = await source(doc);
+    if (original && old.id !== latest.id) {
+      const basePath = old.base === latest.base ? baseDocPath(originalIndex.files, search.doc) : undefined;
+      const index = await docIndex(ctx, latest, search.doc, basePath);
+      newest = await source(linkedDocFile(index, search.doc, mediaType, originalIndex));
+    }
   }
-  const sources = await docBlocks(ctx, original);
-  return resolveLinkedBlock(id, old.seq, sources, latest.seq, same ? sources : await docBlocks(ctx, newest));
+  if (!original) return;
+  const result = await ctx.run({ kind: "link-read", original, newest, link, latest: latest.seq });
+  if (result.kind !== "link-read") throw new ApiError("internal");
+  return result.content;
 }
 
-export async function readReviewLink(ctx: ReadContext, reviewId: string, link: ReviewLink): Promise<LinkRead> {
+export async function readReviewLink(
+  db: Omit<ReadContext, "run">,
+  reviewId: string,
+  link: ReviewLink,
+  run: ReadContext["run"] = executeLinkWork,
+): Promise<LinkRead> {
+  const ctx = { ...db, run };
   const { ownerId, q } = ctx;
   // This owner-wide read deliberately omits the origin restriction used by take and reply.
   const review = await requireReview(ownerId, q, reviewId, undefined, false);
@@ -94,13 +70,5 @@ export async function readReviewLink(ctx: ReadContext, reviewId: string, link: R
           .get();
   const content = old && (await spotContent(ctx, reviewId, old, latest, link));
   if (!content) throw new ApiError("not_found");
-  const result = { reviewId, title: review.title, linkedRevision: from, latestRevision: latest.seq, ...content };
-  if (Buffer.byteLength(content.markdown) <= LINK_READ_MARKDOWN_BYTES) return result;
-  const bytes = new Uint8Array(LINK_READ_MARKDOWN_BYTES);
-  const { written } = new TextEncoder().encodeInto(content.markdown, bytes);
-  return {
-    ...result,
-    markdown: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, written)),
-    truncated: true,
-  };
+  return { reviewId, title: review.title, linkedRevision: from, latestRevision: latest.seq, ...content };
 }

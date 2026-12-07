@@ -1,27 +1,31 @@
-import type { LinkRead, Outcome, RenderedWriteup, Target } from "@recense/contract";
+import type { LinkRead, Outcome, PlacementLocation, RenderedWriteup, Target } from "@recense/contract";
 import { blocksToMarkdown, codeFence } from "./markdown.ts";
 
 export function topicMarkdown(topic: { slug: string; title: string; summary: string }, { sections }: RenderedWriteup) {
   const parts = sections
     .filter((s) => s.topic === topic.slug)
     .flatMap((s) => [`## ${s.label}`, blocksToMarkdown(s.blocks)]);
+  if (!parts.length) return;
   return [`# ${topic.title}`, topic.summary, ...parts].filter(Boolean).join("\n\n");
 }
 
-export function threadTargetMarkdown(target: Target, where: LinkRead["where"]) {
-  const label = "path" in target ? target.path : where.area === "writeup" ? where.section : "the whole review";
-  if (target.kind === "lines" || target.kind === "source-lines") {
-    const side = target.kind === "lines" ? ` (${target.side})` : "";
-    return `${label}${side}, lines ${target.start}–${target.end}\n\n${codeFence(target.lines.join("\n"))}`;
+function blockquote(text: string) {
+  return text
+    .split(/\r\n|\r|\n/)
+    .map((line) => (line ? `> ${line}` : ">"))
+    .join("\n");
+}
+
+export function threadTargetMarkdown(target: Target, where: LinkRead["where"], location?: PlacementLocation | null) {
+  const place = location ?? target;
+  const label = "path" in place ? place.path : where.area === "writeup" ? where.section : "the whole review";
+  if (place.kind === "lines" || place.kind === "source-lines") {
+    const side = place.kind === "lines" ? ` (${place.side})` : "";
+    const range = `${label}${side}, lines ${place.start}–${place.end}`;
+    return "lines" in target ? `${range}\n\n${codeFence(target.lines.join("\n"))}` : range;
   }
-  return "quote" in target && target.quote
-    ? label +
-        "\n\n" +
-        target.quote
-          .split("\n")
-          .map((line) => `> ${line}`)
-          .join("\n")
-    : label;
+  const quote = "quote" in place ? place.quote : "quote" in target ? target.quote : undefined;
+  return quote ? `${label}\n\n${blockquote(quote)}` : label;
 }
 
 export function threadCommentMarkdown(comment: {
@@ -32,8 +36,10 @@ export function threadCommentMarkdown(comment: {
 }) {
   const author = comment.author === "user" ? "reviewer" : "agent";
   return (
-    [author, comment.outcome, comment.sendId === null ? "(unsent)" : null].filter(Boolean).join(" ") +
+    [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "(unsent)" : null]
+      .filter(Boolean)
+      .join(" ") +
     "\n\n" +
-    comment.body
+    blockquote(comment.body)
   );
 }

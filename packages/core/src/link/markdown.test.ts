@@ -35,3 +35,33 @@ test("numbers nested lists, quotes lines and preserves table cells", () => {
     blocksToMarkdown([block("<table><tr><th>A</th><th>B</th></tr><tr><td>1|2</td><td><em>ok</em></td></tr></table>")]),
   ).toBe("| A | B |\n| --- | --- |\n| 1\\|2 | *ok* |");
 });
+
+test("preserves checked and unchecked task list items", () => {
+  expect(
+    blocksToMarkdown([
+      block(
+        '<ul><li><input type="checkbox" checked disabled> Done</li><li><input type="checkbox" disabled> Pending</li></ul>',
+      ),
+    ]),
+  ).toBe("- [x] Done\n- [ ] Pending");
+});
+
+test.each([
+  ["# Heading", "\\# Heading"],
+  ["### Heading", "\\### Heading"],
+  ["> Quote", "\\> Quote"],
+  ["- Item", "\\- Item"],
+  ["+ Item", "\\+ Item"],
+  ["* Item", "\\* Item"],
+  ["1. Item", "1\\. Item"],
+  ["23) Item", "23\\) Item"],
+  ["===", "\\==="],
+  ["---", "\\---"],
+  ["| col |", "\\| col |"],
+])("escapes literal %s at the beginning of a paragraph or line", (text, escaped) => {
+  expect(blocksToMarkdown([block(`<p>${text}\n${text}<br>${text}</p>`)])).toBe(`${escaped}\n${escaped}  \n${escaped}`);
+});
+
+test("escapes a marker split across inline nodes and keeps a literal marker inside inline code", () => {
+  expect(blocksToMarkdown([block("<p><span>10</span>. item <code>a\n# b</code></p>")])).toBe("10\\. item `a # b`");
+});

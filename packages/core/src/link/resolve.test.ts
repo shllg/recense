@@ -1,5 +1,6 @@
 import type { RenderedBlock } from "@recense/contract";
 import { expect, test } from "vitest";
+import { renderDoc } from "../render/markdown.ts";
 import { type BlockSource, linkedDocFile, linkedPassage, resolveLinkedBlock, resolveLinkedContent } from "./resolve.ts";
 
 const block = (id: string, text: string, level = 0): RenderedBlock => ({
@@ -75,4 +76,37 @@ test("finds a unique HTML quote and falls back when a newer revision lost it", (
     note: expect.stringContaining("revision 2"),
   });
   expect(resolveLinkedContent(1, undefined, 2, undefined)).toBeUndefined();
+});
+
+test("follows the occurrence suffix of a repeated paragraph in a renamed doc", async () => {
+  const markdown = "[See plan](https://example.com/first)\n\n[See plan](https://example.com/second)";
+  const doc = async (path: string): Promise<BlockSource> => ({
+    blocks: await renderDoc(markdown, path),
+    where: { area: "doc", path },
+  });
+  const original = await doc("plan.md");
+  const renamed = await doc("growth.md");
+  const id = original.blocks[1]?.id ?? "";
+  expect(id).toMatch(/-2$/);
+  expect(resolveLinkedBlock(id, 1, [original], 2, [renamed])).toEqual({
+    revision: 2,
+    spot: "paragraph",
+    where: renamed.where,
+    markdown: "[See plan](https://example.com/second)",
+  });
+});
+
+test("compares the Markdown even when the paragraph and section keep their block IDs", () => {
+  const first = { ...para, html: '<p><a href="https://example.com/one">Some text</a></p>' };
+  const last = { ...para, html: first.html.replace("/one", "/two") };
+  for (const [id, noun] of [
+    [para.id, "paragraph"],
+    [heading.id, "section"],
+  ] as const) {
+    expect(resolveLinkedBlock(id, 1, [source(heading, first)], 2, [source(heading, last)])).toMatchObject({
+      revision: 2,
+      markdown: expect.stringContaining("/two"),
+      note: `The linked ${noun} changed since revision 1.`,
+    });
+  }
 });

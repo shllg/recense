@@ -13,8 +13,14 @@ export function codeFence(code: string, language = "") {
   return `${fence}${language}\n${code}${code.endsWith("\n") ? "" : "\n"}${fence}`;
 }
 
+function escapeBlockMarkers(text: string) {
+  return text
+    .replace(/^([ \t]*)(#{1,6}(?=[ \t]|$)|[-+](?=[ \t]|$)|=+(?=[ \t]*$)|-+(?=[ \t]*$)|\|)/gm, "$1\\$2")
+    .replace(/^([ \t]*\d{1,9})([.)])(?=[ \t]|$)/gm, "$1\\$2");
+}
+
 function literal(text: string) {
-  return text.replace(/[\\`*_[\]<>~]/g, "\\$&");
+  return escapeBlockMarkers(text.replace(/[\\`*_[\]<>~]/g, "\\$&"));
 }
 
 function elements(node: HtmlElement) {
@@ -48,7 +54,8 @@ function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
   if (/^h[1-6]$/.test(tag)) return `${"#".repeat(Number(tag[1]))} ${children()}`;
   switch (tag) {
     case "p":
-      return `\n\n${children()}\n\n`;
+      // Adjacent inline nodes can contribute different parts of the same marker.
+      return `\n\n${escapeBlockMarkers(children())}\n\n`;
     case "strong":
     case "b":
       return `**${children()}**`;
@@ -88,7 +95,7 @@ function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
       return codeFence(block.kind === "code" ? block.text : textOf(node), String(language ?? "").slice(9));
     }
     case "code": {
-      const value = textOf(node);
+      const value = textOf(node).replace(/\r\n|[\r\n]/g, " ");
       const fence = backticks(value, 1);
       const pad = /^`|`$/.test(value) || (/^ .* $/s.test(value) && value.trim()) ? " " : "";
       return fence + pad + value + pad + fence;
@@ -101,9 +108,14 @@ function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
         elements(node)
           .filter((n) => n.tagName === "li")
           .map((item) => {
-            const marker = tag === "ol" ? `${number++}. ` : "- ";
+            const listMarker = tag === "ol" ? `${number++}. ` : "- ";
+            const first = elements(item)[0];
+            const input = first?.tagName === "p" ? elements(first)[0] : first;
+            const task = input?.tagName === "input" && input.properties.type === "checkbox";
+            const marker = task ? "- " : listMarker;
+            const check = task ? (input.properties.checked ? "[x] " : "[ ] ") : "";
             const lines = child(item).trim().split("\n");
-            return marker + lines.join(`\n${" ".repeat(marker.length)}`);
+            return marker + check + lines.join(`\n${" ".repeat(marker.length)}`);
           })
           .join("\n") +
         "\n"
@@ -119,7 +131,7 @@ function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
         elements(row).map((cell) =>
           child(cell)
             .trim()
-            .replaceAll("|", "\\|")
+            .replace(/\\[\s\S]|\|/g, (match) => (match === "|" ? "\\|" : match))
             .split("\n")
             .map((line) => line.trim())
             .join(" "),

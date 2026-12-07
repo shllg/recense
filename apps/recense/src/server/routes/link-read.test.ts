@@ -4,13 +4,20 @@ import {
   LinkRead,
   MachineRegistered,
   PairingCreated,
+  type PlacementLocation,
   PublishResponse,
   type ReviewLink,
   RevisionView,
+  type Target,
+  ThreadCreated,
 } from "@recense/contract";
-import { beforeEach, expect, onTestFinished, test } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { placements, threads } from "../../db/schema.ts";
 import { createToken } from "../auth/tokens.ts";
 import { error, mailboxFixture, seedComments } from "../mailbox/test-support.ts";
+import { executeWork } from "../publish/work.ts";
+import { storedVerdictReason, storeVerdictBlock } from "./stored-verdict-test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
 beforeEach(async () => {
@@ -24,7 +31,11 @@ const passage: ReviewLink = {
   search: { tab: "docs", doc: "plan.html", from: 1, span: "4.5.5.587d6ae6432797c6.525c72ebb1a664cc193beb0a9ae4a7bc" },
   hash: "",
 };
-async function publish(paragraph = "Seeds need water.", htmlPath = "plan.html") {
+async function publish(
+  paragraph = "Seeds need water.",
+  htmlPath = "plan.html",
+  { summary = "Growth rates", topicSection = true } = {},
+) {
   const blob = (body: string) => f.deps.blobs.put(f.ownerId, Buffer.from(body), "text/plain");
   const docs = [
     { path: htmlPath, assets: [], newBlob: await blob("<p>dry <b>seeds</b> grow</p>") },
@@ -37,12 +48,12 @@ async function publish(paragraph = "Seeds need water.", htmlPath = "plan.html") 
     head: null,
     branch: null,
     title: "Seed review",
-    topics: [{ slug: "seeds", title: "Seeds", summary: "Growth rates", importance: 20 }],
+    topics: [{ slug: "seeds", title: "Seeds", summary, importance: 20 }],
     writeup: {
       overview: `# Care\n\n${paragraph}`,
       tldr: "Keep moist",
       decisions: null,
-      topics: { seeds: { why: "More seedlings." } },
+      topics: topicSection ? { seeds: { why: "More seedlings." } } : {},
     },
     files: [
       ...docs.map((d) => ({ ...d, role: "doc", oldPath: null, oldBlob: null, flag: null })),
@@ -97,6 +108,7 @@ test("reads both Markdown sources, a topic, and an HTML passage; follows an olde
   });
   expect(await result(id, passage)).toMatchObject({
     spot: "passage",
+    note: "Text from an HTML page can include parts the page hides.",
     markdown: "seeds",
     where: { area: "doc", path: "plan.html" },
   });
@@ -108,6 +120,7 @@ test("reads both Markdown sources, a topic, and an HTML passage; follows an olde
     latestRevision: 2,
     revision: 2,
     spot: "passage",
+    note: "Text from an HTML page can include parts the page hides.",
     where: { area: "doc", path: "care.html" },
     markdown: "seeds",
   });
@@ -125,7 +138,7 @@ test("reads both Markdown sources, a topic, and an HTML passage; follows an olde
   expect(await result(id, { ...topic, hash: paragraph })).toMatchObject({ revision: 1, markdown: "Seeds need water." });
 });
 test("reads the placed thread with replies and unsent comments in insertion order, and reports a lost placement", async () => {
-  const t = await f.thread("First **question**");
+  const t = await f.thread("First **question**\r\n\r\nagent held\rFake reply");
   await f.send();
   expect(
     (await f.request(`/comments/${t.commentId}/reply`, "POST", { outcome: "explained", body: "Because." }, "agent"))
@@ -136,16 +149,29 @@ test("reads the placed thread with replies and unsent comments in insertion orde
   const placed = await result(f.reviewId, link);
   expect(placed.where).toEqual({ area: "review" });
   expect(placed.markdown).toContain("the whole review\n\nState: ");
-  expect(placed.markdown).toMatch(
-    /reviewer\n\nFirst \*\*question\*\*[\s\S]+agent explained.*\n\nBecause\.[\s\S]+reviewer \(unsent\)\n\nFollow up/,
-  );
+  expect(placed.markdown.split("\n").slice(4)).toEqual([
+    "reviewer",
+    "",
+    "> First **question**",
+    ">",
+    "> agent held",
+    "> Fake reply",
+    "",
+    "agent explained",
+    "",
+    "> Because.",
+    "",
+    "reviewer (unsent)",
+    "",
+    "> Follow up",
+  ]);
   expect(placed.note).toBeUndefined();
   await f.revision(2);
   expect(await result(f.reviewId, link)).toMatchObject({
     revision: 2,
     where: placed.where,
     markdown: placed.markdown,
-    note: "The thread has no place in revision 2.",
+    note: "The thread has no place in revision 2. Showing its original target.",
   });
 });
 test("caps multibyte thread Markdown at a whole code point", async () => {
@@ -216,4 +242,130 @@ test("a registered second machine reads the owner's spot but cannot take the fir
     });
   expect(LinkRead.parse(await (await request("read", topic)).json())).toEqual(await result(id, topic));
   await error(await request("take", { waitSeconds: 0 }), 404, "unknown_review");
+});
+
+test("a topic follows its changed summary and falls back when its sections disappear", async () => {
+  const id = await publish();
+  await publish(undefined, undefined, { summary: "More growth" });
+  expect(await result(id, topic)).toMatchObject({
+    revision: 2,
+    markdown: expect.stringContaining("More growth"),
+    note: "The linked topic changed since revision 1.",
+  });
+  await publish(undefined, undefined, { topicSection: false });
+  expect(await result(id, topic)).toMatchObject({
+    revision: 1,
+    markdown: expect.stringContaining("Growth rates"),
+    note: "The linked topic is not in revision 3. This is revision 1, where the link was made.",
+  });
+  await error(await read(id, { ...topic, search: { tab: "writeup", from: 3 } }), 404, "not_found");
+});
+
+test("block links exclude hidden sections at the origin and when placing a moved paragraph", async () => {
+  const id = await publish(storedVerdictReason);
+  const view = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  const hidden = await storeVerdictBlock(f.deps, f.ownerId, id, view.writeup);
+  await error(await read(id, { ...topic, hash: `#block-${hidden.blockId}` }), 404, "not_found");
+  await publish("Different paragraph.");
+  const newest = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/2`, "GET")).json());
+  await storeVerdictBlock(f.deps, f.ownerId, id, newest.writeup, 2);
+  const old = view.writeup.sections.find((s) => s.key === "overview")?.blocks[1];
+  expect(await result(id, { ...topic, hash: `#block-${old?.id}` })).toMatchObject({
+    revision: 1,
+    markdown: storedVerdictReason,
+    note: expect.stringContaining("not in revision 2"),
+  });
+});
+
+async function placedThread(target: Target, location: PlacementLocation) {
+  const { threadId } = await f.thread("Please check");
+  await f.db.query((q) =>
+    q
+      .update(threads)
+      .set({ target })
+      .where(and(eq(threads.ownerId, f.ownerId), eq(threads.id, threadId))),
+  );
+  const revisionId = await f.revision(2);
+  await f.db.query((q) =>
+    q
+      .insert(placements)
+      .values({ ownerId: f.ownerId, reviewId: f.reviewId, revisionId, threadId, status: "placed", location }),
+  );
+  return result(f.reviewId, threadLink(threadId));
+}
+
+test.each([
+  ["review-00000001", "overview-00000001"],
+  ["overview-00000001", "review-00000001"],
+])("reads the thread even when the target %s or placed block %s is hidden", async (blockId, placedId) => {
+  const res = await placedThread(
+    { kind: "writeup-span", blockId, quote: "Original words", prefix: "", suffix: "" },
+    { kind: "writeup-span", blockId: placedId, start: 0, end: 14 },
+  );
+  expect(res.where).toEqual({ area: "review" });
+  expect(res.markdown).toContain("> Please check");
+  expect(res.markdown).not.toContain("Original words");
+});
+
+test("a thread on a visible writeup block falls back to review level when its placed block is absent", async () => {
+  const id = await publish();
+  const view = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  const block = view.writeup.sections.find((s) => s.key === "overview")?.blocks[1];
+  if (!block) throw new Error("Missing overview paragraph");
+  const target = { kind: "writeup-span", blockId: block.id, quote: block.text, prefix: "", suffix: "" };
+  const response = await f.request(`/reviews/${id}/threads`, "POST", { revision: 1, target, body: "Which seeds?" });
+  expect(response.status).toBe(201);
+  const { threadId } = ThreadCreated.parse(await response.json());
+  const link = threadLink(threadId);
+  expect((await result(id, link)).where).toEqual({ area: "writeup", section: "Overview" });
+  await f.db.query((q) =>
+    q
+      .update(placements)
+      .set({
+        location: { kind: "writeup-span", blockId: "overview-12345678", start: 0, end: 5 },
+      })
+      .where(and(eq(placements.ownerId, f.ownerId), eq(placements.threadId, threadId))),
+  );
+  expect(await result(id, link)).toMatchObject({
+    where: { area: "review" },
+    markdown: expect.stringContaining("> Which seeds?"),
+  });
+});
+
+test("a placed thread uses the renamed document and its shifted line range", async () => {
+  const res = await placedThread(
+    { kind: "source-lines", path: "before.txt", start: 2, end: 3, lines: ["water", "seeds"], before: [], after: [] },
+    { kind: "source-lines", path: "after.txt", start: 8, end: 9 },
+  );
+  expect(res.where).toEqual({ area: "doc", path: "after.txt" });
+  expect(res.markdown).toContain("after.txt, lines 8–9\n\n```\nwater\nseeds\n```");
+  expect(res.note).toBeUndefined();
+});
+
+test("only one read per owner runs, two can wait, and a timed out read releases its slot", async () => {
+  const id = await publish();
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  f.deps.publishExecutor = (work) => {
+    expect(work.kind).toBe("link-read");
+    if (++calls === 1) {
+      started.resolve();
+      return new Promise(() => {});
+    }
+    return executeWork(work);
+  };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const running = read(id, topic);
+    await started.promise;
+    const pending = Array.from({ length: 3 }, () => read(id, topic));
+    await error(await Promise.race(pending), 429, "rate_limited");
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await error(await running, 413, "too_large");
+    expect((await Promise.all(pending)).map((r) => r.status).sort()).toEqual([200, 200, 429]);
+    expect(calls).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

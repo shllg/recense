@@ -1,7 +1,7 @@
 import { LINK_READ_FEATURE, LinkRead, parseReviewUrl } from "@recense/contract";
 import type { Io } from "../../main.ts";
 import { readLinkDirect } from "../direct/index.ts";
-import { apiRequest, CliError, printJson } from "../http.ts";
+import { apiRequest, CliError, printTerminalJson } from "../http.ts";
 import { resolveTarget } from "../target.ts";
 
 export async function readLink(stateDir: string, href: string, signal?: AbortSignal): Promise<LinkRead> {
@@ -22,5 +22,5 @@ export async function readLink(stateDir: string, href: string, signal?: AbortSig
 
 export async function readCommand(stateDir: string, args: string[], io: Io) {
   if (args.length !== 1) throw new CliError("Usage: recense read <link>");
-  await printJson(io, await readLink(stateDir, args[0] ?? ""));
+  await printTerminalJson(io, await readLink(stateDir, args[0] ?? ""));
 }

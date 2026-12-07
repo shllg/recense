@@ -49,6 +49,7 @@ import {
   resectionBlocks,
   stripHtmlLook,
 } from "@recense/core";
+import { executeLinkWork, type LinkResult, type LinkWork } from "../links/work.ts";
 import { type ImageSize, imageSize } from "./image-size.ts";
 import { matchNoteQuotes, type QuoteMatch } from "./note-quotes.ts";
 import { docChangePrefix, storedSourceParts } from "./source-parts.ts";
@@ -70,6 +71,7 @@ export type ChangeDoc = {
   divergentSource?: boolean;
 };
 export type Work =
+  | LinkWork
   | { kind: "diff-counts"; old: ArrayBuffer | null; next: ArrayBuffer | null }
   | {
       kind: "diff-hunks";
@@ -157,6 +159,7 @@ export type DocMetadata = {
   colorScheme?: "light";
 };
 export type WorkResult =
+  | LinkResult
   | { kind: "diff-counts"; counts: { additions: number; deletions: number } | null }
   | { kind: "diff-hunks"; hunks: DownloadDiffHunk[] | null | "too-long" }
   | { kind: "doc-images"; references: string[]; capped: boolean }
@@ -266,6 +269,7 @@ function readImageSizes(heads: [string, ArrayBuffer][] = []) {
   return sizes;
 }
 export const executeWork: Executor = async (work) => {
+  if (work.kind === "link-read" || work.kind === "thread-section") return executeLinkWork(work);
   if (work.kind === "diff-hunks")
     return {
       kind: "diff-hunks",
