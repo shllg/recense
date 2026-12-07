@@ -31,6 +31,7 @@ import {
 import { and, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
+import { isPublishRevision } from "../../db/repo/items.ts";
 import { topicView } from "../../db/repo/reviews.ts";
 import {
   blobs,
@@ -113,6 +114,7 @@ async function revisionDownload(
     .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.seq, seq)))
     .get();
   if (!revision) throw new ApiError("not_found");
+  const isPub = isPublishRevision(revision);
   const filename = downloadFilename(review.title, seq);
   const ownedFiles = and(eq(files.ownerId, ownerId), eq(files.revisionId, revision.id));
   const selectedDocs = docIds.length
@@ -125,12 +127,10 @@ async function revisionDownload(
     : [];
   if (selectedDocs.length !== docIds.length) throw new ApiError("not_found");
   const baseDoc = <T extends { path: string }>(docs: T[]) =>
-    revision.writeupEmpty && revision.base === null
-      ? (docs.find((file) => file.path === revision.main) ?? docs[0])
-      : undefined;
+    isPub ? (docs.find((file) => file.path === revision.main) ?? docs[0]) : undefined;
   if (headOnly) {
     const docs =
-      withComments && revision.writeupEmpty && revision.base === null
+      withComments && isPub
         ? await q
             .select({ path: files.path, mediaType: files.mediaType })
             .from(files)
@@ -210,7 +210,7 @@ async function revisionDownload(
   const doc = baseDoc(docs);
   const diffRows = fileRows.filter((file) => file.role === "diff");
   const diffFiles: DownloadDiffFile[] | undefined =
-    withDiff && !(revision.writeupEmpty && revision.base === null)
+    withDiff && !isPub
       ? diffRows.map((file) => ({
           path: file.path,
           oldPath: file.oldPath,

@@ -35,6 +35,7 @@ import { eventRoutes } from "./routes/events.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { groupRoutes } from "./routes/groups.ts";
 import { importRoutes } from "./routes/import.ts";
+import { itemRoutes } from "./routes/items.ts";
 import { lifecycleRoutes } from "./routes/lifecycle.ts";
 import { linkReadRoutes } from "./routes/link-read.ts";
 import { machineRoutes } from "./routes/machines.ts";
@@ -95,6 +96,8 @@ export const ENDPOINTS = [
   { method: "POST", path: "/api/v1/publish", scope: "publish" },
   { method: "POST", path: "/api/v1/import", scope: "publish" },
   { method: "GET", path: "/api/v1/agent/reviews", scope: "publish" },
+  { method: "GET", path: "/api/v1/item-kinds", scope: "read" },
+  { method: "POST", path: "/api/v1/items/query", scope: "read" },
   { method: "GET", path: "/api/v1/tags", scope: "read" },
   { method: "POST", path: "/api/v1/tags", scope: "send" },
   { method: "PATCH", path: "/api/v1/tags/:id", scope: "send" },
@@ -181,7 +184,9 @@ export function createApp(deps: AppDeps) {
       ? LIMITS.publishJsonBytes
       : ["/api/v1/session", "/api/v1/machines"].includes(c.req.path)
         ? LIMITS.publicJsonBytes
-        : LIMITS.requestJsonBytes;
+        : c.req.path === "/api/v1/items/query"
+          ? LIMITS.itemQueryRequestBytes
+          : LIMITS.requestJsonBytes;
     if (json) checkContentLength(c, limit);
     if (blobUpload) checkContentLength(c, LIMITS.assetBytes);
     if (endpoint?.scope !== "public") {
@@ -229,6 +234,7 @@ export function createApp(deps: AppDeps) {
   linkReadRoutes(app, deps);
 
   downloadRoutes(app, deps);
+  itemRoutes(app, deps);
   lifecycleRoutes(app, deps);
   doneRoutes(app, deps);
   groupRoutes(app, deps);
