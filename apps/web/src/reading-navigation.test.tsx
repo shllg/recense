@@ -4865,6 +4865,24 @@ test.each([390, 1280])("a thread link opens its diff card and keeps its origin a
   await copyThreadLink(card, 2);
 });
 
+test.each([1280, 390])("a linked topic with a hidden writeup section opens its diff card at %i px", async (pixels) => {
+  width = pixels;
+  const target = { kind: "topic", slug: "seed" } as const;
+  currentRevision.main = null;
+  currentRevision.writeupEmpty = true;
+  currentRevision.writeup.sections = [{ key: "t-seed-body", label: "Plant a seed", topic: "seed", blocks: [] }];
+  currentRevision.threads = [{ ...placedWriteupThread(), target, placement: { status: "placed", location: target } }];
+  loaded.resolve();
+
+  const { history } = mount(threadLink);
+  const pane = await screen.findByTestId("diff-pane");
+  await waitFor(() => {
+    expect(history.location.hash).toBe(`#diff-thread-${id}`);
+    expect(pane.hidden).toBe(false);
+    expect(pane.querySelector(`#diff-thread-${id}[data-jump]`)).toBeTruthy();
+  });
+});
+
 test.each([1280, 390])(
   "a linked topic without a writeup section or diff stays in Comments at %i px",
   async (pixels) => {

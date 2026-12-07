@@ -12,7 +12,13 @@ export interface ThreadPlace {
   threads: ThreadView[];
 }
 
-export function writtenTopicSlugs(topics: Input["topics"], writeup: Input["writeup"]) {
+export function writtenTopicSlugs({
+  topics,
+  writeup,
+  writeupEmpty,
+  main,
+}: Pick<RevisionView, "topics" | "writeup" | "writeupEmpty" | "main">) {
+  if (writeupEmpty && main !== "writeup") return new Set<string>();
   return new Set(
     rankedTopics(topics)
       .filter(({ topic }) => writeup.sections.some((section) => section.topic === topic.slug))

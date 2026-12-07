@@ -16,6 +16,8 @@ export function ThreadList({
   changedBlocks,
   topics = [],
   writeup = { sections: [] },
+  writeupEmpty = false,
+  main = null,
   docs = [],
   files = [],
   search = {},
@@ -29,6 +31,8 @@ export function ThreadList({
   changedBlocks: RevisionView["changedBlocks"];
   topics?: RevisionView["topics"];
   writeup?: RevisionView["writeup"];
+  writeupEmpty?: boolean;
+  main?: RevisionView["main"];
   docs?: RevisionView["docs"];
   files?: RevisionView["files"];
   search?: ReviewSearch;
@@ -50,7 +54,7 @@ export function ThreadList({
   const placeOptions = {
     phone,
     hasDiff: files.some((file) => file.role === "diff"),
-    writtenTopics: writtenTopicSlugs(topics, writeup),
+    writtenTopics: writtenTopicSlugs({ topics, writeup, writeupEmpty, main }),
   };
   const props = { reviewId, revision, changedBlocks, topics, surface: "comments" as const };
   return (

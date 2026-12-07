@@ -194,6 +194,8 @@ function Reading({
       <ThreadList
         {...props}
         writeup={revision.writeup}
+        writeupEmpty={revision.writeupEmpty}
+        main={revision.main}
         docs={revision.docs}
         files={revision.files}
         search={search}
@@ -868,7 +870,7 @@ function LoadedReview({
         const destination = threadPlaceDestination(thread, search, {
           phone: layout === "phone",
           hasDiff: diffFiles.length > 0,
-          writtenTopics: writtenTopicSlugs(revision.topics, revision.writeup),
+          writtenTopics: writtenTopicSlugs(revision),
         });
         if (destination) {
           const next = { ...destination.search, from: search.from };

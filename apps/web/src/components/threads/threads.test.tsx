@@ -724,6 +724,20 @@ test.each([false, true])(
     }
   },
 );
+const gardenDiffFile: RevisionView["files"][number] = {
+  id,
+  path: "garden.ts",
+  oldPath: null,
+  role: "diff",
+  topic: "garden",
+  order: 0,
+  status: "added",
+  mediaType: "text/plain",
+  flag: null,
+  hasOld: false,
+  hasNew: true,
+};
+
 test.each([false, true].flatMap((phone) => (["title", undefined] as const).map((part) => ({ phone, part }))))(
   "only ranked written topics link to writeup cards (phone=$phone, part=$part)",
   ({ phone, part }) => {
@@ -745,21 +759,7 @@ test.each([false, true].flatMap((phone) => (["title", undefined] as const).map((
           { slug: "garden", title: "Garden", importance: 1, summary: "" },
         ]}
         writeup={{ sections: slugs.map((slug) => ({ key: `t-${slug}-body`, label: slug, topic: slug, blocks: [] })) }}
-        files={[
-          {
-            id,
-            path: "garden.ts",
-            oldPath: null,
-            role: "diff",
-            topic: "garden",
-            order: 0,
-            status: "added",
-            mediaType: "text/plain",
-            flag: null,
-            hasOld: false,
-            hasNew: true,
-          },
-        ]}
+        files={[gardenDiffFile]}
         search={{ rev: 2, tab: "comments" }}
         phone={phone}
         onResume={() => {}}
@@ -779,6 +779,32 @@ test.each([false, true].flatMap((phone) => (["title", undefined] as const).map((
     }
   },
 );
+
+test.each([
+  [null, `diff#diff-thread-${id}`],
+  ["writeup", `writeup#thread-${id}`],
+])("Show in place for a topic in an empty writeup uses the visible card when main is %s", (main, destination) => {
+  const target = { kind: "topic", slug: "garden" } as const;
+  mount(
+    <ThreadList
+      reviewId={id}
+      revision={2}
+      threads={[{ ...base, target, placement: { status: "placed", location: target } }]}
+      changedBlocks={[]}
+      main={main}
+      writeupEmpty
+      topics={[{ slug: "garden", title: "Garden", importance: 1, summary: "" }]}
+      writeup={{ sections: [{ key: "t-garden-body", topic: "garden", label: "Garden", blocks: [] }] }}
+      files={[gardenDiffFile]}
+      search={{ rev: 2, tab: "comments" }}
+      phone
+      onResume={() => {}}
+    />,
+  );
+  expect(screen.getByRole("link", { name: "Show in place" }).getAttribute("href")).toBe(
+    `/r/${id}?rev=2&tab=${destination}`,
+  );
+});
 
 test("Comments group headings and collapsed span quotes render hostile input verbatim as text", () => {
   const docPath = "<img src=x onerror=alert(1)>.md";
