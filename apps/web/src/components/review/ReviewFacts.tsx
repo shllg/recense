@@ -14,6 +14,7 @@ import {
 import { Fragment, type ReactNode } from "react";
 import { plural } from "../../lib/count.ts";
 import { reviewLineTotals } from "../../lib/diff-totals.ts";
+import { itemsTagLinkProps } from "../../lib/item-query-url.ts";
 import { sharedDiffFolder } from "../../lib/writeup-area.ts";
 import { usesOpeningCard } from "../../lib/writeup-facts.ts";
 import { LineTotals } from "../diff/LineTotals.tsx";
@@ -238,7 +239,14 @@ export function ReviewFacts({
     Tags: review.tags.length > 0 && (
       <span>
         {!details && "Tags: "}
-        {review.tags.map((tag) => tag.name).join(", ")}
+        {review.tags.map((tag, index) => (
+          <Fragment key={tag.id}>
+            {index > 0 && ", "}
+            <Link {...itemsTagLinkProps(tag)}>
+              <bdi>{tag.name}</bdi>
+            </Link>
+          </Fragment>
+        ))}
       </span>
     ),
   };

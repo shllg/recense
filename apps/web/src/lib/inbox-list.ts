@@ -1,16 +1,20 @@
-import { type InboxItem, type InboxListGroup, matchItemFields } from "@recense/contract";
+import { type InboxItem, type InboxListGroup, ITEM_KINDS, type ItemKindKey, matchItemFields } from "@recense/contract";
 
-export type InboxKind = "" | "review" | "publish";
+export type InboxKind = "" | ItemKindKey;
 export const inboxKindOptions = [
-  { value: "", label: "All" },
-  { value: "review", label: "Reviews" },
-  { value: "publish", label: "Pubs" },
+  { value: "" as const, label: "All" },
+  ...ITEM_KINDS.map(({ key, pluralLabel }) => ({ value: key, label: pluralLabel })),
 ];
+
+export function isInboxKind(value: string | null): value is InboxKind {
+  return inboxKindOptions.some((option) => option.value === value);
+}
+
 export const inboxKindKey = "recense:inbox-kind";
 export function readInboxKind(): InboxKind {
   try {
     const stored = localStorage.getItem(inboxKindKey);
-    return stored === "review" || stored === "publish" ? stored : "";
+    return isInboxKind(stored) ? stored : "";
   } catch {
     return "";
   }

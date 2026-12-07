@@ -1,4 +1,4 @@
-import { DoneQuery, ItemQueryDefinition, LIMITS } from "@recense/contract";
+import { DoneQuery, ItemQueryDefinition, type ItemTag, LIMITS } from "@recense/contract";
 import type { HistoryState } from "@tanstack/react-router";
 
 export const allItems: ItemQueryDefinition = { version: 1, sort: "updated", limit: null };
@@ -39,13 +39,32 @@ export function decodeItemFilters(hash: string): ItemQueryDefinition | null {
   }
 }
 
+function itemsTagDestination(tagId: string) {
+  return {
+    to: "/items" as const,
+    hash: encodeItemFilters({ ...allItems, where: { field: "tag", op: "is", values: [tagId] } }),
+  };
+}
+
 export function itemsTagUrl(tagId: string) {
-  return `/items#${encodeItemFilters({ ...allItems, where: { field: "tag", op: "is", values: [tagId] } })}`;
+  const { to, hash } = itemsTagDestination(tagId);
+  return `${to}#${hash}`;
+}
+
+export function itemsTagLinkProps(tag: ItemTag) {
+  return {
+    ...itemsTagDestination(tag.id),
+    "aria-label": `Show items tagged ${tag.name}`,
+    activeOptions: { includeHash: true, exact: true },
+    // A tag on its own filtered list still pushes an entry when the URL is identical.
+    state: (previous: HistoryState) => ({ tagVisit: (previous.tagVisit ?? 0) + 1 }),
+  };
 }
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
     itemsOrigin?: string;
+    tagVisit?: number;
   }
 }
 

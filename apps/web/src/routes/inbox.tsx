@@ -27,6 +27,7 @@ import {
   inboxKindOptions,
   inboxSections,
   inboxSequence,
+  isInboxKind,
   jumpRows,
   readInboxKind,
   sectionOpen,
@@ -145,9 +146,10 @@ export function Inbox({
       onOpen?.();
     } else {
       const links = [...(root.current?.querySelectorAll<HTMLAnchorElement>("a[data-inbox-row]") ?? [])];
+      const focusedRow = document.activeElement?.closest("li")?.querySelector<HTMLAnchorElement>("a[data-inbox-row]");
       const index = adjacentInboxRow(
         links.map((link) => link.dataset.inboxRow ?? ""),
-        links.findIndex((link) => link === document.activeElement),
+        focusedRow ? links.indexOf(focusedRow) : -1,
         delta,
       );
       const link = links[index];
@@ -162,7 +164,8 @@ export function Inbox({
   useShortcut(
     "inbox.filter",
     () => {
-      setKind(kind === "" ? "review" : kind === "review" ? "publish" : "");
+      const index = inboxKindOptions.findIndex((option) => option.value === kind);
+      setKind(inboxKindOptions[index + 1]?.value ?? "");
       return true;
     },
     { enabled: items.length > 0, priority: 10 },
@@ -227,7 +230,7 @@ export function Inbox({
               className={compact ? "w-full [&>button]:flex-1 [&>button]:justify-center" : "max-w-full shrink-0"}
               value={kind}
               onChange={(value) => {
-                if (value === "" || value === "review" || value === "publish") setKind(value);
+                if (isInboxKind(value)) setKind(value);
               }}
               options={inboxKindOptions}
             />

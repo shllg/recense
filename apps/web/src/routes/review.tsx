@@ -1,4 +1,4 @@
-import { type ReviewView, type RevisionView, reviewDownloadPath } from "@recense/contract";
+import { itemKind, type ReviewView, type RevisionView, reviewDownloadPath } from "@recense/contract";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { FileDown, Info, MessageSquarePlus, X } from "lucide-react";
@@ -417,8 +417,13 @@ function LoadedReview({
   const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<{ panel: "details" | "download"; origin?: MenuOrigin } | null>(null);
+  // The item's kind describes its newest revision. Older revisions carry their own shape.
+  const downloadableDiff =
+    !!revision &&
+    downloadHasDiff(revision) &&
+    (revision.seq !== review.newestRevision || itemKind(review.kind).capabilities.diff);
   const openDownload =
-    revision && (downloadDocChoices(revision).length > 0 || downloadHasComments(revision) || downloadHasDiff(revision))
+    revision && (downloadDocChoices(revision).length > 0 || downloadHasComments(revision) || downloadableDiff)
       ? (origin?: MenuOrigin) => setDialog({ panel: "download", origin })
       : undefined;
   const diffFiles = revision?.files.filter((file) => file.role === "diff") ?? [];
@@ -1045,6 +1050,7 @@ function LoadedReview({
           key={`${review.id}:${seq}`}
           reviewId={review.id}
           revision={revision}
+          hasDiff={downloadableDiff}
           open={dialog?.panel === "download"}
           origin={dialog?.origin}
           onOpenChange={(open) => !open && setDialog(null)}

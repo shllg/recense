@@ -212,7 +212,8 @@ test("tags end the facts and the phone context row", () => {
   );
   desktop.unmount();
   mount({ metadata, phone: true });
-  expect(screen.getByText("Tags: evening +2")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Show items tagged evening" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "2 more tags" }).textContent).toBe("+2");
 });
 test("phone keeps a focusable level-one heading with one full-title button and an ellipsis span", () => {
   const { titleRef, rerenderTitle } = mount({ phone: true, title: longTitle });

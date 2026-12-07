@@ -75,6 +75,7 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const inbox = useQuery(inboxQuery());
   const layout = useLayout();
   const navigate = useNavigate({ from: "/items" });
+  const entryIndex = useLocation({ select: (location) => location.state.__TSR_index });
   const list = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
   const first = query.data?.pages[0];
@@ -124,7 +125,8 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
         {definition.sort === "created" ? "Recently created" : "Recently updated"} ·{" "}
         {definition.limit === null ? "No limit" : `At most ${definition.limit} ${plural(definition.limit, "item")}`}
       </p>
-      <ItemSearch search={search} count={missing ? 0 : query.isError ? undefined : first?.total} />
+      {/* A new visit discards any pending search. Replacing filters or search keeps the field mounted. */}
+      <ItemSearch key={entryIndex} search={search} count={missing ? 0 : query.isError ? undefined : first?.total} />
       {query.isPending ? (
         <p role="status">Loading items…</p>
       ) : query.isError && !missing ? (

@@ -9,6 +9,7 @@ import type { DiffCounts } from "../diff/presentation.ts";
 import { AgentStatus, agentStatusOf } from "../status/AgentStatus.tsx";
 import { OriginBadge } from "../status/OriginBadge.tsx";
 import { SnoozeBadge, StateBadge } from "../status/StateBadge.tsx";
+import { TagLinks } from "../TagLinks.tsx";
 import { Banner } from "../ui/Banner.tsx";
 import { CopyTextMenu } from "../ui/CopyTextMenu.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -190,8 +191,7 @@ function PhoneHeader({
         <>
           {separator}
           <span className={metaItem}>
-            Tags: {review.tags[0].name}
-            {review.tags.length > 1 && ` +${review.tags.length - 1}`}
+            Tags: <TagLinks tags={review.tags} limit={1} />
           </span>
         </>
       )}

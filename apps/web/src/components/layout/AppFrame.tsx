@@ -7,6 +7,7 @@ import {
   FileDown,
   Inbox,
   Link as LinkIcon,
+  List,
   MessageSquarePlus,
   QrCode,
   RefreshCw,
@@ -96,6 +97,7 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
       "Could not copy the link. Copy it from the address bar.",
     );
   };
+  const items: MenuItem = { label: "Items", icon: List, asChild: true, children: <Link to="/items">Items</Link> };
   const devices: MenuItem = {
     label: "Devices",
     icon: Smartphone,
@@ -181,6 +183,7 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
           : []),
         { separator: true },
         { label: "Inbox", icon: Inbox, asChild: true, children: <Link to="/">Inbox</Link> },
+        items,
         devices,
         settings,
       ]
@@ -193,6 +196,7 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
           opensDialog: true,
           onSelect: () => void runShortcut("palette.open"),
         },
+        items,
         devices,
         settings,
         {

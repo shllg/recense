@@ -107,7 +107,24 @@ beforeEach(() => {
         writeupEmpty: false,
         topics: [],
         files: [],
-        writeup: { sections: [] },
+        writeup: {
+          sections: [
+            {
+              key: "overview",
+              label: "Overview",
+              topic: null,
+              blocks: [
+                {
+                  id: "overview-12345678",
+                  section: "overview",
+                  kind: "paragraph",
+                  text: "Parcel notes",
+                  html: "<p>Parcel notes</p>",
+                },
+              ],
+            },
+          ],
+        },
         docs: [],
         threads: [],
         changedBlocks: [],
@@ -130,6 +147,71 @@ function mount(path = url) {
 }
 const button = (name: string) => screen.getByRole("button", { name });
 const findRow = (n: number) => screen.findByRole("link", { name: new RegExp(`Parcel note ${n}`) });
+
+test.each(["/", "/items?search=Parcel"])(
+  "a row tag on %s pushes a tag-only list, independently of opening the review",
+  async (path) => {
+    const { history } = mount(path);
+    const review = await findRow(path === "/" ? 8 : 1);
+    const li = review.closest("li");
+    if (!li) throw new Error("Missing row");
+    const tagLink = within(li).getByRole("link", { name: "Show items tagged evening" });
+    expect(review.contains(tagLink)).toBe(false);
+    expect(tagLink.getAttribute("href")).toBe(url);
+    fireEvent.click(tagLink);
+    await screen.findByRole("button", { name: "Tag is evening" });
+    expect(history.location.href).toBe(url);
+    expect(history.length).toBe(2);
+    expect(requests.at(-1)).toEqual({ definition });
+    expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith("/api/v1/reviews/"))).toBe(false);
+    act(() => history.back());
+    await waitFor(() => expect(history.location.href).toBe(path));
+    fireEvent.click(await findRow(path === "/" ? 8 : 1));
+    await screen.findByRole("heading", { name: path === "/" ? "Parcel note 8" : "Parcel note 1", level: 1 });
+  },
+);
+
+test("following the current tag pushes an entry and discards a pending search", async () => {
+  const { history } = mount();
+  await findRow(1);
+  const [link] = screen.getAllByRole("link", { name: "Show items tagged evening" });
+  if (!link) throw new Error("Missing tag link");
+  const search = screen.getByRole("searchbox", { name: "Search items" });
+  fireEvent.change(search, { target: { value: "unfinished search" } });
+  fireEvent.click(link);
+  await waitFor(() => expect(history.length).toBe(2));
+  expect(history.location.href).toBe(url);
+  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search items" }).value).toBe("");
+});
+
+test.each(["settings", "facts", "details"] as const)("the %s tag opens its filtered Items page", async (entry) => {
+  const { history } = mount(entry === "settings" ? "/settings" : `/r/${id(8)}`);
+  if (entry === "details") {
+    fireEvent.keyDown(await screen.findByRole("button", { name: "More review actions" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Review details…" }));
+  }
+  const scope =
+    entry === "settings"
+      ? await screen.findByRole("region", { name: "Tags" })
+      : entry === "details"
+        ? await screen.findByRole("alertdialog", { name: "Review details" })
+        : await screen.findByRole("region", { name: "Review facts" });
+  fireEvent.click(await within(scope).findByRole("link", { name: "Show items tagged evening" }));
+  await screen.findByRole("button", { name: "Tag is evening" });
+  expect(history.location.href).toBe(url);
+  expect(requests.at(-1)).toEqual({ definition });
+});
+
+test.each(["/", `/r/${id(8)}`])("the phone More menu opens Items from %s", async (path) => {
+  width = 390;
+  const { history } = mount(path);
+  await screen.findByRole("heading", { name: path === "/" ? "Inbox" : "Parcel note 8", level: 1 });
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Items" }));
+  await findRow(1);
+  expect(history.location.href).toBe("/items");
+  expect(requests).toEqual([{ definition: allItems }]);
+});
 
 test("a shared filter restores its definition, list, count and cursor", async () => {
   const first = mount();
