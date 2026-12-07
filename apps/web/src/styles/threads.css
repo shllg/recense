@@ -146,6 +146,12 @@
       min-width: var(--touch-min);
     }
   }
+  @media (any-pointer: coarse) {
+    .em-thread__head :is(button, a[aria-label]) {
+      min-width: var(--touch-min);
+      min-height: var(--touch-min);
+    }
+  }
   .em-card__target {
     flex: 1;
     min-width: 0;
