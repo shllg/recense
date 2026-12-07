@@ -532,3 +532,104 @@ test("returning after garbage collection reloads the remembered pages before res
     timer.mockRestore();
   }
 });
+
+test("Load more waits for a refresh in flight and then loads from the fresh pages", async () => {
+  mount();
+  await findRow(1);
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fetchMock.mockImplementation(async (input, init) => {
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as ItemQueryRequest) : null;
+    if (String(input) === "/api/v1/items/query" && !body?.cursor) await held;
+    return base(input, init);
+  });
+  items = [row(1), row(3), row(4)];
+  act(() => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(button("Load more").getAttribute("aria-busy")).toBe("true"));
+  const calls = requests.length;
+  fireEvent.click(button("Load more"));
+  expect(requests).toHaveLength(calls);
+  release();
+  await waitFor(() => expect(button("Load more").getAttribute("aria-busy")).not.toBe("true"));
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+  fireEvent.click(button("Load more"));
+  await findRow(4);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+});
+
+test("a failed Load more keeps the rows and shows the failure beside them", async () => {
+  mount();
+  await findRow(1);
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  fetchMock.mockImplementation(async (input, init) => {
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as ItemQueryRequest) : null;
+    if (String(input) === "/api/v1/items/query" && body?.cursor)
+      return Response.json({ error: { code: "server_error", message: "Unavailable" } }, { status: 500 });
+    return base(input, init);
+  });
+  const first = await findRow(1);
+  first.focus();
+  fireEvent.click(button("Load more"));
+  await screen.findByRole("alert");
+  expect(screen.getByRole("alert").textContent).toBe("Could not load items.");
+  expect(screen.getByRole("link", { name: /Parcel note 1/ })).toBe(first);
+  expect(document.activeElement).toBe(first);
+  expect(screen.getByRole("link", { name: /Parcel note 2/ })).toBeTruthy();
+  fetchMock.mockImplementation(base);
+  fireEvent.click(button("Retry"));
+  await findRow(4);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a failed background refresh keeps the loaded rows", async () => {
+  mount();
+  await findRow(1);
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  fetchMock.mockImplementation(async (input, init) =>
+    String(input) === "/api/v1/items/query"
+      ? Response.json({ error: { code: "server_error", message: "Unavailable" } }, { status: 500 })
+      : base(input, init),
+  );
+  act(() => window.dispatchEvent(new Event("focus")));
+  await screen.findByRole("alert");
+  expect(screen.getByRole("link", { name: /Parcel note 1/ })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Parcel note 2/ })).toBeTruthy();
+});
+
+test("a fresh visit to the same Items URL starts at the top and Back restores its own entry", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  const fourth = await findRow(4);
+  screen.getByRole("main").scrollTop = 320;
+  fireEvent.click(fourth);
+  await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
+  act(() => history.back());
+  const restored = await findRow(4);
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(screen.getByRole("main").scrollTop).toBe(320);
+  const [tagLink] = screen.getAllByRole("link", { name: "Show items tagged evening" });
+  if (!tagLink) throw new Error("Missing tag link");
+  fireEvent.click(tagLink);
+  await waitFor(() => expect(history.length).toBe(2));
+  await findRow(1);
+  expect(screen.getByRole("main").scrollTop).toBe(0);
+  expect(document.activeElement).not.toBe(await findRow(1));
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("tag links and the way back keep a 40 px touch target on coarse pointers", async () => {
+  mount();
+  const link = (await screen.findAllByRole("link", { name: "Show items tagged evening" }))[0];
+  expect(link?.className).toContain("[@media(pointer:coarse)]:min-h-10");
+  expect(link?.className).toContain("[@media(pointer:coarse)]:min-w-10");
+  fireEvent.click(await findRow(1));
+  const back = await screen.findByRole("link", { name: "Back to items" });
+  expect(back.className).toContain("[@media(pointer:coarse)]:min-h-10");
+});

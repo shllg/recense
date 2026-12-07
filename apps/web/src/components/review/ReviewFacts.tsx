@@ -21,6 +21,7 @@ import { LineTotals } from "../diff/LineTotals.tsx";
 import type { DiffCounts } from "../diff/presentation.ts";
 import { OriginBadge } from "../status/OriginBadge.tsx";
 import { StateBadge, stateLabel } from "../status/StateBadge.tsx";
+import { tagTouchTarget } from "../TagLinks.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { Menu } from "../ui/Menu.tsx";
 
@@ -242,7 +243,7 @@ export function ReviewFacts({
         {review.tags.map((tag, index) => (
           <Fragment key={tag.id}>
             {index > 0 && ", "}
-            <Link {...itemsTagLinkProps(tag)}>
+            <Link {...itemsTagLinkProps(tag)} className={tagTouchTarget}>
               <bdi>{tag.name}</bdi>
             </Link>
           </Fragment>

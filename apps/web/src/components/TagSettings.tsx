@@ -7,6 +7,7 @@ import { ApiError } from "../api/client.ts";
 import { mutationMessage, useDeleteTag, useRenameTag } from "../api/mutations.ts";
 import { plural } from "../lib/count.ts";
 import { itemsTagLinkProps } from "../lib/item-query-url.ts";
+import { tagTouchTarget } from "./TagLinks.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Dialog } from "./ui/Dialog.tsx";
 import { Icon } from "./ui/Icon.tsx";
@@ -23,7 +24,7 @@ function TagRow({ tag, open }: { tag: TagView; open: (action: TagAction) => void
     <li className="flex items-center gap-2 py-1 text-14">
       <Icon icon={Tag} size={14} />
       <span className="min-w-0 flex-1 wrap-anywhere">
-        <Link {...itemsTagLinkProps(tag)}>
+        <Link {...itemsTagLinkProps(tag)} className={tagTouchTarget}>
           <bdi>{tag.name}</bdi>
         </Link>
       </span>

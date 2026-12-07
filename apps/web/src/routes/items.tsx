@@ -20,7 +20,10 @@ import { useWakeTimer } from "../lib/wake-timer.ts";
 type Position = { top: number; row: string; pages: number };
 // Limit automatic recovery to the largest bounded view (10,000 rows).
 const maxRestorePages = Math.ceil(LIMITS.itemQueryMaxItems / LIMITS.itemQueryPage);
-const positions = new WeakMap<QueryClient, Map<string, Position>>();
+// A position belongs to one history entry (its key), never to a URL: a fresh visit to the same URL starts at the top.
+// `latest` maps an Items URL to the entry last left for a review, so "Back to items" (a new entry) can find it.
+type Store = { byEntry: Map<string, Position>; latest: Map<string, string> };
+const positions = new WeakMap<QueryClient, Store>();
 
 function BrokenLink() {
   return (
@@ -79,6 +82,8 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const layout = useLayout();
   const navigate = useNavigate({ from: "/items" });
   const entryIndex = useLocation({ select: (location) => location.state.__TSR_index });
+  const entryKey = useLocation({ select: (location) => location.state.__TSR_key }) ?? href;
+  const returning = useLocation({ select: (location) => location.state.itemsReturn === true });
   const list = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
   const first = query.data?.pages[0];
@@ -102,32 +107,46 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   }, [refetch]);
   useLayoutEffect(() => {
     if (!first || restored.current) return;
-    const saved = positions.get(client)?.get(href);
+    const store = positions.get(client);
+    const saved =
+      returning && !store?.byEntry.has(entryKey)
+        ? store?.byEntry.get(store.latest.get(href) ?? "")
+        : store?.byEntry.get(entryKey);
     if (saved && pages < Math.min(saved.pages, maxRestorePages) && hasNextPage) {
       if (!isFetching && !isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
       return;
     }
     restored.current = true;
     const scroller = list.current?.closest("main");
-    if (scroller && saved) {
-      scroller.scrollTop = saved.top;
-      scroller
-        .querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(saved.row)}"]`)
-        ?.focus({ preventScroll: true });
+    if (scroller) {
+      scroller.scrollTop = saved?.top ?? 0;
+      if (saved)
+        scroller
+          .querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(saved.row)}"]`)
+          ?.focus({ preventScroll: true });
     }
-  }, [client, first, href, pages, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
+  }, [client, entryKey, returning, first, href, pages, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
   const remember = (row: string) => {
     let store = positions.get(client);
     if (!store) {
-      store = new Map();
+      store = { byEntry: new Map(), latest: new Map() };
       positions.set(client, store);
     }
-    store.set(href, { top: list.current?.closest("main")?.scrollTop ?? 0, row, pages });
+    store.latest.set(href, entryKey);
+    store.byEntry.set(entryKey, { top: list.current?.closest("main")?.scrollTop ?? 0, row, pages });
   };
   if (broken) return <BrokenLink />;
   const change = (next: ItemQueryDefinition) =>
     navigate({ hash: encodeItemFilters(next), search: true, replace: true, resetScroll: false });
   const now = Date.now();
+  // A failed refetch or "Load more" keeps the rows, the scroll position and the focused row; the failure sits beside them.
+  const failure = (
+    <div className="space-y-2 py-4">
+      <p role="alert">Could not load items.</p>
+      <Button onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetch())}>Retry</Button>
+    </div>
+  );
+  const refreshing = isFetching && !query.isFetchingNextPage;
   return (
     <div ref={list} data-row-menu-surface>
       <ItemFilters
@@ -146,22 +165,24 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
         {definition.limit === null ? "No limit" : `At most ${definition.limit} ${plural(definition.limit, "item")}`}
       </p>
       {/* A new visit discards any pending search. Replacing filters or search keeps the field mounted. */}
-      <ItemSearch key={entryIndex} search={search} count={missing ? 0 : query.isError ? undefined : first?.total} />
+      <ItemSearch key={entryIndex} search={search} count={missing ? 0 : first?.total} />
       {query.isPending ? (
         <p role="status">Loading items…</p>
-      ) : query.isError && !missing ? (
-        <div className="space-y-2 py-4">
-          <p role="alert">Could not load items.</p>
-          <Button onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>
-            Retry
-          </Button>
-        </div>
+      ) : query.isError && !missing && !query.data ? (
+        failure
       ) : missing || items.length === 0 ? (
         <div className="space-y-2 py-4">
           <p>No items match these filters.</p>
-          <Button onClick={() => void navigate({ to: "/items", search: {}, hash: "", replace: true })}>
+          <Button
+            onClick={() => {
+              // Clearing starts a fresh list: top of the page, no old row.
+              list.current?.closest("main")?.scrollTo({ top: 0 });
+              void navigate({ to: "/items", search: {}, hash: "", replace: true });
+            }}
+          >
             Clear filters
           </Button>
+          {query.isError && !missing && failure}
         </div>
       ) : (
         <RowMenuProvider items={items}>
@@ -179,8 +200,16 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
               />
             ))}
           </ul>
-          {query.hasNextPage && (
-            <Button className="mt-4" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          {query.isError && !missing && failure}
+          {hasNextPage && (
+            // Wait for a background refresh: fetchNextPage would cancel it and append to stale pages.
+            <Button
+              className="mt-4"
+              loading={isFetching}
+              onClick={() => {
+                if (!refreshing) void fetchNextPage();
+              }}
+            >
               Load more
             </Button>
           )}
@@ -201,7 +230,7 @@ export function ItemsPage() {
         <p className="text-12 font-medium text-fg-3">Items</p>
         <h1 className="mb-4 text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">All</h1>
         {definition && term.success && (items === undefined || items === "all") ? (
-          <ItemList definition={definition} search={term.data} href={location.href} />
+          <ItemList key={location.state.__TSR_index} definition={definition} search={term.data} href={location.href} />
         ) : (
           <BrokenLink />
         )}

@@ -62,6 +62,8 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
     to: "/items" as const,
     search: validateItemsSearch(router.options.parseSearch(origin.search)),
     hash: origin.hash.slice(1),
+    // The way back is a new entry; it finds the position of the entry the reader left.
+    state: { itemsReturn: true },
   };
   const toast = useToast();
   const { refresh, busy } = useRefresh();
@@ -243,7 +245,10 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
               recense
             </Link>
             {itemsLink && (
-              <Link {...itemsLink} className="text-13 text-fg-2">
+              <Link
+                {...itemsLink}
+                className="inline-flex text-13 text-fg-2 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:items-center"
+              >
                 Back to items
               </Link>
             )}
@@ -301,4 +306,10 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
       {gate.dialog}
     </div>
   );
+}
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    itemsReturn?: boolean;
+  }
 }
