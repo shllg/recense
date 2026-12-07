@@ -15,6 +15,7 @@ export function codeFence(code: string, language = "") {
 
 function escapeBlockMarkers(text: string) {
   return text
+    .replace(/^( {0,3})([-*_])(?=(?:[ \t]*\2){2,}[ \t]*$)/gm, "$1\\$2")
     .replace(/^([ \t]*)(#{1,6}(?=[ \t]|$)|[-+](?=[ \t]|$)|=+(?=[ \t]*$)|-+(?=[ \t]*$)|\|)/gm, "$1\\$2")
     .replace(/^([ \t]*\d{1,9})([.)])(?=[ \t]|$)/gm, "$1\\$2");
 }
@@ -25,6 +26,10 @@ function literal(text: string) {
 
 function elements(node: HtmlElement) {
   return node.children.filter((child): child is HtmlElement => child.type === "element");
+}
+
+function firstContent(node: HtmlElement) {
+  return node.children.find((child) => child.type !== "text" || child.value.trim() !== "");
 }
 
 function textOf(node: HtmlNode): string {
@@ -108,11 +113,10 @@ function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
         elements(node)
           .filter((n) => n.tagName === "li")
           .map((item) => {
-            const listMarker = tag === "ol" ? `${number++}. ` : "- ";
-            const first = elements(item)[0];
-            const input = first?.tagName === "p" ? elements(first)[0] : first;
-            const task = input?.tagName === "input" && input.properties.type === "checkbox";
-            const marker = task ? "- " : listMarker;
+            const marker = tag === "ol" ? `${number++}. ` : "- ";
+            const first = firstContent(item);
+            const input = first?.type === "element" && first.tagName === "p" ? firstContent(first) : first;
+            const task = input?.type === "element" && input.tagName === "input" && input.properties.type === "checkbox";
             const check = task ? (input.properties.checked ? "[x] " : "[ ] ") : "";
             const lines = child(item).trim().split("\n");
             return marker + check + lines.join(`\n${" ".repeat(marker.length)}`);

@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import type { Queries } from "../../db/client.ts";
 import { files, type revisions, topics, writeups } from "../../db/schema.ts";
 import type { BlobStore } from "../../store/blobs.ts";
+import { ApiError } from "../http/errors.ts";
 import type { WorkResult } from "../publish/work.ts";
 import type { LinkWork } from "./work.ts";
 
@@ -15,7 +16,7 @@ export type Revision = Pick<typeof revisions.$inferSelect, "id" | "seq" | "base"
 
 export async function blobBytes({ ownerId, q, blobs }: ReadContext, hash: string) {
   const bytes = await blobs.get(ownerId, hash, q);
-  if (!bytes) return;
+  if (!bytes) throw new ApiError("not_found");
   return bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
     ? bytes.buffer
     : Uint8Array.from(bytes).buffer;

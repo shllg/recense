@@ -1,6 +1,5 @@
 import {
   type CheckedKind,
-  HIDDEN_WRITEUP_SECTIONS,
   LIMITS,
   type NeedsYouKind,
   type PublishLinks,
@@ -8,6 +7,7 @@ import {
   type RenderedBlock,
   type RenderedWriteup,
   type SourceContent,
+  shownWriteupSection,
   ThemeBase,
   ThemeColor,
   type TopicMeta,
@@ -894,8 +894,7 @@ export async function buildWriteupDownload(
   const content = await withThreads(input.threads, state, async (ctx) => {
     for (const section of input.writeup.sections) {
       // Older revisions stored a verdict section; recense shows it nowhere.
-      if (HIDDEN_WRITEUP_SECTIONS.has(section.key)) continue;
-      if (section.key === "newInRevision" && input.details.seq < 2) continue;
+      if (!shownWriteupSection(section.key, input.details.seq)) continue;
       if (section.key === "checked" && input.writeup.checked !== undefined) {
         const proofs = checkedProofs(input.writeup.checked, section.blocks);
         if (proofs) {

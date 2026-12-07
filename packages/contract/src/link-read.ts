@@ -5,6 +5,9 @@ import { MAX_REVIEW_LINK_HREF_LENGTH, ReviewLink, ReviewLinkFrom } from "./revie
 
 export const LINK_READ_FEATURE = "link-read";
 export const LINK_READ_MARKDOWN_BYTES = 1048576;
+export const LINK_READ_RUN_MS = 10_000;
+export const LINK_READ_WAITING = 2;
+export const LINK_READ_CLIENT_TIMEOUT_MS = (LINK_READ_WAITING + 1) * LINK_READ_RUN_MS + 5_000;
 export const ReadLinkInput = z.object({ link: z.string().max(MAX_REVIEW_LINK_HREF_LENGTH + 2048) });
 export const LinkReadRequest = ReviewLink;
 export type LinkReadRequest = z.infer<typeof LinkReadRequest>;

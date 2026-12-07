@@ -9,6 +9,9 @@ import { blocksToMarkdown } from "./markdown.ts";
 export type BlockSource = { where: LinkRead["where"]; blocks: RenderedBlock[] };
 export type LinkContent = Pick<LinkRead, "spot" | "where" | "markdown" | "revision" | "note" | "truncated">;
 
+// Block IDs distinguish content whose Markdown is identical, such as a replaced image.
+export type RevisionContent = LinkContent & { blockIds?: string[] };
+
 function headingLevel(block: RenderedBlock) {
   return block.kind === "heading" ? Number(/^<h([1-6])[\s>]/.exec(block.html)?.[1]) || 0 : 0;
 }
@@ -74,7 +77,8 @@ export function resolveLinkedBlock(
         ? findBlock(newest, placement.location.blockId)
         : undefined;
   }
-  const content = (found: typeof old, revision: number): LinkContent => ({
+  const content = (found: typeof old, revision: number): RevisionContent => ({
+    blockIds: found.blocks.map((block) => block.id),
     spot,
     revision,
     where: found.where,
@@ -119,16 +123,28 @@ export function linkedPassage(html: string, span: string) {
   if (start >= 0) return text.slice(start, start + fingerprint.quoteLength);
 }
 
+function locationLabel(where: LinkRead["where"]) {
+  if ("path" in where) return where.path;
+  if ("section" in where) return where.section;
+}
+
 export function resolveLinkedContent(
   from: number,
-  original: LinkContent | undefined,
+  original: RevisionContent | undefined,
   latest: number,
-  newest: LinkContent | undefined,
-) {
+  newest: RevisionContent | undefined,
+): LinkContent | undefined {
   if (!original || from > latest) return;
-  if (from === latest) return original;
-  if (!newest) return { ...original, note: fallbackNote(original.spot, latest, from) };
-  return original.markdown === newest.markdown
-    ? newest
-    : { ...newest, note: `The linked ${original.spot} changed since revision ${from}.` };
+  const { blockIds: before = [], ...linked } = original;
+  if (from === latest) return linked;
+  if (!newest) return { ...linked, note: fallbackNote(linked.spot, latest, from) };
+
+  const { blockIds: after = [], ...shown } = newest;
+  const unchanged =
+    linked.where.area === shown.where.area &&
+    locationLabel(linked.where) === locationLabel(shown.where) &&
+    before.length === after.length &&
+    before.every((id, index) => id === after[index]) &&
+    linked.markdown === shown.markdown;
+  return unchanged ? shown : { ...shown, note: `The linked ${linked.spot} changed since revision ${from}.` };
 }

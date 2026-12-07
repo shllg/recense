@@ -1,14 +1,15 @@
 import {
-  HIDDEN_WRITEUP_SECTIONS,
   LINK_READ_MARKDOWN_BYTES,
   RenderedBlock,
   RenderedWriteup,
   type ReviewLink,
+  shownWriteupSection,
 } from "@recense/contract";
 import {
   type BlockSource,
   type LinkContent,
   linkedPassage,
+  type RevisionContent,
   resolveLinkedBlock,
   resolveLinkedContent,
   topicMarkdown,
@@ -17,18 +18,18 @@ import {
 export type LinkSource = { bytes: ArrayBuffer; path?: string; topic?: { title: string; summary: string } };
 export type LinkWork =
   | { kind: "link-read"; link: ReviewLink; latest: number; original: LinkSource; newest?: LinkSource }
-  | { kind: "thread-section"; bytes: ArrayBuffer; blockId: string };
+  | { kind: "thread-section"; bytes: ArrayBuffer; blockId: string; seq: number };
 export type LinkResult = { kind: "link-read"; content?: LinkContent } | { kind: "thread-section"; label?: string };
 
 const decode = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
 
-function shownWriteup(bytes: ArrayBuffer) {
+function shownWriteup(bytes: ArrayBuffer, seq: number) {
   const writeup = RenderedWriteup.parse(JSON.parse(decode(bytes)));
-  writeup.sections = writeup.sections.filter(({ key }) => !HIDDEN_WRITEUP_SECTIONS.has(key));
+  writeup.sections = writeup.sections.filter(({ key }) => shownWriteupSection(key, seq));
   return writeup;
 }
 
-function blocks(source: LinkSource): BlockSource[] {
+function blocks(source: LinkSource, seq: number): BlockSource[] {
   if (source.path !== undefined) {
     return [
       {
@@ -37,7 +38,7 @@ function blocks(source: LinkSource): BlockSource[] {
       },
     ];
   }
-  return shownWriteup(source.bytes).sections.map(({ blocks, label }) => ({
+  return shownWriteup(source.bytes, seq).sections.map(({ blocks, label }) => ({
     blocks,
     where: { area: "writeup", section: label },
   }));
@@ -47,18 +48,23 @@ function resolveSpot({ link: { search, hash }, original, latest, newest }: Extra
   const from = search.from;
   const id = hash.slice(7);
   if (hash.startsWith("#block-")) {
-    return resolveLinkedBlock(id, from, blocks(original), latest, newest ? blocks(newest) : []);
+    return resolveLinkedBlock(id, from, blocks(original, from), latest, newest ? blocks(newest, latest) : []);
   }
 
-  const content = (source: LinkSource, revision: number): LinkContent | undefined => {
+  const content = (source: LinkSource, revision: number): RevisionContent | undefined => {
     if ("span" in search && source.path !== undefined) {
       const markdown = linkedPassage(decode(source.bytes), search.span);
       if (markdown !== undefined)
         return { spot: "passage", where: { area: "doc", path: source.path }, revision, markdown };
     } else if (source.topic) {
-      const markdown = topicMarkdown({ ...source.topic, slug: id }, shownWriteup(source.bytes));
-      if (markdown !== undefined)
-        return { spot: "topic", where: { area: "writeup", section: source.topic.title }, revision, markdown };
+      const writeup = shownWriteup(source.bytes, revision);
+      const markdown = topicMarkdown({ ...source.topic, slug: id }, writeup);
+      if (markdown !== undefined) {
+        const blockIds = writeup.sections
+          .filter((section) => section.topic === id)
+          .flatMap((section) => section.blocks.map((block) => block.id));
+        return { spot: "topic", where: { area: "writeup", section: source.topic.title }, revision, markdown, blockIds };
+      }
     }
   };
   const linked = content(original, from);
@@ -84,7 +90,7 @@ export function limitMarkdown(content: LinkContent): LinkContent {
 
 export function executeLinkWork(work: LinkWork): LinkResult {
   if (work.kind === "thread-section") {
-    const section = shownWriteup(work.bytes).sections.find(({ blocks }) =>
+    const section = shownWriteup(work.bytes, work.seq).sections.find(({ blocks }) =>
       blocks.some(({ id }) => id === work.blockId),
     );
     return { kind: work.kind, label: section?.label };

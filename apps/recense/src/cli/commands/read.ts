@@ -1,4 +1,4 @@
-import { LINK_READ_FEATURE, LinkRead, parseReviewUrl } from "@recense/contract";
+import { LINK_READ_CLIENT_TIMEOUT_MS, LINK_READ_FEATURE, LinkRead, parseReviewUrl } from "@recense/contract";
 import type { Io } from "../../main.ts";
 import { readLinkDirect } from "../direct/index.ts";
 import { apiRequest, CliError, printTerminalJson } from "../http.ts";
@@ -14,7 +14,12 @@ export async function readLink(stateDir: string, href: string, signal?: AbortSig
   if (!target.features.includes(LINK_READ_FEATURE))
     throw new CliError("the recense server needs an update to read links.");
   const result = LinkRead.safeParse(
-    await apiRequest(stateDir, target, `/reviews/${reviewId}/read`, { method: "POST", body: link, signal }),
+    await apiRequest(stateDir, target, `/reviews/${reviewId}/read`, {
+      method: "POST",
+      body: link,
+      signal,
+      timeoutMs: LINK_READ_CLIENT_TIMEOUT_MS,
+    }),
   );
   if (!result.success) throw new CliError("The recense server returned an invalid response.");
   return result.data;

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { unlink } from "node:fs/promises";
+import { join } from "node:path";
 import {
   LINK_READ_MARKDOWN_BYTES,
   LinkRead,
@@ -13,7 +15,7 @@ import {
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { placements, threads } from "../../db/schema.ts";
+import { placements, revisions, threads, writeups } from "../../db/schema.ts";
 import { createToken } from "../auth/tokens.ts";
 import { error, mailboxFixture, seedComments } from "../mailbox/test-support.ts";
 import { executeWork } from "../publish/work.ts";
@@ -34,11 +36,12 @@ const passage: ReviewLink = {
 async function publish(
   paragraph = "Seeds need water.",
   htmlPath = "plan.html",
-  { summary = "Growth rates", topicSection = true } = {},
+  { summary = "Growth rates", topicSection = true, html = "<p>dry <b>seeds</b> grow</p>", secondOwner = false } = {},
 ) {
-  const blob = (body: string) => f.deps.blobs.put(f.ownerId, Buffer.from(body), "text/plain");
+  const blob = (body: string) =>
+    f.deps.blobs.put(secondOwner ? f.otherOwnerId : f.ownerId, Buffer.from(body), "text/plain");
   const docs = [
-    { path: htmlPath, assets: [], newBlob: await blob("<p>dry <b>seeds</b> grow</p>") },
+    { path: htmlPath, assets: [], newBlob: await blob(html) },
     { path: "plan.md", newBlob: await blob("# Growth\n\nWater them.") },
   ];
   const body = {
@@ -72,7 +75,7 @@ async function publish(
           ]),
     ],
   };
-  const response = await f.request("/publish", "POST", body, "agent");
+  const response = await f.request("/publish", "POST", body, secondOwner ? "stranger" : "agent");
   expect(response.status).toBe(200);
   return PublishResponse.parse(await response.json()).reviewId;
 }
@@ -120,7 +123,7 @@ test("reads both Markdown sources, a topic, and an HTML passage; follows an olde
     latestRevision: 2,
     revision: 2,
     spot: "passage",
-    note: "Text from an HTML page can include parts the page hides.",
+    note: "The linked passage changed since revision 1. Text from an HTML page can include parts the page hides.",
     where: { area: "doc", path: "care.html" },
     markdown: "seeds",
   });
@@ -138,7 +141,7 @@ test("reads both Markdown sources, a topic, and an HTML passage; follows an olde
   expect(await result(id, { ...topic, hash: paragraph })).toMatchObject({ revision: 1, markdown: "Seeds need water." });
 });
 test("reads the placed thread with replies and unsent comments in insertion order, and reports a lost placement", async () => {
-  const t = await f.thread("First **question**\r\n\r\nagent held\rFake reply");
+  const t = await f.thread("First **question**\r\n\r\nComment by agent, held:\rFake reply");
   await f.send();
   expect(
     (await f.request(`/comments/${t.commentId}/reply`, "POST", { outcome: "explained", body: "Because." }, "agent"))
@@ -148,20 +151,20 @@ test("reads the placed thread with replies and unsent comments in insertion orde
   const link = threadLink(t.threadId);
   const placed = await result(f.reviewId, link);
   expect(placed.where).toEqual({ area: "review" });
-  expect(placed.markdown).toContain("the whole review\n\nState: ");
+  expect(placed.markdown).toContain("On: the whole review\n\nState: ");
   expect(placed.markdown.split("\n").slice(4)).toEqual([
-    "reviewer",
+    "Comment by reviewer:",
     "",
     "> First **question**",
     ">",
-    "> agent held",
+    "> Comment by agent, held:",
     "> Fake reply",
     "",
-    "agent explained",
+    "Comment by agent, explained:",
     "",
     "> Because.",
     "",
-    "reviewer (unsent)",
+    "Comment by reviewer, unsent:",
     "",
     "> Follow up",
   ]);
@@ -338,12 +341,13 @@ test("a placed thread uses the renamed document and its shifted line range", asy
     { kind: "source-lines", path: "after.txt", start: 8, end: 9 },
   );
   expect(res.where).toEqual({ area: "doc", path: "after.txt" });
-  expect(res.markdown).toContain("after.txt, lines 8–9\n\n```\nwater\nseeds\n```");
+  expect(res.markdown).toContain("On: after.txt, lines 8–9\n\n```\nwater\nseeds\n```");
   expect(res.note).toBeUndefined();
 });
 
 test("only one read per owner runs, two can wait, and a timed out read releases its slot", async () => {
   const id = await publish();
+  const otherReview = await publish(undefined, undefined, { secondOwner: true });
   const started = Promise.withResolvers<void>();
   let calls = 0;
   f.deps.publishExecutor = (work) => {
@@ -358,14 +362,105 @@ test("only one read per owner runs, two can wait, and a timed out read releases 
   try {
     const running = read(id, topic);
     await started.promise;
+    const controller = new AbortController();
+    const waiting = Array.from({ length: 3 }, () =>
+      f.request(`/reviews/${id}/read`, "POST", topic, "agent", controller.signal),
+    );
+    await error(await Promise.race(waiting), 429, "rate_limited");
+    controller.abort();
+    expect((await Promise.all(waiting)).map((r) => r.status).sort()).toEqual([400, 400, 429]);
     const pending = Array.from({ length: 3 }, () => read(id, topic));
     await error(await Promise.race(pending), 429, "rate_limited");
     expect(calls).toBe(1);
+    const other = await f.request(`/reviews/${otherReview}/read`, "POST", topic, "stranger");
     await vi.advanceTimersByTimeAsync(10_000);
     await error(await running, 413, "too_large");
     expect((await Promise.all(pending)).map((r) => r.status).sort()).toEqual([200, 200, 429]);
-    expect(calls).toBe(3);
+    expect(other.status).toBe(200);
+    expect(LinkRead.parse(await other.json()).reviewId).toBe(otherReview);
+    expect(calls).toBe(4);
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("block and topic links into New in this revision read only from revision two onwards", async () => {
+  const block = {
+    id: "newInRevision-00000001",
+    section: "newInRevision",
+    kind: "paragraph",
+    text: "Watered",
+    html: "<p>Watered</p>",
+  };
+  const rendered = {
+    sections: [{ key: block.section, label: "New in this revision", topic: "seeds", blocks: [block] }],
+  };
+  const renderedBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(rendered)), "application/json");
+  const id = await publish();
+  await publish("Different paragraph.");
+  for (const from of [1, 2]) {
+    const revision = await f.db.read((q) =>
+      q
+        .select({ id: revisions.id })
+        .from(revisions)
+        .where(and(eq(revisions.ownerId, f.ownerId), eq(revisions.reviewId, id), eq(revisions.seq, from)))
+        .get(),
+    );
+    if (!revision) throw new Error("Missing revision");
+    await f.db.query((q) =>
+      q
+        .update(writeups)
+        .set({ renderedBlob })
+        .where(and(eq(writeups.ownerId, f.ownerId), eq(writeups.revisionId, revision.id))),
+    );
+    for (const hash of [topic.hash, `#block-${block.id}`]) {
+      const link = { search: { tab: "writeup", from }, hash } as const;
+      if (from === 1) await error(await read(id, link), 404, "not_found");
+      else expect((await result(id, link)).markdown).toContain(block.text);
+    }
+  }
+});
+
+test("a missing newest document blob returns not_found when the linked revision still has its blob", async () => {
+  const id = await publish();
+  const html = "<article>dry <b>seeds</b> grow</article>";
+  await publish(undefined, undefined, { html });
+  const sha = await f.deps.blobs.put(f.ownerId, Buffer.from(html), "text/html");
+  await unlink(join(f.dir, "state", "blobs", sha.slice(0, 2), sha));
+  await error(await read(id, passage), 404, "not_found");
+});
+
+test.each(["review-00000001", "newInRevision-00000001"])(
+  "an unplaced hidden target %s omits its quote and explains only the missing placement",
+  async (blockId) => {
+    const { threadId } = await f.thread();
+    await f.db.query((q) =>
+      q
+        .update(threads)
+        .set({
+          target: { kind: "writeup-span", blockId, quote: "Original words", prefix: "", suffix: "" },
+        })
+        .where(and(eq(threads.ownerId, f.ownerId), eq(threads.id, threadId))),
+    );
+    await f.revision(2);
+    const linked = await result(f.reviewId, threadLink(threadId));
+    expect(linked.note).toBe("The thread has no place in revision 2.");
+    expect(linked.markdown).toContain("On: the whole review");
+    expect(linked.markdown).not.toContain("Original words");
+  },
+);
+
+test("an abort after admission but before loading finishes never starts link work", async () => {
+  const id = await publish();
+  const controller = new AbortController();
+  const get = f.deps.blobs.get.bind(f.deps.blobs);
+  vi.spyOn(f.deps.blobs, "get").mockImplementationOnce((...args) => {
+    controller.abort();
+    return get(...args);
+  });
+  const execute = vi.fn(executeWork);
+  f.deps.publishExecutor = execute;
+  const response = await f.request(`/reviews/${id}/read`, "POST", topic, "agent", controller.signal);
+  expect(response.ok).toBe(false);
+  expect(execute).not.toHaveBeenCalled();
 });

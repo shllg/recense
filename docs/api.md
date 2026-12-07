@@ -61,21 +61,26 @@ label, or `{ area: "doc", path }`. A thread can also have `{ area: "diff", path 
 writeup sections, HTML passage text, or thread target, state and ordered comments including unsent
 comments and agent replies. Markdown is capped at 1048576 UTF-8 bytes at a code point boundary.
 A clipped result includes `truncated: true`.
-Each comment has an author line and a blockquoted body. Only reviewer comments awaiting a Send
-carry `(unsent)`. A placed thread uses its newest location. A thread targeting or placed in a
-hidden writeup section reads at review level with its quote omitted.
+Thread Markdown starts with `On: <label>`, followed by any blockquoted target text or fenced
+target lines and then `State: <state>`. Each comment starts with
+`Comment by <reviewer|agent>[, <outcome>][, unsent]:` followed by a blockquoted body.
+Only reviewer comments awaiting a Send carry `unsent`. Target labels and topic and section
+headings occupy one line each. A placed thread uses its newest location. A thread targeting
+or placed in a hidden writeup section reads at review level with its quote omitted.
 
 A block must exist on the linked revision. The reader follows its ID or quote into the newest
 revision, including same-base doc renames. Only shown writeup sections participate. A topic needs
-both a topic row and a shown section for its slug. A plain-text `note` identifies a spot whose
-Markdown changed since the linked revision. If a spot has disappeared, the reader returns the
-linked revision and a note explaining the fallback. Every HTML passage note ends with
-“Text from an HTML page can include parts the page hides.” An unplaced thread uses its original
-target and a note naming the newest revision.
+both a topic row and a shown section for its slug. A plain-text `note` identifies a change to the
+spot's ordered block IDs, location or Markdown since the linked revision. If a spot has disappeared,
+the reader returns the linked revision and a note explaining the fallback. Every HTML passage note
+ends with “Text from an HTML page can include parts the page hides.” An unplaced thread's note
+names the newest revision and says when the reader shows its original target.
 
-The server runs one link read per owner, with room for two more in the queue. Further requests
-receive `429 rate_limited`. A worker resolves rendered blocks, topics and HTML passages. Its
-ten-second processing limit returns `413 too_large`.
+The server runs one link read per owner, with room for two more in the queue (`LINK_READ_WAITING`).
+Further requests receive `429 rate_limited`. A cancelled waiter leaves the queue immediately.
+A worker resolves rendered blocks, topics and HTML passages. Its 10,000 ms processing limit
+(`LINK_READ_RUN_MS`) returns `413 too_large`. The CLI and MCP allow 35,000 ms
+(`LINK_READ_CLIENT_TIMEOUT_MS`) for two preceding runs, the requested run and 5,000 ms of overhead.
 
 A missing or foreign review returns `404 unknown_review`, a binned review returns
 `409 review_in_bin`, and a future revision or missing spot returns `404 not_found`. Reviewer and admin

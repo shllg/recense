@@ -92,6 +92,7 @@ test("follows the occurrence suffix of a repeated paragraph in a renamed doc", a
     revision: 2,
     spot: "paragraph",
     where: renamed.where,
+    note: "The linked paragraph changed since revision 1.",
     markdown: "[See plan](https://example.com/second)",
   });
 });
@@ -109,4 +110,33 @@ test("compares the Markdown even when the paragraph and section keep their block
       note: `The linked ${noun} changed since revision 1.`,
     });
   }
+});
+
+test("a paragraph moved to another writeup section gets a note even when the words match", () => {
+  const moved: BlockSource = {
+    where: { area: "writeup", section: "Checked" },
+    blocks: [{ ...para, section: "checked", id: "checked-00000001" }],
+  };
+  expect(resolveLinkedBlock(para.id, 1, old, 2, [moved])).toMatchObject({
+    revision: 2,
+    where: moved.where,
+    markdown: para.text,
+    note: "The linked paragraph changed since revision 1.",
+  });
+  expect(resolveLinkedBlock(para.id, 1, old, 2, old)).toEqual({
+    revision: 2,
+    spot: "paragraph",
+    where: old[0]?.where,
+    markdown: para.text,
+  });
+});
+
+test("replacing an image under the same alt text changes its section", () => {
+  const image = { ...para, text: "Plant today.", html: '<p>Plant <img src="first.png" alt="Seeds">today.</p>' };
+  const replaced = { ...image, id: "overview-00000002", html: image.html.replace("first.png", "next.png") };
+  expect(resolveLinkedBlock(heading.id, 1, [source(heading, image)], 2, [source(heading, replaced)])).toMatchObject({
+    revision: 2,
+    markdown: "## Heading\n\nPlant [Seeds]today.",
+    note: "The linked section changed since revision 1.",
+  });
 });

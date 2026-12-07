@@ -1,12 +1,13 @@
-import type { LinkRead, ReviewLink } from "@recense/contract";
+import { LINK_READ_RUN_MS, type LinkRead, type ReviewLink } from "@recense/contract";
 import { baseDocPath, linkedDocFile } from "@recense/core";
 import { and, desc, eq } from "drizzle-orm";
 import { requireReview } from "../../db/repo/thread-access.ts";
 import { revisions } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
+import { WorkTimeout } from "../publish/executor.ts";
 import { blobBytes, docIndex, type ReadContext, type Revision, readTopic, writeupBytes } from "./sources.ts";
 import { readThread } from "./thread.ts";
-import { executeLinkWork, type LinkSource, limitMarkdown } from "./work.ts";
+import { type LinkSource, limitMarkdown } from "./work.ts";
 
 async function spotContent(ctx: ReadContext, reviewId: string, old: Revision, latest: Revision, link: ReviewLink) {
   const { search, hash } = link;
@@ -27,10 +28,11 @@ async function spotContent(ctx: ReadContext, reviewId: string, old: Revision, la
     const originalIndex = await docIndex(ctx, old, search.doc);
     const doc = linkedDocFile(originalIndex, search.doc, mediaType);
     const source = async (file: typeof doc) => {
-      const hash = "span" in search ? file?.source : file?.rendered;
-      if (!file || !hash) return;
+      if (!file) return;
+      const hash = "span" in search ? file.source : file.rendered;
+      if (!hash) throw new ApiError("not_found");
       const bytes = await blobBytes(ctx, hash);
-      return bytes && { path: file.path, bytes };
+      return { path: file.path, bytes };
     };
     original = await source(doc);
     if (original && old.id !== latest.id) {
@@ -49,7 +51,7 @@ export async function readReviewLink(
   db: Omit<ReadContext, "run">,
   reviewId: string,
   link: ReviewLink,
-  run: ReadContext["run"] = executeLinkWork,
+  run: ReadContext["run"],
 ): Promise<LinkRead> {
   const ctx = { ...db, run };
   const { ownerId, q } = ctx;
@@ -71,4 +73,23 @@ export async function readReviewLink(
   const content = old && (await spotContent(ctx, reviewId, old, latest, link));
   if (!content) throw new ApiError("not_found");
   return { reviewId, title: review.title, linkedRevision: from, latestRevision: latest.seq, ...content };
+}
+
+export function boundedLinkRun(execute: ReadContext["run"]): ReadContext["run"] {
+  return async (work) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        execute(work),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new WorkTimeout()), LINK_READ_RUN_MS);
+        }),
+      ]);
+    } catch (error) {
+      if (error instanceof WorkTimeout) throw new ApiError("too_large", "link_read_timeout");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 }

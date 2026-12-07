@@ -57,6 +57,10 @@ test.each([
   ["23) Item", "23\\) Item"],
   ["===", "\\==="],
   ["---", "\\---"],
+  ["- - -", "\\- - -"],
+  ["-- -", "\\-- -"],
+  ["* * *", "\\* \\* \\*"],
+  ["_ _ _", "\\_ \\_ \\_"],
   ["| col |", "\\| col |"],
 ])("escapes literal %s at the beginning of a paragraph or line", (text, escaped) => {
   expect(blocksToMarkdown([block(`<p>${text}\n${text}<br>${text}</p>`)])).toBe(`${escaped}\n${escaped}  \n${escaped}`);
@@ -64,4 +68,13 @@ test.each([
 
 test("escapes a marker split across inline nodes and keeps a literal marker inside inline code", () => {
   expect(blocksToMarkdown([block("<p><span>10</span>. item <code>a\n# b</code></p>")])).toBe("10\\. item `a # b`");
+});
+
+test.each([
+  ['<ol start="4"><li><input type="checkbox" checked> Done</li></ol>', "4. [x] Done"],
+  ['<ul><li>  <p>  <input type="checkbox"> Waiting</p></li></ul>', "- [ ] Waiting"],
+  ['<ul><li>Plain <input type="checkbox" checked>text</li></ul>', "- Plain text"],
+  ['<ul><li><p>Plain <input type="checkbox">text</p></li></ul>', "- Plain text"],
+])("only a leading checkbox adds a task marker to its list item", (html, expected) => {
+  expect(blocksToMarkdown([block(html)])).toBe(expected);
 });

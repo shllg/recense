@@ -8,13 +8,13 @@ import {
 import { type LinkContent, threadCommentMarkdown, threadTargetMarkdown } from "@recense/core";
 import { and, eq, gt } from "drizzle-orm";
 import { commentOrder } from "../../db/repo/thread-access.ts";
-import { comments, placements, threads } from "../../db/schema.ts";
+import { comments, placements, revisions, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
 import { type ReadContext, type Revision, readTopic, writeupBytes } from "./sources.ts";
 
 async function threadWhere(
   ctx: ReadContext,
-  revisionId: string,
+  revision: Pick<Revision, "id" | "seq">,
   place: PlacementLocation | Target,
 ): Promise<LinkRead["where"]> {
   switch (place.kind) {
@@ -28,11 +28,11 @@ async function threadWhere(
     case "source-lines":
       return { area: "doc", path: place.path };
     case "topic":
-      return { area: "writeup", section: (await readTopic(ctx, revisionId, place.slug))?.title ?? place.slug };
+      return { area: "writeup", section: (await readTopic(ctx, revision.id, place.slug))?.title ?? place.slug };
     case "writeup-span": {
-      const bytes = await writeupBytes(ctx, revisionId);
+      const bytes = await writeupBytes(ctx, revision.id);
       if (!bytes) return { area: "review" };
-      const result = await ctx.run({ kind: "thread-section", bytes, blockId: place.blockId });
+      const result = await ctx.run({ kind: "thread-section", bytes, blockId: place.blockId, seq: revision.seq });
       if (result.kind !== "thread-section") throw new ApiError("internal");
       return result.label ? { area: "writeup", section: result.label } : { area: "review" };
     }
@@ -47,8 +47,16 @@ export async function readThread(
 ): Promise<LinkContent> {
   const { q, ownerId } = ctx;
   const row = await q
-    .select({ thread: threads, location: placements.location })
+    .select({ thread: threads, location: placements.location, createdSeq: revisions.seq })
     .from(threads)
+    .innerJoin(
+      revisions,
+      and(
+        eq(revisions.ownerId, ownerId),
+        eq(revisions.reviewId, reviewId),
+        eq(revisions.id, threads.createdRevisionId),
+      ),
+    )
     .leftJoin(
       placements,
       and(
@@ -64,12 +72,18 @@ export async function readThread(
   if (!row) throw new ApiError("not_found");
   const { thread, location } = row;
   const hidden =
-    (thread.target.kind === "writeup-span" && hidesWriteupBlock(thread.target.blockId)) ||
-    (location?.kind === "writeup-span" && hidesWriteupBlock(location.blockId));
+    (thread.target.kind === "writeup-span" && hidesWriteupBlock(thread.target.blockId, row.createdSeq)) ||
+    (location?.kind === "writeup-span" && hidesWriteupBlock(location.blockId, newest.seq));
   const where = hidden
     ? { area: "review" as const }
-    : await threadWhere(ctx, location ? newest.id : thread.createdRevisionId, location ?? thread.target);
-  const on = hidden ? "the whole review" : threadTargetMarkdown(thread.target, where, location);
+    : await threadWhere(
+        ctx,
+        location ? newest : { id: thread.createdRevisionId, seq: row.createdSeq },
+        location ?? thread.target,
+      );
+  const on = hidden
+    ? threadTargetMarkdown({ kind: "review" }, where)
+    : threadTargetMarkdown(thread.target, where, location);
   let markdown = `${on}\n\nState: ${thread.state}`;
   // Stop loading bodies once even their UTF-16 length exceeds the UTF-8 output budget.
   let cursor = 0;
@@ -100,11 +114,12 @@ export async function readThread(
     }
     if (page.length < 32) break;
   }
+  const unplacedNote = `The thread has no place in revision ${newest.seq}.`;
   return {
     spot: "thread",
     revision: newest.seq,
     where,
     markdown,
-    ...(!location && { note: `The thread has no place in revision ${newest.seq}. Showing its original target.` }),
+    ...(!location && { note: hidden ? unplacedNote : `${unplacedNote} Showing its original target.` }),
   };
 }

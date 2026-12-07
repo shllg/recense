@@ -29,6 +29,7 @@ export {
   type LinkContent,
   linkedDocFile,
   linkedPassage,
+  type RevisionContent,
   resolveLinkedBlock,
   resolveLinkedContent,
 } from "./link/resolve.ts";
