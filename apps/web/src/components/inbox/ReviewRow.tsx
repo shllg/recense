@@ -126,7 +126,12 @@ export function ReviewRow({
       </span>
       <span className="col-start-1 row-start-3 flex min-w-0 items-center text-12 leading-[1.3] text-fg-3">
         {(review.branch || review.movedTo) && (
-          <span className={cn("min-w-0 truncate font-mono", review.tags.length > 0 && "after:inline-block after:w-1")}>
+          <span
+            className={cn(
+              "truncate font-mono",
+              review.tags.length > 0 && "min-w-[6ch] shrink-[4] after:inline-block after:w-1",
+            )}
+          >
             {review.movedTo ? `Moved to ${new URL(review.movedTo).host}` : review.branch}
           </span>
         )}
@@ -134,7 +139,7 @@ export function ReviewRow({
           <span
             role="img"
             aria-label={`Tags: ${review.tags.map((tag) => tag.name).join(", ")}`}
-            className="inline-flex max-w-full shrink-0 items-center gap-1"
+            className="inline-flex min-w-0 items-center gap-1"
           >
             <Icon icon={Tag} size={14} />
             <span className="truncate">
