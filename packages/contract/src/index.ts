@@ -19,6 +19,8 @@ export * from "./import-budget.ts";
 export * from "./import-index.ts";
 export * from "./lifecycle.ts";
 export * from "./limits.ts";
+// Agent reads of copied review links.
+export * from "./link-read.ts";
 export * from "./links.ts";
 export * from "./manifest.ts";
 export * from "./pins.ts";

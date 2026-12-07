@@ -4,7 +4,9 @@ This setup suits you if you run your own recense hub ([hub-tailscale.md](hub-tai
 [hub-network.md](hub-network.md)) and
 work with agents on other machines, such as a laptop or a build box. You get one inbox for all of
 them: the agents on an attached machine publish to your hub, and the feedback you send from any
-device reaches them.
+device reaches them. Agents on an attached machine can use `recense read` with a copied link to
+read any of your reviews on the hub, while `publish`, `wait`, `feedback` and `reply` work only
+with that machine's own reviews.
 
 ## Set it up with an agent
 

@@ -6,7 +6,9 @@ answers on `https://<hub>.<tailnet>.ts.net` for you and your devices only, and y
 to it. You run the hub on your own tailnet; nobody else operates it.
 
 A hub has one owner. Every device you pair sees every review on it, and your machines attach to
-it ([attach.md](attach.md)) so their agents publish there.
+it ([attach.md](attach.md)) so their agents publish there. Agents on an attached machine can use
+`recense read` with a copied link to read any of your reviews on the hub, while `publish`, `wait`,
+`feedback` and `reply` work only with that machine's own reviews.
 
 ## Set it up with an agent
 

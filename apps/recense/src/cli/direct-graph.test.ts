@@ -120,6 +120,7 @@ const sensitiveTables = [...reviewerTables, ...valueRules.map((rule) => rule.tab
 // SQL templates are still scanned, and the fixed inline worker is walked separately.
 const multilineTemplates = new Map([
   ["main.ts", "CLI help, version output and diagnostics contain newlines."],
+  ["server/links/thread.ts", "The link read joins thread Markdown parts with blank lines."],
   ["server/mailbox/payload.ts", "Multiline SQL reads size and assemble hand-off payloads."],
   ["server/mailbox/take.ts", "Multiline SQL reads select and size pending Sends and comments."],
   ["server/publish/changed.ts", "Multiline SQL inserts changed-block IDs, not reviewer data."],

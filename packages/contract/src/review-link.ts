@@ -55,6 +55,25 @@ export const ReviewLink = z.union([
   z.strictObject({ search: comments, hash: threadHash }),
 ]);
 
+export type ReviewLink = z.infer<typeof ReviewLink>;
+
+/** The origin identifies no transport. Only the exact copied path and spot are used. */
+export function parseReviewUrl(href: string): { reviewId: string; link: ReviewLink } | undefined {
+  const match = /^(?:https?:\/\/[^/?#\\\s]+)?(\/r\/[^/?#\\\s]+)(?:[?#].*)?$/i.exec(href);
+  if (!match || /[\r\n\t]/.test(href)) return;
+  let url: URL;
+  try {
+    url = new URL(href, "http://localhost");
+  } catch {
+    return;
+  }
+  if (match[1] !== url.pathname || !url.pathname.startsWith("/r/")) return;
+  if (url.pathname.length + url.search.length + url.hash.length > MAX_REVIEW_LINK_HREF_LENGTH) return;
+  const reviewId = z.uuid().safeParse(url.pathname.slice(3)).data;
+  const link = decodeReviewLink(url.searchParams, url.hash);
+  if (reviewId && link) return { reviewId, link };
+}
+
 /** Decode a copied spot link. Each query field occurs exactly once. */
 export function decodeReviewLink(params: URLSearchParams, hash: string) {
   const search: Record<string, unknown> = Object.create(null);

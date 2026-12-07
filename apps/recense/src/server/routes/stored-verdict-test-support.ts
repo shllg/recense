@@ -5,18 +5,19 @@ import type { AppDeps } from "../app.ts";
 
 export const storedVerdictReason = "StoredDownloadVerdictMarker";
 
-/** Restore the rendered section that an older publisher stored on revision one. */
+/** Restore the rendered section that an older publisher stored on a revision. */
 export async function storeVerdictBlock(
   state: Pick<AppDeps, "db" | "blobs">,
   ownerId: string,
   reviewId: string,
   writeup: RenderedWriteup,
+  seq = 1,
 ) {
   const revision = await state.db.read((q) =>
     q
       .select()
       .from(revisions)
-      .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.seq, 1)))
+      .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.seq, seq)))
       .get(),
   );
   if (!revision) throw new Error("Missing revision");

@@ -73,7 +73,7 @@ The CLI runs in repos under review: treat them as hostile.
 - stdout is a contract: `recense prepare` and `recense publish --manifest` print one JSON line; `recense publish <path>...`
   prints the review URL alone, escaped, or that JSON line with `--json`; `recense wait` and
   `recense feedback` print one JSON object with `kind` `go`, `approve`, `closed` or `pending` and
-  exit 0. Any error prints one line on stderr, nothing on stdout, and exits 1 (2 for a usage
+  exit 0; `recense read` prints one `LinkRead`. Any error prints one line on stderr, nothing on stdout, and exits 1 (2 for a usage
   error in `main.ts`'s shared handler). `recense status --line`
   is the exception: it prints its one line or nothing, never writes stderr, and exits 0 on every
   error.
@@ -81,7 +81,7 @@ The CLI runs in repos under review: treat them as hostile.
   token, and never send it anywhere but the server it belongs to.
 - When the hub is down, or the server or the hub rejects the token, print one line on stderr and
   change nothing. A local server that is down is not an error: `publish`, `wait`, `feedback`,
-  `reply` and `mcp` then work on the state directory's database directly and never start a server.
+  `read`, `reply` and `mcp` then work on the state directory's database directly and never start a server.
   Only `recense` with no arguments and the service start one.
 - A wait (`recense wait`, MCP `wait_for_review`) that loses a local server or an https hub (a
   dropped, cut or refused connection, no proven local server, a hub's 502, 503 or 504; never

@@ -98,6 +98,11 @@ export function workerExecutor(timeouts = { render: 10000, place: 30000 }): Work
                           ...(work.parsedWriteup ? [work.parsedWriteup.bytes] : []),
                         ]
                       : [];
+        if (work.kind === "link-read") {
+          buffers.push(work.original.bytes);
+          if (work.newest) buffers.push(work.newest.bytes);
+        }
+        if (work.kind === "thread-section") buffers.push(work.bytes);
         if (work.kind === "changed") {
           if (work.previousWriteup) buffers.push(work.previousWriteup);
           for (const doc of work.docs) {

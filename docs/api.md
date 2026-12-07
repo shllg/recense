@@ -46,6 +46,49 @@ unit as two bytes, big-endian, including lone surrogates. For example, `passageF
 gives `span=4.5.5.587d6ae6432797c6.525c72ebb1a664cc193beb0a9ae4a7bc`. Only a unique window whose hash and tag
 both match identifies a passage. More than 32 hash matches count as not found.
 
+### Reading a link
+
+`POST /api/v1/reviews/:id/read` accepts `LinkReadRequest`, the decoded `{ search, hash }` from a
+spot link. The contract exports the link-read constants individually. Servers advertise this
+endpoint with the `link-read` feature (`LINK_READ_FEATURE`). An agent or machine token with
+`links:read` can read any review owned by its principal on this server, across origin instances.
+Reading a link leaves the review, threads, deliveries and viewed marks untouched.
+
+`LinkRead` contains `reviewId`, the review's `title`, `linkedRevision` (the link's `from`),
+`latestRevision`, and `revision` (the source of the content). Its `spot` is `paragraph`, `section`,
+`topic`, `passage` or `thread`. Its `where` gives `{ area: "writeup", section }` with the section
+label, or `{ area: "doc", path }`. A thread can also have `{ area: "diff", path }` or
+`{ area: "review" }`. The `markdown` field holds the block, heading and section, topic and its
+writeup sections, HTML passage text, or thread target, state and ordered comments including unsent
+comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 UTF-8 bytes.
+Clipping stops at a code point boundary and sets `truncated: true`.
+Thread Markdown starts with `On: <label>`, followed by any blockquoted target text or fenced
+target lines and then `State: <state>`. Each comment starts with
+`Comment by <reviewer|agent>[, <outcome>][, unsent]:` followed by a blockquoted body.
+Only reviewer comments awaiting a Send carry `unsent`. Target labels and topic and section
+headings occupy one line each. A placed thread uses its newest location. A thread targeting
+or placed in a hidden writeup section reads at review level with its quote omitted.
+
+A block must exist on the linked revision. The reader follows its ID or quote into the newest
+revision, including same-base doc renames. Only shown writeup sections participate. A topic needs
+both a topic row and a shown section for its slug. A plain-text `note` identifies a change to the
+spot's ordered block IDs, location or Markdown since the linked revision. If a spot has disappeared,
+the reader returns the linked revision and a note explaining the fallback. Every HTML passage note
+ends with “Text from an HTML page can include parts the page hides.” An unplaced thread's note
+names the newest revision and says when the reader shows its original target.
+
+The server runs one link read per owner, with room for two more in the queue (`LINK_READ_WAITING`).
+Further requests receive `429 rate_limited`. A cancelled waiter leaves the queue immediately.
+A worker resolves rendered blocks, topics and HTML passages. Its 10,000 ms processing limit
+(`LINK_READ_RUN_MS`) returns `413 too_large`. The CLI and MCP allow 35,000 ms
+(`LINK_READ_CLIENT_TIMEOUT_MS`) for two preceding runs, the requested run and 5,000 ms of overhead.
+
+A missing or foreign review returns `404 unknown_review`, a binned review returns
+`409 review_in_bin`, and a future revision or missing spot returns `404 not_found`. Reviewer and admin
+credentials receive `403 forbidden`. The CLI command `recense read <link>` and MCP `read_link`
+resolve the review on their configured hub, proven local server or local state directory. They
+ignore the origin in the copied link.
+
 ## Credentials and headers
 
 - CLI and MCP requests carry `Authorization: Bearer <token>`. Admin and agent tokens have separate
@@ -106,18 +149,18 @@ bind. There is no telemetry.
 | Token kind | Scopes |
 | --- | --- |
 | `admin` | `pairings:create`, `devices:manage`, `server:stop` |
-| `agent` | `publish`, `take`, `reply` |
+| `agent` | `publish`, `take`, `reply`, `links:read` |
 | `reviewer` | `read`, `comment`, `send`, `pairings:create`, `devices:manage`, `settings:manage` |
 
-`Scope` is the enum of all ten scope strings; `SCOPES_BY_KIND` is typed against it.
+`Scope` is the enum of all eleven scope strings; `SCOPES_BY_KIND` is typed against it.
 
 Only the reviewer session creates user comments, Sends and approvals. An agent reply cannot resolve
 a thread or count as a Send. Every query filters the authenticated principal's `owner_id`.
-A review id that is missing, belongs to another owner, or belongs to another instance for a machine
+A review id that is missing, belongs to another owner, or falls outside the endpoint's instance scope for a machine
 token returns the same `404 unknown_review`. Every other missing or foreign id returns
 `404 not_found`. `403 forbidden` depends only on the principal's kind and scopes and is decided
 before any id lookup. The origin instance comes from the agent token, never the request body;
-a machine token reaches only reviews from its own instance.
+a machine token reaches its own instance's reviews for instance-scoped operations and its owner's reviews for link reads.
 
 ## Endpoints
 
@@ -185,6 +228,7 @@ a machine token reaches only reviews from its own instance.
 | GET | `/api/v1/bin` | Reviewer | Page through binned reviews as `BinView` (200), with optional `beforeAt` and `beforeId` together. |
 | DELETE | `/api/v1/bin` | Reviewer | Delete the confirmed bin if its version matches `EmptyBinRequest.version` (204). |
 | DELETE | `/api/v1/bin/:id` | Reviewer | Delete a review for good only while it is still in the bin (204). |
+| POST | `/api/v1/reviews/:id/read` | Agent | Read a linked spot as `LinkRead`. |
 | POST | `/api/v1/reviews/:id/take` | Agent | Claim a delivery with `{waitSeconds?: 0..25, maxBytes?: 65536..16777216, accepts?: ["closed"]}`. |
 | POST | `/api/v1/deliveries/:id/confirm` | Agent | Confirm receipt of a claimed delivery. |
 | POST | `/api/v1/comments/:id/reply` | Agent | Answer a comment with an outcome. |
@@ -2101,7 +2145,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "note-quotes"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "note-quotes", "link-read"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -3491,7 +3535,7 @@ prints the note message as one escaped line on stderr.
 | `bad_host` | 403 | The Host header is outside the configured allowlist. |
 | `bad_origin` | 403 | A non-GET/HEAD request has a disallowed Origin, or carries a session cookie without Origin. |
 | `not_found` | 404 | Any id other than a review id is missing or belongs to another owner. |
-| `unknown_review` | 404 | The review id is missing, belongs to another owner, or belongs to another instance for a machine token; identical in all three cases. |
+| `unknown_review` | 404 | The review id is missing, belongs to another owner, or belongs to another instance for an instance-scoped operation; identical in all three cases. |
 | `unknown_intent_review` | 404 | The intent review was not found. |
 | `invalid_request` | 400 | The request is malformed or violates its contract schema. |
 | `invalid_target` | 400 | The comment target cannot be placed on the named revision. |

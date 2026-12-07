@@ -139,6 +139,7 @@ sections of the hub and attach pages cover those setups.
 [docs/usage.md](https://github.com/shllg/recense/blob/release/docs/usage.md) covers `recense config`,
 publishing docs for review and [themes](https://github.com/shllg/recense/blob/release/docs/usage.md#themes),
 with an example prompt that has your coding agent make one. It also shows how to
+[hand a review link to an agent](https://github.com/shllg/recense/blob/release/docs/usage.md#hand-a-review-link-to-an-agent) and
 [put the review in Claude Code's status line](https://github.com/shllg/recense/blob/release/docs/usage.md#show-the-review-in-claude-codes-status-line).
 
 ## Development

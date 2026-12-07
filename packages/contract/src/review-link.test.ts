@@ -1,5 +1,25 @@
 import { expect, test } from "vitest";
-import { decodeReviewLink, ReviewLinkSpan } from "./review-link.ts";
+import { decodeReviewLink, parseReviewUrl, ReviewLinkSpan } from "./review-link.ts";
+
+test("extracts a review and spot from an exact absolute URL or root-relative path", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const path = `/r/${id}`;
+  const spot = "?tab=writeup&from=1#topic-plan";
+  const expected = { reviewId: id, link: { search: { tab: "writeup", from: 1 }, hash: "#topic-plan" } };
+  for (const prefix of ["https://example.com", "http://localhost:3636", ""])
+    expect(parseReviewUrl(prefix + path + spot)).toEqual(expected);
+  for (const bad of [
+    `//example.com${path}`,
+    `ftp://example.com${path}`,
+    `${path}/`,
+    `${path}/../${id}`,
+    "/r/bad",
+    `r/${id}`,
+  ])
+    expect(parseReviewUrl(bad + spot)).toBeUndefined();
+  expect(parseReviewUrl(`${path}?tab=writeup&from=${"%20".repeat(3000)}1#topic-plan`)).toBeUndefined();
+  expect(parseReviewUrl(path)).toBeUndefined();
+});
 
 const digest = "0123456789abcdef.0123456789abcdef0123456789abcdef";
 test.each(["0.1.0", "32.2000.32"])("allows bounded lengths %s", (lengths) => {

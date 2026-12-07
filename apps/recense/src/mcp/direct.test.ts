@@ -1,10 +1,11 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ThreadCreated } from "@recense/contract";
+import { LinkRead, ThreadCreated } from "@recense/contract";
 import { sql } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { directFixture } from "../cli/direct-test-support.ts";
 import * as pauseModule from "../cli/pause.ts";
+import { run } from "../main.ts";
 import * as executors from "../server/publish/executor.ts";
 import { advanceWhilePaused, trackPauses } from "../test/advance-until-settled.ts";
 import { workInThread } from "../test/in-thread-worker.ts";
@@ -68,6 +69,17 @@ test("MCP waits, takes, confirms after transport delivery, and replies without a
     arguments: { commentId: thread.commentId, outcome: "explained", body: "Synthetic answer" },
   });
   expect(reply.structuredContent).toMatchObject({ threadId: thread.threadId, state: "answered" });
+  const link = `/r/${reviewId}?tab=comments&from=1#thread-${thread.threadId}`;
+  const cli = f.output();
+  expect(await run(["read", link], cli.io)).toBe(0);
+  const linked = await client.callTool({ name: "read_link", arguments: { link } });
+  expect(linked.structuredContent).toEqual(LinkRead.parse(JSON.parse(cli.stdout.join(""))));
+  expect(linked.content).toEqual([{ type: "text", text: JSON.stringify(linked.structuredContent) }]);
+  const missing = await client.callTool({
+    name: "read_link",
+    arguments: { link: link.replace(thread.threadId, crypto.randomUUID()) },
+  });
+  expect(missing).toMatchObject({ isError: true, content: [{ type: "text", text: "recense: not_found\n" }] });
   expect(out.stderr).toEqual([]);
 });
 

@@ -1,0 +1,67 @@
+import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import type { Queries } from "../../db/client.ts";
+import { files, type revisions, topics, writeups } from "../../db/schema.ts";
+import type { BlobStore } from "../../store/blobs.ts";
+import { ApiError } from "../http/errors.ts";
+import type { WorkResult } from "../publish/work.ts";
+import type { LinkWork } from "./work.ts";
+
+export type ReadContext = {
+  ownerId: string;
+  q: Queries;
+  blobs: BlobStore;
+  run: (work: LinkWork) => WorkResult | Promise<WorkResult>;
+};
+export type Revision = Pick<typeof revisions.$inferSelect, "id" | "seq" | "base">;
+
+export async function blobBytes({ ownerId, q, blobs }: ReadContext, hash: string) {
+  const bytes = await blobs.get(ownerId, hash, q);
+  if (!bytes) throw new ApiError("not_found");
+  return bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer
+    : Uint8Array.from(bytes).buffer;
+}
+
+export async function writeupBytes(ctx: ReadContext, revisionId: string) {
+  const row = await ctx.q
+    .select({ hash: writeups.renderedBlob })
+    .from(writeups)
+    .where(and(eq(writeups.ownerId, ctx.ownerId), eq(writeups.revisionId, revisionId)))
+    .get();
+  return row && blobBytes(ctx, row.hash);
+}
+
+export function readTopic({ q, ownerId }: ReadContext, revisionId: string, slug: string) {
+  return q
+    .select({ title: topics.title, summary: topics.summary })
+    .from(topics)
+    .where(and(eq(topics.ownerId, ownerId), eq(topics.revisionId, revisionId), eq(topics.slug, slug)))
+    .get();
+}
+
+export async function docIndex({ q, ownerId }: ReadContext, revision: Revision, path: string, basePath?: string) {
+  const owned = and(eq(files.ownerId, ownerId), eq(files.revisionId, revision.id), ne(files.role, "asset"));
+  // A rename can live on a diff row beside the doc row that holds the content.
+  const renamed =
+    basePath === undefined
+      ? undefined
+      : q
+          .select({ path: files.path })
+          .from(files)
+          .where(and(owned, or(eq(files.oldPath, basePath), and(isNull(files.oldPath), eq(files.path, basePath)))))
+          .orderBy(files.ord)
+          .limit(1);
+  const rows = await q
+    .select({
+      path: files.path,
+      oldPath: files.oldPath,
+      role: files.role,
+      mediaType: files.mediaType,
+      rendered: files.renderedBlob,
+      source: files.newBlob,
+    })
+    .from(files)
+    .where(and(owned, or(eq(files.path, path), renamed && inArray(files.path, renamed))))
+    .orderBy(files.ord);
+  return { base: revision.base, files: rows };
+}

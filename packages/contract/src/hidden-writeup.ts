@@ -6,6 +6,10 @@ export const SHOWN_WRITEUP_SECTION_KEYS: readonly WriteupSectionKey[] = WRITEUP_
   (key) => !HIDDEN_WRITEUP_SECTIONS.has(key),
 );
 
-export function hidesWriteupBlock(blockId: string): boolean {
-  return HIDDEN_WRITEUP_SECTIONS.has(blockId.split("-", 1)[0] ?? "");
+export function shownWriteupSection(key: string, seq: number): boolean {
+  return !HIDDEN_WRITEUP_SECTIONS.has(key) && (key !== "newInRevision" || seq >= 2);
+}
+
+export function hidesWriteupBlock(blockId: string, seq = 2): boolean {
+  return !shownWriteupSection(blockId.split("-", 1)[0] ?? "", seq);
 }

@@ -437,3 +437,41 @@ test("image discovery and size reads run in the worker and transfer their input 
     await execute.close();
   }
 });
+
+test("a link read transfers the linked and newest HTML blobs and returns their resolved passage", async () => {
+  const run = workerExecutor();
+  const original = new TextEncoder().encode("<p>dry <b>seeds</b> grow</p>").buffer;
+  const newest = new TextEncoder().encode("<p>different</p>").buffer;
+  try {
+    expect(
+      await run({
+        kind: "link-read",
+        original: { bytes: original, path: "plan.html" },
+        newest: { bytes: newest, path: "plan.html" },
+        latest: 2,
+        link: {
+          search: {
+            tab: "docs",
+            doc: "plan.html",
+            from: 1,
+            span: "4.5.5.587d6ae6432797c6.525c72ebb1a664cc193beb0a9ae4a7bc",
+          },
+          hash: "",
+        },
+      }),
+    ).toEqual({
+      kind: "link-read",
+      content: {
+        spot: "passage",
+        where: { area: "doc", path: "plan.html" },
+        revision: 1,
+        markdown: "seeds",
+        note: "The linked passage is not in revision 2. This is revision 1, where the link was made. Text from an HTML page can include parts the page hides.",
+      },
+    });
+    expect(original.byteLength).toBe(0);
+    expect(newest.byteLength).toBe(0);
+  } finally {
+    await run.close();
+  }
+});

@@ -51,11 +51,11 @@ test.each(["folder", "token"])("MCP returns the precise permission error for a l
   expect(f.fetcher.mock.calls.every(([, init]) => !new Headers(init?.headers).has("Authorization"))).toBe(true);
 });
 
-test("MCP lists three schema-bearing tools without resolving a target, then discovers a later server", async () => {
+test("MCP lists four schema-bearing tools without resolving a target, then discovers a later server", async () => {
   const f = await connected(false);
   expect(f.fetcher).not.toHaveBeenCalled();
   const { tools } = await f.client.listTools();
-  expect(tools.map((tool) => tool.name)).toEqual(["wait_for_review", "get_feedback", "reply"]);
+  expect(tools.map((tool) => tool.name)).toEqual(["wait_for_review", "get_feedback", "reply", "read_link"]);
   for (const tool of tools) {
     expect(tool.inputSchema.type).toBe("object");
     expect(tool.outputSchema?.type).toBe("object");

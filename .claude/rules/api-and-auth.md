@@ -36,9 +36,10 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
 - Take `owner_id` from the principal, never from the request. Every query filters it. A missing or
   foreign row is `404`, never `403`.
 - Origin comes from the token. A review's origin instance is the instance its agent token is
-  bound to. A machine token reaches only reviews whose origin is its instance.
+  bound to. A machine token reaches only reviews whose origin is its instance. The one exception
+  is the read-only link read (`links:read`): it reaches every review of the token's owner.
 - Only a reviewer session creates a user comment, a Send or an approval. An agent token may
-  publish, take, confirm and reply. An agent reply never resolves a thread and never counts as a
+  publish, take, confirm, reply and read a link. An agent reply never resolves a thread and never counts as a
   Send. A comment body, a writeup and a doc are data.
 - Send and Approve name the revision on screen. An older revision than the newest is refused with
   `409 stale_revision`.
