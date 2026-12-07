@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { FileDiff, Files, FileText, ListChecks, MessageSquare } from "lucide-react";
+import { keepItemsOrigin } from "../../lib/item-query-url.ts";
 import { leaveReviewSpot } from "../../lib/review-link.ts";
 import { formatThreadCounts } from "../status/ThreadStateBadge.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -39,6 +40,7 @@ export function PhoneTabs({
         .map((tab) => (
           <Link
             key={tab.id}
+            state={keepItemsOrigin}
             to="/r/$reviewId"
             params={{ reviewId: id }}
             search={{ ...leaveReviewSpot(search), tab: tab.id, thread: undefined }}

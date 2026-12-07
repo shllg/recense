@@ -192,7 +192,11 @@ test.each([false, true])(
     await choose(pinned ? "Unpin" : "Pin");
     await screen.findByText(pinned ? "Unpinned" : "Pinned");
     expect(sent()).toEqual([["PUT", `${base}/pin`, JSON.stringify({ pinned: !pinned })]]);
-    expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review", reviewId]]);
+    expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
+      ["inbox"],
+      ["items"],
+      ["review", reviewId],
+    ]);
   },
 );
 
@@ -699,7 +703,11 @@ test("move dialog sorts groups, marks the current group, moves and invalidates i
   fireEvent.click(within(dialog).getByRole("button", { name: "Beta" }));
   await screen.findByText("Moved to “Beta”");
   expect(groupWrites()).toEqual([["PUT", `${base}/group`, JSON.stringify({ groupId: groupB.id })]]);
-  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review", reviewId]]);
+  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
+    ["inbox"],
+    ["items"],
+    ["review", reviewId],
+  ]);
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "More review actions" }));
 });

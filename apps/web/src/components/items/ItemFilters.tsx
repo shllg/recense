@@ -1,0 +1,219 @@
+import { ItemQueryDefinition, type ItemQueryNode, LIMITS } from "@recense/contract";
+import { ChevronDown, Plus, X } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+  conditions,
+  type FilterChoices,
+  fieldLabels,
+  filterLabel,
+  type ItemCondition,
+  type ItemField,
+  pickerChoices,
+  toggleValue,
+  valueCondition,
+  valueName,
+  withConditions,
+} from "../../lib/item-filters.ts";
+import { useLayout } from "../../lib/layout.ts";
+import { Button } from "../ui/Button.tsx";
+import { IconButton } from "../ui/IconButton.tsx";
+import { AnchoredMenu, Menu, type MenuItem } from "../ui/Menu.tsx";
+import type { MenuOrigin } from "../ui/menu-origin.ts";
+import { useToast } from "../ui/Toast.tsx";
+import { ConditionPanel, FilterPanel, operators, type PanelAnchor, SortPanel } from "./FilterPanel.tsx";
+
+function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
+  const rect = opener.getBoundingClientRect();
+  const { left, bottom, right } = rect;
+  return {
+    opener,
+    rect,
+    origin: origin ?? { rect: { left, right, bottom: bottom + 4, top: bottom + 4 }, align: "start", side: "bottom" },
+  };
+}
+
+type Panel = PanelAnchor &
+  ({ kind: "sort" } | { kind: "add"; field: ItemField } | { kind: "edit" | "menu"; index: number });
+
+export function ItemFilters({
+  definition,
+  choices,
+  change,
+}: {
+  definition: ItemQueryDefinition;
+  choices: FilterChoices;
+  change: (next: ItemQueryDefinition) => Promise<void>;
+}) {
+  const toast = useToast();
+  const phone = useLayout() === "phone";
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const nodes = conditions(definition);
+  const close = () => setPanel(null);
+  const replace = (index: number, node: ItemCondition) =>
+    withConditions(
+      definition,
+      nodes.map((old, i) => (i === index ? node : old)),
+    );
+  const remove = async (index: number) => {
+    close();
+    await change(
+      withConditions(
+        definition,
+        nodes.filter((_, i) => i !== index),
+      ),
+    );
+    (row.current?.querySelector<HTMLButtonElement>(`[data-item-chip="${index}"]`) ?? add.current)?.focus();
+  };
+  const apply = (next: ItemQueryDefinition) => {
+    if (!ItemQueryDefinition.safeParse(next).success) {
+      toast.show({ tone: "danger", title: "This filter exceeds the query limits." });
+      return;
+    }
+    close();
+    void change(next);
+  };
+  const editNode = panel?.kind === "edit" ? nodes[panel.index] : undefined;
+  const field = panel?.kind === "add" ? panel.field : editNode && "field" in editNode ? editNode.field : undefined;
+  const update = (node: ItemCondition) =>
+    panel?.kind === "edit" ? replace(panel.index, node) : withConditions(definition, [...nodes, node]);
+
+  function chipMenu(node: ItemQueryNode, index: number): MenuItem[] {
+    const removeItem = { label: "Remove filter", onSelect: () => void remove(index) };
+    if (!("values" in node)) return [removeItem];
+    const select = (op: "is" | "isNot", values: string[]) => replace(index, valueCondition(node.field, op, values));
+    return [
+      {
+        radioGroup: {
+          label: "Operator",
+          value: node.op,
+          items: operators,
+          onValueChange: (op) => apply(select(op === "isNot" ? op : "is", node.values)),
+        },
+      },
+      { heading: `Choose a ${node.field}` },
+      ...pickerChoices(node.field, node.values, choices).map(({ id, name }) => {
+        const toggled = toggleValue(node.values, id);
+        return {
+          label: name,
+          checked: node.values.some((value) => value === id),
+          disabled: toggled.length === 0 || toggled.length > LIMITS.itemQueryValues,
+          onSelect: () => apply(select(node.op, toggled)),
+        };
+      }),
+      { separator: true },
+      removeItem,
+    ];
+  }
+  return (
+    <>
+      <div
+        className="flex flex-wrap items-center gap-2 [@media(pointer:coarse)]:[&_button]:min-h-10 [@media(pointer:coarse)]:[&_button]:min-w-10"
+        ref={row}
+      >
+        {nodes.length > 0 && (
+          <div className="flex min-w-0 max-w-full items-center gap-2 overflow-x-auto py-1 md:contents">
+            {nodes.map((node, index) => {
+              const label = filterLabel(node, choices);
+              const removeLabel =
+                "values" in node
+                  ? `Remove ${node.field} filter ${node.values.map((id) => valueName(node.field, id, choices)).join(" or ")}`
+                  : "field" in node
+                    ? `Remove text filter ${node.value}`
+                    : `Remove ${label} filter`;
+              const form = phone || ("field" in node && node.field === "text");
+              const chip = (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconRight={ChevronDown}
+                  data-item-chip={index}
+                  aria-haspopup={form ? "dialog" : "menu"}
+                  aria-expanded={!!panel && "index" in panel && panel.index === index}
+                  onClick={(event) => setPanel({ kind: form ? "edit" : "menu", index, ...anchor(event.currentTarget) })}
+                >
+                  <span className="max-w-[13rem] truncate">{label}</span>
+                </Button>
+              );
+              return (
+                <div
+                  // biome-ignore lint/suspicious/noArrayIndexKey: The definition can contain identical conditions; each position has its own opener.
+                  key={index}
+                  className="inline-flex shrink-0 items-center rounded-md border border-line-2 bg-surface"
+                >
+                  {chip}
+                  {panel?.kind === "menu" && panel.index === index && (
+                    <AnchoredMenu
+                      label={label}
+                      anchor={panel.rect}
+                      open
+                      items={chipMenu(node, index)}
+                      onOpenChange={close}
+                      focusFirstItem
+                      returnFocus={() => panel.opener}
+                    />
+                  )}
+                  <IconButton size="sm" label={removeLabel} icon={X} onClick={() => void remove(index)} />
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <Menu
+          label="Add filter"
+          align="left"
+          triggerRef={add}
+          trigger={
+            <Button size="sm" icon={Plus}>
+              Add filter
+            </Button>
+          }
+          items={[
+            { heading: "Add filter" },
+            ...Object.entries(fieldLabels).map(([field, label]) => ({
+              label,
+              opensDialog: true,
+              onSelect: (origin?: MenuOrigin) => {
+                if (add.current) setPanel({ kind: "add", field: field as ItemField, ...anchor(add.current, origin) });
+              },
+            })),
+          ]}
+        />
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-haspopup="dialog"
+          onClick={(event) => setPanel({ kind: "sort", ...anchor(event.currentTarget) })}
+        >
+          Sort and limit…
+        </Button>
+      </div>
+      {panel?.kind === "sort" && (
+        <SortPanel {...panel} definition={definition} title="Sort and limit…" close={close} apply={apply} />
+      )}
+      {panel && field && (
+        <ConditionPanel
+          {...panel}
+          field={field}
+          condition={editNode && "field" in editNode ? editNode : undefined}
+          choices={choices}
+          title={editNode ? filterLabel(editNode, choices) : field === "text" ? fieldLabels.text : `Choose a ${field}`}
+          apply={(node) => apply(update(node))}
+          close={close}
+          remove={panel.kind === "edit" ? () => void remove(panel.index) : undefined}
+        />
+      )}
+      {panel?.kind === "edit" && editNode && !field && (
+        <FilterPanel
+          {...panel}
+          title={filterLabel(editNode, choices)}
+          close={close}
+          actions={<Button onClick={close}>Cancel</Button>}
+        >
+          <Button onClick={() => void remove(panel.index)}>Remove filter</Button>
+        </FilterPanel>
+      )}
+    </>
+  );
+}

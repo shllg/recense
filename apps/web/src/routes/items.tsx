@@ -1,0 +1,190 @@
+import { DoneQuery, ITEM_KINDS, type ItemQueryDefinition, LIMITS } from "@recense/contract";
+import { type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
+import { Search } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ApiError } from "../api/client.ts";
+import { inboxQuery, itemsQuery, tagsQuery } from "../api/queries.ts";
+import { ReviewRow } from "../components/inbox/ReviewRow.tsx";
+import { RowMenuProvider } from "../components/inbox/RowMenu.tsx";
+import { ItemFilters } from "../components/items/ItemFilters.tsx";
+import { AppFrame } from "../components/layout/AppFrame.tsx";
+import { Button } from "../components/ui/Button.tsx";
+import { TextField } from "../components/ui/TextField.tsx";
+import { plural } from "../lib/count.ts";
+import { decodeItemFilters, encodeItemFilters } from "../lib/item-query-url.ts";
+import { useLayout } from "../lib/layout.ts";
+import { useWakeTimer } from "../lib/wake-timer.ts";
+
+type Position = { top: number; row: string };
+const positions = new WeakMap<QueryClient, Map<string, Position>>();
+
+function BrokenLink() {
+  return (
+    <div className="space-y-2 py-4">
+      <p role="alert">This filter link cannot be opened.</p>
+      <Button asChild>
+        <Link to="/items" replace>
+          Open all items
+        </Link>
+      </Button>
+    </div>
+  );
+}
+
+function ItemSearch({ search, count }: { search?: string; count?: number }) {
+  const navigate = useNavigate({ from: "/items" });
+  const [draft, setDraft] = useState(search ?? "");
+  const [previousSearch, setPreviousSearch] = useState(search);
+  if (previousSearch !== search) {
+    setPreviousSearch(search);
+    if (draft.trim() !== (search ?? "")) setDraft(search ?? "");
+  }
+  const { success: valid, data: term } = DoneQuery.shape.q.safeParse(draft.trim() || undefined);
+  useEffect(() => {
+    if (!valid || term === search) return;
+    const timer = setTimeout(() => {
+      void navigate({ search: (prev) => ({ ...prev, search: term }), hash: true, replace: true, resetScroll: false });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [navigate, search, term, valid]);
+  return (
+    <div className="mb-3 flex items-center gap-3">
+      <TextField
+        className="min-w-0 flex-1"
+        type="search"
+        aria-label="Search items"
+        placeholder="Search items"
+        icon={Search}
+        value={draft}
+        maxLength={LIMITS.doneQueryChars}
+        error={valid ? undefined : `Use at most ${LIMITS.doneQueryWords} words.`}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      <span role="status" aria-live="polite" className="text-13 text-fg-3 tabular-nums">
+        {count !== undefined ? `${count} ${plural(count, "item")}` : ""}
+      </span>
+    </div>
+  );
+}
+
+function ItemList({ definition, search, href }: { definition: ItemQueryDefinition; search?: string; href: string }) {
+  const client = useQueryClient();
+  const query = useInfiniteQuery(itemsQuery(definition, search));
+  const tags = useQuery(tagsQuery());
+  const inbox = useQuery(inboxQuery());
+  const layout = useLayout();
+  const navigate = useNavigate({ from: "/items" });
+  const list = useRef<HTMLDivElement>(null);
+  const restored = useRef(false);
+  const first = query.data?.pages[0];
+  const missing = query.error instanceof ApiError && query.error.status === 404 && query.error.code === "not_found";
+  const broken = query.error instanceof ApiError && query.error.status === 400;
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+
+  useWakeTimer([first?.wakeAt], () => void client.invalidateQueries({ queryKey: ["items"] }));
+  useLayoutEffect(() => {
+    if (!first || restored.current) return;
+    restored.current = true;
+    const saved = positions.get(client)?.get(href);
+    const scroller = list.current?.closest("main");
+    if (scroller && saved) {
+      scroller.scrollTop = saved.top;
+      scroller
+        .querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(saved.row)}"]`)
+        ?.focus({ preventScroll: true });
+    }
+  }, [client, first, href]);
+  const remember = (row: string) => {
+    let store = positions.get(client);
+    if (!store) {
+      store = new Map();
+      positions.set(client, store);
+    }
+    store.set(href, { top: list.current?.closest("main")?.scrollTop ?? 0, row });
+  };
+  if (broken) return <BrokenLink />;
+  const change = (next: ItemQueryDefinition) =>
+    navigate({ hash: encodeItemFilters(next), search: true, replace: true, resetScroll: false });
+  const now = Date.now();
+  return (
+    <div ref={list} data-row-menu-surface>
+      <ItemFilters
+        definition={definition}
+        change={change}
+        choices={{
+          kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
+          tag: tags.data?.tags ?? [],
+          group: inbox.data?.groups ?? [],
+          machine: first?.machines ?? [],
+          project: first?.projects.map((name) => ({ id: name, name })) ?? [],
+        }}
+      />
+      <p className="mt-2 mb-4 text-13 text-fg-3">
+        {definition.sort === "created" ? "Recently created" : "Recently updated"} ·{" "}
+        {definition.limit === null ? "No limit" : `At most ${definition.limit} ${plural(definition.limit, "item")}`}
+      </p>
+      <ItemSearch search={search} count={missing ? 0 : query.isError ? undefined : first?.total} />
+      {query.isPending ? (
+        <p role="status">Loading items…</p>
+      ) : query.isError && !missing ? (
+        <div className="space-y-2 py-4">
+          <p role="alert">Could not load items.</p>
+          <Button onClick={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}>
+            Retry
+          </Button>
+        </div>
+      ) : missing || items.length === 0 ? (
+        <div className="space-y-2 py-4">
+          <p>No items match these filters.</p>
+          <Button onClick={() => void navigate({ to: "/items", search: {}, hash: "", replace: true })}>
+            Clear filters
+          </Button>
+        </div>
+      ) : (
+        <RowMenuProvider items={items}>
+          <ul className="m-0 list-none p-0">
+            {items.map((review) => (
+              <ReviewRow
+                key={review.id}
+                review={review}
+                now={now}
+                jumpBinding={null}
+                pinned={review.pinnedAt !== null}
+                tagLimit={layout === "phone" ? 1 : 3}
+                itemsOrigin={href}
+                onOpen={() => remember(review.id)}
+              />
+            ))}
+          </ul>
+          {query.hasNextPage && (
+            <Button className="mt-4" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+              Load more
+            </Button>
+          )}
+        </RowMenuProvider>
+      )}
+    </div>
+  );
+}
+
+export function ItemsPage() {
+  const location = useLocation();
+  const { items, search } = useSearch({ from: "/items" });
+  const definition = decodeItemFilters(location.hash);
+  return (
+    <AppFrame>
+      <main className="relative min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-20">
+          <p className="text-12 font-medium text-fg-3">Items</p>
+          <h1 className="mb-4 text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">All</h1>
+          {definition && (items === undefined || items === "all") ? (
+            <ItemList definition={definition} search={search} href={location.href} />
+          ) : (
+            <BrokenLink />
+          )}
+        </div>
+      </main>
+    </AppFrame>
+  );
+}

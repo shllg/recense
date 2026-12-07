@@ -1,0 +1,65 @@
+import { ItemKindKey, type ItemQueryDefinition, type ItemQueryNode } from "@recense/contract";
+
+export type ItemCondition = Extract<ItemQueryNode, { field: string }>;
+export type ItemField = ItemCondition["field"];
+export type Choice = { id: string; name: string };
+export type FilterChoices = Record<Exclude<ItemField, "text">, readonly Choice[]>;
+
+export const fieldLabels = {
+  kind: "Kind",
+  tag: "Tag",
+  group: "Group",
+  machine: "Machine",
+  project: "Project",
+  text: "Text matches",
+} satisfies Record<ItemField, string>;
+
+export function conditions({ where }: ItemQueryDefinition) {
+  return where && "all" in where ? where.all : where ? [where] : [];
+}
+
+export function withConditions(
+  { where: _where, ...definition }: ItemQueryDefinition,
+  nodes: ItemQueryNode[],
+): ItemQueryDefinition {
+  const where = nodes.length > 1 ? { all: nodes } : nodes[0];
+  return where ? { ...definition, where } : definition;
+}
+
+export function valueName(field: keyof FilterChoices, value: string, choices: FilterChoices) {
+  return (
+    choices[field].find((item) => item.id === value)?.name ??
+    (field === "project" || field === "kind" ? value : `a removed ${field}`)
+  );
+}
+
+export function filterLabel(node: ItemQueryNode, choices: FilterChoices): string {
+  if ("not" in node) return `Not (${filterLabel(node.not, choices)})`;
+  if ("all" in node || "any" in node) {
+    const children = "all" in node ? node.all : node.any;
+    return `(${children.map((child) => filterLabel(child, choices)).join("all" in node ? " and " : " or ")})`;
+  }
+  if (node.field === "text") return `Text matches ${node.value}`;
+  return `${fieldLabels[node.field]} ${node.op === "is" ? "is" : "is not"} ${node.values.map((id) => valueName(node.field, id, choices)).join(" or ")}`;
+}
+
+export function valueCondition(field: keyof FilterChoices, op: "is" | "isNot", values: string[]): ItemCondition {
+  return field === "kind"
+    ? { field, op, values: values.map((value) => ItemKindKey.parse(value)) }
+    : { field, op, values };
+}
+
+/** Keep selected entries available to uncheck even after a source disappears. */
+export function pickerChoices(
+  field: keyof FilterChoices,
+  values: readonly string[],
+  choices: FilterChoices,
+): readonly Choice[] {
+  const options = choices[field];
+  const missing = values.filter((id) => !options.some((option) => option.id === id));
+  return [...options, ...missing.map((id) => ({ id, name: valueName(field, id, choices) }))];
+}
+
+export function toggleValue(values: readonly string[], id: string) {
+  return values.includes(id) ? values.filter((value) => value !== id) : [...values, id];
+}

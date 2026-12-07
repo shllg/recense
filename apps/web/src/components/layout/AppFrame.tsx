@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useRouter } from "@tanstack/react-router";
+import { Link, useLocation, useRouter } from "@tanstack/react-router";
 import {
   ChevronLeft,
   Download,
@@ -18,6 +18,7 @@ import {
 import { type ComponentProps, type CSSProperties, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { settingsQuery } from "../../api/queries.ts";
 import { useAppUpdate } from "../../lib/app-update.ts";
+import { validateItemsSearch } from "../../lib/item-query-url.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { layoutStore, readingMeasure, useLayoutPreferences, useReadingLayout } from "../../lib/layout-store.ts";
 import { requestPairingFromLink } from "../../lib/pairing-intent.ts";
@@ -51,6 +52,16 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
   const preferences = useLayoutPreferences();
   const reading = useReadingLayout();
   const router = useRouter();
+  const itemsOrigin = useLocation({ select: (location) => location.state.itemsOrigin });
+  const origin =
+    review && itemsOrigin && /^\/items\/?(?:[?#]|$)/.test(itemsOrigin)
+      ? new URL(itemsOrigin, window.location.origin)
+      : null;
+  const itemsLink = origin && {
+    to: "/items" as const,
+    search: validateItemsSearch(router.options.parseSearch(origin.search)),
+    hash: origin.hash.slice(1),
+  };
   const toast = useToast();
   const { refresh, busy } = useRefresh();
   const update = useAppUpdate();
@@ -216,16 +227,23 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
       >
         {layout === "phone" && review ? (
           <Link
-            to="/"
+            {...(itemsLink || { to: "/" })}
             className="inline-flex min-h-11 items-center gap-1 text-13 font-medium text-fg-2 no-underline hover:text-fg-1"
           >
             <Icon icon={ChevronLeft} size={20} />
-            Inbox
+            {itemsLink ? "Items" : "Inbox"}
           </Link>
         ) : (
-          <Link to="/" className="font-mono text-15 font-medium leading-none text-fg-3 no-underline hover:text-fg-1">
-            recense
-          </Link>
+          <div className="flex items-center gap-4">
+            <Link to="/" className="font-mono text-15 font-medium leading-none text-fg-3 no-underline hover:text-fg-1">
+              recense
+            </Link>
+            {itemsLink && (
+              <Link {...itemsLink} className="text-13 text-fg-2">
+                Back to items
+              </Link>
+            )}
+          </div>
         )}
         {layout !== "phone" && <PaletteButton />}
         {layout === "phone" ? (

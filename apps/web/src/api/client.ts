@@ -46,9 +46,15 @@ export async function getText(path: string, signal?: AbortSignal): Promise<strin
   return (await request(path, { signal })).text();
 }
 
-export async function post<T>(path: string, body: unknown, schema: { parse(value: unknown): T }): Promise<T> {
+export async function post<T>(
+  path: string,
+  body: unknown,
+  schema: { parse(value: unknown): T },
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await request(path, {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });

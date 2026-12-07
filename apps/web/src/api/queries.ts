@@ -4,6 +4,8 @@ import {
   type DoneQuery,
   DoneView,
   InboxList,
+  type ItemQueryDefinition,
+  ItemQueryResult,
   ReviewView,
   RevisionView,
   SampleView,
@@ -13,7 +15,7 @@ import {
 } from "@recense/contract";
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { viewedState } from "../lib/viewed-state.ts";
-import { get } from "./client.ts";
+import { get, post } from "./client.ts";
 
 /** Inbox cache data records both browser clocks when the response arrived, in milliseconds. */
 export type InboxData = InboxList & { receivedAt: number; receivedMono: number };
@@ -76,6 +78,22 @@ export const binQuery = () =>
       return page.more && last ? { beforeAt: last.binnedAt, beforeId: last.id } : undefined;
     },
   });
+export const itemsQuery = (definition: ItemQueryDefinition, search?: string) =>
+  infiniteQueryOptions({
+    queryKey: ["items", definition, search],
+    gcTime: 30 * 60_000,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam: cursor, signal }) => {
+      const result = await post("/api/v1/items/query", { definition, search, cursor }, ItemQueryResult, signal);
+      // Translate the server deadline once, when this page arrives, even when restored from cache.
+      const wakeAt =
+        result.nextChangeAt &&
+        new Date(Date.now() + Date.parse(result.nextChangeAt) - Date.parse(result.serverTime)).toISOString();
+      return { ...result, wakeAt };
+    },
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
 export const doneQuery = (filters: Omit<DoneQuery, "beforeAt" | "beforeId">) =>
   infiniteQueryOptions({
     queryKey: ["done", filters],

@@ -1,0 +1,390 @@
+import { InboxItem, type ItemQueryRequest } from "@recense/contract";
+import { QueryClient } from "@tanstack/react-query";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "./App.tsx";
+import { allItems, decodeItemFilters, encodeItemFilters, itemsTagUrl } from "./lib/item-query-url.ts";
+import { Events } from "./test/events.ts";
+
+const id = (n: number) => `77777777-7777-4777-8777-${String(n).padStart(12, "0")}`;
+const tag = { id: id(10), name: "evening" };
+const weekend = { id: id(11), name: "weekend" };
+const definition = { ...allItems, where: { field: "tag" as const, op: "is" as const, values: [tag.id] } };
+const url = itemsTagUrl(tag.id);
+const time = "2026-10-10T12:00:00.000Z";
+const cursor = `${Date.parse(time)}.${id(2)}`;
+const origin = { id: id(20), name: "Workshop" };
+const row = (n: number) =>
+  InboxItem.parse({
+    id: id(n),
+    title: `Parcel note ${n}`,
+    origin,
+    branch: "main",
+    repo: null,
+    project: "Parcel",
+    state: "open",
+    newestRevision: 1,
+    agentWaiting: false,
+    pendingSend: false,
+    unsentCount: 0,
+    openThreads: 0,
+    list: "active",
+    updatedAt: time,
+    movedTo: null,
+    snoozedUntil: null,
+    snoozed: false,
+    activeUntil: null,
+    releasedAt: null,
+    pickedUpAt: null,
+    kind: "review",
+    tags: [tag],
+  });
+let client: QueryClient;
+let requests: ItemQueryRequest[];
+let items: InboxItem[];
+let width: number;
+let status: number;
+let deleted: boolean;
+let nextChangeAt: string | null;
+let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+beforeEach(() => {
+  width = 1280;
+  status = 200;
+  deleted = false;
+  nextChangeAt = null;
+  requests = [];
+  items = [1, 2, 3, 4].map(row);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: [...query.matchAll(/\((min|max)-width:\s*(\d+)px\)/g)].every(([, bound, px]) =>
+      bound === "min" ? width >= Number(px) : width <= Number(px),
+    ),
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const path = String(input);
+    if (path === "/api/v1/items/query") {
+      const body = JSON.parse(String(init?.body)) as ItemQueryRequest;
+      requests.push(body);
+      if (status !== 200)
+        return Response.json(
+          { error: { code: status === 404 ? "not_found" : "invalid_request", message: "Unavailable" } },
+          { status },
+        );
+      return Response.json({
+        items: body.cursor ? items.slice(2) : items.slice(0, 2),
+        total: items.length,
+        nextCursor: !body.cursor && items.length > 2 ? cursor : null,
+        nextChangeAt,
+        serverTime: time,
+        machines: [origin],
+        projects: ["Parcel"],
+      });
+    }
+    if (path === "/api/v1/tags")
+      return Response.json({ tags: (deleted ? [weekend] : [tag, weekend]).map((t) => ({ ...t, items: 1 })) });
+    if (path === "/api/v1/reviews")
+      return Response.json({
+        items: [row(8)],
+        groups: [],
+        approvedActiveHours: 12,
+        approvedActiveLimit: 5,
+        serverTime: time,
+      });
+    if (init?.method === "PUT" && path.endsWith("/pin")) {
+      items = items.map((item) => (path === `/api/v1/reviews/${item.id}/pin` ? { ...item, pinnedAt: time } : item));
+      return new Response(null, { status: 204 });
+    }
+    if (path.includes("/revisions/"))
+      return Response.json({
+        seq: 1,
+        base: null,
+        head: null,
+        main: null,
+        writeupEmpty: false,
+        topics: [],
+        files: [],
+        writeup: { sections: [] },
+        docs: [],
+        threads: [],
+        changedBlocks: [],
+      });
+    const item = [...items, row(8)].find(({ id }) => path === `/api/v1/reviews/${id}`);
+    if (item) return Response.json({ ...item, revisions: [{ seq: 1, createdAt: time }] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  cleanup();
+  client.clear();
+  vi.unstubAllGlobals();
+});
+
+function mount(path = url) {
+  const history = createMemoryHistory({ initialEntries: [path] });
+  return { ...render(<App queryClient={client} history={history} />), history };
+}
+const button = (name: string) => screen.getByRole("button", { name });
+const findRow = (n: number) => screen.findByRole("link", { name: new RegExp(`Parcel note ${n}`) });
+
+test("a shared filter restores its definition, list, count and cursor", async () => {
+  const first = mount();
+  await findRow(2);
+  expect(button("Tag is evening")).toBeTruthy();
+  expect(screen.getByText("Recently updated · No limit")).toBeTruthy();
+  expect(screen.getByText("4 items").getAttribute("aria-live")).toBe("polite");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.queryByRole("region", { name: "Active" })).toBeNull();
+  fireEvent.click(button("Load more"));
+  await findRow(4);
+  expect(screen.getAllByRole("listitem")).toHaveLength(4);
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(requests).toEqual([{ definition }, { definition, cursor }]);
+  first.unmount();
+  client.clear();
+  mount(first.history.location.href);
+  await findRow(1);
+  expect(button("Tag is evening")).toBeTruthy();
+  expect(requests.at(-1)).toEqual({ definition });
+});
+
+test("temporary search replaces its entry and stays apart from the filter", async () => {
+  const { history } = mount();
+  const search = await screen.findByRole("searchbox", { name: "Search items" });
+  search.focus();
+  fireEvent.change(search, { target: { value: "Parcel" } });
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition, search: "Parcel" }));
+  expect(history.location.search).toBe("?search=Parcel");
+  expect(history.location.hash).toBe(url.slice(6));
+  expect(history.length).toBe(1);
+  expect(document.activeElement).toBe(search);
+});
+
+test("add at the menu, change the operator and move focus after removing chips", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Kind" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pub" }));
+  const kind = { field: "kind", op: "is", values: ["publish"] };
+  await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ all: [definition.where, kind] }));
+  fireEvent.click(button("Tag is evening"));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "is not" }));
+  await waitFor(() =>
+    expect(requests.at(-1)?.definition.where).toEqual({ all: [{ ...definition.where, op: "isNot" }, kind] }),
+  );
+  fireEvent.click(button("Remove tag filter evening"));
+  await waitFor(() => expect(document.activeElement).toBe(button("Kind is Pub")));
+  fireEvent.click(button("Remove kind filter Pub"));
+  await waitFor(() => expect(document.activeElement).toBe(button("Add filter")));
+  expect(history.location.href).toBe("/items");
+  expect(history.length).toBe(1);
+});
+
+test("Tag picker uses names, and phone edits are applied together", async () => {
+  width = 390;
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Tag" }));
+  expect(await screen.findByRole("heading", { name: "Choose a tag" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find a tag" }), { target: { value: "eve" } });
+  expect(screen.queryByRole("button", { name: "weekend" })).toBeNull();
+  fireEvent.click(button("evening"));
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition }));
+  fireEvent.click(button("Tag is evening"));
+  const sheet = await screen.findByRole("dialog", { name: "Tag is evening" });
+  expect(within(sheet).getByText("Choose a tag")).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole("checkbox", { name: "weekend" }));
+  expect(requests.at(-1)).toEqual({ definition });
+  fireEvent.click(button("Apply"));
+  expect(await screen.findByRole("button", { name: "Tag is evening or weekend" })).toBeTruthy();
+  fireEvent.click(button("Sort and limit…"));
+  fireEvent.click(await screen.findByRole("radio", { name: "Recently created" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Maximum items" }), { target: { value: "20" } });
+  fireEvent.click(button("Apply"));
+  await screen.findByText("Recently created · At most 20 items");
+  expect(requests.at(-1)?.definition).toMatchObject({ sort: "created", limit: 20 });
+});
+
+test("Text matches is an editable filter and Escape returns to its chip", async () => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Text matches" }));
+  const field = await screen.findByRole("textbox", { name: "Text matches" });
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  fireEvent.change(field, { target: { value: "parcel" } });
+  fireEvent.click(button("Add"));
+  await waitFor(() =>
+    expect(requests.at(-1)).toEqual({
+      definition: { ...allItems, where: { field: "text", op: "matches", value: "parcel" } },
+    }),
+  );
+  const chip = button("Text matches parcel");
+  fireEvent.click(chip);
+  fireEvent.keyDown(await screen.findByRole("textbox", { name: "Text matches" }), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(chip));
+});
+
+test.each(["/items#filters=!", "/items#other", "/items?items=absent", "/items?items=false"])(
+  "rejects %s before querying",
+  async (path) => {
+    const { history } = mount(path);
+    await screen.findByText("This filter link cannot be opened.");
+    expect(requests).toEqual([]);
+    fireEvent.click(screen.getByRole("link", { name: "Open all items" }));
+    await findRow(1);
+    expect(history.location.href).toBe("/items");
+    expect(requests).toEqual([{ definition: allItems }]);
+  },
+);
+
+test.each([400, 404, 500])("handles query response %i", async (error) => {
+  status = error;
+  mount();
+  await screen.findByText(
+    error === 400
+      ? "This filter link cannot be opened."
+      : error === 404
+        ? "No items match these filters."
+        : "Could not load items.",
+  );
+  expect(requests).toEqual([{ definition }]);
+  if (error === 500) {
+    status = 200;
+    fireEvent.click(button("Retry"));
+    await findRow(1);
+    expect(requests).toEqual([{ definition }, { definition }]);
+  }
+});
+
+test("a tag assignment event and a stream reopen refresh the filtered rows", async () => {
+  mount();
+  await findRow(2);
+  items = [row(3)];
+  act(() => Events.opened.at(-1)?.emit("tags", { reviewId: id(2) }));
+  await findRow(3);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+  items = [row(4)];
+  act(() => Events.opened.at(-1)?.open());
+  await findRow(4);
+  expect(requests).toEqual([{ definition }, { definition }, { definition }]);
+});
+
+test("a wake scheduled against the server clock refreshes the open list", async () => {
+  nextChangeAt = new Date(Date.parse(time) + 60).toISOString();
+  mount();
+  await findRow(2);
+  items = [row(3)];
+  nextChangeAt = null;
+  await findRow(3);
+  expect(requests).toEqual([{ definition }, { definition }]);
+});
+
+test("a tag deletion drops the rows of a negated filter", async () => {
+  const where = { ...definition.where, op: "isNot" as const };
+  mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
+  await findRow(1);
+  status = 404;
+  deleted = true;
+  act(() => Events.opened.at(-1)?.emit("tags", {}));
+  await screen.findByText("No items match these filters.");
+  expect(button("Tag is not a removed tag")).toBeTruthy();
+  expect(screen.queryByRole("listitem")).toBeNull();
+  expect(requests.at(-1)?.definition.where).toEqual(where);
+});
+
+test("Shift+F10 can pin a row that only the Items cache holds", async () => {
+  mount();
+  const row = await findRow(1);
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  const menu = await screen.findByRole("menu", { name: "Actions for “Parcel note 1”" });
+  expect(within(menu).queryByRole("menuitem", { name: "Move up" })).toBeNull();
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Pin" }));
+  await screen.findByRole("img", { name: "Pinned" });
+  expect(
+    fetchMock.mock.calls.some(
+      ([path, init]) => path === `/api/v1/reviews/${id(1)}/pin` && init?.body === '{"pinned":true}',
+    ),
+  ).toBe(true);
+});
+
+test.each([1280, 768, 390])("at %i px review tabs keep the return URL and restore the opened row", async (pixels) => {
+  width = pixels;
+  const path = url.replace("/items#", "/items?search=Parcel#");
+  const { history } = mount(path);
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  const fourth = await findRow(4);
+  screen.getByRole("main").scrollTop = 320;
+  fireEvent.click(fourth);
+  await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
+  expect(history.location.state.itemsOrigin).toBe(path);
+  const backLabel = pixels === 390 ? "Items" : "Back to items";
+  expect(screen.getByRole("link", { name: backLabel }).getAttribute("href")).toBe(path);
+  const comments = await screen.findByRole(pixels === 390 ? "link" : "tab", { name: "Comments" });
+  fireEvent.click(comments);
+  await waitFor(() => expect(history.location.search).toContain("tab=comments"));
+  expect(history.location.state.itemsOrigin).toBe(path);
+  fireEvent.click(screen.getByRole("link", { name: backLabel }));
+  const restored = await findRow(4);
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(screen.getByRole("main").scrollTop).toBe(320);
+  expect(history.location.href).toBe(path);
+});
+
+test("the return address survives a reload of the review history entry", async () => {
+  const view = mount();
+  fireEvent.click(await findRow(1));
+  await screen.findByRole("link", { name: "Back to items" });
+  view.unmount();
+  client.clear();
+  render(<App queryClient={client} history={view.history} />);
+  expect((await screen.findByRole("link", { name: "Back to items" })).getAttribute("href")).toBe(url);
+});
+
+test("Escape returns focus to the filter opener on desktop and phone", async () => {
+  const view = mount();
+  await findRow(1);
+  const chip = button("Tag is evening");
+  fireEvent.click(chip);
+  fireEvent.keyDown(await screen.findByRole("menu", { name: "Tag is evening" }), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(chip));
+  view.unmount();
+  width = 390;
+  mount();
+  await findRow(1);
+  const opener = button("Tag is evening");
+  fireEvent.click(opener);
+  fireEvent.keyDown(await screen.findByRole("dialog", { name: "Tag is evening" }), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+test("browser Back restores the opened row and direct inbox navigation keeps the phone Inbox link", async () => {
+  width = 390;
+  const view = mount();
+  fireEvent.click(await findRow(1));
+  await screen.findByRole("link", { name: "Items" });
+  act(() => view.history.back());
+  const restored = await findRow(1);
+  expect(document.activeElement).toBe(restored);
+  view.unmount();
+  mount("/");
+  fireEvent.click(await findRow(8));
+  expect((await screen.findByRole("link", { name: "Inbox" })).getAttribute("href")).toBe("/");
+});
+
+test("UTF-8 nested filters round-trip and oversized or invalid definitions fail closed", () => {
+  const nested = {
+    ...allItems,
+    where: { not: { any: [{ field: "text" as const, op: "matches" as const, value: "配達 📦" }] } },
+  };
+  expect(decodeItemFilters(encodeItemFilters(nested))).toEqual(nested);
+  expect(decodeItemFilters(`filters=${"A".repeat(12_000)}`)).toBeNull();
+  expect(decodeItemFilters(`filters=${btoa('{"version":2}')}`)).toBeNull();
+});

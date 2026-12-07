@@ -1,5 +1,14 @@
 import { FilePath, ReviewLinkFrom, ReviewLinkSpan } from "@recense/contract";
-import { createRootRoute, createRoute, createRouter, Link, Outlet, type RouterHistory } from "@tanstack/react-router";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Link,
+  lazyRouteComponent,
+  Outlet,
+  type RouterHistory,
+} from "@tanstack/react-router";
+import { validateItemsSearch } from "./lib/item-query-url.ts";
 import { cancelThreadActionFocus } from "./lib/thread-action-focus.ts";
 import { DevicesPage } from "./routes/devices.tsx";
 import { InboxPage } from "./routes/inbox.tsx";
@@ -54,6 +63,12 @@ const root = createRootRoute({
   ),
 });
 const inbox = createRoute({ getParentRoute: () => root, path: "/", component: InboxPage });
+const items = createRoute({
+  getParentRoute: () => root,
+  path: "/items",
+  validateSearch: validateItemsSearch,
+  component: lazyRouteComponent(() => import("./routes/items.tsx"), "ItemsPage"),
+});
 const review = createRoute({
   getParentRoute: () => root,
   path: "/r/$reviewId",
@@ -74,6 +89,7 @@ export const createWebRouter = (history?: RouterHistory) => {
   const router = createRouter({
     routeTree: root.addChildren([
       inbox,
+      items,
       review,
       pair,
       devices.addChildren([pairDevice]),
@@ -88,8 +104,8 @@ export const createWebRouter = (history?: RouterHistory) => {
   // Initialize with default (uncached) scrolling. Passing a predicate to the
   // constructor enables the cache even when it returns false for some routes.
   // This version has no route-level switch; navigation flags miss direct URLs
-  // and history traversal. The runtime predicate suppresses only review scrolls.
-  router.update({ scrollRestoration: ({ location }) => !/^\/r\/[^/]+\/?$/.test(location.pathname) });
+  // and history traversal. The runtime predicate suppresses scrolls on routes that restore their own position.
+  router.update({ scrollRestoration: ({ location }) => !/^\/(?:r\/[^/]+|items)\/?$/.test(location.pathname) });
   return router;
 };
 declare module "@tanstack/react-router" {

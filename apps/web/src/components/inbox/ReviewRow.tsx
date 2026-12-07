@@ -31,6 +31,7 @@ export function ReviewRow({
   review,
   now,
   onOpen,
+  itemsOrigin,
   highlight = false,
   pinned = false,
   jumpBinding,
@@ -38,6 +39,7 @@ export function ReviewRow({
 }: {
   review: InboxItem;
   now: number;
+  itemsOrigin?: string;
   onOpen?: () => void;
   highlight?: boolean;
   pinned?: boolean;
@@ -210,6 +212,7 @@ export function ReviewRow({
           to="/r/$reviewId"
           params={{ reviewId: review.id }}
           search={{ rev: review.newestRevision }}
+          state={itemsOrigin ? { itemsOrigin } : undefined}
           activeOptions={{ includeSearch: false }}
           activeProps={{ "aria-current": "page" }}
           onClick={(event) => {

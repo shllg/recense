@@ -17,6 +17,15 @@ export function isSettledImmutableQuery(query: {
   );
 }
 
+/** An invalidation otherwise reuses the pending first fetch and can publish pre-event rows. */
+export function cancelFirstItemsRead(client: QueryClient) {
+  void client.cancelQueries({
+    queryKey: ["items"],
+    fetchStatus: "fetching",
+    predicate: (query) => query.state.data === undefined,
+  });
+}
+
 /** Events and settled writes share one batch, even when the initiating page unmounts. */
 export function refreshQueries(
   client: QueryClient,
@@ -28,6 +37,7 @@ export function refreshQueries(
     batch = { keys: new Set(), settled: false };
     batches.set(client, batch);
   }
+  if (keys.some(([key]) => key === "items")) cancelFirstItemsRead(client);
   for (const key of keys) batch.keys.add(key.join(":"));
   if (options.opened) batch.openedAt = Date.now();
   batch.settled ||= !!options.settled;

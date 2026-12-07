@@ -38,7 +38,12 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
       if (event.type === "tags" || event.type === "delete")
         void client.cancelQueries({ queryKey: ["tags"] }).then(() => refreshQueries(client, [["tags"]]));
       if (event.type === "tags") {
-        refreshQueries(client, [["inbox"], event.reviewId ? ["review", event.reviewId] : ["review"], ["done"]]);
+        refreshQueries(client, [
+          ["inbox"],
+          ["items"],
+          event.reviewId ? ["review", event.reviewId] : ["review"],
+          ["done"],
+        ]);
         return;
       }
       if (event.type === "groups" || event.type === "pins") {
@@ -46,9 +51,9 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
         if (event.type === "pins" && client.isMutating({ mutationKey: ["pin-place"] })) {
           // The final queued move refetches; an earlier move's event must not erase its optimism.
           void client.invalidateQueries({ queryKey: ["inbox"], refetchType: "none" });
-          refreshQueries(client, [reviewKey]);
-        } else if (event.type === "groups") refreshQueries(client, [["inbox"], reviewKey, ["done"]]);
-        else refreshQueries(client, [["inbox"], reviewKey]);
+          refreshQueries(client, [["items"], reviewKey]);
+        } else if (event.type === "groups") refreshQueries(client, [["inbox"], ["items"], reviewKey, ["done"]]);
+        else refreshQueries(client, [["inbox"], ["items"], reviewKey]);
         return;
       }
       const { reviewId } = event;
@@ -57,7 +62,7 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
           event.revision > (previous.get(reviewId) ?? 0) ? new Map(previous).set(reviewId, event.revision) : previous,
         );
       const reviewKey = relatedReviewEvents.has(event.type) ? ["review"] : ["review", reviewId];
-      const keys = event.type === "viewed" ? [] : [["inbox"], reviewKey];
+      const keys = event.type === "viewed" ? [] : [["inbox"], ["items"], reviewKey];
       if (relatedReviewEvents.has(event.type) && event.type !== "unsnooze") keys.push(["done"]);
       if (["bin", "restore", "delete"].includes(event.type)) keys.push(["bin"]);
       if (["thread", "send", "claimed", "confirmed", "viewed", "retire"].includes(event.type))
