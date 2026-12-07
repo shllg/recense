@@ -28,7 +28,7 @@ async function spotContent(ctx: ReadContext, reviewId: string, old: Revision, la
     const originalIndex = await docIndex(ctx, old, search.doc);
     const doc = linkedDocFile(originalIndex, search.doc, mediaType);
     const source = async (file: typeof doc) => {
-      if (!file) return;
+      if (!file || (mediaType === "text/markdown" && file.rendered === null)) return;
       const hash = "span" in search ? file.source : file.rendered;
       if (!hash) throw new ApiError("not_found");
       const bytes = await blobBytes(ctx, hash);

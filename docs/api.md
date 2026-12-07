@@ -49,7 +49,8 @@ both match identifies a passage. More than 32 hash matches count as not found.
 ### Reading a link
 
 `POST /api/v1/reviews/:id/read` accepts `LinkReadRequest`, the decoded `{ search, hash }` from a
-spot link. The `link-read` feature advertises this endpoint. An agent or machine token with
+spot link. The contract exports the link-read constants individually. Servers advertise this
+endpoint with the `link-read` feature (`LINK_READ_FEATURE`). An agent or machine token with
 `links:read` can read any review owned by its principal on this server, across origin instances.
 Reading a link leaves the review, threads, deliveries and viewed marks untouched.
 
@@ -59,8 +60,8 @@ Reading a link leaves the review, threads, deliveries and viewed marks untouched
 label, or `{ area: "doc", path }`. A thread can also have `{ area: "diff", path }` or
 `{ area: "review" }`. The `markdown` field holds the block, heading and section, topic and its
 writeup sections, HTML passage text, or thread target, state and ordered comments including unsent
-comments and agent replies. Markdown is capped at 1048576 UTF-8 bytes at a code point boundary.
-A clipped result includes `truncated: true`.
+comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 UTF-8 bytes.
+Clipping stops at a code point boundary and sets `truncated: true`.
 Thread Markdown starts with `On: <label>`, followed by any blockquoted target text or fenced
 target lines and then `State: <state>`. Each comment starts with
 `Comment by <reviewer|agent>[, <outcome>][, unsent]:` followed by a blockquoted body.
@@ -3388,7 +3389,6 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 
 | Constant key | Maximum |
 | --- | ---: |
-| `LINK_READ_MARKDOWN_BYTES` | 1048576 UTF-8 bytes of Markdown per link read |
 | `themes` | 50 files listed |
 | `themeFileBytes` | 32768 bytes per file |
 | `themeFontFiles` | 16 font entries per theme |

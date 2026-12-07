@@ -87,8 +87,10 @@ overrides the platform data location: the XDG data directory on Linux, Applicati
 macOS. It moves only state; set `XDG_CONFIG_HOME` too for a separate config.
 Each instance has a stable id and a name, defaulting to the hostname.
 Both live in the state folder's `instance.json`, which recense creates once and never rewrites. If
-that file is deleted, the next server start or direct-mode command creates a new instance:
-reviews published before stay, but agents on this machine reach only the new instance's reviews.
+that file is deleted, the next server start or direct-mode command creates a new instance.
+Earlier reviews stay on the server. Agents can use `recense read` with a copied link to read any
+of the owner's reviews, while `publish`, `wait`, `feedback` and `reply` work only with the new
+instance's reviews.
 The next server start also revokes the old instance's admin and agent tokens and writes new ones.
 Tests always use temporary state directories.
 Inbox groups live in `review_groups` and `review_group_members`, scoped to the owner on this

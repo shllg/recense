@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, test } from "vitest";
 import { integrations } from "../apps/web/src/lib/integrations.ts";
 import { themeSkillPrompt, UNRELEASED_VERSION } from "../apps/web/src/lib/theme-skill.ts";
+import * as linkRead from "../packages/contract/src/link-read.ts";
 import { parseReviewUrl } from "../packages/contract/src/review-link.ts";
 import { checkDocs, publicPromptFences, type TrackedKind } from "./docs-contract.ts";
 
@@ -158,6 +159,30 @@ test("the repository's public docs follow the contract", () => {
   const violations = checkDocs(repo, tracked);
   expect(violations, violations.join("\n")).toEqual([]);
 });
+
+test("the API documents the standalone link-read constants under Reading a link", () => {
+  const api = readFileSync(join(repo, "docs/api.md"), "utf8");
+  const reading = api.split("### Reading a link\n")[1]?.split("\n## ")[0];
+  const limits = api.split("## Limits\n")[1]?.split("\n## ")[0];
+  expect(limits).toBeDefined();
+  for (const key of Object.keys(linkRead).filter((key) => key.startsWith("LINK_READ_"))) {
+    expect(reading).toContain(`\`${key}\``);
+    expect(limits).not.toContain(`\`${key}\``);
+  }
+  expect(reading).toContain(`${linkRead.LINK_READ_MARKDOWN_BYTES} UTF-8 bytes`);
+});
+
+test.each(["setup/attach.md", "setup/hub-network.md", "setup/hub-tailscale.md", "architecture.md"])(
+  "%s explains which reviews an agent can reach with a copied link",
+  (path) => {
+    const doc = readFileSync(join(repo, "docs", path), "utf8").replace(/\s+/g, " ");
+    const reset = path === "architecture.md";
+    const readable = reset ? "the owner's reviews" : "your reviews on the hub";
+    const own = reset ? "the new instance's reviews" : "that machine's own reviews";
+    expect(doc).toContain(`\`recense read\` with a copied link to read any of ${readable}`);
+    expect(doc).toContain(`\`publish\`, \`wait\`, \`feedback\` and \`reply\` work only with ${own}`);
+  },
+);
 
 const themePrefix = themeSkillPrompt(UNRELEASED_VERSION);
 const themes = { file: "docs/usage.md", depth: 3, title: "Themes" };

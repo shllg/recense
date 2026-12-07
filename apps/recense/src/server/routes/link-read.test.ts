@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  LIMITS,
   LINK_READ_MARKDOWN_BYTES,
   LinkRead,
   MachineRegistered,
@@ -419,6 +420,27 @@ test("block and topic links into New in this revision read only from revision tw
       else expect((await result(id, link)).markdown).toContain(block.text);
     }
   }
+});
+
+test("a block in a Markdown doc left unrendered in the newest revision falls back to the linked revision", async () => {
+  const id = await publish();
+  const view = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  const doc = view.docs.find((d) => d.kind === "markdown");
+  const link = { search: { tab: "docs", doc: "plan.md", from: 1 }, hash: `#block-${doc?.blocks[1]?.id}` } as const;
+  f.deps.publishExecutor = async (work) => {
+    const rendered = await executeWork(work);
+    if (rendered.kind === "doc" && work.kind === "doc" && work.path === "plan.md")
+      return { ...rendered, count: LIMITS.blocksPerRevision + 1 };
+    return rendered;
+  };
+  await publish("Different paragraph.");
+  expect(await result(id, link)).toMatchObject({
+    revision: 1,
+    latestRevision: 2,
+    markdown: "Water them.",
+    note: "The linked paragraph is not in revision 2. This is revision 1, where the link was made.",
+  });
+  await error(await read(id, { ...link, search: { ...link.search, from: 2 } }), 404, "not_found");
 });
 
 test("a missing newest document blob returns not_found when the linked revision still has its blob", async () => {

@@ -52,6 +52,14 @@ test("the same copied URL works directly, through a proven local server and from
   expect(await read(laptop)).toEqual(direct);
 });
 
+test.each([{ args: [] }, { args: ["one", "two"] }])("read with arguments $args exits 2", async ({ args }) => {
+  const f = await commandFixture();
+  expect(await run(["read", ...args], f.io)).toBe(2);
+  expect(f.stderr).toEqual(["recense: Usage: recense read <link>\n"]);
+  expect(f.stdout).toEqual([]);
+  expect(f.fetcher).not.toHaveBeenCalled();
+});
+
 test("bad links fail before discovery and an older server gets an update message", async () => {
   const f = await commandFixture();
   expect(await run(["read", "https://example.com/"], f.io)).toBe(1);

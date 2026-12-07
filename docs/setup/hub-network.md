@@ -9,7 +9,9 @@ to it. recense does not set up the name, the certificate or the proxy. It never 
 itself.
 
 A hub has one owner. Every device you pair sees every review on it, and your machines attach to
-it ([attach.md](attach.md)) so their agents publish there.
+it ([attach.md](attach.md)) so their agents publish there. Agents on an attached machine can use
+`recense read` with a copied link to read any of your reviews on the hub, while `publish`, `wait`,
+`feedback` and `reply` work only with that machine's own reviews.
 
 ## Set it up with an agent
 
