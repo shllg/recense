@@ -212,6 +212,9 @@ test("missing and foreign rows are hidden on tag and item routes", async () => {
     await error(await assign(randomUUID(), own.id, method), 404, "unknown_review");
     await error(await assign("bad", own.id, method), 404, "not_found");
   }
+  const change = { add: [own.id], remove: [] };
+  await error(await batch(randomUUID(), change), 404, "unknown_review");
+  await error(await batch("bad", change), 404, "not_found");
 });
 async function checkAssignmentRefusals(code: "review_in_bin" | "review_moved") {
   const own = await create("Alpha");
