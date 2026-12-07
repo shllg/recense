@@ -1,5 +1,5 @@
-import { LIMITS, tagNameKey } from "@recense/contract";
-import { and, asc, count, countDistinct, eq } from "drizzle-orm";
+import { type ItemTagsChange, LIMITS, tagNameKey } from "@recense/contract";
+import { and, asc, count, countDistinct, eq, inArray } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Db, Queries } from "../client.ts";
 import { itemTags, tags } from "../schema.ts";
@@ -78,19 +78,27 @@ export function deleteTag(ownerId: string, db: Db, id: string) {
     await q.delete(tags).where(and(eq(tags.ownerId, ownerId), eq(tags.id, id)));
   });
 }
-export function addItemTag(ownerId: string, db: Db, itemId: string, tagId: string, now: number) {
+export function changeItemTags(ownerId: string, db: Db, itemId: string, { add, remove }: ItemTagsChange, now: number) {
   return db.transaction(async (q) => {
-    await requireTag(ownerId, q, tagId);
+    for (const tagId of [...add, ...remove]) await requireTag(ownerId, q, tagId);
     await requireItem(ownerId, q, itemId);
     const item = and(eq(itemTags.ownerId, ownerId), eq(itemTags.itemId, itemId));
     const current = await q.selectDistinct({ id: itemTags.tagId }).from(itemTags).where(item);
-    if (current.length >= LIMITS.itemTags && !current.some(({ id }) => id === tagId))
-      throw new ApiError("invalid_state", "item_tag_limit");
-    await q
-      .insert(itemTags)
-      .values({ ownerId, itemId, tagId, addedBy: "reviewer", createdAt: now })
-      .onConflictDoNothing();
+    const final = new Set(current.map(({ id }) => id));
+    for (const id of remove) final.delete(id);
+    for (const id of add) final.add(id);
+    if (final.size > LIMITS.itemTags) throw new ApiError("invalid_state", "item_tag_limit");
+    if (remove.length) await q.delete(itemTags).where(and(item, inArray(itemTags.tagId, remove)));
+    if (add.length) {
+      await q
+        .insert(itemTags)
+        .values(add.map((tagId) => ({ ownerId, itemId, tagId, addedBy: "reviewer" as const, createdAt: now })))
+        .onConflictDoNothing();
+    }
   });
+}
+export function addItemTag(ownerId: string, db: Db, itemId: string, tagId: string, now: number) {
+  return changeItemTags(ownerId, db, itemId, { add: [tagId], remove: [] }, now);
 }
 export function removeItemTag(ownerId: string, db: Db, itemId: string, tagId: string) {
   return db.transaction(async (q) => {

@@ -152,6 +152,7 @@ a machine token reaches only reviews from its own instance.
 | POST | `/api/v1/tags` | Reviewer | Create a tag (201) or return the existing name match (200). |
 | PATCH | `/api/v1/tags/:id` | Reviewer | Rename a tag (200). |
 | DELETE | `/api/v1/tags/:id` | Reviewer | Delete a tag from every item and the tag list (204). |
+| PATCH | `/api/v1/items/:id/tags` | Reviewer | Add and remove an item's tags in one transaction (204). |
 | PUT | `/api/v1/items/:id/tags/:tagId` | Reviewer | Add a tag to an item (204). |
 | DELETE | `/api/v1/items/:id/tags/:tagId` | Reviewer | Remove a tag from an item (204). |
 | GET | `/api/v1/agent/reviews` | Agent | List the token's own instance's reviews, newest first, as `AgentReviewList`. `?head=<sha>` keeps those whose approved or newest revision has that head. `?key=<key>` keeps the review with that stored review key. `?diff=0` skips revision diffs. |
@@ -3100,7 +3101,7 @@ Capabilities lists `review-pin-order` (`REVIEW_PIN_ORDER_FEATURE`).
 ### Tags
 
 An item is a review or a pub. Its item id is its review UUID. Tags belong to one owner on this
-server and are shared across that owner's reviewer devices. All six routes use `/api/v1` and
+server and are shared across that owner's reviewer devices. All tag routes use `/api/v1` and
 require a reviewer session cookie. Listing uses scope `read` and writes use scope `send`.
 Every route refuses bearer tokens, including a reviewer token sent as a bearer. A missing or
 foreign item or tag, or a malformed path UUID, gives 404. Adding or removing an item's tag checks
@@ -3121,13 +3122,23 @@ For an owned tag, a binned item gives `409 review_in_bin` and a moved item gives
 - `DELETE /items/:id/tags/:tagId` removes every contributor's assignment of the tag to this
   item. It returns 204 even when the item already lacks the tag.
 
+`PATCH /items/:id/tags` applies `ItemTagsChange = { add: UUID[], remove: UUID[] }` in one
+transaction. Both lists are required. The request accepts up to 16 ids in `add` and 200 in
+`remove`. A repeated id within or across lists gives `400 invalid_request`. The server checks
+every tag in both lists before checking the item. A missing or foreign tag gives 404. A binned
+item gives `409 review_in_bin` and a moved item gives `409 review_moved`. Inside the transaction,
+the server checks the final distinct tag count. If it exceeds 16, the response is `409 invalid_state`
+with "A review or pub can carry at most 16 tags. Remove one first." Any refusal leaves all
+assignments intact. Removals drop every contributor's row and additions insert reviewer rows.
+Success returns 204, including an empty change. The batch emits one `tags` event with `reviewId`
+after commit and leaves item activity unchanged.
+
 `TagName` rejects Unicode default-ignorable code points before it normalizes to NFC, replaces
 each run of whitespace with one space and trims both ends. The result keeps its case, has at most
 40 Unicode code points and must contain a letter or number. Letters and numbers may carry combining
 marks. Spaces, periods, underscores and hyphens are also allowed. An invalid name or an unknown
-request field gives `400 invalid_request`. Names are unique per owner by name key. The key takes
-the NFC form, uppercases it, lowercases it, then normalizes to NFC again. This matches full case
-folds such as “ß” and “ss”.
+request field gives `400 invalid_request`. Names are unique per owner by the full Unicode case
+fold of the NFC name, normalized to NFC again.
 
 The server checks both limits inside the write transaction. Each owner can have up to 200 tags.
 Creating another gives `409 invalid_state` with "You can have at most 200 tags. Delete one first."

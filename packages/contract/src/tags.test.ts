@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   InboxItem,
   ItemTag,
+  ItemTagsChange,
   LIMITS,
   ReviewEvent,
   ReviewEventName,
@@ -28,10 +29,17 @@ test.each([
   ["evening", "Evening "],
   ["CAFE\u0301", "caf\u00e9"],
   ["Stra\u00dfe", "STRASSE"],
+  ["\u1e9e", "\u00df"],
+  ["\u1e9e", "ss"],
+  ["\u0130", "i\u0307"],
   ["\ufb03", "ffi"],
   ["\u03c2", "\u03c3"],
 ])("normalized names %j and %j share a key", (a, b) => {
   expect(tagNameKey(TagName.parse(a))).toBe(tagNameKey(TagName.parse(b)));
+});
+
+test("dotless i has its own tag name key", () => {
+  for (const name of ["i", "I"]) expect(tagNameKey("\u0131")).not.toBe(tagNameKey(name));
 });
 
 test("requests and responses bound names by code points", () => {
@@ -71,6 +79,26 @@ test("create and rename accept only a tag name", () => {
   for (const body of [{}, { name: 1 }, { name: "x", ownerId: id }]) {
     expect(TagRequest.safeParse(body).success).toBe(false);
   }
+});
+
+test("item tag changes require two bounded, disjoint lists of unique tag ids", () => {
+  const add = Array.from({ length: LIMITS.itemTags }, () => crypto.randomUUID());
+  const remove = Array.from({ length: LIMITS.tags }, () => crypto.randomUUID());
+  expect(ItemTagsChange.parse({ add, remove })).toEqual({ add, remove });
+  expect(ItemTagsChange.parse({ add: [], remove: [] })).toEqual({ add: [], remove: [] });
+  for (const body of [
+    { add: [...add, id], remove: [] },
+    { add: [], remove: [...remove, id] },
+    { add: [id, id], remove: [] },
+    { add: [], remove: [id, id] },
+    { add: [id], remove: [id] },
+    { add: ["bad"], remove: [] },
+    { add: [], remove: ["bad"] },
+    { add: [] },
+    { remove: [] },
+    { add: [], remove: [], ownerId: id },
+  ])
+    expect(ItemTagsChange.safeParse(body).success).toBe(false);
 });
 
 test("tag views preserve the stored name and require a nonnegative integer count", () => {

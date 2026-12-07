@@ -4,12 +4,13 @@ import {
   DoneView,
   InboxList,
   ItemTag,
+  type ItemTagsChange,
   LIMITS,
   type ReviewEvent,
   ReviewView,
   TagList,
 } from "@recense/contract";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import * as t from "../../db/schema.ts";
 import { createToken, SESSION_MS } from "../auth/tokens.ts";
@@ -35,6 +36,8 @@ const view = async (id: string) => ReviewView.parse(await (await f.request(`/rev
 const inbox = async () => InboxList.parse(await (await f.request("/reviews", "GET")).json()).items;
 const assign = (itemId: string, tagId: string, method = "PUT", who: "reviewer" | "foreign" = "reviewer") =>
   f.request(`/items/${itemId}/tags/${tagId}`, method, undefined, who);
+const batch = (itemId: string, change: ItemTagsChange, who: "reviewer" | "foreign" = "reviewer") =>
+  f.request(`/items/${itemId}/tags`, "PATCH", change, who);
 const post = (id: string, action: string, body?: unknown) => f.request(`/reviews/${id}/${action}`, "POST", body);
 async function refusal(response: Response, message: string) {
   expect(response.status).toBe(409);
@@ -116,6 +119,84 @@ test("only one concurrent add gets the last place and repeated contributions sti
   expect((await contributions()).filter((row) => row.tagId === first.id)).toHaveLength(0);
   expect((await view(itemId)).tags).toHaveLength(15);
 });
+test("a batch replaces every contributor's removed rows and emits one event without changing activity", async () => {
+  const { reviewId, ownerId } = f;
+  const previous = await create("Previous");
+  const next = await create("Next");
+  expect((await assign(reviewId, previous.id)).status).toBe(204);
+  await f.db.query((q) =>
+    q.insert(t.itemTags).values({ ownerId, itemId: reviewId, tagId: previous.id, addedBy: "agent" }),
+  );
+  const until = new Date(f.deps.now() + 86_400_000).toISOString();
+  expect((await post(reviewId, "snooze", { until })).status).toBe(204);
+  await publishReview(f);
+  const before = await inbox();
+  const detail = await view(reviewId);
+  f.advance(1000);
+  const events: ReviewEvent[] = [];
+  const stop = f.deps.events?.subscribe(ownerId, null, (event) => events.push(event));
+  try {
+    expect((await batch(reviewId, { add: [next.id], remove: [previous.id] })).status).toBe(204);
+    expect(events).toEqual([{ type: "tags", reviewId }]);
+    expect(await view(reviewId)).toMatchObject({ tags: [next], updatedAt: detail.updatedAt, snoozedUntil: until });
+    expect(await inbox()).toEqual(before.map((row) => (row.id === reviewId ? { ...row, tags: [next] } : row)));
+    const rows = await f.db.read((q) =>
+      q
+        .select({ tagId: t.itemTags.tagId, by: t.itemTags.addedBy })
+        .from(t.itemTags)
+        .where(and(eq(t.itemTags.ownerId, ownerId), eq(t.itemTags.itemId, reviewId))),
+    );
+    expect(rows).toEqual([{ tagId: next.id, by: "reviewer" }]);
+    expect((await batch(reviewId, { add: [], remove: [] })).status).toBe(204);
+    expect((await view(reviewId)).tags).toEqual([next]);
+  } finally {
+    stop?.();
+  }
+});
+test("a refused batch preserves all assignments and emits no event", async () => {
+  const current = await create("Current");
+  const next = await create("Next");
+  const foreign = await create("Foreign", "foreign");
+  expect((await assign(f.reviewId, current.id)).status).toBe(204);
+  const events: ReviewEvent[] = [];
+  const stop = f.deps.events?.subscribe(f.ownerId, null, (event) => events.push(event));
+  try {
+    for (const change of [
+      { add: [next.id, foreign.id], remove: [current.id] },
+      { add: [next.id], remove: [current.id, foreign.id] },
+    ]) {
+      await error(await batch(f.reviewId, change), 404, "not_found");
+      expect((await view(f.reviewId)).tags).toEqual([current]);
+    }
+    await error(await batch(f.reviewId, { add: [foreign.id], remove: [] }, "foreign"), 404, "unknown_review");
+    await error(await batch(f.reviewId, { add: [next.id], remove: [next.id] }), 400, "invalid_request");
+    expect(events).toEqual([]);
+    expect((await view(f.reviewId)).tags).toEqual([current]);
+  } finally {
+    stop?.();
+  }
+});
+test("concurrent batches respect the last place and swaps use the final distinct count", async () => {
+  const initial = await Promise.all(Array.from({ length: LIMITS.itemTags - 1 }, (_, i) => create(`Tag ${i}`)));
+  const [a, b, extra] = await Promise.all([create("Alpha"), create("Beta"), create("Extra")]);
+  const itemId = f.reviewId;
+  expect((await batch(itemId, { add: initial.map(({ id }) => id), remove: [] })).status).toBe(204);
+  const race = await Promise.all([a, b].map(({ id }) => batch(itemId, { add: [id], remove: [] })));
+  expect(race.map((response) => response.status).sort()).toEqual([204, 409]);
+  const [winner, spare] = race[0]?.status === 204 ? [a, b] : [b, a];
+  const before = (await view(itemId)).tags;
+  expect(before).toHaveLength(LIMITS.itemTags);
+  expect(before).toContainEqual(winner);
+  await refusal(
+    await batch(itemId, { remove: [winner.id], add: [spare.id, extra.id] }),
+    "A review or pub can carry at most 16 tags. Remove one first.",
+  );
+  expect((await view(itemId)).tags).toEqual(before);
+  expect((await batch(itemId, { remove: [winner.id], add: [spare.id] })).status).toBe(204);
+  expect(new Set((await view(itemId)).tags.map(({ id }) => id))).toEqual(
+    new Set([...initial, spare].map(({ id }) => id)),
+  );
+});
 test("missing and foreign rows are hidden on tag and item routes", async () => {
   const own = await create("Alpha");
   const other = await create("Alpha", "foreign");
@@ -132,20 +213,38 @@ test("missing and foreign rows are hidden on tag and item routes", async () => {
     await error(await assign("bad", own.id, method), 404, "not_found");
   }
 });
-test("assignment checks tag ownership before the item's bin state", async () => {
+async function checkAssignmentRefusals(code: "review_in_bin" | "review_moved") {
   const own = await create("Alpha");
   const foreign = await create("Alpha", "foreign");
   const missing = randomUUID();
-  expect((await post(f.reviewId, "bin")).status).toBe(204);
-  for (const method of ["PUT", "DELETE"]) {
-    for (const tagId of [foreign.id, missing]) await error(await assign(f.reviewId, tagId, method), 404, "not_found");
-    await error(await assign(f.reviewId, own.id, method), 409, "review_in_bin");
+  for (const apply of [
+    (id: string) => assign(f.reviewId, id),
+    (id: string) => assign(f.reviewId, id, "DELETE"),
+    (id: string) => batch(f.reviewId, { add: [id], remove: [] }),
+    (id: string) => batch(f.reviewId, { add: [], remove: [id] }),
+  ]) {
+    for (const tagId of [foreign.id, missing]) await error(await apply(tagId), 404, "not_found");
+    await error(await apply(own.id), 409, code);
   }
+  return own;
+}
+test("assignment checks tag ownership before the item's bin state", async () => {
+  expect((await post(f.reviewId, "bin")).status).toBe(204);
+  const own = await checkAssignmentRefusals("review_in_bin");
   expect((await post(f.reviewId, "restore")).status).toBe(204);
   expect((await assign(f.reviewId, own.id)).status).toBe(204);
   expect((await view(f.reviewId)).tags).toEqual([own]);
 });
-test("all six routes require a reviewer cookie", async () => {
+test("assignment checks tag ownership before reporting a moved item", async () => {
+  await f.db.query((q) =>
+    q
+      .update(t.reviews)
+      .set({ movedToUrl: "https://example.com/r/synthetic" })
+      .where(and(eq(t.reviews.ownerId, f.ownerId), eq(t.reviews.id, f.reviewId))),
+  );
+  await checkAssignmentRefusals("review_moved");
+});
+test("all tag routes require a reviewer cookie", async () => {
   const admin = await createToken(f.db, f.ownerId, "admin");
   const deviceId = randomUUID();
   await f.db.query((q) =>
@@ -161,6 +260,7 @@ test("all six routes require a reviewer cookie", async () => {
     ["/tags", "POST"],
     ["/tags/bad", "PATCH"],
     ["/tags/bad", "DELETE"],
+    ["/items/bad/tags", "PATCH"],
     ["/items/bad/tags/bad", "PUT"],
     ["/items/bad/tags/bad", "DELETE"],
   ] as const) {

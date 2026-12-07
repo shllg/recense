@@ -4,6 +4,7 @@ import {
   InboxGroup,
   type InboxItem,
   ItemTag,
+  type ItemTagsChange,
   placePin,
   type RetireRequest,
   type ReviewPinPlaceRequest,
@@ -347,6 +348,12 @@ export function useAddItemTag(itemId: string) {
 }
 export function useRemoveItemTag(itemId: string) {
   return useTagMutation((id: string) => change(itemTagPath(itemId, id), "DELETE"), itemId);
+}
+export function useChangeItemTags(itemId: string) {
+  return useTagMutation(
+    (body: ItemTagsChange) => change(`/api/v1/items/${encodeURIComponent(itemId)}/tags`, "PATCH", body),
+    itemId,
+  );
 }
 
 export function useCreateGroup() {

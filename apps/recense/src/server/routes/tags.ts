@@ -1,6 +1,14 @@
-import { ItemTag, TagList, TagRequest } from "@recense/contract";
+import { ItemTag, ItemTagsChange, TagList, TagRequest } from "@recense/contract";
 import type { Hono } from "hono";
-import { addItemTag, createTag, deleteTag, listTags, removeItemTag, renameTag } from "../../db/repo/tags.ts";
+import {
+  addItemTag,
+  changeItemTags,
+  createTag,
+  deleteTag,
+  listTags,
+  removeItemTag,
+  renameTag,
+} from "../../db/repo/tags.ts";
 import type { AppDeps } from "../app.ts";
 import type { AppEnv } from "../auth/principal.ts";
 import { parseBody } from "../http/body.ts";
@@ -35,6 +43,14 @@ export function tagRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     const ownerId = c.get("principal").ownerId;
     await deleteTag(ownerId, deps.db, id(c.req.param("id")));
     deps.events?.emit(ownerId, { type: "tags" });
+    return c.body(null, 204);
+  });
+  app.patch("/api/v1/items/:id/tags", async (c) => {
+    const ownerId = c.get("principal").ownerId;
+    const reviewId = id(c.req.param("id"));
+    const change = parseBody(c, ItemTagsChange);
+    await changeItemTags(ownerId, deps.db, reviewId, change, deps.now());
+    deps.events?.emit(ownerId, { type: "tags", reviewId });
     return c.body(null, 204);
   });
   app.put("/api/v1/items/:id/tags/:tagId", async (c) => {

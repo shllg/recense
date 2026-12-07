@@ -98,6 +98,7 @@ export const ENDPOINTS = [
   { method: "POST", path: "/api/v1/tags", scope: "send" },
   { method: "PATCH", path: "/api/v1/tags/:id", scope: "send" },
   { method: "DELETE", path: "/api/v1/tags/:id", scope: "send" },
+  { method: "PATCH", path: "/api/v1/items/:id/tags", scope: "send" },
   { method: "PUT", path: "/api/v1/items/:id/tags/:tagId", scope: "send" },
   { method: "DELETE", path: "/api/v1/items/:id/tags/:tagId", scope: "send" },
   { method: "POST", path: "/api/v1/groups", scope: "send" },

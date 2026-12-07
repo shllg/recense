@@ -19,9 +19,14 @@ export const TagName = z
   );
 export type TagName = z.infer<typeof TagName>;
 
-/** Fold case for owner-local name comparisons, including forms such as ß and ss. */
+/** Compare NFC tag names by full Unicode case folding, preserving dotless i. */
 export function tagNameKey(name: string): string {
-  return name.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
+  return name
+    .normalize("NFC")
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase().toLowerCase())
+    .join("\u0131")
+    .normalize("NFC");
 }
 
 export const ItemTag = z.object({ id: z.uuid(), name: storedName });
@@ -32,3 +37,14 @@ export const TagList = z.object({ tags: z.array(TagView).max(LIMITS.tags) });
 export type TagList = z.infer<typeof TagList>;
 export const TagRequest = z.strictObject({ name: TagName });
 export type TagRequest = z.infer<typeof TagRequest>;
+
+export const ItemTagsChange = z
+  .strictObject({
+    add: z.array(z.uuid()).max(LIMITS.itemTags),
+    remove: z.array(z.uuid()).max(LIMITS.tags),
+  })
+  .refine(({ add, remove }) => {
+    const ids = [...add, ...remove];
+    return new Set(ids.map((id) => id.toLowerCase())).size === ids.length;
+  }, "Each tag id may appear only once.");
+export type ItemTagsChange = z.infer<typeof ItemTagsChange>;
