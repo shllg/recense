@@ -113,7 +113,7 @@ export function ItemFilters({
         ref={row}
       >
         {nodes.length > 0 && (
-          <div className="flex min-w-0 max-w-full items-center gap-2 overflow-x-auto py-1 md:contents">
+          <div className="flex min-w-0 max-w-[calc(100%+0.75rem)] items-center gap-2 overflow-x-auto px-1.5 py-1 -mx-1.5 md:contents">
             {nodes.map((node, index) => {
               const label = filterLabel(node, choices);
               const removeLabel =
