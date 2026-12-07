@@ -6,6 +6,7 @@ import {
   PublishRequest,
   ReplyCreated,
   ReplyRequest,
+  type ReviewLink,
   SCOPES_BY_KIND,
   type WaitResult,
 } from "@recense/contract";
@@ -14,6 +15,7 @@ import { replyToComment } from "../../db/repo/replies.ts";
 import { beginWait, endWait, renewWait } from "../../db/repo/waiters.ts";
 import type { Principal } from "../../server/auth/principal.ts";
 import { ApiError } from "../../server/http/errors.ts";
+import { readReviewLink } from "../../server/links/read.ts";
 import { confirmDelivery, takeDelivery } from "../../server/mailbox/take.ts";
 import { ingest } from "../../server/publish/ingest.ts";
 import { initializeServerState } from "../../server/state.ts";
@@ -108,6 +110,12 @@ export function replyDirect(stateDir: string, commentId: string, input: ReplyReq
       await replyToComment(state.db, principal, commentId, ReplyRequest.parse(input), Date.now()),
     );
   });
+}
+
+export function readLinkDirect(stateDir: string, reviewId: string, link: ReviewLink) {
+  return withState(stateDir, ({ db, blobs }, { ownerId }) =>
+    db.read((q) => readReviewLink({ ownerId, q, blobs }, reviewId, link)),
+  );
 }
 
 export function listDirect(stateDir: string, query: AgentReviewQuery = {}) {

@@ -21,6 +21,17 @@ export {
   stripHtmlLook,
 } from "./html-look-file.ts";
 export { HTML_PART_TAGS, htmlPartHashes, htmlPartTexts } from "./html-parts.ts";
+export { threadCommentMarkdown, threadTargetMarkdown, topicMarkdown } from "./link/content.ts";
+export { blocksToMarkdown } from "./link/markdown.ts";
+export {
+  type BlockSource,
+  baseDocPath,
+  type LinkContent,
+  linkedDocFile,
+  linkedPassage,
+  resolveLinkedBlock,
+  resolveLinkedContent,
+} from "./link/resolve.ts";
 export { type DocLinks, resolveDocLink } from "./links.ts";
 export { isLockfile } from "./lockfiles.ts";
 export { findPassage, passageFingerprint } from "./passage/passage.ts";

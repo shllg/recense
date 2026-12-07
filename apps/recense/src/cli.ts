@@ -18,9 +18,20 @@ function endStatusLine() {
 let refusal: string | undefined;
 if (
   statusLine ||
-  ["prepare", "publish", "look", "wait", "feedback", "reply", "mcp", "stop", "service", "update", "skills"].includes(
-    process.argv[2] ?? "",
-  )
+  [
+    "prepare",
+    "publish",
+    "look",
+    "wait",
+    "feedback",
+    "read",
+    "reply",
+    "mcp",
+    "stop",
+    "service",
+    "update",
+    "skills",
+  ].includes(process.argv[2] ?? "")
 ) {
   try {
     const { runtimeInRepository } = await import("./cli/runtime-repository.ts");
@@ -43,7 +54,7 @@ if (refusal) {
 } else {
   const { run } = await import("./main.ts");
   // The callback reports failed writes; consume the matching stream error event too.
-  if (statusLine || ["wait", "feedback", "reply", "mcp", "serve"].includes(process.argv[2] ?? ""))
+  if (statusLine || ["wait", "feedback", "read", "reply", "mcp", "serve"].includes(process.argv[2] ?? ""))
     process.stdout.on("error", () => {});
   const serving = process.argv[2] === "serve";
   if (serving) process.stderr.on("error", () => {});

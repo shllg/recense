@@ -245,6 +245,29 @@ A page marked `<meta name="recense-look" content="custom">` stays unchanged.
 The file stays self-contained, adding about 200 KB for the default fonts. Publishing still works
 the same. Diagrams remain source text when the file opens outside recense.
 
+## Hand a review link to an agent
+
+Use **Copy link** on a paragraph, heading, topic, HTML passage or comment thread.
+Paste the link into the agent with the task you want it to carry out.
+
+```text prompt
+Read this link with recense and file an issue for the missing test it describes.
+http://localhost:3636/r/11111111-1111-4111-8111-111111111111?tab=writeup&from=1#block-checked-abcd1234
+```
+
+The agent can use the MCP tool `read_link` or run the command with the copied URL in quotes.
+
+```sh
+recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111?tab=writeup&from=1#block-checked-abcd1234'
+```
+
+```text
+{"reviewId":"11111111-1111-4111-8111-111111111111","title":"Search tests","linkedRevision":1,"latestRevision":2,"revision":2,"spot":"paragraph","where":{"area":"writeup","section":"Checked"},"markdown":"Search still needs a test for an empty query."}
+```
+
+An attached machine reads from its configured hub, even when the link names localhost.
+If the spot moved or disappeared, the JSON includes a `note` explaining which content you received.
+
 ## List your reviews and check the connection
 
 `recense ls` lists the reviews this machine published, newest first, one line each: id, state, last

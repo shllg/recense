@@ -36,6 +36,7 @@ import { fileRoutes } from "./routes/files.ts";
 import { groupRoutes } from "./routes/groups.ts";
 import { importRoutes } from "./routes/import.ts";
 import { lifecycleRoutes } from "./routes/lifecycle.ts";
+import { linkReadRoutes } from "./routes/link-read.ts";
 import { machineRoutes } from "./routes/machines.ts";
 import { mediaRoutes } from "./routes/media.ts";
 import { pairingRoutes } from "./routes/pairings.ts";
@@ -137,6 +138,8 @@ export const ENDPOINTS = [
   { method: "GET", path: "/api/v1/bin", scope: "send" },
   { method: "DELETE", path: "/api/v1/bin", scope: "send" },
   { method: "DELETE", path: "/api/v1/bin/:id", scope: "send" },
+  { method: "POST", path: "/api/v1/reviews/:id/read", scope: "links:read" },
+
   { method: "POST", path: "/api/v1/reviews/:id/take", scope: "take" },
   { method: "POST", path: "/api/v1/deliveries/:id/confirm", scope: "take" },
   { method: "POST", path: "/api/v1/comments/:id/reply", scope: "reply" },
@@ -223,6 +226,8 @@ export function createApp(deps: AppDeps) {
   publishRoutes(app, deps);
   agentReviewRoutes(app, deps);
   reviewRoutes(app, deps);
+  linkReadRoutes(app, deps);
+
   downloadRoutes(app, deps);
   lifecycleRoutes(app, deps);
   doneRoutes(app, deps);

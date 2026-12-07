@@ -156,6 +156,7 @@ test("assigns only the specified scopes to each token kind", () => {
       "publish",
       "take",
       "reply",
+      "links:read",
       "read",
       "comment",
       "send",
@@ -168,7 +169,7 @@ test("assigns only the specified scopes to each token kind", () => {
   expect(TokenKind.options).toEqual(["admin", "agent", "reviewer"]);
   expect(SCOPES_BY_KIND).toEqual({
     admin: ["pairings:create", "devices:manage", "server:stop"],
-    agent: ["publish", "take", "reply"],
+    agent: ["publish", "take", "reply", "links:read"],
     reviewer: ["read", "comment", "send", "pairings:create", "devices:manage", "settings:manage"],
   });
 });

@@ -279,7 +279,7 @@ test("every documented API endpoint enforces its scope even before its handler e
         path === "/api/v1/tags" ||
         path.startsWith("/api/v1/blobs/") ||
         (endpoint.method === "PUT" && path.endsWith("/viewed")) ||
-        (endpoint.method === "POST" && /\/(threads|comments|sends|reply|snooze)$/.test(path)) ||
+        (endpoint.method === "POST" && /\/(threads|comments|sends|reply|snooze|read)$/.test(path)) ||
         (endpoint.method === "PATCH" && path.startsWith("/api/v1/comments/"))
       )
         await error(response, "invalid_request", endpoint.method === "HEAD");

@@ -105,8 +105,8 @@ After my yes, run recense skills install. Skip this if I use only Claude Code.
 
 ## 3. Register the MCP server (optional)
 
-`recense mcp` runs recense's MCP server over stdio. An agent that speaks MCP gets three tools:
-`wait_for_review`, `get_feedback` and `reply`. The server does not publish: publish stays a
+`recense mcp` runs recense's MCP server over stdio. An agent that speaks MCP can use
+`wait_for_review`, `get_feedback`, `reply` and `read_link`. The server does not publish: publish stays a
 command. On an attached machine the server uses the hub.
 
 **Read this closely.** An agent starts the MCP server and keeps it for the whole session. It runs

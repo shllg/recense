@@ -46,6 +46,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   recense publish --manifest <file> [--review <id>] [--key <name>] [--project NAME]
   recense look <file.html>... [--theme <name> | --no-theme]  Give HTML files recense's look
   recense wait <review> [--timeout <seconds>] [--save <folder>]
+  recense read <link>
   recense feedback <review> [--save <folder>]
   recense reply <comment> --status <outcome> (--body <text> | --body-file <path | ->)
   recense ls [--json] [--head <sha>]
@@ -81,6 +82,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       "wait",
       "prepare",
       "feedback",
+      "read",
       "reply",
       "ls",
       "status",
@@ -106,6 +108,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         pair: () => import("./cli/commands/pair.ts").then((m) => m.pairCommand),
         devices: () => import("./cli/commands/devices.ts").then((m) => m.devicesCommand),
         wait: () => import("./cli/commands/wait.ts").then((m) => m.waitCommand),
+        read: () => import("./cli/commands/read.ts").then((m) => m.readCommand),
         feedback: () => import("./cli/commands/feedback.ts").then((m) => m.feedbackCommand),
         reply: () => import("./cli/commands/reply.ts").then((m) => m.replyCommand),
         ls: () => import("./cli/commands/ls.ts").then((m) => m.lsCommand),

@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, test } from "vitest";
 import { integrations } from "../apps/web/src/lib/integrations.ts";
 import { themeSkillPrompt, UNRELEASED_VERSION } from "../apps/web/src/lib/theme-skill.ts";
+import { parseReviewUrl } from "../packages/contract/src/review-link.ts";
 import { checkDocs, publicPromptFences, type TrackedKind } from "./docs-contract.ts";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -161,10 +162,13 @@ test("the repository's public docs follow the contract", () => {
 const themePrefix = themeSkillPrompt(UNRELEASED_VERSION);
 const themes = { file: "docs/usage.md", depth: 3, title: "Themes" };
 
+const linkPrompt = "Read this link with recense and file an issue for the missing test it describes.\n";
+
 function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): string[] {
   return publicPromptFences(root, files)
     .filter(
-      ({ text }) =>
+      ({ file, text }) =>
+        !(file === "docs/usage.md" && text.startsWith(linkPrompt) && parseReviewUrl(text.slice(linkPrompt.length))) &&
         !text.startsWith("Rules:") &&
         !text.startsWith(themePrefix) &&
         !integrations.some((entry) => entry.prompt === text),
@@ -172,7 +176,7 @@ function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): 
     .map(({ file, line }) => `${file}:${line}: unexpected text prompt fence`);
 }
 
-test("every marked repository prompt matches a setup, integration or theme prompt", () => {
+test("every marked repository prompt matches a setup, integration, theme or review link prompt", () => {
   expect(unknownPrompts(repo, tracked)).toEqual([]);
 });
 

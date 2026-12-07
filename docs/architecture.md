@@ -63,14 +63,14 @@ explicitly widens access. `recense serve --public-url <url>` names the HTTPS ori
 user's own proxy and widens no bind. There is no telemetry.
 If `XDG_CONFIG_HOME` is absolute, the service install records it. Reinstall after changing it.
 
-Agent commands (`publish`, `wait`, `feedback`, `reply` and the MCP tools) work with or without a
+Agent commands (`publish`, `wait`, `feedback`, `read`, `reply` and the MCP tools) work with or without a
 running server and never start one. They use a discovered server's API, or open the same local
 state directly when discovery finds no server. A running wait retries a dropped, refused or
 cut-off connection to a local server or an HTTPS hub, and a 502, 503 or 504 from an HTTPS hub.
 An OS or sandbox denial ends the wait at once, and so does losing a plain-HTTP hub. Retry pauses
 grow with jitter. Each local retry finds the server again and checks its proof. After 30 seconds
 of retries, the wait switches to direct mode if discovery still finds no proven server. Attached
-publish, wait, feedback, reply and MCP tools use the hub; pairing a phone happens on the hub. Only the reviewer command `recense`, explicit
+publish, wait, feedback, read, reply and MCP tools use the hub; pairing a phone happens on the hub. Only the reviewer command `recense`, explicit
 `recense serve`, and the service start a server. Direct writes send no
 live event; the browser sees them on its next load. A direct wait polls every second, renewing a
 30-second database waiter every 10 seconds so a later server can show that the agent is waiting.
@@ -149,7 +149,8 @@ A copy whose outcome is unknown keeps the review read-only here and says "Run re
 again"; the next attach finishes it. Only one attach runs at a time per state directory.
 
 Reviews on the hub belong to its owner. Each records its origin instance, shown as an inbox
-badge; a machine token reaches only that instance's reviews. If the hub is unreachable,
+badge. A machine token reads links to every review of the owner on the hub. Take and reply stay
+with the machine's own reviews. If the hub is unreachable,
 publish fails at once with one error line and changes nothing. A wait that cannot reach the hub
 at startup also fails at once. A running wait that loses its HTTPS hub retries until its timeout;
 if the hub is still unreachable then, the wait fails with the hub error line. Offline queuing is

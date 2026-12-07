@@ -1,0 +1,158 @@
+import type { RenderedBlock } from "@recense/contract";
+import { fromHtml } from "hast-util-from-html";
+import type { HtmlElement, HtmlNode } from "../render/blocks.ts";
+
+function backticks(value: string, minimum: number) {
+  let length = minimum;
+  for (const match of value.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1);
+  return "`".repeat(length);
+}
+
+export function codeFence(code: string, language = "") {
+  const fence = backticks(code, 3);
+  return `${fence}${language}\n${code}${code.endsWith("\n") ? "" : "\n"}${fence}`;
+}
+
+function literal(text: string) {
+  return text.replace(/[\\`*_[\]<>~]/g, "\\$&");
+}
+
+function elements(node: HtmlElement) {
+  return node.children.filter((child): child is HtmlElement => child.type === "element");
+}
+
+function textOf(node: HtmlNode): string {
+  const pending = [node];
+  const parts: string[] = [];
+  while (pending.length) {
+    const next = pending.pop();
+    if (next?.type === "text") parts.push(next.value);
+    else if (next && "children" in next) {
+      for (let i = next.children.length - 1; i >= 0; i--) {
+        const child = next.children[i];
+        if (child) pending.push(child);
+      }
+    }
+  }
+  return parts.join("");
+}
+
+function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
+  if (node.type === "text") return literal(node.value);
+  if (!("children" in node)) return "";
+  if (depth >= 64) return literal(textOf(node));
+  const child = (n: HtmlNode) => render(n, depth + 1, block);
+  const children = () => node.children.map(child).join("");
+  if (node.type === "root") return children();
+  const tag = node.tagName;
+  if (/^h[1-6]$/.test(tag)) return `${"#".repeat(Number(tag[1]))} ${children()}`;
+  switch (tag) {
+    case "p":
+      return `\n\n${children()}\n\n`;
+    case "strong":
+    case "b":
+      return `**${children()}**`;
+    case "em":
+    case "i":
+      return `*${children()}*`;
+    case "del":
+      return `~~${children()}~~`;
+    case "br":
+      return "  \n";
+    case "hr":
+      return "---";
+    case "blockquote":
+      return children()
+        .trim()
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n");
+    case "img":
+      return `[${literal(String(node.properties.alt ?? ""))}]`;
+    case "a": {
+      const href = String(node.properties.href ?? "");
+      let url: URL;
+      try {
+        url = new URL(href);
+      } catch {
+        return children();
+      }
+      return /^(?:https?:\/\/|mailto:)/i.test(href)
+        ? `[${children()}](${url.href.replace(/[()<>\\]/g, (char) => `%${char.charCodeAt(0).toString(16)}`)})`
+        : children();
+    }
+    case "pre": {
+      const code = elements(node).find((n) => n.tagName === "code");
+      const classes = [code?.properties.className, node.properties.className].flat();
+      const language = classes.find((c) => /^language-[\w.+#-]+$/.test(String(c)));
+      return codeFence(block.kind === "code" ? block.text : textOf(node), String(language ?? "").slice(9));
+    }
+    case "code": {
+      const value = textOf(node);
+      const fence = backticks(value, 1);
+      const pad = /^`|`$/.test(value) || (/^ .* $/s.test(value) && value.trim()) ? " " : "";
+      return fence + pad + value + pad + fence;
+    }
+    case "ul":
+    case "ol": {
+      let number = Number(node.properties.start ?? 1);
+      return (
+        "\n" +
+        elements(node)
+          .filter((n) => n.tagName === "li")
+          .map((item) => {
+            const marker = tag === "ol" ? `${number++}. ` : "- ";
+            const lines = child(item).trim().split("\n");
+            return marker + lines.join(`\n${" ".repeat(marker.length)}`);
+          })
+          .join("\n") +
+        "\n"
+      );
+    }
+    case "li":
+      return children();
+    case "table": {
+      const rows = elements(node).flatMap((n) =>
+        n.tagName === "tr" ? [n] : elements(n).filter((row) => row.tagName === "tr"),
+      );
+      const cells = rows.map((row) =>
+        elements(row).map((cell) =>
+          child(cell)
+            .trim()
+            .replaceAll("|", "\\|")
+            .split("\n")
+            .map((line) => line.trim())
+            .join(" "),
+        ),
+      );
+      if (!cells[0]) return "";
+      cells.splice(
+        1,
+        0,
+        cells[0].map(() => "---"),
+      );
+      return cells.map((row) => `| ${row.join(" | ")} |`).join("\n");
+    }
+    case "td":
+    case "th":
+      return children();
+    default:
+      return literal(textOf(node));
+  }
+}
+
+export function blocksToMarkdown(blocks: RenderedBlock[]): string {
+  return blocks
+    .map((block) => {
+      if (block.source !== undefined && (block.kind === "diagram" || block.kind === "chart"))
+        return codeFence(block.source, block.kind === "diagram" ? "mermaid" : "chart");
+      try {
+        return render(fromHtml(block.html, { fragment: true }), 0, block).trim();
+      } catch (error) {
+        // The HTML fragment parser can exhaust its stack before the bounded writer runs.
+        if (!(error instanceof RangeError)) throw error;
+        return literal(block.text);
+      }
+    })
+    .join("\n\n");
+}
