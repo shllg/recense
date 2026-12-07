@@ -12,6 +12,37 @@ here **before** writing the route. This includes `PublishRequest` (plan task 1.6
 `ReviewView`, `RevisionView`, `FileView` and `ThreadView` (plan task 1.9), and `ImportBundle`
 (plan task 1.14).
 
+## Review links
+
+Copy link becomes available after the settings read finishes and uses the configured public HTTPS
+origin, falling back to the page origin when none is configured or no settings read has succeeded.
+Spot links open the latest revision. `from` is the positive revision number on screen at copy time.
+The encoded path, query and hash of a copied spot link together may contain at most 8,192 characters.
+Encode each field once using URLSearchParams (UTF-8 form encoding, space as `+`). Encode numbers in
+decimal. For a string that parses as JSON, encode its JSON string literal, otherwise encode the string
+itself. For example, the doc path `123` becomes `doc=%22123%22`. To decode, form-decode each value
+and JSON.parse it once, keeping the decoded string if parsing fails. The contract exports
+`ReviewLink` and `decodeReviewLink(params, hash)` for the search fields and literal URL hash.
+
+| Spot | URL |
+|---|---|
+| Writeup block | `/r/<reviewId>?tab=writeup&from=<n>#block-<blockId>` |
+| Topic title or summary | `/r/<reviewId>?tab=writeup&from=<n>#topic-<slug>` |
+| Markdown doc block | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>#block-<blockId>` |
+| HTML passage | `/r/<reviewId>?tab=docs&doc=<path>&from=<n>&span=<prefixLength>.<quoteLength>.<suffixLength>.<hash16hex>.<tag32hex>` |
+
+A heading block link covers the blocks after it in the same Markdown source (the doc, or one writeup field)
+up to the next heading of the same or a higher level.
+An HTML link carries no document text. Lengths count UTF-16 code units in decimal with no leading
+zeroes (prefix and suffix 0–32, quote 1–2000). Core's `passageFingerprint(prefix, quote, suffix)`
+hashes their concatenation in that order. Starting at zero, multiply by 31 and add the next code unit
+modulo 2^32 for the first hash, and use base 16777619 for the second. Concatenate their unsigned
+eight-digit lowercase hex encodings to form the hash. For the tag, `passageFingerprint` takes the
+first 32 lowercase hex digits of SHA-256 over the same concatenation, encoding each UTF-16 code
+unit as two bytes, big-endian, including lone surrogates. For example, `passageFingerprint("dry ", "seeds", " grow")`
+gives `span=4.5.5.587d6ae6432797c6.525c72ebb1a664cc193beb0a9ae4a7bc`. Only a unique window whose hash and tag
+both match identifies a passage. More than 32 hash matches count as not found.
+
 ## Credentials and headers
 
 - CLI and MCP requests carry `Authorization: Bearer <token>`. Admin and agent tokens have separate
@@ -595,7 +626,8 @@ file: ApprovedActiveHours | null, override: ApprovedActiveHours | null, fileErro
 override?: KeyBinding, fileError: boolean, clashWith: ShortcutCommand | null }`.
 `KeysSetting = { commands: Record<ShortcutCommand, KeySetting>, fileError: boolean }`; every command is present.
 `SettingsView = { approvedActiveHours: HoursSetting, approvedActiveLimit: LimitSetting,
-doneDays: DaysSetting, keys: KeysSetting, serverTime: string }`. `serverTime` is the server's clock (ISO 8601) when it
+doneDays: DaysSetting, keys: KeysSetting, publicOrigin?: string, serverTime: string }`. The server includes
+`publicOrigin` only for a configured public HTTPS origin (no path, query or fragment). `serverTime` is the server's clock (ISO 8601) when it
 answered; a client compares it with `InboxList.serverTime` to tell which window and cap are newer.
 `SettingsUpdate = { approvedActiveHours?: ApprovedActiveHours | null, approvedActiveLimit?: ApprovedActiveLimit | null,
 doneDays?: DoneDays | null, keys?: Partial<Record<ShortcutCommand, { key: KeyBinding } | null>> }` is strict, including each
@@ -1399,6 +1431,12 @@ navigating to another doc under the current doc's key still returns 404 and trig
 Other frame messages carry ready notifications, proposed quotes, quote highlights and thread
 scroll requests; saving a comment requires the reviewer's explicit action.
 
+A passage link sends `{ type: "recense:jump", prefixLength, quoteLength, suffixLength, hash, tag }` only to the linked doc's
+ready frame, with the same span limits as a selection. The bridge replaces the previous jump mark,
+highlights the quote when its context matches uniquely, centres it, and answers
+`{ type: "recense:jumped", found: boolean }`. The parent takes one answer per jump from the current
+trusted frame. Leaving the passage sends `{ type: "recense:jump-clear" }` to remove its mark.
+
 After layout on each ready, and whenever the setting changes, the parent sends
 `{ type: "recense:commenting", enabled: boolean, key, hint }`. The bridge starts disabled.
 The plain-text hint is 1 to 200 UTF-16 code units and contains no control characters.
@@ -1674,7 +1712,7 @@ the supplied width and height, and CSSOM-set `display: block; max-width: 100%; h
 Its last-set attribute is `src`, containing `data:image/svg+xml;charset=utf-8,` plus the encoded
 SVG. Later answers update only image dimensions and source. No doc attributes are copied.
 The bridge remembers the `pre`'s inline display value and priority, then hides it with
-`display: none !important` unless a current comment highlight intersects it. While a comment's
+`display: none !important` unless a comment or jump highlight intersects it. While a highlighted
 quote lies in the source, it shows below the image with its original inline display restored;
 when no highlight intersects it, it is hidden again. A null answer removes the host and restores
 display exactly, removing the property if originally absent. It never changes the `pre`'s children.

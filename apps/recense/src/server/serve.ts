@@ -55,6 +55,7 @@ export function serverConfig(
     allowedHosts: [...uniqueHosts, ...(publicUrl ? [new URL(publicUrl).host] : [])],
     appOrigins: [...new Set([...uniqueHosts.map((name) => `http://${name}`), ...(publicUrl ? [publicUrl] : [])])],
     baseUrl,
+    publicOrigin: publicUrl?.startsWith("https:") ? publicUrl : undefined,
     secureCookieHost: publicUrl?.startsWith("https:") ? new URL(publicUrl).host : undefined,
     webRoot,
     serverKey,

@@ -1,5 +1,6 @@
 import type { RenderedBlock } from "@recense/contract";
 import { expect, test } from "vitest";
+import { sectionEnd } from "./block-section.ts";
 import { docTldrRange } from "./doc-tldr.ts";
 
 const paragraph: RenderedBlock = {
@@ -78,4 +79,9 @@ test("returns undefined without a TL;DR heading", () => {
   expect(docTldrRange([])).toBeUndefined();
   expect(docTldrRange([heading("Guide", 1), paragraph, heading("Details")])).toBeUndefined();
   expect(docTldrRange([heading("TL;DR::"), paragraph])).toBeUndefined();
+});
+
+test.each([2, 3, 4])("a nested h3 section reaches a following h%s only if it is deeper", (next) => {
+  const blocks = [heading("Guide"), heading("Seeds", 3), paragraph, heading("Next", next), paragraph];
+  expect(sectionEnd(blocks, 1)).toBe(next === 4 ? blocks.length : 3);
 });

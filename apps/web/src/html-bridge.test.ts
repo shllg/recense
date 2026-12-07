@@ -1,9 +1,11 @@
 // @vitest-environment node
+
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { ThemeColor } from "@recense/contract";
 import { type Element, Window } from "happy-dom";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { passageFingerprint } from "../../../packages/core/src/passage/passage.ts";
 import { docText, placeHtmlSpan } from "../../../packages/core/src/place/html.ts";
 import { highlightHtmlCode } from "../../../packages/core/src/render/html-code.ts";
 
@@ -22,6 +24,25 @@ function bridge(html: string, customHighlights = true, prepare?: (window: Window
   vi.spyOn(window.Node.prototype, "textContent", "get").mockImplementation(function (this: Element) {
     return textContent.call(this);
   });
+  // happy-dom omits the native assignedSlot getters on both Element and Text.
+  const missingSlot = [window.Element.prototype, window.Text.prototype].filter(
+    (prototype) => !("assignedSlot" in prototype),
+  );
+  for (const prototype of missingSlot)
+    Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
+  onTestFinished(() => {
+    for (const prototype of missingSlot) Reflect.deleteProperty(prototype, "assignedSlot");
+  });
+  // Browsers expose client box metrics on Element. happy-dom implements them on HTMLElement.
+  for (const name of ["clientWidth", "clientHeight", "clientLeft", "clientTop"] as const) {
+    const metric = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, name);
+    if (metric && !(name in window.Element.prototype)) {
+      Object.defineProperty(window.Element.prototype, name, metric);
+      onTestFinished(() => {
+        Reflect.deleteProperty(window.Element.prototype, name);
+      });
+    }
+  }
   // Unlike browsers, happy-dom's Node baseURI getter cannot run on a Document.
   const baseURI = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window.Document.prototype), "baseURI")?.get;
   if (!baseURI) throw new Error("Missing document baseURI getter");
@@ -433,12 +454,6 @@ function layoutBridge(
   const attribute = (name: string) => b.window.Element.prototype.getAttribute.call(root, name);
   const headings = [...b.window.document.querySelectorAll("h2,h3")];
   Object.defineProperty(b.window, "innerHeight", { configurable: true, value: 400 });
-  // happy-dom omits the native assignedSlot getters on both Element and Text.
-  const missingSlot = [b.window.Element.prototype, b.window.Text.prototype].filter(
-    (prototype) => !("assignedSlot" in prototype),
-  );
-  for (const prototype of missingSlot)
-    Object.defineProperty(prototype, "assignedSlot", { configurable: true, get: () => null });
   const scale = () => {
     if (attribute("data-recense-width") === "wide") return wideScale;
     return attribute("data-recense-prose") === "18" ||
@@ -505,7 +520,6 @@ function layoutBridge(
   const restore = () => {
     restoreCaret?.();
     for (const spy of [visible, scrollHeight, bounds, scroll, scrollTo]) spy.mockRestore();
-    for (const prototype of missingSlot) Reflect.deleteProperty(prototype, "assignedSlot");
   };
   return { ...b, root, container, headings, visible, scroll, scrollTo, readTop, writeTop, trackReadingLine, restore };
 }
@@ -2303,6 +2317,260 @@ test("a clipped paragraph keeps surrogate pairs with the suffix and ignores shad
       "*",
     );
     expect(clobbered).not.toHaveBeenCalled();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a passage jump centres the quote deep inside a tall pre and clears its own highlight", async () => {
+  const scroll = vi.fn();
+  const b = bridge("<body><pre>dry seeds grow</pre><p>seeds</p></body>", true, (window) => {
+    vi.spyOn(window.Element.prototype, "scrollTo").mockImplementation(scroll);
+    const metrics = window.Element.prototype as typeof window.HTMLElement.prototype;
+    vi.spyOn(metrics, "clientWidth", "get").mockReturnValue(400);
+    vi.spyOn(metrics, "clientHeight", "get").mockReturnValue(600);
+    vi.spyOn(window.Element.prototype, "scrollHeight", "get").mockReturnValue(10000);
+    vi.spyOn(window.Element.prototype, "scrollTop", "get").mockReturnValue(250);
+    vi.spyOn(window.Element.prototype, "getBoundingClientRect").mockReturnValue(new window.DOMRect(0, -250, 400, 9000));
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      expect(this.toString()).toBe("seeds");
+      return [new window.DOMRect(180, 3300, 40, 20)] as unknown as ReturnType<
+        typeof window.Range.prototype.getClientRects
+      >;
+    });
+  });
+  const clobbered = vi.fn();
+  Object.defineProperty(b.window.document.documentElement, "scrollTo", { value: clobbered });
+  Object.defineProperties(b.highlights, { set: { value: clobbered }, delete: { value: clobbered } });
+  const anchor = { quote: "seeds", prefix: "dry ", suffix: " grow" };
+  const jump = { type: "recense:jump", ...passageFingerprint(anchor.prefix, anchor.quote, anchor.suffix) };
+  try {
+    b.message({ type: "recense:highlight", anchors: [{ ...anchor, threadId: "one" }] });
+    b.message(jump);
+    expect(b.highlights.get("recense-jump").range.toString()).toBe("seeds");
+    expect(scroll).toHaveBeenCalledWith({ left: 0, top: 3260, behavior: "instant" });
+    expect(scroll.mock.instances[0]).toBe(b.window.document.scrollingElement ?? b.window.document.documentElement);
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
+    b.message({ type: "recense:jump-clear" });
+    expect(b.highlights.has("recense-jump")).toBe(false);
+    expect(b.highlights.has("recense-quotes")).toBe(true);
+    for (const quote of ["seeds", "absent"]) {
+      b.message(jump);
+      b.post.mockClear();
+      b.message({ type: "recense:jump", ...passageFingerprint("", quote, "") });
+      expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: false }, "*");
+      expect(b.highlights.has("recense-jump")).toBe(false);
+    }
+    expect(clobbered).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a passage jump opens enclosing details before measuring the range and answering", async () => {
+  const b = bridge("<details><details><p>seeds</p></details></details>", true, (window) => {
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(() => {
+      expect(window.document.querySelectorAll("details[open]")).toHaveLength(2);
+      return [new window.DOMRect(0, 60, 40, 20)] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>;
+    });
+  });
+  try {
+    expect(b.window.document.querySelector("details[open]")).toBeNull();
+    b.message({ type: "recense:jump", ...passageFingerprint("", "seeds", "") });
+    expect(b.window.document.querySelectorAll("details[open]")).toHaveLength(2);
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  {
+    name: "a passage across exclusive accordion items opens the start's details last",
+    html: '<details id="a" name="garden">Plant </details><details id="b" name="garden">seeds</details>',
+    opens: ["b", "a"],
+    visibleBodies: ["a"],
+  },
+  {
+    name: "a passage starting in a closed summary leaves its accordion item open",
+    html:
+      '<details id="a" name="garden"><i></i><summary><span>Plant </span></summary></details>' +
+      '<details id="b" name="garden" open>seeds</details>',
+    opens: ["b", "a"],
+    visibleBodies: ["a"],
+  },
+  {
+    name: "a passage from a second summary to another item's summary opens the starting item last",
+    html:
+      '<details id="a" name="garden"><summary></summary><summary>Plant </summary></details>' +
+      '<details id="b" name="garden"><summary>seeds</summary></details>',
+    opens: ["b", "a"],
+    visibleBodies: ["a"],
+  },
+  {
+    name: "a passage starting in a nested summary opens its accordion item and the enclosing details",
+    html:
+      '<details id="outer"><details id="a" name="garden"><summary>Plant </summary></details></details>' +
+      '<details id="b" name="garden" open>seeds</details>',
+    opens: ["b", "a", "outer"],
+    visibleBodies: ["outer", "a"],
+  },
+  {
+    name: "a passage from a summary into its closed body opens the details",
+    html: '<details id="a"><summary>Plant </summary>seeds</details>',
+    opens: ["a", "a"],
+    visibleBodies: ["a"],
+  },
+  {
+    name: "a passage from a summary through its closed body to a later paragraph opens the details",
+    html: '<details id="a"><summary>Plant </summary>seeds </details><p>outside</p>',
+    quote: "Plant seeds outside",
+    opens: ["a"],
+    visibleBodies: ["a"],
+  },
+])("$name", async ({ html, quote = "Plant seeds", opens, visibleBodies }) => {
+  const b = bridge(html);
+  try {
+    const doc = b.window.document;
+    const items = doc.querySelectorAll("details[name=garden]");
+    // happy-dom toggles each item independently. A browser closes the other named items.
+    for (const item of items) {
+      item.addEventListener("toggle", () => {
+        if (item.hasAttribute("open")) {
+          for (const peer of items) if (peer !== item) peer.removeAttribute("open");
+        }
+      });
+    }
+    const set = vi.spyOn(b.window.Element.prototype, "setAttribute");
+    b.message({ type: "recense:jump", ...passageFingerprint("", quote, "") });
+    const opened = set.mock.instances.filter((_, i) => set.mock.calls[i]?.[0] === "open");
+    expect(opened).toEqual(opens.map((id) => doc.getElementById(id)));
+    expect(Array.from(doc.querySelectorAll("details[open]"), (item) => item.id)).toEqual(visibleBodies);
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a heading goto opens the closed details containing its summary", async () => {
+  const b = bridge("<details><summary><h2>Plant seeds</h2></summary></details>");
+  try {
+    b.message({ type: "recense:goto", heading: 0, label: "Plant seeds" });
+    expect(b.window.document.querySelector("details[open]")).toBeTruthy();
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("an RTL passage jump scrolls left within the viewport excluding classic scrollbars", async () => {
+  const scroll = vi.fn();
+  const b = bridge('<html dir="rtl"><body><p>seeds</p></body></html>', true, (window) => {
+    const proto = window.Element.prototype;
+    const metrics = proto as typeof window.HTMLElement.prototype;
+    vi.spyOn(proto, "scrollTo").mockImplementation(scroll);
+    vi.spyOn(proto, "scrollLeft", "get").mockReturnValue(-120);
+    vi.spyOn(proto, "scrollWidth", "get").mockReturnValue(4000);
+    vi.spyOn(metrics, "clientWidth", "get").mockReturnValue(window.innerWidth - 16);
+    vi.spyOn(metrics, "clientHeight", "get").mockReturnValue(window.innerHeight - 16);
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(
+      () =>
+        [new window.DOMRect(-100, 800, 40, 20)] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>,
+    );
+  });
+  try {
+    b.message({ type: "recense:jump", ...passageFingerprint("", "seeds", "") });
+    expect(scroll.mock.instances).toEqual([b.window.document.scrollingElement ?? b.window.document.documentElement]);
+    expect(scroll).toHaveBeenCalledWith({
+      left: -200 - (b.window.innerWidth - 16) / 2,
+      top: 810 - (b.window.innerHeight - 16) / 2,
+      behavior: "instant",
+    });
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a passage jump centres both axes in an inner scroller and then in the document", async () => {
+  const scroll = vi.fn();
+  const b = bridge('<div style="overflow-x:auto;overflow-y:scroll"><pre>seeds</pre></div>', true, (window) => {
+    const inner = window.document.querySelector("div");
+    const proto = window.Element.prototype;
+    vi.spyOn(proto, "scrollTo").mockImplementation(scroll);
+    vi.spyOn(proto, "scrollTop", "get").mockReturnValue(0);
+    vi.spyOn(proto, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this === inner ? 1000 : 5000;
+    });
+    vi.spyOn(proto, "scrollWidth", "get").mockImplementation(function (this: Element) {
+      return this === inner ? 800 : 5000;
+    });
+    vi.spyOn(proto as typeof window.HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    vi.spyOn(proto as typeof window.HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+    vi.spyOn(proto, "getBoundingClientRect").mockReturnValue(new window.DOMRect(2030, 1200, 200, 100));
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(() => {
+      const rect = scroll.mock.calls.length
+        ? new window.DOMRect(2120, 1240, 20, 20)
+        : new window.DOMRect(2420, 1600, 20, 20);
+      return [rect] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>;
+    });
+  });
+  try {
+    b.message({ type: "recense:jump", ...passageFingerprint("", "seeds", "") });
+    expect(scroll.mock.instances).toEqual([
+      b.window.document.querySelector("div"),
+      b.window.document.scrollingElement ?? b.window.document.documentElement,
+    ]);
+    expect(scroll.mock.calls).toEqual([
+      [{ behavior: "instant", left: 300, top: 360 }],
+      [{ behavior: "instant", left: 2030, top: 1200 }],
+    ]);
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:jumped", found: true }, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("the passage jump sheet uses the dark pair only under a dark root", async () => {
+  const b = bridge("<p>seeds</p>");
+  try {
+    b.message({ type: "recense:jump", ...passageFingerprint("", "seeds", "") });
+    expect(b.replaceSync.mock.calls.map(([css]) => css.replace(/\s+/g, " ").trim())).toEqual([
+      "@layer recense { ::highlight(recense-jump) { background-color: #cbd5e1; color: #17212d; } " +
+        ':root[data-theme="dark"] ::highlight(recense-jump) { background-color: #475569; color: #f8fafc; } }',
+    ]);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("invalid passage anchors and foreign jump requests receive no answer", async () => {
+  const b = bridge("<body><p>seeds</p></body>");
+  const jump = { type: "recense:jump", ...passageFingerprint("", "seeds", "") };
+  try {
+    b.post.mockClear();
+    for (const change of [
+      { quoteLength: 0 },
+      { quoteLength: 2001 },
+      { quoteLength: "2" },
+      { prefixLength: -1 },
+      { prefixLength: 0.1 },
+      { suffixLength: 33 },
+      { hash: "ABCDEF0123456789" },
+      { hash: "a".repeat(17) },
+      { tag: "A".repeat(32) },
+      { tag: "a".repeat(31) },
+      { tag: 42 },
+      { quote: "seeds" },
+    ])
+      b.message({ ...jump, ...change });
+    b.message({ type: "recense:jump", quote: "seeds", prefix: "" });
+    b.message(jump, null);
+    expect(b.post.mock.calls.filter(([data]) => data.type === "recense:jumped")).toHaveLength(0);
+    expect(b.highlights.size).toBe(0);
   } finally {
     await b.window.happyDOM.close();
   }

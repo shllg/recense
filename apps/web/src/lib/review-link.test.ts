@@ -1,0 +1,79 @@
+import { decodeReviewLink, MAX_REVIEW_LINK_HREF_LENGTH } from "@recense/contract";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { createWebRouter, validateReviewSearch } from "../router.tsx";
+import { buildReviewLink, copyLink, type ReviewLinkSpot } from "./review-link.ts";
+
+const reviewId = "11111111-1111-4111-8111-111111111111";
+const from = 3;
+const path = "docs/seed & soil.md";
+const blockId = "doc-12345678-87654321";
+function roundTrip(spot: ReviewLinkSpot, publicOrigin?: string) {
+  const router = createWebRouter(createMemoryHistory({ initialEntries: [`/r/${reviewId}?rev=3&thread=old#old`] }));
+  const url = new URL(buildReviewLink(router, reviewId, from, spot, publicOrigin));
+  expect(url.origin).toBe(publicOrigin ?? location.origin);
+  expect(url.pathname).toBe(`/r/${reviewId}`);
+  const raw = router.options.parseSearch(url.search);
+  expect(raw).not.toHaveProperty("rev");
+  expect(raw.from).toBe(from);
+  expect(decodeReviewLink(url.searchParams, url.hash)).toEqual({ search: raw, hash: url.hash });
+  return { raw, search: validateReviewSearch(raw), hash: url.hash };
+}
+
+test.each([
+  { spot: { kind: "writeup-span", blockId: "overview-12345678" }, search: { tab: "writeup", from } },
+  { spot: { kind: "doc-span", blockId, path }, search: { tab: "docs", doc: path, from } },
+] as const)("round-trips a $spot.kind link to its block", ({ spot, search }) => {
+  const link = roundTrip(spot);
+  expect(link.raw).toEqual(search);
+  expect(link.search).toMatchObject(search);
+  expect(link.hash).toBe(`#block-${spot.blockId}`);
+});
+
+test.each([undefined, "https://review.example"])("builds a text-free passage on the configured origin %s", (origin) => {
+  const link = roundTrip({ kind: "html-span", path: "123", quote: "a", prefix: "", suffix: "" }, origin);
+  expect(link.raw).toEqual({
+    tab: "docs",
+    doc: "123",
+    from,
+    span: "0.1.0.0000006100000061.022a6979e6dab7aa5ae4c3e5e45f7e97",
+  });
+  expect(link.hash).toBe("");
+});
+test("a split emoji in the captured context is copyable", () => {
+  const link = roundTrip({ kind: "html-span", path, prefix: "🌱".slice(1), quote: "土".repeat(2000), suffix: "" });
+  expect(link.raw.span).toMatch(/^1\.2000\.0\.[a-f0-9]{16}\.[a-f0-9]{32}$/);
+});
+
+test("copy accepts ordinary and limit-length doc links and reports an oversized encoded path", async () => {
+  const router = createWebRouter(createMemoryHistory());
+  const link = (path: string) => buildReviewLink(router, reviewId, from, { kind: "doc-span", path, blockId });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const toast = vi.fn();
+  await copyLink(
+    () => link(path),
+    toast,
+    () => undefined,
+  );
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(link(path));
+  expect(toast).toHaveBeenLastCalledWith({ title: "Link copied" });
+
+  const directory = "土".repeat(221);
+  const prefix = [directory, directory, directory, directory, "doc"].join("/");
+  const hrefLength = link(prefix).length - location.origin.length;
+  const atLimit = prefix + "a".repeat(MAX_REVIEW_LINK_HREF_LENGTH - hrefLength);
+  expect(link(atLimit).length - location.origin.length).toBe(8192);
+  const tooLong = `${atLimit}a`;
+  expect(() => link(tooLong)).toThrow(RangeError);
+  await copyLink(
+    () => link(tooLong),
+    toast,
+    () => undefined,
+  );
+  expect(writeText).toHaveBeenCalledTimes(1);
+  expect(toast).toHaveBeenLastCalledWith({ title: "Could not copy the link.", tone: "danger" });
+});

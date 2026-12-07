@@ -7,6 +7,7 @@ import {
   HtmlDocPosition,
   HtmlSpanTarget,
   LIMITS,
+  PassageFingerprint,
   RepoUrl,
   ThemeBase,
   ThemeValid,
@@ -119,6 +120,7 @@ export const FrameToParent = span
   .or(empty.extend({ type: literal("recense:unpick") }))
   .or(empty.extend({ type: literal("recense:comment") }))
   .or(empty.extend({ type: literal("recense:ready") }))
+  .or(empty.extend({ type: literal("recense:jumped"), found: modifier }))
   .or(empty.extend({ type: literal("recense:deselect") }))
   .or(empty.extend({ type: literal("recense:issue"), number: ThreadView.shape.createdOn.max(ISSUE_REFS.maxNumber) }))
   .or(HtmlPosition.safeExtend({ type: literal("recense:position") }))
@@ -134,6 +136,8 @@ export const FrameToParent = span
 export type DocNavigation = Extract<typeof FrameToParent._output, { type: "recense:navigate" }>;
 export const ParentToFrame = empty
   .extend({ type: literal("recense:highlight"), anchors: span.extend({ threadId }).array() })
+  .or(PassageFingerprint.extend({ type: literal("recense:jump") }))
+  .or(empty.extend({ type: literal("recense:jump-clear") }))
   .or(empty.extend({ type: literal("recense:clear-selection") }))
   .or(
     empty.extend({

@@ -32,7 +32,7 @@ to it. Any change here needs `recense-security-reviewer`.
   doc, and finds it by comparing ids inside the open doc's container, for links, Contents,
   `recense:goto` and position restore. `document.getElementById` takes only the app's own block,
   thread, diff, writeup topic, doc section and HTML-doc frame ids (`block-`, `thread-`, `diff-`,
-  `topic-`, `doc-`, `html-doc-`); any other hash is ignored. A heading never becomes a thread,
+  `topic-`, `doc-`, `html-doc-`); any other hash is ignored. A declared heading id (`#h-`) never becomes a thread,
   block or diff target. A not-found line never echoes the request. Only a heading that is the
   direct child of one of the open doc's own heading blocks counts; nothing inside comment HTML, a
   thread or a form.

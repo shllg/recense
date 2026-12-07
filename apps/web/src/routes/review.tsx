@@ -24,7 +24,7 @@ import {
   useViewedMutation,
   useViewedRevision,
 } from "../api/mutations.ts";
-import { reviewQuery, revisionQuery } from "../api/queries.ts";
+import { reviewQuery, revisionQuery, settingsQuery } from "../api/queries.ts";
 import { DiffChrome } from "../components/diff/diff-chrome.ts";
 import { LazyDiffPane } from "../components/diff/LazyDiffPane.tsx";
 import { isDiffTarget } from "../components/diff/targets.ts";
@@ -48,6 +48,7 @@ import { SendBar } from "../components/send/SendBar.tsx";
 import { threadCounts } from "../components/status/ThreadStateBadge.tsx";
 import { Composer } from "../components/threads/Composer.tsx";
 import { ThreadList } from "../components/threads/ThreadList.tsx";
+import { Banner } from "../components/ui/Banner.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Dialog } from "../components/ui/Dialog.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
@@ -55,6 +56,7 @@ import type { MenuOrigin } from "../components/ui/menu-origin.ts";
 import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
 import { Tooltip } from "../components/ui/Tooltip.tsx";
+import { cn } from "../components/ui/utils.ts";
 import { type CodeFocus, resolveCodeFocus, sameCodeFocus } from "../lib/code-focus.ts";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
 import { claimDraft } from "../lib/composer-owner.ts";
@@ -71,9 +73,11 @@ import { openingView } from "../lib/opening-view.ts";
 import { focusReadingTarget } from "../lib/reading-focus.ts";
 import { readingPositionKey } from "../lib/reading-position.ts";
 import { revealReadingTarget } from "../lib/reading-reveal.ts";
+import { leaveReviewSpot } from "../lib/review-link.ts";
 import { ignoreShortcut } from "../lib/shortcuts.ts";
 import { useDownloadTheme } from "../lib/theme.ts";
 import { TopicProgress, useTopicFoldDefaults } from "../lib/topic-folds.ts";
+import { type PassageJump, useLinkLanding } from "../lib/use-link-landing.ts";
 import {
   captureReadingPosition,
   type IntentState,
@@ -100,6 +104,8 @@ function Reading({
   tab,
   onResume,
   htmlNavigation,
+  resolvedBlockId,
+  jump,
   composingPath,
   resumedBlockId,
   activeThreadId,
@@ -130,6 +136,8 @@ function Reading({
   tab: string;
   onResume: (draft: SavedDraft) => void;
   htmlNavigation?: HtmlNavigation;
+  jump?: PassageJump;
+  resolvedBlockId?: string;
   composingPath?: string;
   resumedBlockId?: string;
   activeThreadId?: string;
@@ -173,6 +181,7 @@ function Reading({
   const props = {
     reviewId,
     revision: revision.seq,
+    resolvedBlockId,
     threads: revision.threads,
     changedBlocks: revision.changedBlocks,
     topics: revision.topics,
@@ -209,6 +218,7 @@ function Reading({
         back={back}
         onOpenDoc={onOpenDoc}
         navigation={htmlNavigation}
+        jump={jump}
         composingPath={composingPath}
         resumedBlockId={resumedBlockId}
       />
@@ -278,10 +288,13 @@ type PendingReadingIntent = ReturnType<typeof readingIntent> & {
 function resolveOpenDoc(
   revision: RevisionView,
   search: ReviewSearch,
+  blockLink: boolean,
   intent: ReturnType<typeof readingIntent>,
   openingDoc: string | undefined,
   docsVisible: boolean,
+  spotDoc: RevisionView["docs"][number] | undefined,
 ) {
+  if (search.tab === "docs" && search.doc && (search.span !== undefined || blockLink)) return spotDoc;
   const selected = findDoc(revision.docs, search.doc, search.view);
   if (selected) return selected;
   if (search.doc !== undefined) return undefined;
@@ -329,7 +342,7 @@ function LoadedReview({
   const [lastOwnLocation, setLastOwnLocation] = useState(() => (isOwnLocation ? liveLocation : undefined));
   if (isOwnLocation && lastOwnLocation !== liveLocation) setLastOwnLocation(liveLocation);
   const location = isOwnLocation ? liveLocation : lastOwnLocation;
-  const search = useMemo(() => validateReviewSearch(location?.search ?? {}), [location?.search]);
+  const address = useMemo(() => validateReviewSearch(location?.search ?? {}), [location?.search]);
   const hash = location?.hash ?? "";
   const addressedThreadId = useMemo(() => {
     try {
@@ -340,8 +353,22 @@ function LoadedReview({
     }
   }, [hash]);
   const [initialRevision] = useState(review.newestRevision);
-  const seq = search.rev ?? initialRevision;
+  const seq = address.rev ?? initialRevision;
   const query = useQuery(revisionQuery(review.id, seq));
+  const landing = useLinkLanding(
+    review.id,
+    query.data,
+    Math.max(published, review.newestRevision),
+    address,
+    hash,
+    isOwnLocation ? location?.href : undefined,
+  );
+  // The landing needs the path at copy time. Subsequent navigation carries the doc on screen.
+  const spotPath = landing.spotDoc?.path;
+  const search = useMemo(
+    () => (spotPath && spotPath !== address.doc ? { ...address, doc: spotPath } : address),
+    [address, spotPath],
+  );
   const { mutate: markViewed } = useViewedMutation(review.id);
   const topicFolds = useTopicFoldDefaults(review.id, query.data);
   const viewedErrors = useViewedErrors(review.id);
@@ -484,9 +511,17 @@ function LoadedReview({
     ? `/r/${encodeURIComponent(review.id)}?tab=diff${search.rev === undefined ? "" : `&rev=${search.rev}`}#diff-${openCode.kind === "topic" ? `topic-${openCode.slug}` : `file-${openCode.id}`}`
     : undefined;
   const docsVisible = readingTab === "docs" && (paneMode === "split" || tab !== "diff");
-  const currentIntent = readingIntent(search, hash, seq);
+  const currentIntent = readingIntent(search, landing.hash, seq);
   const openDoc = revision
-    ? resolveOpenDoc(revision, search, currentIntent, useOpening ? opening.doc : undefined, docsVisible)
+    ? resolveOpenDoc(
+        revision,
+        search,
+        landing.blockLink,
+        currentIntent,
+        useOpening ? opening.doc : undefined,
+        docsVisible,
+        landing.spotDoc,
+      )
     : undefined;
   const trail = useReadingTrail(
     tab === "diff"
@@ -508,7 +543,7 @@ function LoadedReview({
     () => ({ reviewId: review.id, revision: seq, choices: trail.entry.folds }),
     [review.id, seq, trail.entry],
   );
-  const missingDoc = docsVisible && search.doc !== undefined && !openDoc;
+  const missingDoc = docsVisible && search.doc !== undefined && !openDoc && !landing.pendingDoc;
   const positionKey = readingPositionKey(
     review.id,
     readingTab,
@@ -529,7 +564,7 @@ function LoadedReview({
         ? /^(0|[1-9]\d*)$/.test(currentIntent.headingId) && openDoc.headings?.[Number(currentIntent.headingId)]
         : openDoc.kind === "markdown" && openDoc.headings?.some((heading) => heading.id === currentIntent.headingId)));
   const setRevision = (rev: number) => {
-    void navigate({ search: { ...search, tab, rev } });
+    void navigate({ search: { ...leaveReviewSpot(search), tab, rev } });
   };
   const [requested, setRequested] = useState<PendingReadingIntent | null>(null);
   const [threadJump, setThreadJump] = useState<ThreadJump & { navigation: string }>();
@@ -568,7 +603,8 @@ function LoadedReview({
     };
   }, [currentIntent, requested, restoreEntry, trail.entry]);
   const navigateReading = useCallback(
-    (next: ReviewSearch, nextHash = "", replace = false) => {
+    (destination: ReviewSearch, nextHash = "", replace = false) => {
+      const next = leaveReviewSpot(destination);
       // A repeated Resume or link click is a new intent even when the URL is unchanged.
       setRequested({ ...readingIntent(next, nextHash, next.rev ?? initialRevision), token: {}, jumpThread: true });
       void navigate({ search: next, hash: nextHash, replace });
@@ -578,7 +614,11 @@ function LoadedReview({
   const onNote = useCallback(
     (id: string) =>
       navigateReading(
-        { ...search, tab: paneMode === "tabs" || layout === "phone" ? "diff" : "writeup", thread: undefined },
+        {
+          ...search,
+          tab: paneMode === "tabs" || layout === "phone" ? "diff" : "writeup",
+          thread: undefined,
+        },
         `diff-note-${id}`,
       ),
     [navigateReading, search, paneMode, layout],
@@ -600,6 +640,8 @@ function LoadedReview({
       return;
     const url = new URL(link.href);
     if (url.origin !== window.location.origin || url.pathname !== `/r/${encodeURIComponent(review.id)}`) return;
+    // A copied spot link carries its own revision and router-encoded passage.
+    if (url.searchParams.has("from") || url.searchParams.has("span")) return;
     const next = validateReviewSearch(Object.fromEntries(url.searchParams));
     const modified = event.button === 1 || event.metaKey || event.ctrlKey || event.shiftKey;
     if (modified && next.tab !== "docs") return;
@@ -680,7 +722,13 @@ function LoadedReview({
     if (draft.target.kind === "html-span") {
       setResumed({ ...draft, tab: "docs" });
       navigateReading(
-        { ...search, tab: "docs", doc: draft.target.path, view: docView(undefined, search.view), thread: undefined },
+        {
+          ...search,
+          tab: "docs",
+          doc: draft.target.path,
+          view: docView(undefined, search.view),
+          thread: undefined,
+        },
         `html-doc-${draft.target.path}`,
       );
       return;
@@ -784,7 +832,7 @@ function LoadedReview({
       complete();
       return;
     }
-    if (!revision) return;
+    if (!revision || landing.pendingDoc) return;
     const opensThread =
       intent.jumpThread && !intent.reply && intent.threadId && intent.elementId === `thread-${intent.threadId}`;
     if (opensThread && intent.threadId) {
@@ -797,7 +845,13 @@ function LoadedReview({
       setThreadJump(undefined);
       return;
     }
-    if (docsVisible && !missingDoc && (search.doc !== openDoc?.path || search.view !== docView(openDoc, search.view))) {
+    const spotDoc = search.from !== undefined && (search.span !== undefined || hash.startsWith("block-"));
+    if (
+      docsVisible &&
+      !missingDoc &&
+      !spotDoc &&
+      (search.doc !== openDoc?.path || search.view !== docView(openDoc, search.view))
+    ) {
       const next: ReviewSearch = { ...search, doc: openDoc?.path, view: docView(openDoc, search.view) };
       intent.navigation = readingIntent(next, hash, seq).navigation;
       replaceAddress(next, hash);
@@ -815,7 +869,7 @@ function LoadedReview({
           location?.kind === "source-lines" &&
           revision.docs.find((doc) => doc.kind === "source" && doc.path === location.path && !doc.unrendered);
         const next: ReviewSearch = {
-          ...search,
+          ...leaveReviewSpot(search),
           tab: placed ? "docs" : "comments",
           doc: placed ? placed.path : search.doc,
           view: placed ? "source" : search.view,
@@ -834,7 +888,7 @@ function LoadedReview({
           location?.kind === "html-span" &&
           revision.docs.some((doc) => doc.kind === "html" && doc.path === location.path);
         const next: ReviewSearch = {
-          ...search,
+          ...leaveReviewSpot(search),
           tab: placed ? "docs" : "comments",
           doc: placed ? (openDoc?.path ?? location.path) : search.doc,
           view: placed ? docView(undefined, search.view) : search.view,
@@ -891,7 +945,7 @@ function LoadedReview({
     }
     if (intent.elementId.startsWith("diff-")) {
       if (paneMode === "tabs" && hasDiff && tab !== "diff") {
-        const next = { ...search, tab: "diff" as const };
+        const next = { ...leaveReviewSpot(search), tab: "diff" as const };
         intent.navigation = readingIntent(next, hash, seq).navigation;
         replaceAddress(next, hash);
         return;
@@ -906,7 +960,8 @@ function LoadedReview({
       revealReadingTarget(element);
       element.scrollIntoView?.({ block: intent.block });
     }
-    complete(intent.jumpThread);
+    // A fallback keeps the hash across the revision change. Its landing also stops saved-position retries.
+    complete(intent.jumpThread || (search.from === seq && intent.elementId.startsWith("block-")));
     if (element.hasAttribute("data-thread-card") && element.closest(".em-source")) {
       element.tabIndex = -1;
       element.focus({ preventScroll: true });
@@ -1105,6 +1160,20 @@ function LoadedReview({
                   actionsSlot={setHeaderActions}
                 />
               )}
+              {(landing.note || landing.reserve) && (
+                <div
+                  className={cn(
+                    "shrink-0 border-b border-line-1 bg-surface px-4",
+                    layout === "phone" ? "py-3" : "py-2",
+                    !landing.note && "invisible",
+                  )}
+                  aria-hidden={landing.note ? undefined : true}
+                >
+                  <Banner tone="info" onDismiss={landing.dismiss}>
+                    {landing.note ?? landing.reserve}
+                  </Banner>
+                </div>
+              )}
             </>
           }
           reading={
@@ -1149,7 +1218,11 @@ function LoadedReview({
                         onViewed={onViewed}
                         onNavigate={(file) =>
                           navigateReading(
-                            { ...search, tab: paneMode === "tabs" ? "diff" : "files", thread: undefined },
+                            {
+                              ...search,
+                              tab: paneMode === "tabs" ? "diff" : "files",
+                              thread: undefined,
+                            },
                             `diff-file-${file.id}`,
                           )
                         }
@@ -1196,6 +1269,8 @@ function LoadedReview({
                         phone={layout === "phone"}
                         onResume={resume}
                         htmlNavigation={htmlNavigation}
+                        resolvedBlockId={landing.hash.startsWith("block-") ? landing.hash.slice(6) : ""}
+                        jump={landing.jump}
                         composingPath={resumed?.target?.kind === "html-span" ? resumed.target.path : undefined}
                         resumedBlockId={resumedBlockId}
                         onCurrentTopic={layout !== "phone" && hasDiff ? setCurrentTopic : undefined}
@@ -1339,6 +1414,8 @@ function BinNotice({ reviewId }: { reviewId: string }) {
 export function ReviewPage() {
   const { reviewId } = useParams({ from: "/r/$reviewId" });
   const query = useQuery(reviewQuery(reviewId));
+  // ShortcutProvider starts the settings read in parallel with the review.
+  const linksReady = useQuery({ ...settingsQuery(), enabled: false }).isFetched;
   const published = usePublishedRevision(reviewId);
   const [collapsed, setCollapsed] = useInboxCollapsed();
   const previousReviewId = useRef(reviewId);
@@ -1391,7 +1468,7 @@ export function ReviewPage() {
       </main>
     );
   return (
-    <AppFrame isReview>
+    <AppFrame review={{ linksReady }}>
       <PaneFrame inbox={<ReviewInbox collapsed={collapsed} onCollapsedChange={setCollapsed} />}>{content}</PaneFrame>
     </AppFrame>
   );

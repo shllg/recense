@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import {
   ChevronLeft,
@@ -14,12 +15,14 @@ import {
   Settings,
   Smartphone,
 } from "lucide-react";
-import { type ComponentProps, type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type CSSProperties, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { settingsQuery } from "../../api/queries.ts";
 import { useAppUpdate } from "../../lib/app-update.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { layoutStore, readingMeasure, useLayoutPreferences, useReadingLayout } from "../../lib/layout-store.ts";
 import { requestPairingFromLink } from "../../lib/pairing-intent.ts";
 import { useRefresh } from "../../lib/refresh.ts";
+import { absoluteReviewLink, copyLink, PublicOrigin } from "../../lib/review-link.ts";
 import { ShortcutProvider, useRunShortcut } from "../../lib/use-shortcut.tsx";
 import { CommandPalette } from "../CommandPalette.tsx";
 import { changesItems, readingWidthItems, textSizeItems, ViewMenu } from "../review/LayoutControls.tsx";
@@ -42,7 +45,7 @@ export function AppFrame(props: ComponentProps<typeof AppFrameContent>) {
   );
 }
 
-function AppFrameContent({ isReview = false, children }: { isReview?: boolean; children: ReactNode }) {
+function AppFrameContent({ review, children }: { review?: { linksReady: boolean }; children: ReactNode }) {
   const layout = useLayout();
   const runShortcut = useRunShortcut();
   const preferences = useLayoutPreferences();
@@ -70,14 +73,18 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
           ]
         : [];
   const refreshItem: MenuItem = { label: "Refresh", icon: RefreshCw, disabled: busy, onSelect: () => void refresh() };
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(location.origin + location.pathname + location.search);
-      toast.show({ title: "Link copied" });
-    } catch {
-      toast.show({ title: "Could not copy the link. Copy it from the address bar.", tone: "danger" });
-    }
-  }
+  const client = useQueryClient();
+  // Read at click time. A failed refetch keeps the last loaded origin.
+  const getPublicOrigin = useCallback(() => client.getQueryData(settingsQuery().queryKey)?.publicOrigin, [client]);
+  const copyPageLink = () => {
+    const href = location.pathname + location.search + location.hash;
+    return copyLink(
+      (origin) => absoluteReviewLink(href, origin),
+      toast.show,
+      getPublicOrigin,
+      "Could not copy the link. Copy it from the address bar.",
+    );
+  };
   const devices: MenuItem = {
     label: "Devices",
     icon: Smartphone,
@@ -92,7 +99,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
   };
   const [diffItems, setDiffItems] = useState<MenuItem[]>();
   const phoneDiff = layout === "phone" && diffItems ? diffItems : undefined;
-  const menuItems: MenuItem[] = isReview
+  const menuItems: MenuItem[] = review
     ? [
         ...updateItems,
         ...(phoneDiff?.length ? [...phoneDiff, { separator: true } as const] : []),
@@ -103,7 +110,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
           opensDialog: true,
           onSelect: () => void runShortcut("palette.open"),
         },
-        { label: "Copy link", icon: LinkIcon, onSelect: () => void copyLink() },
+        { label: "Copy link", icon: LinkIcon, disabled: !review.linksReady, onSelect: copyPageLink },
         ...(actions?.onCommentReview
           ? [{ label: "Comment on review", icon: MessageSquarePlus, onSelect: actions.onCommentReview }]
           : []),
@@ -207,7 +214,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
             : "h-(--topbar-h)",
         )}
       >
-        {layout === "phone" && isReview ? (
+        {layout === "phone" && review ? (
           <Link
             to="/"
             className="inline-flex min-h-11 items-center gap-1 text-13 font-medium text-fg-2 no-underline hover:text-fg-1"
@@ -245,7 +252,7 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
             <IconButton label="Devices" icon={Smartphone} asChild>
               <Link to="/devices" />
             </IconButton>
-            {isReview && <ViewMenu />}
+            {review && <ViewMenu />}
             <IconButton label="Settings" icon={Settings} asChild>
               <Link to="/settings" />
             </IconButton>
@@ -264,7 +271,9 @@ function AppFrameContent({ isReview = false, children }: { isReview?: boolean; c
       </div>
       <UpdateGateContext.Provider value={gate.request}>
         <MoreMenuItems value={setDiffItems}>
-          <ReviewFrameContext.Provider value={reviewFrame}>{children}</ReviewFrameContext.Provider>
+          <ReviewFrameContext.Provider value={reviewFrame}>
+            <PublicOrigin value={review?.linksReady ? getPublicOrigin : null}>{children}</PublicOrigin>
+          </ReviewFrameContext.Provider>
         </MoreMenuItems>
       </UpdateGateContext.Provider>
       {gate.dialog}

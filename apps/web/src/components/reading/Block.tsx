@@ -1,11 +1,14 @@
 import type { RenderedBlock } from "@recense/contract";
-import { MessageSquarePlus } from "lucide-react";
+import { Ellipsis, Link, MessageSquarePlus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useChangeLevel } from "../../lib/layout-store.ts";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
+import { Menu } from "../ui/Menu.tsx";
 import { BlockView } from "./BlockView.tsx";
 import { QuietChangeLabel } from "./QuietChangeLabel.tsx";
+
+const gutterButton = "h-[24px] w-[20px] md:w-[24px]";
 
 function BlockChange({ revision, continues }: { revision: number; continues: boolean }) {
   const level = useChangeLevel();
@@ -32,49 +35,75 @@ function BlockChange({ revision, continues }: { revision: number; continues: boo
 export function Block({
   block,
   drift,
+  jump,
   changedIn,
   continuesChange,
   commenting,
   picked,
-  onComment,
+  actions,
   children,
 }: {
   block: RenderedBlock;
   drift?: boolean;
+  jump: boolean;
   changedIn?: number;
   continuesChange: boolean;
   commenting: boolean;
   picked: boolean;
-  onComment?: () => void;
+  actions?: { comment: () => void; copy?: () => void };
   children?: ReactNode;
 }) {
+  const noun = ["heading", "chart", "diagram"].includes(block.kind) ? block.kind : "block";
+  const menuLabel = `${noun.charAt(0).toUpperCase()}${noun.slice(1)} actions`;
   return (
     <div
-      className="em-reading-block relative rounded-sm"
-      data-pick-block={onComment ? block.id : undefined}
+      className={jump ? "em-reading-block relative" : "em-reading-block relative rounded-sm"}
+      data-pick-block={actions ? block.id : undefined}
       data-picked={picked ? "" : undefined}
       aria-current={picked || undefined}
+      data-jump={jump ? "" : undefined}
       data-drift={drift ? "" : undefined}
       data-commenting={commenting ? "" : undefined}
       data-change-continuation={changedIn !== undefined && continuesChange ? "" : undefined}
     >
       {changedIn !== undefined && <BlockChange revision={changedIn} continues={continuesChange} />}
-      <BlockView block={block} />
-      {onComment && (
+      {actions && (
         <span className="em-reading-block__comment">
           <IconButton
             tabIndex={-1}
             icon={MessageSquarePlus}
-            label={block.kind === "chart" || block.kind === "diagram" ? `Comment on ${block.kind}` : "Comment on block"}
+            label={`Comment on ${noun}`}
             size="sm"
             variant="ghost"
-            className="size-6 [&:not(:disabled):not([aria-disabled=true])]:hover:bg-hover [&:not(:disabled):not([aria-disabled=true])]:hover:text-fg-1"
+            className={gutterButton}
             onMouseUpCapture={(event) => event.stopPropagation()}
             onKeyUpCapture={(event) => event.stopPropagation()}
-            onClick={onComment}
+            onClick={actions.comment}
+          />
+          <Menu
+            label={menuLabel}
+            size="sm"
+            trigger={
+              <IconButton
+                data-block-actions=""
+                tabIndex={-1}
+                icon={Ellipsis}
+                label={menuLabel}
+                size="sm"
+                variant="ghost"
+                className={gutterButton}
+                onMouseUpCapture={(event) => event.stopPropagation()}
+                onKeyUpCapture={(event) => event.stopPropagation()}
+              />
+            }
+            items={[
+              { label: "Comment", icon: MessageSquarePlus, opensDialog: true, onSelect: actions.comment },
+              ...(actions.copy ? [{ label: "Copy link", icon: Link, onSelect: actions.copy }] : []),
+            ]}
           />
         </span>
       )}
+      <BlockView block={block} />
       {children}
     </div>
   );

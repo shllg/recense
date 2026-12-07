@@ -477,15 +477,23 @@ test.each([undefined, "garden.md"])("comment submits the same block target with 
   );
 });
 
-test.each(["heading", "empty", "removed"])("hides Comment when the block is %s", (kind) => {
-  const block = {
-    ...row,
-    ...(kind === "heading" ? { kind: "heading" as const } : kind === "empty" ? { text: "" } : {}),
-  };
+test("a screenshot in a heading can copy its section link and take a comment", async () => {
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  mount([{ key: "overview", blocks: [{ ...row, kind: "heading" }] }]);
+  open();
+  fireEvent.click(button("Copy link"));
+  expect(write).toHaveBeenCalledExactlyOnceWith(`${location.origin}/r/${reviewId}?tab=writeup&from=1#block-${row.id}`);
+  await screen.findByText("Link copied");
+  expect(button("Comment on screenshot")).toBeTruthy();
+});
+
+test.each(["empty", "removed"])("hides Comment and Copy link when the block is %s", (kind) => {
+  const block = kind === "empty" ? { ...row, text: "" } : row;
   const view = mount([{ key: "overview", blocks: [block] }]);
   open();
   if (kind === "removed") view.replace([]);
   expect(screen.queryByRole("button", { name: "Comment on screenshot" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
 });
 
 test("loading, zoom buttons, image clicks, wheel and fit update the natural-size transform", () => {

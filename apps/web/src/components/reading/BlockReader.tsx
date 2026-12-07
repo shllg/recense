@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { sectionEnd } from "../../lib/block-section.ts";
 import { useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { draftKey } from "../../lib/drafts.ts";
@@ -17,8 +18,10 @@ import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
+import type { ReviewLinkSpot } from "../../lib/review-link.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
 import { paragraphHint } from "../../lib/shortcuts.ts";
+import { useBlockJump } from "../../lib/thread-jump.ts";
 import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import type { DepthLayer } from "../../lib/writeup-sections.ts";
 import { Composer, canRestoreInlineFocus } from "../threads/Composer.tsx";
@@ -36,7 +39,6 @@ import { WriteupDetails } from "./WriteupDetails.tsx";
 
 const emptyFiles: RevisionView["files"] = [];
 function paragraphTarget(block: RenderedBlock, path?: string) {
-  if (block.kind === "heading") return;
   const anchor = blockAnchor(block);
   if (!anchor.quote) return;
   return path === undefined
@@ -50,6 +52,7 @@ export type ReaderProps = {
   changedBlocks: RevisionView["changedBlocks"];
   threads: RevisionView["threads"];
   topics?: RevisionView["topics"];
+  resolvedBlockId?: string;
   resumedBlockId?: string;
   activeThreadId?: string;
   threadJump?: ThreadJump;
@@ -119,6 +122,7 @@ export function BlockReader({
   threads,
   topics,
   groups,
+  resolvedBlockId,
   resumedBlockId,
   activeThreadId,
   threadJump,
@@ -139,12 +143,15 @@ export function BlockReader({
   const hint = paragraphHint(useShortcutHints()("thread.comment").kbd);
   const root = useRef<HTMLDivElement>(null);
   useAgentNoteRefs(root, groups, files, onNote);
-  const { offer, propose, dismiss, bar, guardUntil, mouseHeld } = useCommentSurface(root);
+  const { offer, propose, dismiss, copySpot, bar, guardUntil, mouseHeld } = useCommentSurface(root);
+  const copyAction = (spot: ReviewLinkSpot) => copySpot && (() => copySpot({ reviewId, revision, spot }));
   const editorWrapper = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [formTarget, setFormTarget] = useState<Target | null>(null);
   const composing = formTarget !== null;
   const phone = useLayout() === "phone";
+  const hashBlock = useBlockJump();
+  const jumpId = resolvedBlockId ?? hashBlock;
   const blocksById = useMemo(
     () =>
       new Map(
@@ -177,7 +184,7 @@ export function BlockReader({
   const changes = new Map(changedBlocks.map((block) => [block.blockId, block.revision]));
   const latestChange = (blocks: RenderedBlock[]) =>
     blocks.reduce((latest, block) => Math.max(latest, changes.get(block.id) ?? 0), 0) || undefined;
-  const screenshotTarget = (item: LightboxItem): Target | undefined => {
+  const screenshotTarget = (item: LightboxItem) => {
     const entry = blocksById.get(item.blockId);
     return entry && paragraphTarget(entry.block, entry.path);
   };
@@ -244,10 +251,12 @@ export function BlockReader({
       if (target)
         propose({
           kind: "pick",
+          heading: entry.block.kind === "heading",
           blockId: id,
           quote: target.quote,
           cancel: dismiss,
           comment: () => openComposer(target, block),
+          link: { reviewId, revision, spot: target },
           returnFocus: () => readingTarget(block),
         });
     },
@@ -297,6 +306,7 @@ export function BlockReader({
     propose({
       kind: "selection",
       quote: anchor.quote,
+      link: { reviewId, revision, spot: target },
       comment: () => {
         selection.removeAllRanges();
         openComposer(target, block ?? reader);
@@ -355,13 +365,19 @@ export function BlockReader({
       )}
     />
   );
-  const renderBlocks = (blocks: RenderedBlock[], path?: string, presentation?: ReaderGroup["presentation"]) =>
-    blocks.map((block, index) => {
+  const renderBlocks = (
+    blocks: RenderedBlock[],
+    marked: ReadonlySet<string>,
+    path?: string,
+    presentation?: ReaderGroup["presentation"],
+  ) => {
+    return blocks.map((block, index) => {
       const target = !readOnly && paragraphTarget(block, path);
       return (
         <Block
           key={block.id}
           block={block}
+          jump={marked.has(block.id)}
           drift={presentation === "decisions" && /^drift:/i.test(block.text.trimStart())}
           changedIn={presentation === "newInRevision" ? undefined : changes.get(block.id)}
           continuesChange={index > 0 && changes.get(blocks[index - 1]?.id ?? "") === changes.get(block.id)}
@@ -369,12 +385,32 @@ export function BlockReader({
             resumedBlockId === block.id || (!!formTarget && "blockId" in formTarget && formTarget.blockId === block.id)
           }
           picked={offer?.kind === "pick" && offer.blockId === block.id}
-          onComment={target ? () => openComposer(target) : undefined}
+          actions={target ? { comment: () => openComposer(target), copy: copyAction(target) } : undefined}
         >
           {formTarget && "blockId" in formTarget && formTarget.blockId === block.id && composer}
         </Block>
       );
     });
+  };
+  const renderSource = (
+    blocks: RenderedBlock[],
+    path?: string,
+    presentation?: ReaderGroup["presentation"],
+    tldr?: ReaderGroup["tldr"],
+  ) => {
+    const start = jumpId ? blocks.findIndex((block) => block.id === jumpId) : -1;
+    const marked = new Set(start < 0 ? [] : blocks.slice(start, sectionEnd(blocks, start)).map((block) => block.id));
+    if (!tldr) return renderBlocks(blocks, marked, path, presentation);
+    return (
+      <>
+        {renderBlocks(blocks.slice(0, tldr.start), marked, path)}
+        <div className="em-writeup-card em-doc-tldr">
+          {renderBlocks(blocks.slice(tldr.start, tldr.end), marked, path)}
+        </div>
+        {renderBlocks(blocks.slice(tldr.end), marked, path)}
+      </>
+    );
+  };
   const renderProofsOrBlocks = (
     { proofs, blocks }: Pick<ReaderFact, "proofs" | "blocks">,
     path?: string,
@@ -385,18 +421,18 @@ export function BlockReader({
         {proofs.map((proof) => (
           <li key={proof.key} className="em-proof" data-proof-kind={proof.kind}>
             <span className="em-proof-kind">{proof.label}</span>
-            {renderBlocks(proof.blocks, path)}
+            {renderSource(proof.blocks, path)}
           </li>
         ))}
       </ul>
     ) : (
-      renderBlocks(blocks ?? [], path, presentation)
+      renderSource(blocks ?? [], path, presentation)
     );
   const renderNews = (news: NonNullable<ReaderGroup["news"]>, path?: string) => (
     <ul className="em-revision-news">
       {news.map(({ key, blocks, jump }) => (
         <li key={key}>
-          {renderBlocks(blocks, path, "newInRevision")}
+          {renderSource(blocks, path, "newInRevision")}
           {jump}
         </li>
       ))}
@@ -450,24 +486,16 @@ export function BlockReader({
                   <div key={key} className="em-writeup-fact" data-needs-kind={kind}>
                     <dt>{label}</dt>
                     <dd>
-                      {renderBlocks(blocks, group.path)}
+                      {renderSource(blocks, group.path)}
                       {jump}
                     </dd>
                   </div>
                 ))}
               </dl>
             )}
-            {group.tldr ? (
-              <>
-                {renderBlocks(group.blocks.slice(0, group.tldr.start), group.path)}
-                <div className="em-writeup-card em-doc-tldr">
-                  {renderBlocks(group.blocks.slice(group.tldr.start, group.tldr.end), group.path)}
-                </div>
-                {renderBlocks(group.blocks.slice(group.tldr.end), group.path)}
-              </>
-            ) : (
-              renderProofsOrBlocks(group, group.path, group.presentation)
-            )}
+            {group.tldr
+              ? renderSource(group.blocks, group.path, group.presentation, group.tldr)
+              : renderProofsOrBlocks(group, group.path, group.presentation)}
             {group.factGroups?.map((factGroup) => (
               <div key={factGroup.key} className="em-writeup-fact-group" data-fact-group={factGroup.key}>
                 {group.factGroups && group.factGroups.length > 1 && (
@@ -512,12 +540,12 @@ export function BlockReader({
                   sectionKey={section.key}
                   changedIn={latestChange(section.blocks)}
                 >
-                  {renderBlocks(section.blocks, group.path)}
+                  {renderSource(section.blocks, group.path)}
                 </WriteupDetails>
               ) : (
                 <div key={section.key} className={`em-writeup-${section.kind}`}>
                   <h3 className={section.kind === "why" ? "sr-only" : "em-writeup-kicker"}>{section.heading}</h3>
-                  {renderBlocks(section.blocks, group.path)}
+                  {renderSource(section.blocks, group.path)}
                 </div>
               ),
             )}
@@ -538,13 +566,16 @@ export function BlockReader({
         <Lightbox
           gallery={gallery}
           onClose={closeGallery}
-          canComment={(item) => !!screenshotTarget(item)}
-          onComment={(item) => {
+          actionsFor={(item) => {
             const next = screenshotTarget(item);
-            if (next) {
-              if (item.element.isConnected) revealReadingTarget(item.element);
-              openComposer(next, item.element);
-            }
+            if (!next) return;
+            return {
+              comment: () => {
+                if (item.element.isConnected) revealReadingTarget(item.element);
+                openComposer(next, item.element);
+              },
+              copy: copyAction(next),
+            };
           }}
         />
       )}

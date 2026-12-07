@@ -31,7 +31,7 @@ import {
 } from "./dom.ts";
 import { nodes } from "./headings.ts";
 import { holdPosition } from "./position.ts";
-import { ranges } from "./selection.ts";
+import { markedRanges } from "./selection.ts";
 
 let diagramRequest = 0;
 function diagramMode(pre: Node) {
@@ -152,7 +152,7 @@ export function placeDiagram(data: Record<string, unknown>) {
         diagram.host as Node,
       );
       diagram.host = diagram.img = undefined;
-      updateDiagramSource(diagram, ranges);
+      updateDiagramSource(diagram, markedRanges());
       diagramChanged(diagram);
       return;
     }
@@ -185,7 +185,7 @@ export function placeDiagram(data: Record<string, unknown>) {
       "src",
       `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.svg as string)}`,
     );
-    updateDiagramSource(diagram, ranges);
+    updateDiagramSource(diagram, markedRanges());
     diagramChanged(diagram);
   });
 }

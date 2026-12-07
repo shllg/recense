@@ -30,9 +30,13 @@ export function useParagraphPicks(
       if (stop.current === next) return;
       stop.current?.removeAttribute("tabindex");
       stop.current?.removeAttribute("aria-describedby");
+      const previousMenu = stop.current?.querySelector<HTMLButtonElement>("[data-block-actions]");
+      if (previousMenu) previousMenu.tabIndex = -1;
       stop.current = next;
       if (next) {
         next.tabIndex = 0;
+        const menu = next.querySelector<HTMLButtonElement>("[data-block-actions]");
+        if (menu) menu.tabIndex = 0;
         next.setAttribute("aria-describedby", hintId);
       }
     },

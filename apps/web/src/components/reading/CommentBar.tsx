@@ -1,7 +1,6 @@
-import { MessageSquarePlus } from "lucide-react";
+import { Link, MessageSquarePlus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { focusEndsCommentOffer, useCommentOffers } from "../../lib/comment-offer.tsx";
-import { plural } from "../../lib/count.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
@@ -12,7 +11,8 @@ export function CommentBar() {
   const hint = useShortcutHints();
   const {
     state: { offer },
-    meta: { bar, guardUntil },
+    actions: { current, copySpot },
+    meta: { bar, guardUntil, copyPress },
   } = useCommentOffers();
   const latched = useRef<typeof offer>(null);
   const latest = useRef(offer);
@@ -32,8 +32,9 @@ export function CommentBar() {
   useShortcut(
     "thread.comment",
     () => {
-      if (!offer?.comment) return false;
-      offer.comment();
+      const active = current();
+      if (!active?.comment) return false;
+      active.comment();
       return true;
     },
     { when: () => !!offer?.comment && !focusEndsCommentOffer(document.activeElement) },
@@ -64,18 +65,23 @@ export function CommentBar() {
   }, [hasOffer]);
   if (!offer) return null;
   const commentHint = hint("thread.comment");
+  const noun = offer.kind === "pick" && offer.heading ? "heading" : "paragraph";
+  const passage = offer.kind === "pick" ? `the picked ${noun}` : "the selected text";
   const words = offer.quote.trim().split(/\s+/, 13);
   const preview = words.length > 12 ? `${words.slice(0, 12).join(" ")}…` : offer.quote;
-  const press = (event: React.PointerEvent) => {
+  const press = (event: React.PointerEvent, copy = false) => {
     event.preventDefault();
     latched.current = offer;
+    if (copy) copyPress.current = offer;
     guardUntil.current = Infinity;
   };
-  const act = (action: "cancel" | "comment") => {
+  const act = (action: "cancel" | "copy" | "comment") => {
     const target = Date.now() < guardUntil.current && latched.current?.owner === offer.owner ? latched.current : offer;
     latched.current = null;
     guardUntil.current = 0;
-    target[action]?.();
+    if (action === "copy") {
+      if (target.link) copySpot?.(target.link);
+    } else target[action]?.();
   };
   return (
     <section
@@ -84,7 +90,7 @@ export function CommentBar() {
       className="flex shrink-0 touch-manipulation select-none items-center gap-2 border-t border-line-1 bg-surface px-3 py-1.5 [-webkit-touch-callout:none]"
     >
       <div role="status" className="min-w-0 flex-1 text-13">
-        {offer.error ?? (offer.kind === "pick" ? `1 ${plural(1, "paragraph")} picked` : "Text selected")}
+        {offer.error ?? (offer.kind === "pick" ? `1 ${noun} picked` : "Text selected")}
         {offer.quote && (
           <bdi dir="auto" className="block truncate text-fg-2">
             {preview}
@@ -94,11 +100,21 @@ export function CommentBar() {
       <Button variant="ghost" className="min-h-[44px]" onPointerDown={press} onClick={() => act("cancel")}>
         Cancel
       </Button>
+      {offer.link && copySpot && (
+        <Tooltip content={`Copy a link to ${passage}`}>
+          <Button
+            variant="ghost"
+            icon={Link}
+            className="min-h-[44px] max-md:min-w-[44px]"
+            onPointerDown={(event) => press(event, true)}
+            onClick={() => act("copy")}
+          >
+            <span className="max-md:sr-only">Copy link</span>
+          </Button>
+        </Tooltip>
+      )}
       {offer.comment && (
-        <Tooltip
-          content={offer.kind === "pick" ? "Comment on the picked paragraph" : "Comment on the selected text"}
-          kbd={commentHint.kbd}
-        >
+        <Tooltip content={`Comment on ${passage}`} kbd={commentHint.kbd}>
           <Button
             aria-keyshortcuts={commentHint["aria-keyshortcuts"]}
             variant="primary"
