@@ -35,13 +35,10 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
         void client.cancelQueries({ queryKey: ["themes"] }).then(() => refreshQueries(client, [["themes"]]));
         return;
       }
+      if (event.type === "tags" || event.type === "delete")
+        void client.cancelQueries({ queryKey: ["tags"] }).then(() => refreshQueries(client, [["tags"]]));
       if (event.type === "tags") {
-        refreshQueries(client, [
-          ["inbox"],
-          event.reviewId ? ["review", event.reviewId] : ["review"],
-          ["done"],
-          ["tags"],
-        ]);
+        refreshQueries(client, [["inbox"], event.reviewId ? ["review", event.reviewId] : ["review"], ["done"]]);
         return;
       }
       if (event.type === "groups" || event.type === "pins") {
@@ -63,7 +60,6 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
       const keys = event.type === "viewed" ? [] : [["inbox"], reviewKey];
       if (relatedReviewEvents.has(event.type) && event.type !== "unsnooze") keys.push(["done"]);
       if (["bin", "restore", "delete"].includes(event.type)) keys.push(["bin"]);
-      if (event.type === "delete") keys.push(["tags"]);
       if (["thread", "send", "claimed", "confirmed", "viewed", "retire"].includes(event.type))
         keys.push(["revision", reviewId]);
       refreshQueries(client, keys);

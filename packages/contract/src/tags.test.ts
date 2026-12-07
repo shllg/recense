@@ -17,11 +17,21 @@ const id = "11111111-1111-4111-8111-111111111111";
 
 test("tag names normalize Unicode and whitespace while preserving case", () => {
   expect(TagName.parse("  Later  ")).toBe("Later");
-  expect(TagName.parse("  Cafe\u0301\t \n  No.2_A-B  ")).toBe("Café No.2_A-B");
-  expect(TagName.parse("cafe\u0301")).toBe(TagName.parse("café"));
-  expect(TagName.parse("नया")).toBe("नया");
-  expect(tagNameKey("Later")).toBe(tagNameKey("later"));
-  expect(tagNameKey("CAFE\u0301")).toBe(tagNameKey("café"));
+  expect(TagName.parse("  Cafe\u0301\t \n  No.2_A-B  ")).toBe("Caf\u00e9 No.2_A-B");
+  expect(TagName.parse("cafe\u0301")).toBe(TagName.parse("caf\u00e9"));
+  expect(TagName.parse("\u0928\u092f\u093e")).toBe("\u0928\u092f\u093e");
+  expect(TagName.parse("follow-up_2.0")).toBe("follow-up_2.0");
+});
+
+test.each([
+  ["Later", "later"],
+  ["evening", "Evening "],
+  ["CAFE\u0301", "caf\u00e9"],
+  ["Stra\u00dfe", "STRASSE"],
+  ["\ufb03", "ffi"],
+  ["\u03c2", "\u03c3"],
+])("normalized names %j and %j share a key", (a, b) => {
+  expect(tagNameKey(TagName.parse(a))).toBe(tagNameKey(TagName.parse(b)));
 });
 
 test("requests and responses bound names by code points", () => {
@@ -36,6 +46,24 @@ test("requests and responses bound names by code points", () => {
 
 test.each(["   ", "a🙂b", "a/b", "a\0b", "a\u007fb", "a\u202eb", "a\u2067b"])("refuses tag name %j", (name) => {
   expect(TagName.safeParse(name).success).toBe(false);
+});
+
+test.each([
+  "later\ufe0f",
+  "\u3164",
+  "a\u034fb",
+  "a\ufeffb",
+  "a\u200db",
+  "\u0301\u0301",
+  "\u0301a",
+  "a \u0301",
+  "a.\u0301",
+  "a_\u0301",
+  "a-\u0301",
+  "---",
+])("refuses invisible or unanchored characters on write in %j", (name) => {
+  expect(() => TagName.parse(name)).toThrow("Use letters, numbers, spaces, - _ and .");
+  expect(ItemTag.parse({ id, name }).name).toBe(name);
 });
 
 test("create and rename accept only a tag name", () => {

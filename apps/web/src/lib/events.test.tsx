@@ -772,6 +772,29 @@ test.each([{}, { reviewId: id }])(
   },
 );
 
+test.each([
+  { type: "tags", payload: {} },
+  { type: "delete", payload: { reviewId: id, revision: 1 } },
+])("a $type event during the first tag fetch loads the updated list", async ({ type, payload }) => {
+  const { client } = await mount();
+  const key = ["tags"];
+  const first = Promise.withResolvers<string[]>();
+  const fetcher = vi.fn<() => Promise<string[]>>().mockReturnValueOnce(first.promise).mockResolvedValueOnce(["new"]);
+  const observer = new QueryObserver(client, { queryKey: key, queryFn: fetcher });
+  const stop = observer.subscribe(() => {});
+  try {
+    expect(fetcher).toHaveBeenCalledOnce();
+    act(() => source().emit(type, payload));
+    await tick();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    first.resolve(["old"]);
+    await tick();
+    expect(client.getQueryData(key)).toEqual(["new"]);
+  } finally {
+    stop();
+  }
+});
+
 test("pins refresh only the inbox and the pinned review", async () => {
   const { invalidate } = await mount();
   act(() => source().emit("pins", { reviewId: id }));

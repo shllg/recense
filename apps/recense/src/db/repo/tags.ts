@@ -80,8 +80,8 @@ export function deleteTag(ownerId: string, db: Db, id: string) {
 }
 export function addItemTag(ownerId: string, db: Db, itemId: string, tagId: string, now: number) {
   return db.transaction(async (q) => {
-    await requireItem(ownerId, q, itemId);
     await requireTag(ownerId, q, tagId);
+    await requireItem(ownerId, q, itemId);
     const item = and(eq(itemTags.ownerId, ownerId), eq(itemTags.itemId, itemId));
     const current = await q.selectDistinct({ id: itemTags.tagId }).from(itemTags).where(item);
     if (current.length >= LIMITS.itemTags && !current.some(({ id }) => id === tagId))
@@ -94,8 +94,8 @@ export function addItemTag(ownerId: string, db: Db, itemId: string, tagId: strin
 }
 export function removeItemTag(ownerId: string, db: Db, itemId: string, tagId: string) {
   return db.transaction(async (q) => {
-    await requireItem(ownerId, q, itemId);
     await requireTag(ownerId, q, tagId);
+    await requireItem(ownerId, q, itemId);
     await q
       .delete(itemTags)
       .where(and(eq(itemTags.ownerId, ownerId), eq(itemTags.itemId, itemId), eq(itemTags.tagId, tagId)));

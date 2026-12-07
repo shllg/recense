@@ -65,6 +65,12 @@ test("names match ignoring case and counts include distinct items in the bin", a
   for (const id of [pub.reviewId, f.reviewId]) expect((await view(id)).tags).toEqual([]);
   expect(await list()).toEqual([{ ...second, items: 0 }]);
 });
+test("creating STRASSE returns the existing tag with its original spelling", async () => {
+  const tag = await create("Stra\u00dfe");
+  const response = await f.request("/tags", "POST", { name: "STRASSE" });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(tag);
+});
 test("the owner limit still permits picking a matching tag", async () => {
   await f.db.query((q) =>
     q.insert(t.tags).values(
@@ -125,6 +131,19 @@ test("missing and foreign rows are hidden on tag and item routes", async () => {
     await error(await assign(randomUUID(), own.id, method), 404, "unknown_review");
     await error(await assign("bad", own.id, method), 404, "not_found");
   }
+});
+test("assignment checks tag ownership before the item's bin state", async () => {
+  const own = await create("Alpha");
+  const foreign = await create("Alpha", "foreign");
+  const missing = randomUUID();
+  expect((await post(f.reviewId, "bin")).status).toBe(204);
+  for (const method of ["PUT", "DELETE"]) {
+    for (const tagId of [foreign.id, missing]) await error(await assign(f.reviewId, tagId, method), 404, "not_found");
+    await error(await assign(f.reviewId, own.id, method), 409, "review_in_bin");
+  }
+  expect((await post(f.reviewId, "restore")).status).toBe(204);
+  expect((await assign(f.reviewId, own.id)).status).toBe(204);
+  expect((await view(f.reviewId)).tags).toEqual([own]);
 });
 test("all six routes require a reviewer cookie", async () => {
   const admin = await createToken(f.db, f.ownerId, "admin");
