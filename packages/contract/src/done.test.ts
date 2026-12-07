@@ -14,6 +14,7 @@ const item = {
   branch: null,
   updatedAt,
   newestRevision: 1,
+  tags: [],
 };
 
 test("Done accepts filters and a paired cursor, and ignores a whitespace search", () => {

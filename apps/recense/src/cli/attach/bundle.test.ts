@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { expect, test } from "vitest";
+import { addItemTag, createTag } from "../../db/repo/tags.ts";
 import { files, repos, reviews } from "../../db/schema.ts";
 import { directFixture } from "../direct-test-support.ts";
 import { snapshot } from "./bundle.ts";
@@ -25,6 +26,22 @@ test.each([false, true])("a hub without a bin never receives a binned snapshot (
   );
   expect(exported).toEqual({ kind: "skipped" });
   expect(await server.db.read((q) => q.select().from(reviews).where(where).get())).toEqual(before);
+});
+
+test("attach omits local tag names and assignments from the serialized import", async () => {
+  const fixture = await directFixture();
+  const { result } = await fixture.publish();
+  const { ownerId, db, instance } = await fixture.reviewer();
+  const { tag } = await createTag(ownerId, db, "Synthetic local tag", Date.now());
+  await addItemTag(ownerId, db, result.reviewId, tag.id, Date.now());
+  const exported = await db.transaction((q) =>
+    snapshot(q, ownerId, instance.id, result.reviewId, `https://hub.example/r/${result.reviewId}`, Date.now(), false),
+  );
+  if (exported.kind !== "bundle") throw new Error("Missing bundle");
+  expect(exported.json).not.toContain(tag.id);
+  expect(exported.json).not.toContain(tag.name);
+  expect(exported.bundle).not.toHaveProperty("tags");
+  expect(exported.bundle.review).not.toHaveProperty("tags");
 });
 
 test.each(["Orchard", ".git", null])(

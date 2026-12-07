@@ -3,6 +3,7 @@ import {
   APPROVED_ACTIVE_LIMIT,
   InboxGroup,
   type InboxItem,
+  ItemTag,
   placePin,
   type RetireRequest,
   type ReviewPinPlaceRequest,
@@ -317,6 +318,35 @@ export function useReviewMutation(reviewId: string, key?: string) {
 export function removeReviewQueries(client: QueryClient, reviewId: string) {
   client.removeQueries({ queryKey: ["review", reviewId] });
   client.removeQueries({ queryKey: ["revision", reviewId] });
+}
+
+function useTagMutation<T, R>(mutationFn: (input: T) => Promise<R>, itemId?: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () =>
+      refreshQueries(client, [["tags"], ["inbox"], itemId ? ["review", itemId] : ["review"], ["done"]], {
+        settled: true,
+      }),
+  });
+}
+export function useCreateTag() {
+  return useTagMutation((name: string) => post("/api/v1/tags", { name }, ItemTag));
+}
+export function useRenameTag() {
+  return useTagMutation(({ id, name }: ItemTag) => patch(`/api/v1/tags/${encodeURIComponent(id)}`, { name }, ItemTag));
+}
+export function useDeleteTag() {
+  return useTagMutation((id: string) => change(`/api/v1/tags/${encodeURIComponent(id)}`, "DELETE"));
+}
+function itemTagPath(itemId: string, tagId: string) {
+  return `/api/v1/items/${encodeURIComponent(itemId)}/tags/${encodeURIComponent(tagId)}`;
+}
+export function useAddItemTag(itemId: string) {
+  return useTagMutation((id: string) => change(itemTagPath(itemId, id), "PUT"), itemId);
+}
+export function useRemoveItemTag(itemId: string) {
+  return useTagMutation((id: string) => change(itemTagPath(itemId, id), "DELETE"), itemId);
 }
 
 export function useCreateGroup() {

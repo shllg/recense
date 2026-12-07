@@ -399,5 +399,19 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "PRAGMA foreign_keys=ON;",
       "CREATE INDEX `settings_owner_idx` ON `settings` (`owner_id`);"
     ]
+  },
+  {
+    "tag": "0033_item_tags",
+    "when": 1796638513614,
+    "hash": "6ae9a9aea077d3224f9de34d065e386ddd31a7c5b2188e007c2a33875470de0b",
+    "statements": [
+      "CREATE TABLE `item_tags` (\n\t`owner_id` text NOT NULL,\n\t`item_id` text NOT NULL,\n\t`tag_id` text NOT NULL,\n\t`added_by` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\tPRIMARY KEY(`owner_id`, `item_id`, `tag_id`, `added_by`),\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`item_id`) REFERENCES `reviews`(`owner_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`tag_id`) REFERENCES `tags`(`owner_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tCONSTRAINT \"item_tags_added_by_check\" CHECK(\"item_tags\".\"added_by\" in ('reviewer', 'agent'))\n);",
+      "CREATE INDEX `item_tags_owner_idx` ON `item_tags` (`owner_id`);",
+      "CREATE INDEX `item_tags_owner_tag_idx` ON `item_tags` (`owner_id`,`tag_id`);",
+      "CREATE TABLE `tags` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`owner_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`name_key` text NOT NULL,\n\t`color_key` text,\n\t`created_by` text NOT NULL,\n\t`created_instance_id` text,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`created_instance_id`) REFERENCES `instances`(`id`) ON UPDATE no action ON DELETE no action,\n\tCONSTRAINT \"tags_created_by_check\" CHECK(\"tags\".\"created_by\" in ('reviewer', 'agent'))\n);",
+      "CREATE INDEX `tags_owner_idx` ON `tags` (`owner_id`);",
+      "CREATE UNIQUE INDEX `tags_owner_id_unique` ON `tags` (`owner_id`,`id`);",
+      "CREATE UNIQUE INDEX `tags_owner_name_key_unique` ON `tags` (`owner_id`,`name_key`);"
+    ]
   }
 ];

@@ -43,6 +43,7 @@ const review: ReviewView = {
   movedTo: null,
   list: "active",
   groupId: null,
+  tags: [],
   pinnedAt: null,
   pinOrder: null,
   snoozed: false,
@@ -200,6 +201,19 @@ function mount({
 const longTitle = 'Review the  "phone header" with a long title that keeps every word through the final trailing word';
 const titleName = longTitle.replace(/\s+/g, " ");
 
+test("tags end the facts and the phone context row", () => {
+  const metadata = {
+    ...review,
+    tags: ["evening", "exports", "follow-up"].map((name) => ({ id: crypto.randomUUID(), name })),
+  };
+  const desktop = mount({ metadata });
+  expect(screen.getByRole("region", { name: "Review facts" }).textContent).toMatch(
+    /Tags: evening, exports, follow-up$/,
+  );
+  desktop.unmount();
+  mount({ metadata, phone: true });
+  expect(screen.getByText("Tags: evening +2")).toBeTruthy();
+});
 test("phone keeps a focusable level-one heading with one full-title button and an ellipsis span", () => {
   const { titleRef, rerenderTitle } = mount({ phone: true, title: longTitle });
   const heading = screen.getByRole("heading", { level: 1, name: titleName });

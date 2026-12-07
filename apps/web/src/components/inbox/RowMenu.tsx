@@ -202,6 +202,7 @@ function RowActions({
     lifecycle: {
       title: item.title,
       groupId: item.groupId,
+      tags: item.tags,
       pinned: item.pinnedAt !== null,
       state: item.state,
       snoozed: item.snoozed,

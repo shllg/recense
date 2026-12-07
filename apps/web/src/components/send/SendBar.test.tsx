@@ -860,6 +860,7 @@ const retiredLifecycle = {
   snoozed: false,
   snoozedUntil: null,
   groupId: null,
+  tags: [],
   pinned: false,
   onDeleted: vi.fn(),
 };

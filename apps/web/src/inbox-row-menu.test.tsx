@@ -32,6 +32,7 @@ const item: InboxItem = {
   movedTo: null,
   list: "active",
   groupId: null,
+  tags: [],
   pinnedAt: null,
   pinOrder: null,
   snoozed: false,
@@ -88,7 +89,21 @@ beforeEach(() => {
     }),
   );
   inbox = [item, { ...item, id: targetId, title: "Row review" }];
+  const tags = [{ id: crypto.randomUUID(), name: "later", items: 0 }];
   fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/v1/tags") {
+      if (init?.method !== "POST") return Response.json({ tags });
+      const { name } = JSON.parse(String(init.body));
+      const tag = { id: crypto.randomUUID(), name, items: 0 };
+      tags.push(tag);
+      return Response.json(tag, { status: 201 });
+    }
+    if (path.startsWith(`/api/v1/items/${targetId}/tags/`) && init?.method === "PUT") {
+      const tag = tags.find((tag) => path.endsWith(tag.id));
+      if (!tag) throw new Error("Missing test tag");
+      target({ tags: [tag] });
+      return new Response(null, { status: 204 });
+    }
     const method = init?.method ?? "GET";
     const match = /^\/api\/v1\/reviews\/([^/]+)(?:\/([^/]+))?$/.exec(path);
     const entry = inbox.find((entry) => entry.id === match?.[1]);
@@ -199,7 +214,7 @@ for (const pixels of [1280, 390]) {
     target(patch);
     mount();
     const menu = await rowMenu();
-    const expected = [...(pixels === 390 ? [] : ["How to resume"]), ...items, "Move to group…", "Delete"];
+    const expected = [...(pixels === 390 ? [] : ["How to resume"]), ...items, "Move to group…", "Edit tags…", "Delete"];
     expect(labels(menu)).toEqual(expected);
     await escapeMenu();
     fireEvent.click(await rowLink());
@@ -343,6 +358,39 @@ test.each([false, true])("pin toggles the row (already pinned: %s)", async (pinn
     expect(writes()).toEqual([["PUT", `/api/v1/reviews/${targetId}/pin`, JSON.stringify({ pinned: !pinned })]]),
   );
   expectOpen(history);
+});
+
+test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx", async (pixels) => {
+  width = pixels;
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole(pixels === 390 ? "dialog" : "alertdialog", { name: "Edit tags" }));
+  const search = dialog.getByRole("textbox", { name: "Find or create a tag" });
+  await dialog.findByRole("checkbox", { name: "later" });
+  fireEvent.change(search, { target: { value: "Later" } });
+  expect(dialog.getByRole("checkbox", { name: "later" })).toBeTruthy();
+  expect(dialog.queryByRole("button", { name: /^Create/ })).toBeNull();
+  fireEvent.change(search, { target: { value: "evening" } });
+  expect(dialog.queryAllByRole("checkbox")).toHaveLength(0);
+  fireEvent.click(dialog.getByRole("button", { name: 'Create "evening"' }));
+  expect(dialog.getByRole<HTMLInputElement>("checkbox", { name: "evening" }).checked).toBe(true);
+  expect(writes()).toHaveLength(0);
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  expect(await screen.findByRole("img", { name: "Tags: evening" })).toBeTruthy();
+});
+test.each([
+  [1280, "/", "evening · exports · follow-up +1"],
+  [390, "/", "evening +3"],
+  [1280, `/r/${id}`, "evening +3"],
+] as const)("rows show their tag names at %dpx on %s", async (pixels, path, summary) => {
+  width = pixels;
+  target({
+    branch: null,
+    tags: ["evening", "exports", "follow-up", "night"].map((name) => ({ id: crypto.randomUUID(), name })),
+  });
+  mount(path);
+  const group = await screen.findByRole("img", { name: "Tags: evening, exports, follow-up, night" });
+  expect(group.textContent).toBe(summary);
 });
 
 test("move to group lists groups and moves the row", async () => {
@@ -619,7 +667,7 @@ test("a row moving to a folded section returns focus to its previous neighbour",
   await waitFor(() => expect(document.activeElement).toBe(previous));
 });
 
-test.each(["Snooze", "Retire", "Move to group…", "Delete", "How to resume"])(
+test.each(["Snooze", "Retire", "Move to group…", "Edit tags…", "Delete", "How to resume"])(
   "%s dialog opens at the row menu and returns focus to its row",
   async (action) => {
     mount();

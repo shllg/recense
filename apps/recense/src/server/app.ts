@@ -47,6 +47,7 @@ import { sendRoutes } from "./routes/sends.ts";
 import { serverRoutes } from "./routes/server.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
+import { tagRoutes } from "./routes/tags.ts";
 import { themeRoutes } from "./routes/themes.ts";
 import { threadRoutes } from "./routes/threads.ts";
 import { viewedRoutes } from "./routes/viewed.ts";
@@ -93,6 +94,12 @@ export const ENDPOINTS = [
   { method: "POST", path: "/api/v1/publish", scope: "publish" },
   { method: "POST", path: "/api/v1/import", scope: "publish" },
   { method: "GET", path: "/api/v1/agent/reviews", scope: "publish" },
+  { method: "GET", path: "/api/v1/tags", scope: "read" },
+  { method: "POST", path: "/api/v1/tags", scope: "send" },
+  { method: "PATCH", path: "/api/v1/tags/:id", scope: "send" },
+  { method: "DELETE", path: "/api/v1/tags/:id", scope: "send" },
+  { method: "PUT", path: "/api/v1/items/:id/tags/:tagId", scope: "send" },
+  { method: "DELETE", path: "/api/v1/items/:id/tags/:tagId", scope: "send" },
   { method: "POST", path: "/api/v1/groups", scope: "send" },
   { method: "PATCH", path: "/api/v1/groups/:id", scope: "send" },
   { method: "DELETE", path: "/api/v1/groups/:id", scope: "send" },
@@ -219,6 +226,7 @@ export function createApp(deps: AppDeps) {
   lifecycleRoutes(app, deps);
   doneRoutes(app, deps);
   groupRoutes(app, deps);
+  tagRoutes(app, deps);
   pinRoutes(app, deps);
   viewedRoutes(app, deps);
   fileRoutes(app, deps);

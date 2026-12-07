@@ -231,6 +231,11 @@ Colour (`styles/colors.css`; Tailwind names in `styles/theme.css`: `--bg-surface
 
 ## 5. Components and states
 
+- Inbox rows show a 14 px tag icon and tag names after the branch in its meta colour. The branch
+  ellipsizes first. Compact rows and phones show the first name and +N. The full inbox page shows
+  up to three names separated by ·, then +N. Edit tags… opens a 320 px Dialog in the menu's place
+  or a bottom Sheet on the phone. Save tags uses the neutral primary button.
+
 Build with `components/ui/`: Button, IconButton, Tabs, SegmentedControl, Select, TextField,
 Textarea, Checkbox, RadioGroup, Menu, Dialog, Sheet, Tooltip, Toast, Banner, Kbd, Icon,
 CopyTextMenu, PairingCodeInput. Never a second version of one. A new library, an icon set

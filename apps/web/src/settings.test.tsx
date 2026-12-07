@@ -7,6 +7,7 @@ import {
   type LimitSetting,
   type SettingsView,
   SHORTCUT_DEFAULTS,
+  type TagView,
   type ThemeList,
 } from "@recense/contract";
 import { type InfiniteData, QueryClient } from "@tanstack/react-query";
@@ -30,15 +31,36 @@ import { customTheme } from "./test/themes.ts";
 
 let doneResponse: (params: URLSearchParams) => DoneView | Promise<Response>;
 let themeResponse: ThemeList | Promise<Response>;
+let tags: TagView[];
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", new Storage());
   setThemePick("system");
   themeResponse = { themes: [], folderError: false };
+  tags = [];
   doneResponse = () => ({ items: [], total: 0, more: false, machines: [], projects: [] });
 });
 
 const clients: QueryClient[] = [];
+test("Settings renames a tag and confirms how many items lose it before deleting", async () => {
+  tags = [{ id: crypto.randomUUID(), name: "evening", items: 4 }];
+  setup();
+  const section = within(await screen.findByRole("region", { name: "Tags" }));
+  async function choose(name: string, action: string) {
+    fireEvent.keyDown(await section.findByRole("button", { name: `Actions for tag “${name}”` }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+  }
+  expect(await section.findByText("4 items")).toBeTruthy();
+  await choose("evening", "Rename tag…");
+  fireEvent.change(await screen.findByRole("textbox", { name: "Tag name" }), { target: { value: "night" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rename tag" }));
+  await choose("night", "Delete tag…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: 'Delete tag "night"?' }));
+  expect(dialog.getByText("4 items lose this tag.")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" })));
+  fireEvent.click(dialog.getByRole("button", { name: "Delete tag" }));
+  await section.findByText("No tags yet. Add one with Edit tags… in a review's or pub's menu.");
+});
 const binVersion = "a".repeat(64);
 const defaultKeys = KeysSetting.parse({
   commands: Object.fromEntries(
@@ -77,6 +99,16 @@ function setup(
     serverTime: "2026-11-04T10:00:00.000Z",
   };
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/v1/tags") return Response.json({ tags });
+    const tag = tags.find((tag) => path === `/api/v1/tags/${tag.id}`);
+    if (tag && init?.method === "PATCH") {
+      tag.name = JSON.parse(String(init.body)).name;
+      return Response.json(tag);
+    }
+    if (tag && init?.method === "DELETE") {
+      tags = tags.filter((t) => t.id !== tag.id);
+      return new Response(null, { status: 204 });
+    }
     if (path === "/api/v1/themes")
       return themeResponse instanceof Promise ? themeResponse : Response.json(themeResponse);
     if (path === "/api/v1/done" || path.startsWith("/api/v1/done?")) {
@@ -460,6 +492,7 @@ test("Settings Done lists links in page order, sends its cursor and starts each 
   ] as const;
   const projects = ["Atlas"];
   const first: DoneItem = {
+    tags: [],
     id: "33333333-3333-4333-8333-333333333333",
     title: "Review <notes>",
     kind: "review",

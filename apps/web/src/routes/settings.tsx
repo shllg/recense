@@ -13,10 +13,11 @@ import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { ApiError, change, patch } from "../api/client.ts";
 import { mutationMessage } from "../api/mutations.ts";
-import { binQuery, settingsQuery, themesQuery } from "../api/queries.ts";
+import { binQuery, settingsQuery, tagsQuery, themesQuery } from "../api/queries.ts";
 import { DoneSettings } from "../components/DoneSettings.tsx";
 import { AppFrame } from "../components/layout/AppFrame.tsx";
 import { ShortcutSettings } from "../components/ShortcutSettings.tsx";
+import { TagSettings } from "../components/TagSettings.tsx";
 import { ThemeSkillPrompt } from "../components/ThemeSkillPrompt.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Dialog } from "../components/ui/Dialog.tsx";
@@ -408,6 +409,7 @@ function AppearanceSettings() {
 }
 
 export function SettingsPage() {
+  const tags = useQuery(tagsQuery());
   const settings = useQuery(settingsQuery());
   const themes = useQuery(themesQuery());
   return (
@@ -419,6 +421,7 @@ export function SettingsPage() {
           {settings.isPending && <p role="status">Loading settings…</p>}
           {settings.isError && <p role="alert">Could not load settings. Try again.</p>}
           {settings.data && <InboxSettings settings={settings.data} />}
+          <TagSettings list={tags} />
           {settings.data && <ShortcutSettings keys={settings.data.keys} />}
           <section aria-labelledby="integrations-settings" className="mt-10">
             <h2 id="integrations-settings" className="mb-2 text-16 font-semibold">
@@ -429,7 +432,7 @@ export function SettingsPage() {
               <Link to="/settings/integrations">Open integrations</Link>
             </p>
           </section>
-          <DoneSettings sectionsAboveSettled={!settings.isPending && !themes.isPending} />
+          <DoneSettings sectionsAboveSettled={!settings.isPending && !themes.isPending && !tags.isPending} />
           <BinSettings />
         </div>
       </main>

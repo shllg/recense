@@ -108,6 +108,17 @@ For a page in recense's look, the content route colours `pre > code.language-*` 
 server's Shiki highlighter. It replaces only the text between the `code` tags with styled spans that
 hold the same text.
 
+## Items
+
+An item is a review or a pub. Its id is the review id and its kind comes from the newest revision.
+`apps/recense/src/db/repo/items.ts` reads items from `reviews`. A parent `items` table comes with
+the first kind that can exist without a review revision.
+
+Each owner has a set of named `tags` on this server. Each `item_tags` row records one contributor's
+assignment to an item. The reviewer can contribute today and a later issue adds agent contributions.
+The read model shows each tag once per item. Every reviewer device for that owner sees the same
+tags. Attach and import omit them. Tag edits leave item activity, inbox order, snooze and waits alone.
+
 ## Attached machines and the phone
 
 An always-on machine can serve as the hub. `recense serve --tailscale` exposes its server through

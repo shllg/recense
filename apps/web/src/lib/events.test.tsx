@@ -330,6 +330,7 @@ test.each(["publish", "send", "claimed", "unsnooze", "retire", "reopen", "bin", 
       ["review"],
       ...(type === "unsnooze" ? [] : [["done"]]),
       ...(["bin", "restore", "delete"].includes(type) ? [["bin"]] : []),
+      ...(type === "delete" ? [["tags"]] : []),
       ...(["send", "claimed", "retire"].includes(type) ? [["revision", id]] : []),
     ]);
     current.stop();
@@ -755,6 +756,21 @@ test("groups refresh Done, inbox and either the moved review or all review views
   await tick();
   expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review"], ["done"]]);
 });
+
+test.each([{}, { reviewId: id }])(
+  "tags refresh the tag counts, inbox, Done and affected reviews for %j",
+  async (event) => {
+    const { invalidate } = await mount();
+    act(() => source().emit("tags", event));
+    await tick();
+    expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
+      ["inbox"],
+      event.reviewId ? ["review", id] : ["review"],
+      ["done"],
+      ["tags"],
+    ]);
+  },
+);
 
 test("pins refresh only the inbox and the pinned review", async () => {
   const { invalidate } = await mount();

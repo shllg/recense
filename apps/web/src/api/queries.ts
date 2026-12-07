@@ -8,6 +8,7 @@ import {
   RevisionView,
   SampleView,
   SettingsView,
+  TagList,
   ThemeList,
 } from "@recense/contract";
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
@@ -52,6 +53,8 @@ export const settingsQuery = () =>
     queryKey: ["settings"],
     queryFn: ({ signal }) => get("/api/v1/settings", SettingsView, signal),
   });
+export const tagsQuery = () =>
+  queryOptions({ queryKey: ["tags"], queryFn: ({ signal }) => get("/api/v1/tags", TagList, signal) });
 export const themesQuery = () =>
   queryOptions({
     queryKey: ["themes"],

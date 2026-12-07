@@ -12,6 +12,7 @@ import { PublishRequest, Sha256 } from "./publish.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { ApprovedActiveHours, ApprovedActiveLimit } from "./settings.ts";
 import { RevisionSourceContent } from "./source-doc-changes.ts";
+import { ItemTag } from "./tags.ts";
 import { BlockId, Target } from "./target.ts";
 import { CommentBody, Outcome, ThreadState } from "./thread.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
@@ -87,6 +88,7 @@ export const InboxItem = z.object({
   movedTo: z.url({ protocol: /^https?$/ }).nullable(),
   list: ReviewList,
   groupId: z.uuid().nullable().default(null),
+  tags: z.array(ItemTag).max(LIMITS.itemTags).default([]),
   pinnedAt: z.iso.datetime().nullable().default(null),
   pinOrder: z.int().nonnegative().nullable().default(null),
   snoozed: z.boolean(),
