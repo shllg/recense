@@ -47,7 +47,7 @@ export function TagEditor({
     ...existing.map(({ id, name }) => ({
       id,
       name,
-      checked: edits.get(id) ?? (assigned.has(id) || newKeys.has(tagNameKey(name))),
+      checked: newKeys.has(tagNameKey(name)) || (edits.get(id) ?? assigned.has(id)),
     })),
     ...newNames
       .filter((name) => !existingKeys.has(tagNameKey(name)))
@@ -96,7 +96,7 @@ export function TagEditor({
           ...createdIds.filter((id) => !assigned.has(id) || unchecked.includes(id)),
         ]),
       ];
-      const removals = unchecked.filter((id) => !additions.includes(id));
+      const removals = unchecked.filter((id) => !additions.includes(id) && !selected.some((row) => row.id === id));
       if (additions.length || removals.length) {
         try {
           await change.mutateAsync({ add: additions, remove: removals });

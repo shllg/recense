@@ -438,6 +438,28 @@ test("a create that answers with a tag the reviewer unchecked adds it and does n
   expect(body.add).toEqual([later.id]);
   expect(body.remove).toEqual([]);
 });
+test("a staged name keeps the tag another device renamed to it, after an earlier uncheck", async () => {
+  width = 1280;
+  const [later] = tags;
+  if (!later) throw new Error("Missing tag");
+  target({ tags: [{ id: later.id, name: later.name }] });
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+  await dialog.findByRole("checkbox", { name: "later" });
+  fireEvent.click(dialog.getByRole("checkbox", { name: "later" }));
+  fireEvent.change(dialog.getByRole("textbox", { name: "Find or create a tag" }), { target: { value: "evening" } });
+  fireEvent.click(dialog.getByRole("button", { name: 'Create "evening"' }));
+  tags[0] = { ...later, name: "evening" };
+  await act(() => client.invalidateQueries({ queryKey: ["tags"] }));
+  await waitFor(() => expect(dialog.getAllByRole("checkbox")).toHaveLength(1));
+  expect(dialog.getByRole<HTMLInputElement>("checkbox", { name: "evening" }).checked).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(writes().some(([method, path]) => method === "POST" && path === "/api/v1/tags")).toBe(false);
+  for (const [, init] of fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH"))
+    expect((JSON.parse(String(init?.body)) as { remove: string[] }).remove).not.toContain(later.id);
+});
 test.each([
   [1280, "/", "evening · exports · follow-up +1"],
   [390, "/", "evening +3"],
