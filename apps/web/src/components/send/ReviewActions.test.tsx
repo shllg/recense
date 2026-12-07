@@ -600,7 +600,7 @@ test.each([lifecycle.title, "Synthetic \u202ereview"])("move dialog isolates the
   expect(heading.querySelector("b")).toBeNull();
 });
 
-test("tag validation and the item limit keep a draft local; saving removes before creating and adding", async () => {
+test("tag validation and the item limit keep a draft local; saving creates before removing and adding", async () => {
   const tags = Array.from({ length: 16 }, (_, i) => ({ id: crypto.randomUUID(), name: `Tag ${i}`, items: 1 }));
   const matched = { id: crypto.randomUUID(), name: "evening" };
   fetchMock.mockImplementation(async (path, init) => {
@@ -623,8 +623,8 @@ test("tag validation and the item limit keep a draft local; saving removes befor
   fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Find or create a tag" })).toBeNull());
   expect(sent().filter(([method]) => method)).toEqual([
-    ["DELETE", `/api/v1/items/${reviewId}/tags/${tags[0]?.id}`, undefined],
     ["POST", "/api/v1/tags", JSON.stringify({ name: "Evening" })],
+    ["DELETE", `/api/v1/items/${reviewId}/tags/${tags[0]?.id}`, undefined],
     ["PUT", `/api/v1/items/${reviewId}/tags/${matched.id}`, undefined],
   ]);
 });

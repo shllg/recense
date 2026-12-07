@@ -61,6 +61,22 @@ test("Settings renames a tag and confirms how many items lose it before deleting
   fireEvent.click(dialog.getByRole("button", { name: "Delete tag" }));
   await section.findByText("No tags yet. Add one with Edit tags… in a review's or pub's menu.");
 });
+test("Settings closes a delete dialog whose tag another device deleted and focuses the Tags heading", async () => {
+  const keep = { id: crypto.randomUUID(), name: "keep", items: 1 };
+  const gone = { id: crypto.randomUUID(), name: "gone", items: 2 };
+  tags = [keep, gone];
+  const f = setup();
+  const section = within(await screen.findByRole("region", { name: "Tags" }));
+  fireEvent.keyDown(await section.findByRole("button", { name: "Actions for tag “gone”" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete tag…" }));
+  await screen.findByRole("alertdialog", { name: 'Delete tag "gone"?' });
+  tags = [keep];
+  await act(async () => {
+    await f.client.invalidateQueries({ queryKey: ["tags"] });
+  });
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(section.getByRole("heading", { name: "Tags" })));
+});
 const binVersion = "a".repeat(64);
 const defaultKeys = KeysSetting.parse({
   commands: Object.fromEntries(

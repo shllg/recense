@@ -78,17 +78,34 @@ export function TagEditor({
     busy.current = true;
     setSaving(true);
     setError("");
+    const fail = (reason: unknown) => setError(mutationMessage(reason as Error));
     try {
-      for (const [id, checked] of edits) if (!checked && assigned.has(id)) await remove.mutateAsync(id);
-      const additions: string[] = [];
-      for (const row of selected) {
-        const id = row.id ?? (await create.mutateAsync(row.name)).id;
-        if (!assigned.has(id)) additions.push(id);
+      const fresh = selected.filter((row) => row.id === null);
+      const created = await Promise.allSettled(fresh.map((row) => create.mutateAsync(row.name)));
+      const createFailure = created.find((result) => result.status === "rejected");
+      if (createFailure) {
+        fail(createFailure.reason);
+        return;
       }
-      for (const id of additions) await add.mutateAsync(id);
+      const createdIds = created.map((result) => (result.status === "fulfilled" ? result.value.id : ""));
+      const removals = [...edits].filter(([id, checked]) => !checked && assigned.has(id));
+      const removed = await Promise.allSettled(removals.map(([id]) => remove.mutateAsync(id)));
+      const removeFailure = removed.find((result) => result.status === "rejected");
+      if (removeFailure) {
+        fail(removeFailure.reason);
+        return;
+      }
+      const additions = [
+        ...selected.flatMap((row) => (row.id && !assigned.has(row.id) ? [row.id] : [])),
+        ...createdIds.filter((id) => !assigned.has(id)),
+      ];
+      const added = await Promise.allSettled(additions.map((id) => add.mutateAsync(id)));
+      const addFailure = added.find((result) => result.status === "rejected");
+      if (addFailure) {
+        fail(addFailure.reason);
+        return;
+      }
       close();
-    } catch (cause) {
-      setError(mutationMessage(cause as Error));
     } finally {
       busy.current = false;
       setSaving(false);
@@ -96,10 +113,16 @@ export function TagEditor({
   }
   const actions = (
     <>
-      <Button variant="ghost" onClick={dismiss} disabled={saving}>
+      <Button variant="ghost" size={phone ? "lg" : "md"} onClick={dismiss} disabled={saving}>
         Cancel
       </Button>
-      <Button variant="primary" onClick={() => void save()} loading={saving} disabled={!list.data || list.isError}>
+      <Button
+        variant="primary"
+        size={phone ? "lg" : "md"}
+        onClick={() => void save()}
+        loading={saving}
+        disabled={!list.data || list.isError}
+      >
         Save tags
       </Button>
     </>
@@ -133,20 +156,23 @@ export function TagEditor({
                 label={<bdi className="wrap-anywhere">{name}</bdi>}
                 checked={checked}
                 disabled={saving}
-                className="min-h-8 items-center"
+                className="min-h-8 items-center [@media(pointer:coarse)]:min-h-11"
                 onChange={(event) => {
                   setError("");
-                  if (id) setEdits(new Map(edits).set(id, event.target.checked));
-                  if (!event.target.checked) setNewNames(newNames.filter((n) => tagNameKey(n) !== tagNameKey(name)));
+                  const checkedNow = event.target.checked;
+                  if (id) setEdits((current) => new Map(current).set(id, checkedNow));
+                  if (!checkedNow) setNewNames((current) => current.filter((n) => tagNameKey(n) !== tagNameKey(name)));
                 }}
               />
             ))}
           {canCreate && (
             <Button
+              className="[@media(pointer:coarse)]:min-h-11"
               disabled={!parsed.success || saving}
               onClick={() => {
                 if (!parsed.success) return;
-                setNewNames([...newNames, parsed.data]);
+                const added = parsed.data;
+                setNewNames((current) => [...current, added]);
                 setSearch("");
                 setError("");
                 input.current?.focus();

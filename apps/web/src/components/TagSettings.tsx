@@ -1,7 +1,7 @@
 import { type TagList, TagName, type TagView } from "@recense/contract";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Ellipsis, Tag } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { mutationMessage, useDeleteTag, useRenameTag } from "../api/mutations.ts";
 import { plural } from "../lib/count.ts";
 import { Button } from "./ui/Button.tsx";
@@ -58,6 +58,12 @@ export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
   const pending = rename.isPending || remove.isPending;
   const tag = list.data?.tags.find((t) => t.id === panel?.tag.id) ?? panel?.tag;
   const renaming = panel?.action === "rename";
+  const gone = !!panel && !!list.data && !list.data.tags.some((t) => t.id === panel.tag.id);
+  useEffect(() => {
+    if (!gone || busy.current) return;
+    returnFocus.current = heading.current;
+    setPanel(null);
+  }, [gone]);
   const close = () => {
     if (!busy.current) setPanel(null);
   };

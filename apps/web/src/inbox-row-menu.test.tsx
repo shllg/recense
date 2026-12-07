@@ -378,6 +378,28 @@ test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx
   fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
   expect(await screen.findByRole("img", { name: "Tags: evening" })).toBeTruthy();
 });
+test("a failed tag create sends no add or remove and keeps the editor open", async () => {
+  width = 1280;
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+  await dialog.findByRole("checkbox", { name: "later" });
+  fireEvent.click(dialog.getByRole("checkbox", { name: "later" }));
+  fireEvent.change(dialog.getByRole("textbox", { name: "Find or create a tag" }), { target: { value: "evening" } });
+  fireEvent.click(dialog.getByRole("button", { name: 'Create "evening"' }));
+  const original = fetchMock.getMockImplementation();
+  if (!original) throw new Error("Missing fetch mock");
+  fetchMock.mockImplementation(async (path, init) =>
+    path === "/api/v1/tags" && init?.method === "POST"
+      ? Response.json({ error: { code: "invalid_state", message: "Nope." } }, { status: 409 })
+      : original(path, init),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  expect(await dialog.findByRole("alert")).toBeTruthy();
+  expect(writes().map(([method, path]) => `${method} ${path}`)).toEqual(["POST /api/v1/tags"]);
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+  expect(screen.getByRole("alertdialog", { name: "Edit tags" })).toBeTruthy();
+});
 test.each([
   [1280, "/", "evening · exports · follow-up +1"],
   [390, "/", "evening +3"],
