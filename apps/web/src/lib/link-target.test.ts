@@ -1,6 +1,6 @@
 import type { RenderedBlock, RevisionView } from "@recense/contract";
 import { expect, test } from "vitest";
-import { MAX_ALIGNED_PAIRS, resolveBlockLink } from "./link-target.ts";
+import { resolveBlockLink } from "./link-target.ts";
 
 const original: RenderedBlock = {
   id: "plan-12345678",
@@ -103,10 +103,13 @@ test("an h2 beside an h3 with the same text stays when its neighbours change", (
   });
 });
 
-test("deleting the first of two equal paragraphs preserves only the second copy's link", () => {
+test("deleting the first of two equal paragraphs lands both links on the remaining copy", () => {
   const from = revision(1, [original, before, repeat, after]);
   const shown = revision(2, [before, original]);
-  expect(resolveBlockLink(shown, original.id, undefined, 1, false, from).kind).toBe("fallback");
+  expect(resolveBlockLink(shown, original.id, undefined, 1, false, from)).toEqual({
+    kind: "stay",
+    note: "This link was made on revision 1.",
+  });
   expect(resolveBlockLink(shown, repeat.id, undefined, 1, false, from)).toEqual({ kind: "move", blockId: original.id });
 });
 
@@ -123,7 +126,7 @@ test("adding a repeat after the linked paragraph preserves its id", () => {
   ).toEqual({ kind: "stay", note: "This link was made on revision 1." });
 });
 
-test("adding a repeat before the linked paragraph moves its link to the new id", () => {
+test("adding a repeat before the linked paragraph keeps the link on the id the new copy holds", () => {
   expect(
     resolveBlockLink(
       revision(2, [original, before, repeat]),
@@ -133,7 +136,7 @@ test("adding a repeat before the linked paragraph moves its link to the new id",
       false,
       revision(1, [before, original]),
     ),
-  ).toEqual({ kind: "move", blockId: repeat.id });
+  ).toEqual({ kind: "stay", note: "This link was made on revision 1." });
 });
 
 test("a unique paragraph moved past other blocks maps to its new id", () => {
@@ -143,13 +146,27 @@ test("a unique paragraph moved past other blocks maps to its new id", () => {
   expect(resolveBlockLink(shown, original.id, undefined, 1, false, from)).toEqual({ kind: "move", blockId: repeat.id });
 });
 
-test("a repeated paragraph falls back when the changed middle exceeds the alignment limit", () => {
-  const copies = Array.from({ length: Math.floor(Math.sqrt(MAX_ALIGNED_PAIRS)) }, (_, i) =>
+test("a missing copy's id falls back to its revision when two remaining paragraphs match", () => {
+  const third = { ...original, id: `${original.id}-3` };
+  const from = revision(1, [original, repeat, third]);
+  const shown = revision(2, [original, repeat]);
+  expect(resolveBlockLink(shown, third.id, undefined, 1, false, from)).toEqual({
+    kind: "fallback",
+    revision: 1,
+    note: "The linked paragraph is not in revision 2. This is revision 1, where the link was made.",
+  });
+});
+
+test("a repeated paragraph keeps its id when 1,200 blocks change order", () => {
+  const copies = Array.from({ length: 1198 }, (_, i) =>
     i === 0 ? original : { ...original, id: `${original.id}-${i + 1}` },
   );
   const from = revision(1, [before, ...copies, after]);
   const shown = revision(2, [after, ...copies, before]);
-  expect(resolveBlockLink(shown, repeat.id, undefined, 1, false, from).kind).toBe("fallback");
+  expect(resolveBlockLink(shown, repeat.id, undefined, 1, false, from)).toEqual({
+    kind: "stay",
+    note: "This link was made on revision 1.",
+  });
 });
 
 test("a pinned older link to a removed heading names the missing section", () => {

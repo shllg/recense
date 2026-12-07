@@ -1,6 +1,5 @@
 import type { RenderedBlock, RevisionView } from "@recense/contract";
 import { placeSpan } from "../../../../packages/core/src/place/span.ts";
-import { blockIdentity } from "../../../../packages/core/src/render/block-id.ts";
 import { headingLevel } from "./block-section.ts";
 import { blockAnchor } from "./selection.ts";
 
@@ -40,63 +39,6 @@ type BlockLanding =
   | { kind: "move"; blockId: string }
   | { kind: "fallback"; revision: number; note: string };
 
-export const MAX_ALIGNED_PAIRS = 1_000_000;
-
-function blockKey(block: RenderedBlock) {
-  return [blockIdentity(block.id), block.kind, headingLevel(block)].join("\0");
-}
-
-function alignedMiddleIndex(linked: string[], shown: string[], target: number) {
-  const width = shown.length + 1;
-  const pairs = (linked.length + 1) * width;
-  if (!shown.length || pairs > MAX_ALIGNED_PAIRS) return;
-
-  // Each cell holds the longest common subsequence length of the two suffixes starting there.
-  const table = new Uint32Array(pairs);
-  const lengthAt = (i: number, j: number) => table[i * width + j] as number;
-  for (let i = linked.length - 1; i >= 0; i--) {
-    for (let j = shown.length - 1; j >= 0; j--) {
-      table[i * width + j] =
-        linked[i] === shown[j] ? 1 + lengthAt(i + 1, j + 1) : Math.max(lengthAt(i + 1, j), lengthAt(i, j + 1));
-    }
-  }
-  let i = 0;
-  let j = 0;
-  while (i <= target && j < shown.length) {
-    if (linked[i] === shown[j]) {
-      if (i === target) return j;
-      i++;
-      j++;
-    } else if (lengthAt(i + 1, j) >= lengthAt(i, j + 1)) i++;
-    else j++;
-  }
-}
-
-function sameBlock(linkedBlocks: RenderedBlock[], index: number, shownBlocks: RenderedBlock[]) {
-  const linked = linkedBlocks.map(blockKey);
-  const shown = shownBlocks.map(blockKey);
-  const key = linked[index];
-  if (key === undefined) return;
-  const first = shown.indexOf(key);
-  if (first < 0) return;
-  if (first === shown.lastIndexOf(key) && linked.indexOf(key) === linked.lastIndexOf(key)) return shownBlocks[first];
-
-  let start = 0;
-  let linkedEnd = linked.length;
-  let shownEnd = shown.length;
-  while (start < linkedEnd && start < shownEnd && linked[start] === shown[start]) {
-    if (index === start) return shownBlocks[start];
-    start++;
-  }
-  while (start < linkedEnd && start < shownEnd && linked[linkedEnd - 1] === shown[shownEnd - 1]) {
-    linkedEnd--;
-    shownEnd--;
-    if (index === linkedEnd) return shownBlocks[shownEnd];
-  }
-  const paired = alignedMiddleIndex(linked.slice(start, linkedEnd), shown.slice(start, shownEnd), index - start);
-  if (paired !== undefined) return shownBlocks[start + paired];
-}
-
 export function resolveBlockLink(
   shown: RevisionBlocks,
   blockId: string,
@@ -114,15 +56,12 @@ export function resolveBlockLink(
   const index = linkedBlocks.findIndex((block) => block.id === blockId);
   const original = linkedBlocks[index];
   if (!original) return missing;
-  const match = sameBlock(linkedBlocks, index, blocks);
-  if (match)
-    return match.id === blockId ? { kind: "stay", note: originNote(from) } : { kind: "move", blockId: match.id };
+  const level = headingLevel(original);
+  const sameKind = (block: RenderedBlock) => block.kind === original.kind && headingLevel(block) === level;
+  if (blocks.some((block) => block.id === blockId && sameKind(block))) return { kind: "stay", note: originNote(from) };
   const anchor = blockAnchor(original);
-  // An unverified repeat must not win the quote search.
-  const identity = blockIdentity(blockId);
-  const candidates = blocks.filter((block) => block.kind === original.kind && blockIdentity(block.id) !== identity);
   const placement = placeSpan(
-    candidates,
+    blocks.filter(sameKind),
     path === undefined ? { kind: "writeup-span", ...anchor } : { kind: "doc-span", path, ...anchor },
   );
   if (placement.status === "placed" && "blockId" in placement.location)

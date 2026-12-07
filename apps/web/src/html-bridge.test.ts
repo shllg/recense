@@ -2394,30 +2394,43 @@ test.each([
     visibleBodies: ["a"],
   },
   {
-    name: "a passage from a closed summary keeps the other item's body open",
+    name: "a passage starting in a closed summary leaves its accordion item open",
     html:
       '<details id="a" name="garden"><i></i><summary><span>Plant </span></summary></details>' +
       '<details id="b" name="garden" open>seeds</details>',
-    opens: ["b"],
-    visibleBodies: ["b"],
-  },
-  {
-    name: "a passage ending in a summary opens only the starting body",
-    html:
-      '<details id="a" name="garden"><summary></summary><summary>Plant </summary></details>' +
-      '<details id="b" name="garden"><summary>seeds</summary></details>',
-    opens: ["a"],
+    opens: ["b", "a"],
     visibleBodies: ["a"],
   },
   {
-    name: "a passage in a closed item's summary opens its enclosing details",
+    name: "a passage from a second summary to another item's summary opens the starting item last",
+    html:
+      '<details id="a" name="garden"><summary></summary><summary>Plant </summary></details>' +
+      '<details id="b" name="garden"><summary>seeds</summary></details>',
+    opens: ["b", "a"],
+    visibleBodies: ["a"],
+  },
+  {
+    name: "a passage starting in a nested summary opens its accordion item and the enclosing details",
     html:
       '<details id="outer"><details id="a" name="garden"><summary>Plant </summary></details></details>' +
       '<details id="b" name="garden" open>seeds</details>',
-    opens: ["b", "outer"],
-    visibleBodies: ["outer", "b"],
+    opens: ["b", "a", "outer"],
+    visibleBodies: ["outer", "a"],
   },
-])("$name", async ({ html, opens, visibleBodies }) => {
+  {
+    name: "a passage from a summary into its closed body opens the details",
+    html: '<details id="a"><summary>Plant </summary>seeds</details>',
+    opens: ["a", "a"],
+    visibleBodies: ["a"],
+  },
+  {
+    name: "a passage from a summary through its closed body to a later paragraph opens the details",
+    html: '<details id="a"><summary>Plant </summary>seeds </details><p>outside</p>',
+    quote: "Plant seeds outside",
+    opens: ["a"],
+    visibleBodies: ["a"],
+  },
+])("$name", async ({ html, quote = "Plant seeds", opens, visibleBodies }) => {
   const b = bridge(html);
   try {
     const doc = b.window.document;
@@ -2431,7 +2444,7 @@ test.each([
       });
     }
     const set = vi.spyOn(b.window.Element.prototype, "setAttribute");
-    b.message({ type: "recense:jump", ...passageFingerprint("", "Plant seeds", "") });
+    b.message({ type: "recense:jump", ...passageFingerprint("", quote, "") });
     const opened = set.mock.instances.filter((_, i) => set.mock.calls[i]?.[0] === "open");
     expect(opened).toEqual(opens.map((id) => doc.getElementById(id)));
     expect(Array.from(doc.querySelectorAll("details[open]"), (item) => item.id)).toEqual(visibleBodies);

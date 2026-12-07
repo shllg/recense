@@ -84,6 +84,13 @@ export function useLinkLanding(
         : block,
     [lookup, linked.data, shown, blockId, path, rev, block],
   );
+  const newestLanding = useMemo(
+    () =>
+      checkNewest && latest.data && shown && blockId
+        ? resolveBlockLink(latest.data, blockId, path, from, false, shown)
+        : undefined,
+    [checkNewest, latest.data, shown, blockId, path, from],
+  );
 
   const spotDoc = exactDoc ?? (shown && path && linked.data ? linkedDoc(shown, path, docKind, linked.data) : undefined);
   const htmlDoc = passage ? spotDoc : undefined;
@@ -102,11 +109,7 @@ export function useLinkLanding(
   } else if (landing?.kind === "move") {
     if (older) note = originNote(from);
   } else if (landing?.kind === "stay" || landing?.kind === "missing") {
-    note = landing.note;
-    if (checkNewest && latest.data && shown && blockId) {
-      const current = resolveBlockLink(latest.data, blockId, path, from, false, shown);
-      if (current.kind === "fallback") note = current.note;
-    }
+    note = newestLanding?.kind === "fallback" ? newestLanding.note : landing.note;
   } else if (lookup && linked.isError) {
     note = missingNote(passage ? "passage" : "paragraph");
   } else if (topic && shown) {

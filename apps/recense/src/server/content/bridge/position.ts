@@ -27,19 +27,10 @@ type Section = { top: number; bottom: number };
 type View = { sections: (Section | null)[]; heading: number | null; line: number; end: number; changed: boolean };
 type Position = { heading: number | null; fraction: number };
 type Step = { container: Node; before: number; moved: number };
-function isShownSummary(details: Node, child: Node | null) {
-  if (!child || !htmlElement(child) || localName(child) !== "summary") return false;
-  for (let item = elementValue("firstElementChild", details); item; item = elementValue("nextElementSibling", item)) {
-    if (htmlElement(item) && localName(item) === "summary") return item === child;
-  }
-  return false;
-}
-export function reveal(element: Node, summaryShows = false) {
-  let previous: Node | null = null;
+export function reveal(element: Node) {
   for (let node: Node | null = element; node; node = renderedParent(node)) {
-    if (htmlElement(node) && localName(node) === "details" && !(summaryShows && isShownSummary(node, previous)))
+    if (nodeType(node) === 1 && namespace(node) === "http://www.w3.org/1999/xhtml" && localName(node) === "details")
       elementCall("setAttribute", node, "open", "");
-    previous = node;
   }
 }
 export function scroll(element: Node) {
