@@ -32,6 +32,7 @@ import { customTheme } from "./test/themes.ts";
 let doneResponse: (params: URLSearchParams) => DoneView | Promise<Response>;
 let themeResponse: ThemeList | Promise<Response>;
 let tags: TagView[];
+let tagGate: Promise<void> | null = null;
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", new Storage());
@@ -77,6 +78,43 @@ test("Settings closes a delete dialog whose tag another device deleted and focus
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(section.getByRole("heading", { name: "Tags" })));
 });
+test.each(["Delete tag…", "Rename tag…"])(
+  "Settings closes the %s dialog when its request answers 404",
+  async (menuItem) => {
+    const keep = { id: crypto.randomUUID(), name: "keep", items: 1 };
+    const gone = { id: crypto.randomUUID(), name: "gone", items: 2 };
+    tags = [keep, gone];
+    let release = () => {};
+    tagGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      const f = setup();
+      const section = within(await screen.findByRole("region", { name: "Tags" }));
+      fireEvent.keyDown(await section.findByRole("button", { name: "Actions for tag “gone”" }), { key: "ArrowDown" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: menuItem }));
+      const dialog = within(await screen.findByRole("alertdialog"));
+      fireEvent.click(
+        dialog.getByRole("button", { name: menuItem.startsWith("Delete") ? "Delete tag" : "Rename tag" }),
+      );
+      await waitFor(() =>
+        expect(
+          f.fetcher.mock.calls.some(
+            ([, init]) => init?.method === (menuItem.startsWith("Delete") ? "DELETE" : "PATCH"),
+          ),
+        ).toBe(true),
+      );
+      expect(screen.queryByRole("alertdialog")).not.toBeNull();
+      await act(async () => {
+        release();
+      });
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(section.getByRole("heading", { name: "Tags" })));
+    } finally {
+      tagGate = null;
+    }
+  },
+);
 const binVersion = "a".repeat(64);
 const defaultKeys = KeysSetting.parse({
   commands: Object.fromEntries(
@@ -117,6 +155,10 @@ function setup(
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/v1/tags") return Response.json({ tags });
     const tag = tags.find((tag) => path === `/api/v1/tags/${tag.id}`);
+    if (tag && tagGate && (init?.method === "PATCH" || init?.method === "DELETE")) {
+      await tagGate;
+      return Response.json({ error: { code: "not_found", message: "No such tag." } }, { status: 404 });
+    }
     if (tag && init?.method === "PATCH") {
       tag.name = JSON.parse(String(init.body)).name;
       return Response.json(tag);

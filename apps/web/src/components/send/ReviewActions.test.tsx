@@ -600,7 +600,7 @@ test.each([lifecycle.title, "Synthetic \u202ereview"])("move dialog isolates the
   expect(heading.querySelector("b")).toBeNull();
 });
 
-test("tag validation and the item limit keep a draft local; saving creates before removing and adding", async () => {
+test("tag validation and the item limit keep a draft local; saving creates, then changes tags in one request", async () => {
   const tags = Array.from({ length: 16 }, (_, i) => ({ id: crypto.randomUUID(), name: `Tag ${i}`, items: 1 }));
   const matched = { id: crypto.randomUUID(), name: "evening" };
   fetchMock.mockImplementation(async (path, init) => {
@@ -624,9 +624,44 @@ test("tag validation and the item limit keep a draft local; saving creates befor
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "Find or create a tag" })).toBeNull());
   expect(sent().filter(([method]) => method)).toEqual([
     ["POST", "/api/v1/tags", JSON.stringify({ name: "Evening" })],
-    ["DELETE", `/api/v1/items/${reviewId}/tags/${tags[0]?.id}`, undefined],
-    ["PUT", `/api/v1/items/${reviewId}/tags/${matched.id}`, undefined],
+    ["PATCH", `/api/v1/items/${reviewId}/tags`, JSON.stringify({ add: [matched.id], remove: [tags[0]?.id] })],
   ]);
+});
+test("a failed tag create sends no change, even when the edit unchecks a tag the item carries", async () => {
+  const carried = { id: crypto.randomUUID(), name: "carried", items: 1 };
+  fetchMock.mockImplementation(async (path, init) =>
+    path === "/api/v1/tags" && init?.method === "POST"
+      ? Response.json({ error: { code: "invalid_state", message: "Nope." } }, { status: 409 })
+      : path === "/api/v1/tags"
+        ? Response.json({ tags: [carried] })
+        : new Response(null, { status: 204 }),
+  );
+  mount({ lifecycle: { tags: [carried] } });
+  await choose("Edit tags…");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "carried" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Find or create a tag" }), { target: { value: "fresh" } });
+  fireEvent.click(screen.getByRole("button", { name: 'Create "fresh"' }));
+  fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Nope.");
+  expect(sent().filter(([method]) => method)).toEqual([["POST", "/api/v1/tags", JSON.stringify({ name: "fresh" })]]);
+  expect(screen.getByRole("textbox", { name: "Find or create a tag" })).toBeTruthy();
+});
+test("a failed tag change keeps the editor open with the alert", async () => {
+  const carried = { id: crypto.randomUUID(), name: "carried", items: 1 };
+  fetchMock.mockImplementation(async (path, init) =>
+    init?.method === "PATCH"
+      ? Response.json({ error: { code: "invalid_state", message: "Nothing changed." } }, { status: 409 })
+      : path === "/api/v1/tags"
+        ? Response.json({ tags: [carried] })
+        : new Response(null, { status: 204 }),
+  );
+  mount({ lifecycle: { tags: [carried] } });
+  await choose("Edit tags…");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "carried" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save tags" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Nothing changed.");
+  expect(sent().filter(([method]) => method === "PATCH")).toHaveLength(1);
+  expect(screen.getByRole("textbox", { name: "Find or create a tag" })).toBeTruthy();
 });
 test("a failed tag write keeps the editor open for retry or cancel", async () => {
   const tag = { id: crypto.randomUUID(), name: "evening", items: 0 };

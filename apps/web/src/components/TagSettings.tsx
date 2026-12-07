@@ -2,6 +2,7 @@ import { type TagList, TagName, type TagView } from "@recense/contract";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Ellipsis, Tag } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { ApiError } from "../api/client.ts";
 import { mutationMessage, useDeleteTag, useRenameTag } from "../api/mutations.ts";
 import { plural } from "../lib/count.ts";
 import { Button } from "./ui/Button.tsx";
@@ -55,15 +56,17 @@ export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
   const remove = useDeleteTag();
   const formId = useId();
   const busy = useRef(false);
+  const [inFlight, setInFlight] = useState(false);
+  const [missing, setMissing] = useState(false);
   const pending = rename.isPending || remove.isPending;
   const tag = list.data?.tags.find((t) => t.id === panel?.tag.id) ?? panel?.tag;
   const renaming = panel?.action === "rename";
-  const gone = !!panel && !!list.data && !list.data.tags.some((t) => t.id === panel.tag.id);
+  const gone = !!panel && (missing || (!!list.data && !list.data.tags.some((t) => t.id === panel.tag.id)));
   useEffect(() => {
-    if (!gone || busy.current) return;
+    if (!gone || inFlight) return;
     returnFocus.current = heading.current;
     setPanel(null);
-  }, [gone]);
+  }, [gone, inFlight]);
   const close = () => {
     if (!busy.current) setPanel(null);
   };
@@ -71,11 +74,13 @@ export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
     returnFocus.current = action.opener;
     setName(action.tag.name);
     setError("");
+    setMissing(false);
     setPanel(action);
   }
   async function save() {
     if (!tag || busy.current) return;
     busy.current = true;
+    setInFlight(true);
     try {
       if (renaming) {
         const parsed = TagName.safeParse(name);
@@ -90,9 +95,11 @@ export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
       }
       setPanel(null);
     } catch (cause) {
+      if (cause instanceof ApiError && cause.code === "not_found") setMissing(true);
       setError(mutationMessage(cause as Error));
     } finally {
       busy.current = false;
+      setInFlight(false);
     }
   }
   return (

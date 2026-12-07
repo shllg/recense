@@ -1,7 +1,7 @@
 import { type ItemTag, LIMITS, TagName, tagNameKey } from "@recense/contract";
 import { useQuery } from "@tanstack/react-query";
 import { type RefObject, useRef, useState } from "react";
-import { mutationMessage, useAddItemTag, useCreateTag, useRemoveItemTag } from "../../api/mutations.ts";
+import { mutationMessage, useChangeItemTags, useCreateTag } from "../../api/mutations.ts";
 import { tagsQuery } from "../../api/queries.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { Button } from "../ui/Button.tsx";
@@ -27,8 +27,7 @@ export function TagEditor({
   const phone = useLayout() === "phone";
   const list = useQuery(tagsQuery());
   const create = useCreateTag();
-  const add = useAddItemTag(itemId);
-  const remove = useRemoveItemTag(itemId);
+  const change = useChangeItemTags(itemId);
   const [search, setSearch] = useState("");
   const [edits, setEdits] = useState(new Map<string, boolean>());
   const [newNames, setNewNames] = useState<string[]>([]);
@@ -88,22 +87,18 @@ export function TagEditor({
         return;
       }
       const createdIds = created.map((result) => (result.status === "fulfilled" ? result.value.id : ""));
-      const removals = [...edits].filter(([id, checked]) => !checked && assigned.has(id));
-      const removed = await Promise.allSettled(removals.map(([id]) => remove.mutateAsync(id)));
-      const removeFailure = removed.find((result) => result.status === "rejected");
-      if (removeFailure) {
-        fail(removeFailure.reason);
-        return;
-      }
+      const removals = [...edits].filter(([id, checked]) => !checked && assigned.has(id)).map(([id]) => id);
       const additions = [
         ...selected.flatMap((row) => (row.id && !assigned.has(row.id) ? [row.id] : [])),
         ...createdIds.filter((id) => !assigned.has(id)),
       ];
-      const added = await Promise.allSettled(additions.map((id) => add.mutateAsync(id)));
-      const addFailure = added.find((result) => result.status === "rejected");
-      if (addFailure) {
-        fail(addFailure.reason);
-        return;
+      if (additions.length || removals.length) {
+        try {
+          await change.mutateAsync({ add: additions, remove: removals });
+        } catch (reason) {
+          fail(reason);
+          return;
+        }
       }
       close();
     } finally {

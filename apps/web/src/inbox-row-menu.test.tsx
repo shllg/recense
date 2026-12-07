@@ -69,6 +69,7 @@ function matchesWidth(query: string) {
   );
 }
 let inbox: InboxItem[];
+let tags: { id: string; name: string; items: number }[];
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn<(path: string, init?: RequestInit) => Promise<Response>>>;
 beforeEach(() => {
@@ -89,7 +90,7 @@ beforeEach(() => {
     }),
   );
   inbox = [item, { ...item, id: targetId, title: "Row review" }];
-  const tags = [{ id: crypto.randomUUID(), name: "later", items: 0 }];
+  tags = [{ id: crypto.randomUUID(), name: "later", items: 0 }];
   fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/v1/tags") {
       if (init?.method !== "POST") return Response.json({ tags });
@@ -98,10 +99,9 @@ beforeEach(() => {
       tags.push(tag);
       return Response.json(tag, { status: 201 });
     }
-    if (path.startsWith(`/api/v1/items/${targetId}/tags/`) && init?.method === "PUT") {
-      const tag = tags.find((tag) => path.endsWith(tag.id));
-      if (!tag) throw new Error("Missing test tag");
-      target({ tags: [tag] });
+    if (path === `/api/v1/items/${targetId}/tags` && init?.method === "PATCH") {
+      const { add } = JSON.parse(String(init.body)) as { add: string[] };
+      target({ tags: tags.filter((tag) => add.includes(tag.id)) });
       return new Response(null, { status: 204 });
     }
     const method = init?.method ?? "GET";
@@ -380,6 +380,7 @@ test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx
 });
 test("a failed tag create sends no add or remove and keeps the editor open", async () => {
   width = 1280;
+  target({ tags: tags.map(({ id, name }) => ({ id, name })) });
   mount();
   await choose("Edit tags…");
   const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
@@ -397,7 +398,7 @@ test("a failed tag create sends no add or remove and keeps the editor open", asy
   fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
   expect(await dialog.findByRole("alert")).toBeTruthy();
   expect(writes().map(([method, path]) => `${method} ${path}`)).toEqual(["POST /api/v1/tags"]);
-  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE" || init?.method === "PATCH")).toBe(false);
   expect(screen.getByRole("alertdialog", { name: "Edit tags" })).toBeTruthy();
 });
 test.each([
