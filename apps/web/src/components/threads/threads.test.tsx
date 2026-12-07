@@ -703,7 +703,7 @@ test.each(
 test.each([false, true])(
   "topic jumps use written cards and preserve the existing links for unwritten topics (phone=%s)",
   (phone) => {
-    const written = new Set(["garden"]);
+    const writtenTopics = new Set(["garden"]);
     const search = { rev: 2, tab: "comments" as const };
     for (const part of ["title", "summary", undefined] as const) {
       for (const slug of ["garden", "soil", OTHER_TOPIC.slug, "missing"]) {
@@ -714,16 +714,30 @@ test.each([false, true])(
             location: { kind: "topic", slug, ...(part ? { part, start: 0, end: 4 } : {}) },
           },
         };
-        const href = threadPlaceLink(id, thread, search, phone, written);
+        const href = threadPlaceLink(id, thread, search, { phone, hasDiff: true, writtenTopics });
         if (slug === "garden") expect(href).toBe(`/r/${id}?rev=2&tab=writeup#thread-${id}`);
         else expect(href).toBe(`/r/${id}?rev=2&tab=${phone ? "diff" : "comments"}#diff-thread-${id}`);
-        expect(threadPlaceLink(id, thread, search, phone)).toBe(
+        expect(threadPlaceLink(id, thread, search, { phone, hasDiff: true })).toBe(
           `/r/${id}?rev=2&tab=${phone ? "diff" : "comments"}#diff-thread-${id}`,
         );
       }
     }
   },
 );
+const gardenDiffFile: RevisionView["files"][number] = {
+  id,
+  path: "garden.ts",
+  oldPath: null,
+  role: "diff",
+  topic: "garden",
+  order: 0,
+  status: "added",
+  mediaType: "text/plain",
+  flag: null,
+  hasOld: false,
+  hasNew: true,
+};
+
 test.each([false, true].flatMap((phone) => (["title", undefined] as const).map((part) => ({ phone, part }))))(
   "only ranked written topics link to writeup cards (phone=$phone, part=$part)",
   ({ phone, part }) => {
@@ -745,6 +759,7 @@ test.each([false, true].flatMap((phone) => (["title", undefined] as const).map((
           { slug: "garden", title: "Garden", importance: 1, summary: "" },
         ]}
         writeup={{ sections: slugs.map((slug) => ({ key: `t-${slug}-body`, label: slug, topic: slug, blocks: [] })) }}
+        files={[gardenDiffFile]}
         search={{ rev: 2, tab: "comments" }}
         phone={phone}
         onResume={() => {}}
@@ -764,6 +779,32 @@ test.each([false, true].flatMap((phone) => (["title", undefined] as const).map((
     }
   },
 );
+
+test.each([
+  [null, `diff#diff-thread-${id}`],
+  ["writeup", `writeup#thread-${id}`],
+])("Show in place for a topic in an empty writeup uses the visible card when main is %s", (main, destination) => {
+  const target = { kind: "topic", slug: "garden" } as const;
+  mount(
+    <ThreadList
+      reviewId={id}
+      revision={2}
+      threads={[{ ...base, target, placement: { status: "placed", location: target } }]}
+      changedBlocks={[]}
+      main={main}
+      writeupEmpty
+      topics={[{ slug: "garden", title: "Garden", importance: 1, summary: "" }]}
+      writeup={{ sections: [{ key: "t-garden-body", topic: "garden", label: "Garden", blocks: [] }] }}
+      files={[gardenDiffFile]}
+      search={{ rev: 2, tab: "comments" }}
+      phone
+      onResume={() => {}}
+    />,
+  );
+  expect(screen.getByRole("link", { name: "Show in place" }).getAttribute("href")).toBe(
+    `/r/${id}?rev=2&tab=${destination}`,
+  );
+});
 
 test("Comments group headings and collapsed span quotes render hostile input verbatim as text", () => {
   const docPath = "<img src=x onerror=alert(1)>.md";
@@ -1075,12 +1116,13 @@ test.each([
 });
 test("Show in place uses placement, preserves revision and encodes doc paths", () => {
   const path = "docs/a b#c.md";
+  const options = { phone: false, hasDiff: false };
   for (const kind of ["doc-span", "html-span"] as const) {
     const thread: ThreadView = {
       ...base,
       placement: { status: "placed", location: { kind, path, blockId: "doc-12345678-12345678", start: 0, end: 4 } },
     };
-    const url = new URL(threadPlaceLink(id, thread, { rev: 2, tab: "comments" }, false) ?? "", "http://localhost");
+    const url = new URL(threadPlaceLink(id, thread, { rev: 2, tab: "comments" }, options) ?? "", "http://localhost");
     expect(url.searchParams.get("doc")).toBe(path);
     expect(url.searchParams.get("tab")).toBe("docs");
     expect(url.searchParams.get("rev")).toBe("2");
@@ -1088,7 +1130,7 @@ test("Show in place uses placement, preserves revision and encodes doc paths", (
     expect(url.hash).toBe(`#thread-${id}`);
   }
   expect(
-    threadPlaceLink(id, { ...base, placement: { status: "placed", location: { kind: "review" } } }, {}, false),
+    threadPlaceLink(id, { ...base, placement: { status: "placed", location: { kind: "review" } } }, {}, options),
   ).toBeUndefined();
 });
 test("singular counts include nouns and irregular verb agreement", () => {

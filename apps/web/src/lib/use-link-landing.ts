@@ -1,4 +1,4 @@
-import { type PassageFingerprint, type RevisionView, unpackSpan } from "@recense/contract";
+import { type PassageFingerprint, ReviewLinkThreadId, type RevisionView, unpackSpan } from "@recense/contract";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -20,6 +20,8 @@ type Visit = {
   missedRevision?: number;
   dismissed?: boolean;
 };
+
+const threadHashPattern = /^(?:diff-)?thread-(.+)$/;
 
 function hasTopic(revision: RevisionView, slug: string) {
   return (
@@ -59,6 +61,10 @@ export function useLinkLanding(
       : undefined;
   const topic = tab === "writeup" && hash.startsWith("topic-") ? hash.slice(6) : undefined;
   const passage = !hash && tab === "docs" && doc && span ? span : undefined;
+  const threadId =
+    from !== undefined && !(tab === "comments" && search.thread)
+      ? ReviewLinkThreadId.safeParse(threadHashPattern.exec(hash)?.[1]).data
+      : undefined;
   const key = JSON.stringify([tab, doc, hash, from, span]);
   const [visit, setVisit] = useState<Visit>({ key });
   if (visit.key !== key) setVisit({ key });
@@ -118,6 +124,9 @@ export function useLinkLanding(
       else if (older) note = originNote(from);
     } else if (older && rev === undefined) toRevision = from;
     else note = missingNote("topic");
+  } else if (threadId && shown) {
+    if (!shown.threads.some((thread) => thread.id === threadId)) note = missingNote("thread");
+    else if (older) note = originNote(from);
   } else if (passage && shown) {
     const found = jump ? answers.get(jump.key) : lookup && !linked.data ? undefined : false;
     if (visit.missedBoth) note = missingNote("passage");
@@ -151,6 +160,7 @@ export function useLinkLanding(
   if (landing?.kind === "move") targetHash = `block-${landing.blockId}`;
   else if (older && landing && landing.kind !== "stay") targetHash = "";
   return {
+    threadId,
     blockLink: blockId !== undefined,
     spotDoc,
     pendingDoc: !!path && !spotDoc && lookup !== undefined && linked.isPending,

@@ -21,6 +21,16 @@ test("decodes the typed search and matching hash as one link", () => {
   expect(decodeReviewLink(new URLSearchParams("tab=writeup&from=1"), "#topic-seed")).toBeDefined();
 });
 
+test("decodes a thread UUID only with the Comments search", () => {
+  const hash = "#thread-11111111-1111-4111-8111-111111111111";
+  const comments = new URLSearchParams("tab=comments&from=2");
+  expect(decodeReviewLink(comments, hash)).toEqual({ search: { tab: "comments", from: 2 }, hash });
+  expect(decodeReviewLink(comments, "#thread-seed")).toBeUndefined();
+  expect(decodeReviewLink(comments, "#block-overview-12345678")).toBeUndefined();
+  expect(decodeReviewLink(new URLSearchParams("tab=writeup&from=2"), hash)).toBeUndefined();
+  expect(decodeReviewLink(new URLSearchParams("tab=docs&doc=seed.md&from=2"), hash)).toBeUndefined();
+});
+
 test.each(["", ".abc", `.${"A".repeat(32)}`, `.${"a".repeat(33)}`])("rejects an absent or invalid tag %j", (ending) => {
   const span = `0.1.0.0123456789abcdef${ending}`;
   expect(decodeReviewLink(new URLSearchParams({ tab: "docs", doc: "seed", from: "1", span }), "")).toBeUndefined();

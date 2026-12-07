@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   EyeOff,
+  Link,
   Pencil,
   Reply,
   RotateCcw,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
+import { useCommentOffers } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim, useEditComposer, useReplyComposer } from "../../lib/composer-owner.ts";
 import { plural } from "../../lib/count.ts";
 import {
@@ -31,6 +33,7 @@ import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { useThreadJump } from "../../lib/thread-jump.ts";
+import { type ThreadPlaceOptions, threadPlaceDestination } from "../../lib/thread-places.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { useCommentCard } from "../diff/comment-lines.ts";
 import { targetLabel } from "../diff/targets.ts";
@@ -43,6 +46,7 @@ import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
+import { Menu } from "../ui/Menu.tsx";
 import { Composer } from "./Composer.tsx";
 
 export type ThreadProps = {
@@ -54,6 +58,7 @@ export type ThreadProps = {
   changedBlocks: RevisionView["changedBlocks"];
   topics?: TopicMeta[];
   showInPlace?: string;
+  expandLinked?: boolean;
   note?: string;
 };
 export function blockLink(reviewId: string, revision: number, blockId: string, doc?: string) {
@@ -73,29 +78,14 @@ export function threadPlaceLink(
   reviewId: string,
   thread: ThreadView,
   search: ReviewSearch,
-  phone: boolean,
-  writtenTopics?: ReadonlySet<string>,
+  options: ThreadPlaceOptions,
 ) {
-  if (thread.placement.status !== "placed") return undefined;
-  const location = thread.placement.location;
-  if (location.kind === "review") return undefined;
+  const destination = threadPlaceDestination(thread, search, options);
+  if (!destination) return;
   const params = new URLSearchParams();
-  if (search.rev !== undefined) params.set("rev", String(search.rev));
-  let hash = `thread-${thread.id}`;
-  if (location.kind === "writeup-span" || (location.kind === "topic" && writtenTopics?.has(location.slug)))
-    params.set("tab", "writeup");
-  else if (location.kind === "doc-span" || location.kind === "html-span" || location.kind === "source-lines") {
-    params.set("tab", "docs");
-    params.set("doc", location.path);
-    if (location.kind === "html-span") params.set("thread", thread.id);
-    if (location.kind === "source-lines") params.set("view", "source");
-  } else {
-    params.set("tab", phone ? "diff" : (search.tab ?? "comments"));
-    if (search.doc) params.set("doc", search.doc);
-    if (search.view) params.set("view", search.view);
-    hash = `diff-thread-${thread.id}`;
-  }
-  return `/r/${encodeURIComponent(reviewId)}?${params}#${encodeURIComponent(hash)}`;
+  for (const [key, value] of Object.entries(destination.search))
+    if (value !== undefined) params.set(key, String(value));
+  return `/r/${encodeURIComponent(reviewId)}?${params}#${encodeURIComponent(destination.hash)}`;
 }
 const reasons: Record<UnplacedReason, string> = {
   "block-gone": "The block this comment was on is gone.",
@@ -109,6 +99,31 @@ export function canReplyToThread(thread: ThreadView) {
   return thread.state !== "resolved" && thread.comments.some((comment) => comment.author === "agent" || comment.sent);
 }
 
+function ThreadActions({
+  reviewId,
+  revision,
+  threadId,
+}: Pick<ThreadProps, "reviewId" | "revision"> & { threadId: string }) {
+  const {
+    actions: { copySpot },
+  } = useCommentOffers();
+  if (copySpot === undefined) return null;
+  return (
+    <Menu
+      label="Thread actions"
+      size="sm"
+      items={[
+        {
+          label: "Copy link",
+          icon: Link,
+          disabled: !copySpot,
+          onSelect: () => copySpot?.({ reviewId, revision, spot: { kind: "thread", threadId } }),
+        },
+      ]}
+    />
+  );
+}
+
 export function ThreadCard({
   reviewId,
   revision,
@@ -116,6 +131,7 @@ export function ThreadCard({
   changedBlocks,
   topics,
   showInPlace,
+  expandLinked,
   note,
   surface = "reading",
   replyInFooter = false,
@@ -136,10 +152,10 @@ export function ThreadCard({
     () => surface === "comments" && thread.state === "resolved" && !keys.some((key) => loadDraft(key).trim()),
   );
   useEffect(() => {
-    if (claim) {
+    if (claim || expandLinked) {
       setCollapsed(false);
     }
-  }, [claim]);
+  }, [claim, expandLinked]);
   const changed =
     location && "blockId" in location ? changedBlocks.find((change) => change.blockId === location.blockId) : undefined;
   const level = useChangeLevel();
@@ -217,6 +233,7 @@ export function ThreadCard({
             onClick={() => setCollapsed(!collapsed)}
           />
         )}
+        {!readOnly && <ThreadActions reviewId={reviewId} revision={revision} threadId={thread.id} />}
       </header>
       {note && (
         <div className="flex items-start gap-2 border-b border-line-1 bg-warning-bg px-3 py-2 text-warning-fg [font:var(--type-meta)]">

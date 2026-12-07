@@ -4771,6 +4771,177 @@ function linkFromFirstRevision() {
   currentReview.newestRevision = 2;
   currentReview.revisions.push(secondRevision);
 }
+
+const threadLink = `?tab=comments&from=1#thread-${id}`;
+
+async function copyThreadLink(card: HTMLElement, from: number) {
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  fireEvent.keyDown(within(card).getByRole("button", { name: "Thread actions" }), { key: "ArrowDown" });
+  const copy = await screen.findByRole("menuitem", { name: "Copy link" });
+  await waitFor(() => expect(copy.hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(copy);
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(
+    `${location.origin}/r/${id}?tab=comments&from=${from}#thread-${id}`,
+  );
+  expect(await screen.findByText("Link copied")).toBeTruthy();
+}
+
+test.each([390, 834, 1280])(
+  "a copied thread opens the resolved writeup card on the newest revision at %i px",
+  async (pixels) => {
+    width = pixels;
+    layoutStore.update({ hideResolved: true });
+    linkFromFirstRevision();
+    currentRevision.threads = [{ ...placedWriteupThread(), state: "resolved" }];
+    const { history } = mount(threadLink);
+    const dialog = await screen.findByRole("dialog", { name: "Comment thread" });
+    const card = within(dialog).getByRole("article");
+    expect(card.hasAttribute("data-jump")).toBe(true);
+    expect(within(card).getByText("A synthetic question")).toBeTruthy();
+    expect(history.location.search).toBe("?tab=writeup&from=1");
+    expect(history.length).toBe(1);
+    expect(await screen.findByText("This link was made on revision 1.")).toBeTruthy();
+    await copyThreadLink(card, 2);
+  },
+);
+
+test("a Markdown thread opens its passage and copies the same thread address", async () => {
+  const block = currentRevision.writeup.sections[0]?.blocks[0];
+  if (!block) throw new Error("Missing synthetic block");
+  const path = "seed.md";
+  currentRevision.docs = [{ kind: "markdown", path, blocks: [block] }];
+  currentRevision.threads = [
+    {
+      ...placedWriteupThread(),
+      target: { kind: "doc-span", path, blockId: block.id, quote: block.text, prefix: "", suffix: "" },
+      placement: {
+        status: "placed",
+        location: { kind: "doc-span", path, blockId: block.id, start: 0, end: block.text.length },
+      },
+    },
+  ];
+  const { history } = mount(threadLink);
+  const card = within(await screen.findByRole("dialog", { name: "Comment thread" })).getByRole("article");
+  expect(searchParams(history).get("doc")).toBe(path);
+  expect(card.hasAttribute("data-jump")).toBe(true);
+  await copyThreadLink(card, 1);
+});
+
+test("an HTML thread opens its card in the pub and scrolls the ready frame", async () => {
+  htmlReadingFixture();
+  const path = htmlReadingDoc.path;
+  currentRevision.threads = [
+    {
+      ...placedWriteupThread(),
+      target: { kind: "html-span", path, quote: "seed", prefix: "", suffix: "" },
+      placement: { status: "placed", location: { kind: "html-span", path, start: 0, end: 4 } },
+    },
+  ];
+  const { history } = mount(threadLink);
+  const card = within(await screen.findByRole("dialog", { name: "Comments" })).getByRole("article");
+  const { frame, post } = prepareFrame(path);
+  frameMessage(frame, { type: "recense:ready" });
+  await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:scroll", threadId: id }, "*"));
+  expect(searchParams(history).get("from")).toBe("1");
+  expect(card.hasAttribute("data-jump")).toBe(true);
+  await copyThreadLink(card, 1);
+});
+
+test.each([390, 1280])("a thread link opens its diff card and keeps its origin at %i px", async (pixels) => {
+  width = pixels;
+  linkFromFirstRevision();
+  const target = { kind: "file", path: "seed.txt" } as const;
+  currentRevision.threads = [{ ...placedWriteupThread(), target, placement: { status: "placed", location: target } }];
+  loaded.resolve();
+  const { history } = mount(threadLink);
+  const pane = await screen.findByTestId("diff-pane");
+  const card = (await within(pane).findByText("A synthetic question")).closest("article");
+  if (!card) throw new Error("Missing diff card");
+  await waitFor(() => expect(pane.hidden).toBe(false));
+  expect(history.location.hash).toBe(`#diff-thread-${id}`);
+  expect(searchParams(history).get("from")).toBe("1");
+  expect(card.hasAttribute("data-jump")).toBe(true);
+  expect(await screen.findByText("This link was made on revision 1.")).toBeTruthy();
+  await copyThreadLink(card, 2);
+});
+
+test.each([1280, 390])("a linked topic with a hidden writeup section opens its diff card at %i px", async (pixels) => {
+  width = pixels;
+  const target = { kind: "topic", slug: "seed" } as const;
+  currentRevision.main = null;
+  currentRevision.writeupEmpty = true;
+  currentRevision.writeup.sections = [{ key: "t-seed-body", label: "Plant a seed", topic: "seed", blocks: [] }];
+  currentRevision.threads = [{ ...placedWriteupThread(), target, placement: { status: "placed", location: target } }];
+  loaded.resolve();
+
+  const { history } = mount(threadLink);
+  const pane = await screen.findByTestId("diff-pane");
+  await waitFor(() => {
+    expect(history.location.hash).toBe(`#diff-thread-${id}`);
+    expect(pane.hidden).toBe(false);
+    expect(pane.querySelector(`#diff-thread-${id}[data-jump]`)).toBeTruthy();
+  });
+});
+
+test.each([1280, 390])(
+  "a linked topic without a writeup section or diff stays in Comments at %i px",
+  async (pixels) => {
+    width = pixels;
+    linkFromFirstRevision();
+    const target = { kind: "topic", slug: "seed" } as const;
+    currentRevision.threads = [{ ...placedWriteupThread(), target, placement: { status: "placed", location: target } }];
+    revisionReply = Promise.resolve(Response.json(currentRevision));
+    currentRevision.writeup.sections = [];
+    currentRevision.writeupEmpty = true;
+    currentRevision.files = currentRevision.files.map((file) => ({ ...file, role: "doc", path: "seed.md" }));
+
+    const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    const { history } = mount(threadLink);
+    const group = await screen.findByRole("region", { name: "Topic 01 · Plant a seed" });
+    const card = within(group).getByRole("article");
+    await waitFor(() => expect(scroll.mock.instances).toContain(card));
+    expect(history.location.search + history.location.hash).toBe(threadLink);
+    expect(card.hasAttribute("data-jump")).toBe(true);
+    expect(within(card).queryByRole("link", { name: "Show in place" })).toBeNull();
+  },
+);
+
+test.each(["unplaced", "review"])("a resolved %s thread stays expanded and marked in Comments", async (kind) => {
+  const thread = placedWriteupThread();
+  thread.state = "resolved";
+  if (kind === "review") {
+    thread.target = { kind: "review" };
+    thread.placement = { status: "placed", location: thread.target };
+  } else thread.placement = { status: "unplaced", reason: "block-gone" };
+  currentRevision.threads = [thread];
+  layoutStore.update({ hideResolved: true });
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  const { history } = mount(threadLink);
+  const card = (await screen.findByText("A synthetic question")).closest("article");
+  if (!card) throw new Error("Missing Comments card");
+  await waitFor(() => expect(scroll.mock.instances).toContain(card));
+  expect(card.hasAttribute("data-jump")).toBe(true);
+  expect(history.location.search + history.location.hash).toBe(threadLink);
+  fireEvent.click(within(card).getByRole("button", { name: "Collapse thread" }));
+  expect(within(card).queryByText("A synthetic question")).toBeNull();
+  await copyThreadLink(card, 1);
+});
+
+test("a missing thread stays in Comments and a later refetch does not repeat the jump", async () => {
+  const { history } = mount(threadLink);
+  const note = await screen.findByText("Could not find the linked thread.");
+  const banner = note.closest<HTMLElement>('[role="status"]');
+  if (!banner) throw new Error("Missing landing banner");
+  fireEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));
+  expect(note.isConnected).toBe(false);
+  await act(async () =>
+    client.setQueryData(["revision", id, 1], { ...currentRevision, threads: [placedWriteupThread()] }),
+  );
+  expect(await screen.findByText("A synthetic question")).toBeTruthy();
+  expect(history.location.search + history.location.hash).toBe(threadLink);
+  expect(screen.queryByRole("dialog", { name: "Comment thread" })).toBeNull();
+});
+
 function markedIds() {
   return Array.from(document.querySelectorAll(".em-reading-block[data-jump] > [data-block-id]"), (el) =>
     el.getAttribute("data-block-id"),

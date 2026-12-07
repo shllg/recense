@@ -30,6 +30,13 @@ test.each([
   expect(link.hash).toBe(`#block-${spot.blockId}`);
 });
 
+test("round-trips a thread link on the configured origin", () => {
+  const threadId = "22222222-2222-4222-8222-222222222222";
+  const link = roundTrip({ kind: "thread", threadId }, "https://review.example");
+  expect(link.raw).toEqual({ tab: "comments", from });
+  expect(link.hash).toBe(`#thread-${threadId}`);
+});
+
 test.each([undefined, "https://review.example"])("builds a text-free passage on the configured origin %s", (origin) => {
   const link = roundTrip({ kind: "html-span", path: "123", quote: "a", prefix: "", suffix: "" }, origin);
   expect(link.raw).toEqual({

@@ -89,3 +89,11 @@ test("a comment card's change link fills a touch-min target inside its header on
     /@media \(any-pointer: coarse\)\s*\{\s*\.em-card__head:has\(> \.em-thread__changed\)\s*\{\s*min-height: calc\(var\(--touch-min\) \+ 1px\);\s*\}\s*\.em-thread__changed\s*\{[^}]*align-self: stretch;[^}]*min-width: var\(--touch-min\);/,
   );
 });
+
+// Guarantees only the text of the coarse-pointer rule for thread header controls.
+test("a thread card's header controls have a touch-min width and height on coarse pointers", () => {
+  const threads = readFileSync(new URL("./threads.css", import.meta.url), "utf8");
+  expect(threads).toMatch(
+    /@media \(any-pointer: coarse\)\s*\{\s*\.em-thread__head :is\(button, a\[aria-label\]\)\s*\{\s*min-width: var\(--touch-min\);\s*min-height: var\(--touch-min\);/,
+  );
+});

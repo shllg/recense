@@ -2,8 +2,7 @@ import type { RevisionView } from "@recense/contract";
 import { useSyncExternalStore } from "react";
 import { listDrafts, type SavedDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import { layoutStore, useLayoutPreferences } from "../../lib/layout-store.ts";
-import { threadPlaces } from "../../lib/thread-places.ts";
-import { rankedTopics } from "../../lib/topics.ts";
+import { threadPlaces, writtenTopicSlugs } from "../../lib/thread-places.ts";
 import type { ReviewSearch } from "../../router.tsx";
 import { shownThreadState } from "../status/ThreadStateBadge.tsx";
 import { Checkbox } from "../ui/Checkbox.tsx";
@@ -17,6 +16,8 @@ export function ThreadList({
   changedBlocks,
   topics = [],
   writeup = { sections: [] },
+  writeupEmpty = false,
+  main = null,
   docs = [],
   files = [],
   search = {},
@@ -30,6 +31,8 @@ export function ThreadList({
   changedBlocks: RevisionView["changedBlocks"];
   topics?: RevisionView["topics"];
   writeup?: RevisionView["writeup"];
+  writeupEmpty?: boolean;
+  main?: RevisionView["main"];
   docs?: RevisionView["docs"];
   files?: RevisionView["files"];
   search?: ReviewSearch;
@@ -48,11 +51,11 @@ export function ThreadList({
   );
   const hiddenCount = threads.length - shown.length;
   const groups = threadPlaces({ threads: shown, topics, writeup, docs, files });
-  const writtenTopics = new Set(
-    rankedTopics(topics)
-      .filter(({ topic }) => writeup.sections.some((section) => section.topic === topic.slug))
-      .map(({ topic }) => topic.slug),
-  );
+  const placeOptions = {
+    phone,
+    hasDiff: files.some((file) => file.role === "diff"),
+    writtenTopics: writtenTopicSlugs({ topics, writeup, writeupEmpty, main }),
+  };
   const props = { reviewId, revision, changedBlocks, topics, surface: "comments" as const };
   return (
     <div className="space-y-6 px-4 pt-4 pb-8 md:mx-auto md:max-w-[calc(1000px+88px)] md:pt-7 md:pr-8 md:pb-[72px] md:pl-14">
@@ -87,7 +90,8 @@ export function ThreadList({
               key={thread.id}
               {...props}
               thread={thread}
-              showInPlace={threadPlaceLink(reviewId, thread, search, phone, writtenTopics)}
+              expandLinked={search.from !== undefined && !search.thread && addressedThreadId === thread.id}
+              showInPlace={threadPlaceLink(reviewId, thread, search, placeOptions)}
             />
           ))}
         </section>
