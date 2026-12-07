@@ -401,6 +401,43 @@ test("a failed tag create sends no add or remove and keeps the editor open", asy
   expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE" || init?.method === "PATCH")).toBe(false);
   expect(screen.getByRole("alertdialog", { name: "Edit tags" })).toBeTruthy();
 });
+async function saveWithCreateAnswering(answerId: string, assignedIds: string[], toggle: string) {
+  width = 1280;
+  target({ tags: tags.filter((tag) => assignedIds.includes(tag.id)).map(({ id, name }) => ({ id, name })) });
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+  await dialog.findByRole("checkbox", { name: toggle });
+  fireEvent.click(dialog.getByRole("checkbox", { name: toggle }));
+  fireEvent.change(dialog.getByRole("textbox", { name: "Find or create a tag" }), { target: { value: "evening" } });
+  fireEvent.click(dialog.getByRole("button", { name: 'Create "evening"' }));
+  const original = fetchMock.getMockImplementation();
+  if (!original) throw new Error("Missing fetch mock");
+  fetchMock.mockImplementation(async (path, init) =>
+    path === "/api/v1/tags" && init?.method === "POST"
+      ? Response.json({ id: answerId, name: "later", items: 0 }, { status: 201 })
+      : original(path, init),
+  );
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  const patches = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+  expect(patches).toHaveLength(1);
+  return JSON.parse(String(patches[0]?.[1]?.body)) as { add: string[]; remove: string[] };
+}
+test("a create that answers with a tag already checked sends that id once", async () => {
+  const [later] = tags;
+  if (!later) throw new Error("Missing tag");
+  const body = await saveWithCreateAnswering(later.id, [], "later");
+  expect(body.add).toEqual([later.id]);
+  expect(body.remove).toEqual([]);
+});
+test("a create that answers with a tag the reviewer unchecked adds it and does not remove it", async () => {
+  const [later] = tags;
+  if (!later) throw new Error("Missing tag");
+  const body = await saveWithCreateAnswering(later.id, [later.id], "later");
+  expect(body.add).toEqual([later.id]);
+  expect(body.remove).toEqual([]);
+});
 test.each([
   [1280, "/", "evening · exports · follow-up +1"],
   [390, "/", "evening +3"],

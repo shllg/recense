@@ -115,6 +115,43 @@ test.each(["Delete tag…", "Rename tag…"])(
     }
   },
 );
+test.each(["Delete tag…", "Rename tag…"])(
+  "Settings keeps the %s dialog open while its request is held after the list dropped the tag",
+  async (menuItem) => {
+    const keep = { id: crypto.randomUUID(), name: "keep", items: 1 };
+    const gone = { id: crypto.randomUUID(), name: "gone", items: 2 };
+    tags = [keep, gone];
+    let release = () => {};
+    tagGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      const f = setup();
+      const section = within(await screen.findByRole("region", { name: "Tags" }));
+      fireEvent.keyDown(await section.findByRole("button", { name: "Actions for tag “gone”" }), { key: "ArrowDown" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: menuItem }));
+      const dialog = within(await screen.findByRole("alertdialog"));
+      const method = menuItem.startsWith("Delete") ? "DELETE" : "PATCH";
+      fireEvent.click(
+        dialog.getByRole("button", { name: menuItem.startsWith("Delete") ? "Delete tag" : "Rename tag" }),
+      );
+      await waitFor(() => expect(f.fetcher.mock.calls.some(([, init]) => init?.method === method)).toBe(true));
+      tags = [keep];
+      await act(async () => {
+        await f.client.invalidateQueries({ queryKey: ["tags"] });
+      });
+      await waitFor(() => expect(section.queryByText("gone")).toBeNull());
+      expect(screen.queryByRole("alertdialog")).not.toBeNull();
+      await act(async () => {
+        release();
+      });
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(section.getByRole("heading", { name: "Tags" })));
+    } finally {
+      tagGate = null;
+    }
+  },
+);
 const binVersion = "a".repeat(64);
 const defaultKeys = KeysSetting.parse({
   commands: Object.fromEntries(

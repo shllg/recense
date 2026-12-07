@@ -87,11 +87,16 @@ export function TagEditor({
         return;
       }
       const createdIds = created.map((result) => (result.status === "fulfilled" ? result.value.id : ""));
-      const removals = [...edits].filter(([id, checked]) => !checked && assigned.has(id)).map(([id]) => id);
+      const unchecked = [...edits].filter(([id, checked]) => !checked && assigned.has(id)).map(([id]) => id);
+      // A create can answer with an existing tag's id, so `add` holds each id once. A staged name is the
+      // reviewer's last act: it wins over an earlier uncheck of the tag it resolved to.
       const additions = [
-        ...selected.flatMap((row) => (row.id && !assigned.has(row.id) ? [row.id] : [])),
-        ...createdIds.filter((id) => !assigned.has(id)),
+        ...new Set([
+          ...selected.flatMap((row) => (row.id && !assigned.has(row.id) ? [row.id] : [])),
+          ...createdIds.filter((id) => !assigned.has(id) || unchecked.includes(id)),
+        ]),
       ];
+      const removals = unchecked.filter((id) => !additions.includes(id));
       if (additions.length || removals.length) {
         try {
           await change.mutateAsync({ add: additions, remove: removals });
