@@ -8,6 +8,7 @@ import {
   Outlet,
   type RouterHistory,
 } from "@tanstack/react-router";
+import { AppFrame } from "./components/layout/AppFrame.tsx";
 import { validateItemsSearch } from "./lib/item-query-url.ts";
 import { cancelThreadActionFocus } from "./lib/thread-action-focus.ts";
 import { DevicesPage } from "./routes/devices.tsx";
@@ -67,7 +68,16 @@ const items = createRoute({
   getParentRoute: () => root,
   path: "/items",
   validateSearch: validateItemsSearch,
-  component: lazyRouteComponent(() => import("./routes/items.tsx"), "ItemsPage"),
+  component: lazyRouteComponent(async () => {
+    const { ItemsPage } = await import("./routes/items.tsx");
+    return {
+      default: () => (
+        <AppFrame>
+          <ItemsPage />
+        </AppFrame>
+      ),
+    };
+  }),
 });
 const review = createRoute({
   getParentRoute: () => root,

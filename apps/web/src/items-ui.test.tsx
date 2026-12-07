@@ -4,7 +4,8 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
-import { allItems, decodeItemFilters, encodeItemFilters, itemsTagUrl } from "./lib/item-query-url.ts";
+import { decodeItemFilters } from "./lib/item-filters.ts";
+import { allItems, encodeItemFilters, itemsTagUrl } from "./lib/item-query-url.ts";
 import { Events } from "./test/events.ts";
 
 const id = (n: number) => `77777777-7777-4777-8777-${String(n).padStart(12, "0")}`;
@@ -313,18 +314,23 @@ test("Text matches is an editable filter and Escape returns to its chip", async 
   await waitFor(() => expect(document.activeElement).toBe(chip));
 });
 
-test.each(["/items#filters=!", "/items#other", "/items?items=absent", "/items?items=false"])(
-  "rejects %s before querying",
-  async (path) => {
-    const { history } = mount(path);
-    await screen.findByText("This filter link cannot be opened.");
-    expect(requests).toEqual([]);
-    fireEvent.click(screen.getByRole("link", { name: "Open all items" }));
-    await findRow(1);
-    expect(history.location.href).toBe("/items");
-    expect(requests).toEqual([{ definition: allItems }]);
-  },
-);
+test.each([
+  "/items#filters=!",
+  "/items#other",
+  "/items?items=absent",
+  "/items?items=false",
+  "/items?search=one+two+three+four+five+six+seven+eight+nine",
+  "/items?search=%5B382%5D",
+  "/items?search=null",
+])("rejects %s before querying", async (path) => {
+  const { history } = mount(path);
+  await screen.findByText("This filter link cannot be opened.");
+  expect(requests).toEqual([]);
+  fireEvent.click(screen.getByRole("link", { name: "Open all items" }));
+  await findRow(1);
+  expect(history.location.href).toBe("/items");
+  expect(requests).toEqual([{ definition: allItems }]);
+});
 
 test.each([400, 404, 500])("handles query response %i", async (error) => {
   status = error;
@@ -469,4 +475,60 @@ test("UTF-8 nested filters round-trip and oversized or invalid definitions fail 
   expect(decodeItemFilters(encodeItemFilters(nested))).toEqual(nested);
   expect(decodeItemFilters(`filters=${"A".repeat(12_000)}`)).toBeNull();
   expect(decodeItemFilters(`filters=${btoa('{"version":2}')}`)).toBeNull();
+});
+
+test.each(["382", "false"])("a primitive URL search for %s queries its text", async (search) => {
+  mount(`/items?search=${search}`);
+  await findRow(1);
+  expect(requests).toEqual([{ definition: allItems, search }]);
+  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search items" }).value).toBe(search);
+});
+
+test("focus on a still-visible Items window refreshes only the list and throttles a burst", async () => {
+  mount();
+  await findRow(1);
+  const inboxReads = () => fetchMock.mock.calls.filter(([path]) => path === "/api/v1/reviews").length;
+  const before = inboxReads();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    items = [row(3)];
+    act(() => window.dispatchEvent(new Event("focus")));
+    await findRow(3);
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(requests).toEqual([{ definition }, { definition }]);
+    clock.mockReturnValue(1001);
+    items = [row(4)];
+    act(() => window.dispatchEvent(new Event("focus")));
+    await findRow(4);
+    expect(requests).toHaveLength(3);
+    expect(inboxReads()).toBe(before);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("returning after garbage collection reloads the remembered pages before restoring the row", async () => {
+  // Let the inactive Items query's normal GC callback run while the review is open.
+  const schedule = globalThis.setTimeout;
+  const timer = vi
+    .spyOn(globalThis, "setTimeout")
+    .mockImplementation((fn, ms, ...args) => schedule(fn, ms === 30 * 60_000 ? 0 : ms, ...args));
+  try {
+    mount();
+    await findRow(1);
+    fireEvent.click(button("Load more"));
+    const last = await findRow(4);
+    screen.getByRole("main").scrollTop = 320;
+    fireEvent.click(last);
+    const back = await screen.findByRole("link", { name: "Back to items" });
+    await waitFor(() => expect(client.getQueriesData({ queryKey: ["items"] })).toHaveLength(0));
+    requests.length = 0;
+    fireEvent.click(back);
+    const restored = await findRow(4);
+    await waitFor(() => expect(document.activeElement).toBe(restored));
+    expect(screen.getByRole("main").scrollTop).toBe(320);
+    expect(requests).toEqual([{ definition }, { definition, cursor }]);
+  } finally {
+    timer.mockRestore();
+  }
 });

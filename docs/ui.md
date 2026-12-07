@@ -138,8 +138,10 @@ differs from a principle, that rule describes today's code and stays until an is
   disabled and titled "Widen the diff pane for Split". Resize handles: 8 px hit area, a 1 px
   `--border-1` line that turns 3 px `--border-strong` on hover, focus and drag; double-click or Enter
   resets.
-- Full-page views (inbox at `/`, Settings and its pages Integrations and the theme sample,
-  Devices): one centred column, `max-width: 760px`, 20 px side padding, 32 px top, 80 px bottom.
+- Full-page views (inbox at `/`, Items at `/items`, Settings and its pages Integrations and the
+  theme sample, Devices) use one centred column, `max-width: 760px`, 20 px side padding, 32 px top
+  and 80 px bottom.
+- A review opened from Items shows "Back to items" beside the wordmark on desktop and tablet.
 - Reading column (`.em-reading-column`): View → Reading width offers Narrow 56ch (the default for
   a browser with nothing stored), Comfortable 1024 px and Wide 1248 px. A stored layout keeps its
   width. A layout saved without a valid width reads as Comfortable. From 768 px a 56 px left
@@ -233,8 +235,9 @@ Colour (`styles/colors.css`; Tailwind names in `styles/theme.css`: `--bg-surface
 
 - Inbox rows show a 14 px tag icon and tag names after the branch in its meta colour. The branch
   ellipsizes first. Compact rows and phones show the first name and +N. The full inbox page shows
-  up to three names separated by ·, then +N. Edit tags… opens a 320 px Dialog in the menu's place
-  or a bottom Sheet on the phone. Save tags uses the neutral primary button.
+  up to three names separated by ·, then +N. Each name links to Items filtered by that tag.
+  +N opens a menu of links to the remaining tags. Edit tags… opens a 320 px Dialog in the menu's
+  place or a bottom Sheet on the phone. Save tags uses the neutral primary button.
 
 Build with `components/ui/`: Button, IconButton, Tabs, SegmentedControl, Select, TextField,
 Textarea, Checkbox, RadioGroup, Menu, Dialog, Sheet, Tooltip, Toast, Banner, Kbd, Icon,
@@ -437,8 +440,9 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 
 Below 768 px; check at 390×844.
 
-- One pane at a time. The top bar has "‹ Inbox" on a review or the wordmark elsewhere, and the ⋯
-  More menu on the right; its height is `--topbar-h` plus the top safe area.
+- One pane at a time. The top bar shows "‹ Items" on a review opened from Items, "‹ Inbox" on other
+  reviews and the wordmark elsewhere. The bar is `--topbar-h` plus the top safe area, with the ⋯
+  More menu on the right.
 - Bottom tabs on a review only: Writeup, Files N/M, Docs, Comments, Diff, each hidden when empty
   except Comments; 48 px tall (`--tab-touch`), an 18 px icon over an 11 px label. Comments shows
   "unsent / not resolved / all", filled with accent while anything is unsent.
@@ -456,9 +460,9 @@ Below 768 px; check at 390×844.
 - The More menu holds what desktop bars hold. Update items come first when an update waits. On a
   review: on the Diff tab the file list, then Refresh, Search reviews and commands, Copy link,
   Comment on review, Download, text sizes, Changes, Long lines, on the Diff tab Agent notes, then Inbox,
-  Devices, Settings. Elsewhere: Refresh, Search, Devices, Settings, Pair a device. Every desktop
-  action has a phone place, except Panes, Reading width, Split or Unified, resize handles, inbox
-  collapse, the pin drag grip and Review details. The phone header shows the review details.
+  Items, Devices, Settings. Elsewhere: Refresh, Search, Items, Devices, Settings, Pair a device. Every
+  desktop action has a phone place, except Panes, Reading width, Split or Unified, resize handles,
+  inbox collapse, the pin drag grip and Review details. The phone header shows the review details.
 - Diffs are always Unified; long lines follow Scroll or Wrap; a path truncates from its start and
   keeps the file name.
 - In a diff, swipe from a line number to scroll or tap it to comment on that line. To comment on

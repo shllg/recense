@@ -1,42 +1,30 @@
-import { DoneQuery, ItemQueryDefinition, type ItemTag, LIMITS } from "@recense/contract";
+import type { ItemQueryDefinition, ItemTag } from "@recense/contract";
 import type { HistoryState } from "@tanstack/react-router";
 
 export const allItems: ItemQueryDefinition = { version: 1, sort: "updated", limit: null };
 
-export type ItemsSearch = { items?: string; search?: string };
+export type ItemsSearch = { items?: string; search?: string | null };
 export function validateItemsSearch(input: Record<string, unknown>): ItemsSearch {
+  const { search } = input;
   return {
     // Preserve the distinction between an absent view and a specified, unknown view.
     items: input.items === undefined || typeof input.items === "string" ? input.items : "unknown",
-    search: DoneQuery.shape.q.safeParse(input.search).data,
+    search:
+      search === undefined
+        ? undefined
+        : typeof search === "string" || typeof search === "number" || typeof search === "boolean"
+          ? String(search)
+          : null,
   };
 }
 
-export function encodeItemFilters(definition: ItemQueryDefinition) {
-  const valid = ItemQueryDefinition.parse(definition);
-  if (!valid.where && valid.sort === "updated" && valid.limit === null) return "";
-  const bytes = new TextEncoder().encode(JSON.stringify(valid));
+export function encodeItemFilters({ version, where, sort, limit }: ItemQueryDefinition) {
+  if (!where && sort === "updated" && limit === null) return "";
+  const bytes = new TextEncoder().encode(JSON.stringify({ version, where, sort, limit }));
   return `filters=${btoa(String.fromCharCode(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "")}`;
-}
-
-export function decodeItemFilters(hash: string): ItemQueryDefinition | null {
-  if (!hash) return allItems;
-  const prefix = "filters=";
-  if (!hash.startsWith(prefix) || hash.length > prefix.length + Math.ceil((LIMITS.itemQueryBytes * 4) / 3)) return null;
-  const encoded = hash.slice(prefix.length);
-  if (!/^[a-zA-Z0-9_-]+$/.test(encoded)) return null;
-  try {
-    const bytes = Uint8Array.from(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")), (char) =>
-      char.charCodeAt(0),
-    );
-    const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return ItemQueryDefinition.safeParse(JSON.parse(json)).data ?? null;
-  } catch {
-    return null;
-  }
 }
 
 function itemsTagDestination(tagId: string) {

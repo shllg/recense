@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type ItemQueryNode, type ItemQueryRequest, ItemQueryResult } from "@recense/contract";
 import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { queryItems } from "../../db/repo/items.ts";
+import { createItemQuery } from "../../db/repo/items.ts";
 import { instances, reviewGroups, tags } from "../../db/schema.ts";
 import { testDb } from "../../db/test-support.ts";
 import { emitBench } from "../bench-support.ts";
@@ -88,9 +88,12 @@ test("item queries over a large hub", async () => {
       const elapsedMs = [];
       for (let run = 0; run < 3; run++) {
         const start = performance.now();
-        const result = await f.db.read((q) =>
-          queryItems(f.ownerId, q, request, { now, approvedActiveHours: 12, approvedActiveLimit: 5 }),
-        );
+        // Each run measures a cold evaluation.
+        const result = await createItemQuery(f.db)(f.ownerId, request, async () => ({
+          now,
+          approvedActiveHours: 12,
+          approvedActiveLimit: 5,
+        }));
         elapsedMs.push(Math.round((performance.now() - start) * 100) / 100);
         expect(ItemQueryResult.parse(result).total).toBe(expected);
       }

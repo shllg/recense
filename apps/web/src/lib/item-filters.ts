@@ -1,4 +1,22 @@
-import { ItemKindKey, type ItemQueryDefinition, type ItemQueryNode } from "@recense/contract";
+import { ItemKindKey, ItemQueryDefinition, type ItemQueryNode, LIMITS } from "@recense/contract";
+import { allItems } from "./item-query-url.ts";
+
+export function decodeItemFilters(hash: string): ItemQueryDefinition | null {
+  if (!hash) return allItems;
+  const prefix = "filters=";
+  if (!hash.startsWith(prefix) || hash.length > prefix.length + Math.ceil((LIMITS.itemQueryBytes * 4) / 3)) return null;
+  const encoded = hash.slice(prefix.length);
+  if (!/^[a-zA-Z0-9_-]+$/.test(encoded)) return null;
+  try {
+    const bytes = Uint8Array.from(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")), (char) =>
+      char.charCodeAt(0),
+    );
+    const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return ItemQueryDefinition.safeParse(JSON.parse(json)).data ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export type ItemCondition = Extract<ItemQueryNode, { field: string }>;
 export type ItemField = ItemCondition["field"];

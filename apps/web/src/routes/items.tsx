@@ -1,22 +1,25 @@
-import { DoneQuery, ITEM_KINDS, type ItemQueryDefinition, LIMITS } from "@recense/contract";
+import { DoneQuery, ITEM_KINDS, type ItemQueryDefinition, ItemQueryRequest, LIMITS } from "@recense/contract";
 import { type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
-import { inboxQuery, itemsQuery, tagsQuery } from "../api/queries.ts";
+import { itemsQuery } from "../api/items.ts";
+import { inboxQuery, tagsQuery } from "../api/queries.ts";
 import { ReviewRow } from "../components/inbox/ReviewRow.tsx";
 import { RowMenuProvider } from "../components/inbox/RowMenu.tsx";
 import { ItemFilters } from "../components/items/ItemFilters.tsx";
-import { AppFrame } from "../components/layout/AppFrame.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { TextField } from "../components/ui/TextField.tsx";
 import { plural } from "../lib/count.ts";
-import { decodeItemFilters, encodeItemFilters } from "../lib/item-query-url.ts";
+import { decodeItemFilters } from "../lib/item-filters.ts";
+import { encodeItemFilters } from "../lib/item-query-url.ts";
 import { useLayout } from "../lib/layout.ts";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
-type Position = { top: number; row: string };
+type Position = { top: number; row: string; pages: number };
+// Limit automatic recovery to the largest bounded view (10,000 rows).
+const maxRestorePages = Math.ceil(LIMITS.itemQueryMaxItems / LIMITS.itemQueryPage);
 const positions = new WeakMap<QueryClient, Map<string, Position>>();
 
 function BrokenLink() {
@@ -84,10 +87,27 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
 
   useWakeTimer([first?.wakeAt], () => void client.invalidateQueries({ queryKey: ["items"] }));
+  const { refetch, fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
+  const pages = query.data?.pages.length ?? 0;
+  useEffect(() => {
+    let lastFocus = -Infinity;
+    function onFocus() {
+      const now = performance.now();
+      if (now - lastFocus < 1000) return;
+      lastFocus = now;
+      void refetch({ cancelRefetch: false });
+    }
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refetch]);
   useLayoutEffect(() => {
     if (!first || restored.current) return;
-    restored.current = true;
     const saved = positions.get(client)?.get(href);
+    if (saved && pages < Math.min(saved.pages, maxRestorePages) && hasNextPage) {
+      if (!isFetching && !isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
+      return;
+    }
+    restored.current = true;
     const scroller = list.current?.closest("main");
     if (scroller && saved) {
       scroller.scrollTop = saved.top;
@@ -95,14 +115,14 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
         .querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(saved.row)}"]`)
         ?.focus({ preventScroll: true });
     }
-  }, [client, first, href]);
+  }, [client, first, href, pages, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
   const remember = (row: string) => {
     let store = positions.get(client);
     if (!store) {
       store = new Map();
       positions.set(client, store);
     }
-    store.set(href, { top: list.current?.closest("main")?.scrollTop ?? 0, row });
+    store.set(href, { top: list.current?.closest("main")?.scrollTop ?? 0, row, pages });
   };
   if (broken) return <BrokenLink />;
   const change = (next: ItemQueryDefinition) =>
@@ -174,19 +194,18 @@ export function ItemsPage() {
   const location = useLocation();
   const { items, search } = useSearch({ from: "/items" });
   const definition = decodeItemFilters(location.hash);
+  const term = ItemQueryRequest.shape.search.safeParse(search);
   return (
-    <AppFrame>
-      <main className="relative min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-20">
-          <p className="text-12 font-medium text-fg-3">Items</p>
-          <h1 className="mb-4 text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">All</h1>
-          {definition && (items === undefined || items === "all") ? (
-            <ItemList definition={definition} search={search} href={location.href} />
-          ) : (
-            <BrokenLink />
-          )}
-        </div>
-      </main>
-    </AppFrame>
+    <main className="relative min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-20">
+        <p className="text-12 font-medium text-fg-3">Items</p>
+        <h1 className="mb-4 text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">All</h1>
+        {definition && term.success && (items === undefined || items === "all") ? (
+          <ItemList definition={definition} search={term.data} href={location.href} />
+        ) : (
+          <BrokenLink />
+        )}
+      </div>
+    </main>
   );
 }

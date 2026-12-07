@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import {
   InboxList,
   ItemKindList,
@@ -9,7 +10,7 @@ import {
   LIMITS,
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as t from "../../db/schema.ts";
 import { error, mailboxFixture } from "../mailbox/test-support.ts";
 
@@ -290,4 +291,139 @@ test("refuses malformed cursors, unknown syntax, excessive trees and oversized b
     413,
     "too_large",
   );
+});
+
+test("a direct-mode commit between tag selection and hydration never mixes the snapshots", async () => {
+  const binned = row();
+  await seed([binned]);
+  const tagId = await tag("marked");
+  await f.db.query((q) =>
+    q.insert(t.itemTags).values(
+      [binned.id, f.reviewId].map((itemId) => ({
+        ownerId: f.ownerId,
+        itemId,
+        tagId,
+        addedBy: "agent" as const,
+      })),
+    ),
+  );
+  const writer = new DatabaseSync(f.file);
+  const remove = writer.prepare("DELETE FROM item_tags WHERE owner_id = ? AND item_id = ?");
+  const bin = writer.prepare("UPDATE reviews SET binned_at = ? WHERE owner_id = ? AND id = ?");
+  const prepare = DatabaseSync.prototype.prepare;
+  let committed = false;
+  const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, statement) {
+    // The filter has read the assignments and is about to check their tag still exists.
+    if (!committed && statement.includes('from "tags"')) {
+      writer.exec("BEGIN IMMEDIATE");
+      remove.run(f.ownerId, f.reviewId);
+      bin.run(f.deps.now(), f.ownerId, binned.id);
+      writer.exec("COMMIT");
+      committed = true;
+    }
+    return prepare.call(this, statement);
+  });
+  const marked = withFilter(condition("tag", tagId));
+  try {
+    const before = await list(marked);
+    expect(committed).toBe(true);
+    expect(ids(before).sort()).toEqual([f.reviewId, binned.id].sort());
+    for (const item of before.items) expect(item.tags).toEqual([{ id: tagId, name: "marked" }]);
+    expect(await list(marked)).toMatchObject({ total: 0, items: [] });
+  } finally {
+    spy.mockRestore();
+    writer.close();
+  }
+});
+
+test("plain reads and concurrent item queries proceed around an open snapshot", async () => {
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const current = vi.fn();
+  const held = f.db.readSnapshot(async (q) => {
+    const readTitle = () =>
+      q
+        .select({ title: t.reviews.title })
+        .from(t.reviews)
+        .where(and(eq(t.reviews.ownerId, f.ownerId), eq(t.reviews.id, f.reviewId)))
+        .get();
+    const before = await readTitle();
+    started.resolve();
+    await resume.promise;
+    expect(await readTitle()).toEqual(before);
+  }, current);
+  await started.promise;
+  const pages = Promise.all([list(), list()]);
+  try {
+    await f.db.transaction(
+      async (q) => {
+        await q
+          .update(t.reviews)
+          .set({ title: "After commit" })
+          .where(and(eq(t.reviews.ownerId, f.ownerId), eq(t.reviews.id, f.reviewId)));
+      },
+      { offThread: true },
+    );
+    expect((await f.review())?.title).toBe("After commit");
+  } finally {
+    resume.resolve();
+    await held;
+  }
+  expect(current).not.toHaveBeenCalled();
+  for (const page of await pages) expect(page.items[0]?.title).toBe("After commit");
+});
+
+test("pages share one owner-scoped evaluation until a write changes the database", async () => {
+  const rows = Array.from({ length: LIMITS.itemQueryPage + 1 }, (_, i) => row({ project: "Paged", updatedAt: i }));
+  await seed(rows);
+  await seed([row({ project: "Paged", ownerId: f.otherOwnerId })]);
+  const filter = withFilter(condition("project", "Paged"));
+  const spy = vi.spyOn(DatabaseSync.prototype, "prepare");
+  // The unpaged candidate scan reads creation time for both sort orders. Row hydration selects by id.
+  const scans = () =>
+    spy.mock.calls.filter(
+      ([statement]) =>
+        statement.includes('from "reviews" inner join "revisions"') &&
+        statement.includes('"created_at"') &&
+        !statement.includes('"reviews"."id" in ('),
+    ).length;
+  try {
+    const first = await list(filter);
+    expect(scans()).toBe(1);
+    const cursor = first.nextCursor ?? undefined;
+    expect(cursor).toBeTruthy();
+    const second = await list(filter, { cursor });
+    expect(second.total).toBe(rows.length);
+    const [lastItem] = second.items;
+    if (!lastItem) throw new Error("Missing second page item");
+    expect(scans()).toBe(1);
+    const foreign = await f.request("/items/query", "POST", { definition: filter }, "foreign");
+    expect(ItemQueryResult.parse(await foreign.json()).total).toBe(1);
+    expect(scans()).toBe(2);
+    await f.db.query((q) =>
+      q
+        .update(t.reviews)
+        .set({ project: "Elsewhere" })
+        .where(and(eq(t.reviews.ownerId, f.ownerId), eq(t.reviews.id, lastItem.id))),
+    );
+    expect(await list(filter, { cursor })).toMatchObject({ total: rows.length - 1, items: [] });
+    expect(scans()).toBe(3);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("a filtered-out wake takes the last active place from a listed approval", async () => {
+  const now = f.deps.now();
+  const wake = now + 3000;
+  // The fixture already holds one open, awake review.
+  await seed(Array.from({ length: LIMITS.inboxItems - 2 }, () => row()));
+  await seed([
+    row({ snoozedAt: now, snoozedUntil: wake }),
+    row({ state: "approved", approvedAt: now, project: "Signed" }),
+  ]);
+  const filter = withFilter(condition("project", "Signed"));
+  expect(await list(filter)).toMatchObject({ items: [{ list: "active" }], nextChangeAt: new Date(wake).toISOString() });
+  f.advance(wake - now);
+  expect(await list(filter)).toMatchObject({ items: [{ list: "done" }], nextChangeAt: null });
 });

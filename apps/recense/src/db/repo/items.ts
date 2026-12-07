@@ -26,7 +26,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
-import type { Queries } from "../client.ts";
+import type { Db, Queries } from "../client.ts";
 import {
   agentWaiters,
   comments,
@@ -157,7 +157,7 @@ function approvalEnd(review: ReviewTiming, groupId: string | null, context: Item
 }
 
 /** Hydrate the selected ids in caller order, using one grouped query per count. */
-export async function inboxRows(ownerId: string, q: Queries, ids: string[], context: ItemRowContext) {
+export async function inboxRows(ownerId: string, q: Queries, ids: string[], context: ItemRowContext, where?: SQL) {
   if (!ids.length) return { items: [], answeredIds: new Set<string>() };
   const rows = await q
     .select({
@@ -181,7 +181,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
       and(eq(reviewGroupMembers.ownerId, ownerId), eq(reviewGroupMembers.reviewId, reviews.id)),
     )
     .leftJoin(reviewPins, and(eq(reviewPins.ownerId, ownerId), eq(reviewPins.reviewId, reviews.id)))
-    .where(and(eq(reviews.ownerId, ownerId), inArray(reviews.id, ids)));
+    .where(and(eq(reviews.ownerId, ownerId), inArray(reviews.id, ids), where));
   const tags = await listItemTags(ownerId, q, ids);
   const drafts = await q
     .select({ id: comments.reviewId, count: count() })
@@ -311,6 +311,8 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
   return { items, answeredIds: new Set(pickedUp.keys()) };
 }
 
+const listedItem = and(isNull(reviews.binnedAt), isNull(reviews.movedToUrl));
+
 function candidates(ownerId: string, q: Queries) {
   return q
     .select({
@@ -336,7 +338,7 @@ function candidates(ownerId: string, q: Queries) {
       reviewGroupMembers,
       and(eq(reviewGroupMembers.ownerId, ownerId), eq(reviewGroupMembers.reviewId, reviews.id)),
     )
-    .where(and(eq(reviews.ownerId, ownerId), isNull(reviews.binnedAt), isNull(reviews.movedToUrl)))
+    .where(and(eq(reviews.ownerId, ownerId), listedItem))
     .all();
 }
 
@@ -386,13 +388,12 @@ function prepareFilter(where?: ItemQueryNode) {
   return { refs, tagsByItem, matches };
 }
 
-export async function queryItems(
-  ownerId: string,
-  q: Queries,
-  request: ItemQueryRequest,
-  options: Pick<ItemRowContext, "now" | "approvedActiveHours" | "agentWaiting"> & { approvedActiveLimit: number },
-): Promise<ItemQueryResult> {
-  const { definition, cursor, search } = request;
+type ItemOptions = Pick<ItemRowContext, "now" | "approvedActiveHours" | "agentWaiting"> & {
+  approvedActiveLimit: number;
+};
+
+async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequest, options: ItemOptions) {
+  const { definition, search } = request;
   const { refs, tagsByItem, matches } = prepareFilter(definition.where);
   const rows = await candidates(ownerId, q);
   const machines = new Map<string, Candidate["origin"]>();
@@ -434,40 +435,113 @@ export async function queryItems(
   if (search) selected = selected.filter(createItemFilter(search));
 
   const { now, approvedActiveHours, approvedActiveLimit } = options;
-  const activeApprovals = selected.some((row) => row.groupId === null && row.state === "approved")
-    ? await inboxSelection(ownerId, q, now).activeApprovals(approvedActiveHours, approvedActiveLimit)
-    : [];
-  const context = { ...options, activeApprovedIds: new Set(activeApprovals.map((row) => row.id)) };
+  const activeApprovedIds = new Set<string>();
   let nextChange = Infinity;
+  if (selected.some((row) => row.groupId === null && row.state === "approved")) {
+    const selection = inboxSelection(ownerId, q, now);
+    for (const row of await selection.activeApprovals(approvedActiveHours, approvedActiveLimit))
+      activeApprovedIds.add(row.id);
+    // A waking open item occupies an approval place even when the filter hides it.
+    const [nextWake] = await selection.select(
+      and(
+        isNull(reviewGroupMembers.groupId),
+        eq(reviews.state, "open"),
+        isNotNull(reviews.snoozedAt),
+        gt(reviews.snoozedUntil, now),
+      ),
+      [asc(reviews.snoozedUntil)],
+      1,
+    );
+    nextChange = nextWake?.snoozedUntil ?? Infinity;
+  }
+  const context = { ...options, activeApprovedIds };
   for (const row of selected) {
     const end =
       row.state === "open" && snoozeInEffect(row, now) ? row.snoozedUntil : approvalEnd(row, row.groupId, context);
     if (end !== null) nextChange = Math.min(nextChange, end);
   }
 
+  return {
+    sorted: selected.map((row) => ({ id: row.id, at: row[time] })),
+    activeApprovedIds,
+    evaluatedAt: now,
+    nextChange,
+    machines: [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+    projects: [...projects].sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+type Evaluation = Awaited<ReturnType<typeof evaluateItems>>;
+
+async function itemPage(
+  ownerId: string,
+  q: Queries,
+  evaluation: Evaluation,
+  options: ItemOptions,
+  cursor?: string,
+): Promise<ItemQueryResult> {
+  const { sorted, activeApprovedIds, nextChange, machines, projects } = evaluation;
   let start = 0;
   if (cursor) {
     const separator = cursor.indexOf(".");
     const at = Number(cursor.slice(0, separator));
     const id = cursor.slice(separator + 1);
-    const index = selected.findIndex((row) => row[time] < at || (row[time] === at && row.id > id));
-    start = index < 0 ? selected.length : index;
+    // First row strictly after the cursor in descending time, ascending id order.
+    let end = sorted.length;
+    while (start < end) {
+      const mid = Math.floor((start + end) / 2);
+      const row = sorted[mid];
+      if (!row || row.at < at || (row.at === at && row.id > id)) end = mid;
+      else start = mid + 1;
+    }
   }
-  const page = selected.slice(start, start + LIMITS.itemQueryPage);
+  const page = sorted.slice(start, start + LIMITS.itemQueryPage);
   const last = page.at(-1);
   const { items } = await inboxRows(
     ownerId,
     q,
     page.map((row) => row.id),
-    context,
+    { ...options, activeApprovedIds },
+    listedItem,
   );
   return {
     items,
-    total: selected.length,
-    nextCursor: last && start + page.length < selected.length ? `${last[time]}.${last.id}` : null,
+    total: sorted.length,
+    nextCursor: last && start + page.length < sorted.length ? `${last.at}.${last.id}` : null,
     nextChangeAt: Number.isFinite(nextChange) ? new Date(nextChange).toISOString() : null,
-    serverTime: new Date(now).toISOString(),
-    machines: [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-    projects: [...projects].sort((a, b) => a.localeCompare(b)),
+    serverTime: new Date(options.now).toISOString(),
+    machines,
+    projects,
+  };
+}
+
+/** Cache the selection only. Each page hydrates its own counts and live waiter state. */
+export function createItemQuery(db: Db) {
+  const cache = new Map<string, Evaluation>();
+  return async (ownerId: string, request: ItemQueryRequest, getOptions: (q: Queries) => Promise<ItemOptions>) => {
+    const { page } = await db.readSnapshot(
+      async (q, version) => {
+        const options = await getOptions(q);
+        const key = JSON.stringify([
+          version,
+          ownerId,
+          request.definition,
+          request.search,
+          options.approvedActiveHours,
+          options.approvedActiveLimit,
+        ]);
+        let evaluation = cache.get(key);
+        if (!evaluation || options.now < evaluation.evaluatedAt || options.now >= evaluation.nextChange)
+          evaluation = await evaluateItems(ownerId, q, request, options);
+        return { key, evaluation, page: await itemPage(ownerId, q, evaluation, options, request.cursor) };
+      },
+      ({ key, evaluation }) => {
+        cache.delete(key);
+        cache.set(key, evaluation);
+        const oldest = cache.keys().next();
+        if (cache.size > 4 && !oldest.done) cache.delete(oldest.value);
+      },
+    );
+    return page;
   };
 }
