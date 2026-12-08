@@ -1,4 +1,5 @@
 import {
+  BUILT_IN_VIEWS,
   type InboxItem,
   type KeySetting,
   KeysSetting,
@@ -14,6 +15,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { adjacentInboxItem, inboxSections, inboxSequence } from "./lib/inbox-list.ts";
+import { matchesItemQuery } from "./lib/item-views.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { shortcutGroups, shortcutLabels } from "./lib/shortcuts.ts";
 import {
@@ -288,10 +290,16 @@ test("shared inbox sections preserve filters, expiry, Done sorting, expansion an
   const order = (options: Parameters<typeof inboxSections>[2]) =>
     inboxSequence(inboxSections(list, now, options)).map((item) => item.id);
   expect(order({})).toEqual(["active", "pub", "waiting-pub"]);
-  expect(order({ kind: "review" })).toEqual(["active", "waiting-pub"]);
-  expect(order({ kind: "publish" })).toEqual(["pub", "waiting-pub"]);
-  expect(order({ project: "One" })).toEqual(["active"]);
-  expect(order({ machine: "absent" })).toEqual([]);
+  expect(order({ matches: (row) => matchesItemQuery(row, BUILT_IN_VIEWS[1].definition.where) })).toEqual([
+    "active",
+    "waiting-pub",
+  ]);
+  expect(order({ matches: (row) => matchesItemQuery(row, BUILT_IN_VIEWS[2].definition.where) })).toEqual([
+    "pub",
+    "waiting-pub",
+  ]);
+  expect(order({ filter: "One" })).toEqual(["active"]);
+  expect(order({ filter: "absent" })).toEqual([]);
   expect(order({ filter: "NEEDLE" })).toEqual(["snoozed", "expired", "done-a", "done-b"]);
   expect(order({ open: { snoozed: true, done: true } })).toEqual([
     "active",
@@ -321,15 +329,19 @@ test.each([false, true])("j/k navigate the rendered inbox sequence (collapsed=%s
   expect(history.location.pathname).toBe(`/r/${ids[0]}`);
   expect(press("k").defaultPrevented).toBe(false);
 });
-test.each(["j", "k"])("%s starts at the edge when the current review is outside the stored Kind", async (key) => {
-  localStorage.setItem("recense:inbox-kind", "publish");
-  layoutStore.update({ inboxCollapsed: true });
-  mount();
-  await ready();
-  press(key);
-  await screen.findByRole("heading", { name: "Review 3", level: 1 });
-});
-test("inbox j/k focus row links, skip moved rows and scroll; f cycles and persists Kind", async () => {
+test.each(["j", "k"])(
+  "%s opens the shown rail row even when its section was folded in the stored view",
+  async (key) => {
+    localStorage.setItem("recense:inbox-view", "pubs");
+    inbox[2] = { ...(inbox[2] as InboxItem), list: "done" };
+    layoutStore.update({ inboxCollapsed: true });
+    mount();
+    await ready();
+    press(key);
+    await screen.findByRole("heading", { name: "Review 3", level: 1 });
+  },
+);
+test("inbox j/k focus row links, skip moved rows and scroll; f opens the checked view menu", async () => {
   inbox[1] = { ...(inbox[1] as InboxItem), movedTo: "https://example.com/review" };
   const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
   const history = mount("/");
@@ -346,22 +358,17 @@ test("inbox j/k focus row links, skip moved rows and scroll; f cycles and persis
   expect(document.activeElement).toBe(last);
   expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
   expect(history.location.pathname).toBe("/");
-  const kind = within(screen.getByRole("radiogroup", { name: "Kind" }));
-  for (const [label, value] of [
-    ["Reviews", "review"],
-    ["Pubs", "publish"],
-    ["All", null],
-  ]) {
-    press("f");
-    expect(kind.getByRole("radio", { name: label ?? "" }).getAttribute("aria-checked")).toBe("true");
-    expect(localStorage.getItem("recense:inbox-kind")).toBe(value);
-  }
+  press("f");
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getByRole("menuitemradio", { name: "All", checked: true })).toBeTruthy();
+  fireEvent.click(menu.getByRole("menuitemradio", { name: "Reviews" }));
+  expect(localStorage.getItem("recense:inbox-view")).toBe("reviews");
 });
 test("mounted inbox j follows its text filter into the Done section", async () => {
   inbox[2] = { ...(inbox[2] as InboxItem), list: "done" };
   mount();
   await ready();
-  const input = screen.getByRole("textbox", { name: "Filter reviews" });
+  const input = screen.getByRole("textbox", { name: "Search items" });
   fireEvent.change(input, { target: { value: "Review 3" } });
   press("j");
   await screen.findByRole("heading", { name: "Review 3", level: 1 });
@@ -373,7 +380,7 @@ test.each(["inbox", "open", "collapsed", "tablet"])("/ focuses the inbox field (
   if (mode === "inbox") await screen.findByRole("link", { name: /Review 1/ });
   else await ready();
   press("/");
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Filter reviews" })));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Search items" })));
   if (mode === "tablet") expect(screen.getByRole("dialog", { name: "Inbox" })).toBeTruthy();
 });
 test("u returns to the inbox and declines on the inbox", async () => {
@@ -1277,7 +1284,7 @@ test("the Paragraphs shortcut list follows the current comment binding", async (
     expect(commentKey.querySelector("kbd")?.textContent).toBe(value ?? undefined);
   }
 });
-test.each(["Instructions", "Filter reviews", "Comment"])("letters and ? keep typing in %s", async (name) => {
+test.each(["Instructions", "Search items", "Comment"])("letters and ? keep typing in %s", async (name) => {
   const history = mount();
   await ready();
   if (name === "Instructions") press("s");

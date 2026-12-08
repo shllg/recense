@@ -1,3 +1,5 @@
+import { BUILT_IN_VIEWS, type InboxItem, type ItemView } from "@recense/contract";
+import { useQuery } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -8,17 +10,30 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { viewsQuery } from "../api/queries.ts";
+import { matchesItemQuery } from "./item-views.ts";
+
+const storageKey = "recense:inbox-view";
+export function readInboxViewKey() {
+  try {
+    const key = localStorage.getItem(storageKey);
+    if (key !== null) return key;
+    const kind = localStorage.getItem("recense:inbox-kind");
+    if (kind === "review") return "reviews";
+    if (kind === "publish") return "pubs";
+  } catch {}
+  return "all";
+}
 
 export type InboxSurface = "page" | "pane" | "sheet";
 type InboxView = {
   filter: string;
-  machine: string;
-  project: string;
+  viewKey: string;
   open: Readonly<Record<string, boolean>>;
 };
 
 export function createInboxView() {
-  let view: InboxView = { filter: "", machine: "", project: "", open: {} };
+  let view: InboxView = { filter: "", viewKey: readInboxViewKey(), open: {} };
   const listeners = new Set<() => void>();
   const scroll = new Map<InboxSurface, number>();
   return {
@@ -30,7 +45,13 @@ export function createInboxView() {
     },
     snapshot: () => view,
     update(patch: Partial<InboxView> | ((view: InboxView) => Partial<InboxView>)) {
-      view = { ...view, ...(typeof patch === "function" ? patch(view) : patch) };
+      const next = typeof patch === "function" ? patch(view) : patch;
+      view = { ...view, ...next };
+      if (next.viewKey !== undefined) {
+        try {
+          localStorage.setItem(storageKey, next.viewKey);
+        } catch {}
+      }
       for (const listener of listeners) listener();
     },
     scrollOf: (surface: InboxSurface) => scroll.get(surface) ?? 0,
@@ -55,8 +76,12 @@ function useInboxViewStore() {
 
 export function useInboxView() {
   const store = useInboxViewStore();
-  const view = useSyncExternalStore(store.subscribe, store.snapshot);
-  return [view, store.update] as const;
+  const state = useSyncExternalStore(store.subscribe, store.snapshot);
+  const query = useQuery(viewsQuery());
+  const views: readonly ItemView[] = query.data?.views ?? BUILT_IN_VIEWS;
+  const view: ItemView = views.find(({ key }) => key === state.viewKey) ?? BUILT_IN_VIEWS[0];
+  const matches = view.key === "all" ? undefined : (item: InboxItem) => matchesItemQuery(item, view.definition.where);
+  return { ...state, views, view, matches, updateView: store.update };
 }
 
 export function useInboxScroll(surface: InboxSurface, scroller: () => HTMLElement | null | undefined, ready: boolean) {

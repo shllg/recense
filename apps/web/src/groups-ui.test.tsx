@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
+import { chooseInboxView } from "./test/inbox-view.ts";
 
 const alpha = { id: "11111111-1111-4111-8111-111111111111", name: "Alpha" };
 const beta = { id: "22222222-2222-4222-8222-222222222222", name: "Beta" };
@@ -229,10 +230,10 @@ test("deleting a group from the keyboard returns focus to inbox search after the
   fireEvent.keyUp(confirm, { key: "Enter" });
   await waitFor(() => expect(screen.queryByRole("region", { name: "Alpha" })).toBeNull());
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Filter reviews" })));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Search items" })));
 });
 
-test("search, Kind, machine and project filters apply inside group sections", async () => {
+test("search temporarily opens matching groups inside the chosen view", async () => {
   items = [
     item(1, { title: "Needle review", project: "One", groupId: alpha.id }),
     item(2, {
@@ -245,20 +246,15 @@ test("search, Kind, machine and project filters apply inside group sections", as
   ];
   mount();
   await screen.findByRole("region", { name: "Alpha" });
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Needle" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Needle" } });
   const section = within(screen.getByRole("region", { name: "Alpha" }));
   expect(section.getAllByRole("link")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("radio", { name: "Pubs" }));
+  await chooseInboxView("Pubs");
+  expect(section.queryByText("Needle pub")).toBeNull();
+  fireEvent.click(section.getByRole("button", { name: "Alpha 1" }));
   expect(section.queryByText("Needle review")).toBeNull();
   expect(section.getByText("Needle pub")).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "All" }));
-  fireEvent.change(screen.getByRole("combobox", { name: "Machine" }), { target: { value: beta.id } });
-  expect(section.queryByText("Needle review")).toBeNull();
-  fireEvent.change(screen.getByRole("combobox", { name: "Machine" }), { target: { value: "" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "One" } });
-  expect(section.getByText("Needle review")).toBeTruthy();
-  expect(section.queryByText("Needle pub")).toBeNull();
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Absent" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Absent" } });
   expect(screen.queryByRole("region", { name: "Alpha" })).toBeNull();
   expect(screen.getByRole("region", { name: "Beta" })).toBeTruthy();
 });
@@ -333,7 +329,7 @@ test.each(["<img src=x onerror=alert(1)>", "مشروع جديد"])("group names 
   expect(dialog.querySelector("img")).toBeNull();
 });
 
-test("collapsed rail follows section order, regardless of group collapse or Kind filter", async () => {
+test("collapsed rail follows the selected view and includes folded groups", async () => {
   localStorage.setItem("recense:inbox-kind", "review");
   layoutStore.update({ inboxCollapsed: true });
   items[2] = item(3, { groupId: beta.id, kind: "publish" });
@@ -341,10 +337,10 @@ test("collapsed rail follows section order, regardless of group collapse or Kind
   const rail = within(await screen.findByRole("complementary", { name: "Inbox" }));
   await waitFor(() => expect(rail.getAllByRole("link")).toHaveLength(5));
   expect(rail.getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual([
+    "Open items",
     "Item 1",
     "Item 2",
     "Needs you: Item 4",
-    "Item 3",
     "Item 5",
   ]);
 });

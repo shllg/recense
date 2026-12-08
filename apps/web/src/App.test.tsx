@@ -1,5 +1,14 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
-import type { FileView, InboxItem, RenderedBlock, RevisionView, Target, ThreadView } from "@recense/contract";
+
+import {
+  BUILT_IN_VIEWS,
+  type FileView,
+  type InboxItem,
+  type RenderedBlock,
+  type RevisionView,
+  type Target,
+  type ThreadView,
+} from "@recense/contract";
 import { focusManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -17,6 +26,7 @@ import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.t
 import { loadReadingPosition, readingPositionKey } from "./lib/reading-position.ts";
 import { validateReviewSearch } from "./router.tsx";
 import { Events } from "./test/events.ts";
+import { chooseInboxView } from "./test/inbox-view.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const item: InboxItem = {
@@ -152,6 +162,7 @@ beforeEach(() => {
     }),
   );
   fetchMock = vi.fn(async (path: string) => {
+    if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
     if (path === "/api/v1/session") return new Response(null, { status: 204 });
     if (path === "/api/v1/done") return Response.json({ items: [], total: 0, more: false, machines: [], projects: [] });
     if (path === "/api/v1/reviews")
@@ -369,6 +380,7 @@ afterEach(async () => {
   cleanup();
   try {
     localStorage.removeItem("recense:inbox-kind");
+    localStorage.removeItem("recense:inbox-view");
   } catch {
     // A test that stubs storage as unavailable has nothing to clear.
   }
@@ -997,7 +1009,7 @@ test("an arrival hidden by a filter consumes its highlight before the filter is 
   const arrival = { ...item, id: "22222222-2222-4222-8222-222222222222", title: "Hidden arrival" };
   const { container } = mount();
   await screen.findByText(item.title);
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: item.title } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: item.title } });
   vi.useFakeTimers();
   try {
     await act(async () => {
@@ -1016,7 +1028,7 @@ test("an arrival hidden by a filter consumes its highlight before the filter is 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
-    fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "" } });
     expect(screen.getByText(arrival.title)).toBeTruthy();
     expect(container.querySelector(".em-inbox-new")).toBeNull();
   } finally {
@@ -1081,8 +1093,8 @@ test.each([false, true])(
       await items(initial);
       await items([...initial, arrival]);
       expect(container.querySelector(".em-inbox-new")).toBeNull();
-      fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "nothing" } });
-      fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "nothing" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "" } });
       expect(container.querySelector(".em-inbox-new")).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -2293,98 +2305,18 @@ test.each(["Orchard", "<img src=x onerror=alert(1)>"])(
   },
 );
 
-test("project picker groups repository names, sorts them, filters and clears with text", async () => {
-  const shared = {
-    ...item,
-    id: "33333333-3333-4333-8333-333333333333",
-    title: "Shared project",
-    repo: "d".repeat(64),
-    project: "Orchard",
-  };
-  withInbox([
-    { ...item, project: "Orchard" },
-    { ...secondItem, project: "Atrium" },
-    shared,
-    { ...item, id: "44444444-4444-4444-8444-444444444444", title: "No project" },
-  ]);
-  mount();
-  const picker = await screen.findByRole("combobox", { name: "Project" });
-  expect(
-    within(picker)
-      .getAllByRole("option")
-      .map((option) => option.textContent),
-  ).toEqual(["All projects", "Atrium", "Orchard"]);
-  fireEvent.change(picker, { target: { value: "Orchard" } });
-  expect(screen.getByRole("link", { name: /Synthetic review/ })).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Shared project/ })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: /Another proposal/ })).toBeNull();
-  expect(screen.queryByRole("link", { name: /No project/ })).toBeNull();
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Atrium" } });
-  expect(screen.getByText("No reviews match this filter.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-  expect((picker as HTMLSelectElement).value).toBe("");
-  expect(within(screen.getByRole("list")).getAllByRole("link")).toHaveLength(4);
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "oRCHard" } });
-  expect(within(screen.getByRole("list")).getAllByRole("link")).toHaveLength(2);
-  expect(screen.queryByRole("link", { name: /Another proposal/ })).toBeNull();
-});
-
-test("a project selection is ignored when it disappears from the inbox", async () => {
+test("the inbox searches project names and has no machine or project pickers", async () => {
   withInbox([
     { ...item, project: "Orchard" },
     { ...secondItem, project: "Atrium" },
   ]);
   mount();
-  const picker = await screen.findByRole("combobox", { name: "Project" });
-  fireEvent.change(picker, { target: { value: "Orchard" } });
-  const items = [
-    { ...item, project: "Courtyard" },
-    { ...secondItem, project: "Atrium" },
-  ];
-  withInbox(items);
-  act(() =>
-    client.setQueryData<InboxData>(["inbox"], {
-      groups: [],
-      approvedActiveHours: 12,
-      approvedActiveLimit: 5,
-      serverTime: new Date().toISOString(),
-      receivedAt: Date.now(),
-      receivedMono: performance.now(),
-      items,
-    }),
-  );
-  await waitFor(() => expect((picker as HTMLSelectElement).value).toBe(""));
-  expect(screen.getByRole("link", { name: /Another proposal/ })).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Synthetic review/ })).toBeTruthy();
-});
-
-test("one named project plus a projectless review can be filtered by project", async () => {
-  withInbox([
-    { ...item, project: "Orchard" },
-    { ...secondItem, project: null },
-  ]);
-  mount();
-  const picker = await screen.findByRole("combobox", { name: "Project" });
-  expect(
-    within(picker)
-      .getAllByRole("option")
-      .map((option) => option.textContent),
-  ).toEqual(["All projects", "Orchard"]);
-  fireEvent.change(picker, { target: { value: "Orchard" } });
-  expect(screen.getByRole("link", { name: /Synthetic review/ })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: /Another proposal/ })).toBeNull();
-  fireEvent.change(picker, { target: { value: "" } });
-  expect(screen.getByRole("link", { name: /Another proposal/ })).toBeTruthy();
-});
-
-test.each([null, "Orchard"])("one distinct project (%s) omits the picker", async (project) => {
-  withInbox([
-    { ...item, project },
-    { ...secondItem, project },
-  ]);
-  mount();
-  await screen.findByRole("link", { name: /Synthetic review/ });
+  await screen.findByRole("link", { name: /Another proposal/ });
   expect(screen.queryByRole("combobox", { name: "Project" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Machine" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "oRCHard" } });
+  expect(screen.getByRole("link", { name: /Synthetic review/ })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Another proposal/ })).toBeNull();
 });
 
 test.each([1280, 900])(
@@ -2400,7 +2332,7 @@ test.each([1280, 900])(
     const row = await sidebar.findByRole("link", { name: /Synthetic review/ });
     expect(within(row).getByText("Orchard").getAttribute("dir")).toBe("auto");
     expect(sidebar.queryByRole("combobox", { name: "Project" })).toBeNull();
-    fireEvent.change(sidebar.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "atrium" } });
+    fireEvent.change(sidebar.getByRole("textbox", { name: "Search items" }), { target: { value: "atrium" } });
     expect(sidebar.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
     expect(sidebar.getByRole("link", { name: /Another proposal/ })).toBeTruthy();
   },
@@ -2443,7 +2375,7 @@ test.each(["SYNTHETIC", "MaIn", "wORKsHOP"])("text filter matches title, branch 
   withInbox([item, secondItem]);
   mount();
   await screen.findByRole("link", { name: /Another proposal/ });
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: filter } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: filter } });
   expect(screen.getByRole("link", { name: /Synthetic review/ })).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Another proposal/ })).toBeNull();
 });
@@ -2452,10 +2384,10 @@ test("no matches can be cleared and filtering preserves server order without cha
   withInbox([secondItem, item]);
   const { history } = mount();
   await screen.findByRole("link", { name: /Another proposal/ });
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "not present" } });
-  expect(screen.getByText("No reviews match this filter.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-  expect((screen.getByRole("textbox", { name: "Filter reviews" }) as HTMLInputElement).value).toBe("");
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "not present" } });
+  expect(screen.getByText("No items match your search.")).toBeTruthy();
+  fireEvent.click(screen.getByText("Clear search", { selector: "button" }));
+  expect((screen.getByRole("textbox", { name: "Search items" }) as HTMLInputElement).value).toBe("");
   expect(
     within(screen.getByRole("list"))
       .getAllByRole("link")
@@ -2464,28 +2396,67 @@ test("no matches can be cleared and filtering preserves server order without cha
   expect(history.location.search).toBe("");
 });
 
-test("machine Select appears for multiple origins, sorts names and combines with the text filter", async () => {
-  withInbox([item, secondItem]);
+test("the field exposes the view, search and items link in tab order", async () => {
+  withInbox([item]);
   mount();
-  const machine = await screen.findByRole("combobox", { name: "Machine" });
-  expect(machine.tagName).toBe("SELECT");
-  expect(
-    within(machine)
-      .getAllByRole("option")
-      .map((option) => option.textContent),
-  ).toEqual(["All machines", "Garden", "Workshop"]);
-  expect(screen.getByText("2 need you · 2 machines")).toBeTruthy();
-  fireEvent.change(machine, { target: { value: secondItem.origin.id } });
-  expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
-  expect(screen.getByRole("link", { name: /Another proposal/ })).toBeTruthy();
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "main" } });
-  expect(screen.getByText("No reviews match this filter.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-  expect(screen.getByRole("link", { name: /Synthetic review/ })).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Another proposal/ })).toBeTruthy();
+  await screen.findByRole("link", { name: /Synthetic review/ });
+  const button = screen.getByRole("button", { name: "Switch view, All" });
+  const input = screen.getByRole("textbox", { name: "Search items" });
+  const openItems = screen.getByRole("link", { name: "Open items" });
+  const field = screen.getByRole("group", { name: "Inbox view and search" });
+  const stops = () =>
+    [...field.querySelectorAll("button,input,a[href]")].filter((el) => !el.matches(":disabled,[tabindex='-1']"));
+  expect(stops()).toEqual([button, input, openItems]);
+  expect(openItems.getAttribute("href")).toBe("/items?items=all");
+  fireEvent.change(input, { target: { value: " Synthetic " } });
+  const clear = within(field).getByRole("button", { name: "Clear search" });
+  expect(stops()).toEqual([button, input, clear, openItems]);
+  expect(openItems.getAttribute("href")).toBe("/items?items=all&search=Synthetic");
+  fireEvent.keyDown(button, { key: "ArrowDown" });
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getAllByRole("menuitemradio").map((row) => row.textContent)).toEqual(["All", "Reviews", "Pubs"]);
+  expect(menu.getByRole("menuitemradio", { name: "All", checked: true })).toBeTruthy();
+  expect(menu.getByRole("menuitem", { name: "Open items" }).getAttribute("href")).toBe(openItems.getAttribute("href"));
+  fireEvent.click(menu.getByRole("menuitemradio", { name: "Reviews" }));
+  expect((input as HTMLInputElement).value).toBe("");
+  fireEvent.change(input, { target: { value: "x".repeat(201) } });
+  expect(openItems.getAttribute("href")).toBe("/items?items=reviews");
+  fireEvent.click(within(field).getByRole("button", { name: "Clear search" }));
+  expect(document.activeElement).toBe(input);
 });
 
-test("kind group filters every list, works with the text filter and clears with the rest", async () => {
+test("Open items in the tablet menu opens the view with its search and closes the inbox", async () => {
+  width = 900;
+  withInbox([item]);
+  const { history } = mount(`/r/${id}`);
+  const inbox = await openReviewInbox();
+  await chooseInboxView("Reviews");
+  fireEvent.change(inbox.getByRole("textbox", { name: "Search items" }), { target: { value: "main" } });
+  fireEvent.keyDown(inbox.getByRole("button", { name: "Switch view, Reviews" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Open items" }), { button: 0 });
+  await screen.findByRole("heading", { name: "Reviews", level: 1 });
+  expect(history.location.href).toBe("/items?items=reviews&search=main");
+  expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
+});
+
+test("the phone view sheet returns focus to the view button", async () => {
+  width = 390;
+  withInbox([item]);
+  mount();
+  const button = await screen.findByRole("button", { name: "Switch view, All" });
+  const input = screen.getByRole("textbox", { name: "Search items" });
+  const focused = vi.fn();
+  input.addEventListener("focus", focused);
+  fireEvent.click(button);
+  const sheet = within(await screen.findByRole("dialog", { name: "Switch view" }));
+  expect(sheet.getByRole("radio", { name: "All", checked: true })).toBeTruthy();
+  expect(sheet.getByRole("link", { name: "Open items" }).getAttribute("href")).toBe("/items?items=all");
+  fireEvent.click(sheet.getByRole("radio", { name: "Pubs" }));
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  expect(focused).not.toHaveBeenCalled();
+});
+
+test("view filters every list and its summary, and search temporarily opens matching sections", async () => {
   const published = { ...secondItem, kind: "publish" as const, agentWaiting: false, title: "Published notes" };
   const doneReview = {
     ...item,
@@ -2503,41 +2474,36 @@ test("kind group filters every list, works with the text filter and clears with 
   };
   withInbox([item, published, doneReview, donePublish]);
   mount();
-  const kind = await screen.findByRole("radiogroup", { name: "Kind" });
-  expect(
-    within(kind)
-      .getAllByRole("radio")
-      .map((option) => option.textContent),
-  ).toEqual(["All", "Reviews", "Pubs"]);
-  fireEvent.click(within(kind).getByRole("radio", { name: "Pubs" }));
+  await chooseInboxView("Pubs");
   expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
   expect(screen.getByRole("link", { name: /Published notes/ })).toBeTruthy();
-  // Searching makes the Done list visible, still within the kind.
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "finished" } });
+  // Searching opens Done within the selected view.
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "finished" } });
   expect(screen.getByRole("link", { name: /Finished notes/ })).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Finished work/ })).toBeNull();
-  fireEvent.click(within(kind).getByRole("radio", { name: "Reviews" }));
-  expect(screen.getByRole("link", { name: /Finished work/ })).toBeTruthy();
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "notes" } });
-  expect(screen.getByText("No reviews match this filter.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-  expect(within(kind).getByRole("radio", { name: "All", checked: true })).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Published notes/ })).toBeTruthy();
+  expect(screen.getByText("Nothing needs you · 1 machine")).toBeTruthy();
+  await chooseInboxView("Reviews");
+  expect(screen.queryByRole("link", { name: /Finished work/ })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "notes" } });
+  expect(screen.getByText("No items match your search.")).toBeTruthy();
+  fireEvent.click(screen.getByText("Clear search", { selector: "button" }));
+  expect(screen.getByRole("button", { name: "Switch view, Reviews" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Published notes/ })).toBeNull();
 });
 
-test("the chosen kind survives an unmount and remount, and Clear filter forgets it", async () => {
+test("the chosen view survives remounting and clearing the search", async () => {
   const published = { ...secondItem, kind: "publish" as const, agentWaiting: false, title: "Published notes" };
   withInbox([item, published]);
   const first = mount();
-  fireEvent.click(await screen.findByRole("radio", { name: "Pubs" }));
-  expect(localStorage.getItem("recense:inbox-kind")).toBe("publish");
+  await chooseInboxView("Pubs");
+  expect(localStorage.getItem("recense:inbox-view")).toBe("pubs");
   first.unmount();
   mount();
-  expect(await screen.findByRole("radio", { name: "Pubs", checked: true })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Switch view, Pubs" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "zzz" } });
-  fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-  expect(localStorage.getItem("recense:inbox-kind")).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "zzz" } });
+  fireEvent.click(screen.getByText("Clear search", { selector: "button" }));
+  expect(localStorage.getItem("recense:inbox-view")).toBe("pubs");
 });
 
 test("a published item with a waiting agent still shows under Reviews", async () => {
@@ -2551,27 +2517,46 @@ test("a published item with a waiting agent still shows under Reviews", async ()
   };
   withInbox([item, waiting, quiet]);
   mount();
-  fireEvent.click(await screen.findByRole("radio", { name: "Reviews" }));
+  await chooseInboxView("Reviews");
   expect(screen.getByRole("link", { name: /Waiting notes/ })).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Quiet notes/ })).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Pubs" }));
+  await chooseInboxView("Pubs");
   expect(screen.getByRole("link", { name: /Quiet notes/ })).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
 });
 
-test("a stored garbage kind shows All", async () => {
-  localStorage.setItem("recense:inbox-kind", "nonsense");
-  withInbox([item, secondItem]);
+test("the legacy publish choice opens the page on Pubs and choosing All persists across reloads", async () => {
+  localStorage.setItem("recense:inbox-kind", "publish");
+  withInbox([item, { ...secondItem, kind: "publish" }]);
+  const first = mount();
+  await screen.findByRole("button", { name: "Switch view, Pubs" });
+  await screen.findByRole("link", { name: /Another proposal/ });
+  expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
+  await chooseInboxView("All");
+  first.unmount();
   mount();
-  expect(await screen.findByRole("radio", { name: "All", checked: true })).toBeTruthy();
-  expect(screen.getByRole("link", { name: /Synthetic review/ })).toBeTruthy();
+  await screen.findByRole("button", { name: "Switch view, All" });
+  expect(await screen.findByRole("link", { name: /Synthetic review/ })).toBeTruthy();
 });
 
-test("kind group is absent from an empty inbox", async () => {
+test("a missing view shows All even with a legacy kind", async () => {
+  localStorage.setItem("recense:inbox-view", "missing");
+  localStorage.setItem("recense:inbox-kind", "publish");
+  withInbox([item, secondItem]);
+  mount();
+  expect(await screen.findByRole("button", { name: "Switch view, All" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: /Synthetic review/ })).toBeTruthy();
+});
+
+test("an empty inbox offers a way back from an empty view", async () => {
   withInbox([]);
   mount();
   await screen.findByText("No reviews yet.");
-  expect(screen.queryByRole("radiogroup", { name: "Kind" })).toBeNull();
+  await chooseInboxView("Reviews");
+  expect(screen.getByText("No items in Reviews.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Choose another view" }));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "All" }));
+  expect(screen.getByText("No reviews yet.")).toBeTruthy();
 });
 
 async function openReviewInbox() {
@@ -2629,10 +2614,10 @@ test("desktop row navigation keeps the inbox search", async () => {
   mount(`/r/${id}`);
   const inbox = await openReviewInbox();
   await inbox.findByRole("link", { name: /Another proposal/ });
-  fireEvent.change(inbox.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "proposal" } });
+  fireEvent.change(inbox.getByRole("textbox", { name: "Search items" }), { target: { value: "proposal" } });
   fireEvent.click(inbox.getByRole("link", { name: /Another proposal/ }), { button: 0 });
   await screen.findByRole("heading", { name: secondItem.title, level: 1 });
-  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Filter reviews" }).value).toBe("proposal");
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search items" }).value).toBe("proposal");
 });
 
 test("desktop keyboard and rail navigation keep inbox sections and scroll", async () => {
@@ -2752,7 +2737,7 @@ test("tablet search shortcut does not refocus search when the inbox reopens afte
   fireEvent.keyDown(heading, { key: "/" });
   const dialog = await screen.findByRole("dialog", { name: "Inbox" });
   const inbox = within(dialog);
-  expect(document.activeElement).toBe(inbox.getByRole("textbox", { name: "Filter reviews" }));
+  expect(document.activeElement).toBe(inbox.getByRole("textbox", { name: "Search items" }));
   fireEvent.click(await inbox.findByRole("button", { name: /Done/ }));
   scrollInbox(dialog.querySelector<HTMLElement>(".overflow-auto"), 280);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
@@ -2765,7 +2750,7 @@ test("tablet search shortcut does not refocus search when the inbox reopens afte
     expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show inbox" }));
     const reopened = screen.getByRole("dialog", { name: "Inbox" });
-    expect(document.activeElement).not.toBe(within(reopened).getByRole("textbox", { name: "Filter reviews" }));
+    expect(document.activeElement).not.toBe(within(reopened).getByRole("textbox", { name: "Search items" }));
     expect(within(reopened).getByRole("button", { name: /Done/ }).getAttribute("aria-expanded")).toBe("true");
     expect(reopened.querySelector<HTMLElement>(".overflow-auto")?.scrollTop).toBe(280);
   } finally {
@@ -2881,14 +2866,14 @@ test("phone inbox restores its search, open sections and page scroll after visit
   mount();
   fireEvent.click(await screen.findByRole("button", { name: /Done/ }));
   scrollInbox(screen.getByRole("main"), 360);
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "review" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "review" } });
   fireEvent.click(screen.getByRole("link", { name: /Synthetic review/ }), { button: 0 });
   await screen.findByRole("heading", { name: item.title, level: 1 });
   fireEvent.click(screen.getByRole("link", { name: "Inbox" }), { button: 0 });
   await screen.findByRole("heading", { name: "Inbox", level: 1 });
-  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Filter reviews" }).value).toBe("review");
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search items" }).value).toBe("review");
   expect(screen.getByRole("main").scrollTop).toBe(360);
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "" } });
   expect(screen.getByRole("button", { name: /Done/ }).getAttribute("aria-expanded")).toBe("true");
 });
 
@@ -2959,7 +2944,7 @@ test("switching reviews restores each review's own reading position", async () =
   await waitFor(() => expect(screen.getByTestId("reading-pane").scrollTop).toBe(175));
 });
 
-test.each([1280, 900])("sidebar kind group hides the open review under Pubs at %s px", async (size) => {
+test.each([1280, 900])("sidebar view hides the open review under Pubs at %s px", async (size) => {
   width = size;
   const published = {
     ...secondItem,
@@ -2971,14 +2956,8 @@ test.each([1280, 900])("sidebar kind group hides the open review under Pubs at %
   withInbox([item, secondItem, published]);
   mount(`/r/${id}`);
   const sidebar = await openReviewInbox();
-  const kind = await sidebar.findByRole("radiogroup", { name: "Kind" });
-  expect(
-    within(kind)
-      .getAllByRole("radio")
-      .map((option) => option.textContent),
-  ).toEqual(["All", "Reviews", "Pubs"]);
   expect(sidebar.queryByRole("combobox", { name: "Machine" })).toBeNull();
-  fireEvent.click(within(kind).getByRole("radio", { name: "Pubs" }));
+  await chooseInboxView("Pubs");
   expect(sidebar.getByRole("link", { name: /Published notes/ })).toBeTruthy();
   expect(sidebar.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
   expect(sidebar.queryByRole("link", { name: /Another proposal/ })).toBeNull();
@@ -2986,36 +2965,36 @@ test.each([1280, 900])("sidebar kind group hides the open review under Pubs at %
   if (size < 1280) fireEvent.click(sidebar.getByRole("button", { name: "Close" }));
   expect(screen.getByRole("heading", { name: item.title, level: 1 })).toBeTruthy();
   const reopened = size < 1280 ? await openReviewInbox() : sidebar;
-  fireEvent.click(reopened.getByRole("radio", { name: "All" }));
+  await chooseInboxView("All");
   expect(reopened.getByRole("link", { name: /Another proposal/ })).toBeTruthy();
   expect(reopened.getByRole("link", { name: /Synthetic review/ }).getAttribute("aria-current")).toBe("page");
 });
 
-test.each([1280, 900])("kind choice is shared across sidebar and page remounts at %s px", async (size) => {
+test.each([1280, 900])("view choice is shared across sidebar and page remounts at %s px", async (size) => {
   width = size;
   const published = { ...secondItem, kind: "publish" as const, agentWaiting: false, title: "Published notes" };
   withInbox([item, published]);
   const first = mount(`/r/${id}`);
-  const sidebar = await openReviewInbox();
-  fireEvent.click(await sidebar.findByRole("radio", { name: "Pubs" }));
-  expect(localStorage.getItem("recense:inbox-kind")).toBe("publish");
+  await openReviewInbox();
+  await chooseInboxView("Pubs");
+  expect(localStorage.getItem("recense:inbox-view")).toBe("pubs");
   first.unmount();
   const page = mount();
-  expect(await screen.findByRole("radio", { name: "Pubs", checked: true })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Switch view, Pubs" })).toBeTruthy();
   expect(screen.getByRole("link", { name: /Published notes/ })).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Reviews" }));
-  expect(localStorage.getItem("recense:inbox-kind")).toBe("review");
+  await chooseInboxView("Reviews");
+  expect(localStorage.getItem("recense:inbox-view")).toBe("reviews");
   page.unmount();
   mount(`/r/${id}`);
   const remounted = await openReviewInbox();
-  expect(await remounted.findByRole("radio", { name: "Reviews", checked: true })).toBeTruthy();
+  expect(await remounted.findByRole("button", { name: "Switch view, Reviews" })).toBeTruthy();
   expect(remounted.queryByRole("link", { name: /Published notes/ })).toBeNull();
-  fireEvent.change(remounted.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "zzz" } });
-  fireEvent.click(remounted.getByRole("button", { name: "Clear filter" }));
-  expect(remounted.getByRole("radio", { name: "All", checked: true })).toBeTruthy();
-  expect(localStorage.getItem("recense:inbox-kind")).toBeNull();
-  expect(remounted.getByRole("link", { name: /Published notes/ })).toBeTruthy();
+  fireEvent.change(remounted.getByRole("textbox", { name: "Search items" }), { target: { value: "zzz" } });
+  fireEvent.click(remounted.getByText("Clear search", { selector: "button" }));
+  expect(remounted.getByRole("button", { name: "Switch view, Reviews" })).toBeTruthy();
+  expect(localStorage.getItem("recense:inbox-view")).toBe("reviews");
+  expect(remounted.queryByRole("link", { name: /Published notes/ })).toBeNull();
 });
 
 test.each([1280, 900])("sidebar Reviews keeps waiting publishes and hides the open publish at %s px", async (size) => {
@@ -3038,7 +3017,7 @@ test.each([1280, 900])("sidebar Reviews keeps waiting publishes and hides the op
   withInbox([{ ...item, kind: "publish", agentWaiting: false }, waiting, quiet, plain]);
   mount(`/r/${id}`);
   const sidebar = await openReviewInbox();
-  expect(await sidebar.findByRole("radio", { name: "Reviews", checked: true })).toBeTruthy();
+  expect(await sidebar.findByRole("button", { name: "Switch view, Reviews" })).toBeTruthy();
   expect(sidebar.getByRole("link", { name: /Plain proposal/ })).toBeTruthy();
   expect(sidebar.getByRole("link", { name: /Waiting notes/ })).toBeTruthy();
   expect(sidebar.queryByRole("link", { name: /Quiet notes/ })).toBeNull();
@@ -3051,7 +3030,7 @@ test.each([
   { path: "/", size: 390 },
   { path: `/r/${id}`, size: 1280 },
   { path: `/r/${id}`, size: 900 },
-])("kind storage failures default to All and leave controls usable at $path ($size px)", async ({ path, size }) => {
+])("view storage failures default to All and leave controls usable at $path ($size px)", async ({ path, size }) => {
   width = size;
   const denied = vi.fn(() => {
     throw new Error("Storage denied");
@@ -3060,32 +3039,32 @@ test.each([
   withInbox([item, { ...secondItem, kind: "publish", agentWaiting: false }]);
   const first = mount(path);
   if (path !== "/") await openReviewInbox();
-  expect(await screen.findByRole("radio", { name: "All", checked: true })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Reviews" }));
-  expect(screen.getByRole("radio", { name: "Reviews", checked: true })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Switch view, All" })).toBeTruthy();
+  await chooseInboxView("Reviews");
+  expect(screen.getByRole("button", { name: "Switch view, Reviews" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Another proposal/ })).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "All" }));
+  await chooseInboxView("All");
   expect(screen.getByRole("link", { name: /Another proposal/ })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Pubs" }));
+  await chooseInboxView("Pubs");
   first.unmount();
   mount(path);
   if (path !== "/") await openReviewInbox();
-  expect(await screen.findByRole("radio", { name: "All", checked: true })).toBeTruthy();
-  expect(denied).toHaveBeenCalledWith("recense:inbox-kind");
-  expect(denied).toHaveBeenCalledWith("recense:inbox-kind", "review");
+  expect(await screen.findByRole("button", { name: "Switch view, All" })).toBeTruthy();
+  expect(denied).toHaveBeenCalledWith("recense:inbox-view");
+  expect(denied).toHaveBeenCalledWith("recense:inbox-view", "reviews");
 });
 
-test.each([1280, 900])("collapsed rail ignores the saved kind at %s px", async (size) => {
+test.each([1280, 900])("collapsed rail follows the legacy Pubs choice at %s px", async (size) => {
   width = size;
   localStorage.setItem("recense:inbox-kind", "publish");
-  withInbox([item, { ...secondItem, agentWaiting: false }]);
+  withInbox([item, { ...secondItem, kind: "publish", agentWaiting: false }]);
   mount(`/r/${id}`);
   await screen.findByRole("heading", { name: item.title, level: 1 });
   if (size === 1280) fireEvent.click(screen.getByRole("button", { name: "Collapse inbox" }));
   const rail = within(screen.getByRole("complementary", { name: "Inbox" }));
   expect(await rail.findByRole("link", { name: /Another proposal/ })).toBeTruthy();
-  expect(rail.getByRole("link", { name: /Synthetic review/ })).toBeTruthy();
-  expect(rail.queryByRole("radiogroup", { name: "Kind" })).toBeNull();
+  expect(rail.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
+  expect(rail.getByRole("link", { name: "Open items" }).getAttribute("href")).toBe("/items?items=pubs");
 });
 
 test("single origin omits the machine filter; subtitle excludes moved and completed reviews", async () => {
@@ -3106,11 +3085,11 @@ test("compact inbox filters too, omits machine Select and keeps the current row 
   await inbox.findByRole("link", { name: /Synthetic review/ });
   expect(inbox.getByRole("link", { name: /Synthetic review/ }).getAttribute("aria-current")).toBe("page");
   expect(inbox.queryByRole("combobox", { name: "Machine" })).toBeNull();
-  const kind = inbox.getByRole("radiogroup", { name: "Kind" });
+  const kind = inbox.getByRole("button", { name: "Switch view, All" });
   expect(kind.getAttribute("aria-keyshortcuts")).toBe("F");
-  fireEvent.pointerMove(within(kind).getByRole("radio", { name: "Reviews" }), { pointerType: "mouse" });
-  expect((await screen.findByRole("tooltip")).textContent).toBe("Switch between all, reviews and pubsF");
-  const field = inbox.getByRole("textbox", { name: "Filter reviews" });
+  fireEvent.pointerMove(kind, { pointerType: "mouse" });
+  expect((await screen.findByRole("tooltip")).textContent).toBe("Switch viewF");
+  const field = inbox.getByRole("textbox", { name: "Search items" });
   expect(field.getAttribute("aria-keyshortcuts")).toBe("/");
   fireEvent.change(field, { target: { value: "garden" } });
   expect(inbox.queryByRole("link", { name: /Synthetic review/ })).toBeNull();

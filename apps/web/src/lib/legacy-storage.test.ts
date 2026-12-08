@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
+import { readInboxViewKey } from "./inbox-view.tsx";
 import { moveLegacyStorage } from "./legacy-storage.ts";
 
 beforeEach(() => localStorage.clear());
@@ -9,6 +10,7 @@ test("copies an old key to the new name and keeps the old one", () => {
   localStorage.setItem("emend.draft.review-1.thread", "half a comment");
   localStorage.setItem("emend:inbox-kind", "review");
   moveLegacyStorage();
+  expect(readInboxViewKey()).toBe("reviews");
   expect(Object.fromEntries(Object.entries(localStorage))).toEqual({
     "emend.theme": "dark",
     "emend.layout.v1": '{"inboxCollapsed":true}',

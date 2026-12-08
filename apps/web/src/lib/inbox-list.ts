@@ -10,15 +10,6 @@ export function isInboxKind(value: string | null): value is InboxKind {
   return inboxKindOptions.some((option) => option.value === value);
 }
 
-export const inboxKindKey = "recense:inbox-kind";
-export function readInboxKind(): InboxKind {
-  try {
-    const stored = localStorage.getItem(inboxKindKey);
-    return isInboxKind(stored) ? stored : "";
-  } catch {
-    return "";
-  }
-}
 function effectiveList(review: InboxItem, now: number) {
   return review.activeUntil !== null && new Date(review.activeUntil).getTime() <= now ? "done" : review.list;
 }
@@ -33,17 +24,13 @@ export function inboxSections(
   items: InboxItem[],
   now: number,
   {
-    kind = "",
+    matches,
     filter = "",
-    machine = "",
-    project = "",
     open = {},
     groups = [],
   }: {
-    kind?: InboxKind;
+    matches?: (item: InboxItem) => boolean;
     filter?: string;
-    machine?: string;
-    project?: string;
     open?: Record<string, boolean>;
     groups?: InboxListGroup[];
   } = {},
@@ -73,10 +60,7 @@ export function inboxSections(
   const needle = filter.toLocaleLowerCase();
   const filtered = items.filter(
     (review) =>
-      (!machine || review.origin.id === machine) &&
-      (!project || review.project === project) &&
-      // Never hide an agent-waiting item under Reviews.
-      (!kind || review.kind === kind || (kind === "review" && review.agentWaiting)) &&
+      (!matches || matches(review)) &&
       [review.title, review.branch, review.origin.name, review.project].some((value) =>
         value?.toLocaleLowerCase().includes(needle),
       ),
@@ -103,13 +87,13 @@ export function inboxSections(
       list,
       title,
       group,
-      count: group && !kind && !filter && !machine && !project ? group.members : rows.length,
+      count: group && !matches && !filter ? group.members : rows.length,
       empty: group?.members === 0,
       unloaded: group !== undefined && group.members > 0 && !items.some((review) => review.groupId === group.id),
       rows,
       nothingActive:
         list === "active" && !items.some((review) => review.pinnedAt === null && sectionKey(review) === "active"),
-      expanded: sectionOpen(open, key) || needle !== "",
+      expanded: needle ? rows.length > 0 : sectionOpen(open, key),
     };
   });
 }

@@ -1,10 +1,11 @@
 import { type InboxItem, LIMITS } from "@recense/contract";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { ChevronDown, ChevronRight, PanelLeftClose, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, PanelLeftClose } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { doneQuery, inboxQuery, serverNow } from "../api/queries.ts";
 import { GroupActions } from "../components/inbox/GroupActions.tsx";
+import { InboxViewField } from "../components/inbox/InboxViewField.tsx";
 import { PinOrderList, PinOrderProvider } from "../components/inbox/PinOrder.tsx";
 import { needsAttention, ReviewRow } from "../components/inbox/ReviewRow.tsx";
 import { RowMenuProvider } from "../components/inbox/RowMenu.tsx";
@@ -12,30 +13,21 @@ import { AppFrame } from "../components/layout/AppFrame.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Icon } from "../components/ui/Icon.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
-import { SegmentedControl } from "../components/ui/SegmentedControl.tsx";
-import { Select } from "../components/ui/Select.tsx";
-import { TextField } from "../components/ui/TextField.tsx";
-import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { cn } from "../components/ui/utils.ts";
 import { plural } from "../lib/count.ts";
 import { useInboxArrivals } from "../lib/inbox-arrivals.tsx";
 import {
   adjacentInboxItem,
   adjacentInboxRow,
-  type InboxKind,
-  inboxKindKey,
-  inboxKindOptions,
   inboxSections,
   inboxSequence,
-  isInboxKind,
   jumpRows,
-  readInboxKind,
   sectionOpen,
 } from "../lib/inbox-list.ts";
 import { type InboxSurface, useInboxScroll, useInboxView } from "../lib/inbox-view.tsx";
 import { useLayout } from "../lib/layout.ts";
 import { jumpCommands } from "../lib/shortcuts.ts";
-import { useJumpShortcuts, useShortcut, useShortcutHints, useShortcutKeys } from "../lib/use-shortcut.tsx";
+import { useJumpShortcuts, useShortcut, useShortcutKeys } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
 export function Inbox({
@@ -59,26 +51,22 @@ export function Inbox({
   const donePage = done.data?.pages[0];
   const layout = useLayout();
   const shortcutsAvailable = surface !== "sheet" && layout !== "phone";
-  const hint = useShortcutHints();
-  const filterHint = shortcutsAvailable ? hint("inbox.filter") : {};
   const keys = useShortcutKeys();
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const { reviewId } = useParams({ strict: false });
-  const [{ filter, machine, project, open }, updateView] = useInboxView();
+  const state = useInboxView();
+  const { filter, open, view, matches, updateView } = state;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const clearSearch = () => {
+    updateView({ filter: "" });
+    input.current?.focus();
+  };
   // The pane scrolls its list; the page and sheet scroll the inbox's parent.
   const scroller = () => (surface === "pane" ? list.current : root.current?.parentElement);
   useInboxScroll(surface, scroller, !!query.data);
-  const [kind, setKindState] = useState<InboxKind>(readInboxKind);
-  const setKind = (next: InboxKind) => {
-    setKindState(next);
-    try {
-      if (next) localStorage.setItem(inboxKindKey, next);
-      else localStorage.removeItem(inboxKindKey);
-    } catch {}
-  };
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -107,23 +95,9 @@ export function Inbox({
       }
     },
   );
-  const origins = [...new Map(items.map(({ origin }) => [origin.id, origin])).values()].sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
-  const machineFilter =
-    !compact && origins.length > 1 && origins.some((origin) => origin.id === machine) ? machine : "";
-  const projects = [...new Set(items.flatMap((review) => (review.project === null ? [] : [review.project])))].sort(
-    (a, b) => a.localeCompare(b),
-  );
-  const showProjectPicker =
-    !compact && (projects.length > 1 || (projects.length === 1 && items.some((review) => review.project === null)));
-  const projectFilter = showProjectPicker && projects.includes(project) ? project : "";
-  const needle = filter.toLocaleLowerCase();
   const sections = inboxSections(items, estimate, {
-    kind,
+    matches,
     filter,
-    machine: machineFilter,
-    project: projectFilter,
     open,
     groups: query.data?.groups,
   });
@@ -164,11 +138,10 @@ export function Inbox({
   useShortcut(
     "inbox.filter",
     () => {
-      const index = inboxKindOptions.findIndex((option) => option.value === kind);
-      setKind(inboxKindOptions[index + 1]?.value ?? "");
+      setMenuOpen(true);
       return true;
     },
-    { enabled: items.length > 0, priority: 10 },
+    { enabled: shortcutsAvailable, priority: 10 },
   );
   useShortcut(
     "inbox.search",
@@ -181,7 +154,9 @@ export function Inbox({
   );
   const highlighted = useInboxArrivals(items);
   const Heading = compact ? "h3" : "h2";
-  const attention = items.filter(needsAttention).length;
+  const viewItems = matches ? items.filter(matches) : items;
+  const attention = viewItems.filter(needsAttention).length;
+  const origins = [...new Set(viewItems.map((item) => item.origin.id))];
   return (
     <div
       ref={root}
@@ -205,61 +180,20 @@ export function Inbox({
             )}
           </div>
         ))}
-      <div className={compact ? "flex flex-col gap-2 px-2.5 pb-2" : "mb-3 flex flex-wrap items-center gap-2.5"}>
-        <TextField
-          ref={(node) => {
+      <div className={compact ? "px-2.5 pb-2" : "mb-3"}>
+        <InboxViewField
+          state={state}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          onOpenItems={onOpen}
+          shortcutsAvailable={shortcutsAvailable}
+          clearSearch={clearSearch}
+          inputRef={(node) => {
             input.current = node;
             if (typeof searchRef === "function") return searchRef(node);
             if (searchRef) searchRef.current = node;
           }}
-          aria-label="Filter reviews"
-          aria-keyshortcuts={shortcutsAvailable ? hint("inbox.search")["aria-keyshortcuts"] : undefined}
-          placeholder="Filter by title, branch, machine, project"
-          icon={Search}
-          size="sm"
-          value={filter}
-          onChange={(event) => updateView({ filter: event.target.value })}
-          className={compact ? "min-w-0" : "min-w-0 flex-[1_1_16rem]"}
         />
-        {items.length > 0 && (
-          <Tooltip content="Switch between all, reviews and pubs" kbd={filterHint.kbd}>
-            <SegmentedControl
-              aria-keyshortcuts={filterHint["aria-keyshortcuts"]}
-              label="Kind"
-              size="sm"
-              className={compact ? "w-full [&>button]:flex-1 [&>button]:justify-center" : "max-w-full shrink-0"}
-              value={kind}
-              onChange={(value) => {
-                if (isInboxKind(value)) setKind(value);
-              }}
-              options={inboxKindOptions}
-            />
-          </Tooltip>
-        )}
-        {!compact && origins.length > 1 && (
-          <Select
-            aria-label="Machine"
-            size="sm"
-            className="min-w-0 max-w-full"
-            value={machineFilter}
-            onChange={(event) => updateView({ machine: event.target.value })}
-            options={[
-              { value: "", label: "All machines" },
-              ...origins.map((origin) => ({ value: origin.id, label: origin.name })),
-            ]}
-          />
-        )}
-        {showProjectPicker && (
-          <Select
-            aria-label="Project"
-            dir="auto"
-            size="sm"
-            className="min-w-0 max-w-full"
-            value={projectFilter}
-            onChange={(event) => updateView({ project: event.target.value })}
-            options={[{ value: "", label: "All projects" }, ...projects.map((name) => ({ value: name, label: name }))]}
-          />
-        )}
       </div>
       <div ref={list} className={compact ? "relative min-h-0 flex-1 overflow-y-auto px-1.5 pt-1 pb-3" : "py-1"}>
         {query.isPending && (
@@ -273,7 +207,7 @@ export function Inbox({
             <Button onClick={() => void query.refetch()}>Retry</Button>
           </div>
         )}
-        {emptyInbox && (
+        {emptyInbox && view.key === "all" && !filter && (
           <p className="p-4 text-fg-3">
             {donePage?.items.length ? (
               <>
@@ -290,17 +224,11 @@ export function Inbox({
             )}
           </p>
         )}
-        {items.length > 0 && filteredCount === 0 && (
+        {query.isSuccess && filteredCount === 0 && (filter || view.key !== "all") && (
           <div className="p-4">
-            <p className="text-fg-3">No reviews match this filter.</p>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                updateView({ filter: "", machine: "", project: "" });
-                setKind("");
-              }}
-            >
-              Clear filter
+            <p className="text-fg-3">{filter ? "No items match your search." : `No items in ${view.name}.`}</p>
+            <Button variant="ghost" onClick={filter ? clearSearch : () => setMenuOpen(true)}>
+              {filter ? "Clear search" : "Choose another view"}
             </Button>
           </div>
         )}
@@ -356,7 +284,7 @@ export function Inbox({
                 return (
                   <section key={key} aria-label={title}>
                     <Heading className={headingClass}>
-                      {needle === "" ? (
+                      {!filter ? (
                         <button
                           type="button"
                           aria-expanded={expanded}

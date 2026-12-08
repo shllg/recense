@@ -703,7 +703,7 @@ test("a returned row stops following focus after the reader focuses another cont
   await rowMenu();
   await escapeMenu();
   await waitFor(() => expect(document.activeElement).toBe(row));
-  const input = screen.getByRole("textbox", { name: "Filter reviews" });
+  const input = screen.getByRole("textbox", { name: "Search items" });
   act(() => {
     input.focus();
     input.blur();
@@ -987,7 +987,7 @@ test.each(["tap", "outside", "back", "cancel"])(
     drag(row, -80);
     fireEvent.click(row, { detail: 1 });
     expect(actionsButton()).toBeTruthy();
-    if (gesture === "outside") fireEvent.pointerDown(screen.getByRole("textbox", { name: "Filter reviews" }));
+    if (gesture === "outside") fireEvent.pointerDown(screen.getByRole("textbox", { name: "Search items" }));
     else {
       drag(row, gesture === "tap" ? 0 : 80, 0, "touch", gesture === "cancel");
       if (gesture !== "cancel") expect(fireEvent.click(row, { detail: 1 })).toBe(false);

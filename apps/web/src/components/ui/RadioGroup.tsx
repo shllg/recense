@@ -12,12 +12,23 @@ export interface RadioGroupProps {
   options: RadioOption[];
   value: string;
   onChange?: (value: string) => void;
+  /** Fires on activation, including the already checked option. */
+  onSelect?: (value: string) => void;
   name?: string;
   variant?: "plain" | "cards";
   className?: string;
 }
 
-export function RadioGroup({ label, options, value, onChange, name, variant = "cards", className }: RadioGroupProps) {
+export function RadioGroup({
+  label,
+  options,
+  value,
+  onChange,
+  onSelect,
+  name,
+  variant = "cards",
+  className,
+}: RadioGroupProps) {
   const id = useId();
   return (
     <fieldset className={cn("m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0", className)}>
@@ -37,6 +48,7 @@ export function RadioGroup({ label, options, value, onChange, name, variant = "c
             name={name ?? id}
             value={option.value}
             checked={value === option.value}
+            onClick={() => onSelect?.(option.value)}
             onChange={() => onChange?.(option.value)}
             aria-describedby={option.description ? `${id}-${index}-description` : undefined}
           />

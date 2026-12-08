@@ -614,8 +614,8 @@ test("sorts matches within groups and groups by their best score, keeping ties s
   search(input, "nf");
   const rows = screen.getAllByRole("option");
   expect(rows[0]).toBe(option("Next file"));
-  expect(rows.indexOf(option("Next file"))).toBeLessThan(rows.indexOf(option("Switch the inbox filter")));
-  expect(screen.getAllByRole("group")).toHaveLength(3);
+  expect(rows.indexOf(option("Next file"))).toBeLessThan(rows.indexOf(option("Changes: Off")));
+  expect(screen.getAllByRole("group")).toHaveLength(2);
   expect(
     within(screen.getByRole("group", { name: "View" })).getByRole("option", { name: "Changes: Off" }),
   ).toBeTruthy();

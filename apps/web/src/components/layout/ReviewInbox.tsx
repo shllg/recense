@@ -1,8 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { inboxQuery, serverNow } from "../../api/queries.ts";
-import { adjacentInboxItem, inboxSections, inboxSequence, readInboxKind } from "../../lib/inbox-list.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useShortcut } from "../../lib/use-shortcut.tsx";
 import { Inbox } from "../../routes/inbox.tsx";
@@ -18,26 +14,11 @@ export function ReviewInbox({
 }) {
   const layout = useLayout();
   const [open, setOpen] = useState(false);
-  const query = useQuery(inboxQuery());
-  const navigate = useNavigate();
-  const { reviewId } = useParams({ strict: false });
   const search = useRef<HTMLInputElement>(null);
   const showInbox = useRef<HTMLButtonElement>(null);
   const focusSearch = useRef(false);
   const openedReview = useRef(false);
   const mountedInbox = (layout === "desktop" && !collapsed) || (layout === "tablet" && open);
-  const move = (delta: 1 | -1) => {
-    if (!query.data) return false;
-    const sequence = inboxSequence(
-      inboxSections(query.data.items, serverNow(query.data), { kind: readInboxKind(), groups: query.data.groups }),
-    );
-    const item = adjacentInboxItem(sequence, reviewId, delta);
-    if (!item) return false;
-    void navigate({ to: "/r/$reviewId", params: { reviewId: item.id }, search: { rev: item.newestRevision } });
-    return true;
-  };
-  useShortcut("inbox.next", () => move(1), { enabled: !mountedInbox });
-  useShortcut("inbox.previous", () => move(-1), { enabled: !mountedInbox });
   useShortcut(
     "inbox.search",
     () => {

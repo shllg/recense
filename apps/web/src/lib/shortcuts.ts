@@ -27,7 +27,7 @@ export function jumpKey(modifier: "alt" | "mod", index: number): KeyBinding {
 export const shortcutLabels: Record<ShortcutCommand, string> = {
   "inbox.next": "Next review or pub",
   "inbox.previous": "Previous review or pub",
-  "inbox.filter": "Switch the inbox filter",
+  "inbox.filter": "Switch the inbox view",
   "inbox.search": "Search the inbox",
   "inbox.back": "Back to the inbox",
   "inbox.jump1": "Open inbox row 1",

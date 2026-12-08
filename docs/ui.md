@@ -269,6 +269,14 @@ included, needs the owner's approval.
   revision in a dismissible note, which also explains a fallback or a missing spot.
   The composer has an `--accent` edge. A card with focus inside has a `--border-focus` edge and a 3 px `--accent-tint-2` ring.
   A card fills its column and never widens it; Split stays 50/50.
+- The inbox field combines a view button with a chevron, Search items, Clear search while typing,
+  and Open items. One small field border and focus ring surround the group. The view name
+  ellipsizes within 40 % of the field. Its menu lists the views as radio choices, then Open items.
+  Choosing a view clears search. The page summary counts the selected view across machines.
+- A search opens matching sections until cleared. An empty search result shows "No items match
+  your search." with Clear search. An empty view shows "No items in Reviews." (with the view's
+  name) and Choose another view. All keeps the empty-inbox message.
+- The collapsed rail follows the selected view across all folds and has an Open items button.
 - Inbox sections: Pinned (open at start, above Active), Active (open at start, foldable),
   Snoozed, groups, Done. A pinned item also shows a pin mark in its own section. The first ten
   open rows show a jump number (`data-jump-number`) for Alt+1 to Alt+0; a folded section has none.
@@ -443,6 +451,8 @@ Below 768 px; check at 390×844.
 - One pane at a time. The top bar shows "‹ Items" on a review opened from Items, "‹ Inbox" on other
   reviews and the wordmark elsewhere. The bar is `--topbar-h` plus the top safe area, with the ⋯
   More menu on the right.
+- On the inbox page the view button opens a bottom sheet titled "Switch view", with 44 px view
+  choices and an Open items row. Closing returns focus to the view button.
 - Bottom tabs on a review only: Writeup, Files N/M, Docs, Comments, Diff, each hidden when empty
   except Comments; 48 px tall (`--tab-touch`), an 18 px icon over an 11 px label. Comments shows
   "unsent / not resolved / all", filled with accent while anything is unsent.

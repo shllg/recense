@@ -1,12 +1,13 @@
 import type { InboxItem } from "@recense/contract";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { PanelLeftOpen } from "lucide-react";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { List, PanelLeftOpen } from "lucide-react";
 import type { Ref } from "react";
 import { inboxQuery, serverNow } from "../../api/queries.ts";
-import { inboxSections, inboxSequence } from "../../lib/inbox-list.ts";
+import { adjacentInboxItem, inboxSections, inboxSequence } from "../../lib/inbox-list.ts";
+import { useInboxView } from "../../lib/inbox-view.tsx";
 import { jumpBadge, jumpCommands, shortcutHint } from "../../lib/shortcuts.ts";
-import { useJumpShortcuts, useShortcutKeys } from "../../lib/use-shortcut.tsx";
+import { useJumpShortcuts, useShortcut, useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { OriginBadge } from "../status/OriginBadge.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
@@ -15,18 +16,24 @@ import { doneDimmed, looksDone, needsAttention } from "./ReviewRow.tsx";
 import { RowMenuProvider, useRowMenuTrigger } from "./RowMenu.tsx";
 
 export function InboxRail({ onShow, showRef }: { onShow: () => void; showRef?: Ref<HTMLButtonElement> }) {
-  // The collapsed rail ignores Kind, search, machine and project filters and folds.
-  // It numbers its first ten rows, pinned items first.
+  const { view, matches } = useInboxView();
   const query = useQuery(inboxQuery());
   const navigate = useNavigate();
   const keys = useShortcutKeys();
-  const sections = inboxSections(query.data?.items ?? [], serverNow(query.data), { groups: query.data?.groups });
-  const rows = inboxSequence(sections.map((section) => ({ ...section, expanded: true })));
-  useJumpShortcuts((index) => {
-    const item = rows[index];
-    if (!item) return;
-    void navigate({ to: "/r/$reviewId", params: { reviewId: item.id }, search: { rev: item.newestRevision } });
+  const sections = inboxSections(query.data?.items ?? [], serverNow(query.data), {
+    matches,
+    groups: query.data?.groups,
   });
+  const rows = inboxSequence(sections.map((section) => ({ ...section, expanded: true })));
+  const { reviewId } = useParams({ strict: false });
+  const openRow = (item: InboxItem | undefined) => {
+    if (!item) return false;
+    void navigate({ to: "/r/$reviewId", params: { reviewId: item.id }, search: { rev: item.newestRevision } });
+    return true;
+  };
+  useShortcut("inbox.next", () => openRow(adjacentInboxItem(rows, reviewId, 1)));
+  useShortcut("inbox.previous", () => openRow(adjacentInboxItem(rows, reviewId, -1)));
+  useJumpShortcuts((index) => openRow(rows[index]));
   return (
     <aside
       aria-label="Inbox"
@@ -34,6 +41,9 @@ export function InboxRail({ onShow, showRef }: { onShow: () => void; showRef?: R
       className="flex w-(--inbox-w-collapsed) shrink-0 flex-col items-center gap-2 border-r border-line-1 bg-app py-2"
     >
       <IconButton ref={showRef} label="Show inbox" icon={PanelLeftOpen} onClick={onShow} />
+      <IconButton asChild label="Open items" icon={List}>
+        <Link to="/items" search={{ items: view.key }} />
+      </IconButton>
       <div className="relative min-h-0 w-full flex-1 overflow-y-auto">
         <RowMenuProvider>
           <ul className="flex flex-col items-center gap-0.5">

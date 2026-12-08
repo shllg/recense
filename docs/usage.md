@@ -50,7 +50,7 @@ first ten rows from the top, as the small numbers in the inbox and inbox pane sh
 Snoozed, the groups and Done. A folded section's rows get no number, and the count goes on in the
 next open section. An item pinned and shown in its own section too gets its number in Pinned.
 With a filter set, only the rows shown count. The collapsed rail numbers its own list, pinned
-items first, ignores folds, Kind and search, and stops after ten.
+items first, in the chosen view. It ignores folds and search and stops after ten.
 recense keeps these keys while its page has focus, also where the browser uses them to switch tabs.
 Settings can switch rows 1 to 9 to Ctrl (⌘ on a Mac), leaving row ten without a key, or turn them
 all off to give them back to the browser. Ctrl+0 (⌘0 on a Mac) keeps resetting the browser's zoom.
@@ -355,7 +355,9 @@ server runs, it removes a Tailscale Serve route that a crashed `recense serve --
 ## A look around
 
 The inbox lists reviews and published docs, with the ones that need you first. A phone shows
-the same groups as a desktop.
+the same groups as a desktop. Choose All, Reviews or Pubs at the start of the search field.
+Reviews includes published docs with a waiting agent. Search narrows the chosen view by title,
+branch, machine or project. Choose “Open items” to open the view and search in Items.
 Choose “Move to group…” in a review's or doc's ⋯ menu to keep it in a named group, with its own
 section between Snoozed and Done. Rename or delete a group from the group's ⋯ menu.
 Deleting a group makes its items eligible for the usual inbox sections. An unpinned item

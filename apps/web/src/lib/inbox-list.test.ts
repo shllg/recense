@@ -1,4 +1,4 @@
-import { InboxItem, LIMITS } from "@recense/contract";
+import { BUILT_IN_VIEWS, InboxItem, type ItemQueryNode, LIMITS } from "@recense/contract";
 import { expect, test } from "vitest";
 import {
   adjacentInboxRow,
@@ -8,6 +8,12 @@ import {
   matchInboxItems,
   sectionOpen,
 } from "./inbox-list.ts";
+
+import { matchesItemQuery } from "./item-views.ts";
+
+const matching = (where: ItemQueryNode) => ({ matches: (row: InboxItem) => matchesItemQuery(row, where) });
+const reviews = matching(BUILT_IN_VIEWS[1].definition.where);
+const pubs = matching(BUILT_IN_VIEWS[2].definition.where);
 
 const a = { id: "11111111-1111-4111-8111-111111111111", name: "Alpha", members: 3 };
 const b = { id: "22222222-2222-4222-8222-222222222222", name: "Beta", members: 0 };
@@ -37,6 +43,34 @@ function item(n: number, patch: Partial<InboxItem> = {}): InboxItem {
     ...patch,
   });
 }
+test("view conditions and their negations match the item fields", () => {
+  const row = item(1, { tags: [{ id: a.id, name: "Alpha" }], project: "One", groupId: b.id, agentWaiting: true });
+  const conditions = [
+    { field: "kind", op: "is", values: ["publish", "review"] },
+    { field: "tag", op: "is", values: [b.id, a.id] },
+    { field: "group", op: "is", values: [b.id] },
+    { field: "machine", op: "is", values: [a.id] },
+    { field: "project", op: "is", values: ["One"] },
+    { field: "waiting", op: "is" },
+  ] satisfies ItemQueryNode[];
+  expect(matchesItemQuery(row)).toBe(true);
+  for (const condition of conditions) {
+    expect(matchesItemQuery(row, condition)).toBe(true);
+    expect(matchesItemQuery(row, { ...condition, op: "isNot" })).toBe(false);
+  }
+  const different = item(2);
+  expect(matchesItemQuery(different, { field: "group", op: "is", values: [a.id] })).toBe(false);
+  expect(matchesItemQuery(different, { field: "project", op: "isNot", values: ["One"] })).toBe(true);
+  expect(matchesItemQuery(different, { field: "tag", op: "is", values: [a.id] })).toBe(false);
+  expect(matchesItemQuery(different, { field: "waiting", op: "isNot" })).toBe(true);
+  const text = { field: "text", op: "matches", value: "wrkshp itm1" } as const;
+  const combined = { all: [...conditions, text] };
+  expect(matchesItemQuery(row, combined)).toBe(true);
+  expect(matchesItemQuery(different, combined)).toBe(false);
+  expect(matchesItemQuery(row, { not: { any: [text] } })).toBe(false);
+  expect(matchesItemQuery(different, { not: { any: [text, { field: "waiting", op: "is" }] } })).toBe(true);
+});
+
 test("group sections sort by name and id between Snoozed and Done, preserving server row order", () => {
   const rows = [
     item(1),
@@ -121,9 +155,9 @@ test("a group with members beyond the loaded rows is not empty", () => {
 test.each([
   [{}, 3],
   [{ filter: "Item" }, 1],
-  [{ kind: "review" }, 1],
-  [{ machine: a.id }, 1],
-  [{ project: "One" }, 1],
+  [reviews, 1],
+  [matching({ field: "machine", op: "is", values: [a.id] }), 1],
+  [matching({ field: "project", op: "is", values: ["One"] }), 1],
 ] as const)("section counts use total group membership unless narrowed by %j", (filters, count) => {
   const rows = [
     item(1, { groupId: a.id, project: "One" }),
@@ -164,17 +198,17 @@ test("all filters apply within groups; search expands them, and filtered-out mem
   ];
   for (const [filter, expected] of [
     [{ filter: "Item 2" }, [rows[1]]],
-    [{ kind: "publish" as const }, [rows[1], rows[2]]],
-    [{ kind: "review" as const }, [rows[0], rows[2]]],
-    [{ machine: b.id }, [rows[1]]],
-    [{ project: "One" }, [rows[0]]],
+    [pubs, [rows[1], rows[2]]],
+    [reviews, [rows[0], rows[2]]],
+    [matching({ field: "machine", op: "is", values: [b.id] }), [rows[1]]],
+    [matching({ field: "project", op: "is", values: ["One"] }), [rows[0]]],
     [{ filter: "missing" }, []],
   ] as const) {
     const section = inboxSections(rows, now, { groups: [a], ...filter }).find((s) => s.group);
     expect(section?.rows).toEqual(expected);
     expect(section?.count).toBe(expected.length);
     expect(section?.empty).toBe(false);
-    if ("filter" in filter) expect(section?.expanded).toBe(true);
+    if ("filter" in filter) expect(section?.expanded).toBe(expected.length > 0);
   }
 });
 
@@ -225,11 +259,11 @@ test("Active jumps count only rows shown by Kind, text, machine and project filt
     item(3, { kind: "publish", origin: { id: b.id, name: "Machine B" } }),
   ];
   for (const [filters, expected] of [
-    [{ kind: "publish" }, rows.slice(1)],
+    [pubs, rows.slice(1)],
     [{ filter: "Item 3" }, [rows[2]]],
-    [{ kind: "publish", filter: "Item 1" }, []],
-    [{ machine: b.id }, [rows[2]]],
-    [{ project: "One" }, [rows[1]]],
+    [{ ...pubs, filter: "Item 1" }, []],
+    [matching({ field: "machine", op: "is", values: [b.id] }), [rows[2]]],
+    [matching({ field: "project", op: "is", values: ["One"] }), [rows[1]]],
   ] as const)
     expect(jumpRows(inboxSections(rows, now, filters), 10)).toEqual(expected.map((row) => ({ key: "active", row })));
 });
@@ -384,12 +418,12 @@ test("Kind, search, machine and project filters limit Pinned rows and their coun
     item(4),
   ];
   for (const [filters, expected] of [
-    [{ kind: "publish" }, [rows[1], rows[2]]],
-    [{ kind: "review" }, [rows[0], rows[2]]],
+    [pubs, [rows[1], rows[2]]],
+    [reviews, [rows[0], rows[2]]],
     [{ filter: "Item 2" }, [rows[1]]],
-    [{ kind: "publish", filter: "Item 1" }, []],
-    [{ machine: b.id }, [rows[1]]],
-    [{ project: "One" }, [rows[0]]],
+    [{ ...pubs, filter: "Item 1" }, []],
+    [matching({ field: "machine", op: "is", values: [b.id] }), [rows[1]]],
+    [matching({ field: "project", op: "is", values: ["One"] }), [rows[0]]],
   ] as const)
     expect(inboxSections(rows, now, filters)[0]).toMatchObject({ rows: expected, count: expected.length });
 });
