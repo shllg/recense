@@ -1,4 +1,11 @@
-import { type InboxItem, type InboxListGroup, ITEM_KINDS, type ItemKindKey, matchItemFields } from "@recense/contract";
+import {
+  createItemFilter,
+  type InboxItem,
+  type InboxListGroup,
+  ITEM_KINDS,
+  type ItemKindKey,
+  matchItemFields,
+} from "@recense/contract";
 
 export type InboxKind = "" | ItemKindKey;
 export const inboxKindOptions = [
@@ -30,6 +37,7 @@ export function inboxSections(
     groups = [],
   }: {
     matches?: (item: InboxItem) => boolean;
+    /** The valid, trimmed Items search term. */
     filter?: string;
     open?: Record<string, boolean>;
     groups?: InboxListGroup[];
@@ -57,14 +65,8 @@ export function inboxSections(
       })),
     { key: "done", list: "done", title: "Done" },
   ];
-  const needle = filter.toLocaleLowerCase();
-  const filtered = items.filter(
-    (review) =>
-      (!matches || matches(review)) &&
-      [review.title, review.branch, review.origin.name, review.project].some((value) =>
-        value?.toLocaleLowerCase().includes(needle),
-      ),
-  );
+  const matchesSearch = filter ? createItemFilter(filter) : undefined;
+  const filtered = items.filter((review) => (!matches || matches(review)) && (!matchesSearch || matchesSearch(review)));
   return lists.map(({ key, list, title, group }) => {
     const rows = filtered.filter((review) =>
       list === "pinned"
@@ -93,7 +95,7 @@ export function inboxSections(
       rows,
       nothingActive:
         list === "active" && !items.some((review) => review.pinnedAt === null && sectionKey(review) === "active"),
-      expanded: needle ? rows.length > 0 : sectionOpen(open, key),
+      expanded: matchesSearch ? rows.length > 0 : sectionOpen(open, key),
     };
   });
 }

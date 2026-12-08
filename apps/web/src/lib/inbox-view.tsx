@@ -1,4 +1,4 @@
-import { BUILT_IN_VIEWS, type InboxItem, type ItemView } from "@recense/contract";
+import { BUILT_IN_VIEWS, type InboxItem, ItemQueryRequest, type ItemView } from "@recense/contract";
 import { useQuery } from "@tanstack/react-query";
 import {
   createContext,
@@ -14,15 +14,17 @@ import { viewsQuery } from "../api/queries.ts";
 import { matchesItemQuery } from "./item-views.ts";
 
 const storageKey = "recense:inbox-view";
-export function readInboxViewKey() {
+export function readInboxViewKey(fallback = "all") {
   try {
     const key = localStorage.getItem(storageKey);
     if (key !== null) return key;
     const kind = localStorage.getItem("recense:inbox-kind");
     if (kind === "review") return "reviews";
     if (kind === "publish") return "pubs";
-  } catch {}
-  return "all";
+    return "all";
+  } catch {
+    return fallback;
+  }
 }
 
 export type InboxSurface = "page" | "pane" | "sheet";
@@ -36,7 +38,15 @@ export function createInboxView() {
   let view: InboxView = { filter: "", viewKey: readInboxViewKey(), open: {} };
   const listeners = new Set<() => void>();
   const scroll = new Map<InboxSurface, number>();
+  function apply(patch: Partial<InboxView>) {
+    view = { ...view, ...patch };
+    for (const listener of listeners) listener();
+  }
   return {
+    syncStoredView() {
+      const viewKey = readInboxViewKey(view.viewKey);
+      if (viewKey !== view.viewKey) apply({ viewKey });
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -46,13 +56,12 @@ export function createInboxView() {
     snapshot: () => view,
     update(patch: Partial<InboxView> | ((view: InboxView) => Partial<InboxView>)) {
       const next = typeof patch === "function" ? patch(view) : patch;
-      view = { ...view, ...next };
       if (next.viewKey !== undefined) {
         try {
           localStorage.setItem(storageKey, next.viewKey);
         } catch {}
       }
-      for (const listener of listeners) listener();
+      apply(next);
     },
     scrollOf: (surface: InboxSurface) => scroll.get(surface) ?? 0,
     setScroll(surface: InboxSurface, top: number) {
@@ -77,11 +86,13 @@ function useInboxViewStore() {
 export function useInboxView() {
   const store = useInboxViewStore();
   const state = useSyncExternalStore(store.subscribe, store.snapshot);
+  useLayoutEffect(() => store.syncStoredView(), [store]);
   const query = useQuery(viewsQuery());
   const views: readonly ItemView[] = query.data?.views ?? BUILT_IN_VIEWS;
   const view: ItemView = views.find(({ key }) => key === state.viewKey) ?? BUILT_IN_VIEWS[0];
   const matches = view.key === "all" ? undefined : (item: InboxItem) => matchesItemQuery(item, view.definition.where);
-  return { ...state, views, view, matches, updateView: store.update };
+  const search = ItemQueryRequest.shape.search.safeParse(state.filter.trim() || undefined);
+  return { ...state, views, view, matches, search, updateView: store.update };
 }
 
 export function useInboxScroll(surface: InboxSurface, scroller: () => HTMLElement | null | undefined, ready: boolean) {

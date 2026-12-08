@@ -419,7 +419,8 @@ test.each(["search", "machine", "project"] as const)(
     const value = { search: "Review 2", machine: "Studio", project: "Two" }[filter];
     fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value } });
     expect(badge(rowLink(2))).toBe("1");
-    expect(numbers()).toHaveLength(filter === "search" ? 1 : 6);
+    expect(numbers()).toHaveLength(filter === "search" ? 2 : 6);
+    if (filter === "search") expect(badge(rowLink(12))).toBe("2");
     expect(jump(1).defaultPrevented).toBe(true);
     await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(2)}`));
   },
@@ -510,6 +511,9 @@ test("collapsing a searched pane switches jumps to the rail's unfiltered rows", 
   expect(badge(rowLink(3))).toBe("1");
   fireEvent.click(screen.getByRole("button", { name: "Collapse inbox" }));
   expect(badge(await screen.findByRole("link", { name: /Review 2(?:\s|$)/ }))).toBe("2");
+  const link = screen.getByRole<HTMLAnchorElement>("link", { name: "Open items" });
+  expect(new URL(link.href).searchParams.get("items")).toBe("all");
+  expect(new URL(link.href).searchParams.get("search")).toBe("Review 3");
   expect(jump(2).defaultPrevented).toBe(true);
   await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(2)}`));
   fireEvent.click(screen.getByRole("button", { name: "Show inbox" }));

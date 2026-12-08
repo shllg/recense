@@ -16,7 +16,7 @@ import { doneDimmed, looksDone, needsAttention } from "./ReviewRow.tsx";
 import { RowMenuProvider, useRowMenuTrigger } from "./RowMenu.tsx";
 
 export function InboxRail({ onShow, showRef }: { onShow: () => void; showRef?: Ref<HTMLButtonElement> }) {
-  const { view, matches } = useInboxView();
+  const { view, matches, search } = useInboxView();
   const query = useQuery(inboxQuery());
   const navigate = useNavigate();
   const keys = useShortcutKeys();
@@ -42,7 +42,7 @@ export function InboxRail({ onShow, showRef }: { onShow: () => void; showRef?: R
     >
       <IconButton ref={showRef} label="Show inbox" icon={PanelLeftOpen} onClick={onShow} />
       <IconButton asChild label="Open items" icon={List}>
-        <Link to="/items" search={{ items: view.key }} />
+        <Link to="/items" search={{ items: view.key, search: search.data }} />
       </IconButton>
       <div className="relative min-h-0 w-full flex-1 overflow-y-auto">
         <RowMenuProvider>

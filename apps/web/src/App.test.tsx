@@ -4,6 +4,7 @@ import {
   BUILT_IN_VIEWS,
   type FileView,
   type InboxItem,
+  LIMITS,
   type RenderedBlock,
   type RevisionView,
   type Target,
@@ -2425,18 +2426,60 @@ test("the field exposes the view, search and items link in tab order", async () 
   expect(document.activeElement).toBe(input);
 });
 
+test("the inbox and Open items apply the same search to the selected view", async () => {
+  localStorage.setItem("recense:inbox-view", "reviews");
+  withInbox([
+    { ...item, title: "Quarterly report" },
+    { ...secondItem, title: "Budget" },
+    {
+      ...secondItem,
+      id: "33333333-3333-4333-8333-333333333333",
+      title: "Quarterly pub",
+      kind: "publish",
+      agentWaiting: false,
+    },
+  ]);
+  mount();
+  await screen.findByRole("link", { name: /Quarterly report/ });
+  const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Search items" });
+  const link = screen.getByRole("link", { name: "Open items" });
+  expect(input.maxLength).toBe(LIMITS.doneQueryChars);
+  fireEvent.change(input, { target: { value: " qr " } });
+  expect(screen.getByRole("link", { name: /Quarterly report/ })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Budget/ })).toBeNull();
+  expect(link.getAttribute("href")).toBe("/items?items=reviews&search=qr");
+
+  fireEvent.change(input, { target: { value: "one two three four five six seven eight nine" } });
+  const error = screen.getByRole("alert");
+  expect(error.textContent).toBe("Use at most 8 words.");
+  expect(input.getAttribute("aria-describedby")).toBe(error.id);
+  expect(screen.getByRole("group", { name: "Inbox view and search" }).contains(error)).toBe(false);
+  expect(screen.getByRole("button", { name: "Active 2" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Budget/ })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Quarterly pub/ })).toBeNull();
+  expect(link.getAttribute("href")).toBe("/items?items=reviews");
+  fireEvent.change(input, { target: { value: "   " } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Active 2" })).toBeTruthy();
+  expect(link.getAttribute("href")).toBe("/items?items=reviews");
+});
+
 test("Open items in the tablet menu opens the view with its search and closes the inbox", async () => {
   width = 900;
   withInbox([item]);
   const { history } = mount(`/r/${id}`);
   const inbox = await openReviewInbox();
   await chooseInboxView("Reviews");
-  fireEvent.change(inbox.getByRole("textbox", { name: "Search items" }), { target: { value: "main" } });
+  fireEvent.change(inbox.getByRole("textbox", { name: "Search items" }), { target: { value: " mn " } });
   fireEvent.keyDown(inbox.getByRole("button", { name: "Switch view, Reviews" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Open items" }), { button: 0 });
   await screen.findByRole("heading", { name: "Reviews", level: 1 });
-  expect(history.location.href).toBe("/items?items=reviews&search=main");
+  expect(history.location.href).toBe("/items?items=reviews&search=mn");
   expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
+  await waitFor(() => {
+    const request = fetchMock.mock.calls.find(([path]) => path === "/api/v1/items/query");
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({ definition: BUILT_IN_VIEWS[1].definition, search: "mn" });
+  });
 });
 
 test("the phone view sheet returns focus to the view button", async () => {
@@ -2523,6 +2566,21 @@ test("a published item with a waiting agent still shows under Reviews", async ()
   await chooseInboxView("Pubs");
   expect(screen.getByRole("link", { name: /Quiet notes/ })).toBeTruthy();
   expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
+});
+
+test("returning to the inbox reads the stored view again and keeps the search", async () => {
+  withInbox([item, { ...secondItem, kind: "publish", title: "Quarterly report" }]);
+  const { history } = mount();
+  const input = await screen.findByRole("textbox", { name: "Search items" });
+  fireEvent.change(input, { target: { value: "qr" } });
+  fireEvent.click(screen.getByRole("link", { name: "Open items" }), { button: 0 });
+  await screen.findByRole("heading", { name: "All", level: 1 });
+  expect(input.isConnected).toBe(false);
+  localStorage.setItem("recense:inbox-view", "pubs");
+  act(() => history.back());
+  await screen.findByRole("button", { name: "Switch view, Pubs" });
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Search items" }).value).toBe("qr");
+  expect(await screen.findByRole("link", { name: /Quarterly report/ })).toBeTruthy();
 });
 
 test("the legacy publish choice opens the page on Pubs and choosing All persists across reloads", async () => {

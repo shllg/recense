@@ -356,8 +356,10 @@ server runs, it removes a Tailscale Serve route that a crashed `recense serve --
 
 The inbox lists reviews and published docs, with the ones that need you first. A phone shows
 the same groups as a desktop. Choose All, Reviews or Pubs at the start of the search field.
-Reviews includes published docs with a waiting agent. Search narrows the chosen view by title,
-branch, machine or project. Choose “Open items” to open the view and search in Items.
+Reviews includes published docs with a waiting agent. Search the chosen view with up to eight
+words and 200 characters. Each word matches letters in order within a title, branch, machine
+name or project, ignoring case. For example, “qr” finds “Quarterly report”. Choose “Open items”
+in the inbox or its collapsed rail to carry that search into Items.
 Choose “Move to group…” in a review's or doc's ⋯ menu to keep it in a named group, with its own
 section between Snoozed and Done. Rename or delete a group from the group's ⋯ menu.
 Deleting a group makes its items eligible for the usual inbox sections. An unpinned item

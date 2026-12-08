@@ -273,10 +273,12 @@ included, needs the owner's approval.
   and Open items. One small field border and focus ring surround the group. The view name
   ellipsizes within 40 % of the field. Its menu lists the views as radio choices, then Open items.
   Choosing a view clears search. The page summary counts the selected view across machines.
-- A search opens matching sections until cleared. An empty search result shows "No items match
+- Inbox and Items use the same search. Each word matches letters in order within a title, branch,
+  machine name or project, ignoring case. Search accepts up to 200 characters and eight words.
+  A valid search opens matching sections until cleared. An empty search result shows "No items match
   your search." with Clear search. An empty view shows "No items in Reviews." (with the view's
   name) and Choose another view. All keeps the empty-inbox message.
-- The collapsed rail follows the selected view across all folds and has an Open items button.
+- The collapsed rail shows the selected view across all folds. Open items carries the view and valid search.
 - Inbox sections: Pinned (open at start, above Active), Active (open at start, foldable),
   Snoozed, groups, Done. A pinned item also shows a pin mark in its own section. The first ten
   open rows show a jump number (`data-jump-number`) for Alt+1 to Alt+0; a folded section has none.

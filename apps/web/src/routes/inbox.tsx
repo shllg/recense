@@ -58,7 +58,8 @@ export function Inbox({
   const navigate = useNavigate();
   const { reviewId } = useParams({ strict: false });
   const state = useInboxView();
-  const { filter, open, view, matches, updateView } = state;
+  const { search, open, view, matches, updateView } = state;
+  const filter = search.data;
   const [menuOpen, setMenuOpen] = useState(false);
   const clearSearch = () => {
     updateView({ filter: "" });
