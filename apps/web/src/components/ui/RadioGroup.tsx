@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { labelClass } from "./field.tsx";
 import { cn } from "./utils.ts";
 
@@ -12,13 +12,27 @@ export interface RadioGroupProps {
   options: RadioOption[];
   value: string;
   onChange?: (value: string) => void;
+  /** Fires on activation (tap, Space, Enter), including the already checked option; arrow keys only move focus. */
+  onSelect?: (value: string) => void;
   name?: string;
   variant?: "plain" | "cards";
   className?: string;
 }
 
-export function RadioGroup({ label, options, value, onChange, name, variant = "cards", className }: RadioGroupProps) {
+export function RadioGroup({
+  label,
+  options,
+  value,
+  onChange,
+  onSelect,
+  name,
+  variant = "cards",
+  className,
+}: RadioGroupProps) {
   const id = useId();
+  // Browsers fire `click` on the newly focused radio when an arrow key moves the selection; that is not
+  // an activation. The flag survives the focus move (no blur reset) and ends on key up or a pointer press.
+  const arrowMove = useRef(false);
   return (
     <fieldset className={cn("m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0", className)}>
       <legend className={cn(labelClass, "mb-2 p-0")}>{label}</legend>
@@ -37,6 +51,20 @@ export function RadioGroup({ label, options, value, onChange, name, variant = "c
             name={name ?? id}
             value={option.value}
             checked={value === option.value}
+            onKeyDown={(event) => {
+              arrowMove.current = event.key.startsWith("Arrow");
+              if (event.key === "Enter") onSelect?.(option.value);
+            }}
+            onKeyUp={() => {
+              arrowMove.current = false;
+            }}
+            onPointerDown={() => {
+              arrowMove.current = false;
+            }}
+            onClick={() => {
+              if (arrowMove.current) return;
+              onSelect?.(option.value);
+            }}
             onChange={() => onChange?.(option.value)}
             aria-describedby={option.description ? `${id}-${index}-description` : undefined}
           />

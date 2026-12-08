@@ -1,10 +1,10 @@
 import { DoneQuery, type ItemQueryDefinition, LIMITS } from "@recense/contract";
 import { type ReactNode, useState } from "react";
 import {
+  type EditableField,
   type FilterChoices,
   fieldLabels,
   type ItemCondition,
-  type ItemField,
   pickerChoices,
   toggleValue,
   valueCondition,
@@ -146,7 +146,7 @@ export function ConditionPanel({
   remove,
   ...panel
 }: PanelProps & {
-  field: ItemField;
+  field: EditableField;
   condition?: ItemCondition;
   choices: FilterChoices;
   apply: (node: ItemCondition) => void;

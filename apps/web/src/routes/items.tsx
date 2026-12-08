@@ -1,11 +1,18 @@
-import { DoneQuery, ITEM_KINDS, type ItemQueryDefinition, ItemQueryRequest, LIMITS } from "@recense/contract";
+import {
+  BUILT_IN_VIEWS,
+  DoneQuery,
+  ITEM_KINDS,
+  type ItemQueryDefinition,
+  ItemQueryRequest,
+  LIMITS,
+} from "@recense/contract";
 import { type QueryClient, type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
 import { itemsQuery } from "../api/items.ts";
-import { inboxQuery, tagsQuery } from "../api/queries.ts";
+import { inboxQuery, tagsQuery, viewsQuery } from "../api/queries.ts";
 import { ReviewRow } from "../components/inbox/ReviewRow.tsx";
 import { RowMenuProvider } from "../components/inbox/RowMenu.tsx";
 import { ItemFilters } from "../components/items/ItemFilters.tsx";
@@ -176,7 +183,7 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   };
   if (broken) return <BrokenLink />;
   const change = (next: ItemQueryDefinition) =>
-    navigate({ hash: encodeItemFilters(next), search: true, replace: true, resetScroll: false });
+    navigate({ hash: encodeItemFilters(next), search: { search }, replace: true, resetScroll: false });
   function retry() {
     const state = pageState(client, queryKey);
     if (state === "busy") return;
@@ -270,14 +277,26 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
 export function ItemsPage() {
   const location = useLocation();
   const { items, search } = useSearch({ from: "/items" });
-  const definition = decodeItemFilters(location.hash);
+  const views = useQuery({ ...viewsQuery(), enabled: items !== undefined });
+  const view = (views.data?.views ?? BUILT_IN_VIEWS).find(({ key }) => key === items);
+  const unknown = items !== undefined && !view;
+  const definition = !location.hash && view ? view.definition : decodeItemFilters(location.hash);
   const term = ItemQueryRequest.shape.search.safeParse(search);
   return (
     <main className="relative min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-20">
         <p className="text-12 font-medium text-fg-3">Items</p>
-        <h1 className="mb-4 text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">All</h1>
-        {definition && term.success && (items === undefined || items === "all") ? (
+        <h1 className="mb-4 text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">
+          {(!location.hash && view?.name) || "All"}
+        </h1>
+        {unknown && views.isPlaceholderData ? (
+          <p role="status">Loading views…</p>
+        ) : unknown && views.isError && !views.data ? (
+          <div className="space-y-2 py-4">
+            <p role="alert">Could not load views.</p>
+            <Button onClick={() => void views.refetch()}>Retry</Button>
+          </div>
+        ) : definition && term.success && !unknown ? (
           <ItemList key={location.state.__TSR_index} definition={definition} search={term.data} href={location.href} />
         ) : (
           <BrokenLink />

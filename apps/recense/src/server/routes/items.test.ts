@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
+  BUILT_IN_VIEWS,
   InboxList,
   ItemKindList,
   type ItemQueryDefinition,
@@ -13,7 +14,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Queries } from "../../db/client.ts";
 import * as t from "../../db/schema.ts";
-import { error, mailboxFixture } from "../mailbox/test-support.ts";
+import { error, mailboxFixture, observeTake } from "../mailbox/test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
 beforeEach(async () => {
@@ -39,14 +40,20 @@ function row(overrides: Partial<typeof t.reviews.$inferInsert> = {}) {
   };
 }
 
-async function seed(rows: ReturnType<typeof row>[]) {
+async function seed(rows: ReturnType<typeof row>[], kind: "review" | "publish" = "review") {
   await f.db.transaction(async (q) => {
     for (let i = 0; i < rows.length; i += 100) {
       const batch = rows.slice(i, i + 100);
       await q.insert(t.reviews).values(batch);
-      await q
-        .insert(t.revisions)
-        .values(batch.map(({ id, ownerId }) => ({ ownerId, reviewId: id, seq: 1, contentKey: randomUUID() })));
+      await q.insert(t.revisions).values(
+        batch.map(({ id, ownerId }) => ({
+          ownerId,
+          reviewId: id,
+          seq: 1,
+          contentKey: randomUUID(),
+          writeupEmpty: kind === "publish",
+        })),
+      );
     }
   });
 }
@@ -161,6 +168,108 @@ test("temporary search narrows the sorted, limited list while Text matches runs 
   expect(ids(await list({ ...all, where: { field: "text", op: "matches", value: "Quartz" }, limit: 20 }))).toEqual([
     rows[20]?.id,
   ]);
+});
+
+test("the Reviews view counts and sorts a pub during a live take and its grace period, even between writes", async () => {
+  f.advance(60_000);
+  const pub = row();
+  const idle = row({ updatedAt: pub.updatedAt + 1 });
+  await seed([pub, idle], "publish");
+  const reviews = BUILT_IN_VIEWS[1].definition;
+  expect(ids(await list(reviews))).toEqual([f.reviewId]);
+
+  const events = f.deps.events;
+  if (!events) throw new Error("Missing review events");
+  const stop = events.beginWaiting(f.ownerId, pub.id, 1);
+  try {
+    expect(await list(reviews)).toMatchObject({
+      items: [
+        { id: pub.id, agentWaiting: true },
+        { id: f.reviewId, agentWaiting: false },
+      ],
+      total: 2,
+    });
+    expect(await list({ ...reviews, limit: 1 })).toMatchObject({ items: [{ id: pub.id }], total: 1 });
+    expect(await list({ ...reviews, limit: 1 }, { search: "review" })).toMatchObject({ items: [], total: 0 });
+    expect(ids(await list(withFilter({ field: "waiting", op: "isNot" })))).toEqual([idle.id, f.reviewId]);
+    stop();
+    expect(await list(withFilter({ field: "waiting", op: "is" }))).toMatchObject({
+      items: [{ id: pub.id, agentWaiting: true }],
+      total: 1,
+    });
+  } finally {
+    stop();
+    events.endGrace(f.ownerId, pub.id);
+  }
+  expect(ids(await list(reviews))).toEqual([f.reviewId]);
+});
+
+test("a stored direct-mode waiter affects Reviews until expiry and schedules a refresh even under negation", async () => {
+  const pub = row();
+  await seed([pub], "publish");
+  const now = f.deps.now();
+  const expiry = now + 3_000;
+  const later = now + 5_000;
+  await f.db.query((q) =>
+    q
+      .insert(t.agentWaiters)
+      .values([later, expiry].map((expiresAt) => ({ ownerId: f.ownerId, reviewId: pub.id, expiresAt }))),
+  );
+  const reviews = BUILT_IN_VIEWS[1].definition;
+  const idle = withFilter({ not: { field: "waiting", op: "is" } });
+  expect(await list(idle)).toMatchObject({ items: [{ id: f.reviewId }], nextChangeAt: new Date(expiry).toISOString() });
+  const page = await list(reviews);
+  expect(page.total).toBe(2);
+  expect(page.items.find((item) => item.id === pub.id)).toMatchObject({ kind: "publish", agentWaiting: true });
+  expect(page.nextChangeAt).toBe(new Date(expiry).toISOString());
+  expect((await list()).nextChangeAt).toBeNull();
+
+  f.advance(expiry - now);
+  expect(await list(reviews)).toMatchObject({ total: 2, nextChangeAt: new Date(later).toISOString() });
+  f.advance(later - expiry);
+  expect(await list(reviews)).toMatchObject({ items: [{ id: f.reviewId }], total: 1, nextChangeAt: null });
+  expect((await list(idle)).total).toBe(2);
+});
+
+test("another owner's live and stored waits leave waiting membership, total and next change alone", async () => {
+  const waiting = withFilter({ field: "waiting", op: "is" });
+  const idle = withFilter({ field: "waiting", op: "isNot" });
+  const mine = row();
+  const foreign = row({ ownerId: f.otherOwnerId });
+  await seed([mine, foreign]);
+  const now = f.deps.now();
+  const expiresAt = now + 5_000;
+  await f.db.query((q) => q.insert(t.agentWaiters).values({ ownerId: f.ownerId, reviewId: f.reviewId, expiresAt }));
+  const expected = {
+    items: [{ id: f.reviewId, agentWaiting: true }],
+    total: 1,
+    nextChangeAt: new Date(expiresAt).toISOString(),
+  };
+  expect(await list(waiting)).toMatchObject(expected);
+
+  const foreignWait = { ownerId: f.otherOwnerId, expiresAt: now + 1_000 };
+  await expect(
+    f.db.query((q) => q.insert(t.agentWaiters).values({ ...foreignWait, reviewId: mine.id })),
+  ).rejects.toMatchObject({ cause: { message: expect.stringContaining("FOREIGN KEY constraint failed") } });
+  await f.db.query((q) => q.insert(t.agentWaiters).values({ ...foreignWait, reviewId: foreign.id }));
+  const events = f.deps.events;
+  if (!events) throw new Error("Missing review events");
+  const stop = events.beginWaiting(f.otherOwnerId, mine.id, 1);
+  try {
+    const { result, reads } = await observeTake(() => list(waiting));
+    expect(result).toMatchObject(expected);
+    expect(await list(idle)).toMatchObject({
+      items: [{ id: mine.id, agentWaiting: false }],
+      total: 1,
+      nextChangeAt: expected.nextChangeAt,
+    });
+    // The owner-scoped candidates would hide a foreign waiter fetched by an unscoped lookup.
+    const waiterReads = reads.filter(({ query }) => query.includes('from "agent_waiters"'));
+    expect(waiterReads.map(({ rows }) => rows)).toEqual([1]);
+  } finally {
+    stop();
+    events.endGrace(f.otherOwnerId, mine.id);
+  }
 });
 
 test("250 items page by time and id with a constant total and a change time across all pages", async () => {

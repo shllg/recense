@@ -255,12 +255,16 @@ test.each([false, true])(
     if (compact) {
       fireEvent.click(screen.getByRole("button", { name: "Collapse inbox" }));
       const rail = within(screen.getByRole("complementary", { name: "Inbox" }));
-      expect(rail.getAllByRole("link").map((link) => link.getAttribute("aria-label"))).toEqual(
+      expect(
+        within(rail.getByRole("list"))
+          .getAllByRole("link")
+          .map((link) => link.getAttribute("aria-label")),
+      ).toEqual(
         inbox.map((entry) => `${entry.agentWaiting || entry.unsentCount > 0 ? "Needs you: " : ""}${entry.title}`),
       );
       expectDimmed(rail.getByRole("link", { name: "Recently approved" }));
     } else {
-      fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "review" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "review" } });
       for (const title of ["Snoozed", "Done"]) {
         expectDivider(title, title === "Done" ? null : 1, level);
         expect(within(screen.getByRole("region", { name: title })).queryByRole("button")).toBeNull();
@@ -489,7 +493,7 @@ test("the inbox sidebar starts Snoozed collapsed and supports toggling and filte
   fireEvent.click(snoozed);
   expect(snoozed.getAttribute("aria-expanded")).toBe("false");
   expect(pane.queryByRole("link", { name: /Snoozed/ })).toBeNull();
-  fireEvent.change(pane.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Snoozed timed" } });
+  fireEvent.change(pane.getByRole("textbox", { name: "Search items" }), { target: { value: "Snoozed timed" } });
   expect(pane.getByRole("link", { name: /Snoozed timed/ })).toBeTruthy();
   expect(pane.queryByRole("button", { name: /Snoozed/ })).toBeNull();
 });
@@ -717,7 +721,7 @@ test.each([false, true])(
     inbox = inboxItems();
     mount(compact ? `/r/${id}` : "/");
     fireEvent.click(await screen.findByRole("button", { name: "Active 2" }));
-    const filter = screen.getByRole("textbox", { name: "Filter reviews" });
+    const filter = screen.getByRole("textbox", { name: "Search items" });
     fireEvent.change(filter, { target: { value: "Active one" } });
     const active = within(screen.getByRole("region", { name: "Active" }));
     expect(active.getByRole("heading").textContent).toBe("Active1");
@@ -740,7 +744,7 @@ test("a non-empty filter shows Done expanded under a plain heading; clearing it 
   inbox = inboxItems();
   mount();
   await screen.findByRole("link", { name: /Active one/ });
-  const filter = screen.getByRole("textbox", { name: "Filter reviews" });
+  const filter = screen.getByRole("textbox", { name: "Search items" });
   fireEvent.change(filter, { target: { value: "Done" } });
   expect(await screen.findByRole("link", { name: /Done approved/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Done/ })).toBeNull();
@@ -760,7 +764,7 @@ test("a non-empty filter shows Snoozed expanded under a plain heading; clearing 
   inbox = inboxItems();
   mount();
   await screen.findByRole("link", { name: /Active one/ });
-  const filter = screen.getByRole("textbox", { name: "Filter reviews" });
+  const filter = screen.getByRole("textbox", { name: "Search items" });
   fireEvent.change(filter, { target: { value: "Snoozed timed" } });
   expect(await screen.findByRole("link", { name: /Snoozed timed/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Snoozed/ })).toBeNull();

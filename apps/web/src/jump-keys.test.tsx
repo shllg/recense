@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { jumpCommands } from "./lib/shortcuts.ts";
+import { chooseInboxView } from "./test/inbox-view.ts";
 import { selectReviewAction } from "./test/review-actions.ts";
 
 const id = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`;
@@ -340,7 +341,7 @@ test.each(["off", "search", "phone"])("repeats stay with the browser where the p
   const length = history.length;
   const location = history.location;
   const digit = context === "search" ? "2" : "1";
-  const target = context === "search" ? screen.getByRole("textbox", { name: "Filter reviews" }) : document.body;
+  const target = context === "search" ? screen.getByRole("textbox", { name: "Search items" }) : document.body;
   if (context === "search") act(() => target.focus());
   if (context === "off") expect(jump(1).defaultPrevented).toBe(false);
   for (let n = 0; n < 3; n++) {
@@ -375,7 +376,7 @@ test("Pubs numbers only the shown pubs and Alt+1 opens the first pub", async () 
   inbox = inbox.map((item, i) => ({ ...item, kind: i % 2 ? "publish" : "review" }));
   const history = mount();
   await ready();
-  fireEvent.click(screen.getByRole("radio", { name: "Pubs" }));
+  await chooseInboxView("Pubs");
   expect(screen.queryByRole("link", { name: /Review 1(?:\s|$)/ })).toBeNull();
   expect(numbers()).toEqual(["1", "2", "3", "4", "5", "6"]);
   expect(badge(rowLink(2))).toBe("1");
@@ -396,7 +397,7 @@ test("Pubs counts only the pubs shown across Pinned, Active, Snoozed, groups and
   const history = mount();
   await ready();
   for (const name of ["Snoozed 2", "Later 2", "Done"]) fireEvent.click(screen.getByRole("button", { name }));
-  fireEvent.click(screen.getByRole("radio", { name: "Pubs" }));
+  await chooseInboxView("Pubs");
   expect(numbers()).toEqual(["1", "2", "3", "4", "5"]);
   for (const n of [1, 3, 5, 7, 9])
     expect(screen.queryByRole("link", { name: new RegExp(`Review ${n}(?:\\s|$)`) })).toBeNull();
@@ -405,40 +406,40 @@ test("Pubs counts only the pubs shown across Pinned, Active, Snoozed, groups and
   await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(10)}`));
 });
 
-test.each(["search", "machine", "project"])("%s narrows both numbers and the jump destination", async (filter) => {
-  inbox = inbox.map((item, i) => ({
-    ...item,
-    project: i % 2 ? "Two" : "One",
-    origin: { id: id(i % 2 ? 101 : 100), name: i % 2 ? "Studio" : "Workshop" },
-  }));
-  const history = mount();
-  await ready();
-  if (filter === "search")
-    fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Review 2" } });
-  else
-    fireEvent.change(screen.getByRole("combobox", { name: filter === "machine" ? "Machine" : "Project" }), {
-      target: { value: filter === "machine" ? id(101) : "Two" },
-    });
-  expect(badge(rowLink(2))).toBe("1");
-  expect(numbers()).toHaveLength(filter === "search" ? 1 : 6);
-  expect(jump(1).defaultPrevented).toBe(true);
-  await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(2)}`));
-});
+test.each(["search", "machine", "project"] as const)(
+  "%s narrows both numbers and the jump destination",
+  async (filter) => {
+    inbox = inbox.map((item, i) => ({
+      ...item,
+      project: i % 2 ? "Two" : "One",
+      origin: { id: id(i % 2 ? 101 : 100), name: i % 2 ? "Studio" : "Workshop" },
+    }));
+    const history = mount();
+    await ready();
+    const value = { search: "Review 2", machine: "Studio", project: "Two" }[filter];
+    fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value } });
+    expect(badge(rowLink(2))).toBe("1");
+    expect(numbers()).toHaveLength(filter === "search" ? 2 : 6);
+    if (filter === "search") expect(badge(rowLink(12))).toBe("2");
+    expect(jump(1).defaultPrevented).toBe(true);
+    await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(2)}`));
+  },
+);
 
-test.each([1280, 768, 1023])("rail at %s numbers its own rows and ignores Kind", async (pixels) => {
+test.each([1280, 768, 1023])("rail at %s numbers and opens rows from the saved view", async (pixels) => {
   width = pixels;
   layoutStore.update({ inboxCollapsed: true });
   localStorage.setItem("recense:inbox-kind", "publish");
   inbox = inbox.map((item, i) => ({ ...item, kind: i % 2 ? "publish" : "review" }));
   const history = mount(`/r/${id(1)}`);
-  await ready();
+  await screen.findByRole("link", { name: "Review 2" });
   const rail = screen.getByRole("complementary", { name: "Inbox" });
   expect(screen.queryByTestId("inbox-pane")).toBeNull();
-  expect(numbers(rail)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]);
-  expect(badge(rowLink(3, rail))).toBe("3");
-  expect(rowLink(3, rail).getAttribute("aria-keyshortcuts")).toBe("Alt+3");
+  expect(numbers(rail)).toEqual(["1", "2", "3", "4", "5", "6"]);
+  expect(badge(rowLink(6, rail))).toBe("3");
+  expect(rowLink(6, rail).getAttribute("aria-keyshortcuts")).toBe("Alt+3");
   expect(jump(3).defaultPrevented).toBe(true);
-  await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(3)}`));
+  await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(6)}`));
 });
 
 test.each([1280, 900])(
@@ -456,7 +457,7 @@ test.each([1280, 900])(
     const rail = screen.getByRole("complementary", { name: "Inbox" });
     const order = [11, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
     expect(
-      within(rail)
+      within(within(rail).getByRole("list"))
         .getAllByRole("link")
         .map((link) => link.getAttribute("aria-label")),
     ).toEqual(order.map((n) => `Review ${n}`));
@@ -506,10 +507,13 @@ test("collapsing a pane with folded Active restores the rail's numbers and jumps
 test("collapsing a searched pane switches jumps to the rail's unfiltered rows", async () => {
   const history = mount(`/r/${id(1)}`);
   await ready();
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Review 3" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Review 3" } });
   expect(badge(rowLink(3))).toBe("1");
   fireEvent.click(screen.getByRole("button", { name: "Collapse inbox" }));
   expect(badge(await screen.findByRole("link", { name: /Review 2(?:\s|$)/ }))).toBe("2");
+  const link = screen.getByRole<HTMLAnchorElement>("link", { name: "Open items" });
+  expect(new URL(link.href).searchParams.get("items")).toBe("all");
+  expect(new URL(link.href).searchParams.get("search")).toBe("Review 3");
   expect(jump(2).defaultPrevented).toBe(true);
   await waitFor(() => expect(history.location.pathname).toBe(`/r/${id(2)}`));
   fireEvent.click(screen.getByRole("button", { name: "Show inbox" }));
@@ -692,7 +696,7 @@ test("a custom single jump key appears on its row and works", async () => {
 test("Alt+0 stays in the inbox search field", async () => {
   const history = mount();
   await ready();
-  const input = screen.getByRole("textbox", { name: "Filter reviews" });
+  const input = screen.getByRole("textbox", { name: "Search items" });
   act(() => input.focus());
   const length = history.length;
   await act(async () => {

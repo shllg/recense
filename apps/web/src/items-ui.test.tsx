@@ -1,4 +1,4 @@
-import { InboxItem, type ItemQueryRequest } from "@recense/contract";
+import { BUILT_IN_VIEWS, InboxItem, type ItemQueryRequest } from "@recense/contract";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -71,6 +71,7 @@ beforeEach(() => {
   }));
   fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = String(input);
+    if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
     if (path === "/api/v1/items/query") {
       const body = JSON.parse(String(init?.body)) as ItemQueryRequest;
       requests.push(body);
@@ -264,6 +265,75 @@ test("temporary search replaces its entry and stays apart from the filter", asyn
   expect(history.location.hash).toBe(url.slice(6));
   expect(history.length).toBe(1);
   expect(document.activeElement).toBe(search);
+});
+
+test("a view outside the placeholder waits for its definition before querying items", async () => {
+  const response = Promise.withResolvers<Response>();
+  const fetchOther = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((path, init) => {
+    if (path === "/api/v1/views") return response.promise;
+    if (!fetchOther) throw new Error("Missing fetch fixture");
+    return fetchOther(path, init);
+  });
+  mount("/items?items=project");
+  await screen.findByText("Loading views…");
+  expect(requests).toEqual([]);
+  expect(screen.queryByRole("alert")).toBeNull();
+  const project = { key: "project", name: "Project notes", definition, builtIn: false };
+  response.resolve(Response.json({ views: [...BUILT_IN_VIEWS, project] }));
+  await screen.findByRole("heading", { name: "Project notes", level: 1 });
+  await findRow(1);
+  expect(requests).toEqual([{ definition }]);
+});
+
+test("the Reviews view posts its definition and editing the filter drops its key", async () => {
+  const { history } = mount("/items?items=reviews&search=Parcel");
+  await screen.findByRole("heading", { name: "Reviews", level: 1 });
+  await findRow(1);
+  expect(requests.at(-1)).toEqual({ definition: BUILT_IN_VIEWS[1].definition, search: "Parcel" });
+  expect(button("(Kind is Review or Agent waiting)")).toBeTruthy();
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Kind" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pub" }));
+  await waitFor(() => expect(history.location.hash).toContain("filters="));
+  expect(history.location.search).toBe("?search=Parcel");
+  expect(screen.getByRole("heading", { level: 1, name: "All" })).toBeTruthy();
+});
+
+test("the Reviews filter in the URL shows Agent waiting and can be removed as one chip", async () => {
+  const hash = encodeItemFilters({
+    ...allItems,
+    where: {
+      any: [
+        { field: "kind", op: "is", values: ["review"] },
+        { field: "waiting", op: "is" },
+      ],
+    },
+  });
+  const { history } = mount(`/items#${hash}`);
+  const label = "(Kind is Review or Agent waiting)";
+  const chip = await screen.findByRole("button", { name: label });
+  expect(chip.textContent).toBe(label);
+  fireEvent.click(chip);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove filter" }));
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition: allItems }));
+  expect(history.location.href).toBe("/items");
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+});
+
+test("a standalone Agent not waiting chip opens a remove-only sheet on the phone", async () => {
+  width = 390;
+  const hash = encodeItemFilters({ ...allItems, where: { field: "waiting", op: "isNot" } });
+  mount(`/items#${hash}`);
+  const label = "Agent not waiting";
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  const sheet = await screen.findByRole("dialog", { name: label });
+  expect(within(sheet).queryByRole("searchbox")).toBeNull();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Remove filter" }));
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition: allItems }));
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  await screen.findByRole("menuitem", { name: "Kind" });
+  expect(screen.queryByRole("menuitem", { name: "Agent waiting" })).toBeNull();
 });
 
 test("add at the menu, change the operator and move focus after removing chips", async () => {

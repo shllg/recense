@@ -35,6 +35,7 @@ const ids = values(z.uuid());
 
 const condition = z.discriminatedUnion("field", [
   z.strictObject({ field: z.literal("kind"), op, values: values(ItemKindKey) }),
+  z.strictObject({ field: z.literal("waiting"), op }),
   z.strictObject({ field: z.literal("tag"), op, values: ids }),
   z.strictObject({ field: z.literal("group"), op, values: ids }),
   z.strictObject({ field: z.literal("machine"), op, values: ids }),

@@ -193,6 +193,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | PUT | `/api/v1/reviews/:id/pin/place` | Reviewer | Move a pin directly before or after another pin (204). |
 | POST | `/api/v1/items/query` | Reviewer | Query reviews and pubs (200 `ItemQueryResult`). Requires `read`. |
 | GET | `/api/v1/item-kinds` | Reviewer | List item kinds and capabilities (200 `ItemKindList`). Requires `read`. |
+| GET | `/api/v1/views` | Reviewer | List item views (200 `ItemViewList`). Requires `read`. |
 | GET | `/api/v1/tags` | Reviewer | List tags with their item counts (200 `TagList`). |
 | POST | `/api/v1/tags` | Reviewer | Create a tag (201) or return the existing name match (200). |
 | PATCH | `/api/v1/tags/:id` | Reviewer | Rename a tag (200). |
@@ -3214,6 +3215,7 @@ objects reject unknown keys.
 | Field | Operator | Operand |
 |---|---|---|
 | `kind` | `is`, `isNot` | `values` of `review` or `publish` |
+| `waiting` | `is`, `isNot` | None |
 | `tag`, `group`, `machine` | `is`, `isNot` | `values` of tag, group or origin machine UUIDs |
 | `project` | `is`, `isNot` | `values` of exact project names, 1–200 characters each |
 | `text` | `matches` | one string in `value` |
@@ -3224,6 +3226,10 @@ them. Each `values` list holds 1–32 distinct entries. Text and temporary searc
 accept up to 200 characters and eight whitespace-separated words, and must contain
 text after trimming. Each word matches a case-insensitive subsequence in the title,
 branch, machine name or project.
+
+`waiting is` matches exactly the items whose `agentWaiting` is true, including the
+grace period after a live wait. The condition applies before sorting, limiting and
+counting `total`.
 
 The server applies the following steps in order.
 
@@ -3248,7 +3254,9 @@ counts all matches after the limit and search, before paging. The final page has
 approval expiry across all matching pages. If any page lists an active ungrouped
 approval, this also includes the earliest snooze end among the owner's ungrouped
 open inbox items, even one outside the result. A waking item can take an approval's
-place. When none of these times is scheduled, `nextChangeAt` is null.
+place. For a definition with a `waiting` condition, the earliest stored waiter expiry
+among the candidates also counts, even if the item is currently excluded.
+When none of these times is scheduled, `nextChangeAt` is null.
 Timestamps use ISO 8601 UTC. `serverTime` supplies the clock for scheduling a refresh.
 Machines and projects are distinct choices from all candidates, ordered by name.
 
@@ -3264,6 +3272,18 @@ in the order below. Each capability is a boolean in `capabilities`.
 |---|---|---|---|---|---|---|
 | `review` | Review | Reviews | `file-diff` | true | true | true |
 | `publish` | Pub | Pubs | `file-text` | true | false | true |
+
+### Views
+
+`GET /api/v1/views` returns `{ views: [{ key, name, builtIn, definition }] }`.
+The built-in views appear in the order below. Each has `builtIn: true`, a version 1
+definition, `sort: "updated"` and `limit: null`. Saved views will join this list later.
+
+| Key | Name | Definition (`where`) |
+|---|---|---|
+| `all` | All | Omitted (all items) |
+| `reviews` | Reviews | `{"any":[{"field":"kind","op":"is","values":["review"]},{"field":"waiting","op":"is"}]}` |
+| `pubs` | Pubs | `{"field":"kind","op":"is","values":["publish"]}` |
 
 ### Sends, replies and waiting
 

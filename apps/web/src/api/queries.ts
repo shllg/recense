@@ -1,9 +1,11 @@
 import {
   type BinQuery,
   BinView,
+  BUILT_IN_VIEWS,
   type DoneQuery,
   DoneView,
   InboxList,
+  ItemViewList,
   ReviewView,
   RevisionView,
   SampleView,
@@ -52,6 +54,12 @@ export const settingsQuery = () =>
   queryOptions({
     queryKey: ["settings"],
     queryFn: ({ signal }) => get("/api/v1/settings", SettingsView, signal),
+  });
+export const viewsQuery = () =>
+  queryOptions({
+    queryKey: ["views"],
+    queryFn: ({ signal }) => get("/api/v1/views", ItemViewList, signal),
+    placeholderData: { views: [...BUILT_IN_VIEWS] },
   });
 export const tagsQuery = () =>
   queryOptions({ queryKey: ["tags"], queryFn: ({ signal }) => get("/api/v1/tags", TagList, signal) });

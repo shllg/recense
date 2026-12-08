@@ -15,6 +15,7 @@ import { App } from "./App.tsx";
 import { inboxSections } from "./lib/inbox-list.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { Events } from "./test/events.ts";
+import { chooseInboxView } from "./test/inbox-view.ts";
 
 const id = (n: number) => `33333333-3333-4333-8333-${String(n).padStart(12, "0")}`;
 const pinnedAt = "2026-11-04T09:00:00.000Z";
@@ -322,13 +323,13 @@ test("Pinned disappears when no pins or no matching pins remain", async () => {
   items = [item(1), item(2, { pinnedAt, kind: "publish", title: "Pinned doc" })];
   mount();
   await screen.findByRole("region", { name: "Pinned" });
-  fireEvent.click(screen.getByRole("radio", { name: "Reviews" }));
+  await chooseInboxView("Reviews");
   expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Pubs" }));
+  await chooseInboxView("Pubs");
   expect(within(screen.getByRole("region", { name: "Pinned" })).getByText("Pinned doc")).toBeTruthy();
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Missing" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Missing" } });
   expect(screen.queryByRole("region", { name: "Pinned" })).toBeNull();
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "" } });
   items = items.map((row) => ({ ...row, pinnedAt: null }));
   await act(async () => {
     await client.invalidateQueries({ queryKey: ["inbox"] });
@@ -445,9 +446,9 @@ test("the collapsed rail lists each review once, pins first, and keeps its jump 
   mount(`/r/${id(1)}`);
   const rail = within(await screen.findByRole("complementary", { name: "Inbox" }));
   await ready();
-  const links = rail.getAllByRole("link");
-  expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(["Item 2", "Item 3", "Item 1", "Item 4"]);
-  expect(links.map((link) => link.querySelector("[data-jump-number]")?.textContent)).toEqual(["1", "2", "3", "4"]);
+  const links = within(rail.getByRole("list")).getAllByRole("link");
+  expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(["Item 3", "Item 1", "Item 4"]);
+  expect(links.map((link) => link.querySelector("[data-jump-number]")?.textContent)).toEqual(["1", "2", "3"]);
 });
 
 test("a pins event refreshes the inbox and the open review", async () => {
@@ -603,7 +604,7 @@ test.each(["up", "down"])(
     mount();
     await screen.findByRole("region", { name: "Pinned" });
     const menu = within(await pinMenu(within(pinnedRegion()).getByRole("link", { name: /Item 2/ })));
-    fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Item 1" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Item 1" } });
     expect(shownPins()).toEqual([id(1)]);
     expect(menu.getByRole("menuitem", { name: "Unpin" })).toBeTruthy();
     expect(menu.getByRole("menuitem", { name: "Move up" })).toBeTruthy();
@@ -613,7 +614,7 @@ test.each(["up", "down"])(
     expect(placeWrites()).toHaveLength(0);
     expect(shownPins()).toEqual([id(1)]);
     expect(pinStatus().textContent).toBe("");
-    fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "" } });
     expect(shownPins()).toEqual([1, 2, 3].map(id));
   },
 );
@@ -717,7 +718,7 @@ test("an accepted move makes no announcement if its pin is hidden when the refet
   mount();
   await screen.findByRole("region", { name: "Pinned" });
   await movePin(within(pinnedRegion()).getByRole("link", { name: /Item 3/ }), "up");
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Item 1" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Item 1" } });
   await act(async () => response.resolve(undefined));
   await waitFor(() => {
     expect(client.isMutating({ mutationKey: ["pin-place"] })).toBe(0);
@@ -725,7 +726,7 @@ test("an accepted move makes no announcement if its pin is hidden when the refet
   });
   expect(shownPins()).toEqual([id(1)]);
   expect(pinStatus().textContent).toBe("");
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "" } });
   expect(shownPins()).toEqual([1, 3, 2].map(id));
   expect(pinStatus().textContent).toBe("");
 });
@@ -834,10 +835,10 @@ test("a filtered move goes past the shown neighbour and counts only shown pins",
   items = items.map((row) => ({ ...row, title: row.id === id(2) ? "Hidden" : row.title }));
   mount();
   await screen.findByRole("region", { name: "Pinned" });
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "Item" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Item" } });
   await movePin(within(pinnedRegion()).getByRole("link", { name: /Item 1/ }), "down");
   await expectMove(1, { after: id(3) }, [3, 1], "Moved to place 2 of 2");
-  fireEvent.change(screen.getByRole("textbox", { name: "Filter reviews" }), { target: { value: "" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "" } });
   expect(shownPins()).toEqual([2, 3, 1].map(id));
 });
 
