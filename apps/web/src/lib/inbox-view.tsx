@@ -14,7 +14,7 @@ import { viewsQuery } from "../api/queries.ts";
 import { matchesItemQuery } from "./item-views.ts";
 
 const storageKey = "recense:inbox-view";
-export function readInboxViewKey(fallback = "all") {
+export function readInboxViewKey() {
   try {
     const key = localStorage.getItem(storageKey);
     if (key !== null) return key;
@@ -23,7 +23,7 @@ export function readInboxViewKey(fallback = "all") {
     if (kind === "publish") return "pubs";
     return "all";
   } catch {
-    return fallback;
+    return undefined;
   }
 }
 
@@ -35,7 +35,8 @@ type InboxView = {
 };
 
 export function createInboxView() {
-  let view: InboxView = { filter: "", viewKey: readInboxViewKey(), open: {} };
+  let lastStoredKey = readInboxViewKey();
+  let view: InboxView = { filter: "", viewKey: lastStoredKey ?? "all", open: {} };
   const listeners = new Set<() => void>();
   const scroll = new Map<InboxSurface, number>();
   function apply(patch: Partial<InboxView>) {
@@ -44,7 +45,9 @@ export function createInboxView() {
   }
   return {
     syncStoredView() {
-      const viewKey = readInboxViewKey(view.viewKey);
+      const viewKey = readInboxViewKey();
+      if (viewKey === undefined || viewKey === lastStoredKey) return;
+      lastStoredKey = viewKey;
       if (viewKey !== view.viewKey) apply({ viewKey });
     },
     subscribe(listener: () => void) {
@@ -59,6 +62,7 @@ export function createInboxView() {
       if (next.viewKey !== undefined) {
         try {
           localStorage.setItem(storageKey, next.viewKey);
+          lastStoredKey = next.viewKey;
         } catch {}
       }
       apply(next);

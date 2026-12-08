@@ -2583,6 +2583,26 @@ test("returning to the inbox reads the stored view again and keeps the search", 
   expect(await screen.findByRole("link", { name: /Quarterly report/ })).toBeTruthy();
 });
 
+test("returning to the inbox keeps the chosen view when saving it failed", async () => {
+  withInbox([item, { ...secondItem, kind: "publish", title: "Quarterly report" }]);
+  const { history } = mount();
+  await chooseInboxView("Reviews");
+  vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Storage full", "QuotaExceededError");
+  });
+  await chooseInboxView("Pubs");
+  const button = screen.getByRole("button", { name: "Switch view, Pubs" });
+  expect(localStorage.getItem("recense:inbox-view")).toBe("reviews");
+  fireEvent.click(screen.getByRole("link", { name: "Open items" }), { button: 0 });
+  await screen.findByRole("heading", { name: "Pubs", level: 1 });
+  expect(button.isConnected).toBe(false);
+  act(() => history.back());
+  const remounted = await screen.findByRole("button", { name: /^Switch view, / });
+  expect(remounted.getAttribute("aria-label")).toBe("Switch view, Pubs");
+  expect(await screen.findByRole("link", { name: /Quarterly report/ })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
+});
+
 test("the legacy publish choice opens the page on Pubs and choosing All persists across reloads", async () => {
   localStorage.setItem("recense:inbox-kind", "publish");
   withInbox([item, { ...secondItem, kind: "publish" }]);
