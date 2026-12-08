@@ -268,12 +268,33 @@ recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111?tab=w
 An attached machine reads from its configured hub, even when the link names localhost.
 If the spot moved or disappeared, the JSON includes a `note` explaining which content you received.
 
+## Tag items for later
+
+Give a report a tag when you publish it, then use the same name to find it.
+
+```sh
+recense publish report.md --tag evening
+recense ls --tag evening
+```
+
+Agents can see every tag on their own machine's items and remove only the tags they added.
+Replace `<id>` with the item id from `recense ls`.
+
+```sh
+recense tags <id> --add later
+recense tags <id> --remove later
+```
+
+```text prompt
+Publish your finished report with the tag evening so I can find it when I review your work tonight.
+```
+
 ## List your reviews and check the connection
 
 `recense ls` lists the reviews this machine published, newest first, one line each: id, state, last
 update, title and URL. It also lists snoozed and finished reviews, and it never shows comments. The
 update time is UTC. Add `--json` for one JSON object with an `items` list. It shows at most the
-newest 100. Each JSON item also carries `branch`, the `newest` revision and the `approved`
+newest 100. Each JSON item also carries its `tags`, its `branch`, the `newest` revision and the `approved`
 revision. Each revision is `{ revision, head, diff }`, or `null` when there is no such revision.
 `head` is a full commit id, `worktree` or `null`. The `diff` gives the number of code diff files
 and a digest of their old and new sides. A review of docs or a plan alone has zero diff files.

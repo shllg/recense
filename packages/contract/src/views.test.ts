@@ -34,12 +34,19 @@ test("agent reviews default omitted diff and answer metadata to null and round-t
   };
   expect(contract.AgentReviewItem.parse(older)).toEqual({
     ...older,
+    tags: [],
     answerWaiting: null,
     newest: { ...revision, diff: null },
     approved: { ...revision, diff: null },
   });
   const diff = { files: contract.LIMITS.filesPerRevision, digest: "ab".repeat(32) };
-  const full = { ...older, answerWaiting: true, newest: { ...revision, diff }, approved: { ...revision, diff } };
+  const full = {
+    ...older,
+    tags: [],
+    answerWaiting: true,
+    newest: { ...revision, diff },
+    approved: { ...revision, diff },
+  };
   expect(contract.AgentReviewItem.parse(full)).toEqual(full);
   expect(contract.AgentReviewItem.safeParse({ ...full, answerWaiting: 0 }).success).toBe(false);
   for (const patch of [

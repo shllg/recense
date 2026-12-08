@@ -1,6 +1,7 @@
 import {
   AGENT_NOTE_QUOTES_FEATURE,
   AGENT_REVIEW_KEY_FEATURE,
+  AGENT_TAGS_FEATURE,
   Capabilities,
   DIFF_IMAGES_FEATURE,
   LEGACY_SERVER_CHALLENGE_HEADER,
@@ -46,6 +47,7 @@ export function capabilitiesRoutes(app: Hono<AppEnv>, key: string, canStop = fal
           REVIEW_PINS_FEATURE,
           REVIEW_PIN_ORDER_FEATURE,
           AGENT_REVIEW_KEY_FEATURE,
+          AGENT_TAGS_FEATURE,
           DIFF_IMAGES_FEATURE,
           AGENT_NOTE_QUOTES_FEATURE,
           ...(canStop ? ["server-stop"] : []),

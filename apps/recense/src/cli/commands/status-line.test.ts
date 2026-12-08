@@ -24,6 +24,7 @@ const item: AgentReviewItem = {
   branch,
   state: "open",
   turn: "reviewer",
+  tags: [],
   answerWaiting: false,
   newest: { revision: 3, head: "ab".repeat(20), diff: null },
   approved: null,

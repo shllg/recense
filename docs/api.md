@@ -201,7 +201,9 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | PATCH | `/api/v1/items/:id/tags` | Reviewer | Add and remove an item's tags in one transaction (204). |
 | PUT | `/api/v1/items/:id/tags/:tagId` | Reviewer | Add a tag to an item (204). |
 | DELETE | `/api/v1/items/:id/tags/:tagId` | Reviewer | Remove a tag from an item (204). |
-| GET | `/api/v1/agent/reviews` | Agent | List the token's own instance's reviews, newest first, as `AgentReviewList`. `?head=<sha>` keeps those whose approved or newest revision has that head. `?key=<key>` keeps the review with that stored review key. `?diff=0` skips revision diffs. |
+| GET | `/api/v1/agent/reviews/:id/tags` | Agent | Read every tag on this item (200 `AgentItemTags`). |
+| PATCH | `/api/v1/agent/reviews/:id/tags` | Agent | Apply `AgentItemTagsChange` and return the resulting `AgentItemTags`. |
+| GET | `/api/v1/agent/reviews` | Agent | List the token's own instance's reviews, newest first, as `AgentReviewList`. `?head=<sha>` keeps those whose approved or newest revision has that head. `?key=<key>` keeps the review with that stored review key. `?diff=0` skips revision diffs. `?tag=NAME` filters by tag name. |
 | GET | `/api/v1/reviews/:id` | Reviewer | Read a review. |
 | GET | `/api/v1/reviews/:id/revisions/:seq` | Reviewer | Read one revision. |
 | GET | `/api/v1/reviews/:id/revisions/:seq/download` | Reviewer | Download one offline HTML file, or a ZIP with docs selected by repeated `doc` parameters. Optional `comments=1` adds sent comments and replies; an HTML pub with comments downloads as a ZIP. Optional `diff=1` adds the code diff after the writeup. Optional `theme=dark`, `theme=light` or `theme=<name>` sets the look of files recense draws. |
@@ -1074,7 +1076,7 @@ updatedAt, movedTo: string | null, list: "active" | "snoozed" | "done", snoozed:
 snoozedUntil: string | null, activeUntil: string | null, releasedAt: string | null, pickedUpAt: string | null,
 kind: "review" | "publish", groupId: string | null, tags: ItemTag[], pinnedAt: string | null, pinOrder: number | null }`.
 `groupId` is the inbox group UUID, null when ungrouped (the default when omitted).
-`tags` lists the item's distinct tags as `{ id, name }` in name-key order and defaults to `[]` when omitted.
+`tags` lists the item's distinct tags as `{ id, name, addedBy }` in name-key order and defaults to `[]` when omitted.
 `pinnedAt` is when the reviewer pinned it, as an ISO 8601 UTC string, null when unpinned or moved
 (the default when omitted).
 `pinOrder` is the pin's place key, a nonnegative integer, null when unpinned or moved (the default when omitted).
@@ -1961,7 +1963,10 @@ Every query is owner-scoped. Missing/foreign reviews return `404 unknown_review`
 invalid sequences of an owned review return `404 not_found`. Agent tokens receive `403 forbidden`.
 
 `GET /api/v1/agent/reviews` returns `AgentReviewList = { items: AgentReviewItem[] }` with
-`AgentReviewItem = { id, title, branch, state: ReviewState, turn, answerWaiting, newest, approved, updatedAt, url }`.
+`AgentReviewItem = { id, title, branch, state: ReviewState, turn, answerWaiting, newest, approved, updatedAt, url, tags }`.
+Each item carries its tags as `AgentItemTag[]`, defaulting to `[]` for older servers.
+The optional `tag` query matches either contributor by normalized name before the list limit.
+An unknown name returns an empty page. Invalid or repeated names give `400 invalid_request`.
 `branch` is the review's stored branch, `null` when the publish named none. `newest` is
 `{ revision, head, diff }` for the review's newest revision (highest `seq`), or `null` for a review that
 has no revision. `approved` is `null` while no revision is approved, else `{ revision, head, diff }` of the
@@ -2148,7 +2153,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "note-quotes", "link-read"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "note-quotes", "link-read", "agent-tags"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2410,7 +2415,7 @@ and sign-out; loopback HTTP on the same server receives cookies without `Secure`
 
 `PublishRequest = { reviewId?, reviewKey, repo: { key, name } | null, branch: string | null,
 title, base: commit | null, head: commit | "worktree" | null, main?, topics, writeup, links?, repoUrl?, issueRefs?,
-intentReview?, files }`.
+intentReview?, tags?, files }`.
 The CLI sends `repo` for pubs too: the repository holding the working directory, or the
 `--project` name. A publish with a non-null `repo` sets the review's project to `repo.name`;
 a null `repo` keeps its current project. The repository row is linked once when the review
@@ -2484,8 +2489,14 @@ Other placement failures return 400 `invalid_request` with "The comments could n
 These failures never leave a partial revision.
 
 `PublishManifest = { version: 1, title, base?, head?, main?, topics: TopicMeta[], files, media?, writeup,
-links?, issueRefs?, intentReview?, repoUrl? }`. `links`, `repoUrl` and `issueRefs` are described under "Links and repoUrl" at the end of
+links?, issueRefs?, intentReview?, repoUrl?, tags? }`. `links`, `repoUrl` and `issueRefs` are described under "Links and repoUrl" at the end of
 this section.
+
+Manifest `tags` needs recense 0.28.0 or later. An older CLI silently ignores the field.
+The manifest and publish request both accept an optional list of up to eight distinct tag names.
+The CLI combines manifest tags with repeatable `--tag NAME` flags, keeping the first spelling.
+Publishing adds agent contributions in the revision transaction. A refusal rolls back the revision
+and tag changes together. Omitting tags preserves existing assignments.
 
 `main?: "writeup" | FilePath` declares the opening page. A path must name a file of this
 manifest with `role: "doc"`; otherwise validation issues `["main"]` with the message
@@ -3148,7 +3159,7 @@ Capabilities lists `review-pin-order` (`REVIEW_PIN_ORDER_FEATURE`).
 ### Tags
 
 An item is a review or a pub. Its item id is its review UUID. Tags belong to one owner on this
-server and are shared across that owner's reviewer devices. All tag routes use `/api/v1` and
+server and are shared across that owner's reviewer devices. The reviewer tag routes use `/api/v1` and
 require a reviewer session cookie. Listing uses scope `read` and writes use scope `send`.
 Every route refuses bearer tokens, including a reviewer token sent as a bearer. A missing or
 foreign item or tag, or a malformed path UUID, gives 404. Adding or removing an item's tag checks
@@ -3156,7 +3167,7 @@ the tag first, so a missing or foreign tag gives 404 even when the item is in th
 For an owned tag, a binned item gives `409 review_in_bin` and a moved item gives `409 review_moved`.
 
 - `GET /tags` returns 200 with `TagList = { tags: TagView[] }` in name-key order. Each
-  `TagView = { id, name, items }` counts distinct items carrying the tag, including binned items.
+  `TagView = { id, name, items, createdBy }` counts distinct items carrying the tag, including binned items.
 - `POST /tags` takes `TagRequest = { name: TagName }` and returns the new tag with 201.
   If the name already exists ignoring case, it returns the existing tag with 200.
   Creating "Later" when "later" exists returns "later".
@@ -3192,6 +3203,28 @@ Creating another gives `409 invalid_state` with "You can have at most 200 tags. 
 Each item can carry up to 16 distinct tags. Multiple contributors to one tag on one item count
 once toward that limit and once toward the tag's item count. Adding a 17th distinct tag gives
 `409 invalid_state` with "A review or pub can carry at most 16 tags. Remove one first."
+
+`createdBy` is `reviewer` or `agent`. Each item assignment's `addedBy` lists its contributors
+in reviewer-then-agent order. A tag created by an agent records the creating instance.
+
+With the `agent-tags` feature, the agent routes use scope `publish`. Missing, malformed, binned,
+foreign-owner and other-machine item ids give `404 unknown_review`. Agents never see the owner's
+tag list, counts, saved views, groups or pins.
+
+- `GET /agent/reviews/:id/tags` returns `AgentItemTags = { tags: AgentItemTag[] }`, with each
+  `AgentItemTag = { name, addedBy }` in name-key order. This includes reviewer contributions.
+- `PATCH /agent/reviews/:id/tags` accepts only `{ add?: TagName[], remove?: TagName[] }`. At least
+  one name is required and each normalized key may occur only once across both lists. A change
+  can add up to eight names and remove up to sixteen. Removal clears only the machine's contribution.
+  Adding an unknown name creates it. Success returns the same shape as GET and emits a `tags` event.
+- MCP `list_items({ tag? })` returns the agent review list with revision diffs skipped.
+  `update_item_tags({ id, add?, remove? })` applies the same change and returns `AgentItemTags`.
+  Names are plain JSON strings.
+
+Creating a name beyond the owner or machine agent-name limit gives `409 invalid_state` (message
+keys `agent_tag_limit` and `machine_tag_limit`). The overall name limit uses `tag_limit`. An item
+over its total or agent limit uses `item_tag_limit` or `agent_item_tag_limit` with the same code.
+Each check runs inside the transaction.
 
 Tag edits leave the item's `updatedAt`, inbox position, snooze and any agent wait untouched.
 Tags survive new revisions, approval, snooze, retirement, binning and restore. Hard deletion
@@ -3487,6 +3520,9 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `groupNameChars` | 80 characters per trimmed group name |
 | `tags` | 200 tags per owner |
 | `itemTags` | 16 distinct tags per item |
+| `agentTags` | 50 agent-created names per owner |
+| `agentMachineTags` | 20 agent-created names per creating machine |
+| `agentItemTags` | 8 agent contributions per item |
 | `tagNameChars` | 40 Unicode code points per normalized tag name |
 | `agentReviews` | 100 reviews returned in the agent list |
 | `relatedReviews` | 8 code reviews related to one intent review |

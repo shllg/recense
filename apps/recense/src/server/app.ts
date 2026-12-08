@@ -96,6 +96,8 @@ export const ENDPOINTS = [
   { method: "PUT", path: "/api/v1/blobs/:sha256", scope: "publish" },
   { method: "POST", path: "/api/v1/publish", scope: "publish" },
   { method: "POST", path: "/api/v1/import", scope: "publish" },
+  { method: "GET", path: "/api/v1/agent/reviews/:id/tags", scope: "publish" },
+  { method: "PATCH", path: "/api/v1/agent/reviews/:id/tags", scope: "publish" },
   { method: "GET", path: "/api/v1/agent/reviews", scope: "publish" },
   { method: "GET", path: "/api/v1/item-kinds", scope: "read" },
   { method: "GET", path: "/api/v1/views", scope: "read" },
@@ -186,7 +188,7 @@ export function createApp(deps: AppDeps) {
       ? LIMITS.publishJsonBytes
       : ["/api/v1/session", "/api/v1/machines"].includes(c.req.path)
         ? LIMITS.publicJsonBytes
-        : c.req.path === "/api/v1/items/query"
+        : c.req.path === "/api/v1/items/query" || endpoint?.path === "/api/v1/agent/reviews/:id/tags"
           ? LIMITS.itemQueryRequestBytes
           : LIMITS.requestJsonBytes;
     if (json) checkContentLength(c, limit);

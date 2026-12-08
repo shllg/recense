@@ -47,6 +47,11 @@ export const PublishFile = z
 export type PublishFile = z.infer<typeof PublishFile>;
 export const PublishRequest = z
   .object({
+    // Keep ignoring unrelated extension fields, but refuse client-supplied tag provenance.
+    addedBy: z.never().optional(),
+    createdBy: z.never().optional(),
+    createdInstanceId: z.never().optional(),
+    tags: PublishManifest.shape.tags,
     reviewId: z.uuid().optional(),
     reviewKey: Sha256,
     repo: z.object({ key: Sha256, name: z.string().min(1).max(LIMITS.titleChars) }).nullable(),

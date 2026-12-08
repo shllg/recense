@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { expect, test, vi } from "vitest";
 import { run } from "../../main.ts";
+import { createMcpServer } from "../../mcp/server.ts";
 import { commandFixture } from "../test-support.ts";
 
 test("mcp rejects options before starting the protocol", async () => {
@@ -65,5 +68,51 @@ test.each(["flush", "EPIPE"])("stdio MCP waits for %s without mixing diagnostics
     expect(f.stderr).toEqual(write === "flush" ? [] : ["recense: MCP transport failed.\n"]);
   } finally {
     await transport.close();
+  }
+});
+
+test("MCP lists this machine's items without diffs and applies explicit tag changes", async () => {
+  const f = await commandFixture(["agent-tags"]);
+  const id = randomUUID();
+  const tags = [{ name: "Later", addedBy: ["reviewer", "agent"] }];
+  const item = {
+    id,
+    title: "Synthetic",
+    branch: null,
+    newest: null,
+    approved: null,
+    state: "open",
+    tags,
+    updatedAt: new Date().toISOString(),
+    url: `http://127.0.0.1:3636/r/${id}`,
+  };
+  const requests: string[] = [];
+  f.setResponse(async (url, init) => {
+    const path = new URL(url);
+    requests.push(path.pathname);
+    if (init?.method === "PATCH") {
+      expect(path.pathname).toBe(`/api/v1/agent/reviews/${id}/tags`);
+      expect(JSON.parse(String(init.body))).toEqual({ add: ["Later"], remove: [] });
+      return Response.json({ tags });
+    }
+    expect(Object.fromEntries(path.searchParams)).toEqual({ tag: "Later", diff: "0" });
+    return Response.json({ items: [item] });
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "synthetic", version: "1.0.0" });
+  await createMcpServer(f.dir, f.io.stderr).connect(b);
+  await client.connect(a);
+  try {
+    const changed = await client.callTool({ name: "update_item_tags", arguments: { id, add: [" Later "] } });
+    expect(changed.structuredContent).toEqual({ tags });
+    expect(changed.content).toEqual([{ type: "text", text: JSON.stringify({ tags }) }]);
+    const list = await client.callTool({ name: "list_items", arguments: { tag: " Later " } });
+    expect(list.structuredContent).toMatchObject({ items: [item] });
+    for (const args of [{ id }, { id, add: ["A"], remove: ["a"] }, { id, add: ["A"], addedBy: "reviewer" }]) {
+      expect((await client.callTool({ name: "update_item_tags", arguments: args })).isError).toBe(true);
+    }
+    expect(requests).toEqual([`/api/v1/agent/reviews/${id}/tags`, "/api/v1/agent/reviews"]);
+  } finally {
+    await client.close();
   }
 });

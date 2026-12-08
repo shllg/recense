@@ -187,6 +187,7 @@ test.each(["setup/attach.md", "setup/hub-network.md", "setup/hub-tailscale.md", 
 const themePrefix = themeSkillPrompt(UNRELEASED_VERSION);
 const themes = { file: "docs/usage.md", depth: 3, title: "Themes" };
 
+const tagPrompt = "Publish your finished report with the tag evening so I can find it when I review your work tonight.";
 const linkPrompt = "Read this link with recense and file an issue for the missing test it describes.\n";
 
 function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): string[] {
@@ -194,6 +195,7 @@ function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): 
     .filter(
       ({ file, text }) =>
         !(file === "docs/usage.md" && text.startsWith(linkPrompt) && parseReviewUrl(text.slice(linkPrompt.length))) &&
+        !(file === "docs/usage.md" && text === tagPrompt) &&
         !text.startsWith("Rules:") &&
         !text.startsWith(themePrefix) &&
         !integrations.some((entry) => entry.prompt === text),
@@ -201,7 +203,7 @@ function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): 
     .map(({ file, line }) => `${file}:${line}: unexpected text prompt fence`);
 }
 
-test("every marked repository prompt matches a setup, integration, theme or review link prompt", () => {
+test("every marked repository prompt matches a setup, integration, theme, tag or review link prompt", () => {
   expect(unknownPrompts(repo, tracked)).toEqual([]);
 });
 

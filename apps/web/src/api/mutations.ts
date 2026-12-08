@@ -3,7 +3,6 @@ import {
   APPROVED_ACTIVE_LIMIT,
   InboxGroup,
   type InboxItem,
-  ItemTag,
   type ItemTagsChange,
   placePin,
   type RetireRequest,
@@ -12,6 +11,7 @@ import {
   type RevisionView,
   type SettingsView,
   type SnoozeRequest,
+  TagIdentity,
   type ViewedRequest,
 } from "@recense/contract";
 import { type MutationFilters, type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -340,10 +340,12 @@ function useTagMutation<T, R>(mutationFn: (input: T) => Promise<R>, itemId?: str
   });
 }
 export function useCreateTag() {
-  return useTagMutation((name: string) => post("/api/v1/tags", { name }, ItemTag));
+  return useTagMutation((name: string) => post("/api/v1/tags", { name }, TagIdentity));
 }
 export function useRenameTag() {
-  return useTagMutation(({ id, name }: ItemTag) => patch(`/api/v1/tags/${encodeURIComponent(id)}`, { name }, ItemTag));
+  return useTagMutation(({ id, name }: TagIdentity) =>
+    patch(`/api/v1/tags/${encodeURIComponent(id)}`, { name }, TagIdentity),
+  );
 }
 export function useDeleteTag() {
   return useTagMutation((id: string) => change(`/api/v1/tags/${encodeURIComponent(id)}`, "DELETE"));

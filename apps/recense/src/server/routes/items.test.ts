@@ -440,7 +440,7 @@ test("a direct-mode commit between tag selection and hydration never mixes the s
     const before = await list(marked);
     expect(committed).toBe(true);
     expect(ids(before).sort()).toEqual([f.reviewId, binned.id].sort());
-    for (const item of before.items) expect(item.tags).toEqual([{ id: tagId, name: "marked" }]);
+    for (const item of before.items) expect(item.tags).toEqual([{ id: tagId, name: "marked", addedBy: ["agent"] }]);
     expect(await list(marked)).toMatchObject({ total: 0, items: [] });
   } finally {
     spy.mockRestore();

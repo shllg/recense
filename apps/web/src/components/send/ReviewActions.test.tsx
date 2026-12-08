@@ -605,7 +605,13 @@ test.each([lifecycle.title, "Synthetic \u202ereview"])("move dialog isolates the
 });
 
 test("tag validation and the item limit keep a draft local; saving creates, then changes tags in one request", async () => {
-  const tags = Array.from({ length: 16 }, (_, i) => ({ id: crypto.randomUUID(), name: `Tag ${i}`, items: 1 }));
+  const tags = Array.from({ length: 16 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    name: `Tag ${i}`,
+    createdBy: "reviewer",
+    addedBy: ["reviewer" as const],
+    items: 1,
+  }));
   const matched = { id: crypto.randomUUID(), name: "evening" };
   fetchMock.mockImplementation(async (path, init) => {
     if (path === "/api/v1/tags") return Response.json(init?.method === "POST" ? matched : { tags });
@@ -632,7 +638,13 @@ test("tag validation and the item limit keep a draft local; saving creates, then
   ]);
 });
 test("a failed tag create sends no change, even when the edit unchecks a tag the item carries", async () => {
-  const carried = { id: crypto.randomUUID(), name: "carried", items: 1 };
+  const carried = {
+    id: crypto.randomUUID(),
+    name: "carried",
+    createdBy: "reviewer",
+    addedBy: ["reviewer" as const],
+    items: 1,
+  };
   fetchMock.mockImplementation(async (path, init) =>
     path === "/api/v1/tags" && init?.method === "POST"
       ? Response.json({ error: { code: "invalid_state", message: "Nope." } }, { status: 409 })
@@ -651,7 +663,13 @@ test("a failed tag create sends no change, even when the edit unchecks a tag the
   expect(screen.getByRole("textbox", { name: "Find or create a tag" })).toBeTruthy();
 });
 test("a failed tag change keeps the editor open with the alert", async () => {
-  const carried = { id: crypto.randomUUID(), name: "carried", items: 1 };
+  const carried = {
+    id: crypto.randomUUID(),
+    name: "carried",
+    createdBy: "reviewer",
+    addedBy: ["reviewer" as const],
+    items: 1,
+  };
   fetchMock.mockImplementation(async (path, init) =>
     init?.method === "PATCH"
       ? Response.json({ error: { code: "invalid_state", message: "Nothing changed." } }, { status: 409 })
@@ -668,7 +686,13 @@ test("a failed tag change keeps the editor open with the alert", async () => {
   expect(screen.getByRole("textbox", { name: "Find or create a tag" })).toBeTruthy();
 });
 test("a failed tag write keeps the editor open for retry or cancel", async () => {
-  const tag = { id: crypto.randomUUID(), name: "evening", items: 0 };
+  const tag = {
+    id: crypto.randomUUID(),
+    name: "evening",
+    createdBy: "reviewer",
+    addedBy: ["reviewer" as const],
+    items: 0,
+  };
   fetchMock.mockImplementation(async (_path, init) =>
     init?.method
       ? Response.json({ error: { code: "invalid_state", message: "Try again." } }, { status: 409 })

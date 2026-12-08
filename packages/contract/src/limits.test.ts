@@ -7,7 +7,9 @@ import {
   ErrorBody,
   FilePath,
   HandoffComment,
+  LIMITS,
   PublishManifest,
+  PublishRequest,
   PublishResponse,
   Target,
   TopicMeta,
@@ -397,4 +399,14 @@ test("the writeup byte budget counts every glossary term, definition and alias",
   const writeup = { ...emptyWriteup, overview: "x".repeat(1048576), tldr: "x".repeat(1048576 - 6), glossary };
   expect(WriteupInput.safeParse(writeup).success).toBe(true);
   expect(WriteupInput.safeParse({ ...writeup, tldr: `${writeup.tldr}x` }).success).toBe(false);
+});
+
+test("agent tag writes bound names per owner, machine and item", () => {
+  expect(LIMITS).toMatchObject({ agentTags: 50, agentMachineTags: 20, agentItemTags: 8 });
+  const names = Array.from({ length: LIMITS.agentItemTags }, (_, i) => String(i));
+  for (const schema of [PublishManifest.shape.tags, PublishRequest.shape.tags]) {
+    expect(schema.parse(names)).toEqual(names);
+    for (const invalid of [[...names, "extra"], ["A", " a "], [{ name: "later", addedBy: "reviewer" }]])
+      expect(schema.safeParse(invalid).success).toBe(false);
+  }
 });

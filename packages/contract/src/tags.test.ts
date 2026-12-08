@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  AgentItemTagsChange,
   InboxItem,
   ItemTag,
   ItemTagsChange,
@@ -45,10 +46,10 @@ test("dotless i has its own tag name key", () => {
 test("requests and responses bound names by code points", () => {
   const name = "\u{10400}".repeat(LIMITS.tagNameChars);
   expect(TagName.parse(`  ${name}  `)).toBe(name);
-  expect(ItemTag.parse({ id, name }).name).toBe(name);
+  expect(ItemTag.parse({ id, name, addedBy: ["reviewer"] }).name).toBe(name);
   for (const invalid of ["", `${name}a`]) {
     expect(TagName.safeParse(invalid).success).toBe(false);
-    expect(ItemTag.safeParse({ id, name: invalid }).success).toBe(false);
+    expect(ItemTag.safeParse({ id, name: invalid, addedBy: ["agent"] }).success).toBe(false);
   }
 });
 
@@ -71,7 +72,7 @@ test.each([
   "---",
 ])("refuses invisible or unanchored characters on write in %j", (name) => {
   expect(() => TagName.parse(name)).toThrow("Use letters, numbers, spaces, - _ and .");
-  expect(ItemTag.parse({ id, name }).name).toBe(name);
+  expect(ItemTag.parse({ id, name, addedBy: ["reviewer"] }).name).toBe(name);
 });
 
 test("create and rename accept only a tag name", () => {
@@ -103,21 +104,27 @@ test("item tag changes require two bounded, disjoint lists of unique tag ids", (
 
 test("tag views preserve the stored name and require a nonnegative integer count", () => {
   const tag = { id, name: "Cafe\u0301" };
-  expect(ItemTag.parse(tag)).toEqual(tag);
+  expect(ItemTag.parse({ ...tag, addedBy: ["agent"] })).toEqual({ ...tag, addedBy: ["agent"] });
   expect(ItemTag.safeParse({ ...tag, id: "invalid" }).success).toBe(false);
-  expect(TagView.parse({ ...tag, items: 0 })).toEqual({ ...tag, items: 0 });
-  for (const items of [undefined, -1, 0.5, "1"]) expect(TagView.safeParse({ ...tag, items }).success).toBe(false);
+  expect(TagView.parse({ ...tag, createdBy: "reviewer", items: 0 })).toEqual({
+    ...tag,
+    createdBy: "reviewer",
+    items: 0,
+  });
+  for (const items of [undefined, -1, 0.5, "1"])
+    expect(TagView.safeParse({ ...tag, createdBy: "reviewer", items }).success).toBe(false);
 });
 
 test("tag lists and item views bound their arrays and older item views default to empty tags", () => {
   const tags = Array.from({ length: LIMITS.tags + 1 }, (_, index) => ({
     id: crypto.randomUUID(),
     name: String(index).padStart(3, "0"),
+    createdBy: "reviewer",
     items: 0,
   }));
   expect(TagList.safeParse({ tags: tags.slice(0, LIMITS.tags) }).success).toBe(true);
   expect(TagList.safeParse({ tags }).success).toBe(false);
-  const itemTags = tags.slice(0, LIMITS.itemTags).map(({ id, name }) => ({ id, name }));
+  const itemTags = tags.slice(0, LIMITS.itemTags).map(({ id, name }) => ({ id, name, addedBy: ["reviewer"] }));
   for (const schema of [InboxItem, ReviewView]) {
     expect(schema.shape.tags.parse(undefined)).toEqual([]);
     expect(schema.shape.tags.parse(itemTags)).toEqual(itemTags);
@@ -130,4 +137,24 @@ test("tags events optionally name the item and omit tag content", () => {
   expect(ReviewEvent.parse({ type: "tags", name: "later" })).toEqual({ type: "tags" });
   expect(ReviewEvent.parse({ type: "tags", reviewId: id })).toEqual({ type: "tags", reviewId: id });
   expect(ReviewEvent.safeParse({ type: "tags", reviewId: "invalid" }).success).toBe(false);
+});
+
+test("agent tag changes normalize names and require a nonempty disjoint set", () => {
+  expect(AgentItemTagsChange.parse({ remove: [" Later "] })).toEqual({ add: [], remove: ["Later"] });
+  for (const body of [
+    {},
+    { add: ["x", "X"] },
+    { remove: ["é", "e\u0301"] },
+    { add: ["ß"], remove: ["ss"] },
+    { add: ["tag"], addedBy: "reviewer" },
+    { add: Array.from({ length: 9 }, (_, i) => String(i)) },
+    { remove: Array.from({ length: 17 }, (_, i) => String(i)) },
+  ])
+    expect(AgentItemTagsChange.safeParse(body).success).toBe(false);
+});
+
+test("item contributors are unique and in reviewer then agent order", () => {
+  for (const addedBy of [[], ["agent", "agent"], ["agent", "reviewer"], ["owner"]])
+    expect(ItemTag.safeParse({ id, name: "later", addedBy }).success).toBe(false);
+  expect(ItemTag.parse({ id, name: "later", addedBy: ["reviewer", "agent"] }).addedBy).toEqual(["reviewer", "agent"]);
 });

@@ -1,6 +1,13 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { type DocView, isRenderedHtmlDoc, LIMITS, PublishManifest, PublishResponse } from "@recense/contract";
+import {
+  type DocView,
+  isRenderedHtmlDoc,
+  LIMITS,
+  PublishManifest,
+  PublishResponse,
+  tagNameKey,
+} from "@recense/contract";
 import { htmlLook } from "@recense/core";
 import type { Io } from "../../main.ts";
 import { DIFF_COUNT_BUDGET_MS } from "../../server/publish/counts.ts";
@@ -17,11 +24,12 @@ import { type PublishOptions, publishContext, resolvePublish } from "../publish/
 import { type ShortcutOptions, shortcutManifest } from "../publish/shortcut.ts";
 import { SHORTCUT_LIMITS } from "../publish/shortcut-walk.ts";
 import { upload } from "../publish/upload.ts";
+import { tagArgument } from "../tag-options.ts";
 import { readAttachmentPair, resolveTarget } from "../target.ts";
 
-type PublishArgs = ShortcutOptions & { manifest?: string; json?: boolean; project?: string };
+type PublishArgs = ShortcutOptions & { manifest?: string; tags?: string[]; json?: boolean; project?: string };
 const publishUsage =
-  "usage: recense publish <path>... [--title T] [--key K | --new] [--review ID] [--main PATH] [--source] [--json] [--project NAME], or recense publish --manifest <file> [--review <id>] [--key <name>] [--project NAME]";
+  "usage: recense publish <path>... [--title T] [--key K | --new] [--review ID] [--main PATH] [--source] [--json] [--project NAME] [--tag NAME]..., or recense publish --manifest <file> [--review <id>] [--key <name>] [--project NAME] [--tag NAME]...";
 
 export function parsePublishArgs(args: string[]): PublishArgs {
   const opts: PublishArgs = { paths: [] };
@@ -47,6 +55,11 @@ export function parsePublishArgs(args: string[]): PublishArgs {
       const key = name === "--new" ? "new" : name === "--source" ? "source" : "json";
       if (opts[key]) throw new CliError("duplicate publish option");
       opts[key] = true;
+      continue;
+    }
+    if (name === "--tag") {
+      opts.tags ??= [];
+      opts.tags.push(tagArgument(name, args[++i]));
       continue;
     }
     if (name === "--project") {
@@ -165,6 +178,15 @@ export async function publishCommand(
     ? undefined
     : await shortcutManifest(parsed, stateDir, configDir, cwd, context, configRoots);
   const manifest = shortcut?.manifest ?? (await readManifest(parsed.manifest ?? "", cwd, context));
+  if (parsed.tags) {
+    const names = new Map<string, string>();
+    for (const name of [...(manifest.tags ?? []), ...parsed.tags]) {
+      const key = tagNameKey(name);
+      if (!names.has(key)) names.set(key, name);
+    }
+    if (names.size > LIMITS.agentItemTags) throw new CliError(`Use at most ${LIMITS.agentItemTags} distinct tags.`);
+    manifest.tags = [...names.values()];
+  }
   // Keep only bounded diagnostics from source bytes already read for upload; print them only after success.
   const htmlLooks = new Map<string, ReturnType<typeof htmlLook>>();
   const options: PublishOptions = {

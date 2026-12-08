@@ -21,6 +21,7 @@ if (
   [
     "prepare",
     "publish",
+    "tags",
     "look",
     "wait",
     "feedback",

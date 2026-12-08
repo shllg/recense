@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import {
+  type AgentItemTagsChange,
   type AgentReviewQuery,
   LIMITS,
   MAX_TAKE_WAIT_SECONDS,
@@ -10,6 +11,8 @@ import {
   SCOPES_BY_KIND,
   type WaitResult,
 } from "@recense/contract";
+import type { Queries } from "../../db/client.ts";
+import { changeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
 import { listAgentReviews } from "../../db/repo/agent-reviews.ts";
 import { replyToComment } from "../../db/repo/replies.ts";
 import { beginWait, endWait, renewWait } from "../../db/repo/waiters.ts";
@@ -128,6 +131,13 @@ export function listDirect(stateDir: string, query: AgentReviewQuery = {}) {
   return withState(stateDir, async (state, principal) =>
     listAgentReviews(state.db, principal, await savedBaseUrl(stateDir), query),
   );
+}
+
+export function itemTagsDirect(stateDir: string, id: string, change: AgentItemTagsChange | null) {
+  return withState(stateDir, async ({ db }, { ownerId, instanceId }) => {
+    const run = (q: Queries) => changeAgentItemTags(ownerId, q, instanceId, id, change, Date.now());
+    return change ? db.transaction(run) : db.readSnapshot(run);
+  });
 }
 
 export function takeDirect(

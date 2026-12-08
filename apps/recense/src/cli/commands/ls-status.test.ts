@@ -32,6 +32,7 @@ const item: AgentReviewItem = {
   branch: null,
   state: "open",
   turn: null,
+  tags: [],
   answerWaiting: false,
   newest: null,
   approved: null,

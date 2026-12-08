@@ -1,11 +1,20 @@
 import { createHash } from "node:crypto";
-import { type AgentReviewDiff, AgentReviewList, type AgentReviewQuery, diffImageType, LIMITS } from "@recense/contract";
-import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
+import {
+  type AgentReviewDiff,
+  AgentReviewList,
+  type AgentReviewQuery,
+  diffImageType,
+  LIMITS,
+  tagNameKey,
+} from "@recense/contract";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Principal } from "../../server/auth/principal.ts";
 import { yieldToLoop } from "../../server/pacing.ts";
 import type { Db } from "../client.ts";
-import { deliveries, diffImages, files, reviews, revisions, sends } from "../schema.ts";
+import { deliveries, diffImages, files, itemTags, reviews, revisions, sends, tags } from "../schema.ts";
+
+import { listItemTags } from "./item-tags.ts";
 
 type DiffRow = Pick<typeof files.$inferSelect, "oldPath" | "status" | "oldBlob" | "newBlob" | "flag"> & {
   path: string | null;
@@ -120,8 +129,16 @@ export async function listAgentReviews(
   const instanceId = principal.instanceId;
   const newest = alias(revisions, "newest");
   const approved = alias(revisions, "approved");
-  const rows = await db.read((q) =>
-    q
+  const { rows, assigned } = await db.readSnapshot(async (q) => {
+    const taggedItems =
+      query.tag === undefined
+        ? undefined
+        : q
+            .select({ id: itemTags.itemId })
+            .from(itemTags)
+            .innerJoin(tags, and(eq(tags.ownerId, principal.ownerId), eq(tags.id, itemTags.tagId)))
+            .where(and(eq(itemTags.ownerId, principal.ownerId), eq(tags.nameKey, tagNameKey(query.tag))));
+    const rows = await q
       .select({
         id: reviews.id,
         title: reviews.title,
@@ -163,14 +180,21 @@ export async function listAgentReviews(
           eq(reviews.ownerId, principal.ownerId),
           eq(reviews.originInstanceId, instanceId),
           isNull(reviews.binnedAt),
+          taggedItems && inArray(reviews.id, taggedItems),
           query.key === undefined ? undefined : eq(reviews.reviewKey, query.key),
           query.head === undefined ? undefined : or(eq(approved.head, query.head), eq(newest.head, query.head)),
         ),
       )
       .orderBy(desc(reviews.updatedAt), asc(reviews.id))
       .limit(LIMITS.agentReviews)
-      .all(),
-  );
+      .all();
+    const assigned = await listItemTags(
+      principal.ownerId,
+      q,
+      rows.map((row) => row.id),
+    );
+    return { rows, assigned };
+  });
   const diffs = new Map<string, AgentReviewDiff | null>();
   if (query.diff !== "0") {
     const revisionIds = rows.flatMap((row) => (row.movedToUrl === null ? [row.newestId, row.approvedId] : []));
@@ -187,6 +211,7 @@ export async function listAgentReviews(
     items: rows.map((row) => ({
       id: row.id,
       title: row.title,
+      tags: assigned.get(row.id) ?? [],
       branch: row.branch,
       state: row.state,
       turn: row.state !== "open" || row.newestId === null ? null : row.newestSent ? "agent" : "reviewer",

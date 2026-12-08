@@ -204,7 +204,11 @@ const titleName = longTitle.replace(/\s+/g, " ");
 test("tags end the facts and the phone context row", () => {
   const metadata = {
     ...review,
-    tags: ["evening", "exports", "follow-up"].map((name) => ({ id: crypto.randomUUID(), name })),
+    tags: ["evening", "exports", "follow-up"].map((name) => ({
+      id: crypto.randomUUID(),
+      name,
+      addedBy: ["reviewer" as const],
+    })),
   };
   const desktop = mount({ metadata });
   expect(screen.getByRole("region", { name: "Review facts" }).textContent).toMatch(

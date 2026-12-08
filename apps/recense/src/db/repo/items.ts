@@ -5,7 +5,6 @@ import {
   type ItemQueryNode,
   type ItemQueryRequest,
   type ItemQueryResult,
-  type ItemTag,
   LIMITS,
 } from "@recense/contract";
 import {
@@ -44,26 +43,11 @@ import {
   tags,
   threads,
 } from "../schema.ts";
+import { listItemTags } from "./item-tags.ts";
 import { snoozeInEffect } from "./snooze.ts";
 
+export { listItemTags } from "./item-tags.ts";
 export { requireReview as requireItem } from "./thread-access.ts";
-
-export async function listItemTags(ownerId: string, q: Queries, itemIds: string[]) {
-  const result = new Map<string, ItemTag[]>();
-  if (!itemIds.length) return result;
-  const rows = await q
-    .selectDistinct({ itemId: itemTags.itemId, id: tags.id, name: tags.name })
-    .from(itemTags)
-    .innerJoin(tags, and(eq(tags.ownerId, ownerId), eq(tags.id, itemTags.tagId)))
-    .where(and(eq(itemTags.ownerId, ownerId), inArray(itemTags.itemId, itemIds)))
-    .orderBy(asc(tags.nameKey), asc(tags.id));
-  for (const { itemId, id, name } of rows) {
-    const list = result.get(itemId);
-    if (list) list.push({ id, name });
-    else result.set(itemId, [{ id, name }]);
-  }
-  return result;
-}
 
 export function isPublishRevision(revision: Pick<typeof revisions.$inferSelect, "writeupEmpty" | "base">) {
   return revision.writeupEmpty && revision.base === null;
