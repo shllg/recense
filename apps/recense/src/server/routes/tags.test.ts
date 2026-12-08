@@ -3,11 +3,11 @@ import {
   BinView,
   DoneView,
   InboxList,
-  ItemTag,
   type ItemTagsChange,
   LIMITS,
   type ReviewEvent,
   ReviewView,
+  TagIdentity,
   TagList,
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
@@ -28,8 +28,9 @@ afterEach(async () => {
 async function create(name: string, who: "reviewer" | "foreign" = "reviewer") {
   const response = await f.request("/tags", "POST", { name }, who);
   expect(response.status).toBe(201);
-  return ItemTag.parse(await response.json());
+  return TagIdentity.parse(await response.json());
 }
+const assignedByReviewer = (tag: TagIdentity) => ({ ...tag, addedBy: ["reviewer"] });
 const list = async (who: "reviewer" | "foreign" = "reviewer") =>
   TagList.parse(await (await f.request("/tags", "GET", undefined, who)).json()).tags;
 const view = async (id: string) => ReviewView.parse(await (await f.request(`/reviews/${id}`, "GET")).json());
@@ -60,13 +61,13 @@ test("names match ignoring case and counts include distinct items in the bin", a
   for (const id of [pub.reviewId, f.reviewId]) expect((await assign(id, later.id)).status).toBe(204);
   await post(pub.reviewId, "bin");
   expect(await list()).toEqual([
-    { ...second, items: 0 },
-    { ...later, name: "Evening", items: 2 },
+    { ...second, createdBy: "reviewer", items: 0 },
+    { ...later, createdBy: "reviewer", name: "Evening", items: 2 },
   ]);
   expect((await f.request(`/tags/${later.id}`, "DELETE")).status).toBe(204);
   await post(pub.reviewId, "restore");
   for (const id of [pub.reviewId, f.reviewId]) expect((await view(id)).tags).toEqual([]);
-  expect(await list()).toEqual([{ ...second, items: 0 }]);
+  expect(await list()).toEqual([{ ...second, createdBy: "reviewer", items: 0 }]);
 });
 test("creating STRASSE returns the existing tag with its original spelling", async () => {
   const tag = await create("Stra\u00dfe");
@@ -138,8 +139,14 @@ test("a batch replaces every contributor's removed rows and emits one event with
   try {
     expect((await batch(reviewId, { add: [next.id], remove: [previous.id] })).status).toBe(204);
     expect(events).toEqual([{ type: "tags", reviewId }]);
-    expect(await view(reviewId)).toMatchObject({ tags: [next], updatedAt: detail.updatedAt, snoozedUntil: until });
-    expect(await inbox()).toEqual(before.map((row) => (row.id === reviewId ? { ...row, tags: [next] } : row)));
+    expect(await view(reviewId)).toMatchObject({
+      tags: [assignedByReviewer(next)],
+      updatedAt: detail.updatedAt,
+      snoozedUntil: until,
+    });
+    expect(await inbox()).toEqual(
+      before.map((row) => (row.id === reviewId ? { ...row, tags: [assignedByReviewer(next)] } : row)),
+    );
     const rows = await f.db.read((q) =>
       q
         .select({ tagId: t.itemTags.tagId, by: t.itemTags.addedBy })
@@ -148,7 +155,7 @@ test("a batch replaces every contributor's removed rows and emits one event with
     );
     expect(rows).toEqual([{ tagId: next.id, by: "reviewer" }]);
     expect((await batch(reviewId, { add: [], remove: [] })).status).toBe(204);
-    expect((await view(reviewId)).tags).toEqual([next]);
+    expect((await view(reviewId)).tags).toEqual([assignedByReviewer(next)]);
   } finally {
     stop?.();
   }
@@ -166,12 +173,12 @@ test("a refused batch preserves all assignments and emits no event", async () =>
       { add: [next.id], remove: [current.id, foreign.id] },
     ]) {
       await error(await batch(f.reviewId, change), 404, "not_found");
-      expect((await view(f.reviewId)).tags).toEqual([current]);
+      expect((await view(f.reviewId)).tags).toEqual([assignedByReviewer(current)]);
     }
     await error(await batch(f.reviewId, { add: [foreign.id], remove: [] }, "foreign"), 404, "unknown_review");
     await error(await batch(f.reviewId, { add: [next.id], remove: [next.id] }), 400, "invalid_request");
     expect(events).toEqual([]);
-    expect((await view(f.reviewId)).tags).toEqual([current]);
+    expect((await view(f.reviewId)).tags).toEqual([assignedByReviewer(current)]);
   } finally {
     stop?.();
   }
@@ -186,7 +193,7 @@ test("concurrent batches respect the last place and swaps use the final distinct
   const [winner, spare] = race[0]?.status === 204 ? [a, b] : [b, a];
   const before = (await view(itemId)).tags;
   expect(before).toHaveLength(LIMITS.itemTags);
-  expect(before).toContainEqual(winner);
+  expect(before).toContainEqual(assignedByReviewer(winner));
   await refusal(
     await batch(itemId, { remove: [winner.id], add: [spare.id, extra.id] }),
     "A review or pub can carry at most 16 tags. Remove one first.",
@@ -200,8 +207,8 @@ test("concurrent batches respect the last place and swaps use the final distinct
 test("missing and foreign rows are hidden on tag and item routes", async () => {
   const own = await create("Alpha");
   const other = await create("Alpha", "foreign");
-  expect(await list()).toEqual([{ ...own, items: 0 }]);
-  expect(await list("foreign")).toEqual([{ ...other, items: 0 }]);
+  expect(await list()).toEqual([{ ...own, createdBy: "reviewer", items: 0 }]);
+  expect(await list("foreign")).toEqual([{ ...other, createdBy: "reviewer", items: 0 }]);
   for (const id of [other.id, randomUUID(), "invalid"]) {
     await error(await f.request(`/tags/${id}`, "PATCH", { name: "Beta" }), 404, "not_found");
     await error(await f.request(`/tags/${id}`, "DELETE"), 404, "not_found");
@@ -236,7 +243,7 @@ test("assignment checks tag ownership before the item's bin state", async () => 
   const own = await checkAssignmentRefusals("review_in_bin");
   expect((await post(f.reviewId, "restore")).status).toBe(204);
   expect((await assign(f.reviewId, own.id)).status).toBe(204);
-  expect((await view(f.reviewId)).tags).toEqual([own]);
+  expect((await view(f.reviewId)).tags).toEqual([assignedByReviewer(own)]);
 });
 test("assignment checks tag ownership before reporting a moved item", async () => {
   await f.db.query((q) =>
@@ -314,7 +321,7 @@ test("inbox, review and Done carry ordered tags across lifecycle changes and del
   const z = await create("z");
   const a = await create("Alpha");
   for (const tag of [z, a]) expect((await assign(reviewId, tag.id)).status).toBe(204);
-  expect((await inbox()).find((row) => row.id === reviewId)?.tags).toEqual([a, z]);
+  expect((await inbox()).find((row) => row.id === reviewId)?.tags).toEqual([a, z].map(assignedByReviewer));
   for (const [action, body] of [
     ["snooze", { untilRevision: true }],
     ["retire", {}],
@@ -322,23 +329,23 @@ test("inbox, review and Done carry ordered tags across lifecycle changes and del
     ["sends", { kind: "approve", revision: 1 }],
   ] as const) {
     expect((await post(reviewId, action, body)).status).toBe(action === "sends" ? 201 : 204);
-    expect((await view(reviewId)).tags).toEqual([a, z]);
+    expect((await view(reviewId)).tags).toEqual([a, z].map(assignedByReviewer));
   }
   const done = DoneView.parse(await (await f.request("/done", "GET")).json());
-  expect(done.items.find((row) => row.id === reviewId)?.tags).toEqual([a, z]);
+  expect(done.items.find((row) => row.id === reviewId)?.tags).toEqual([a, z].map(assignedByReviewer));
   expect((await publishReview(f)).revision).toBe(2);
-  expect((await view(reviewId)).tags).toEqual([a, z]);
+  expect((await view(reviewId)).tags).toEqual([a, z].map(assignedByReviewer));
   await post(reviewId, "bin");
   await post(reviewId, "restore");
-  expect((await view(reviewId)).tags).toEqual([a, z]);
+  expect((await view(reviewId)).tags).toEqual([a, z].map(assignedByReviewer));
   await assign(f.reviewId, a.id);
   expect((await f.request(`/reviews/${reviewId}`, "DELETE")).status).toBe(204);
   await post(f.reviewId, "bin");
   const bin = BinView.parse(await (await f.request("/bin", "GET")).json());
   expect((await f.request("/bin", "DELETE", { version: bin.version })).status).toBe(204);
   expect(await list()).toEqual([
-    { ...a, items: 0 },
-    { ...z, items: 0 },
+    { ...a, createdBy: "reviewer", items: 0 },
+    { ...z, createdBy: "reviewer", items: 0 },
   ]);
 });
 test("tag writes notify the owner and only assignments name the item", async () => {

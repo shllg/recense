@@ -287,6 +287,7 @@ test("every documented API endpoint enforces its scope even before its handler e
         await error(response, "invalid_request", endpoint.method === "HEAD");
       else if (
         path === "/api/v1/bin/missing" ||
+        path === "/api/v1/agent/reviews/missing/tags" ||
         /\/reviews\/missing(?:$|\/(?:events|take|unsnooze|retire|reopen|bin|restore|revisions\/missing(?:\/download)?)$)/.test(
           path,
         )

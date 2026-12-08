@@ -12,7 +12,7 @@ import { PublishRequest, Sha256 } from "./publish.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { ApprovedActiveHours, ApprovedActiveLimit } from "./settings.ts";
 import { RevisionSourceContent } from "./source-doc-changes.ts";
-import { ItemTag } from "./tags.ts";
+import { AgentItemTags, ItemTag, TagName } from "./tags.ts";
 import { BlockId, Target } from "./target.ts";
 import { CommentBody, Outcome, ThreadState } from "./thread.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
@@ -143,6 +143,7 @@ export type AgentReviewTurn = z.infer<typeof AgentReviewTurn>;
  * servers or hubs that omit these fields.
  */
 export const AgentReviewItem = z.object({
+  tags: AgentItemTags.shape.tags.default([]),
   id: z.uuid(),
   title: PublishRequest.shape.title,
   branch: PublishRequest.shape.branch,
@@ -163,6 +164,7 @@ export type AgentReviewList = z.infer<typeof AgentReviewList>;
  * `diff=0` skips digest reads and returns null for each revision's diff.
  */
 export const AgentReviewQuery = z.object({
+  tag: TagName.optional(),
   head: commit.optional(),
   key: Sha256.optional(),
   diff: z.literal("0").optional(),

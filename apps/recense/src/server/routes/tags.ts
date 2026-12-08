@@ -1,4 +1,4 @@
-import { ItemTag, ItemTagsChange, TagList, TagRequest } from "@recense/contract";
+import { ItemTagsChange, TagIdentity, TagList, TagRequest } from "@recense/contract";
 import type { Hono } from "hono";
 import {
   addItemTag,
@@ -15,7 +15,7 @@ import { parseBody } from "../http/body.ts";
 import { ApiError } from "../http/errors.ts";
 
 function id(value: string) {
-  if (!ItemTag.shape.id.safeParse(value).success) throw new ApiError("not_found");
+  if (!TagIdentity.shape.id.safeParse(value).success) throw new ApiError("not_found");
   return value;
 }
 export function tagRoutes(app: Hono<AppEnv>, deps: AppDeps) {
@@ -29,7 +29,7 @@ export function tagRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     const { name } = parseBody(c, TagRequest);
     const { tag, created } = await createTag(ownerId, deps.db, name, deps.now());
     deps.events?.emit(ownerId, { type: "tags" });
-    return c.json(ItemTag.parse(tag), created ? 201 : 200);
+    return c.json(TagIdentity.parse(tag), created ? 201 : 200);
   });
   app.patch("/api/v1/tags/:id", async (c) => {
     const ownerId = c.get("principal").ownerId;
@@ -37,7 +37,7 @@ export function tagRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     const { name } = parseBody(c, TagRequest);
     const tag = await renameTag(ownerId, deps.db, tagId, name, deps.now());
     deps.events?.emit(ownerId, { type: "tags" });
-    return c.json(ItemTag.parse(tag));
+    return c.json(TagIdentity.parse(tag));
   });
   app.delete("/api/v1/tags/:id", async (c) => {
     const ownerId = c.get("principal").ownerId;

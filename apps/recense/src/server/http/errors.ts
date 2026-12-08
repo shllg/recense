@@ -35,6 +35,18 @@ const DETAILS = {
   group_limit: { code: "invalid_state", message: "You have the most groups allowed. Delete one first." },
   tag_exists: { code: "invalid_state", message: "A tag with this name exists." },
   tag_limit: { code: "invalid_state", message: `You can have at most ${LIMITS.tags} tags. Delete one first.` },
+  agent_tag_limit: {
+    code: "invalid_state",
+    message: `Agents can create at most ${LIMITS.agentTags} tag names per owner.`,
+  },
+  machine_tag_limit: {
+    code: "invalid_state",
+    message: `A machine can create at most ${LIMITS.agentMachineTags} tag names.`,
+  },
+  agent_item_tag_limit: {
+    code: "invalid_state",
+    message: `An agent can add at most ${LIMITS.agentItemTags} tags to an item. Remove one first.`,
+  },
   item_tag_limit: {
     code: "invalid_state",
     message: `A review or pub can carry at most ${LIMITS.itemTags} tags. Remove one first.`,

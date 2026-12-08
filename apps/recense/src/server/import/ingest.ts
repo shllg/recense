@@ -4,6 +4,7 @@ import { docViewOf, isRenderedHtmlDoc } from "@recense/contract";
 import { and, eq, type InferInsertModel, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../../db/client.ts";
+import { writeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
 import * as t from "../../db/schema.ts";
 import type { AppDeps } from "../app.ts";
 import { machineDevice } from "../auth/machines.ts";
@@ -35,8 +36,6 @@ const idTables = [
   t.instances,
   t.owners,
 ];
-const skipOutcome = (outcome: true | "deleted") =>
-  outcome === "deleted" ? { skipped: true, deleted: true } : { skipped: true };
 async function preflight(ownerId: string, q: Queries, principal: Principal, bundle: ImportBundle, now: number) {
   await machineDevice(ownerId, q, principal, now);
   if (bundle.review.originInstanceId !== principal.instanceId) throw new ApiError("wrong_origin");
@@ -46,7 +45,7 @@ async function preflight(ownerId: string, q: Queries, principal: Principal, bund
     .from(t.reviewTombstones)
     .where(and(eq(t.reviewTombstones.ownerId, ownerId), eq(t.reviewTombstones.reviewId, bundle.review.id)))
     .get();
-  if (tombstone) return "deleted" as const;
+  if (tombstone) return { skipped: true, deleted: true } as const;
   const existing = await q
     .select({ origin: t.reviews.originInstanceId })
     .from(t.reviews)
@@ -54,7 +53,7 @@ async function preflight(ownerId: string, q: Queries, principal: Principal, bund
     .get();
   if (existing) {
     if (existing.origin !== principal.instanceId) throw new ApiError("wrong_origin");
-    return true;
+    return { skipped: true } as const;
   }
   // Global primary keys need a collision check, not a foreign-row read. Only the
   // boolean invariant escapes the subquery, with the same refusal for either owner.
@@ -76,7 +75,7 @@ async function preflight(ownerId: string, q: Queries, principal: Principal, bund
     )
     .get();
   if (key) throw new ApiError("invalid_request");
-  return false;
+  return { skipped: false, instanceId: principal.instanceId } as const;
 }
 async function checkIds(ownerId: string, q: Queries, bundle: ImportBundle, signal?: AbortSignal) {
   const ids = [
@@ -112,7 +111,7 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
   checkImportSignal(signal);
   const { ownerId } = principal;
   const early = await deps.db.read((q) => preflight(ownerId, q, principal, bundle, deps.now()));
-  if (early) return skipOutcome(early);
+  if (early.skipped) return early;
   const prepared = await prepareImport(ownerId, bundle, deps, signal);
   try {
     return await deps.db.transaction(
@@ -134,8 +133,8 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
         const now = deps.now();
         const at = (value: string) => Math.min(Date.parse(value), now);
         const nullableAt = (value: string | null) => (value === null ? null : at(value));
-        const again = await preflight(ownerId, q, principal, bundle, deps.now());
-        if (again) return skipOutcome(again);
+        const checked = await preflight(ownerId, q, principal, bundle, deps.now());
+        if (checked.skipped) return checked;
         await checkIds(ownerId, q, bundle, signal);
         const project =
           bundle.review.project ?? (bundle.review.repo?.name === ".git" ? null : (bundle.review.repo?.name ?? null));
@@ -174,6 +173,15 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
           createdAt: at(bundle.review.createdAt),
           updatedAt: at(bundle.review.updatedAt),
         });
+        if (bundle.agentTags?.length)
+          await writeAgentItemTags(
+            ownerId,
+            q,
+            checked.instanceId,
+            bundle.review.id,
+            { add: bundle.agentTags, remove: [] },
+            now,
+          );
         await yieldToLoop("import-insert");
         await insert(t.revisions, bundle.revisions, (r) => ({
           ...r,

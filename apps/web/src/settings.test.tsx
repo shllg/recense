@@ -43,8 +43,23 @@ beforeEach(() => {
 });
 
 const clients: QueryClient[] = [];
+test("Settings marks only agent-created tags and displays their names as text", async () => {
+  const name = "<em>evening</em>";
+  tags = [
+    { id: crypto.randomUUID(), name, createdBy: "agent", items: 2 },
+    { id: crypto.randomUUID(), name: "later", createdBy: "reviewer", items: 1 },
+  ];
+  setup();
+  const section = within(await screen.findByRole("region", { name: "Tags" }));
+  const link = await section.findByRole("link", { name: `Show items tagged ${name}` });
+  expect(link.textContent).toBe(name);
+  expect(link.querySelector("em")).toBeNull();
+  expect(section.getByText("2 items").closest("li")).toBe(link.closest("li"));
+  expect(section.getByText("Created by agent").closest("li")).toBe(link.closest("li"));
+  expect(section.getByRole("link", { name: "Show items tagged later" })).toBeTruthy();
+});
 test("Settings renames a tag and confirms how many items lose it before deleting", async () => {
-  tags = [{ id: crypto.randomUUID(), name: "evening", items: 4 }];
+  tags = [{ id: crypto.randomUUID(), name: "evening", createdBy: "reviewer" as const, items: 4 }];
   setup();
   const section = within(await screen.findByRole("region", { name: "Tags" }));
   async function choose(name: string, action: string) {
@@ -63,8 +78,8 @@ test("Settings renames a tag and confirms how many items lose it before deleting
   await section.findByText("No tags yet. Add one with Edit tags… in a review's or pub's menu.");
 });
 test("Settings closes a delete dialog whose tag another device deleted and focuses the Tags heading", async () => {
-  const keep = { id: crypto.randomUUID(), name: "keep", items: 1 };
-  const gone = { id: crypto.randomUUID(), name: "gone", items: 2 };
+  const keep = { id: crypto.randomUUID(), name: "keep", createdBy: "reviewer" as const, items: 1 };
+  const gone = { id: crypto.randomUUID(), name: "gone", createdBy: "reviewer" as const, items: 2 };
   tags = [keep, gone];
   const f = setup();
   const section = within(await screen.findByRole("region", { name: "Tags" }));
@@ -81,8 +96,8 @@ test("Settings closes a delete dialog whose tag another device deleted and focus
 test.each(["Delete tag…", "Rename tag…"])(
   "Settings closes the %s dialog when its request answers 404",
   async (menuItem) => {
-    const keep = { id: crypto.randomUUID(), name: "keep", items: 1 };
-    const gone = { id: crypto.randomUUID(), name: "gone", items: 2 };
+    const keep = { id: crypto.randomUUID(), name: "keep", createdBy: "reviewer" as const, items: 1 };
+    const gone = { id: crypto.randomUUID(), name: "gone", createdBy: "reviewer" as const, items: 2 };
     tags = [keep, gone];
     let release = () => {};
     tagGate = new Promise<void>((resolve) => {
@@ -118,8 +133,8 @@ test.each(["Delete tag…", "Rename tag…"])(
 test.each(["Delete tag…", "Rename tag…"])(
   "Settings keeps the %s dialog open while its request is held after the list dropped the tag",
   async (menuItem) => {
-    const keep = { id: crypto.randomUUID(), name: "keep", items: 1 };
-    const gone = { id: crypto.randomUUID(), name: "gone", items: 2 };
+    const keep = { id: crypto.randomUUID(), name: "keep", createdBy: "reviewer" as const, items: 1 };
+    const gone = { id: crypto.randomUUID(), name: "gone", createdBy: "reviewer" as const, items: 2 };
     tags = [keep, gone];
     let release = () => {};
     tagGate = new Promise<void>((resolve) => {

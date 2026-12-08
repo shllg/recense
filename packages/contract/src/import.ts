@@ -7,6 +7,7 @@ import { LIMITS } from "./limits.ts";
 import { MEDIA_EXTENSIONS, PublishRequest, Sha256 } from "./publish.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { GoMode, SendRequest } from "./send.ts";
+import { PublishTags } from "./tags.ts";
 import { Target } from "./target.ts";
 import { CommentBody, Outcome, ThreadState } from "./thread.ts";
 
@@ -32,6 +33,7 @@ const ImportRows = z.object({
     binnedAt: time.nullable().optional(),
     ...dates,
   }),
+  agentTags: PublishTags.optional(),
   revisions: z
     .array(
       z.object({

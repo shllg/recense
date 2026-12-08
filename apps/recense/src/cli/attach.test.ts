@@ -3,9 +3,11 @@ import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  AGENT_TAGS_FEATURE,
   Capabilities,
   DIFF_IMAGES_FEATURE,
   InboxList,
+  LIMITS,
   PairingCreated,
   PublishResponse,
   REVIEW_BIN_FEATURE,
@@ -17,6 +19,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import { openDb } from "../db/client.ts";
 import { listBin } from "../db/repo/lifecycle.ts";
+import { addItemTag, createTag, removeItemTag } from "../db/repo/tags.ts";
 import {
   comments,
   deliveries,
@@ -24,9 +27,11 @@ import {
   diffImages,
   docAssets,
   instances,
+  itemTags,
   owners,
   reviews,
   sends,
+  tags,
   threads,
 } from "../db/schema.ts";
 import { run } from "../main.ts";
@@ -194,6 +199,100 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(html).toContain("The writeup no longer shows the text this comment is on.");
     expect(html).not.toContain(storedVerdictReason);
     expect(html).not.toContain("Read everything.");
+  });
+
+  test("an older hub copies only the reviewer-tagged item until it supports agent tags", async () => {
+    const f = await fixture();
+    const agentItem = (await f.publish("agent-tagged")).result.reviewId;
+    const reviewerItem = (await f.publish("reviewer-tagged")).result.reviewId;
+    const local = await f.reviewer();
+    expect((await f.command(["tags", agentItem, "--add", "Evening"])).code).toBe(0);
+    const { tag } = await createTag(local.ownerId, local.db, "Personal", Date.now());
+    await addItemTag(local.ownerId, local.db, reviewerItem, tag.id, Date.now());
+
+    const fetcher = globalThis.fetch;
+    const olderHub = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (String(input) !== `${f.hub.url}/api/v1/capabilities`) return response;
+      const caps = Capabilities.parse(await response.json());
+      return Response.json({ ...caps, features: caps.features.filter((name) => name !== AGENT_TAGS_FEATURE) });
+    });
+    const attach = () => f.command(["attach", f.pairing.url]);
+    const first = await attach();
+    expect(first.code).toBe(1);
+    expect(first.stderr).toContain(`recense: could not copy review ${agentItem}: Update the hub and retry.\n`);
+    expect(first.text).toContain("copied 1 reviews, skipped 0.");
+    const sent = olderHub.mock.calls.filter(([url]) => String(url) === `${f.hub.url}/api/v1/import`);
+    expect(sent).toHaveLength(1);
+    const bundle = JSON.parse(String(sent[0]?.[1]?.body));
+    expect(bundle.review.id).toBe(reviewerItem);
+    expect(bundle).not.toHaveProperty("agentTags");
+    const localRow = await local.db.read((q) =>
+      q
+        .select()
+        .from(reviews)
+        .where(and(eq(reviews.ownerId, local.ownerId), eq(reviews.id, agentItem)))
+        .get(),
+    );
+    expect(localRow?.movedToUrl).toBeNull();
+    olderHub.mockRestore();
+
+    const second = await attach();
+    expect(second.code, second.text).toBe(0);
+    expect(second.text).toContain("copied 1 reviews, skipped 1.");
+    const hub = await initializeServerState(f.hubDir);
+    f.cleanup.push(() => hub.db.close());
+    const names = await hub.db.read((q) => q.select().from(tags).where(eq(tags.ownerId, hub.ownerId)));
+    expect(names).toMatchObject([{ name: "Evening", createdBy: "agent", createdInstanceId: local.instance.id }]);
+    const [evening] = names;
+    if (!evening) throw new Error("Missing imported tag");
+    const assignments = () => hub.db.read((q) => q.select().from(itemTags).where(eq(itemTags.ownerId, hub.ownerId)));
+    expect(await assignments()).toMatchObject([{ itemId: agentItem, tagId: evening.id, addedBy: "agent" }]);
+    await removeItemTag(hub.ownerId, hub.db, agentItem, evening.id);
+    const repeated = await attach();
+    expect(repeated.code, repeated.text).toBe(0);
+    expect(repeated.text).toContain("copied 0 reviews, skipped 2.");
+    expect(await assignments()).toEqual([]);
+  });
+
+  test.each(["first send", "resend"])("the hub's machine tag limit clears the local mark on a %s", async (send) => {
+    const f = await fixture();
+    const { reviewId } = (await f.publish()).result;
+    expect((await f.command(["tags", reviewId, "--add", "Evening"])).code).toBe(0);
+    const local = await f.reviewer();
+    const hub = await initializeServerState(f.hubDir);
+    f.cleanup.push(() => hub.db.close());
+    await hub.db.query(async (q) => {
+      await q.insert(instances).values(local.instance);
+      await q.insert(tags).values(
+        Array.from({ length: LIMITS.agentMachineTags }, (_, i) => ({
+          ownerId: hub.ownerId,
+          name: String(i),
+          nameKey: String(i),
+          createdBy: "agent" as const,
+          createdInstanceId: local.instance.id,
+        })),
+      );
+    });
+    const localItem = and(eq(reviews.ownerId, local.ownerId), eq(reviews.id, reviewId));
+    if (send === "resend")
+      await local.db.query((q) =>
+        q
+          .update(reviews)
+          .set({ movedToUrl: `${f.hub.url}/r/${reviewId}` })
+          .where(localItem),
+      );
+
+    const result = await f.command(["attach", f.pairing.url]);
+    expect(result.code).toBe(1);
+    expect(result.text).toContain("copied 0 reviews, skipped 0.");
+    expect(await local.db.read((q) => q.select().from(reviews).where(localItem).get())).toMatchObject({
+      movedToUrl: null,
+    });
+    expect(result.stderr).toContain(
+      `recense: could not copy review ${reviewId}: A machine can create at most ${LIMITS.agentMachineTags} tag names.\n`,
+    );
+    expect(await hub.db.read((q) => q.select().from(reviews).where(eq(reviews.ownerId, hub.ownerId)))).toEqual([]);
   });
 
   test("machine pairing prints attach instruction without a QR code", async () => {

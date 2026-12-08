@@ -18,11 +18,12 @@ export function publishRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       executor: deps.publishExecutor,
       signal: c.req.raw.signal,
     });
-    deps.events?.emit(c.get("principal").ownerId, {
+    deps.events?.emit(principal.ownerId, {
       type: "publish",
       reviewId: result.reviewId,
       revision: result.revision,
     });
+    if (request.tags?.length) deps.events?.emit(principal.ownerId, { type: "tags", reviewId: result.reviewId });
     return c.json(result);
   });
 }

@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { expect, test } from "vitest";
+import { changeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
 import { addItemTag, createTag } from "../../db/repo/tags.ts";
 import { files, repos, reviews } from "../../db/schema.ts";
 import { directFixture } from "../direct-test-support.ts";
@@ -28,7 +29,7 @@ test.each([false, true])("a hub without a bin never receives a binned snapshot (
   expect(await server.db.read((q) => q.select().from(reviews).where(where).get())).toEqual(before);
 });
 
-test("attach omits local tag names and assignments from the serialized import", async () => {
+test("attach omits the tag field for an item with only reviewer contributions", async () => {
   const fixture = await directFixture();
   const { result } = await fixture.publish();
   const { ownerId, db, instance } = await fixture.reviewer();
@@ -40,8 +41,31 @@ test("attach omits local tag names and assignments from the serialized import", 
   if (exported.kind !== "bundle") throw new Error("Missing bundle");
   expect(exported.json).not.toContain(tag.id);
   expect(exported.json).not.toContain(tag.name);
+  expect(JSON.parse(exported.json)).not.toHaveProperty("agentTags");
   expect(exported.bundle).not.toHaveProperty("tags");
   expect(exported.bundle.review).not.toHaveProperty("tags");
+});
+
+test("attach exports agent contributions by name in key order and checks support again on resend", async () => {
+  const fixture = await directFixture();
+  const { result } = await fixture.publish();
+  const { ownerId, db, instance } = await fixture.reviewer();
+  const id = result.reviewId;
+  const now = Date.now();
+  const { tag: shared } = await createTag(ownerId, db, "Zebra", now);
+  await addItemTag(ownerId, db, id, shared.id, now);
+  await db.transaction((q) =>
+    changeAgentItemTags(ownerId, q, instance.id, id, { add: ["zebra", "apple"], remove: [] }, now),
+  );
+  const movedToUrl = `https://hub.example/r/${id}`;
+  const capture = (supported: boolean) =>
+    db.transaction((q) => snapshot(q, ownerId, instance.id, id, movedToUrl, now, false, false, supported));
+  const exported = await capture(true);
+  if (exported.kind !== "bundle") throw new Error("Missing bundle");
+  expect(JSON.parse(exported.json).agentTags).toEqual(["apple", "Zebra"]);
+  expect(exported.json).not.toContain(shared.id);
+  expect(await capture(false)).toEqual({ kind: "unsupportedAgentTags" });
+  expect(await capture(true)).toMatchObject({ kind: "bundle", resend: true });
 });
 
 test.each(["Orchard", ".git", null])(

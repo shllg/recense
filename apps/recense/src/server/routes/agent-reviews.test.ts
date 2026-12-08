@@ -92,6 +92,7 @@ test("an agent token lists its own instance's reviews newest first, with a revie
   expect(items.map((item) => item.id)).toEqual([newer, f.reviewId, older]);
   expect(items[0]).toEqual({
     id: newer,
+    tags: [],
     title: "Newer review",
     branch: null,
     state: "approved",
@@ -128,6 +129,7 @@ test("the list never carries comment bodies or any other field", async () => {
     "id",
     "newest",
     "state",
+    "tags",
     "title",
     "turn",
     "updatedAt",
@@ -290,15 +292,11 @@ test("a revision containing only a doc reports the empty diff", async () => {
 });
 
 test("a revision deleted between the list and file queries has an unreported diff", async () => {
-  let deleted = false;
   const db: Db = {
     ...f.db,
-    read: async (query) => {
-      const result = await f.db.read(query);
-      if (!deleted) {
-        await f.db.query((q) => q.delete(revisions).where(eq(revisions.id, f.revisionId)));
-        deleted = true;
-      }
+    readSnapshot: async (query) => {
+      const result = await f.db.readSnapshot(query);
+      await f.db.query((q) => q.delete(revisions).where(eq(revisions.id, f.revisionId)));
       return result;
     },
   };

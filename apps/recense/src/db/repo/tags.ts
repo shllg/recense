@@ -1,18 +1,11 @@
 import { type ItemTagsChange, LIMITS, tagNameKey } from "@recense/contract";
-import { and, asc, count, countDistinct, eq, inArray } from "drizzle-orm";
+import { and, asc, countDistinct, eq, inArray } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Db, Queries } from "../client.ts";
 import { itemTags, tags } from "../schema.ts";
 import { requireItem } from "./items.ts";
+import { findOrCreateTag, tagFields, tagWithKey } from "./tag-names.ts";
 
-const tagFields = { id: tags.id, name: tags.name };
-function tagWithKey(ownerId: string, q: Queries, key: string) {
-  return q
-    .select(tagFields)
-    .from(tags)
-    .where(and(eq(tags.ownerId, ownerId), eq(tags.nameKey, key)))
-    .get();
-}
 async function requireTag(ownerId: string, q: Queries, id: string) {
   const tag = await q
     .select({ id: tags.id })
@@ -23,7 +16,7 @@ async function requireTag(ownerId: string, q: Queries, id: string) {
 }
 export function listTags(ownerId: string, q: Queries) {
   return q
-    .select({ ...tagFields, items: countDistinct(itemTags.itemId) })
+    .select({ ...tagFields, createdBy: tags.createdBy, items: countDistinct(itemTags.itemId) })
     .from(tags)
     .leftJoin(itemTags, and(eq(itemTags.ownerId, ownerId), eq(itemTags.tagId, tags.id)))
     .where(eq(tags.ownerId, ownerId))
@@ -32,31 +25,7 @@ export function listTags(ownerId: string, q: Queries) {
     .all();
 }
 export function createTag(ownerId: string, db: Db, name: string, now: number) {
-  return db.transaction(async (q) => {
-    const nameKey = tagNameKey(name);
-    const existing = await tagWithKey(ownerId, q, nameKey);
-    if (existing) return { tag: existing, created: false };
-    const total = await q.select({ n: count() }).from(tags).where(eq(tags.ownerId, ownerId)).get();
-    if ((total?.n ?? 0) >= LIMITS.tags) throw new ApiError("invalid_state", "tag_limit");
-    const tag = await q
-      .insert(tags)
-      .values({
-        ownerId,
-        name,
-        nameKey,
-        createdBy: "reviewer",
-        createdInstanceId: null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoNothing({ target: [tags.ownerId, tags.nameKey] })
-      .returning(tagFields)
-      .get();
-    if (tag) return { tag, created: true };
-    const match = await tagWithKey(ownerId, q, nameKey);
-    if (!match) throw new ApiError("internal");
-    return { tag: match, created: false };
-  });
+  return db.transaction((q) => findOrCreateTag(ownerId, q, name, null, now));
 }
 export function renameTag(ownerId: string, db: Db, id: string, name: string, now: number) {
   return db.transaction(async (q) => {

@@ -8,10 +8,12 @@ import {
   diffImages,
   docAssets,
   files,
+  itemTags,
   repos,
   reviews,
   revisions,
   sends,
+  tags,
   threads,
   topics,
   writeups,
@@ -56,6 +58,7 @@ export async function snapshot(
   now: number,
   hubHasBin: boolean,
   hubHasImages = false,
+  hubHasAgentTags = false,
 ) {
   const where = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId), eq(reviews.id, reviewId));
   const review = await q.select().from(reviews).where(where).get();
@@ -63,6 +66,13 @@ export async function snapshot(
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   if (!hubHasBin && review.binnedAt !== null) return { kind: "skipped" as const };
   const resend = review.movedToUrl === movedToUrl;
+  const agentTags = await q
+    .select({ name: tags.name })
+    .from(itemTags)
+    .innerJoin(tags, and(eq(tags.ownerId, ownerId), eq(tags.id, itemTags.tagId)))
+    .where(and(eq(itemTags.ownerId, ownerId), eq(itemTags.itemId, reviewId), eq(itemTags.addedBy, "agent")))
+    .orderBy(asc(tags.nameKey));
+  if (agentTags.length && !hubHasAgentTags) return { kind: "unsupportedAgentTags" as const };
   const live = await q
     .select({ id: deliveries.id })
     .from(deliveries)
@@ -152,6 +162,7 @@ export async function snapshot(
     .where(and(eq(deliveries.ownerId, ownerId), eq(deliveries.reviewId, reviewId)))
     .orderBy(sql`${deliveries}.rowid`);
   const prepared = prepareBundle({
+    ...(agentTags.length ? { agentTags: agentTags.map(({ name }) => name) } : {}),
     review: {
       ...dates(review),
       repo: repo ?? null,

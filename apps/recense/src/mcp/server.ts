@@ -8,14 +8,29 @@ import {
   type RequestId,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-import { LinkRead, ReadLinkInput, ReplyCreated, ReplyRequest, WaitResult } from "@recense/contract";
+import {
+  AgentItemTags,
+  AgentItemTagsChange,
+  AgentReviewItem,
+  AgentReviewList,
+  AgentReviewQuery,
+  LinkRead,
+  ReadLinkInput,
+  ReplyCreated,
+  ReplyRequest,
+  WaitResult,
+} from "@recense/contract";
+import { listItems } from "../cli/commands/ls.ts";
 import { readLink } from "../cli/commands/read.ts";
 import { sendReply } from "../cli/commands/reply.ts";
+import { itemTags } from "../cli/commands/tags.ts";
 import { confirmFeedback, takeFeedback } from "../cli/commands/wait.ts";
 import { CliApiError, CliUsageError, errorLine } from "../cli/http.ts";
 import { resolveTarget, type Target } from "../cli/target.ts";
 import { VERSION } from "../version.ts";
 
+const ListInput = AgentReviewQuery.pick({ tag: true }).strict();
+const TagsInput = AgentItemTagsChange.safeExtend({ id: AgentReviewItem.shape.id });
 const FeedbackInput = WaitResult.options[2].pick({ reviewId: true });
 const WaitInput = FeedbackInput.extend({
   timeoutSeconds: WaitResult.options[2].shape.waitedSeconds.int().min(1).max(540).default(50),
@@ -56,6 +71,18 @@ const tools: Tool[] = [
     inputSchema: objectSchema(ReadLinkInput, "input"),
     outputSchema: objectSchema(LinkRead),
   },
+  {
+    name: "list_items",
+    description: "List this machine’s reviews and pubs, optionally filtered by tag name.",
+    inputSchema: objectSchema(ListInput, "input"),
+    outputSchema: objectSchema(AgentReviewList),
+  },
+  {
+    name: "update_item_tags",
+    description: "Add or remove tag names on an item from this machine. Removal clears the agent contribution.",
+    inputSchema: objectSchema(TagsInput, "input"),
+    outputSchema: objectSchema(AgentItemTags),
+  },
 ];
 
 export function createMcpServer(stateDir: string, stderr: (line: string) => void) {
@@ -73,9 +100,18 @@ export function createMcpServer(stateDir: string, stderr: (line: string) => void
     let feedbackReviewId: string | undefined;
     try {
       signal.throwIfAborted();
-      let result: WaitResult | ReplyCreated | LinkRead;
+      let result: WaitResult | ReplyCreated | LinkRead | AgentReviewList | AgentItemTags;
       const name = request.params.name;
-      if (name === "read_link") {
+      if (name === "list_items") {
+        const input = ListInput.safeParse(request.params.arguments ?? {});
+        if (!input.success) throw new CliUsageError("Invalid list_items arguments.");
+        result = await listItems(stateDir, { ...input.data, diff: "0" }, signal);
+      } else if (name === "update_item_tags") {
+        const input = TagsInput.safeParse(request.params.arguments);
+        if (!input.success) throw new CliUsageError("Invalid update_item_tags arguments.");
+        const { id, ...change } = input.data;
+        result = await itemTags(stateDir, id, change, signal);
+      } else if (name === "read_link") {
         const input = ReadLinkInput.safeParse(request.params.arguments);
         if (!input.success) throw new CliUsageError("Invalid read_link arguments.");
         result = await readLink(stateDir, input.data.link, signal);

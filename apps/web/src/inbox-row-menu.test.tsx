@@ -1,4 +1,4 @@
-import type { InboxItem, RevisionView } from "@recense/contract";
+import type { InboxItem, RevisionView, TagView } from "@recense/contract";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -70,7 +70,7 @@ function matchesWidth(query: string) {
   );
 }
 let inbox: InboxItem[];
-let tags: { id: string; name: string; items: number }[];
+let tags: TagView[];
 let client: QueryClient;
 let fetchMock: ReturnType<typeof vi.fn<(path: string, init?: RequestInit) => Promise<Response>>>;
 beforeEach(() => {
@@ -91,18 +91,18 @@ beforeEach(() => {
     }),
   );
   inbox = [item, { ...item, id: targetId, title: "Row review" }];
-  tags = [{ id: crypto.randomUUID(), name: "later", items: 0 }];
+  tags = [{ id: crypto.randomUUID(), name: "later", createdBy: "reviewer", items: 0 }];
   fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
     if (path === "/api/v1/tags") {
       if (init?.method !== "POST") return Response.json({ tags });
       const { name } = JSON.parse(String(init.body));
-      const tag = { id: crypto.randomUUID(), name, items: 0 };
+      const tag: TagView = { id: crypto.randomUUID(), name, createdBy: "reviewer", items: 0 };
       tags.push(tag);
       return Response.json(tag, { status: 201 });
     }
     if (path === `/api/v1/items/${targetId}/tags` && init?.method === "PATCH") {
       const { add } = JSON.parse(String(init.body)) as { add: string[] };
-      target({ tags: tags.filter((tag) => add.includes(tag.id)) });
+      target({ tags: tags.filter((tag) => add.includes(tag.id)).map((tag) => ({ ...tag, addedBy: ["reviewer"] })) });
       return new Response(null, { status: 204 });
     }
     const method = init?.method ?? "GET";
@@ -365,7 +365,12 @@ test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx
   width = pixels;
   mount();
   await choose("Edit tags…");
-  const dialog = within(await screen.findByRole(pixels === 390 ? "dialog" : "alertdialog", { name: "Edit tags" }));
+  const dialog = within(
+    await screen.findByRole(pixels === 390 ? "dialog" : "alertdialog", {
+      name: "Edit tags",
+      description: "Agents on this item's machine can read its tags.",
+    }),
+  );
   const search = dialog.getByRole("textbox", { name: "Find or create a tag" });
   await dialog.findByRole("checkbox", { name: "later" });
   fireEvent.change(search, { target: { value: "Later" } });
@@ -379,9 +384,75 @@ test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx
   fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
   expect(await screen.findByRole("link", { name: "Show items tagged evening" })).toBeTruthy();
 });
+test("the picker describes contributors and saves Add as mine only after confirmation", async () => {
+  const mine = { id: crypto.randomUUID(), name: "mine" };
+  const agent = { id: crypto.randomUUID(), name: "<em>evening</em>" };
+  const shared = { id: crypto.randomUUID(), name: "shared" };
+  tags.push(...[mine, agent, shared].map((tag) => ({ ...tag, createdBy: "agent" as const, items: 1 })));
+  target({
+    tags: [
+      { ...mine, addedBy: ["reviewer"] },
+      { ...agent, addedBy: ["agent"] },
+      { ...shared, addedBy: ["reviewer", "agent"] },
+    ],
+  });
+  mount();
+  async function stageMine() {
+    await choose("Edit tags…");
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+    await dialog.findByRole("checkbox", { name: agent.name, description: "Agent" });
+    expect(dialog.getByText(agent.name).querySelector("em")).toBeNull();
+    expect(dialog.getByRole("checkbox", { name: mine.name, description: "You" })).toBeTruthy();
+    expect(dialog.getByRole("checkbox", { name: shared.name, description: "You and agent" })).toBeTruthy();
+    expect(dialog.getByRole("checkbox", { name: "later", description: "" })).toBeTruthy();
+    const add = dialog.getByRole("button", { name: /Add as mine.*<em>evening<\/em>/ });
+    expect(dialog.getAllByRole("button", { name: /Add as mine/ })).toEqual([add]);
+    fireEvent.click(add);
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", { name: agent.name, description: "You and agent" }).checked,
+    ).toBe(true);
+    return dialog;
+  }
+  const patches = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+  const first = await stageMine();
+  fireEvent.click(first.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  const reopened = await stageMine();
+  expect(patches()).toEqual([]);
+  fireEvent.click(reopened.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(patches()).toEqual([
+    [
+      `/api/v1/items/${targetId}/tags`,
+      expect.objectContaining({ body: JSON.stringify({ add: [agent.id], remove: [] }) }),
+    ],
+  ]);
+});
+test("unchecking an agent-only tag stages its removal", async () => {
+  const tag = { id: crypto.randomUUID(), name: "evening" };
+  tags.push({ ...tag, createdBy: "reviewer", items: 1 });
+  target({ tags: [{ ...tag, addedBy: ["agent"] }] });
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+  const checkbox = await dialog.findByRole("checkbox", { name: tag.name, description: "Agent" });
+  fireEvent.click(checkbox);
+  expect(dialog.queryByRole("button", { name: /Add as mine/ })).toBeNull();
+  fireEvent.click(checkbox);
+  expect(dialog.getByRole("checkbox", { name: tag.name, description: "Agent" })).toBe(checkbox);
+  fireEvent.click(checkbox);
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH")).toEqual([
+    [
+      `/api/v1/items/${targetId}/tags`,
+      expect.objectContaining({ body: JSON.stringify({ add: [], remove: [tag.id] }) }),
+    ],
+  ]);
+});
 test("a failed tag create sends no add or remove and keeps the editor open", async () => {
   width = 1280;
-  target({ tags: tags.map(({ id, name }) => ({ id, name })) });
+  target({ tags: tags.map(({ id, name }) => ({ id, name, addedBy: ["reviewer"] })) });
   mount();
   await choose("Edit tags…");
   const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
@@ -404,7 +475,11 @@ test("a failed tag create sends no add or remove and keeps the editor open", asy
 });
 async function saveWithCreateAnswering(answerId: string, assignedIds: string[], toggle: string) {
   width = 1280;
-  target({ tags: tags.filter((tag) => assignedIds.includes(tag.id)).map(({ id, name }) => ({ id, name })) });
+  target({
+    tags: tags
+      .filter((tag) => assignedIds.includes(tag.id))
+      .map(({ id, name }) => ({ id, name, addedBy: ["reviewer"] })),
+  });
   mount();
   await choose("Edit tags…");
   const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
@@ -443,7 +518,7 @@ test("a staged name keeps the tag another device renamed to it, after an earlier
   width = 1280;
   const [later] = tags;
   if (!later) throw new Error("Missing tag");
-  target({ tags: [{ id: later.id, name: later.name }] });
+  target({ tags: [{ id: later.id, name: later.name, addedBy: ["reviewer"] }] });
   mount();
   await choose("Edit tags…");
   const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
@@ -468,7 +543,7 @@ test.each([
 ] as const)("rows show their tag names at %dpx on %s", async (pixels, path, limit) => {
   width = pixels;
   const names = ["evening", "exports", "follow-up", "night"];
-  target({ branch: null, tags: names.map((name) => ({ id: crypto.randomUUID(), name })) });
+  target({ branch: null, tags: names.map((name) => ({ id: crypto.randomUUID(), name, addedBy: ["reviewer"] })) });
   mount(path);
   const links = await screen.findAllByRole("link", { name: /^Show items tagged / });
   expect(links.map((link) => link.textContent)).toEqual(names.slice(0, limit));
@@ -864,7 +939,7 @@ test.each([390, 900, 1280])("the swipe action has a 44 px target at %s px", asyn
 });
 
 test("the previous-row shortcut starts from the focused tag's row", async () => {
-  target({ tags: [{ id: crypto.randomUUID(), name: "evening" }] });
+  target({ tags: [{ id: crypto.randomUUID(), name: "evening", addedBy: ["reviewer" as const] }] });
   mount();
   const first = await rowLink("Open review");
   const tag = screen.getByRole("link", { name: "Show items tagged evening" });
@@ -875,8 +950,12 @@ test("the previous-row shortcut starts from the focused tag's row", async () => 
 
 test("swiping the tag overflow reveals actions and keeps the tag controls first in tab order", async () => {
   width = 390;
-  const night = { id: crypto.randomUUID(), name: "night" };
-  const assigned = [{ id: crypto.randomUUID(), name: "evening" }, { id: crypto.randomUUID(), name: "exports" }, night];
+  const night = { id: crypto.randomUUID(), name: "night", addedBy: ["reviewer" as const] };
+  const assigned = [
+    { id: crypto.randomUUID(), name: "evening", addedBy: ["reviewer" as const] },
+    { id: crypto.randomUUID(), name: "exports", addedBy: ["reviewer" as const] },
+    night,
+  ];
   target({ tags: assigned });
   const { history } = mount();
   const review = await rowLink();

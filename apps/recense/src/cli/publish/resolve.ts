@@ -565,6 +565,7 @@ async function resolveWithWorker(
     writeup: manifest.writeup,
     links: manifest.links,
     // Titles show only beside a repoUrl, so none is sent without one.
+    ...(manifest.tags?.length ? { tags: manifest.tags } : {}),
     ...(requestRepoUrl && manifest.issueRefs ? { issueRefs: manifest.issueRefs } : {}),
     ...(manifest.intentReview !== undefined ? { intentReview: manifest.intentReview } : {}),
     repoUrl: requestRepoUrl,

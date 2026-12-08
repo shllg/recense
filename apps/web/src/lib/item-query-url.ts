@@ -1,4 +1,4 @@
-import type { ItemQueryDefinition, ItemTag } from "@recense/contract";
+import type { ItemQueryDefinition, TagIdentity } from "@recense/contract";
 import type { HistoryState } from "@tanstack/react-router";
 
 export const allItems: ItemQueryDefinition = { version: 1, sort: "updated", limit: null };
@@ -34,7 +34,7 @@ export function itemsTagUrl(tagId: string) {
   return `${to}#${hash}`;
 }
 
-export function itemsTagLinkProps(tag: ItemTag) {
+export function itemsTagLinkProps(tag: TagIdentity) {
   return {
     ...itemsTagDestination(tag.id),
     "aria-label": `Show items tagged ${tag.name}`,

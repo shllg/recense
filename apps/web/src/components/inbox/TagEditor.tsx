@@ -11,6 +11,8 @@ import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { Sheet } from "../ui/Sheet.tsx";
 import { TextField } from "../ui/TextField.tsx";
 
+const description = "Agents on this item's machine can read its tags.";
+
 export function TagEditor({
   itemId,
   tags,
@@ -35,8 +37,9 @@ export function TagEditor({
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const boxes = useRef(new Map<string, HTMLInputElement>());
 
-  const assigned = new Set(tags.map((tag) => tag.id));
+  const assigned = new Map(tags.map(({ id, addedBy }) => [id, addedBy]));
   const existing = list.data?.tags ?? [];
   const existingKeys = new Set(existing.map((tag) => tagNameKey(tag.name)));
   const newKeys = new Set(newNames.map(tagNameKey));
@@ -44,14 +47,19 @@ export function TagEditor({
   const searchKey = tagNameKey(parsed.success ? parsed.data : search);
   const canCreate = !!search && !existingKeys.has(searchKey) && !newKeys.has(searchKey);
   const rows = [
-    ...existing.map(({ id, name }) => ({
-      id,
-      name,
-      checked: newKeys.has(tagNameKey(name)) || (edits.get(id) ?? assigned.has(id)),
-    })),
+    ...existing.map(({ id, name }) => {
+      const saved = assigned.get(id);
+      const edit = newKeys.has(tagNameKey(name)) || edits.get(id);
+      return {
+        id,
+        name,
+        reviewer: edit ?? saved?.includes("reviewer") ?? false,
+        agent: edit !== false && (saved?.includes("agent") ?? false),
+      };
+    }),
     ...newNames
       .filter((name) => !existingKeys.has(tagNameKey(name)))
-      .map((name) => ({ id: null, name, checked: true })),
+      .map((name) => ({ id: null, name, reviewer: true, agent: false })),
   ];
   if (newNames.length)
     rows.sort((a, b) => {
@@ -67,9 +75,21 @@ export function TagEditor({
   const dismiss = () => {
     if (!busy.current) close();
   };
+  function toggle(id: string | null, name: string, checked: boolean) {
+    setError("");
+    if (id) {
+      setEdits((current) => {
+        const next = new Map(current);
+        if (checked === assigned.has(id)) next.delete(id);
+        else next.set(id, checked);
+        return next;
+      });
+    }
+    if (!checked) setNewNames((current) => current.filter((n) => tagNameKey(n) !== tagNameKey(name)));
+  }
   async function save() {
     if (busy.current || !list.data) return;
-    const selected = rows.filter((row) => row.checked);
+    const selected = rows.filter((row) => row.reviewer || row.agent);
     if (selected.length > LIMITS.itemTags) {
       setError(`A review or pub can carry at most ${LIMITS.itemTags} tags. Remove one first.`);
       return;
@@ -92,8 +112,10 @@ export function TagEditor({
       // reviewer's last act: it wins over an earlier uncheck of the tag it resolved to.
       const additions = [
         ...new Set([
-          ...selected.flatMap((row) => (row.id && !assigned.has(row.id) ? [row.id] : [])),
-          ...createdIds.filter((id) => !assigned.has(id) || unchecked.includes(id)),
+          ...selected.flatMap(({ id, reviewer }) =>
+            id && reviewer && !assigned.get(id)?.includes("reviewer") ? [id] : [],
+          ),
+          ...createdIds.filter((id) => !assigned.get(id)?.includes("reviewer") || unchecked.includes(id)),
         ]),
       ];
       const removals = unchecked.filter((id) => !additions.includes(id) && !selected.some((row) => row.id === id));
@@ -150,20 +172,39 @@ export function TagEditor({
         <div className="flex max-h-[45dvh] flex-col gap-1 overflow-y-auto p-1">
           {rows
             .filter((row) => tagNameKey(row.name).includes(searchKey))
-            .map(({ id, name, checked }) => (
-              <Checkbox
-                key={id ?? `new:${name}`}
-                label={<bdi className="wrap-anywhere">{name}</bdi>}
-                checked={checked}
-                disabled={saving}
-                className="min-h-8 items-center [@media(pointer:coarse)]:min-h-11"
-                onChange={(event) => {
-                  setError("");
-                  const checkedNow = event.target.checked;
-                  if (id) setEdits((current) => new Map(current).set(id, checkedNow));
-                  if (!checkedNow) setNewNames((current) => current.filter((n) => tagNameKey(n) !== tagNameKey(name)));
-                }}
-              />
+            .map(({ id, name, reviewer, agent }) => (
+              <div key={id ?? `new:${name}`} className="flex flex-wrap items-center gap-x-2">
+                <Checkbox
+                  ref={(box) => {
+                    if (!id) return;
+                    if (box) boxes.current.set(id, box);
+                    else boxes.current.delete(id);
+                  }}
+                  label={<bdi className="wrap-anywhere">{name}</bdi>}
+                  aria-label={name}
+                  description={agent ? (reviewer ? "You and agent" : "Agent") : reviewer ? "You" : undefined}
+                  checked={reviewer || agent}
+                  disabled={saving}
+                  className="min-h-8 min-w-0 flex-1 basis-40 items-center [@media(pointer:coarse)]:min-h-11 [&>span:last-child]:min-w-0"
+                  onChange={(event) => toggle(id, name, event.target.checked)}
+                />
+                {id && agent && !reviewer && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="shrink-0 [@media(pointer:coarse)]:min-h-11"
+                    aria-label={`Add as mine, ${name}`}
+                    disabled={saving}
+                    onClick={() => {
+                      boxes.current.get(id)?.focus();
+                      setError("");
+                      setEdits((current) => new Map(current).set(id, true));
+                    }}
+                  >
+                    Add as mine
+                  </Button>
+                )}
+              </div>
             ))}
           {canCreate && (
             <Button
@@ -195,6 +236,7 @@ export function TagEditor({
       open
       side="bottom"
       title="Edit tags"
+      description={description}
       initialFocus={input}
       returnFocus={() => returnFocus.current}
       onOpenChange={(next) => !next && dismiss()}
@@ -210,7 +252,7 @@ export function TagEditor({
       preferReturnFocus
       onOpenChange={(next) => !next && dismiss()}
       title="Edit tags"
-      description={null}
+      description={description}
       contentClassName="w-[min(320px,92%)]"
       actions={actions}
     >

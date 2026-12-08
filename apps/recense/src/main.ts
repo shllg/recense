@@ -42,14 +42,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
   recense detach                   Detach this machine
   recense devices [--revoke <id>]  List or revoke devices
   recense prepare --base <commit> --head <commit|worktree> --dir <folder>
-  recense publish <path>... [--title T] [--key K | --new] [--review ID] [--main PATH] [--source] [--json] [--project NAME]
-  recense publish --manifest <file> [--review <id>] [--key <name>] [--project NAME]
+  recense publish <path>... [--title T] [--key K | --new] [--review ID] [--main PATH] [--source] [--json] [--project NAME] [--tag NAME]...
+  recense publish --manifest <file> [--review <id>] [--key <name>] [--project NAME] [--tag NAME]...
   recense look <file.html>... [--theme <name> | --no-theme]  Give HTML files recense's look
   recense wait <review> [--timeout <seconds>] [--save <folder>]
   recense read <link>
   recense feedback <review> [--save <folder>]
   recense reply <comment> --status <outcome> (--body <text> | --body-file <path | ->)
-  recense ls [--json] [--head <sha>]
+  recense ls [--json] [--head <sha>] [--tag NAME]
+  recense tags ID [--add NAME]... [--remove NAME]... [--json]
   recense status [--json | --line]
   recense mcp
   recense service install [serve options] | uninstall | status
@@ -85,6 +86,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       "read",
       "reply",
       "ls",
+      "tags",
       "status",
       "stop",
       "mcp",
@@ -111,6 +113,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         read: () => import("./cli/commands/read.ts").then((m) => m.readCommand),
         feedback: () => import("./cli/commands/feedback.ts").then((m) => m.feedbackCommand),
         reply: () => import("./cli/commands/reply.ts").then((m) => m.replyCommand),
+        tags: () => import("./cli/commands/tags.ts").then((m) => m.tagsCommand),
         ls: () => import("./cli/commands/ls.ts").then((m) => m.lsCommand),
         status: () => import("./cli/commands/status.ts").then((m) => m.statusCommand),
         stop: () => import("./cli/commands/stop.ts").then((m) => m.stopCommand),

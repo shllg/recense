@@ -20,7 +20,9 @@ import * as executors from "../server/publish/executor.ts";
 import { startServer } from "../server/serve.ts";
 import { advanceWhilePaused, trackPauses, untilReal } from "../test/advance-until-settled.ts";
 import { workInThread } from "../test/in-thread-worker.ts";
+import { itemTags } from "./commands/tags.ts";
 import { deliverFeedback, takeFeedback } from "./commands/wait.ts";
+import { itemTagsDirect } from "./direct/index.ts";
 import { directFixture } from "./direct-test-support.ts";
 import * as pauseModule from "./pause.ts";
 import { resolveTarget } from "./target.ts";
@@ -220,6 +222,35 @@ test.each(["absent", "stale", "dead pid", "failed proof"])("discovery %s selects
     vi.fn(async () => Response.json({ api: 1, version: "0.1.0", features: [] })),
   );
   expect(await resolveTarget(f.stateDir)).toEqual({ via: "direct" });
+});
+
+test("direct tag changes honour cancellation before opening state", async () => {
+  const f = await directFixture();
+  const { reviewId } = (await f.publish()).result;
+  const signal = AbortSignal.abort();
+  const open = vi.spyOn(client, "openDb");
+  await expect(async () => itemTagsDirect(f.stateDir, reviewId, { add: ["Evening"], remove: [] }, signal)).rejects.toBe(
+    signal.reason,
+  );
+  expect(open).not.toHaveBeenCalled();
+  expect(await itemTagsDirect(f.stateDir, reviewId, null)).toEqual({ tags: [] });
+});
+
+test("a tag change cancelled during direct state setup leaves the item untouched", async () => {
+  const f = await directFixture();
+  const { reviewId } = (await f.publish()).result;
+  const controller = new AbortController();
+  const reason = new Error("Tag change cancelled");
+  const openDb = client.openDb;
+  vi.spyOn(client, "openDb").mockImplementationOnce((file) => {
+    const db = openDb(file);
+    controller.abort(reason);
+    return db;
+  });
+  await expect(itemTags(f.stateDir, reviewId, { add: ["Evening"], remove: [] }, controller.signal)).rejects.toBe(
+    reason,
+  );
+  expect(await itemTagsDirect(f.stateDir, reviewId, null)).toEqual({ tags: [] });
 });
 
 test("direct feedback and reply share API output, and confirm only after stdout flushes", async () => {

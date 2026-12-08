@@ -10,8 +10,8 @@ import { allItems, encodeItemFilters, itemsTagUrl } from "./lib/item-query-url.t
 import { Events } from "./test/events.ts";
 
 const id = (n: number) => `77777777-7777-4777-8777-${String(n).padStart(12, "0")}`;
-const tag = { id: id(10), name: "evening" };
-const weekend = { id: id(11), name: "weekend" };
+const tag = { id: id(10), addedBy: ["reviewer" as const], name: "evening" };
+const weekend = { id: id(11), addedBy: ["reviewer" as const], name: "weekend" };
 const definition = { ...allItems, where: { field: "tag" as const, op: "is" as const, values: [tag.id] } };
 const url = itemsTagUrl(tag.id);
 const time = "2026-10-10T12:00:00.000Z";
@@ -93,7 +93,9 @@ beforeEach(() => {
       });
     }
     if (path === "/api/v1/tags")
-      return Response.json({ tags: (deleted ? [weekend] : tags).map((t) => ({ ...t, items: 1 })) });
+      return Response.json({
+        tags: (deleted ? [weekend] : tags).map((t) => ({ ...t, createdBy: "reviewer", items: 1 })),
+      });
     if (path === "/api/v1/reviews")
       return Response.json({
         items: [row(8)],

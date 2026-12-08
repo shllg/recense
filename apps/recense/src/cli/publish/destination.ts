@@ -1,6 +1,7 @@
 import { AGENT_NOTE_QUOTES_FEATURE, DIFF_IMAGES_FEATURE, type PublishRequest } from "@recense/contract";
 import { escapeReference } from "../escape.ts";
 import { CliError } from "../http.ts";
+import { requireAgentTags } from "../tag-options.ts";
 import type { BlobSource } from "./upload.ts";
 
 export function publishForDestination(
@@ -8,6 +9,7 @@ export function publishForDestination(
   blobs: Map<string, BlobSource>,
   features: readonly string[],
 ): { request: PublishRequest; blobs: Map<string, BlobSource> } {
+  if (request.tags?.length) requireAgentTags(features);
   if (!features.includes(AGENT_NOTE_QUOTES_FEATURE)) {
     for (const file of request.files) {
       const index = file.notes?.findIndex((note) => note.quote !== undefined) ?? -1;

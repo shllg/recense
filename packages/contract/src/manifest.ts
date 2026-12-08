@@ -5,6 +5,7 @@ import { normalizeGlossaryForm, validGlossaryForm } from "./glossary-form.ts";
 import { LIMITS } from "./limits.ts";
 import { ManifestIssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { FileFlag, FilePath, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
+import { PublishTags } from "./tags.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
 
 const encoder = new TextEncoder();
@@ -260,6 +261,7 @@ export const MEDIA_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "a
 
 export const PublishManifest = z
   .object({
+    tags: PublishTags.optional(),
     version: z.literal(1),
     title: z
       .string()
