@@ -1,9 +1,16 @@
-import { ITEM_KINDS, type ItemView, type ItemViewList, isRunnableDefinition, type TagView } from "@recense/contract";
+import {
+  ITEM_KINDS,
+  type ItemView,
+  type ItemViewList,
+  type ItemViewPreferenceChange,
+  isRunnableDefinition,
+  type TagView,
+} from "@recense/contract";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useSetViewPreferences } from "../api/mutations.ts";
+import { isMissingView, useChangeViewPreference } from "../api/mutations.ts";
 import { inboxQuery } from "../api/queries.ts";
 import { editViewLink } from "../lib/item-query-url.ts";
 import { Button } from "./ui/Button.tsx";
@@ -15,7 +22,6 @@ import { DeleteViewDialog, RenameViewDialog } from "./views/EditViewDialogs.tsx"
 import { SaveViewDialog } from "./views/SaveViewDialog.tsx";
 
 type Panel = { action: "duplicate" | "rename" | "delete"; view: ItemView; origin?: MenuOrigin };
-type Preference = "up" | "down" | "hide";
 function ViewRow({
   view,
   index,
@@ -28,15 +34,23 @@ function ViewRow({
   index: number;
   length: number;
   pending: boolean;
-  change: (index: number, preference: Preference) => void;
+  change: (key: string, preference: ItemViewPreferenceChange) => void;
   open: (panel: Panel, opener: HTMLButtonElement | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const label = `Actions for view “${view.name}”`;
   const items: MenuItem[] = [
-    { label: "Move up", disabled: pending || index === 0, onSelect: () => change(index, "up") },
-    { label: "Move down", disabled: pending || index === length - 1, onSelect: () => change(index, "down") },
-    { label: view.hidden ? "Show view" : "Hide view", disabled: pending, onSelect: () => change(index, "hide") },
+    { label: "Move up", disabled: pending || index === 0, onSelect: () => change(view.key, { move: "up" }) },
+    {
+      label: "Move down",
+      disabled: pending || index === length - 1,
+      onSelect: () => change(view.key, { move: "down" }),
+    },
+    {
+      label: view.hidden ? "Show view" : "Hide view",
+      disabled: pending,
+      onSelect: () => change(view.key, { hidden: !view.hidden }),
+    },
   ];
   const dialog = (label: string, action: Panel["action"]): MenuItem => ({
     label,
@@ -76,13 +90,13 @@ export function ViewSettings({
   sectionsAboveSettled,
 }: {
   list: UseQueryResult<ItemViewList>;
-  tags: TagView[];
+  tags: TagView[] | undefined;
   sectionsAboveSettled: boolean;
 }) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const preferences = useSetViewPreferences();
+  const preferences = useChangeViewPreference();
   const toast = useToast();
   const views = list.isPlaceholderData ? [] : (list.data?.views ?? []);
   const inbox = useQuery({ ...inboxQuery(), enabled: panel?.action === "duplicate" });
@@ -90,25 +104,20 @@ export function ViewSettings({
   useEffect(() => {
     if (hash === "views" && sectionsAboveSettled) heading.current?.scrollIntoView();
   }, [hash, sectionsAboveSettled]);
-  function change(index: number, preference: Preference) {
-    const view = views[index];
-    if (!view || preferences.isPending) return;
-    const order = views.map((view) => view.key);
-    const hidden = new Set(views.filter((view) => view.hidden).map((view) => view.key));
-    if (preference === "hide") {
-      if (view.hidden) hidden.delete(view.key);
-      else hidden.add(view.key);
-    } else {
-      const other = index + (preference === "up" ? -1 : 1);
-      const neighbor = order[other];
-      if (!neighbor) return;
-      order[other] = view.key;
-      order[index] = neighbor;
+  const gone = panel && list.data && !list.isPlaceholderData && !views.some(({ key }) => key === panel.view.key);
+  useEffect(() => {
+    if (gone) {
+      returnFocus.current = heading.current;
+      setPanel(null);
     }
+  }, [gone]);
+  function change(key: string, preference: ItemViewPreferenceChange) {
     preferences.mutate(
-      { order, hidden: [...hidden] },
+      { key, ...preference },
       {
-        onError: () => toast.show({ tone: "danger", title: "Could not change views." }),
+        onError: (error) => {
+          if (!isMissingView(error)) toast.show({ tone: "danger", title: "Could not change views." });
+        },
       },
     );
   }

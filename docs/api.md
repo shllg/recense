@@ -118,7 +118,7 @@ ignore the origin in the copied link.
   `POST /api/v1/publish` and `POST /api/v1/import` permit at most `publishJsonBytes` (8388608 bytes).
   `POST /session` and `POST /machines` permit `publicJsonBytes` (4096 bytes).
   `POST /items/query`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
-  `PUT /view-preferences` permit `itemQueryRequestBytes` (16 KiB).
+  `PATCH /view-preferences/:key` permit `itemQueryRequestBytes` (16 KiB).
   Other JSON routes permit at most `requestJsonBytes` (1048576 bytes).
 - Every request checks `Host` against `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, and
   the listener's actual concrete address, and the tailnet name only when configured with
@@ -199,7 +199,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | POST | `/api/v1/views` | Reviewer | Save a view (201 `ItemView`). Requires `send`. |
 | PATCH | `/api/v1/views/:id` | Reviewer | Change a saved view (200 `ItemView`). Requires `send`. |
 | DELETE | `/api/v1/views/:id` | Reviewer | Delete a saved view (204). Requires `send`. |
-| PUT | `/api/v1/view-preferences` | Reviewer | Replace view order and visibility (200 `ItemViewList`). Requires `send`. |
+| PATCH | `/api/v1/view-preferences/:key` | Reviewer | Move a view or change its visibility (200 `ItemViewList`). Requires `send`. |
 | GET | `/api/v1/tags` | Reviewer | List tags with their item counts (200 `TagList`). |
 | POST | `/api/v1/tags` | Reviewer | Create a tag (201) or return the existing name match (200). |
 | PATCH | `/api/v1/tags/:id` | Reviewer | Rename a tag (200). |
@@ -3356,11 +3356,12 @@ and `limit: null`.
 - `DELETE /views/:id` deletes the saved view and its preference in one transaction and returns 204.
   PATCH and DELETE return `404 not_found` for built-in keys, malformed UUIDs, and missing or
   foreign views.
-- `PUT /view-preferences` takes `{ order: string[], hidden: string[] }` and returns the full
-  `ItemViewList` with 200. Each list accepts up to 53 distinct keys. The server replaces both
-  preferences together. A key in `hidden` alone keeps its default ordering. Each key must be
-  built-in or an owned saved view UUID. A missing or foreign UUID gives `404 not_found` and
-  preserves the previous preferences.
+- `PATCH /view-preferences/:key` takes `{ hidden?: boolean, move?: "up" | "down" }` with at
+  least one field. In one transaction it sets the specified visibility and swaps the view with
+  its neighbour in the owner's current order, including hidden views, when a move is requested.
+  Moving past either end preserves the order. The server returns the full `ItemViewList` with
+  200. The key must be built-in or an owned saved view UUID. Malformed, missing and foreign keys
+  return `404 not_found` and preserve the preferences.
 
 Names reject Unicode default-ignorable characters, normalize to NFC, collapse whitespace runs
 to one space and trim both ends. The result must be 1–60 printable Unicode code points.

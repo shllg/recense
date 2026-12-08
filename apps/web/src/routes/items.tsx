@@ -8,14 +8,7 @@ import {
   isRunnableDefinition,
   LIMITS,
 } from "@recense/contract";
-import {
-  hashKey,
-  type QueryClient,
-  type QueryKey,
-  useInfiniteQuery,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { hashKey, type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -25,7 +18,7 @@ import { inboxQuery, tagsQuery, viewsQuery } from "../api/queries.ts";
 import { ReviewRow } from "../components/inbox/ReviewRow.tsx";
 import { RowMenuProvider } from "../components/inbox/RowMenu.tsx";
 import { ItemFilters } from "../components/items/ItemFilters.tsx";
-import { ItemsViewHeading, type ItemsViewProps } from "../components/items/ItemsViewHeading.tsx";
+import { ItemsViewHeading } from "../components/items/ItemsViewHeading.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Menu } from "../components/ui/Menu.tsx";
 import { TextField } from "../components/ui/TextField.tsx";
@@ -34,6 +27,7 @@ import { decodeItemFilters } from "../lib/item-filters.ts";
 import { allItems, encodeItemFilters, validateItemsSearch } from "../lib/item-query-url.ts";
 import { findReferencedTag } from "../lib/item-views.ts";
 import { useLayout } from "../lib/layout.ts";
+import { useItemPagination } from "../lib/use-item-pagination.ts";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
 type Position = { top: number; row: string; pages: number };
@@ -41,13 +35,6 @@ type Position = { top: number; row: string; pages: number };
 const maxRestorePages = Math.ceil(LIMITS.itemQueryMaxItems / LIMITS.itemQueryPage);
 const positions = new WeakMap<QueryClient, Map<string, Position>>();
 const followedByRefresh = new WeakSet<Promise<unknown>>();
-
-function pageState(client: QueryClient, queryKey: QueryKey) {
-  if (client.isFetching({ queryKey, exact: true })) return "busy";
-  const state = client.getQueryState(queryKey);
-  if (state?.status !== "error") return "ready";
-  return state.fetchMeta?.fetchMore?.direction === "forward" ? "nextFailed" : "stale";
-}
 
 function BrokenLink() {
   return (
@@ -104,7 +91,9 @@ function ItemList({
   href,
   revision,
   ...viewProps
-}: ItemsViewProps & {
+}: {
+  view: ItemView;
+  preferencesReady: boolean;
   definition: ItemQueryDefinition;
   search?: string;
   href: string;
@@ -114,8 +103,11 @@ function ItemList({
   const client = useQueryClient();
   const options = itemsQuery(definition, search);
   const { queryKey } = options;
-  const query = useInfiniteQuery(options);
   const tags = useQuery(tagsQuery());
+  const tagIds = tags.data && new Set(tags.data.tags.map(({ id }) => id));
+  const deletedTag = tagIds && findReferencedTag(definition.where, (id) => !tagIds.has(id));
+  const query = useInfiniteQuery({ ...options, enabled: !deletedTag });
+  const pagination = useItemPagination(queryKey, query);
   const inbox = useQuery(inboxQuery());
   const layout = useLayout();
   const navigate = useNavigate({ from: "/items" });
@@ -140,15 +132,14 @@ function ItemList({
     });
   }, [itemsFocus, navigate]);
   const first = query.data?.pages[0];
-  const tagIds = tags.data && new Set(tags.data.tags.map(({ id }) => id));
-  const deletedTag = tagIds && findReferencedTag(definition.where, (id) => !tagIds.has(id));
   const missing = !!deletedTag || query.data?.pages.some((page) => page.missing);
-  const broken = query.error instanceof ApiError && query.error.status === 400;
+  const broken = !deletedTag && query.error instanceof ApiError && query.error.status === 400;
   const items = missing ? [] : (query.data?.pages.flatMap((page) => page.items) ?? []);
 
-  const { refetch, fetchNextPage, hasNextPage, isFetching } = query;
+  const { fetchNextPage, hasNextPage, isFetching } = query;
   const pages = query.data?.pages.length ?? 0;
   const refresh = useEffectEvent((reason: "focus" | "wake") => {
+    if (deletedTag) return;
     // Keep the follow-up on this list even if the observer switches filters.
     const activeList = { queryKey, exact: true, type: "active" } as const;
     const cached = client.getQueryCache().find(activeList);
@@ -188,7 +179,7 @@ function ItemList({
     if (saved && missing) return;
     if (saved && pages < Math.min(saved.pages, maxRestorePages) && hasNextPage) {
       // On mount the observer can already be expecting a refresh before it subscribes.
-      if (!isFetching && pageState(client, queryKey) === "ready") void fetchNextPage({ cancelRefetch: false });
+      if (!isFetching && pagination.ready()) void fetchNextPage({ cancelRefetch: false });
       return;
     }
     restoreDone.current = true;
@@ -242,34 +233,17 @@ function ItemList({
       resetScroll: false,
     });
   }
-  function retry() {
-    const state = pageState(client, queryKey);
-    if (state === "busy") return;
-    if (state === "nextFailed") void fetchNextPage({ cancelRefetch: false });
-    else void refetch({ cancelRefetch: false });
-  }
-  async function loadMore() {
-    const state = pageState(client, queryKey);
-    if (state === "busy") return;
-    if (state === "stale") {
-      const refreshed = await refetch({ cancelRefetch: false });
-      if (!refreshed.isSuccess || !refreshed.data.pages.at(-1)?.nextCursor) return;
-      // The observer can switch filters while the refresh is in flight.
-      if (refreshed.data !== client.getQueryData(queryKey) || pageState(client, queryKey) !== "ready") return;
-    }
-    await fetchNextPage({ cancelRefetch: false });
-  }
   const now = Date.now();
   // A failed refetch or "Load more" keeps the rows, the scroll position and the focused row; the failure sits beside them.
   const failure = (
     <div className="space-y-2 py-4">
       <p role="alert">Could not load items.</p>
-      <Button onClick={retry}>Retry</Button>
+      <Button onClick={pagination.retry}>Retry</Button>
     </div>
   );
   const choices = {
     kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
-    tag: tags.data?.tags,
+    tag: tags.isSuccess ? tags.data.tags : undefined,
     group: inbox.data?.groups ?? [],
     machine: first?.machines ?? [],
     project: first?.projects.map((name) => ({ id: name, name })) ?? [],
@@ -292,9 +266,9 @@ function ItemList({
           </p>
           {/* A new visit discards any pending search. Replacing filters or search keeps the field mounted. */}
           <ItemSearch key={entryIndex} search={search} count={missing ? 0 : first?.total} />
-          {query.isPending ? (
+          {!deletedTag && query.isPending ? (
             <p role="status">Loading items…</p>
-          ) : query.isError && !query.data ? (
+          ) : !deletedTag && query.isError && !query.data ? (
             failure
           ) : items.length === 0 ? (
             <div className="space-y-2 py-4">
@@ -308,7 +282,7 @@ function ItemList({
               >
                 Clear filters
               </Button>
-              {query.isError && failure}
+              {!deletedTag && query.isError && failure}
             </div>
           ) : (
             <RowMenuProvider items={items}>
@@ -326,9 +300,9 @@ function ItemList({
                   />
                 ))}
               </ul>
-              {query.isError && failure}
+              {!deletedTag && query.isError && failure}
               {hasNextPage && (
-                <Button className="mt-4" loading={isFetching} onClick={loadMore}>
+                <Button className="mt-4" loading={isFetching} onClick={pagination.loadMore}>
                   Load more
                 </Button>
               )}
@@ -364,6 +338,36 @@ function UnavailableView({ message, views }: { message: string; views: readonly 
   );
 }
 
+function UnavailableDraftHeading({
+  view,
+  draftName,
+  definition,
+  preferencesReady,
+}: {
+  view?: ItemView;
+  draftName?: string;
+  definition: ItemQueryDefinition;
+  preferencesReady: boolean;
+}) {
+  const tags = useQuery(tagsQuery());
+  const inbox = useQuery(inboxQuery());
+  const choices = {
+    kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
+    tag: tags.isSuccess ? tags.data.tags : undefined,
+    group: inbox.data?.groups ?? [],
+    machine: inbox.data?.items.map(({ origin }) => origin) ?? [],
+    project: [],
+  };
+  return (
+    <ItemsViewHeading
+      view={view}
+      draftName={draftName}
+      preferencesReady={preferencesReady}
+      editor={{ definition, choices, dirty: true }}
+    />
+  );
+}
+
 function ItemsContent() {
   const location = useLocation();
   // The key and its draft must come from the same history entry, including during Back.
@@ -376,8 +380,14 @@ function ItemsContent() {
   const preferencesReady = !!query.data && !query.isPlaceholderData;
   const allView = views.find(({ key }) => key === "all") ?? BUILT_IN_VIEWS[0];
   const headingView = view && (!location.hash || !view.builtIn) ? view : allView;
-  const viewProps = { view: headingView, views, preferencesReady };
+  const viewProps = { view: headingView, preferencesReady };
+  const [lastView, setLastView] = useState(view && { key: view.key, name: view.name });
+  if (view && (view.key !== lastView?.key || view.name !== lastView.name)) {
+    setLastView({ key: view.key, name: view.name });
+  }
+  const draftName = lastView?.key === items ? lastView?.name : undefined;
   let problem: ReactNode;
+  let unavailable: string | undefined;
   if (!term.success || (location.hash && !draft)) {
     problem = <BrokenLink />;
   } else if (!view) {
@@ -391,10 +401,10 @@ function ItemsContent() {
         </div>
       );
     } else {
-      problem = <UnavailableView views={views} message="This view is unavailable." />;
+      unavailable = "This view is unavailable.";
     }
   } else if (!isRunnableDefinition(view.definition)) {
-    problem = <UnavailableView views={views} message="This view needs a newer recense." />;
+    unavailable = "This view needs a newer recense.";
   } else if (draft && (draft.revision === undefined) !== view.builtIn) {
     // A named draft can only be saved against the revision it actually started from.
     problem = <BrokenLink />;
@@ -412,8 +422,18 @@ function ItemsContent() {
   }
   return (
     <>
-      <ItemsViewHeading key={headingView.key} {...viewProps} />
-      {problem}
+      {unavailable && items && draft?.revision !== undefined ? (
+        <UnavailableDraftHeading
+          key={`${items}/${view ? "newer" : "missing"}`}
+          view={view}
+          draftName={draftName}
+          definition={draft.definition}
+          preferencesReady={preferencesReady}
+        />
+      ) : (
+        <ItemsViewHeading key={headingView.key} {...viewProps} />
+      )}
+      {unavailable ? <UnavailableView views={views} message={unavailable} /> : problem}
     </>
   );
 }

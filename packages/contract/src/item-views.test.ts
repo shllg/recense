@@ -5,7 +5,7 @@ import {
   ItemView,
   ItemViewDefinition,
   ItemViewList,
-  ItemViewPreferences,
+  ItemViewPreferenceChange,
   isRunnableDefinition,
   UpdateItemViewRequest,
   ViewName,
@@ -66,17 +66,13 @@ test("updates require a change and require a revision for a definition", () => {
   }
 });
 
-test("preferences bound each list of distinct built-in keys and saved UUIDs", () => {
-  const ids = Array.from({ length: LIMITS.savedViews }, () => crypto.randomUUID());
-  const keys = [...BUILT_IN_VIEWS.map(({ key }) => key), ...ids];
-  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  expect(ItemViewPreferences.parse({ order: keys, hidden: keys })).toEqual({ order: keys, hidden: keys });
-  for (const field of ["order", "hidden"]) {
-    for (const invalid of [[...keys, id], ["all", "all"], [id, id.toUpperCase()], ["other"]]) {
-      expect(ItemViewPreferences.safeParse({ order: [], hidden: [], [field]: invalid }).success).toBe(false);
-    }
+test("preference changes address one move, visibility or both", () => {
+  for (const change of [{ move: "up" }, { hidden: false }, { move: "down", hidden: true }]) {
+    expect(ItemViewPreferenceChange.parse(change)).toEqual(change);
   }
-  expect(ItemViewPreferences.safeParse({ order: [] }).success).toBe(false);
-  expect(ItemViewPreferences.safeParse({ order: [], hidden: [], extra: true }).success).toBe(false);
-  expect(ItemViewList.safeParse({ views: Array(keys.length + 1).fill(BUILT_IN_VIEWS[0]) }).success).toBe(false);
+  for (const change of [{}, { move: "first" }, { hidden: [] }, { hidden: true, order: [] }]) {
+    expect(ItemViewPreferenceChange.safeParse(change).success).toBe(false);
+  }
+  const tooMany = Array(BUILT_IN_VIEWS.length + LIMITS.savedViews + 1).fill(BUILT_IN_VIEWS[0]);
+  expect(ItemViewList.safeParse({ views: tooMany }).success).toBe(false);
 });

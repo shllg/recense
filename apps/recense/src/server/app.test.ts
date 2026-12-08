@@ -279,7 +279,6 @@ test("every documented API endpoint enforces its scope even before its handler e
         path === "/api/v1/items/query" ||
         path === "/api/v1/groups" ||
         path === "/api/v1/views" ||
-        path === "/api/v1/view-preferences" ||
         path === "/api/v1/tags" ||
         path.startsWith("/api/v1/blobs/") ||
         (endpoint.method === "PUT" && path.endsWith("/viewed")) ||

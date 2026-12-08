@@ -1,4 +1,5 @@
 import { ItemQueryDefinition, type ItemQueryNode, LIMITS } from "@recense/contract";
+import { hashKey } from "@tanstack/react-query";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { useRef, useState } from "react";
 import {
@@ -36,13 +37,15 @@ function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
   };
 }
 
-type Panel = PanelAnchor &
-  (
-    | { kind: "sort" }
-    | { kind: "replaceTag"; index: number; deleted: string }
-    | { kind: "add"; field: EditableField }
-    | { kind: "edit" | "menu"; index: number }
-  );
+type Panel =
+  | { kind: "fields" }
+  | (PanelAnchor &
+      (
+        | { kind: "sort" }
+        | { kind: "replaceTag"; index: number; deleted: string }
+        | { kind: "add"; field: EditableField }
+        | { kind: "edit" | "menu"; index: number }
+      ));
 
 export function ItemFilters({
   definition,
@@ -58,6 +61,12 @@ export function ItemFilters({
   const toast = useToast();
   const phone = useLayout() === "phone";
   const [panel, setPanel] = useState<Panel | null>(null);
+  const base = hashKey([definition]);
+  const [previousBase, setPreviousBase] = useState(base);
+  if (previousBase !== base) {
+    setPreviousBase(base);
+    setPanel(null);
+  }
   const add = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const nodes = conditions(definition);
@@ -189,6 +198,10 @@ export function ItemFilters({
           </div>
         )}
         <Menu
+          open={panel?.kind === "fields"}
+          onOpenChange={(open) =>
+            setPanel((current) => (open ? { kind: "fields" } : current?.kind === "fields" ? null : current))
+          }
           label="Add filter"
           align="left"
           triggerRef={add}
@@ -250,7 +263,7 @@ export function ItemFilters({
       {panel?.kind === "sort" && (
         <SortPanel {...panel} definition={definition} title="Sort and limit…" close={close} apply={apply} />
       )}
-      {panel && field && (
+      {(panel?.kind === "edit" || panel?.kind === "add") && field && (
         <ConditionPanel
           {...panel}
           field={field}

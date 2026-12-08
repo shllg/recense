@@ -3,7 +3,7 @@ import {
   type CreateItemViewRequest,
   ItemQueryDefinition,
   type ItemView,
-  type ItemViewPreferences,
+  type ItemViewPreferenceChange,
   LIMITS,
   tagNameKey,
   type UpdateItemViewRequest,
@@ -127,26 +127,25 @@ export function deleteItemView(ownerId: string, db: Db, id: string) {
   });
 }
 
-export function setItemViewPreferences(ownerId: string, db: Db, { order, hidden }: ItemViewPreferences) {
+export function changeItemViewPreference(ownerId: string, db: Db, key: string, change: ItemViewPreferenceChange) {
   return db.transaction(async (q) => {
-    const saved = await q.select({ key: itemViews.id }).from(itemViews).where(eq(itemViews.ownerId, ownerId));
-    const known = new Set([...BUILT_IN_VIEWS, ...saved].map(({ key }) => key));
-    const keys = new Set([...order, ...hidden]);
-    for (const key of keys) if (!known.has(key)) throw new ApiError("not_found");
-
-    await q.delete(itemViewPreferences).where(eq(itemViewPreferences.ownerId, ownerId));
-    if (keys.size) {
-      const positions = new Map(order.map((key, index) => [key, index]));
-      const hiddenKeys = new Set(hidden);
-      await q.insert(itemViewPreferences).values(
-        Array.from(keys, (viewKey) => ({
-          ownerId,
-          viewKey,
-          position: positions.get(viewKey) ?? null,
-          hidden: hiddenKeys.has(viewKey),
-        })),
-      );
+    const views = await listItemViews(ownerId, q);
+    const index = views.findIndex((view) => view.key === key);
+    const view = views[index];
+    if (!view) throw new ApiError("not_found");
+    if (change.hidden !== undefined) view.hidden = change.hidden;
+    if (change.move) {
+      const next = index + (change.move === "up" ? -1 : 1);
+      const neighbour = views[next];
+      if (neighbour) {
+        views[index] = neighbour;
+        views[next] = view;
+      }
     }
-    return listItemViews(ownerId, q);
+    await q.delete(itemViewPreferences).where(eq(itemViewPreferences.ownerId, ownerId));
+    await q
+      .insert(itemViewPreferences)
+      .values(views.map(({ key: viewKey, hidden }, position) => ({ ownerId, viewKey, hidden, position })));
+    return views;
   });
 }

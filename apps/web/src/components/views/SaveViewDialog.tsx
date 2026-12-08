@@ -94,13 +94,13 @@ export function ViewNameDialog({
           data-autofocus
           label="View name"
           dir="auto"
-          maxLength={LIMITS.viewNameChars}
           disabled={pending}
           value={name}
           error={error || undefined}
           onChange={(event) => {
             setName(event.target.value);
-            setError("");
+            const parsed = ViewName.safeParse(event.target.value);
+            setError(parsed.error?.issues[0]?.message ?? "");
           }}
         />
       </form>

@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { BUILT_IN_VIEWS, ItemView, ItemViewList, LIMITS, type ReviewEvent } from "@recense/contract";
+import {
+  BUILT_IN_VIEWS,
+  ItemView,
+  ItemViewList,
+  type ItemViewPreferenceChange,
+  LIMITS,
+  type ReviewEvent,
+} from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { devices, itemViewPreferences, itemViews } from "../../db/schema.ts";
@@ -28,7 +35,8 @@ async function list(who: Reviewer = "reviewer") {
 }
 const patch = (id: string, change: unknown) => f.request(`/views/${id}`, "PATCH", change);
 const remove = (id: string) => f.request(`/views/${id}`, "DELETE");
-const preferences = (order: string[], hidden: string[]) => f.request("/view-preferences", "PUT", { order, hidden });
+const preferences = (key: string, change: ItemViewPreferenceChange, who: Reviewer = "reviewer") =>
+  f.request(`/view-preferences/${key}`, "PATCH", change, who);
 const preferenceRows = () =>
   f.db.read((q) => q.select().from(itemViewPreferences).where(eq(itemViewPreferences.ownerId, f.ownerId)));
 async function conflict(response: Response, message: string, code = "invalid_state") {
@@ -54,23 +62,26 @@ test("views start in built-in then creation order, with UUIDs breaking ties", as
   expect(await list()).toEqual([...BUILT_IN_VIEWS, evening, ...later]);
 });
 
-test("replacing preferences shares order and visibility, including hidden-only keys", async () => {
+test("two devices move different views against the current order, including hidden neighbours", async () => {
   const saved = await create("Evening");
   const [all, reviews, pubs] = BUILT_IN_VIEWS;
-  const response = await preferences([saved.key, pubs.key], [reviews.key, saved.key]);
-  expect(response.status).toBe(200);
-  const ordered = [{ ...saved, hidden: true }, pubs, all, { ...reviews, hidden: true }];
-  expect(ItemViewList.parse(await response.json()).views).toEqual(ordered);
+  expect((await preferences("pubs", { hidden: true })).status).toBe(200);
+  const responses = await Promise.all([preferences("all", { move: "down" }), preferences(saved.key, { move: "up" })]);
+  expect(responses.map((response) => response.status)).toEqual([200, 200]);
+  const ordered = [reviews, all, saved, { ...pubs, hidden: true }];
   expect(await list()).toEqual(ordered);
-  expect(await preferenceRows()).toContainEqual({
-    ownerId: f.ownerId,
-    viewKey: reviews.key,
-    hidden: true,
-    position: null,
-  });
+  for (const [key, move] of [
+    ["reviews", "up"],
+    ["pubs", "down"],
+  ] as const) {
+    const response = await preferences(key, { move });
+    expect(response.status).toBe(200);
+    expect(ItemViewList.parse(await response.json()).views).toEqual(ordered);
+  }
+  expect((await preferences("pubs", { move: "up", hidden: false })).status).toBe(200);
+  expect(await list()).toEqual([reviews, all, pubs, saved]);
+  expect(await preferenceRows()).toHaveLength(4);
   expect(await list("foreign")).toEqual(BUILT_IN_VIEWS);
-  expect((await preferences([], [])).status).toBe(200);
-  expect(await list()).toEqual([...BUILT_IN_VIEWS, saved]);
 });
 
 test("rename and save advance the revision, a stale save preserves the winner, and delete clears its preference", async () => {
@@ -82,7 +93,7 @@ test("rename and save advance the revision, a stale save preserves the winner, a
   f.deps.events?.subscribe(f.ownerId, f.reviewId, (event) => reviewEvents.push(event));
   const saved = await create("Evening");
   const { key } = saved;
-  expect((await preferences([key, "reviews"], [key])).status).toBe(200);
+  expect((await preferences(key, { move: "up", hidden: true })).status).toBe(200);
   const rename = await patch(key, { name: "EVENING" });
   expect(rename.status).toBe(200);
   const renamed = { ...saved, hidden: true, revision: 2, name: "EVENING" };
@@ -109,10 +120,10 @@ test("rename and save advance the revision, a stale save preserves the winner, a
     "This view changed on another device.",
     "stale_revision",
   );
-  expect((await list())[0]).toEqual(winner);
+  expect((await list())[2]).toEqual(winner);
   expect(await stored()).toEqual(before);
   expect((await remove(key)).status).toBe(204);
-  expect(await preferenceRows()).toEqual([{ ownerId: f.ownerId, viewKey: "reviews", position: 1, hidden: false }]);
+  expect((await preferenceRows()).map((row) => row.viewKey).sort()).toEqual(["all", "pubs", "reviews"]);
   await error(await remove(key), 404, "not_found");
   expect(events).toEqual(Array(5).fill({ type: "views" }));
   expect(foreignEvents).toEqual([]);
@@ -173,21 +184,20 @@ test("built-ins, missing and foreign views cannot be changed and foreign prefere
   const foreign = await create("Foreign", "foreign");
   const before = [...BUILT_IN_VIEWS];
   const unknown = randomUUID();
-  await f.request("/view-preferences", "PUT", { order: [foreign.key], hidden: ["all"] }, "foreign");
+  await preferences("all", { hidden: true }, "foreign");
   for (const id of [...before.map(({ key }) => key), unknown, foreign.key, "malformed"]) {
     await error(await patch(id, { name: "Taken" }), 404, "not_found");
     await error(await patch(id, { definition, revision: 1 }), 404, "not_found");
     await error(await remove(id), 404, "not_found");
   }
   expect(await list()).toEqual(before);
-  expect((await preferences(["pubs"], ["all"])).status).toBe(200);
+  expect((await preferences("pubs", { move: "up", hidden: true })).status).toBe(200);
   const stored = await preferenceRows();
-  for (const id of [unknown, foreign.key]) {
-    await error(await preferences(["reviews", id], []), 404, "not_found");
-    await error(await preferences([], ["reviews", id]), 404, "not_found");
+  for (const id of [unknown, foreign.key, "malformed"]) {
+    await error(await preferences(id, { move: "up", hidden: true }), 404, "not_found");
   }
   expect(await preferenceRows()).toEqual(stored);
-  expect(await list("foreign")).toEqual([foreign, { ...before[0], hidden: true }, ...before.slice(1)]);
+  expect(await list("foreign")).toEqual([{ ...before[0], hidden: true }, ...before.slice(1), foreign]);
 });
 
 test("a future definition lists only its version and survives a rename", async () => {
@@ -209,7 +219,7 @@ test("all JSON writes enforce the body cap and require valid contract bodies", a
   for (const [path, method, invalid] of [
     ["/views", "POST", { name: "Wrong", definition, search: "X" }],
     [`/views/${saved.key}`, "PATCH", { definition }],
-    ["/view-preferences", "PUT", { order: ["all", "all"], hidden: [] }],
+    ["/view-preferences/all", "PATCH", {}],
   ] as const) {
     await error(await f.request(path, method, invalid), 400, "invalid_request");
     await error(await f.request(path, method, "x".repeat(LIMITS.itemQueryRequestBytes)), 413, "too_large");
@@ -236,7 +246,7 @@ test("all view routes refuse agent, admin and reviewer bearer credentials", asyn
     ["/views", "POST", { name: "Extra", definition }],
     [`/views/${saved.key}`, "PATCH", { name: "Changed" }],
     [`/views/${saved.key}`, "DELETE", undefined],
-    ["/view-preferences", "PUT", { order: [], hidden: ["reviews"] }],
+    ["/view-preferences/reviews", "PATCH", { hidden: true }],
   ] as const) {
     await error(await f.request(path, method, body, "agent"), 403, "forbidden");
     for (const [token, status, code] of [

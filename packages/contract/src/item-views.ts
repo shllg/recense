@@ -82,10 +82,7 @@ export const UpdateItemViewRequest = CreateItemViewRequest.partial()
 export type UpdateItemViewRequest = z.infer<typeof UpdateItemViewRequest>;
 
 export const SavedItemViewId = z.uuid().toLowerCase();
-const viewKey = z.union([z.enum(BUILT_IN_VIEWS.map(({ key }) => key)), SavedItemViewId]);
-const keys = z
-  .array(viewKey)
-  .max(maxViews)
-  .refine((entries) => new Set(entries).size === entries.length);
-export const ItemViewPreferences = z.strictObject({ order: keys, hidden: keys });
-export type ItemViewPreferences = z.infer<typeof ItemViewPreferences>;
+export const ItemViewPreferenceChange = z
+  .strictObject({ hidden: z.boolean().optional(), move: z.enum(["up", "down"]).optional() })
+  .refine(({ hidden, move }) => hidden !== undefined || move !== undefined);
+export type ItemViewPreferenceChange = z.infer<typeof ItemViewPreferenceChange>;

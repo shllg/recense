@@ -1,6 +1,6 @@
 import type { ItemView } from "@recense/contract";
 import { useRef, useState } from "react";
-import { useDeleteView, useUpdateView } from "../../api/mutations.ts";
+import { isMissingView, useDeleteView, useUpdateView } from "../../api/mutations.ts";
 import { useInboxViewStore } from "../../lib/inbox-view.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Dialog, type DialogProps } from "../ui/Dialog.tsx";
@@ -19,8 +19,13 @@ export function RenameViewDialog({ view, onClose, ...props }: Props) {
       failure="Could not rename view."
       onClose={onClose}
       onSubmit={async (name) => {
-        await rename.mutateAsync({ id: view.key, name });
-        onClose();
+        try {
+          await rename.mutateAsync({ id: view.key, name });
+          onClose();
+        } catch (error) {
+          // The refreshed list dismisses the dialog and restores focus when its row is gone.
+          if (!isMissingView(error)) throw error;
+        }
       }}
     />
   );
@@ -35,10 +40,10 @@ export function DeleteViewDialog({ view, onClose, onDeleted, ...props }: Props &
     if (deleting.current) return;
     deleting.current = true;
     try {
-      await remove.mutateAsync(view.key);
+      const result = await remove.mutateAsync(view.key);
       store.syncStoredView();
       if (store.snapshot().viewKey === view.key) store.update({ viewKey: "all", filter: "" });
-      onDeleted();
+      if (result === "deleted") onDeleted();
     } catch {
       setError("Could not delete view.");
     } finally {

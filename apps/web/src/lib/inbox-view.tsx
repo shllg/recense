@@ -5,7 +5,7 @@ import {
   type ItemView,
   isRunnableDefinition,
 } from "@recense/contract";
-import { skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { hashKey, skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -19,6 +19,7 @@ import {
 import { itemsQuery } from "../api/items.ts";
 import { tagsQuery, viewsQuery } from "../api/queries.ts";
 import { matchesItemQuery, referencesTag } from "./item-views.ts";
+import { useItemPagination } from "./use-item-pagination.ts";
 import { useWakeTimer } from "./wake-timer.ts";
 
 const storageKey = "recense:inbox-view";
@@ -111,27 +112,47 @@ export function useInboxView() {
   return { ...state, views, view, matches, search, viewsQuery: query, updateView: store.update };
 }
 
+const inactiveSavedInboxKey = ["inactive-saved-inbox"];
+
 export function useSavedInboxItems(view: ItemView | undefined, search?: string) {
   const definition = view && !view.builtIn && isRunnableDefinition(view.definition) ? view.definition : undefined;
   const tags = useQuery({ ...tagsQuery(), enabled: !!definition });
   const tagIds = definition && tags.data && new Set(tags.data.tags.map(({ id }) => id));
   const missingTag = !!tagIds && referencesTag(definition?.where, (id) => !tagIds.has(id));
+  const [term, setTerm] = useState(search);
+  const [previousKey, setPreviousKey] = useState(view?.key);
+  if (previousKey !== view?.key) {
+    setPreviousKey(view?.key);
+    setTerm(search);
+  }
+  useEffect(() => {
+    if (!definition || search === term) return;
+    const timer = setTimeout(() => setTerm(search), 250);
+    return () => clearTimeout(timer);
+  }, [definition, search, term]);
   // Built-ins and unresolved views have no Items query to observe or keep in cache.
+  const options = definition && itemsQuery(definition, term);
   const query = useInfiniteQuery(
-    definition
-      ? { ...itemsQuery(definition, search), enabled: !missingTag }
+    options
+      ? {
+          ...options,
+          enabled: !missingTag,
+          placeholderData: (data, previous) =>
+            hashKey([definition]) === hashKey([previous?.queryKey[1]]) ? data : undefined,
+        }
       : {
-          queryKey: ["inactive-saved-inbox"],
+          queryKey: inactiveSavedInboxKey,
           queryFn: skipToken,
           initialPageParam: undefined,
           getNextPageParam: () => undefined,
         },
   );
+  const { loadMore } = useItemPagination(options?.queryKey ?? inactiveSavedInboxKey, query);
   const pages = definition && !missingTag ? query.data?.pages : undefined;
   const missing = pages?.some((page) => page.missing);
   const rows = !missing && pages ? pages.flatMap((page) => page.items) : [];
   useWakeTimer([pages?.[0]?.wakeAt], () => void query.refetch());
-  return { rows, missingTag, query, hasMore: !missing && !missingTag && !!definition && query.hasNextPage };
+  return { rows, missingTag, query, loadMore, hasMore: !missing && !missingTag && !!definition && query.hasNextPage };
 }
 
 export function useInboxScroll(surface: InboxSurface, scroller: () => HTMLElement | null | undefined, ready: boolean) {

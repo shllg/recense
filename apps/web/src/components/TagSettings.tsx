@@ -55,7 +55,15 @@ function TagRow({ tag, open }: { tag: TagView; open: (action: TagAction) => void
   );
 }
 
-export function TagSettings({ list, views }: { list: UseQueryResult<TagList>; views: ItemView[] }) {
+export function TagSettings({
+  list,
+  views,
+  viewsFailed,
+}: {
+  list: UseQueryResult<TagList>;
+  views: ItemView[] | undefined;
+  viewsFailed: boolean;
+}) {
   const [panel, setPanel] = useState<TagAction | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -71,7 +79,7 @@ export function TagSettings({ list, views }: { list: UseQueryResult<TagList>; vi
   const tag = list.data?.tags.find((t) => t.id === panel?.tag.id) ?? panel?.tag;
   const renaming = panel?.action === "rename";
   const affected =
-    panel?.action === "delete" && tag
+    panel?.action === "delete" && tag && views
       ? views.filter(
           (view) =>
             !view.builtIn &&
@@ -159,6 +167,11 @@ export function TagSettings({ list, views }: { list: UseQueryResult<TagList>; vi
                     ? "No item has this tag."
                     : `${tag.items} ${plural(tag.items, "item loses", "items lose")} this tag.`}
                 </span>
+                {!views && (
+                  <span className="mt-2 block" role="status">
+                    {viewsFailed ? "Could not check which views use this tag." : "Checking views…"}
+                  </span>
+                )}
                 {affected.length > 0 && (
                   <span className="mt-2 block">
                     This tag is used by {affected.length} {plural(affected.length, "view")}.{" "}
@@ -178,7 +191,12 @@ export function TagSettings({ list, views }: { list: UseQueryResult<TagList>; vi
                   Rename tag
                 </Button>
               ) : (
-                <Button variant="danger" loading={pending} onClick={() => void save()}>
+                <Button
+                  variant="danger"
+                  disabled={!views && !viewsFailed}
+                  loading={pending}
+                  onClick={() => void save()}
+                >
                   Delete tag
                 </Button>
               )}

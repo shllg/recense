@@ -104,7 +104,7 @@ export const ENDPOINTS = [
   { method: "POST", path: "/api/v1/views", scope: "send" },
   { method: "PATCH", path: "/api/v1/views/:id", scope: "send" },
   { method: "DELETE", path: "/api/v1/views/:id", scope: "send" },
-  { method: "PUT", path: "/api/v1/view-preferences", scope: "send" },
+  { method: "PATCH", path: "/api/v1/view-preferences/:key", scope: "send" },
   { method: "POST", path: "/api/v1/items/query", scope: "read" },
   { method: "GET", path: "/api/v1/tags", scope: "read" },
   { method: "POST", path: "/api/v1/tags", scope: "send" },
@@ -165,7 +165,7 @@ const itemQuerySizePaths = new Set<string>([
   "/api/v1/agent/reviews/:id/tags",
   "/api/v1/views",
   "/api/v1/views/:id",
-  "/api/v1/view-preferences",
+  "/api/v1/view-preferences/:key",
 ]);
 
 export function createApp(deps: AppDeps) {

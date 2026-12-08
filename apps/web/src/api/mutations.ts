@@ -1,13 +1,14 @@
 import {
   APPROVED_ACTIVE_HOURS,
   APPROVED_ACTIVE_LIMIT,
+  BUILT_IN_VIEWS,
   type CreateItemViewRequest,
   InboxGroup,
   type InboxItem,
   type ItemTagsChange,
   ItemView,
   ItemViewList,
-  type ItemViewPreferences,
+  type ItemViewPreferenceChange,
   placePin,
   type RetireRequest,
   type ReviewPinPlaceRequest,
@@ -35,7 +36,7 @@ import { cancelFirstItemsRead, refreshQueries } from "../lib/query-refresh.ts";
 import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
 import { viewedTargets } from "../lib/viewed-targets.ts";
-import { ApiError, change, patch, post, put } from "./client.ts";
+import { ApiError, change, patch, post } from "./client.ts";
 import { type InboxData, serverNow } from "./queries.ts";
 
 function applyViewed(view: RevisionView, body: ViewedRequest): RevisionView {
@@ -334,30 +335,74 @@ export function removeReviewQueries(client: QueryClient, reviewId: string) {
   client.removeQueries({ queryKey: ["revision", reviewId] });
 }
 
-function useViewMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
+export function isMissingView(error: unknown) {
+  return error instanceof ApiError && error.status === 404;
+}
+
+function upsertView(list: ItemViewList, view: ItemView) {
+  const views = list.views.some(({ key }) => key === view.key)
+    ? list.views.map((entry) => (entry.key === view.key ? view : entry))
+    : [...list.views, view];
+  return { views };
+}
+
+function withoutView(list: ItemViewList, key: string) {
+  return { views: list.views.filter((view) => view.key !== key) };
+}
+
+function useViewMutation<T, R>(
+  mutationFn: (input: T) => Promise<R>,
+  apply: (list: ItemViewList, result: R, input: T) => ItemViewList,
+  addressedKey?: (input: T) => string,
+) {
   const client = useQueryClient();
+  async function reconcile(update: (list: ItemViewList) => ItemViewList) {
+    const queryKey = ["views"];
+    await client.cancelQueries({ queryKey });
+    client.setQueryData<ItemViewList>(queryKey, (list) => update(list ?? { views: [...BUILT_IN_VIEWS] }));
+    void client.invalidateQueries({ queryKey });
+  }
   return useMutation({
     mutationFn,
-    onSuccess: async () => {
-      await client.cancelQueries({ queryKey: ["views"] });
-      await client.invalidateQueries({ queryKey: ["views"] });
+    onSuccess: (result, input) => reconcile((list) => apply(list, result, input)),
+    onError: (error, input) => {
+      if (addressedKey && isMissingView(error)) return reconcile((list) => withoutView(list, addressedKey(input)));
     },
   });
 }
 
 export function useCreateView() {
-  return useViewMutation((body: CreateItemViewRequest) => post("/api/v1/views", body, ItemView));
+  return useViewMutation((body: CreateItemViewRequest) => post("/api/v1/views", body, ItemView), upsertView);
 }
 export function useUpdateView() {
-  return useViewMutation(({ id, ...body }: UpdateItemViewRequest & { id: string }) =>
-    patch(`/api/v1/views/${encodeURIComponent(id)}`, body, ItemView),
+  return useViewMutation(
+    ({ id, ...body }: UpdateItemViewRequest & { id: string }) =>
+      patch(`/api/v1/views/${encodeURIComponent(id)}`, body, ItemView),
+    upsertView,
+    ({ id }) => id,
   );
 }
 export function useDeleteView() {
-  return useViewMutation((id: string) => change(`/api/v1/views/${encodeURIComponent(id)}`, "DELETE"));
+  return useViewMutation(
+    async (id: string) => {
+      try {
+        await change(`/api/v1/views/${encodeURIComponent(id)}`, "DELETE");
+        return "deleted" as const;
+      } catch (error) {
+        if (isMissingView(error)) return "alreadyDeleted" as const;
+        throw error;
+      }
+    },
+    (list, _, id) => withoutView(list, id),
+  );
 }
-export function useSetViewPreferences() {
-  return useViewMutation((body: ItemViewPreferences) => put("/api/v1/view-preferences", body, ItemViewList));
+export function useChangeViewPreference() {
+  return useViewMutation(
+    ({ key, ...body }: ItemViewPreferenceChange & { key: string }) =>
+      patch(`/api/v1/view-preferences/${encodeURIComponent(key)}`, body, ItemViewList),
+    (_, list) => list,
+    ({ key }) => key,
+  );
 }
 
 function useTagMutation<T, R>(mutationFn: (input: T) => Promise<R>, itemId?: string) {

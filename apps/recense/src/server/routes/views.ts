@@ -1,17 +1,18 @@
 import {
+  builtInView,
   CreateItemViewRequest,
   ItemView,
   ItemViewList,
-  ItemViewPreferences,
+  ItemViewPreferenceChange,
   SavedItemViewId,
   UpdateItemViewRequest,
 } from "@recense/contract";
 import type { Hono } from "hono";
 import {
+  changeItemViewPreference,
   createItemView,
   deleteItemView,
   listItemViews,
-  setItemViewPreferences,
   updateItemView,
 } from "../../db/repo/item-views.ts";
 import type { AppDeps } from "../app.ts";
@@ -52,10 +53,12 @@ export function viewRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     deps.events?.emit(ownerId, { type: "views" });
     return c.body(null, 204);
   });
-  app.put("/api/v1/view-preferences", async (c) => {
+  app.patch("/api/v1/view-preferences/:key", async (c) => {
     const ownerId = c.get("principal").ownerId;
-    const request = parseBody(c, ItemViewPreferences);
-    const views = await setItemViewPreferences(ownerId, deps.db, request);
+    const param = c.req.param("key");
+    const key = builtInView(param)?.key ?? savedId(param);
+    const request = parseBody(c, ItemViewPreferenceChange);
+    const views = await changeItemViewPreference(ownerId, deps.db, key, request);
     deps.events?.emit(ownerId, { type: "views" });
     return c.json(ItemViewList.parse({ views }));
   });

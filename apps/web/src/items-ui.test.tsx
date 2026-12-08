@@ -4,7 +4,7 @@ import {
   InboxItem,
   type ItemQueryRequest,
   type ItemView,
-  type ItemViewPreferences,
+  type ItemViewPreferenceChange,
   type UpdateItemViewRequest,
 } from "@recense/contract";
 import { QueryClient } from "@tanstack/react-query";
@@ -60,6 +60,8 @@ let tags: InboxItem["tags"];
 let width: number;
 let status: number;
 let patchStatus: number;
+let patchGate: Promise<void> | undefined;
+let failViewReads: boolean;
 let deleted: boolean;
 let nextChangeAt: string | null;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
@@ -69,6 +71,8 @@ beforeEach(() => {
   width = 1280;
   status = 200;
   patchStatus = 200;
+  patchGate = undefined;
+  failViewReads = false;
   deleted = false;
   nextChangeAt = null;
   requests = [];
@@ -91,8 +95,13 @@ beforeEach(() => {
       views = [...views, created];
       return Response.json(created, { status: 201 });
     }
+    const addressed = path.startsWith("/api/v1/views/") || path.startsWith("/api/v1/view-preferences/");
+    if (addressed && !views.some(({ key }) => path.endsWith(`/${key}`))) {
+      return Response.json({ error: { code: "not_found", message: "Missing view" } }, { status: 404 });
+    }
     const saved = views.find(({ key }) => path === `/api/v1/views/${key}`);
     if (saved && init?.method === "PATCH") {
+      await patchGate;
       const body: UpdateItemViewRequest = JSON.parse(String(init.body));
       if (patchStatus !== 200 || (body.definition && body.revision !== saved.revision)) {
         const conflict = patchStatus === 200;
@@ -109,12 +118,12 @@ beforeEach(() => {
       views = views.filter(({ key }) => key !== saved.key);
       return new Response(null, { status: 204 });
     }
-    if (path === "/api/v1/view-preferences" && init?.method === "PUT") {
-      const { hidden }: ItemViewPreferences = JSON.parse(String(init.body));
-      views = views.map((view) => ({ ...view, hidden: hidden.includes(view.key) }));
+    if (path.startsWith("/api/v1/view-preferences/") && init?.method === "PATCH") {
+      const { hidden }: ItemViewPreferenceChange = JSON.parse(String(init.body));
+      views = views.map((view) => (path.endsWith(`/${view.key}`) ? { ...view, hidden: hidden ?? view.hidden } : view));
       return Response.json({ views });
     }
-    if (path === "/api/v1/views") return Response.json({ views });
+    if (path === "/api/v1/views") return failViewReads ? Response.error() : Response.json({ views });
     if (path === "/api/v1/items/query") {
       const body = JSON.parse(String(init?.body)) as ItemQueryRequest;
       requests.push(body);
@@ -1016,11 +1025,13 @@ test.each([
   expect(document.activeElement).toBe(search);
 });
 
-test("after a failed refresh one Load more click refreshes and appends from the new cursor", async () => {
-  mount();
+test.each(["Items", "saved inbox"])("after a failed %s refresh Load more uses the new cursor", async (surface) => {
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount(surface === "Items" ? url : "/");
   await findRow(1);
   status = 500;
-  act(() => window.dispatchEvent(new Event("focus")));
+  await act(() => client.invalidateQueries({ queryKey: ["items"] }));
   await screen.findByRole("alert");
   status = 200;
   items = [row(1), row(3), row(4)];
@@ -1287,6 +1298,7 @@ test.each([768, 1280])(
     await changeLimit(20);
     expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 20 }, 3)}`);
     expect(history.location.hash).toMatch(/&revision=3$/);
+    failViewReads = true;
     fireEvent.click(button("Save"));
     await waitFor(() => expect(history.location.href).toBe(eveningUrl));
     expect(sent("PATCH", `/api/v1/views/${evening.key}`)).toEqual({
@@ -1360,6 +1372,7 @@ test("Save as view copies the draft without the temporary search and opens the n
   const dialog = within(await screen.findByRole("alertdialog", { name: "Save as view" }));
   expect(dialog.getByText("evening", { selector: "bdi" })).toBeTruthy();
   expect(dialog.getByRole<HTMLInputElement>("textbox", { name: "View name" }).value).toBe("");
+  failViewReads = true;
   fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Night list" } });
   fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
   await screen.findByRole("heading", { name: "Night list", level: 1 });
@@ -1433,11 +1446,14 @@ test("a nested deleted tag keeps its condition and can be replaced from its pick
   views.push({ ...evening, definition: nested(tag.id) });
   deleted = true;
   status = 404;
+  client.setQueryData(["tags"], { tags: [weekend] });
   const { history } = mount(eveningUrl);
   await screen.findByText("A tag used by this view was deleted.");
   expect(screen.getByText("Deleted tag", { selector: "bdi" })).toBeTruthy();
   expect(screen.queryByRole("listitem")).toBeNull();
-  expect(requests).toEqual([{ definition: nested(tag.id) }]);
+  act(() => window.dispatchEvent(new Event("focus")));
+  await act(() => client.invalidateQueries({ queryKey: ["items"] }));
+  expect(requests).toEqual([]);
   fireEvent.click(button("Replace tag…"));
   const picker = within(await screen.findByRole("dialog", { name: "Choose a tag" }));
   status = 200;
@@ -1501,10 +1517,13 @@ test("a hidden view opens by link and its menu shows, renames and deletes it", a
   views = [{ ...evening, hidden: true }, BUILT_IN_VIEWS[0], { ...BUILT_IN_VIEWS[2], hidden: true }, BUILT_IN_VIEWS[1]];
   const { history } = mount(eveningUrl);
   const menu = await headingMenu("Evening");
+  failViewReads = true;
   fireEvent.click(menu.getByRole("menuitem", { name: "Show in inbox" }));
   await waitFor(() => expect(views[0]?.hidden).toBe(false));
-  expect(sent("PUT", "/api/v1/view-preferences")).toEqual({ order: views.map(({ key }) => key), hidden: ["pubs"] });
-  fireEvent.click((await headingMenu("Evening")).getByRole("menuitem", { name: "Rename view…" }));
+  expect(sent("PATCH", `/api/v1/view-preferences/${evening.key}`)).toEqual({ hidden: false });
+  const updatedMenu = await headingMenu("Evening");
+  expect(updatedMenu.getByRole("menuitem", { name: "Hide from inbox" })).toBeTruthy();
+  fireEvent.click(updatedMenu.getByRole("menuitem", { name: "Rename view…" }));
   const rename = within(await screen.findByRole("alertdialog", { name: "Rename view" }));
   fireEvent.change(rename.getByRole("textbox"), { target: { value: "After work" } });
   fireEvent.click(rename.getByRole("button", { name: "Rename view" }));
@@ -1514,6 +1533,7 @@ test("a hidden view opens by link and its menu shows, renames and deletes it", a
   await screen.findByRole("heading", { name: "All", level: 1 });
   expect(history.location.href).toBe("/items");
   expect(history.length).toBe(1);
+  expect(client.getQueryData(["views"])).toEqual({ views });
 });
 
 test("phone offers Save as view in the menu and Save in a bottom bar when Clear filters changes the view", async () => {
@@ -1529,4 +1549,133 @@ test("phone offers Save as view in the menu and Save in a bottom bar when Clear 
   await screen.findByText("Unsaved changes");
   expect(button("Save")).toBeTruthy();
   expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters(allItems, 1)}`);
+});
+
+test.each(["sort", "add menu", "add", "edit", "chip menu"])(
+  "a changed base definition closes the open %s panel",
+  async (panel) => {
+    views.push(evening);
+    if (panel === "edit") width = 390;
+    const { history } = mount(eveningUrl);
+    const chip = await screen.findByRole("button", { name: "Tag is evening" });
+    if (panel === "sort") fireEvent.click(button("Sort and limit…"));
+    else if (panel === "add" || panel === "add menu") {
+      fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+      if (panel === "add") fireEvent.click(await screen.findByRole("menuitem", { name: "Tag" }));
+    } else fireEvent.click(chip);
+    const role = panel === "sort" ? "alertdialog" : panel.endsWith("menu") ? "menu" : "dialog";
+    await screen.findByRole(role);
+    views = [...BUILT_IN_VIEWS, { ...evening, definition: { ...definition, limit: 12 }, revision: 2 }];
+    await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    await screen.findByText("Recently updated · At most 12 items");
+    expect(screen.queryByRole(role)).toBeNull();
+    expect(history.location.hash).toBe("");
+  },
+);
+
+test("a draft edited during Save keeps the new edit and saves against this browser's returned revision", async () => {
+  views.push(evening);
+  const gate = Promise.withResolvers<void>();
+  patchGate = gate.promise;
+  const { history } = mount(eveningUrl);
+  await changeLimit(10);
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
+  await changeLimit(20);
+  gate.resolve();
+  await waitFor(() =>
+    expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 20 }, 2)}`),
+  );
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+  expect(views.at(-1)).toMatchObject({ definition: { ...definition, limit: 20 }, revision: 3 });
+});
+
+test.each(["Save", "Rename view", "Delete view", "Hide from inbox"])(
+  "Items recovers from a 404 on %s",
+  async (action) => {
+    views.push(evening);
+    localStorage.setItem("recense:inbox-view", evening.key);
+    mount(eveningUrl);
+    if (action === "Save") {
+      await changeLimit(20);
+      views = [...BUILT_IN_VIEWS];
+      fireEvent.click(button("Save"));
+    } else {
+      const menu = await headingMenu("Evening");
+      views = [...BUILT_IN_VIEWS];
+      if (action === "Hide from inbox") fireEvent.click(menu.getByRole("menuitem", { name: action }));
+      else {
+        fireEvent.click(menu.getByRole("menuitem", { name: `${action}…` }));
+        const dialog = within(await screen.findByRole("alertdialog"));
+        fireEvent.click(dialog.getByRole("button", { name: action }));
+      }
+    }
+    await screen.findByText("This view is unavailable.");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText("Could not change views.")).toBeNull();
+    if (action === "Delete view") expect(localStorage.getItem("recense:inbox-view")).toBe("all");
+    expect(fetchMock.mock.calls.filter(([path]) => path === "/api/v1/views").length).toBeGreaterThan(1);
+  },
+);
+
+test.each(["deleted", "newer", "missing on reload"])(
+  "a %s view preserves its draft for discard or Save as view",
+  async (kind) => {
+    const absentOnLoad = kind === "missing on reload";
+    if (!absentOnLoad) views.push(evening);
+    const draft = { ...definition, limit: 20 };
+    const path = `${eveningUrl}#${encodeItemFilters(draft, 1)}`;
+    const { history } = mount(absentOnLoad ? path : eveningUrl);
+    if (!absentOnLoad) {
+      await changeLimit(20);
+      views = [...BUILT_IN_VIEWS];
+      if (kind === "newer") views.push({ ...evening, revision: 2, definition: { version: 2 } });
+      await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    }
+    await screen.findByText(kind === "newer" ? "This view needs a newer recense." : "This view is unavailable.");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.keyDown(button("Choose another view"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Reviews" }));
+    const discard = within(
+      await screen.findByRole("alertdialog", { name: `Discard changes to ${absentOnLoad ? "this view" : "Evening"}?` }),
+    );
+    fireEvent.click(discard.getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(history.location.href).toBe(path);
+    fireEvent.click(button("Save as view…"));
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Save as view" }));
+    fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Recovered" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+    await screen.findByRole("heading", { name: "Recovered", level: 1 });
+    expect(sent("POST", "/api/v1/views")).toEqual({ name: "Recovered", definition: draft });
+  },
+);
+
+test("saved inbox search sends the settled term and keeps the previous rows until its response", async () => {
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await findRow(1);
+  const response = Promise.withResolvers<void>();
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch fixture");
+  const terms: string[] = [];
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path === "/api/v1/items/query") {
+      terms.push(JSON.parse(String(init?.body)).search);
+      await response.promise;
+    }
+    return base(path, init);
+  });
+  const input = screen.getByRole("textbox", { name: "Search items" });
+  for (const value of ["P", "Pa", "Parcel"]) fireEvent.change(input, { target: { value } });
+  expect(terms).toEqual([]);
+  await waitFor(() => expect(terms).toEqual(["Parcel"]));
+  expect(screen.getByRole("link", { name: /Parcel note 1/ })).toBeTruthy();
+  expect(screen.queryByText("Loading items…")).toBeNull();
+  items = [row(3)];
+  response.resolve();
+  await findRow(3);
+  expect(screen.queryByRole("link", { name: /Parcel note 1/ })).toBeNull();
 });

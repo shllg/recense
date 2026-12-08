@@ -292,11 +292,7 @@ export function Inbox({
           <RowMenuProvider items={builtIn ? items : saved.rows}>
             {saved.rows.length > 0 && <ul>{saved.rows.map((row) => renderRow(row, "saved", true))}</ul>}
             {saved.hasMore && (
-              <Button
-                className="mt-4"
-                loading={saved.query.isFetching}
-                onClick={() => void saved.query.fetchNextPage({ cancelRefetch: false })}
-              >
+              <Button className="mt-4" loading={saved.query.isFetching} onClick={saved.loadMore}>
                 Load more
               </Button>
             )}

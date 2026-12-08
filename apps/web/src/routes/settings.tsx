@@ -425,10 +425,14 @@ export function SettingsPage() {
           {settings.data && <InboxSettings settings={settings.data} />}
           <ViewSettings
             list={views}
-            tags={tags.data?.tags ?? []}
+            tags={tags.isSuccess ? tags.data.tags : undefined}
             sectionsAboveSettled={!settings.isPending && !themes.isPending}
           />
-          <TagSettings list={tags} views={views.data?.views ?? []} />
+          <TagSettings
+            list={tags}
+            views={views.isSuccess && !views.isPlaceholderData ? views.data.views : undefined}
+            viewsFailed={views.isError}
+          />
           {settings.data && <ShortcutSettings keys={settings.data.keys} />}
           <section aria-labelledby="integrations-settings" className="mt-10">
             <h2 id="integrations-settings" className="mb-2 text-16 font-semibold">
