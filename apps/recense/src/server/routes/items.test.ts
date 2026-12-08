@@ -170,7 +170,7 @@ test("temporary search narrows the sorted, limited list while Text matches runs 
   ]);
 });
 
-test("the Reviews view counts and sorts a pub only while a live take waits, even between writes", async () => {
+test("the Reviews view counts and sorts a pub during a live take and its grace period, even between writes", async () => {
   f.advance(60_000);
   const pub = row();
   const idle = row({ updatedAt: pub.updatedAt + 1 });
@@ -192,6 +192,11 @@ test("the Reviews view counts and sorts a pub only while a live take waits, even
     expect(await list({ ...reviews, limit: 1 })).toMatchObject({ items: [{ id: pub.id }], total: 1 });
     expect(await list({ ...reviews, limit: 1 }, { search: "review" })).toMatchObject({ items: [], total: 0 });
     expect(ids(await list(withFilter({ field: "waiting", op: "isNot" })))).toEqual([idle.id, f.reviewId]);
+    stop();
+    expect(await list(withFilter({ field: "waiting", op: "is" }))).toMatchObject({
+      items: [{ id: pub.id, agentWaiting: true }],
+      total: 1,
+    });
   } finally {
     stop();
     events.endGrace(f.ownerId, pub.id);
@@ -224,6 +229,35 @@ test("a stored direct-mode waiter affects Reviews until expiry and schedules a r
   f.advance(later - expiry);
   expect(await list(reviews)).toMatchObject({ items: [{ id: f.reviewId }], total: 1, nextChangeAt: null });
   expect((await list(idle)).total).toBe(2);
+});
+
+test("another owner's live and stored waits leave waiting membership, total and next change alone", async () => {
+  const waiting = withFilter({ field: "waiting", op: "is" });
+  const now = f.deps.now();
+  const expiresAt = now + 5_000;
+  await f.db.query((q) => q.insert(t.agentWaiters).values({ ownerId: f.ownerId, reviewId: f.reviewId, expiresAt }));
+  const expected = {
+    items: [{ id: f.reviewId, agentWaiting: true }],
+    total: 1,
+    nextChangeAt: new Date(expiresAt).toISOString(),
+  };
+  expect(await list(waiting)).toMatchObject(expected);
+
+  const live = row({ ownerId: f.otherOwnerId });
+  const stored = row({ ownerId: f.otherOwnerId });
+  await seed([live, stored]);
+  await f.db.query((q) =>
+    q.insert(t.agentWaiters).values({ ownerId: f.otherOwnerId, reviewId: stored.id, expiresAt: now + 1_000 }),
+  );
+  const events = f.deps.events;
+  if (!events) throw new Error("Missing review events");
+  const stop = events.beginWaiting(f.otherOwnerId, live.id, 1);
+  try {
+    expect(await list(waiting)).toMatchObject(expected);
+  } finally {
+    stop();
+    events.endGrace(f.otherOwnerId, live.id);
+  }
 });
 
 test("250 items page by time and id with a constant total and a change time across all pages", async () => {

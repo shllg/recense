@@ -3227,9 +3227,9 @@ accept up to 200 characters and eight whitespace-separated words, and must conta
 text after trimming. Each word matches a case-insensitive subsequence in the title,
 branch, machine name or project.
 
-An item matches `waiting is` when its agent has a live `take` wait or an unexpired
-stored waiter, including a direct-mode wait. The condition applies before sorting,
-limiting and counting `total`.
+`waiting is` matches exactly the items whose `agentWaiting` is true, including the
+grace period after a live wait. The condition applies before sorting, limiting and
+counting `total`.
 
 The server applies the following steps in order.
 
