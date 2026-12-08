@@ -41,7 +41,7 @@ export function InboxRail({ onShow, showRef }: { onShow: () => void; showRef?: R
       className="flex w-(--inbox-w-collapsed) shrink-0 flex-col items-center gap-2 border-r border-line-1 bg-app py-2"
     >
       <IconButton ref={showRef} label="Show inbox" icon={PanelLeftOpen} onClick={onShow} />
-      <IconButton asChild label="Open items" icon={List}>
+      <IconButton asChild label="Open items" icon={List} className="any-pointer-coarse:size-(--touch-min)">
         <Link to="/items" search={{ items: view.key, search: search.data }} />
       </IconButton>
       <div className="relative min-h-0 w-full flex-1 overflow-y-auto">
