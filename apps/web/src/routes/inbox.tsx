@@ -269,7 +269,7 @@ export function Inbox({
               {viewProblem ?? (filter ? "No items match your search." : `No items in ${view?.name}.`)}
             </p>
             {saved.missingTag && view ? (
-              <Button asChild variant="ghost">
+              <Button asChild variant="ghost" className="-ml-3 any-pointer-coarse:min-h-(--touch-min)">
                 <Link {...editViewLink(view.key)} onClick={onOpen}>
                   Edit view…
                 </Link>

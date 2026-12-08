@@ -86,19 +86,21 @@ export function InboxViewField({
               value={viewKey}
               onSelect={choose}
             />
-            {links.map(({ label, icon, props }) => (
-              <Button
-                key={label}
-                asChild
-                variant="ghost"
-                icon={icon}
-                className="min-h-[44px] w-full justify-start px-1"
-              >
-                <Link {...props} onClick={follow}>
-                  {label}
-                </Link>
-              </Button>
-            ))}
+            <div className="space-y-1 border-t border-line-1 pt-3">
+              {links.map(({ label, icon, props }) => (
+                <Button
+                  key={label}
+                  asChild
+                  variant="ghost"
+                  icon={icon}
+                  className="min-h-[44px] w-full justify-start px-1"
+                >
+                  <Link {...props} onClick={follow}>
+                    {label}
+                  </Link>
+                </Button>
+              ))}
+            </div>
           </Sheet>
         ) : (
           <Menu
