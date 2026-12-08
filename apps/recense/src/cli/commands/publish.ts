@@ -59,7 +59,7 @@ export function parsePublishArgs(args: string[]): PublishArgs {
     }
     if (name === "--tag") {
       opts.tags ??= [];
-      opts.tags.push(tagArgument(name, args[++i]));
+      opts.tags.push(tagArgument(name, args[++i], publishUsage));
       continue;
     }
     if (name === "--project") {

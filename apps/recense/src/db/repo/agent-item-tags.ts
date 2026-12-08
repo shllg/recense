@@ -17,7 +17,7 @@ export async function changeAgentItemTags(
 ): Promise<AgentItemTags> {
   if (instanceId === null) throw new ApiError("unknown_review");
   const item = await q
-    .select({ id: reviews.id })
+    .select({ movedToUrl: reviews.movedToUrl })
     .from(reviews)
     .where(
       and(
@@ -29,6 +29,7 @@ export async function changeAgentItemTags(
     )
     .get();
   if (!item) throw new ApiError("unknown_review");
+  if (change && item.movedToUrl) throw new ApiError("review_moved");
   return writeAgentItemTags(ownerId, q, instanceId, itemId, change, now);
 }
 

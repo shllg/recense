@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract";
+import { LIMITS, type ReviewEvent } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test } from "vitest";
 import { itemTags, reviews, tags } from "../../db/schema.ts";
@@ -9,6 +9,21 @@ let f: Awaited<ReturnType<typeof importFixture>>;
 beforeEach(async () => {
   f = await importFixture();
   onTestFinished(() => f.cleanup());
+});
+
+test.each([true, false])("only a first tagged import emits a tags event (tagged=%s)", async (tagged) => {
+  const input = await bundle(f);
+  const taggedInput = { ...input, agentTags: ["Evening"] };
+  const events: ReviewEvent[] = [];
+  const stop = f.deps.events?.subscribe(f.ownerId, null, (event) => events.push(event));
+  try {
+    expect((await f.importRequest("/import", tagged ? taggedInput : input)).status).toBe(201);
+    expect(events.splice(0)).toEqual(tagged ? [{ type: "tags", reviewId: input.review.id }] : []);
+    expect((await f.importRequest("/import", taggedInput)).status).toBe(200);
+    expect(events).toEqual([]);
+  } finally {
+    stop?.();
+  }
 });
 
 test("import refuses tag provenance in place of names", async () => {

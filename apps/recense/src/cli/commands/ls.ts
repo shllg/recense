@@ -14,7 +14,7 @@ function parse(args: string[]) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--json" && !json) json = true;
-    else if (arg === "--tag" && query.tag === undefined) query.tag = tagArgument(arg, args[++i]);
+    else if (arg === "--tag" && query.tag === undefined) query.tag = tagArgument(arg, args[++i], USAGE);
     else if (arg === "--head" && query.head === undefined) {
       const value = args[++i];
       const parsed = AgentReviewQuery.safeParse({ head: value });

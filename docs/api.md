@@ -114,10 +114,11 @@ ignore the origin in the copied link.
   response sets `recense_session` with the same attributes and expires `emend_session`.
   With a configured public HTTPS origin, a GET or HEAD renews the cookie only on that origin's Host.
 - JSON bodies use `Content-Type: application/json`. Routes reject bodies over their JSON byte
-  limit with `413 too_large` before parsing, then validate with the contract schemas:
-  `POST /api/v1/publish` and `POST /api/v1/import` permit at most `publishJsonBytes` (8388608 bytes); `POST /session` and
-  `POST /machines` permit `publicJsonBytes` (4096 bytes); other JSON routes permit at most
-  `requestJsonBytes` (1048576 bytes).
+  limit with `413 too_large` before parsing, then validate with the contract schemas.
+  `POST /api/v1/publish` and `POST /api/v1/import` permit at most `publishJsonBytes` (8388608 bytes).
+  `POST /session` and `POST /machines` permit `publicJsonBytes` (4096 bytes).
+  `POST /items/query` and `PATCH /agent/reviews/:id/tags` permit `itemQueryRequestBytes` (16 KiB).
+  Other JSON routes permit at most `requestJsonBytes` (1048576 bytes).
 - Every request checks `Host` against `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, and
   the listener's actual concrete address, and the tailnet name only when configured with
   `--tailscale` (with `--tailscale-port <n>`, the name and that port, `<name>:<n>`), or the
@@ -2033,7 +2034,7 @@ defaults each to null when an older server or hub omits it. A local copy of a re
 hub reports null for both because its Sends and deliveries now live on the hub. If the revision
 disappears before the server reads its files, the server returns `diff: null`.
 
-The query is `AgentReviewQuery = { head?: commit, key?: sha256, diff?: "0" }`.
+The query is `AgentReviewQuery = { head?: commit, key?: sha256, diff?: "0", tag?: TagName }`.
 `?head=<sha>` keeps only reviews whose approved or newest revision's head equals `<sha>`. The match
 is exact and case-sensitive on the stored value; an older, superseded revision's head does not
 match. `<sha>` is a full object id of exactly 40 or 64 lowercase hex characters: no prefix and no
@@ -2101,6 +2102,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `AgentReviewQuery.head` | Optional; exactly 40 or 64 lowercase hex characters, else `400 invalid_request` |
 | `AgentReviewQuery.key` | Optional; exactly 64 lowercase hex characters, else `400 invalid_request` |
 | `AgentReviewQuery.diff` | Optional. Accepts a single `0`. Any other value or a repeated parameter gives `400 invalid_request` |
+| `AgentReviewQuery.tag` | Optional. Matches by normalized tag name. An invalid name or a repeated parameter gives `400 invalid_request` |
 | `AgentReviewItem.updatedAt` | ISO 8601 UTC datetime string (`z.iso.datetime()`) |
 | `AgentReviewItem.url` | HTTP(S) URL of at most `pathChars` (4096) characters |
 | `InboxItem.title` | `titleChars` (200), including publish's nonblank requirement |
@@ -3219,7 +3221,9 @@ in reviewer-then-agent order. A tag created by an agent records the creating ins
 
 With the `agent-tags` feature, the agent routes use scope `publish`. Missing, malformed, binned,
 foreign-owner and other-machine item ids give `404 unknown_review`. Agents never see the owner's
-tag list, counts, saved views, groups or pins.
+tag list, counts, saved views, groups or pins. Adding a name can tell an agent whether the owner
+already has that name. The item shows the owner's stored spelling, and once the machine reaches
+its name limit it can add only existing names.
 
 - `GET /agent/reviews/:id/tags` returns `AgentItemTags = { tags: AgentItemTag[] }`, with each
   `AgentItemTag = { name, addedBy }` in name-key order. This includes reviewer contributions.
@@ -3227,6 +3231,7 @@ tag list, counts, saved views, groups or pins.
   one name is required and each normalized key may occur only once across both lists. A change
   can add up to eight names and remove up to sixteen. Removal clears only the machine's contribution.
   Adding an unknown name creates it. Success returns the same shape as GET and emits a `tags` event.
+  On a local copy moved to a hub, PATCH returns `409 review_moved` and GET still returns the local tags.
 - MCP `list_items({ tag? })` returns the agent review list with revision diffs skipped.
   `update_item_tags({ id, add?, remove? })` applies the same change and returns `AgentItemTags`.
   Names are plain JSON strings.

@@ -82,6 +82,23 @@ test("publish creates one machine contribution and preserves all assignments on 
   expect(await (await agentTags(id)).json()).toEqual({ tags: [] });
 });
 
+test("publish emits a tags event only for revisions carrying tags", async () => {
+  const { ownerId, reviewId } = f;
+  const events: ReviewEvent[] = [];
+  const stop = f.deps.events?.subscribe(ownerId, null, (event) => events.push(event));
+  try {
+    expect((await publish({ tags: ["Evening"] })).status).toBe(200);
+    expect((await publish({})).status).toBe(200);
+    expect(events).toEqual([
+      { type: "publish", reviewId, revision: 2 },
+      { type: "tags", reviewId },
+      { type: "publish", reviewId, revision: 3 },
+    ]);
+  } finally {
+    stop?.();
+  }
+});
+
 test("tag changes emit just the tags event and preserve snooze, revision history, activity and a waiting take", async () => {
   const second = PublishResponse.parse(await (await publish({ reviewKey: "b".repeat(64) })).json()).reviewId;
   expect((await f.request(`/reviews/${second}/snooze`, "POST", { untilRevision: true })).status).toBe(204);
@@ -192,6 +209,22 @@ test("tag reads, changes and filtered lists hide other machines, other owners an
     await error(await agentTags(id, { add: ["later"] }), 404, "unknown_review");
   }
   expect((await list()).map((t) => t.name)).toEqual(["evening"]);
+});
+
+test("a moved local copy keeps its readable tags and refuses changes", async () => {
+  const { reviewId, ownerId } = f;
+  expect((await agentTags(reviewId, { add: ["Evening"] })).status).toBe(200);
+  await f.db.query((q) =>
+    q
+      .update(reviews)
+      .set({ movedToUrl: `https://hub.example/r/${reviewId}` })
+      .where(and(eq(reviews.ownerId, ownerId), eq(reviews.id, reviewId))),
+  );
+  await error(await agentTags(reviewId, { add: ["Later"], remove: ["Evening"] }), 409, "review_moved");
+  const read = await agentTags(reviewId);
+  expect(read.status).toBe(200);
+  expect(await read.json()).toEqual({ tags: [{ name: "Evening", addedBy: ["agent"] }] });
+  expect((await list()).map((tag) => tag.name)).toEqual(["Evening"]);
 });
 
 test("a tag filter applies before the page limit and validates the query and bounded change body", async () => {

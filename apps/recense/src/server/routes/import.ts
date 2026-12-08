@@ -15,6 +15,8 @@ export function importRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     try {
       const input = parseBody(c, ImportBundle);
       const result = await importReview(principal, input, deps, c.req.raw.signal);
+      if (!result.skipped && input.agentTags?.length)
+        deps.events?.emit(principal.ownerId, { type: "tags", reviewId: input.review.id });
       return c.json(ImportResult.parse(result), result.skipped ? 200 : 201);
     } catch (error) {
       checkImportSignal(c.req.raw.signal);

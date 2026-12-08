@@ -34,7 +34,7 @@ export async function tagsCommand(stateDir: string, args: string[], io: Io) {
     if (flag === "--json" && !json) json = true;
     else if (flag === "--add" || flag === "--remove") {
       const names = flag === "--add" ? add : remove;
-      names.push(tagArgument(flag, args[++i]));
+      names.push(tagArgument(flag, args[++i], USAGE));
     } else throw new CliUsageError(USAGE);
   }
   const change = add.length || remove.length ? AgentItemTagsChange.safeParse({ add, remove }) : null;
