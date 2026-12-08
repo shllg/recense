@@ -4,6 +4,7 @@ import {
   ITEM_KINDS,
   type ItemQueryDefinition,
   ItemQueryRequest,
+  isRunnableDefinition,
   LIMITS,
 } from "@recense/contract";
 import { type QueryClient, type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -296,7 +297,7 @@ export function ItemsPage() {
             <p role="alert">Could not load views.</p>
             <Button onClick={() => void views.refetch()}>Retry</Button>
           </div>
-        ) : definition && term.success && !unknown ? (
+        ) : definition && isRunnableDefinition(definition) && term.success && !unknown ? (
           <ItemList key={location.state.__TSR_index} definition={definition} search={term.data} href={location.href} />
         ) : (
           <BrokenLink />

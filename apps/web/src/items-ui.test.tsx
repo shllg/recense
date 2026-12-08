@@ -281,7 +281,7 @@ test("a view outside the placeholder waits for its definition before querying it
   await screen.findByText("Loading views…");
   expect(requests).toEqual([]);
   expect(screen.queryByRole("alert")).toBeNull();
-  const project = { key: "project", name: "Project notes", definition, builtIn: false };
+  const project = { key: "project", name: "Project notes", definition, builtIn: false, hidden: false, revision: 1 };
   response.resolve(Response.json({ views: [...BUILT_IN_VIEWS, project] }));
   await screen.findByRole("heading", { name: "Project notes", level: 1 });
   await findRow(1);

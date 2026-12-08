@@ -268,7 +268,7 @@ test("every documented API endpoint enforces its scope even before its handler e
       )
         expect(response.status).toBe(200);
       else if (path === "/api/v1/tags" && endpoint.method === "GET") expect(response.status).toBe(200);
-      else if (["/api/v1/done", "/api/v1/item-kinds", "/api/v1/views"].includes(path))
+      else if (endpoint.method === "GET" && ["/api/v1/done", "/api/v1/item-kinds", "/api/v1/views"].includes(path))
         expect(response.status).toBe(200);
       else if (path === "/api/v1/bin") expect(response.status).toBe(endpoint.method === "GET" ? 200 : 204);
       else if (path === "/api/v1/events") {
@@ -278,6 +278,8 @@ test("every documented API endpoint enforces its scope even before its handler e
         path === "/api/v1/publish" ||
         path === "/api/v1/items/query" ||
         path === "/api/v1/groups" ||
+        path === "/api/v1/views" ||
+        path === "/api/v1/view-preferences" ||
         path === "/api/v1/tags" ||
         path.startsWith("/api/v1/blobs/") ||
         (endpoint.method === "PUT" && path.endsWith("/viewed")) ||

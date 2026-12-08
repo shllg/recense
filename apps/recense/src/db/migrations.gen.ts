@@ -413,5 +413,18 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "CREATE UNIQUE INDEX `tags_owner_id_unique` ON `tags` (`owner_id`,`id`);",
       "CREATE UNIQUE INDEX `tags_owner_name_key_unique` ON `tags` (`owner_id`,`name_key`);"
     ]
+  },
+  {
+    "tag": "0034_item_views",
+    "when": 1796740473147,
+    "hash": "3237c64e49e4d343478deb8e0872e04bee42c853ff004ee6ab086dfc8d586979",
+    "statements": [
+      "CREATE TABLE `item_view_preferences` (\n\t`owner_id` text NOT NULL,\n\t`view_key` text NOT NULL,\n\t`position` integer,\n\t`hidden` integer NOT NULL,\n\tPRIMARY KEY(`owner_id`, `view_key`),\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE INDEX `item_view_preferences_owner_idx` ON `item_view_preferences` (`owner_id`);",
+      "CREATE TABLE `item_views` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`owner_id` text NOT NULL,\n\t`name` text NOT NULL,\n\t`name_key` text NOT NULL,\n\t`definition_version` integer NOT NULL,\n\t`definition` text NOT NULL,\n\t`revision` integer DEFAULT 1 NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE INDEX `item_views_owner_idx` ON `item_views` (`owner_id`);",
+      "CREATE UNIQUE INDEX `item_views_owner_id_unique` ON `item_views` (`owner_id`,`id`);",
+      "CREATE UNIQUE INDEX `item_views_owner_name_key_unique` ON `item_views` (`owner_id`,`name_key`);"
+    ]
   }
 ];

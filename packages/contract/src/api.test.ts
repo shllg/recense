@@ -40,6 +40,8 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     agentMachineTags: 20,
     agentItemTags: 8,
     tagNameChars: 40,
+    savedViews: 50,
+    viewNameChars: 60,
     agentReviews: 100,
     binItems: 200,
     doneItems: 100,

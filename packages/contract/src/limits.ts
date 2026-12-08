@@ -17,6 +17,8 @@ export const LIMITS = {
   agentItemTags: 8,
   itemTags: 16,
   tagNameChars: 40,
+  savedViews: 50,
+  viewNameChars: 60,
   agentReviews: 100,
   relatedReviews: 8,
   binItems: 200,

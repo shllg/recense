@@ -18,6 +18,7 @@ export const ReviewEventName = z.enum([
   "groups",
   "pins",
   "tags",
+  "views",
   "themes",
 ]);
 export type ReviewEventName = z.infer<typeof ReviewEventName>;
@@ -44,6 +45,7 @@ export const ReviewEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("groups"), reviewId: z.uuid().optional() }),
   z.object({ type: z.literal("pins"), reviewId: z.uuid() }),
   z.object({ type: z.literal("tags"), reviewId: z.uuid().optional() }),
+  z.object({ type: z.literal("views") }),
   z.object({ type: z.literal("themes") }),
 ]);
 export type ReviewEvent = z.infer<typeof ReviewEvent>;

@@ -117,7 +117,8 @@ ignore the origin in the copied link.
   limit with `413 too_large` before parsing, then validate with the contract schemas.
   `POST /api/v1/publish` and `POST /api/v1/import` permit at most `publishJsonBytes` (8388608 bytes).
   `POST /session` and `POST /machines` permit `publicJsonBytes` (4096 bytes).
-  `POST /items/query` and `PATCH /agent/reviews/:id/tags` permit `itemQueryRequestBytes` (16 KiB).
+  `POST /items/query`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
+  `PUT /view-preferences` permit `itemQueryRequestBytes` (16 KiB).
   Other JSON routes permit at most `requestJsonBytes` (1048576 bytes).
 - Every request checks `Host` against `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, and
   the listener's actual concrete address, and the tailnet name only when configured with
@@ -195,6 +196,10 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | POST | `/api/v1/items/query` | Reviewer | Query reviews and pubs (200 `ItemQueryResult`). Requires `read`. |
 | GET | `/api/v1/item-kinds` | Reviewer | List item kinds and capabilities (200 `ItemKindList`). Requires `read`. |
 | GET | `/api/v1/views` | Reviewer | List item views (200 `ItemViewList`). Requires `read`. |
+| POST | `/api/v1/views` | Reviewer | Save a view (201 `ItemView`). Requires `send`. |
+| PATCH | `/api/v1/views/:id` | Reviewer | Change a saved view (200 `ItemView`). Requires `send`. |
+| DELETE | `/api/v1/views/:id` | Reviewer | Delete a saved view (204). Requires `send`. |
+| PUT | `/api/v1/view-preferences` | Reviewer | Replace view order and visibility (200 `ItemViewList`). Requires `send`. |
 | GET | `/api/v1/tags` | Reviewer | List tags with their item counts (200 `TagList`). |
 | POST | `/api/v1/tags` | Reviewer | Create a tag (201) or return the existing name match (200). |
 | PATCH | `/api/v1/tags/:id` | Reviewer | Rename a tag (200). |
@@ -3323,15 +3328,53 @@ in the order below. Each capability is a boolean in `capabilities`.
 
 ### Views
 
-`GET /api/v1/views` returns `{ views: [{ key, name, builtIn, definition }] }`.
-The built-in views appear in the order below. Each has `builtIn: true`, a version 1
-definition, `sort: "updated"` and `limit: null`. Saved views will join this list later.
+Views and their preferences belong to the owner and are shared across the owner's devices.
+All view routes under `/api/v1` require a reviewer session cookie and refuse bearer tokens,
+including reviewer credentials sent as bearers. Listing requires `read` and writes require `send`.
+
+`GET /views` returns 200 with `ItemViewList = { views: ItemView[] }`. Each
+`ItemView = { key, name, builtIn, hidden, revision, definition }` has a built-in key or a saved
+view UUID. Views with a stored position appear first in ascending order. The rest follow in
+built-in order, then by saved view creation time and UUID ascending. The list includes hidden
+views. By default every view has `hidden: false`.
+
+Built-ins have `builtIn: true`, `revision: null` and a version 1 definition with `sort: "updated"`
+and `limit: null`.
 
 | Key | Name | Definition (`where`) |
 |---|---|---|
 | `all` | All | Omitted (all items) |
 | `reviews` | Reviews | `{"any":[{"field":"kind","op":"is","values":["review"]},{"field":"waiting","op":"is"}]}` |
 | `pubs` | Pubs | `{"field":"kind","op":"is","values":["publish"]}` |
+
+- `POST /views` takes `{ name, definition }` and returns the saved view with 201 and revision 1.
+- `PATCH /views/:id` takes `{ name?, definition?, revision? }` and returns the updated view with
+  200. Supply a name, a definition or both. A definition requires the revision the draft started
+  from. When supplied, the server compares the revision in the update itself. A mismatch returns
+  `409 stale_revision` with "This view changed on another device." Every successful update
+  increments the revision, including a rename.
+- `DELETE /views/:id` deletes the saved view and its preference in one transaction and returns 204.
+  PATCH and DELETE return `404 not_found` for built-in keys, malformed UUIDs, and missing or
+  foreign views.
+- `PUT /view-preferences` takes `{ order: string[], hidden: string[] }` and returns the full
+  `ItemViewList` with 200. Each list accepts up to 53 distinct keys. The server replaces both
+  preferences together. A key in `hidden` alone keeps its default ordering. Each key must be
+  built-in or an owned saved view UUID. A missing or foreign UUID gives `404 not_found` and
+  preserves the previous preferences.
+
+Names reject Unicode default-ignorable characters, normalize to NFC, collapse whitespace runs
+to one space and trim both ends. The result must be 1–60 printable Unicode code points.
+A name matching another saved view or a built-in name under Unicode case folding gives
+`409 invalid_state` with "A view with this name exists." Creating a 51st saved view gives
+`409 invalid_state` with "You can save at most 50 views. Delete one first."
+
+Create and update accept the version 1 definition and limits described in Item query. Request
+objects reject unknown fields, including temporary search. Invalid requests give `400 invalid_request`,
+and bodies over 16 KiB give `413 too_large`. Adding filter fields raises the definition version.
+Version 1 runs. A stored higher version lists as `{ version: n }`. Clients show that the view
+needs a newer recense and never run its definition.
+
+Every successful write emits one `views` event with an empty payload on the owner's stream after commit.
 
 ### Sends, replies and waiting
 
@@ -3377,7 +3420,7 @@ endpoints use `text/event-stream`, `Cache-Control: no-store` and a keepalive eve
 data and is not a `ReviewEvent`. (A comment line would fire no browser event, and an event with
 an empty data buffer is never dispatched.) A client may treat about 40 seconds without any frame
 (`ping` or review event) as a dead stream and reconnect. `ReviewEventName` is
-`publish | send | thread | waiting | claimed | confirmed | viewed | snooze | unsnooze | retire | reopen | delete | bin | restore | groups | pins | tags | themes`. `ReviewEvent` has a `type`
+`publish | send | thread | waiting | claimed | confirmed | viewed | snooze | unsnooze | retire | reopen | delete | bin | restore | groups | pins | tags | views | themes`. `ReviewEvent` has a `type`
 discriminator and the same fields as its SSE payload. The SSE `event` line supplies
 `type`; the JSON `data` is:
 
@@ -3393,10 +3436,11 @@ discriminator and the same fields as its SSE payload. The SSE `event` line suppl
 | `groups` | `{ reviewId? }` |
 | `pins` | `{ reviewId }` |
 | `tags` | `{ reviewId? }` |
+| `views` | `{}` on the owner's global stream |
 | `themes` | `{}`; global streams only, to every owner |
 | `snooze`, `unsnooze`, `retire`, `reopen`, `delete`, `bin`, `restore` | `{ reviewId, revision }` |
 
-Review events contain ids and, except for `viewed`, `groups`, `pins` and `tags`, a positive revision sequence only,
+Review events contain ids and, except for `viewed`, `groups`, `pins`, `tags`, `views` and `themes`, a positive revision sequence only,
 never paths, text bodies or instructions. `themes` carries no fields and goes only to global streams.
 `claimed` follows a successful take; `confirmed` follows a successful
 delivery confirmation. `viewed` follows a successful viewed-mark PUT and invalidates that
@@ -3519,7 +3563,8 @@ Synthetic examples live in `packages/contract/fixtures/wait-*.json`.
 ## Limits
 
 `LIMITS` exports these exact ceilings. Character counts use JavaScript string length (UTF-16 code
-units); writeup byte counts use UTF-8 encoding. Routes reject a JSON body over its applicable byte
+units) unless specified as Unicode code points. Writeup byte counts use UTF-8 encoding.
+Routes reject a JSON body over its applicable byte
 limit with `413 too_large` before parsing. Upload content also has the role's byte limit.
 
 | Constant key | Maximum |
@@ -3539,6 +3584,8 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `agentMachineTags` | 20 agent-created names per creating machine |
 | `agentItemTags` | 8 agent contributions per item |
 | `tagNameChars` | 40 Unicode code points per normalized tag name |
+| `savedViews` | 50 saved views per owner |
+| `viewNameChars` | 60 Unicode code points per normalized view name |
 | `agentReviews` | 100 reviews returned in the agent list |
 | `relatedReviews` | 8 code reviews related to one intent review |
 | `doneItems` | 100 items returned per page of the Done list |
@@ -3550,7 +3597,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `itemQueryValues` | 32 distinct values per condition |
 | `itemQueryPage` | 100 items per response page |
 | `itemQueryMaxItems` | 10000 items for a numeric definition limit |
-| `itemQueryRequestBytes` | 16384 bytes per `POST /api/v1/items/query` or `PATCH /api/v1/agent/reviews/:id/tags` request |
+| `itemQueryRequestBytes` | 16384 bytes per item query, agent tag change, view create or update, or view preferences request |
 | `binItems` | 200 reviews returned in the bin list |
 | `importRevisions` | 1000 revisions per import |
 | `importThreads` | 1000 threads per import |

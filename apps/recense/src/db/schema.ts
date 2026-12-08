@@ -238,6 +238,33 @@ export const itemTags = sqliteTable(
   ],
 );
 
+export const itemViews = sqliteTable(
+  "item_views",
+  {
+    id: id(),
+    ownerId: ownerId(),
+    name: text("name").notNull(),
+    nameKey: text("name_key").notNull(),
+    definitionVersion: integer("definition_version").notNull(),
+    definition: text("definition").notNull(),
+    revision: integer("revision").notNull().default(1),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [...owned("item_views", t), unique("item_views_owner_name_key_unique").on(t.ownerId, t.nameKey)],
+);
+
+export const itemViewPreferences = sqliteTable(
+  "item_view_preferences",
+  {
+    ownerId: ownerId(),
+    viewKey: text("view_key").notNull(),
+    position: integer("position"),
+    hidden: integer("hidden", { mode: "boolean" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.viewKey] }), index("item_view_preferences_owner_idx").on(t.ownerId)],
+);
+
 export const revisions = sqliteTable(
   "revisions",
   {

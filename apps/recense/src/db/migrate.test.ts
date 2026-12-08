@@ -73,6 +73,8 @@ test("migrations apply to an empty file and a second run applies nothing", async
       "files",
       "instances",
       "item_tags",
+      "item_view_preferences",
+      "item_views",
       "owners",
       "pairings",
       "placements",

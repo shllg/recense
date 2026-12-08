@@ -1,4 +1,10 @@
-import { BUILT_IN_VIEWS, type InboxItem, ItemQueryRequest, type ItemView } from "@recense/contract";
+import {
+  BUILT_IN_VIEWS,
+  type InboxItem,
+  ItemQueryRequest,
+  type ItemView,
+  isRunnableDefinition,
+} from "@recense/contract";
 import { useQuery } from "@tanstack/react-query";
 import {
   createContext,
@@ -94,7 +100,11 @@ export function useInboxView() {
   const query = useQuery(viewsQuery());
   const views: readonly ItemView[] = query.data?.views ?? BUILT_IN_VIEWS;
   const view: ItemView = views.find(({ key }) => key === state.viewKey) ?? BUILT_IN_VIEWS[0];
-  const matches = view.key === "all" ? undefined : (item: InboxItem) => matchesItemQuery(item, view.definition.where);
+  const { definition } = view;
+  const matches =
+    view.key === "all"
+      ? undefined
+      : (item: InboxItem) => isRunnableDefinition(definition) && matchesItemQuery(item, definition.where);
   const search = ItemQueryRequest.shape.search.safeParse(state.filter.trim() || undefined);
   return { ...state, views, view, matches, search, updateView: store.update };
 }
