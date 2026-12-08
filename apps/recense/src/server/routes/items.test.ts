@@ -14,7 +14,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Queries } from "../../db/client.ts";
 import * as t from "../../db/schema.ts";
-import { error, mailboxFixture } from "../mailbox/test-support.ts";
+import { error, mailboxFixture, observeTake } from "../mailbox/test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
 beforeEach(async () => {
@@ -233,6 +233,10 @@ test("a stored direct-mode waiter affects Reviews until expiry and schedules a r
 
 test("another owner's live and stored waits leave waiting membership, total and next change alone", async () => {
   const waiting = withFilter({ field: "waiting", op: "is" });
+  const idle = withFilter({ field: "waiting", op: "isNot" });
+  const mine = row();
+  const foreign = row({ ownerId: f.otherOwnerId });
+  await seed([mine, foreign]);
   const now = f.deps.now();
   const expiresAt = now + 5_000;
   await f.db.query((q) => q.insert(t.agentWaiters).values({ ownerId: f.ownerId, reviewId: f.reviewId, expiresAt }));
@@ -243,20 +247,28 @@ test("another owner's live and stored waits leave waiting membership, total and 
   };
   expect(await list(waiting)).toMatchObject(expected);
 
-  const live = row({ ownerId: f.otherOwnerId });
-  const stored = row({ ownerId: f.otherOwnerId });
-  await seed([live, stored]);
-  await f.db.query((q) =>
-    q.insert(t.agentWaiters).values({ ownerId: f.otherOwnerId, reviewId: stored.id, expiresAt: now + 1_000 }),
-  );
+  const foreignWait = { ownerId: f.otherOwnerId, expiresAt: now + 1_000 };
+  await expect(
+    f.db.query((q) => q.insert(t.agentWaiters).values({ ...foreignWait, reviewId: mine.id })),
+  ).rejects.toMatchObject({ cause: { message: expect.stringContaining("FOREIGN KEY constraint failed") } });
+  await f.db.query((q) => q.insert(t.agentWaiters).values({ ...foreignWait, reviewId: foreign.id }));
   const events = f.deps.events;
   if (!events) throw new Error("Missing review events");
-  const stop = events.beginWaiting(f.otherOwnerId, live.id, 1);
+  const stop = events.beginWaiting(f.otherOwnerId, mine.id, 1);
   try {
-    expect(await list(waiting)).toMatchObject(expected);
+    const { result, reads } = await observeTake(() => list(waiting));
+    expect(result).toMatchObject(expected);
+    expect(await list(idle)).toMatchObject({
+      items: [{ id: mine.id, agentWaiting: false }],
+      total: 1,
+      nextChangeAt: expected.nextChangeAt,
+    });
+    // The owner-scoped candidates would hide a foreign waiter fetched by an unscoped lookup.
+    const waiterReads = reads.filter(({ query }) => query.includes('from "agent_waiters"'));
+    expect(waiterReads.map(({ rows }) => rows)).toEqual([1]);
   } finally {
     stop();
-    events.endGrace(f.otherOwnerId, live.id);
+    events.endGrace(f.otherOwnerId, mine.id);
   }
 });
 
