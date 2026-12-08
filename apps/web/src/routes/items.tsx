@@ -91,7 +91,7 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const entryKey = useLocation({ select: (location) => location.state.__TSR_key ?? location.state.key });
   const originKey = useLocation({ select: (location) => location.state.itemsOriginKey });
   const list = useRef<HTMLDivElement>(null);
-  const restored = useRef(false);
+  const restoreDone = useRef(false);
   const first = query.data?.pages[0];
   const missing = query.data?.pages.some((page) => page.missing);
   const broken = query.error instanceof ApiError && query.error.status === 400;
@@ -126,16 +126,18 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
     return () => window.removeEventListener("focus", onFocus);
   }, []);
   useLayoutEffect(() => {
-    if (!first || restored.current) return;
+    if (!first || restoreDone.current) return;
     const store = positions.get(client);
     // Browser Back restores this entry. A new "Back to items" entry starts at its review's origin.
     const saved = store?.get(entryKey ?? "") ?? store?.get(originKey ?? "");
+    // A missing filter reference can return on a later refresh.
+    if (saved && missing) return;
     if (saved && pages < Math.min(saved.pages, maxRestorePages) && hasNextPage) {
       // On mount the observer can already be expecting a refresh before it subscribes.
       if (!isFetching && pageState(client, queryKey) === "ready") void fetchNextPage({ cancelRefetch: false });
       return;
     }
-    restored.current = true;
+    restoreDone.current = true;
     const scroller = list.current?.closest("main");
     if (scroller) {
       scroller.scrollTop = saved?.top ?? 0;
@@ -144,6 +146,18 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
           .querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(saved.row)}"]`)
           ?.focus({ preventScroll: true });
     }
+  });
+  useLayoutEffect(() => {
+    if (restoreDone.current) return;
+    const controller = new AbortController();
+    const cancelRestore = () => {
+      restoreDone.current = true;
+      controller.abort();
+    };
+    for (const event of ["pointerdown", "wheel", "touchstart", "touchmove", "keydown"]) {
+      window.addEventListener(event, cancelRestore, { capture: true, passive: true, signal: controller.signal });
+    }
+    return () => controller.abort();
   });
   const remember = (row: string) => {
     if (!entryKey) return;

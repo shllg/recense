@@ -777,25 +777,64 @@ test("Retry after a failed Load more leaves a same-tick focus refresh in flight"
   expect(screen.queryByRole("link", { name: /Parcel note 5/ })).toBeNull();
 });
 
-test("Back waits for a successful refresh before fetching a remembered page", async () => {
+async function backToUnavailableItems(responseStatus: 404 | 500) {
   const { history } = mount();
   await findRow(1);
   fireEvent.click(button("Load more"));
-  fireEvent.click(await findRow(4));
+  const fourth = await findRow(4);
+  screen.getByRole("main").scrollTop = 320;
+  fireEvent.click(fourth);
   await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
-  // The saved position spans two pages, but only the first page is in cache on return.
   client.removeQueries({ queryKey: ["items"] });
-  await client.fetchInfiniteQuery(itemsQuery(definition));
-  status = 500;
+  // The 404 is the first answer after eviction. The 500 fails a refresh of one cached page.
+  if (responseStatus === 500) await client.fetchInfiniteQuery(itemsQuery(definition));
+  status = responseStatus;
   requests.length = 0;
   act(() => history.back());
-  await screen.findByRole("alert");
+  if (responseStatus === 404) await screen.findByText("No items match these filters.");
+  else await screen.findByRole("alert");
   expect(requests).toEqual([{ definition }]);
+}
+
+test("Back waits for a successful refresh before fetching a remembered page", async () => {
+  await backToUnavailableItems(500);
   status = 200;
   fireEvent.click(button("Retry"));
   const restored = await findRow(4);
   expect(document.activeElement).toBe(restored);
   expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+});
+
+test("Back restores the remembered pages, scroll and row when a missing list returns", async () => {
+  await backToUnavailableItems(404);
+  expect(screen.getByRole("main").scrollTop).toBe(0);
+  status = 200;
+  act(() => window.dispatchEvent(new Event("focus")));
+  const restored = await findRow(4);
+  expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+  expect(screen.getByRole("main").scrollTop).toBe(320);
+  expect(document.activeElement).toBe(restored);
+});
+
+test.each([
+  [404, "keydown"],
+  [500, "wheel"],
+] as const)("after a %i on Back, %s cancels the pending restore", async (responseStatus, input) => {
+  await backToUnavailableItems(responseStatus);
+  const main = screen.getByRole("main");
+  const search = screen.getByRole("searchbox", { name: "Search items" });
+  search.focus();
+  if (input === "keydown") fireEvent.keyDown(search, { key: "ArrowRight" });
+  else fireEvent.wheel(main, { deltaY: 40 });
+  main.scrollTop = 40;
+
+  items = [row(5), row(2), row(4)];
+  status = 200;
+  act(() => window.dispatchEvent(new Event("focus")));
+  await findRow(5);
+  expect(requests).toEqual([{ definition }, { definition }]);
+  expect(main.scrollTop).toBe(40);
+  expect(document.activeElement).toBe(search);
 });
 
 test("after a failed refresh one Load more click refreshes and appends from the new cursor", async () => {
