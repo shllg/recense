@@ -44,7 +44,12 @@ function item(n: number, patch: Partial<InboxItem> = {}): InboxItem {
   });
 }
 test("view conditions and their negations match the item fields", () => {
-  const row = item(1, { tags: [{ id: a.id, name: "Alpha" }], project: "One", groupId: b.id, agentWaiting: true });
+  const row = item(1, {
+    tags: [{ id: a.id, name: "Alpha", addedBy: ["reviewer"] }],
+    project: "One",
+    groupId: b.id,
+    agentWaiting: true,
+  });
   const conditions = [
     { field: "kind", op: "is", values: ["publish", "review"] },
     { field: "tag", op: "is", values: [b.id, a.id] },
