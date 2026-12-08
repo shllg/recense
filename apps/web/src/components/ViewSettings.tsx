@@ -3,17 +3,16 @@ import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useDeleteView, useSetViewPreferences, useUpdateView } from "../api/mutations.ts";
+import { useSetViewPreferences } from "../api/mutations.ts";
 import { inboxQuery } from "../api/queries.ts";
-import { useInboxViewStore } from "../lib/inbox-view.tsx";
 import { editViewLink } from "../lib/item-query-url.ts";
 import { Button } from "./ui/Button.tsx";
-import { Dialog } from "./ui/Dialog.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { Menu, type MenuItem } from "./ui/Menu.tsx";
 import type { MenuOrigin } from "./ui/menu-origin.ts";
 import { useToast } from "./ui/Toast.tsx";
-import { SaveViewDialog, ViewNameDialog } from "./views/SaveViewDialog.tsx";
+import { DeleteViewDialog, RenameViewDialog } from "./views/EditViewDialogs.tsx";
+import { SaveViewDialog } from "./views/SaveViewDialog.tsx";
 
 type Panel = { action: "duplicate" | "rename" | "delete"; view: ItemView; origin?: MenuOrigin };
 type Preference = "up" | "down" | "hide";
@@ -81,14 +80,9 @@ export function ViewSettings({
   sectionsAboveSettled: boolean;
 }) {
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [deleteError, setDeleteError] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const deleting = useRef(false);
   const preferences = useSetViewPreferences();
-  const rename = useUpdateView();
-  const remove = useDeleteView();
-  const store = useInboxViewStore();
   const toast = useToast();
   const views = list.isPlaceholderData ? [] : (list.data?.views ?? []);
   const inbox = useQuery({ ...inboxQuery(), enabled: panel?.action === "duplicate" });
@@ -120,25 +114,9 @@ export function ViewSettings({
   }
   function open(panel: Panel, opener: HTMLButtonElement | null) {
     returnFocus.current = opener;
-    setDeleteError("");
     setPanel(panel);
   }
   const close = () => setPanel(null);
-  async function deleteView(view: ItemView) {
-    if (deleting.current) return;
-    deleting.current = true;
-    try {
-      await remove.mutateAsync(view.key);
-      store.syncStoredView();
-      if (store.snapshot().viewKey === view.key) store.update({ viewKey: "all", filter: "" });
-      returnFocus.current = heading.current;
-      close();
-    } catch {
-      setDeleteError("Could not delete view.");
-    } finally {
-      deleting.current = false;
-    }
-  }
   return (
     <section aria-labelledby="views" className="mt-10">
       <h2 id="views" ref={heading} tabIndex={-1} className="mb-4 text-16 font-semibold">
@@ -183,45 +161,19 @@ export function ViewSettings({
         />
       )}
       {panel?.action === "rename" && (
-        <ViewNameDialog
-          title="Rename view"
-          action="Rename view"
-          initialName={panel.view.name}
-          failure="Could not rename view."
+        <RenameViewDialog view={panel.view} origin={panel.origin} returnFocus={returnFocus} onClose={close} />
+      )}
+      {panel?.action === "delete" && (
+        <DeleteViewDialog
+          view={panel.view}
           origin={panel.origin}
           returnFocus={returnFocus}
           onClose={close}
-          onSubmit={async (name) => {
-            await rename.mutateAsync({ id: panel.view.key, name });
+          onDeleted={() => {
+            returnFocus.current = heading.current;
             close();
           }}
         />
-      )}
-      {panel?.action === "delete" && (
-        <Dialog
-          open
-          origin={panel.origin}
-          returnFocus={returnFocus}
-          preferReturnFocus
-          title={`Delete "${panel.view.name}"?`}
-          titleClassName="wrap-anywhere"
-          description="Your items and tags stay in the inbox."
-          onOpenChange={(open) => {
-            if (!open && !deleting.current) close();
-          }}
-          actions={
-            <>
-              <Button variant="ghost" data-autofocus disabled={remove.isPending} onClick={close}>
-                Cancel
-              </Button>
-              <Button variant="danger" loading={remove.isPending} onClick={() => void deleteView(panel.view)}>
-                Delete view
-              </Button>
-            </>
-          }
-        >
-          {deleteError && <p role="alert">{deleteError}</p>}
-        </Dialog>
       )}
     </section>
   );

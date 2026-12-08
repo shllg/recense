@@ -4,24 +4,35 @@ import {
   ITEM_KINDS,
   type ItemQueryDefinition,
   ItemQueryRequest,
+  type ItemView,
   isRunnableDefinition,
   LIMITS,
 } from "@recense/contract";
-import { type QueryClient, type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  hashKey,
+  type QueryClient,
+  type QueryKey,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
 import { itemsQuery } from "../api/items.ts";
 import { inboxQuery, tagsQuery, viewsQuery } from "../api/queries.ts";
 import { ReviewRow } from "../components/inbox/ReviewRow.tsx";
 import { RowMenuProvider } from "../components/inbox/RowMenu.tsx";
 import { ItemFilters } from "../components/items/ItemFilters.tsx";
+import { ItemsViewHeading, type ItemsViewProps } from "../components/items/ItemsViewHeading.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { Menu } from "../components/ui/Menu.tsx";
 import { TextField } from "../components/ui/TextField.tsx";
 import { plural } from "../lib/count.ts";
 import { decodeItemFilters } from "../lib/item-filters.ts";
-import { encodeItemFilters } from "../lib/item-query-url.ts";
+import { allItems, encodeItemFilters, validateItemsSearch } from "../lib/item-query-url.ts";
+import { findReferencedTag } from "../lib/item-views.ts";
 import { useLayout } from "../lib/layout.ts";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
@@ -87,7 +98,19 @@ function ItemSearch({ search, count }: { search?: string; count?: number }) {
   );
 }
 
-function ItemList({ definition, search, href }: { definition: ItemQueryDefinition; search?: string; href: string }) {
+function ItemList({
+  definition,
+  search,
+  href,
+  revision,
+  ...viewProps
+}: ItemsViewProps & {
+  definition: ItemQueryDefinition;
+  search?: string;
+  href: string;
+  revision?: number;
+}) {
+  const { view } = viewProps;
   const client = useQueryClient();
   const options = itemsQuery(definition, search);
   const { queryKey } = options;
@@ -117,7 +140,9 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
     });
   }, [itemsFocus, navigate]);
   const first = query.data?.pages[0];
-  const missing = query.data?.pages.some((page) => page.missing);
+  const tagIds = tags.data && new Set(tags.data.tags.map(({ id }) => id));
+  const deletedTag = tagIds && findReferencedTag(definition.where, (id) => !tagIds.has(id));
+  const missing = !!deletedTag || query.data?.pages.some((page) => page.missing);
   const broken = query.error instanceof ApiError && query.error.status === 400;
   const items = missing ? [] : (query.data?.pages.flatMap((page) => page.items) ?? []);
 
@@ -197,9 +222,26 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
     }
     store.set(entryKey, { top: list.current?.closest("main")?.scrollTop ?? 0, row, pages });
   };
-  if (broken) return <BrokenLink />;
-  const change = (next: ItemQueryDefinition) =>
-    navigate({ hash: encodeItemFilters(next), search: { search }, replace: true, resetScroll: false });
+  const stored = hashKey([view.definition]);
+  const dirty = revision !== undefined && hashKey([definition]) !== stored;
+  useEffect(() => {
+    if (revision !== undefined && !dirty) {
+      void navigate({ search: true, hash: "", replace: true, resetScroll: false });
+    }
+  }, [dirty, navigate, revision]);
+  function change(next: ItemQueryDefinition, clearSearch = false) {
+    // Returning to the saved definition also restores live updates from other devices.
+    const hash =
+      !view.builtIn && hashKey([next]) === stored
+        ? ""
+        : encodeItemFilters(next, revision ?? view.revision ?? undefined);
+    return navigate({
+      hash,
+      search: { items: view.builtIn ? undefined : view.key, search: clearSearch ? undefined : search },
+      replace: true,
+      resetScroll: false,
+    });
+  }
   function retry() {
     const state = pageState(client, queryKey);
     if (state === "busy") return;
@@ -225,98 +267,163 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
       <Button onClick={retry}>Retry</Button>
     </div>
   );
+  const choices = {
+    kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
+    tag: tags.data?.tags,
+    group: inbox.data?.groups ?? [],
+    machine: first?.machines ?? [],
+    project: first?.projects.map((name) => ({ id: name, name })) ?? [],
+  };
   return (
-    <div ref={list} data-row-menu-surface>
-      <ItemFilters
-        definition={definition}
-        change={change}
-        choices={{
-          kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
-          tag: tags.data?.tags ?? [],
-          group: inbox.data?.groups ?? [],
-          machine: first?.machines ?? [],
-          project: first?.projects.map((name) => ({ id: name, name })) ?? [],
-        }}
+    <>
+      <ItemsViewHeading
+        key={`${view.key}/${revision ?? ""}`}
+        {...viewProps}
+        editor={{ definition, choices, revision, dirty }}
       />
-      <p className="mt-2 mb-4 text-13 text-fg-3">
-        {definition.sort === "created" ? "Recently created" : "Recently updated"} ·{" "}
-        {definition.limit === null ? "No limit" : `At most ${definition.limit} ${plural(definition.limit, "item")}`}
-      </p>
-      {/* A new visit discards any pending search. Replacing filters or search keeps the field mounted. */}
-      <ItemSearch key={entryIndex} search={search} count={missing ? 0 : first?.total} />
-      {query.isPending ? (
-        <p role="status">Loading items…</p>
-      ) : query.isError && !query.data ? (
-        failure
-      ) : items.length === 0 ? (
-        <div className="space-y-2 py-4">
-          <p>No items match these filters.</p>
-          <Button
-            onClick={() => {
-              // Clearing starts a fresh list: top of the page, no old row.
-              list.current?.closest("main")?.scrollTo({ top: 0 });
-              void navigate({ to: "/items", search: {}, hash: "", replace: true });
-            }}
-          >
-            Clear filters
-          </Button>
-          {query.isError && failure}
-        </div>
+      {broken ? (
+        <BrokenLink />
       ) : (
-        <RowMenuProvider items={items}>
-          <ul className="m-0 list-none p-0">
-            {items.map((review) => (
-              <ReviewRow
-                key={review.id}
-                review={review}
-                now={now}
-                jumpBinding={null}
-                pinned={review.pinnedAt !== null}
-                tagLimit={layout === "phone" ? 1 : 3}
-                itemsOrigin={href}
-                onOpen={() => remember(review.id)}
-              />
-            ))}
-          </ul>
-          {query.isError && failure}
-          {hasNextPage && (
-            <Button className="mt-4" loading={isFetching} onClick={loadMore}>
-              Load more
-            </Button>
+        <div ref={list} data-row-menu-surface>
+          <ItemFilters definition={definition} change={change} choices={choices} deletedTag={deletedTag} />
+          <p className="mt-2 mb-4 text-13 text-fg-3">
+            {definition.sort === "created" ? "Recently created" : "Recently updated"} ·{" "}
+            {definition.limit === null ? "No limit" : `At most ${definition.limit} ${plural(definition.limit, "item")}`}
+          </p>
+          {/* A new visit discards any pending search. Replacing filters or search keeps the field mounted. */}
+          <ItemSearch key={entryIndex} search={search} count={missing ? 0 : first?.total} />
+          {query.isPending ? (
+            <p role="status">Loading items…</p>
+          ) : query.isError && !query.data ? (
+            failure
+          ) : items.length === 0 ? (
+            <div className="space-y-2 py-4">
+              <p>No items match these filters.</p>
+              <Button
+                onClick={() => {
+                  // Clearing starts a fresh list: top of the page, no old row.
+                  list.current?.closest("main")?.scrollTo({ top: 0 });
+                  void change(allItems, true);
+                }}
+              >
+                Clear filters
+              </Button>
+              {query.isError && failure}
+            </div>
+          ) : (
+            <RowMenuProvider items={items}>
+              <ul className="m-0 list-none p-0">
+                {items.map((review) => (
+                  <ReviewRow
+                    key={review.id}
+                    review={review}
+                    now={now}
+                    jumpBinding={null}
+                    pinned={review.pinnedAt !== null}
+                    tagLimit={layout === "phone" ? 1 : 3}
+                    itemsOrigin={href}
+                    onOpen={() => remember(review.id)}
+                  />
+                ))}
+              </ul>
+              {query.isError && failure}
+              {hasNextPage && (
+                <Button className="mt-4" loading={isFetching} onClick={loadMore}>
+                  Load more
+                </Button>
+              )}
+            </RowMenuProvider>
           )}
-        </RowMenuProvider>
+        </div>
       )}
+    </>
+  );
+}
+
+function UnavailableView({ message, views }: { message: string; views: readonly ItemView[] }) {
+  return (
+    <div className="space-y-2 py-4">
+      <p role="alert">{message}</p>
+      <Menu
+        label="Choose another view"
+        align="left"
+        trigger={<Button>Choose another view</Button>}
+        items={views
+          .filter((view) => !view.hidden)
+          .map(({ name, key }) => ({
+            label: name,
+            asChild: true,
+            children: (
+              <Link to="/items" search={{ items: key }}>
+                <bdi className="truncate">{name}</bdi>
+              </Link>
+            ),
+          }))}
+      />
     </div>
   );
 }
 
-export function ItemsPage() {
+function ItemsContent() {
   const location = useLocation();
-  const { items, search } = useSearch({ from: "/items" });
-  const views = useQuery({ ...viewsQuery(), enabled: items !== undefined });
-  const view = (views.data?.views ?? BUILT_IN_VIEWS).find(({ key }) => key === items);
-  const unknown = items !== undefined && !view;
-  const definition = !location.hash && view ? view.definition : decodeItemFilters(location.hash);
+  // The key and its draft must come from the same history entry, including during Back.
+  const { items, search } = validateItemsSearch(location.search);
+  const query = useQuery(viewsQuery());
+  const views = query.data?.views ?? BUILT_IN_VIEWS;
+  const view = views.find(({ key }) => key === (items ?? "all"));
+  const draft = decodeItemFilters(location.hash);
   const term = ItemQueryRequest.shape.search.safeParse(search);
+  const preferencesReady = !!query.data && !query.isPlaceholderData;
+  const allView = views.find(({ key }) => key === "all") ?? BUILT_IN_VIEWS[0];
+  const headingView = view && (!location.hash || !view.builtIn) ? view : allView;
+  const viewProps = { view: headingView, views, preferencesReady };
+  let problem: ReactNode;
+  if (!term.success || (location.hash && !draft)) {
+    problem = <BrokenLink />;
+  } else if (!view) {
+    if (query.isPlaceholderData || query.isPending) {
+      problem = <p role="status">Loading views…</p>;
+    } else if (query.isError && !query.data) {
+      problem = (
+        <div className="space-y-2 py-4">
+          <p role="alert">Could not load views.</p>
+          <Button onClick={() => void query.refetch()}>Retry</Button>
+        </div>
+      );
+    } else {
+      problem = <UnavailableView views={views} message="This view is unavailable." />;
+    }
+  } else if (!isRunnableDefinition(view.definition)) {
+    problem = <UnavailableView views={views} message="This view needs a newer recense." />;
+  } else if (draft && (draft.revision === undefined) !== view.builtIn) {
+    // A named draft can only be saved against the revision it actually started from.
+    problem = <BrokenLink />;
+  } else {
+    return (
+      <ItemList
+        key={location.state.__TSR_index}
+        {...viewProps}
+        definition={draft?.definition ?? view.definition}
+        revision={draft?.revision}
+        search={term.data}
+        href={location.href}
+      />
+    );
+  }
+  return (
+    <>
+      <ItemsViewHeading key={headingView.key} {...viewProps} />
+      {problem}
+    </>
+  );
+}
+
+export function ItemsPage() {
   return (
     <main className="relative min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-20">
+      <div className="mx-auto w-full max-w-[760px] px-5 pt-8 pb-[calc(5rem+env(safe-area-inset-bottom))]">
         <p className="text-12 font-medium text-fg-3">Items</p>
-        <h1 className="mb-4 text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">
-          {(!location.hash && view?.name) || "All"}
-        </h1>
-        {unknown && views.isPlaceholderData ? (
-          <p role="status">Loading views…</p>
-        ) : unknown && views.isError && !views.data ? (
-          <div className="space-y-2 py-4">
-            <p role="alert">Could not load views.</p>
-            <Button onClick={() => void views.refetch()}>Retry</Button>
-          </div>
-        ) : definition && isRunnableDefinition(definition) && term.success && !unknown ? (
-          <ItemList key={location.state.__TSR_index} definition={definition} search={term.data} href={location.href} />
-        ) : (
-          <BrokenLink />
-        )}
+        <ItemsContent />
       </div>
     </main>
   );

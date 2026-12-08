@@ -13,13 +13,13 @@ export function validateItemsSearch(input: Record<string, unknown>): ItemsSearch
   };
 }
 
-export function encodeItemFilters({ version, where, sort, limit }: ItemQueryDefinition) {
-  if (!where && sort === "updated" && limit === null) return "";
+export function encodeItemFilters({ version, where, sort, limit }: ItemQueryDefinition, revision?: number) {
+  if (revision === undefined && !where && sort === "updated" && limit === null) return "";
   const bytes = new TextEncoder().encode(JSON.stringify({ version, where, sort, limit }));
   return `filters=${btoa(String.fromCharCode(...bytes))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
-    .replace(/=+$/, "")}`;
+    .replace(/=+$/, "")}${revision === undefined ? "" : `&revision=${revision}`}`;
 }
 
 function itemsTagDestination(tagId: string) {

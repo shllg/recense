@@ -15,6 +15,7 @@ import {
   valueCondition,
   withConditions,
 } from "../../lib/item-filters.ts";
+import { referencesTag, replaceTag } from "../../lib/item-views.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -36,15 +37,22 @@ function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
 }
 
 type Panel = PanelAnchor &
-  ({ kind: "sort" } | { kind: "add"; field: EditableField } | { kind: "edit" | "menu"; index: number });
+  (
+    | { kind: "sort" }
+    | { kind: "replaceTag"; index: number; deleted: string }
+    | { kind: "add"; field: EditableField }
+    | { kind: "edit" | "menu"; index: number }
+  );
 
 export function ItemFilters({
   definition,
   choices,
+  deletedTag,
   change,
 }: {
   definition: ItemQueryDefinition;
   choices: FilterChoices;
+  deletedTag?: string;
   change: (next: ItemQueryDefinition) => Promise<void>;
 }) {
   const toast = useToast();
@@ -54,7 +62,7 @@ export function ItemFilters({
   const row = useRef<HTMLDivElement>(null);
   const nodes = conditions(definition);
   const close = () => setPanel(null);
-  const replace = (index: number, node: ItemCondition) =>
+  const replace = (index: number, node: ItemQueryNode) =>
     withConditions(
       definition,
       nodes.map((old, i) => (i === index ? node : old)),
@@ -209,6 +217,36 @@ export function ItemFilters({
           Sort and limit…
         </Button>
       </div>
+      {deletedTag && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-14">
+          <p role="status">A tag used by this view was deleted.</p>
+          <Button
+            size="sm"
+            aria-haspopup="dialog"
+            onClick={() => {
+              const index = nodes.findIndex((node) => referencesTag(node, (id) => id === deletedTag));
+              const chip = row.current?.querySelector<HTMLButtonElement>(`[data-item-chip="${index}"]`);
+              if (chip) setPanel({ kind: "replaceTag", deleted: deletedTag, index, ...anchor(chip) });
+            }}
+          >
+            Replace tag…
+          </Button>
+        </div>
+      )}
+      {panel?.kind === "replaceTag" && panel.deleted === deletedTag && (
+        <ConditionPanel
+          {...panel}
+          field="tag"
+          choices={choices}
+          title="Choose a tag"
+          close={close}
+          apply={(selection) => {
+            const replacement = selection.field === "tag" && selection.values[0];
+            const node = nodes[panel.index];
+            if (node && replacement) apply(replace(panel.index, replaceTag(node, panel.deleted, replacement)));
+          }}
+        />
+      )}
       {panel?.kind === "sort" && (
         <SortPanel {...panel} definition={definition} title="Sort and limit…" close={close} apply={apply} />
       )}
