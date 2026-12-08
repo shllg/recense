@@ -43,6 +43,21 @@ beforeEach(() => {
 });
 
 const clients: QueryClient[] = [];
+test("Settings marks only agent-created tags and displays their names as text", async () => {
+  const name = "<em>evening</em>";
+  tags = [
+    { id: crypto.randomUUID(), name, createdBy: "agent", items: 2 },
+    { id: crypto.randomUUID(), name: "later", createdBy: "reviewer", items: 1 },
+  ];
+  setup();
+  const section = within(await screen.findByRole("region", { name: "Tags" }));
+  const link = await section.findByRole("link", { name: `Show items tagged ${name}` });
+  expect(link.textContent).toBe(name);
+  expect(link.querySelector("em")).toBeNull();
+  expect(section.getByText("2 items").closest("li")).toBe(link.closest("li"));
+  expect(section.getByText("Created by agent").closest("li")).toBe(link.closest("li"));
+  expect(section.getByRole("link", { name: "Show items tagged later" })).toBeTruthy();
+});
 test("Settings renames a tag and confirms how many items lose it before deleting", async () => {
   tags = [{ id: crypto.randomUUID(), name: "evening", createdBy: "reviewer" as const, items: 4 }];
   setup();

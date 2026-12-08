@@ -31,6 +31,7 @@ function TagRow({ tag, open }: { tag: TagView; open: (action: TagAction) => void
       <span className="text-fg-3">
         {tag.items} {plural(tag.items, "item")}
       </span>
+      {tag.createdBy === "agent" && <span className="text-fg-3">Created by agent</span>}
       <Menu
         label={label}
         triggerRef={trigger}

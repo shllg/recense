@@ -365,7 +365,12 @@ test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx
   width = pixels;
   mount();
   await choose("Edit tags…");
-  const dialog = within(await screen.findByRole(pixels === 390 ? "dialog" : "alertdialog", { name: "Edit tags" }));
+  const dialog = within(
+    await screen.findByRole(pixels === 390 ? "dialog" : "alertdialog", {
+      name: "Edit tags",
+      description: "Agents on this item's machine can read its tags.",
+    }),
+  );
   const search = dialog.getByRole("textbox", { name: "Find or create a tag" });
   await dialog.findByRole("checkbox", { name: "later" });
   fireEvent.change(search, { target: { value: "Later" } });
@@ -378,6 +383,72 @@ test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx
   expect(writes()).toHaveLength(0);
   fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
   expect(await screen.findByRole("link", { name: "Show items tagged evening" })).toBeTruthy();
+});
+test("the picker describes contributors and saves Add as mine only after confirmation", async () => {
+  const mine = { id: crypto.randomUUID(), name: "mine" };
+  const agent = { id: crypto.randomUUID(), name: "<em>evening</em>" };
+  const shared = { id: crypto.randomUUID(), name: "shared" };
+  tags.push(...[mine, agent, shared].map((tag) => ({ ...tag, createdBy: "agent" as const, items: 1 })));
+  target({
+    tags: [
+      { ...mine, addedBy: ["reviewer"] },
+      { ...agent, addedBy: ["agent"] },
+      { ...shared, addedBy: ["reviewer", "agent"] },
+    ],
+  });
+  mount();
+  async function stageMine() {
+    await choose("Edit tags…");
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+    await dialog.findByRole("checkbox", { name: agent.name, description: "Agent" });
+    expect(dialog.getByText(agent.name).querySelector("em")).toBeNull();
+    expect(dialog.getByRole("checkbox", { name: mine.name, description: "You" })).toBeTruthy();
+    expect(dialog.getByRole("checkbox", { name: shared.name, description: "You and agent" })).toBeTruthy();
+    expect(dialog.getByRole("checkbox", { name: "later", description: "" })).toBeTruthy();
+    const add = dialog.getByRole("button", { name: /Add as mine.*<em>evening<\/em>/ });
+    expect(dialog.getAllByRole("button", { name: /Add as mine/ })).toEqual([add]);
+    fireEvent.click(add);
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", { name: agent.name, description: "You and agent" }).checked,
+    ).toBe(true);
+    return dialog;
+  }
+  const patches = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
+  const first = await stageMine();
+  fireEvent.click(first.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  const reopened = await stageMine();
+  expect(patches()).toEqual([]);
+  fireEvent.click(reopened.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(patches()).toEqual([
+    [
+      `/api/v1/items/${targetId}/tags`,
+      expect.objectContaining({ body: JSON.stringify({ add: [agent.id], remove: [] }) }),
+    ],
+  ]);
+});
+test("unchecking an agent-only tag stages its removal", async () => {
+  const tag = { id: crypto.randomUUID(), name: "evening" };
+  tags.push({ ...tag, createdBy: "reviewer", items: 1 });
+  target({ tags: [{ ...tag, addedBy: ["agent"] }] });
+  mount();
+  await choose("Edit tags…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Edit tags" }));
+  const checkbox = await dialog.findByRole("checkbox", { name: tag.name, description: "Agent" });
+  fireEvent.click(checkbox);
+  expect(dialog.queryByRole("button", { name: /Add as mine/ })).toBeNull();
+  fireEvent.click(checkbox);
+  expect(dialog.getByRole("checkbox", { name: tag.name, description: "Agent" })).toBe(checkbox);
+  fireEvent.click(checkbox);
+  fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH")).toEqual([
+    [
+      `/api/v1/items/${targetId}/tags`,
+      expect.objectContaining({ body: JSON.stringify({ add: [], remove: [tag.id] }) }),
+    ],
+  ]);
 });
 test("a failed tag create sends no add or remove and keeps the editor open", async () => {
   width = 1280;
