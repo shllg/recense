@@ -1289,6 +1289,40 @@ test("Checkbox and RadioGroup keep native form semantics and descriptions", () =
   expect(onChange).toHaveBeenLastCalledWith("unified");
 });
 
+test("RadioGroup onSelect ignores arrow-key moves and fires on tap, Space and Enter", () => {
+  const onSelect = vi.fn();
+  mount(
+    <RadioGroup
+      label="View"
+      value="a"
+      onSelect={onSelect}
+      options={[
+        { value: "a", label: "All" },
+        { value: "b", label: "Reviews" },
+      ]}
+    />,
+  );
+  const b = screen.getByRole("radio", { name: "Reviews" });
+  const a = screen.getByRole("radio", { name: "All" });
+  // An arrow key moves the selection, and the browser then fires a click.
+  fireEvent.keyDown(a, { key: "ArrowDown" });
+  fireEvent.blur(a);
+  fireEvent.click(b);
+  fireEvent.keyUp(b, { key: "ArrowDown" });
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.click(b);
+  expect(onSelect).toHaveBeenLastCalledWith("b");
+  fireEvent.click(a);
+  expect(onSelect).toHaveBeenLastCalledWith("a");
+  fireEvent.keyDown(b, { key: " " });
+  fireEvent.click(b);
+  fireEvent.keyUp(b, { key: " " });
+  expect(onSelect).toHaveBeenCalledTimes(3);
+  fireEvent.keyDown(a, { key: "Enter" });
+  expect(onSelect).toHaveBeenCalledTimes(4);
+  expect(onSelect).toHaveBeenLastCalledWith("a");
+});
+
 test.each([
   ["k7qp2mxd", "K7QP-2MXD"],
   ["oIlO1234", "0110-1234"],

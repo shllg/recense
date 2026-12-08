@@ -74,7 +74,7 @@ export function InboxViewField({
               value={view.key}
               onSelect={choose}
             />
-            <Button asChild variant="ghost" icon={List} className="min-h-[44px] w-full justify-start">
+            <Button asChild variant="ghost" icon={List} className="min-h-[44px] w-full justify-start px-1">
               <Link {...itemsLink}>Open items</Link>
             </Button>
           </Sheet>
@@ -103,7 +103,7 @@ export function InboxViewField({
           maxLength={LIMITS.doneQueryChars}
           value={filter}
           onChange={(event) => updateView({ filter: event.target.value })}
-          className="min-w-0 flex-[1_0_4rem] [&_input]:border-0 [&_input]:bg-transparent [&_input]:px-1 [&_input]:shadow-none [&_input:focus]:shadow-none"
+          className="min-w-0 flex-[1_0_4rem] [&_input]:border-0 [&_input]:bg-transparent [&_input]:px-1 [&_input]:shadow-none [&_input:focus]:shadow-none [&_input[aria-invalid]:focus]:shadow-none"
         />
         {filter && <IconButton label="Clear search" icon={X} size="sm" onClick={clearSearch} />}
         <IconButton asChild label="Open items" icon={List} size="sm">

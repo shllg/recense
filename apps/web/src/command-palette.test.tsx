@@ -461,6 +461,53 @@ test.each(["/", `/r/${ids[0]}`])("the phone More menu opens the palette on %s an
   await waitFor(() => expect(document.activeElement).toBe(more));
 });
 
+test("the phone palette lists Switch the inbox view as enabled and opens the Switch view sheet", async () => {
+  width = 390;
+  mount("/");
+  await screen.findByRole("link", { name: /Review 1/ });
+  fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), { button: 0, ctrlKey: false });
+  const menu = await screen.findByRole("menu", { name: "More" });
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Search reviews and commands" }));
+  const input = within(await screen.findByRole("dialog", { name: "Command palette" })).getByRole<HTMLInputElement>(
+    "combobox",
+    { name: "Search" },
+  );
+  search(input, "Switch the inbox view");
+  const row = await screen.findByRole("option", { name: /^Switch the inbox view/ });
+  expect(row.getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(row);
+  const sheet = await screen.findByRole("dialog", { name: "Switch view" });
+  expect(within(sheet).getByRole("radio", { name: "All", checked: true })).toBeTruthy();
+});
+
+test("the phone view sheet stays open on an arrow key and closes on a tap or Enter", async () => {
+  width = 390;
+  mount("/");
+  await screen.findByRole("link", { name: /Review 1/ });
+  const trigger = screen.getByRole("button", { name: "Switch view, All" });
+  const openSheet = async () => {
+    fireEvent.click(trigger);
+    return within(await screen.findByRole("dialog", { name: "Switch view" }));
+  };
+  const closed = () => waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch view" })).toBeNull());
+  let sheet = await openSheet();
+  const all = sheet.getByRole("radio", { name: "All" });
+  fireEvent.keyDown(all, { key: "ArrowDown" });
+  fireEvent.click(sheet.getByRole("radio", { name: "Reviews" }));
+  fireEvent.keyUp(all, { key: "ArrowDown" });
+  expect(screen.getByRole("dialog", { name: "Switch view" })).toBeTruthy();
+  fireEvent.click(sheet.getByRole("radio", { name: "Reviews" }));
+  await closed();
+  expect(await screen.findByRole("button", { name: "Switch view, Reviews" })).toBeTruthy();
+  sheet = await openSheet();
+  fireEvent.keyDown(sheet.getByRole("radio", { name: "Reviews" }), { key: "Enter" });
+  await closed();
+  sheet = await openSheet();
+  fireEvent.keyDown(sheet.getByRole("radio", { name: "Reviews" }), { key: " " });
+  fireEvent.click(sheet.getByRole("radio", { name: "Reviews" }));
+  await closed();
+});
+
 test("the phone palette Close button dismisses it and returns focus to More", async () => {
   width = 390;
   mount("/");

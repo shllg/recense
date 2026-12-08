@@ -142,7 +142,7 @@ export function Inbox({
       setMenuOpen(true);
       return true;
     },
-    { enabled: shortcutsAvailable, priority: 10 },
+    { enabled: state.views.length > 0, priority: 10 },
   );
   useShortcut(
     "inbox.search",
