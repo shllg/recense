@@ -1,5 +1,5 @@
 import { DoneQuery, ITEM_KINDS, type ItemQueryDefinition, ItemQueryRequest, LIMITS } from "@recense/contract";
-import { type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -21,6 +21,13 @@ type Position = { top: number; row: string; pages: number };
 // Limit automatic recovery to the largest bounded view (10,000 rows).
 const maxRestorePages = Math.ceil(LIMITS.itemQueryMaxItems / LIMITS.itemQueryPage);
 const positions = new WeakMap<QueryClient, Map<string, Position>>();
+
+function pageState(client: QueryClient, queryKey: QueryKey) {
+  if (client.isFetching({ queryKey, exact: true })) return "busy";
+  const state = client.getQueryState(queryKey);
+  if (state?.status !== "error") return "ready";
+  return state.fetchMeta?.fetchMore?.direction === "forward" ? "nextFailed" : "stale";
+}
 
 function BrokenLink() {
   return (
@@ -73,7 +80,9 @@ function ItemSearch({ search, count }: { search?: string; count?: number }) {
 
 function ItemList({ definition, search, href }: { definition: ItemQueryDefinition; search?: string; href: string }) {
   const client = useQueryClient();
-  const query = useInfiniteQuery(itemsQuery(definition, search));
+  const options = itemsQuery(definition, search);
+  const { queryKey } = options;
+  const query = useInfiniteQuery(options);
   const tags = useQuery(tagsQuery());
   const inbox = useQuery(inboxQuery());
   const layout = useLayout();
@@ -84,17 +93,12 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const list = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
   const first = query.data?.pages[0];
-  const missing = query.error instanceof ApiError && query.error.status === 404 && query.error.code === "not_found";
+  const missing = query.data?.pages.some((page) => page.missing);
   const broken = query.error instanceof ApiError && query.error.status === 400;
-  // A 404 drops the loaded rows for good: a later failed refresh must not bring them back.
-  const [dropped, setDropped] = useState<typeof query.data>();
-  if (missing && query.data && dropped !== query.data) setDropped(query.data);
-  else if (dropped && query.status === "success") setDropped(undefined);
-  const gone = missing || (dropped !== undefined && dropped === query.data);
-  const items = gone ? [] : (query.data?.pages.flatMap((page) => page.items) ?? []);
+  const items = missing ? [] : (query.data?.pages.flatMap((page) => page.items) ?? []);
 
-  useWakeTimer([first?.wakeAt], () => void client.invalidateQueries({ queryKey: ["items"] }));
-  const { refetch, fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
+  useWakeTimer([first?.wakeAt], () => void client.invalidateQueries({ queryKey: ["items"] }, { cancelRefetch: false }));
+  const { refetch, fetchNextPage, hasNextPage, isFetching } = query;
   const pages = query.data?.pages.length ?? 0;
   useEffect(() => {
     let lastFocus = -Infinity;
@@ -113,7 +117,8 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
     // Browser Back restores this entry. A new "Back to items" entry starts at its review's origin.
     const saved = store?.get(entryKey ?? "") ?? store?.get(originKey ?? "");
     if (saved && pages < Math.min(saved.pages, maxRestorePages) && hasNextPage) {
-      if (!isFetching && !isFetchNextPageError) void fetchNextPage({ cancelRefetch: false });
+      // On mount the observer can already be expecting a refresh before it subscribes.
+      if (!isFetching && pageState(client, queryKey) === "ready") void fetchNextPage({ cancelRefetch: false });
       return;
     }
     restored.current = true;
@@ -125,7 +130,7 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
           .querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(saved.row)}"]`)
           ?.focus({ preventScroll: true });
     }
-  }, [client, entryKey, originKey, first, pages, hasNextPage, isFetching, isFetchNextPageError, fetchNextPage]);
+  });
   const remember = (row: string) => {
     if (!entryKey) return;
     let store = positions.get(client);
@@ -138,12 +143,29 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   if (broken) return <BrokenLink />;
   const change = (next: ItemQueryDefinition) =>
     navigate({ hash: encodeItemFilters(next), search: true, replace: true, resetScroll: false });
+  function retry() {
+    const state = pageState(client, queryKey);
+    if (state === "busy") return;
+    if (state === "nextFailed") void fetchNextPage({ cancelRefetch: false });
+    else void refetch({ cancelRefetch: false });
+  }
+  async function loadMore() {
+    const state = pageState(client, queryKey);
+    if (state === "busy") return;
+    if (state === "stale") {
+      const refreshed = await refetch({ cancelRefetch: false });
+      if (!refreshed.isSuccess || !refreshed.data.pages.at(-1)?.nextCursor) return;
+      // The observer can switch filters while the refresh is in flight.
+      if (refreshed.data !== client.getQueryData(queryKey) || pageState(client, queryKey) !== "ready") return;
+    }
+    await fetchNextPage({ cancelRefetch: false });
+  }
   const now = Date.now();
   // A failed refetch or "Load more" keeps the rows, the scroll position and the focused row; the failure sits beside them.
   const failure = (
     <div className="space-y-2 py-4">
       <p role="alert">Could not load items.</p>
-      <Button onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetch())}>Retry</Button>
+      <Button onClick={retry}>Retry</Button>
     </div>
   );
   return (
@@ -164,12 +186,12 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
         {definition.limit === null ? "No limit" : `At most ${definition.limit} ${plural(definition.limit, "item")}`}
       </p>
       {/* A new visit discards any pending search. Replacing filters or search keeps the field mounted. */}
-      <ItemSearch key={entryIndex} search={search} count={gone ? 0 : first?.total} />
+      <ItemSearch key={entryIndex} search={search} count={missing ? 0 : first?.total} />
       {query.isPending ? (
         <p role="status">Loading items…</p>
-      ) : query.isError && !missing && !query.data ? (
+      ) : query.isError && !query.data ? (
         failure
-      ) : gone || items.length === 0 ? (
+      ) : items.length === 0 ? (
         <div className="space-y-2 py-4">
           <p>No items match these filters.</p>
           <Button
@@ -181,7 +203,7 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
           >
             Clear filters
           </Button>
-          {query.isError && !missing && failure}
+          {query.isError && failure}
         </div>
       ) : (
         <RowMenuProvider items={items}>
@@ -199,23 +221,9 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
               />
             ))}
           </ul>
-          {query.isError && !missing && failure}
+          {query.isError && failure}
           {hasNextPage && (
-            <Button
-              className="mt-4"
-              loading={isFetching}
-              onClick={() => {
-                // Decide from the live query state, not the last render.
-                const key = itemsQuery(definition, search).queryKey;
-                // A refresh in flight must finish first: appending would use stale pages.
-                if (client.isFetching({ queryKey: key, exact: true }) > 0) return;
-                const state = client.getQueryState(key);
-                // After a failed refresh the loaded pages are stale: refresh them instead of appending.
-                if (state?.status === "error" && state.fetchMeta?.fetchMore?.direction !== "forward")
-                  void refetch({ cancelRefetch: false });
-                else void fetchNextPage({ cancelRefetch: false });
-              }}
-            >
+            <Button className="mt-4" loading={isFetching} onClick={loadMore}>
               Load more
             </Button>
           )}

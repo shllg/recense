@@ -4,6 +4,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
+import { itemsQuery } from "./api/items.ts";
 import { decodeItemFilters } from "./lib/item-filters.ts";
 import { allItems, encodeItemFilters, itemsTagUrl } from "./lib/item-query-url.ts";
 import { Events } from "./test/events.ts";
@@ -14,7 +15,8 @@ const weekend = { id: id(11), name: "weekend" };
 const definition = { ...allItems, where: { field: "tag" as const, op: "is" as const, values: [tag.id] } };
 const url = itemsTagUrl(tag.id);
 const time = "2026-10-10T12:00:00.000Z";
-const cursor = `${Date.parse(time)}.${id(2)}`;
+const cursorFor = (itemId: string) => `${Date.parse(time)}.${itemId}`;
+const cursor = cursorFor(id(2));
 const origin = { id: id(20), name: "Workshop" };
 const row = (n: number) =>
   InboxItem.parse({
@@ -75,10 +77,12 @@ beforeEach(() => {
           { error: { code: status === 404 ? "not_found" : "invalid_request", message: "Unavailable" } },
           { status },
         );
+      const page = body.cursor ? items.slice(2) : items.slice(0, 2);
+      const last = page.at(-1);
       return Response.json({
-        items: body.cursor ? items.slice(2) : items.slice(0, 2),
+        items: page,
         total: items.length,
-        nextCursor: !body.cursor && items.length > 2 ? cursor : null,
+        nextCursor: !body.cursor && page.length < items.length && last ? cursorFor(last.id) : null,
         nextChangeAt,
         serverTime: time,
         machines: [origin],
@@ -679,50 +683,108 @@ test("Load more in the same tick as a refresh does not cancel it or bring a remo
   expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
 });
 
-test("after a failed refresh Load more refreshes instead of appending to the stale pages", async () => {
+test("Retry after a failed Load more leaves a same-tick focus refresh in flight", async () => {
   mount();
   await findRow(1);
-  const base = fetchMock.getMockImplementation();
-  if (!base) throw new Error("Missing fetch");
-  fetchMock.mockImplementation(async (input, init) =>
-    String(input) === "/api/v1/items/query"
-      ? Response.json({ error: { code: "server_error", message: "Unavailable" } }, { status: 500 })
-      : base(input, init),
-  );
+  status = 500;
+  fireEvent.click(button("Load more"));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  status = 200;
+  items = [row(3), row(4), row(5)];
+  requests.length = 0;
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+    fireEvent.click(retry);
+  });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(requests).toEqual([{ definition }]);
+  await findRow(3);
+  expect(screen.queryByRole("link", { name: /Parcel note 1/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Parcel note 5/ })).toBeNull();
+});
+
+test("Back waits for a successful refresh before fetching a remembered page", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  fireEvent.click(await findRow(4));
+  await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
+  // The saved position spans two pages, but only the first page is in cache on return.
+  client.removeQueries({ queryKey: ["items"] });
+  await client.fetchInfiniteQuery(itemsQuery(definition));
+  status = 500;
+  requests.length = 0;
+  act(() => history.back());
+  await screen.findByRole("alert");
+  expect(requests).toEqual([{ definition }]);
+  status = 200;
+  fireEvent.click(button("Retry"));
+  const restored = await findRow(4);
+  expect(document.activeElement).toBe(restored);
+  expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+});
+
+test("after a failed refresh one Load more click refreshes and appends from the new cursor", async () => {
+  mount();
+  await findRow(1);
+  status = 500;
   act(() => window.dispatchEvent(new Event("focus")));
   await screen.findByRole("alert");
-  fetchMock.mockImplementation(base);
+  status = 200;
   items = [row(1), row(3), row(4)];
   requests.length = 0;
   fireEvent.click(button("Load more"));
-  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-  expect(requests).toEqual([{ definition }]);
+  await findRow(4);
+  expect(requests).toEqual([{ definition }, { definition, cursor: cursorFor(id(3)) }]);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
 });
 
-test("rows, then a 404, then a failed refresh never show the old rows again", async () => {
+test("a missing next page keeps the whole list empty across a remount and a failed refresh", async () => {
+  const view = mount();
+  await findRow(1);
+  status = 404;
+  fireEvent.click(button("Load more"));
+  await screen.findByText("No items match these filters.");
+  expect(screen.getByText("0 items")).toBeTruthy();
+  status = 500;
+  act(() => window.dispatchEvent(new Event("focus")));
+  await screen.findByRole("alert");
+  view.unmount();
+  render(<App queryClient={client} history={view.history} />);
+  await screen.findByRole("alert");
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  expect(screen.getByText("No items match these filters.")).toBeTruthy();
+  expect(button("Clear filters")).toBeTruthy();
+  status = 200;
+  items = [row(5)];
+  fireEvent.click(button("Retry"));
+  await findRow(5);
+  expect(screen.getByText("1 item")).toBeTruthy();
+});
+
+test("a 404 followed by a failed refresh before the next render replaces all cached pages", async () => {
   mount();
   await findRow(1);
-  const base = fetchMock.getMockImplementation();
-  if (!base) throw new Error("Missing fetch");
-  const answer = (code: string, status: number) =>
-    fetchMock.mockImplementation(async (input, init) =>
-      String(input) === "/api/v1/items/query"
-        ? Response.json({ error: { code, message: "Unavailable" } }, { status })
-        : base(input, init),
-    );
-  const clock = vi.spyOn(performance, "now").mockReturnValue(5000);
-  try {
-    answer("not_found", 404);
-    act(() => window.dispatchEvent(new Event("focus")));
-    await screen.findByText("No items match these filters.");
-    answer("server_error", 500);
-    clock.mockReturnValue(9000);
-    act(() => window.dispatchEvent(new Event("focus")));
-    await screen.findByRole("alert");
-    expect(screen.queryByRole("link", { name: /Parcel note 1/ })).toBeNull();
-    expect(screen.getByText("No items match these filters.")).toBeTruthy();
-  } finally {
-    clock.mockRestore();
-  }
+  fireEvent.click(button("Load more"));
+  await findRow(4);
+  const query = { queryKey: ["items"] };
+  await act(async () => {
+    status = 404;
+    await client.refetchQueries(query);
+    status = 500;
+    await client.refetchQueries(query);
+  });
+  await screen.findByRole("alert");
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  expect(screen.getByText("0 items")).toBeTruthy();
+  expect(screen.getByText("No items match these filters.")).toBeTruthy();
+  status = 200;
+  items = [row(5), row(6), row(7)];
+  requests.length = 0;
+  fireEvent.click(button("Retry"));
+  await findRow(5);
+  expect(requests).toEqual([{ definition }]);
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
 });
