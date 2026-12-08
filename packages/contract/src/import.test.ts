@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
-import { ImportBundle, importRowCount, MachineRegistration } from "./index.ts";
+import { ImportBundle, importRowCount, LIMITS, MachineRegistration } from "./index.ts";
 
 function bundle() {
   const reviewId = randomUUID(),
@@ -80,6 +80,23 @@ test("bundle strips authority and capability fields while preserving row identit
   });
   const { placements: _placements, changedBlocks: _changedBlocks, ...expected } = input;
   expect(result).toEqual(expected);
+});
+
+test("import accepts optional agent tag names and budgets a name and assignment for each", () => {
+  const legacy = ImportBundle.parse(bundle());
+  expect(legacy).not.toHaveProperty("agentTags");
+  const names = Array.from({ length: LIMITS.agentItemTags }, (_, i) => `Tag ${i}`);
+  const parsed = ImportBundle.parse({ ...legacy, agentTags: names.map((name) => ` ${name} `) });
+  expect(parsed.agentTags).toEqual(names);
+  expect(importRowCount(parsed)).toBe(importRowCount(legacy) + 2 * names.length);
+  for (const agentTags of [
+    [...names, "One more"],
+    [" Straße ", "STRASSE"],
+    ["<invalid>"],
+    [{ name: "Evening", addedBy: "reviewer" }],
+    { add: ["Evening"], addedBy: "reviewer" },
+  ])
+    expect(ImportBundle.safeParse({ ...legacy, agentTags }).success).toBe(false);
 });
 
 test("optional diff image rows count toward the import budget and reference unique diff sides", () => {

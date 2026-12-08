@@ -29,6 +29,18 @@ export async function changeAgentItemTags(
     )
     .get();
   if (!item) throw new ApiError("unknown_review");
+  return writeAgentItemTags(ownerId, q, instanceId, itemId, change, now);
+}
+
+/** The caller has scoped the item to this owner and machine in the same transaction. */
+export async function writeAgentItemTags(
+  ownerId: string,
+  q: Queries,
+  instanceId: string,
+  itemId: string,
+  change: AgentItemTagsChange | null,
+  now: number,
+): Promise<AgentItemTags> {
   if (change?.remove.length) {
     const removed = q
       .select({ id: tags.id })

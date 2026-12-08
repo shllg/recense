@@ -2275,8 +2275,9 @@ lifetimes, which remain unbounded; histories exceeding these import ceilings can
 through this endpoint and stay local (part B reports this). There is no pagination or truncation of reviewer history.
 `importRows` (50000) bounds all inserted rows, including the review, any repo and generated blob
 metadata, revisions, topics, files, agent notes, doc assets, writeups, threads, hub-computed placements and
-changed blocks, comments, Sends and retained deliveries. Potential repo/blob inserts are counted
-conservatively even when already present. An excess is `400 invalid_request` before the writer
+changed blocks, comments, Sends, retained deliveries, tag names and item tag assignments.
+Potential repo, blob and tag name inserts are counted conservatively even when already present.
+An excess is `400 invalid_request` before the writer
 transaction starts. `importRenderedBytes` (1073741824, 1 GiB) counts rendered writeups,
 Markdown blocks and glossary terms, doc metadata, and source lines. It excludes source parts
 and counts each row even when content hashes repeat. Exceeding it stops the import with
@@ -2314,8 +2315,8 @@ builds the job's JSON or parses its content on the main thread. Raw buffers are 
 separately. Each addition checks the remaining budget first; excess stops with `413 too_large`
 and no database rows.
 
-Bundle fields are required arrays (empty where appropriate), except the additive `agentNotes`
-and `diffImages` arrays, which may be omitted by older exports. UUID row ids are kept. All dates
+The bundle's optional arrays are `agentTags`, `agentNotes` and `diffImages`. Other arrays
+are required and may be empty. UUID row ids are kept. All dates
 are ISO UTC strings; nullable fields are explicitly null. Arrays preserve durable insertion order
 for comments, threads and Sends; revisions are complete and ordered by sequence starting at 1.
 Unknown keys, including owner ids, moved-to URLs, content keys, media types, `placements` and
@@ -2324,6 +2325,7 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | Bundle field | Row fields |
 | --- | --- |
 | `review` | `id, originInstanceId, reviewKey: Sha256, repo: {key: Sha256, name} or null, project?: string or null, branch, title, state, approvedRevision: UUID or null, intentReviewId?: UUID or null, createdAt, updatedAt` |
+| `agentTags` | `TagName[]` with at most eight names, each distinct by normalized name key |
 | `revisions` | `id, reviewId, seq, base, head, main, writeupEmpty, createdAt` |
 | `topics` | `id, revisionId` plus `TopicMeta` (optional door and blastRadius) |
 | `files` | `id, revisionId, path, oldPath, role, status, topicSlug, ord, oldBlob, newBlob, renderedBlob, flag, parentDocId, title?, view?: DocView, look?: "recense" \| "custom" \| null, colorScheme?: "light" \| null`; nullable sides, status, topic, flag, parent |
@@ -2335,6 +2337,14 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `comments` | `id, reviewId, threadId, author, body, outcome, sendId, createdAt, updatedAt`; user outcome is null; agent outcome is required and sendId null |
 | `sends` | `id, reviewId, revisionId, kind, mode, instruction, deliveryId, setAsideAt, createdAt`; Go requires mode; Approve has null mode/instruction |
 | `deliveries` | `id, reviewId, leaseUntil, confirmedAt, createdAt` |
+
+A hub advertising `agent-tags` accepts `agentTags`. Attach includes each name the agent
+added, in name-key order. Reviewer contributions stay local. Attach omits the field when the
+item has no agent contributions. If any are present and the hub lacks the feature, attach
+reports “Update the hub and retry.” before marking or sending that item, including on a resend.
+On first import the hub adds each name as an agent contribution and records the importing
+machine as the creator of any new name. A tag limit error rolls back the copy. A skipped
+import preserves the hub's current assignments, including any reviewer removals.
 
 `review.project` is optional and nullable, otherwise 1 through `titleChars` (200) characters.
 The hub keeps it when non-null; null or absent values fall back to `review.repo.name`, except `.git`, or null.
@@ -3228,7 +3238,7 @@ Each check runs inside the transaction.
 
 Tag edits leave the item's `updatedAt`, inbox position, snooze and any agent wait untouched.
 Tags survive new revisions, approval, snooze, retirement, binning and restore. Hard deletion
-removes the item's tag assignments. Attach and import omit tags.
+removes the item's tag assignments. Attach copies agent contributions by name.
 
 Each write emits a `tags` event after commit. Create, rename and delete emit an empty payload
 on the owner's stream. Adding or removing an item's tag emits `{ reviewId }` on both the owner's

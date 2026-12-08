@@ -1,4 +1,4 @@
-import { DIFF_IMAGES_FEATURE, ImportResult, REVIEW_BIN_FEATURE } from "@recense/contract";
+import { AGENT_TAGS_FEATURE, DIFF_IMAGES_FEATURE, ImportResult, REVIEW_BIN_FEATURE } from "@recense/contract";
 import { and, asc, eq } from "drizzle-orm";
 import { reviews } from "../../db/schema.ts";
 import type { Io } from "../../main.ts";
@@ -58,6 +58,7 @@ async function copy(
   const { db, ownerId, instance, blobs } = state;
   const hubHasBin = features.includes(REVIEW_BIN_FEATURE);
   const hubHasImages = features.includes(DIFF_IMAGES_FEATURE);
+  const hubHasAgentTags = features.includes(AGENT_TAGS_FEATURE);
   const candidates = await db.read((q) =>
     q
       .select({ id: reviews.id })
@@ -77,7 +78,7 @@ async function copy(
     let snapshotted = false;
     try {
       const result = await db.transaction(
-        (q) => snapshot(q, ownerId, instance.id, id, movedToUrl, Date.now(), hubHasBin, hubHasImages),
+        (q) => snapshot(q, ownerId, instance.id, id, movedToUrl, Date.now(), hubHasBin, hubHasImages, hubHasAgentTags),
         {
           offThread: true,
         },
@@ -89,6 +90,11 @@ async function copy(
       if (result.kind === "live") {
         failed++;
         io.stderr(`recense: review ${id} has a running wait; run recense attach again when it ends.\n`);
+        continue;
+      }
+      if (result.kind === "unsupportedAgentTags") {
+        failed++;
+        io.stderr(`recense: could not copy review ${id}: Update the hub and retry.\n`);
         continue;
       }
       evidence.newMark = !result.resend;

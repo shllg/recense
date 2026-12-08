@@ -14,7 +14,7 @@ import {
 import { composeRenames, decodeText, type PlaceContext } from "@recense/core";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
-import { changeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
+import { writeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
 import { DuplicateReviewKeyError } from "../../db/repo/reviews.ts";
 import {
   agentNotes,
@@ -532,7 +532,7 @@ async function computePublish(
         };
         await q.insert(revisions).values(revision);
         if (input.tags?.length)
-          await changeAgentItemTags(ownerId, q, instanceId, review.id, { add: input.tags, remove: [] }, Date.now());
+          await writeAgentItemTags(ownerId, q, instanceId, review.id, { add: input.tags, remove: [] }, Date.now());
         for (const topic of input.topics)
           await q.insert(topics).values({
             ownerId,

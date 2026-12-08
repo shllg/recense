@@ -6,6 +6,7 @@ export function importRowCount(bundle: ImportBundle): number {
   let rows =
     1 +
     Number(bundle.review.repo !== null) +
+    2 * (bundle.agentTags?.length ?? 0) +
     bundle.revisions.length +
     bundle.topics.length +
     bundle.files.length +

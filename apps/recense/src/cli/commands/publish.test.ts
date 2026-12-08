@@ -304,7 +304,7 @@ test("source HTML and Markdown publish without look diagnostics", async () => {
   expect(f.stdout).toEqual(["http://127.0.0.1:3636/r/synthetic\n"]);
 });
 
-test("help lists the project option for both publish forms", async () => {
+test("help lists the project and repeatable tag options for both publish forms", async () => {
   const stdout: string[] = [];
   const stderr = vi.fn();
   expect(await run(["--help"], { stdout: (line) => stdout.push(line), stderr, env: {} })).toBe(0);
@@ -313,7 +313,10 @@ test("help lists the project option for both publish forms", async () => {
     .split("\n")
     .filter((line) => line.includes("recense publish"));
   expect(forms).toHaveLength(2);
-  expect(forms.every((line) => line.endsWith("[--project NAME]"))).toBe(true);
+  for (const form of forms) {
+    expect(form).toContain("[--project NAME]");
+    expect(form).toContain("[--tag NAME]...");
+  }
   expect(stderr).not.toHaveBeenCalled();
 });
 
