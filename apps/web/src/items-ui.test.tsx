@@ -2,7 +2,7 @@ import { InboxItem, type ItemQueryRequest } from "@recense/contract";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { itemsQuery } from "./api/items.ts";
 import { decodeItemFilters } from "./lib/item-filters.ts";
@@ -379,6 +379,63 @@ test("a wake scheduled against the server clock refreshes the open list", async 
   expect(requests).toEqual([{ definition }, { definition }]);
 });
 
+async function mountBeforeWake() {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  nextChangeAt = new Date(Date.parse(time) + 60_000).toISOString();
+  mount();
+  await findRow(2);
+  nextChangeAt = null;
+}
+
+function holdNextResponse() {
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  const held = Promise.withResolvers<void>();
+  fetchMock.mockImplementationOnce(async (input, init) => {
+    const response = await base(input, init);
+    await held.promise;
+    return response;
+  });
+  return held.resolve;
+}
+
+test.each(["wake", "focus"])("%s during Load more refreshes both pages from the first page", async (trigger) => {
+  await mountBeforeWake();
+  const release = holdNextResponse();
+  fireEvent.click(button("Load more"));
+  items = [row(5), row(6), row(7)];
+  if (trigger === "wake") await act(() => vi.advanceTimersByTimeAsync(61_000));
+  else act(() => window.dispatchEvent(new Event("focus")));
+  expect(requests).toEqual([{ definition }, { definition, cursor }]);
+
+  release();
+  await findRow(7);
+  expect(requests).toEqual([
+    { definition },
+    { definition, cursor },
+    { definition },
+    { definition, cursor: cursorFor(id(6)) },
+  ]);
+  expect(screen.queryByRole("link", { name: /Parcel note [1-4]/ })).toBeNull();
+  expect(screen.getByText("3 items")).toBeTruthy();
+});
+
+test("wake and focus join a first-page refresh in flight", async () => {
+  await mountBeforeWake();
+  const release = holdNextResponse();
+  items = [row(5)];
+  const refresh = client.refetchQueries({ queryKey: itemsQuery(definition).queryKey, exact: true });
+  act(() => window.dispatchEvent(new Event("focus")));
+  await act(() => vi.advanceTimersByTimeAsync(61_000));
+  release();
+  await act(() => refresh);
+  await findRow(5);
+  expect(requests).toEqual([{ definition }, { definition }]);
+});
+
 test("a tag deletion drops the rows of a negated filter", async () => {
   const where = { ...definition.where, op: "isNot" as const };
   mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
@@ -390,6 +447,23 @@ test("a tag deletion drops the rows of a negated filter", async () => {
   expect(button("Tag is not a removed tag")).toBeTruthy();
   expect(screen.queryByRole("listitem")).toBeNull();
   expect(requests.at(-1)?.definition.where).toEqual(where);
+});
+
+test("a refresh after a tag deletion keeps the machine name and project choices", async () => {
+  const where = { all: [definition.where, { field: "machine" as const, op: "is" as const, values: [origin.id] }] };
+  mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
+  await findRow(1);
+  expect(button("Machine is Workshop")).toBeTruthy();
+  expect(button("Tag is evening")).toBeTruthy();
+  deleted = true;
+  status = 404;
+  act(() => Events.opened.at(-1)?.emit("tags", {}));
+  await screen.findByText("No items match these filters.");
+  expect(button("Tag is a removed tag")).toBeTruthy();
+  expect(button("Machine is Workshop")).toBeTruthy();
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Project" }));
+  expect(await screen.findByRole("button", { name: "Parcel" })).toBeTruthy();
 });
 
 test("Shift+F10 can pin a row that only the Items cache holds", async () => {

@@ -1,5 +1,5 @@
 import { type ItemQueryDefinition, ItemQueryResult } from "@recense/contract";
-import { infiniteQueryOptions } from "@tanstack/react-query";
+import { type InfiniteData, infiniteQueryOptions } from "@tanstack/react-query";
 import { ApiError, post } from "./client.ts";
 
 export const itemsQuery = (definition: ItemQueryDefinition, search?: string) =>
@@ -7,13 +7,23 @@ export const itemsQuery = (definition: ItemQueryDefinition, search?: string) =>
     queryKey: ["items", definition, search],
     gcTime: 30 * 60_000,
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam: cursor, signal }) => {
+    queryFn: async ({ pageParam: cursor, signal, client, queryKey }) => {
       let result: ItemQueryResult;
       try {
         result = await post("/api/v1/items/query", { definition, search, cursor }, ItemQueryResult, signal);
       } catch (error) {
         if (error instanceof ApiError && error.status === 404 && error.code === "not_found") {
-          return { missing: true, items: [], total: 0, nextCursor: null, wakeAt: null, machines: [], projects: [] };
+          const previous = client.getQueryData<InfiniteData<Pick<ItemQueryResult, "machines" | "projects">>>(queryKey);
+          const first = previous?.pages[0];
+          return {
+            missing: true,
+            items: [],
+            total: 0,
+            nextCursor: null,
+            wakeAt: null,
+            machines: first?.machines ?? [],
+            projects: first?.projects ?? [],
+          };
         }
         throw error;
       }

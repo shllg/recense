@@ -2,7 +2,7 @@ import { DoneQuery, ITEM_KINDS, type ItemQueryDefinition, ItemQueryRequest, LIMI
 import { type QueryClient, type QueryKey, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
 import { itemsQuery } from "../api/items.ts";
 import { inboxQuery, tagsQuery } from "../api/queries.ts";
@@ -97,20 +97,34 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const broken = query.error instanceof ApiError && query.error.status === 400;
   const items = missing ? [] : (query.data?.pages.flatMap((page) => page.items) ?? []);
 
-  useWakeTimer([first?.wakeAt], () => void client.invalidateQueries({ queryKey: ["items"] }, { cancelRefetch: false }));
   const { refetch, fetchNextPage, hasNextPage, isFetching } = query;
   const pages = query.data?.pages.length ?? 0;
+  const refresh = useEffectEvent(() => {
+    // Keep the follow-up on this list even if the observer switches filters.
+    const activeList = { queryKey, exact: true, type: "active" } as const;
+    const cached = client.getQueryCache().find(activeList);
+    const refetchPages = () => client.refetchQueries(activeList, { cancelRefetch: false });
+    if (cached?.state.fetchMeta?.fetchMore?.direction === "forward" && cached.promise) {
+      // Start from page one once the append settles, including a failed append.
+      return cached.promise.then(refetchPages, refetchPages);
+    }
+    return refetchPages();
+  });
+  useWakeTimer([first?.wakeAt], () => {
+    void client.invalidateQueries({ queryKey: ["items"], refetchType: "none" });
+    void refresh();
+  });
   useEffect(() => {
     let lastFocus = -Infinity;
     function onFocus() {
       const now = performance.now();
       if (now - lastFocus < 1000) return;
       lastFocus = now;
-      void refetch({ cancelRefetch: false });
+      void refresh();
     }
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [refetch]);
+  }, []);
   useLayoutEffect(() => {
     if (!first || restored.current) return;
     const store = positions.get(client);
