@@ -61,6 +61,34 @@ test("a machine name limit rolls back the imported item, new names and assignmen
   expect(await f.db.read((q) => q.select().from(itemTags).where(eq(itemTags.ownerId, f.ownerId)))).toEqual([]);
 });
 
+test("a held review re-imported at the machine name limit is skipped", async () => {
+  const input = await bundle(f);
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  await f.db.query((q) =>
+    q.insert(tags).values(
+      Array.from({ length: LIMITS.agentMachineTags }, (_, i) => ({
+        ownerId: f.ownerId,
+        name: String(i),
+        nameKey: String(i),
+        createdBy: "agent" as const,
+        createdInstanceId: f.origin,
+      })),
+    ),
+  );
+  const names = () => f.db.read((q) => q.select().from(tags).where(eq(tags.ownerId, f.ownerId)).orderBy(tags.id));
+  const assignments = () => f.db.read((q) => q.select().from(itemTags).where(eq(itemTags.ownerId, f.ownerId)));
+  const before = await snapshot(f);
+  const priorNames = await names();
+  const priorAssignments = await assignments();
+
+  const response = await f.importRequest("/import", { ...input, agentTags: ["Evening", "Weekend"] });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ skipped: true });
+  expect(await snapshot(f)).toEqual(before);
+  expect(await names()).toEqual(priorNames);
+  expect(await assignments()).toEqual(priorAssignments);
+});
+
 test("a binned import keeps its activity time and agent tags, and deletion prevents their return", async () => {
   const input = await bundle(f);
   const review = { ...input.review, binnedAt: new Date(f.deps.now() - 500).toISOString() };
