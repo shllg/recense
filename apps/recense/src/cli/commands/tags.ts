@@ -3,6 +3,7 @@ import type { Io } from "../../main.ts";
 import { itemTagsDirect } from "../direct/index.ts";
 import { escapeReference } from "../escape.ts";
 import { apiRequest, CliError, CliUsageError, printTerminalJson } from "../http.ts";
+import { movedError } from "../moved.ts";
 import { requireAgentTags, tagArgument } from "../tag-options.ts";
 import { resolveTarget } from "../target.ts";
 
@@ -11,16 +12,20 @@ const USAGE = "Usage: recense tags ID [--add NAME]... [--remove NAME]... [--json
 export async function itemTags(stateDir: string, id: string, change: AgentItemTagsChange | null, signal?: AbortSignal) {
   const target = await resolveTarget(stateDir);
   signal?.throwIfAborted();
-  if (target.via === "direct") return itemTagsDirect(stateDir, id, change);
-  requireAgentTags(target.features);
-  const response = await apiRequest(stateDir, target, `/agent/reviews/${id}/tags`, {
-    method: change ? "PATCH" : "GET",
-    body: change ?? undefined,
-    signal,
-  });
-  const result = AgentItemTags.safeParse(response);
-  if (!result.success) throw new CliError("The recense server returned an invalid response.");
-  return result.data;
+  try {
+    if (target.via === "direct") return await itemTagsDirect(stateDir, id, change);
+    requireAgentTags(target.features);
+    const response = await apiRequest(stateDir, target, `/agent/reviews/${id}/tags`, {
+      method: change ? "PATCH" : "GET",
+      body: change ?? undefined,
+      signal,
+    });
+    const result = AgentItemTags.safeParse(response);
+    if (!result.success) throw new CliError("The recense server returned an invalid response.");
+    return result.data;
+  } catch (error) {
+    return movedError(stateDir, error, { reviewId: id });
+  }
 }
 
 export async function tagsCommand(stateDir: string, args: string[], io: Io) {

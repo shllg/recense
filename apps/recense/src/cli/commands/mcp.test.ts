@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { expect, test, vi } from "vitest";
 import { run } from "../../main.ts";
 import { createMcpServer } from "../../mcp/server.ts";
+import { directFixture } from "../direct-test-support.ts";
 import { commandFixture } from "../test-support.ts";
 
 test("mcp rejects options before starting the protocol", async () => {
@@ -115,4 +116,19 @@ test("MCP lists this machine's items without diffs and applies explicit tag chan
   } finally {
     await client.close();
   }
+});
+
+test("MCP update_item_tags on a moved local copy returns the hub and next step as a tool error", async () => {
+  const f = await directFixture();
+  const { reviewId } = await f.publishMoved();
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "synthetic", version: "1.0.0" });
+  await createMcpServer(f.stateDir, f.output().io.stderr).connect(b);
+  await client.connect(a);
+  f.cleanup.push(() => client.close());
+  const result = await client.callTool({ name: "update_item_tags", arguments: { id: reviewId, add: ["Evening"] } });
+  expect(result).toEqual({
+    isError: true,
+    content: [{ type: "text", text: "recense: This review moved to https://hub.example. Attach again.\n" }],
+  });
 });

@@ -2,16 +2,16 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AGENT_TAGS_FEATURE, AgentReviewList, LIMITS, PublishManifest, PublishResponse } from "@recense/contract";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { expect, test, vi } from "vitest";
-import { itemTags, reviews, tags } from "../../db/schema.ts";
+import { itemTags, tags } from "../../db/schema.ts";
 import { run } from "../../main.ts";
 import { directFixture } from "../direct-test-support.ts";
 import * as roots from "../publish/root.ts";
 import { commandFixture, provenTestServer } from "../test-support.ts";
 import { publishCommand } from "./publish.ts";
 
-test.each(["direct", "http"])("publish, ls and tags share item contributions over %s", async (mode) => {
+async function tagFixture(mode: string) {
   const f = await directFixture();
   if (mode === "http") {
     const server = await f.reviewer();
@@ -22,6 +22,11 @@ test.each(["direct", "http"])("publish, ls and tags share item contributions ove
       return proof(url, init) ?? server.app.request(String(url), { ...init, headers });
     });
   }
+  return f;
+}
+
+test.each(["direct", "http"])("publish, ls and tags share item contributions over %s", async (mode) => {
+  const f = await tagFixture(mode);
   await writeFile(join(f.source, "report.md"), "# Synthetic report\n");
   const out = f.output();
   await publishCommand(
@@ -76,24 +81,20 @@ test.each(["direct", "http"])("publish, ls and tags share item contributions ove
   expect(await cli("tags", id)).toEqual(["later\tagent\n", "Sun\tagent\n", "Weekend\tagent\n"]);
 });
 
-test("direct mode refuses a tag change on a moved local copy", async () => {
-  const f = await directFixture();
-  const { result } = await f.publish();
-  const { db, ownerId } = await f.reviewer();
-  await db.query((q) =>
-    q
-      .update(reviews)
-      .set({ movedToUrl: `https://hub.example/r/${result.reviewId}` })
-      .where(and(eq(reviews.ownerId, ownerId), eq(reviews.id, result.reviewId))),
-  );
-  const out = f.output();
-  expect(await run(["tags", result.reviewId, "--add", "Evening"], out.io)).toBe(1);
-  expect(out.stderr).toEqual(["recense: review_moved\n"]);
-  expect(out.stdout).toEqual([]);
-  expect(await run(["tags", result.reviewId, "--json"], out.io)).toBe(0);
-  expect(out.stdout).toEqual(['{"tags":[]}\n']);
-  expect(await db.read((q) => q.select().from(tags).where(eq(tags.ownerId, ownerId)))).toEqual([]);
-});
+test.each(["direct", "http"])(
+  "a tag change on a moved local copy names the hub and next step over %s",
+  async (mode) => {
+    const f = await tagFixture(mode);
+    const { reviewId, db, ownerId } = await f.publishMoved();
+    const out = f.output();
+    expect(await run(["tags", reviewId, "--add", "Evening"], out.io)).toBe(1);
+    expect(out.stderr).toEqual(["recense: This review moved to https://hub.example. Attach again.\n"]);
+    expect(out.stdout).toEqual([]);
+    expect(await run(["tags", reviewId, "--json"], out.io)).toBe(0);
+    expect(out.stdout).toEqual(['{"tags":[]}\n']);
+    expect(await db.read((q) => q.select().from(tags).where(eq(tags.ownerId, ownerId)))).toEqual([]);
+  },
+);
 
 test("older servers receive only capability probes from tagged publish, filtered ls and tags", async () => {
   const f = await commandFixture();
@@ -121,23 +122,23 @@ test("invalid tag flags, duplicate filters and excessive distinct publish tags f
   const nine = Array.from({ length: LIMITS.agentItemTags + 1 }, (_, i) => ["--tag", String(i)]).flat();
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
-  for (const [args, message] of [
-    [["publish", "--manifest", f.manifest, "--key", "test", ...nine], /8 distinct tags/],
-    [["publish", "report.md", "--tag", "bad\n/"], /--tag/],
-    [["publish", "report.md", "--tag"], /usage: recense publish/],
-    [["publish", "report.md", "--tag", "--new"], /usage: recense publish/],
-    [["ls", "--tag"], /Usage: recense ls/],
-    [["ls", "--tag", "--json"], /Usage: recense ls/],
-    [["ls", "--tag", "ok", "--tag", "again"], /Usage/],
-    [["tags", randomUUID(), "--add"], /Usage: recense tags/],
-    [["tags", randomUUID(), "--add", "--json"], /Usage: recense tags/],
-    [["tags", randomUUID(), "--remove"], /Usage: recense tags/],
-    [["tags", randomUUID(), "--remove", "--json"], /Usage: recense tags/],
-    [["tags", randomUUID(), "--add", "bad/"], /--add/],
-    [["tags", randomUUID(), "--add", " A ", "--remove", "a"], /only once/],
+  for (const [args, exitCode, message] of [
+    [["publish", "--manifest", f.manifest, "--key", "test", ...nine], 1, /8 distinct tags/],
+    [["publish", "report.md", "--tag", "bad\n/"], 1, /--tag/],
+    [["publish", "report.md", "--tag"], 1, /usage: recense publish/],
+    [["publish", "report.md", "--tag", "--new"], 1, /usage: recense publish/],
+    [["ls", "--tag"], 2, /Usage: recense ls/],
+    [["ls", "--tag", "--json"], 2, /Usage: recense ls/],
+    [["ls", "--tag", "ok", "--tag", "again"], 2, /Usage/],
+    [["tags", randomUUID(), "--add"], 2, /Usage: recense tags/],
+    [["tags", randomUUID(), "--add", "--json"], 2, /Usage: recense tags/],
+    [["tags", randomUUID(), "--remove"], 2, /Usage: recense tags/],
+    [["tags", randomUUID(), "--remove", "--json"], 2, /Usage: recense tags/],
+    [["tags", randomUUID(), "--add", "bad/"], 2, /--add/],
+    [["tags", randomUUID(), "--add", " A ", "--remove", "a"], 2, /only once/],
   ] as const) {
     const out = f.output();
-    expect(await run([...args], out.io)).not.toBe(0);
+    expect(await run([...args], out.io), args.join(" ")).toBe(exitCode);
     expect(out.stderr).toHaveLength(1);
     expect(out.stderr[0]?.trimEnd().split("\n")).toHaveLength(1);
     expect(out.stderr[0]).toMatch(message);

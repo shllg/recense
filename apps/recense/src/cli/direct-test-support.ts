@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PublishResponse } from "@recense/contract";
+import { and, eq } from "drizzle-orm";
 import { onTestFinished, vi } from "vitest";
-import { devices, owners } from "../db/schema.ts";
+import { devices, owners, reviews } from "../db/schema.ts";
 import type { Io } from "../main.ts";
 import { createApp } from "../server/app.ts";
 import { createToken, SESSION_MS } from "../server/auth/tokens.ts";
@@ -94,5 +95,16 @@ export async function directFixture() {
       });
     return { ...state, ownerId: owner.id, app, request, headers };
   }
-  return { dir, stateDir, configDir, source, manifest, output, publish, reviewer, cleanup };
+  async function publishMoved() {
+    const { reviewId } = (await publish()).result;
+    const { db, ownerId } = await reviewer();
+    await db.query((q) =>
+      q
+        .update(reviews)
+        .set({ movedToUrl: `https://hub.example/r/${reviewId}` })
+        .where(and(eq(reviews.ownerId, ownerId), eq(reviews.id, reviewId))),
+    );
+    return { reviewId, db, ownerId };
+  }
+  return { dir, stateDir, configDir, source, manifest, output, publish, reviewer, publishMoved, cleanup };
 }

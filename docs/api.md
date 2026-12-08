@@ -3550,7 +3550,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `itemQueryValues` | 32 distinct values per condition |
 | `itemQueryPage` | 100 items per response page |
 | `itemQueryMaxItems` | 10000 items for a numeric definition limit |
-| `itemQueryRequestBytes` | 16384 bytes per item query request |
+| `itemQueryRequestBytes` | 16384 bytes per `POST /api/v1/items/query` or `PATCH /api/v1/agent/reviews/:id/tags` request |
 | `binItems` | 200 reviews returned in the bin list |
 | `importRevisions` | 1000 revisions per import |
 | `importThreads` | 1000 threads per import |
