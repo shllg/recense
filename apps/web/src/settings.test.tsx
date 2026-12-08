@@ -1,8 +1,11 @@
 import {
   type BinView,
+  BUILT_IN_VIEWS,
   type DoneItem,
   type DoneView,
   type HoursSetting,
+  type ItemView,
+  type ItemViewPreferences,
   KeysSetting,
   type LimitSetting,
   type SettingsView,
@@ -32,6 +35,14 @@ import { customTheme } from "./test/themes.ts";
 let doneResponse: (params: URLSearchParams) => DoneView | Promise<Response>;
 let themeResponse: ThemeList | Promise<Response>;
 let tags: TagView[];
+let views: ItemView[];
+const evening: ItemView = {
+  ...BUILT_IN_VIEWS[0],
+  key: "77777777-7777-4777-8777-000000000030",
+  name: "Evening",
+  builtIn: false,
+  revision: 1,
+};
 let tagGate: Promise<void> | null = null;
 
 beforeEach(() => {
@@ -39,6 +50,7 @@ beforeEach(() => {
   setThemePick("system");
   themeResponse = { themes: [], folderError: false };
   tags = [];
+  views = [...BUILT_IN_VIEWS];
   doneResponse = () => ({ items: [], total: 0, more: false, machines: [], projects: [] });
 });
 
@@ -205,6 +217,29 @@ function setup(
     serverTime: "2026-11-04T10:00:00.000Z",
   };
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/v1/views" && init?.method !== "POST") return Response.json({ views });
+    if (path === "/api/v1/views" && init?.method === "POST") {
+      const created = { ...evening, ...JSON.parse(String(init.body)), key: crypto.randomUUID() };
+      views = [...views, created];
+      return Response.json(created, { status: 201 });
+    }
+    if (path === "/api/v1/view-preferences" && init?.method === "PUT") {
+      const { order, hidden } = JSON.parse(String(init.body)) as ItemViewPreferences;
+      views = order.flatMap((key) =>
+        views.filter((view) => view.key === key).map((view) => ({ ...view, hidden: hidden.includes(key) })),
+      );
+      return Response.json({ views });
+    }
+    if (path === `/api/v1/views/${evening.key}` && init?.method === "DELETE") {
+      views = views.filter((view) => view.key !== evening.key);
+      return new Response(null, { status: 204 });
+    }
+    if (path === `/api/v1/views/${evening.key}` && init?.method === "PATCH") {
+      return Response.json(
+        { error: { code: "invalid_state", message: "A view with this name exists." } },
+        { status: 409 },
+      );
+    }
     if (path === "/api/v1/tags") return Response.json({ tags });
     const tag = tags.find((tag) => path === `/api/v1/tags/${tag.id}`);
     if (tag && tagGate && (init?.method === "PATCH" || init?.method === "DELETE")) {
@@ -1205,4 +1240,162 @@ test("refused theme names and reasons render only as text", async () => {
   expect(await screen.findByText("<img src=x onerror=alert(1)>")).toBeTruthy();
   expect(screen.getByText("<script>alert(1)</script>")).toBeTruthy();
   expect(document.querySelector("main img, main script")).toBeNull();
+});
+
+async function openViewMenu(name: string) {
+  const trigger = await screen.findByRole("button", { name: `Actions for view “${name}”` });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  return within(await screen.findByRole("menu"));
+}
+async function viewAction(name: string, action: string) {
+  fireEvent.click((await openViewMenu(name)).getByRole("menuitem", { name: action }));
+}
+
+test.each([
+  ["All", ["Move up", "Move down", "Hide view", "Duplicate view…"]],
+  [
+    "Evening",
+    ["Move up", "Move down", "Hide view", "Duplicate view…", "Edit filters…", "Rename view…", "Delete view…"],
+  ],
+  ["Future", ["Move up", "Move down", "Show view", "Rename view…", "Delete view…"]],
+] as const)("Settings offers the supported row actions for %s", async (name, labels) => {
+  views.push(evening, {
+    ...evening,
+    key: crypto.randomUUID(),
+    name: "Future",
+    hidden: true,
+    definition: { version: 2 },
+  });
+  setup();
+  const menu = await openViewMenu(name);
+  expect(menu.getAllByRole("menuitem").map((el) => el.textContent)).toEqual(labels);
+  if (name === "Evening")
+    expect(menu.getByRole("menuitem", { name: "Edit filters…" }).getAttribute("href")).toBe(
+      `/items?items=${evening.key}`,
+    );
+  if (name === "All") expect(menu.getByRole("menuitem", { name: "Move up" }).hasAttribute("data-disabled")).toBe(true);
+  if (name === "Future")
+    expect(menu.getByRole("menuitem", { name: "Move down" }).hasAttribute("data-disabled")).toBe(true);
+});
+
+test("Settings moves and hides a view with the complete order and hidden list", async () => {
+  views = [BUILT_IN_VIEWS[0], BUILT_IN_VIEWS[1], evening, { ...BUILT_IN_VIEWS[2], hidden: true }];
+  const { fetcher } = setup();
+  const region = within(await screen.findByRole("region", { name: "Views" }));
+  await viewAction("Evening", "Move up");
+  const order = ["all", evening.key, "reviews", "pubs"];
+  const puts = () =>
+    fetcher.mock.calls
+      .filter(([path, init]) => path === "/api/v1/view-preferences" && init?.method === "PUT")
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  await waitFor(() =>
+    expect(region.getAllByRole("listitem").map((row) => row.querySelector("bdi")?.textContent)).toEqual([
+      "All",
+      "Evening",
+      "Reviews",
+      "Pubs",
+    ]),
+  );
+  expect(puts()).toEqual([{ order, hidden: ["pubs"] }]);
+  await viewAction("Evening", "Hide view");
+  await waitFor(() => expect(region.getAllByText("Hidden")).toHaveLength(2));
+  expect(puts().at(-1)).toEqual({ order, hidden: ["pubs", evening.key] });
+});
+
+test("a failed preference change keeps the server order and shows a danger toast", async () => {
+  views.push(evening);
+  const { fetcher } = setup();
+  const menu = await openViewMenu("Evening");
+  fetcher.mockResolvedValueOnce(Response.error());
+  fireEvent.click(menu.getByRole("menuitem", { name: "Move up" }));
+  await screen.findByText("Could not change views.");
+  const region = within(screen.getByRole("region", { name: "Views" }));
+  expect(region.getAllByRole("listitem").at(-1)?.textContent).toContain("Evening");
+});
+
+test("renaming a saved view keeps the taken name for correction", async () => {
+  views.push(evening);
+  setup();
+  await viewAction("Evening", "Rename view…");
+  const input = await screen.findByRole<HTMLInputElement>("textbox", { name: "View name" });
+  expect(input.value).toBe("Evening");
+  fireEvent.change(input, { target: { value: "All" } });
+  fireEvent.click(screen.getByRole("button", { name: "Rename view" }));
+  await screen.findByText("A view with this name exists.");
+  expect(input.value).toBe("All");
+});
+
+test("deleting the selected view focuses Cancel and switches this browser to All after confirmation", async () => {
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  setup();
+  await viewAction("Evening", "Delete view…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: 'Delete "Evening"?' }));
+  expect(dialog.getByText("Your items and tags stay in the inbox.")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Cancel" })));
+  expect(localStorage.getItem("recense:inbox-view")).toBe(evening.key);
+  fireEvent.click(dialog.getByRole("button", { name: "Delete view" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.queryByRole("button", { name: "Actions for view “Evening”" })).toBeNull();
+  expect(localStorage.getItem("recense:inbox-view")).toBe("all");
+});
+
+test("duplicating Reviews retains the stored waiting rule and leaves the inbox pick alone", async () => {
+  localStorage.setItem("recense:inbox-view", "pubs");
+  const { fetcher } = setup();
+  await viewAction("Reviews", "Duplicate view…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Duplicate view" }));
+  expect(dialog.getByRole("listitem").textContent).toBe("(Kind is Review or Agent waiting)");
+  expect(dialog.getByText("Recently updated · No limit")).toBeTruthy();
+  expect(dialog.getByRole<HTMLInputElement>("textbox", { name: "View name" }).value).toBe("Reviews copy");
+  fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+  await screen.findByRole("button", { name: "Actions for view “Reviews copy”" });
+  const call = fetcher.mock.calls.find(([path, init]) => path === "/api/v1/views" && init?.method === "POST");
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+    name: "Reviews copy",
+    definition: BUILT_IN_VIEWS[1].definition,
+  });
+  expect(localStorage.getItem("recense:inbox-view")).toBe("pubs");
+});
+
+test.each(["A view with this name exists.", "You can save at most 50 views. Delete one first."])(
+  "the save dialog preserves the name on %s",
+  async (message) => {
+    const { fetcher } = setup();
+    await viewAction("All", "Duplicate view…");
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Duplicate view" }));
+    expect(dialog.getByText("All items")).toBeTruthy();
+    const field = dialog.getByRole<HTMLInputElement>("textbox", { name: "View name" });
+    fireEvent.change(field, { target: { value: "Evening" } });
+    fetcher.mockResolvedValueOnce(Response.json({ error: { code: "invalid_state", message } }, { status: 409 }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+    await dialog.findByText(message);
+    expect(field.value).toBe("Evening");
+  },
+);
+
+test.each([
+  [["Evening"], "This tag is used by 1 view. Evening will need new filters."],
+  [["Evening", "Evening exports"], "This tag is used by 2 views. Evening and Evening exports will need new filters."],
+  [["Morning", "Midday", "Evening"], "This tag is used by 3 views. Morning, Midday and Evening will need new filters."],
+] as const)("tag deletion names the affected views %j", async (names, warning) => {
+  const tag = { id: crypto.randomUUID(), name: "Dusk", items: 4, createdBy: "reviewer" as const };
+  tags = [tag];
+  for (const name of names) {
+    views.push({
+      ...evening,
+      key: crypto.randomUUID(),
+      name,
+      definition: {
+        ...BUILT_IN_VIEWS[0].definition,
+        where: { not: { any: [{ field: "tag", op: "isNot", values: [tag.id] }] } },
+      },
+    });
+  }
+  setup();
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for tag “Dusk”" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete tag…" }));
+  const dialog = within(await screen.findByRole("alertdialog", { name: 'Delete tag "Dusk"?' }));
+  expect(dialog.getByText("4 items lose this tag.")).toBeTruthy();
+  expect(dialog.getByText(warning)).toBeTruthy();
 });

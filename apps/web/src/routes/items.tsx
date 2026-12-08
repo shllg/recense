@@ -101,6 +101,21 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
   const originKey = useLocation({ select: (location) => location.state.itemsOriginKey });
   const list = useRef<HTMLDivElement>(null);
   const restoreDone = useRef(false);
+  const itemsFocus = useLocation({ select: (location) => location.state.itemsFocus });
+  useLayoutEffect(() => {
+    if (!itemsFocus || !list.current || restoreDone.current) return;
+    const chip =
+      itemsFocus === "condition" && list.current.querySelector<HTMLButtonElement>("[data-editable-condition]");
+    (chip || list.current.querySelector<HTMLButtonElement>("[data-add-filter]"))?.focus();
+    restoreDone.current = true;
+    void navigate({
+      replace: true,
+      resetScroll: false,
+      search: true,
+      hash: true,
+      state: ({ itemsFocus: _consumed, ...state }) => state,
+    });
+  }, [itemsFocus, navigate]);
   const first = query.data?.pages[0];
   const missing = query.data?.pages.some((page) => page.missing);
   const broken = query.error instanceof ApiError && query.error.status === 400;

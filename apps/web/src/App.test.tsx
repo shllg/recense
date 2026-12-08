@@ -2617,13 +2617,14 @@ test("the legacy publish choice opens the page on Pubs and choosing All persists
   expect(await screen.findByRole("link", { name: /Synthetic review/ })).toBeTruthy();
 });
 
-test("a missing view shows All even with a legacy kind", async () => {
+test("a missing view stays unavailable even with a legacy kind", async () => {
   localStorage.setItem("recense:inbox-view", "missing");
   localStorage.setItem("recense:inbox-kind", "publish");
   withInbox([item, secondItem]);
   mount();
-  expect(await screen.findByRole("button", { name: "Switch view, All" })).toBeTruthy();
-  expect(await screen.findByRole("link", { name: /Synthetic review/ })).toBeTruthy();
+  await screen.findByText("This view is unavailable.");
+  expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
+  expect(localStorage.getItem("recense:inbox-view")).toBe("missing");
 });
 
 test("an empty inbox offers a way back from an empty view", async () => {

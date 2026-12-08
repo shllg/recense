@@ -10,7 +10,6 @@ import {
   filterLabel,
   filterValues,
   type ItemCondition,
-  type LabelPart,
   pickerChoices,
   toggleValue,
   valueCondition,
@@ -24,6 +23,7 @@ import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { useToast } from "../ui/Toast.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 import { ConditionPanel, FilterPanel, operators, type PanelAnchor, SortPanel } from "./FilterPanel.tsx";
+import { describeLabel } from "./filter-label.tsx";
 
 function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
   const rect = opener.getBoundingClientRect();
@@ -37,17 +37,6 @@ function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
 
 type Panel = PanelAnchor &
   ({ kind: "sort" } | { kind: "add"; field: EditableField } | { kind: "edit" | "menu"; index: number });
-
-function describeLabel(parts: LabelPart[]) {
-  return {
-    text: parts.map((part) => (typeof part === "string" ? part : part.value)).join(""),
-    content: parts.map((part, index) => {
-      if (typeof part === "string") return part;
-      // biome-ignore lint/suspicious/noArrayIndexKey: Names may repeat in a composed label.
-      return <bdi key={index}>{part.value}</bdi>;
-    }),
-  };
-}
 
 export function ItemFilters({
   definition,
@@ -150,6 +139,7 @@ export function ItemFilters({
                   variant="ghost"
                   iconRight={ChevronDown}
                   data-item-chip={index}
+                  data-editable-condition={("field" in node && node.field !== "waiting") || undefined}
                   aria-label={label.text}
                   aria-haspopup={form ? "dialog" : "menu"}
                   aria-expanded={!!panel && "index" in panel && panel.index === index}
@@ -195,7 +185,7 @@ export function ItemFilters({
           align="left"
           triggerRef={add}
           trigger={
-            <Button size="sm" icon={Plus}>
+            <Button size="sm" icon={Plus} data-add-filter>
               Add filter
             </Button>
           }

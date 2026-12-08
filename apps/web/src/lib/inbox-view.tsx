@@ -5,7 +5,7 @@ import {
   type ItemView,
   isRunnableDefinition,
 } from "@recense/contract";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   createContext,
   type ReactNode,
@@ -16,8 +16,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { viewsQuery } from "../api/queries.ts";
-import { matchesItemQuery } from "./item-views.ts";
+import { itemsQuery } from "../api/items.ts";
+import { tagsQuery, viewsQuery } from "../api/queries.ts";
+import { matchesItemQuery, referencesTag } from "./item-views.ts";
+import { useWakeTimer } from "./wake-timer.ts";
 
 const storageKey = "recense:inbox-view";
 export function readInboxViewKey() {
@@ -87,7 +89,7 @@ export function InboxViewProvider({ children }: { children: ReactNode }) {
   return <InboxViewContext.Provider value={store}>{children}</InboxViewContext.Provider>;
 }
 
-function useInboxViewStore() {
+export function useInboxViewStore() {
   const store = useContext(InboxViewContext);
   if (!store) throw new Error("Missing inbox view provider");
   return store;
@@ -99,14 +101,37 @@ export function useInboxView() {
   useLayoutEffect(() => store.syncStoredView(), [store]);
   const query = useQuery(viewsQuery());
   const views: readonly ItemView[] = query.data?.views ?? BUILT_IN_VIEWS;
-  const view: ItemView = views.find(({ key }) => key === state.viewKey) ?? BUILT_IN_VIEWS[0];
-  const { definition } = view;
+  const view = views.find(({ key }) => key === state.viewKey);
+  const definition = view?.definition;
   const matches =
-    view.key === "all"
-      ? undefined
-      : (item: InboxItem) => isRunnableDefinition(definition) && matchesItemQuery(item, definition.where);
+    view?.builtIn && view.key !== "all" && definition && isRunnableDefinition(definition)
+      ? (item: InboxItem) => matchesItemQuery(item, definition.where)
+      : undefined;
   const search = ItemQueryRequest.shape.search.safeParse(state.filter.trim() || undefined);
-  return { ...state, views, view, matches, search, updateView: store.update };
+  return { ...state, views, view, matches, search, viewsQuery: query, updateView: store.update };
+}
+
+export function useSavedInboxItems(view: ItemView | undefined, search?: string) {
+  const definition = view && !view.builtIn && isRunnableDefinition(view.definition) ? view.definition : undefined;
+  const tags = useQuery({ ...tagsQuery(), enabled: !!definition });
+  const tagIds = definition && tags.data && new Set(tags.data.tags.map(({ id }) => id));
+  const missingTag = !!tagIds && referencesTag(definition?.where, (id) => !tagIds.has(id));
+  // Built-ins and unresolved views have no Items query to observe or keep in cache.
+  const query = useInfiniteQuery(
+    definition
+      ? { ...itemsQuery(definition, search), enabled: !missingTag }
+      : {
+          queryKey: ["inactive-saved-inbox"],
+          queryFn: skipToken,
+          initialPageParam: undefined,
+          getNextPageParam: () => undefined,
+        },
+  );
+  const pages = definition && !missingTag ? query.data?.pages : undefined;
+  const missing = pages?.some((page) => page.missing);
+  const rows = !missing && pages ? pages.flatMap((page) => page.items) : [];
+  useWakeTimer([pages?.[0]?.wakeAt], () => void query.refetch());
+  return { rows, missingTag, query, hasMore: !missing && !missingTag && !!definition && query.hasNextPage };
 }
 
 export function useInboxScroll(surface: InboxSurface, scroller: () => HTMLElement | null | undefined, ready: boolean) {

@@ -1,9 +1,13 @@
 import {
   APPROVED_ACTIVE_HOURS,
   APPROVED_ACTIVE_LIMIT,
+  type CreateItemViewRequest,
   InboxGroup,
   type InboxItem,
   type ItemTagsChange,
+  ItemView,
+  ItemViewList,
+  type ItemViewPreferences,
   placePin,
   type RetireRequest,
   type ReviewPinPlaceRequest,
@@ -12,6 +16,7 @@ import {
   type SettingsView,
   type SnoozeRequest,
   TagIdentity,
+  type UpdateItemViewRequest,
   type ViewedRequest,
 } from "@recense/contract";
 import { type MutationFilters, type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -30,7 +35,7 @@ import { cancelFirstItemsRead, refreshQueries } from "../lib/query-refresh.ts";
 import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
 import { viewedTargets } from "../lib/viewed-targets.ts";
-import { ApiError, change, patch, post } from "./client.ts";
+import { ApiError, change, patch, post, put } from "./client.ts";
 import { type InboxData, serverNow } from "./queries.ts";
 
 function applyViewed(view: RevisionView, body: ViewedRequest): RevisionView {
@@ -327,6 +332,32 @@ export function useReviewMutation(reviewId: string, key?: string) {
 export function removeReviewQueries(client: QueryClient, reviewId: string) {
   client.removeQueries({ queryKey: ["review", reviewId] });
   client.removeQueries({ queryKey: ["revision", reviewId] });
+}
+
+function useViewMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: async () => {
+      await client.cancelQueries({ queryKey: ["views"] });
+      await client.invalidateQueries({ queryKey: ["views"] });
+    },
+  });
+}
+
+export function useCreateView() {
+  return useViewMutation((body: CreateItemViewRequest) => post("/api/v1/views", body, ItemView));
+}
+export function useUpdateView() {
+  return useViewMutation(({ id, ...body }: UpdateItemViewRequest & { id: string }) =>
+    patch(`/api/v1/views/${encodeURIComponent(id)}`, body, ItemView),
+  );
+}
+export function useDeleteView() {
+  return useViewMutation((id: string) => change(`/api/v1/views/${encodeURIComponent(id)}`, "DELETE"));
+}
+export function useSetViewPreferences() {
+  return useViewMutation((body: ItemViewPreferences) => put("/api/v1/view-preferences", body, ItemViewList));
 }
 
 function useTagMutation<T, R>(mutationFn: (input: T) => Promise<R>, itemId?: string) {

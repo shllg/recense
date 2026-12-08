@@ -1,4 +1,4 @@
-import { BUILT_IN_VIEWS, InboxItem, type ItemQueryRequest } from "@recense/contract";
+import { BUILT_IN_VIEWS, InboxItem, type ItemQueryRequest, type ItemView } from "@recense/contract";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -43,6 +43,8 @@ const row = (n: number) =>
     kind: "review",
     tags: [tag],
   });
+const evening: ItemView = { key: id(30), name: "Evening", definition, builtIn: false, hidden: false, revision: 1 };
+let views: ItemView[];
 let client: QueryClient;
 let requests: ItemQueryRequest[];
 let items: InboxItem[];
@@ -53,6 +55,8 @@ let deleted: boolean;
 let nextChangeAt: string | null;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 beforeEach(() => {
+  vi.stubGlobal("localStorage", new Storage());
+  views = [...BUILT_IN_VIEWS];
   width = 1280;
   status = 200;
   deleted = false;
@@ -71,7 +75,7 @@ beforeEach(() => {
   }));
   fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = String(input);
-    if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
+    if (path === "/api/v1/views") return Response.json({ views });
     if (path === "/api/v1/items/query") {
       const body = JSON.parse(String(init?.body)) as ItemQueryRequest;
       requests.push(body);
@@ -1034,3 +1038,178 @@ test("a 404 followed by a failed refresh before the next render replaces all cac
   expect(requests).toEqual([{ definition }]);
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
 });
+
+test.each([1280, 390])(
+  "at %i px the inbox menu follows the visible order and edits without changing the pick",
+  async (pixels) => {
+    width = pixels;
+    views = [evening, BUILT_IN_VIEWS[1], { ...BUILT_IN_VIEWS[0], hidden: true }, BUILT_IN_VIEWS[2]];
+    const { history } = mount("/");
+    await findRow(8);
+    const phone = width === 390;
+    const open = async (name: string) => {
+      const trigger = await screen.findByRole("button", { name: `Switch view, ${name}` });
+      if (phone) fireEvent.click(trigger);
+      else fireEvent.keyDown(trigger, { key: "ArrowDown" });
+      return within(await screen.findByRole(phone ? "dialog" : "menu"));
+    };
+    const menu = await open("All");
+    const radios = phone ? "radio" : "menuitemradio";
+    const actions = phone ? "link" : "menuitem";
+    expect(menu.getAllByRole(radios).map((el) => (phone ? el.closest("label")?.textContent : el.textContent))).toEqual([
+      "Evening",
+      "Reviews",
+      "Pubs",
+    ]);
+    expect(menu.getAllByRole(actions).map((el) => el.textContent)).toEqual([
+      "Open items",
+      "New view…",
+      "Manage views…",
+    ]);
+    fireEvent.click(menu.getByRole(radios, { name: "Evening" }));
+    await findRow(1);
+    const saved = await open("Evening");
+    expect(saved.getAllByRole(actions).map((el) => el.textContent)).toEqual([
+      "Open items",
+      "Edit view…",
+      "New view…",
+      "Manage views…",
+    ]);
+    expect(saved.getByRole(actions, { name: "Manage views…" }).getAttribute("href")).toBe("/settings#views");
+    fireEvent.click(saved.getByRole(actions, { name: "Edit view…" }));
+    const chip = await screen.findByRole("button", { name: "Tag is evening" });
+    await waitFor(() => expect(document.activeElement).toBe(chip));
+    expect(history.location.href).toBe(`/items?items=${evening.key}`);
+    expect(history.location.state.itemsFocus).toBeUndefined();
+    expect(localStorage.getItem("recense:inbox-view")).toBe(evening.key);
+  },
+);
+
+test("New view opens a blank draft with Add filter focused", async () => {
+  localStorage.setItem("recense:inbox-view", "reviews");
+  const { history } = mount("/");
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Switch view, Reviews" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New view…" }));
+  const add = await screen.findByRole("button", { name: "Add filter" });
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  expect(history.location.href).toBe("/items");
+  expect(localStorage.getItem("recense:inbox-view")).toBe("reviews");
+});
+
+test("the saved inbox pages in server order, counts visible rows and refreshes its limit on a views event", async () => {
+  localStorage.setItem("recense:inbox-view", evening.key);
+  views.push(evening);
+  items = [{ ...row(4), agentWaiting: true }, row(3), row(2), { ...row(1), origin: { id: id(21), name: "Garden" } }];
+  mount("/");
+  await findRow(3);
+  expect(requests).toEqual([{ definition }]);
+  const rows = () => [...document.querySelectorAll<HTMLElement>("[data-inbox-row]")].map((el) => el.dataset.inboxRow);
+  expect(rows()).toEqual([id(4), id(3)]);
+  expect(screen.queryByRole("region", { name: "Active" })).toBeNull();
+  expect(screen.getByText("1 needs you · 1 machine")).toBeTruthy();
+  fireEvent.click(button("Load more"));
+  await findRow(1);
+  expect(rows()).toEqual([id(4), id(3), id(2), id(1)]);
+  expect(screen.getByText("1 needs you · 2 machines")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  const search = screen.getByRole("textbox", { name: "Search items" });
+  fireEvent.change(search, { target: { value: "Parcel" } });
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition, search: "Parcel" }));
+  const changed = { ...definition, limit: 1 };
+  views = [...BUILT_IN_VIEWS, { ...evening, revision: 2, definition: changed }];
+  items = [row(1)];
+  act(() => Events.opened.at(-1)?.emit("views", {}));
+  await waitFor(() => expect(rows()).toEqual([id(1)]));
+  expect(requests.at(-1)).toEqual({ definition: changed, search: "Parcel" });
+});
+
+test("the inbox waits for a stored view and offers the chooser when it is unavailable", async () => {
+  const response = Promise.withResolvers<Response>();
+  const fetchOther = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((path, init) => {
+    if (path === "/api/v1/views") return response.promise;
+    if (!fetchOther) throw new Error("Missing fetch fixture");
+    return fetchOther(path, init);
+  });
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await screen.findByText("Loading views…");
+  expect(document.querySelector("[data-inbox-row]")).toBeNull();
+  response.resolve(Response.json({ views }));
+  await screen.findByText("This view is unavailable.");
+  expect(requests).toEqual([]);
+  fireEvent.click(button("Choose another view"));
+  expect(await screen.findByRole("menuitemradio", { name: "All" })).toBeTruthy();
+});
+
+test("a newer saved inbox view cannot run", async () => {
+  views.push({ ...evening, definition: { version: 2 } });
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await screen.findByText("This view needs a newer recense.");
+  expect(button("Choose another view")).toBeTruthy();
+  expect(requests).toEqual([]);
+  expect(document.querySelector("[data-inbox-row]")).toBeNull();
+});
+
+test("a tag deleted under not and isNot removes all saved inbox rows and links to the filter", async () => {
+  const tagFilter = {
+    ...definition,
+    where: { not: { any: [{ field: "tag" as const, op: "isNot" as const, values: [tag.id] }] } },
+  };
+  views.push({ ...evening, definition: tagFilter });
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await findRow(1);
+  deleted = true;
+  act(() => Events.opened.at(-1)?.emit("tags", {}));
+  await screen.findByText("A tag used by this view was deleted.");
+  expect(document.querySelector("[data-inbox-row]")).toBeNull();
+  expect(screen.getByRole("link", { name: "Edit view…" }).getAttribute("href")).toBe(`/items?items=${evening.key}`);
+});
+
+test("a missing reference on a later page hides even the first page of the saved inbox", async () => {
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await findRow(1);
+  status = 404;
+  fireEvent.click(button("Load more"));
+  await screen.findByText("No items in Evening.");
+  expect(button("Choose another view")).toBeTruthy();
+  expect(document.querySelector("[data-inbox-row]")).toBeNull();
+});
+
+test("the saved inbox uses its displayed order for next, previous and numbered jumps", async () => {
+  localStorage.setItem("recense:inbox-view", evening.key);
+  views.push(evening);
+  items = [row(3), row(1)];
+  const { history } = mount("/");
+  const first = await findRow(3);
+  const second = await findRow(1);
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "j" });
+  expect(document.activeElement).toBe(second);
+  fireEvent.keyDown(second, { key: "k" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "2", altKey: true });
+  await screen.findByRole("heading", { name: "Parcel note 1", level: 1 });
+  expect(history.location.pathname).toBe(`/r/${id(1)}`);
+});
+
+test.each([true, false])(
+  "Edit filters focuses the first editable chip or Add filter (editable=%s)",
+  async (editable) => {
+    const waiting = { field: "waiting", op: "is" } as const;
+    const where = editable ? { all: [waiting, definition.where] } : waiting;
+    views.push({ ...evening, definition: { ...definition, where } });
+    const { history } = mount("/settings#views");
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for view “Evening”" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit filters…" }));
+    const target = await screen.findByRole("button", { name: editable ? "Tag is evening" : "Add filter" });
+    await waitFor(() => expect(document.activeElement).toBe(target));
+    expect(history.location.href).toBe(`/items?items=${evening.key}`);
+    expect(history.location.state.itemsFocus).toBeUndefined();
+  },
+);

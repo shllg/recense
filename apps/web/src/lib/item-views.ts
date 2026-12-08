@@ -30,3 +30,12 @@ export function matchesItemQuery(item: InboxItem, node?: ItemQueryNode): boolean
   }
   return node.op === "is" ? matches : !matches;
 }
+
+/** A tag under a negation still has to exist for the definition to run. */
+export function referencesTag(node: ItemQueryNode | undefined, matches: (id: string) => boolean): boolean {
+  if (!node) return false;
+  if ("not" in node) return referencesTag(node.not, matches);
+  if ("all" in node) return node.all.some((child) => referencesTag(child, matches));
+  if ("any" in node) return node.any.some((child) => referencesTag(child, matches));
+  return node.field === "tag" && node.values.some(matches);
+}

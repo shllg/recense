@@ -44,8 +44,13 @@ export function itemsTagLinkProps(tag: TagIdentity) {
   };
 }
 
+export function editViewLink(key: string) {
+  return { to: "/items", search: { items: key }, state: { itemsFocus: "condition" } } as const;
+}
+
 declare module "@tanstack/react-router" {
   interface HistoryState {
+    itemsFocus?: "condition" | "add";
     itemsOrigin?: string;
     itemsOriginKey?: string;
     tagVisit?: number;

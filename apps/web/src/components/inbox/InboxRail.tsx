@@ -5,7 +5,7 @@ import { List, PanelLeftOpen } from "lucide-react";
 import type { Ref } from "react";
 import { inboxQuery, serverNow } from "../../api/queries.ts";
 import { adjacentInboxItem, inboxSections, inboxSequence } from "../../lib/inbox-list.ts";
-import { useInboxView } from "../../lib/inbox-view.tsx";
+import { useInboxView, useSavedInboxItems } from "../../lib/inbox-view.tsx";
 import { jumpBadge, jumpCommands, shortcutHint } from "../../lib/shortcuts.ts";
 import { useJumpShortcuts, useShortcut, useShortcutKeys } from "../../lib/use-shortcut.tsx";
 import { OriginBadge } from "../status/OriginBadge.tsx";
@@ -16,15 +16,20 @@ import { doneDimmed, looksDone, needsAttention } from "./ReviewRow.tsx";
 import { RowMenuProvider, useRowMenuTrigger } from "./RowMenu.tsx";
 
 export function InboxRail({ onShow, showRef }: { onShow: () => void; showRef?: Ref<HTMLButtonElement> }) {
-  const { view, matches, search } = useInboxView();
-  const query = useQuery(inboxQuery());
+  const { view, viewKey, matches, search } = useInboxView();
+  const query = useQuery({ ...inboxQuery(), enabled: !!view?.builtIn });
   const navigate = useNavigate();
   const keys = useShortcutKeys();
-  const sections = inboxSections(query.data?.items ?? [], serverNow(query.data), {
-    matches,
-    groups: query.data?.groups,
-  });
-  const rows = inboxSequence(sections.map((section) => ({ ...section, expanded: true })));
+  const saved = useSavedInboxItems(view, search.data);
+  const sections = view?.builtIn
+    ? inboxSections(query.data?.items ?? [], serverNow(query.data), {
+        matches,
+        groups: query.data?.groups,
+      })
+    : [];
+  const rows = !view?.builtIn
+    ? saved.rows.filter((row) => !row.movedTo)
+    : inboxSequence(sections.map((section) => ({ ...section, expanded: true })));
   const { reviewId } = useParams({ strict: false });
   const openRow = (item: InboxItem | undefined) => {
     if (!item) return false;
@@ -42,10 +47,10 @@ export function InboxRail({ onShow, showRef }: { onShow: () => void; showRef?: R
     >
       <IconButton ref={showRef} label="Show inbox" icon={PanelLeftOpen} onClick={onShow} />
       <IconButton asChild label="Open items" icon={List} className="any-pointer-coarse:size-(--touch-min)">
-        <Link to="/items" search={{ items: view.key, search: search.data }} />
+        <Link to="/items" search={{ items: viewKey, search: search.data }} />
       </IconButton>
       <div className="relative min-h-0 w-full flex-1 overflow-y-auto">
-        <RowMenuProvider>
+        <RowMenuProvider items={rows}>
           <ul className="flex flex-col items-center gap-0.5">
             {rows.map((review, index) => {
               const command = jumpCommands[index];
