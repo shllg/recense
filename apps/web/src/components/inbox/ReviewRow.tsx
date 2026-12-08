@@ -1,6 +1,7 @@
 import type { InboxItem, KeyBinding } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
 import { Ellipsis, GripVertical, MessageSquare, Pencil, Pin, Tag } from "lucide-react";
+import { useRef } from "react";
 import { plural } from "../../lib/count.ts";
 import { jumpBadge, shortcutHint } from "../../lib/shortcuts.ts";
 import { relativeTime, wakeHasPassed, wakeTime } from "../../lib/time.ts";
@@ -8,6 +9,7 @@ import { useRowSwipe } from "../../lib/use-row-swipe.ts";
 import { agentDotClasses, agentStatusOf, agentStatusText } from "../status/AgentStatus.tsx";
 import { OriginBadge } from "../status/OriginBadge.tsx";
 import { StateBadge } from "../status/StateBadge.tsx";
+import { TagLinks } from "../TagLinks.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { cn } from "../ui/utils.ts";
@@ -31,6 +33,7 @@ export function ReviewRow({
   review,
   now,
   onOpen,
+  itemsOrigin,
   highlight = false,
   pinned = false,
   jumpBinding,
@@ -38,6 +41,7 @@ export function ReviewRow({
 }: {
   review: InboxItem;
   now: number;
+  itemsOrigin?: string;
   onOpen?: () => void;
   highlight?: boolean;
   pinned?: boolean;
@@ -50,10 +54,57 @@ export function ReviewRow({
   const pinOrder = usePinList();
   const pinDragging = pinOrder?.state.draggingId === review.id;
   const menuTrigger = useRowMenuTrigger(review, { inPinnedList: !!pinOrder });
-  const swipe = useRowSwipe(!!openMenu && !review.movedTo);
-  const link = swipe.content;
+  const swipe = useRowSwipe<HTMLDivElement>(!!openMenu && !review.movedTo);
+  const link = useRef<HTMLAnchorElement>(null);
+  const linkedTags = review.tags.length > 0 && !review.movedTo;
   const attention = needsAttention(review);
   const agent = agentStatusOf(review);
+  // Branch and tags share the bottom grid cell with the full-row link. Only its controls take pointer events.
+  const branchAndTags = (
+    <span
+      className={cn(
+        "col-start-1 row-start-3 flex min-w-0 items-center text-12 leading-[1.3] text-fg-3",
+        linkedTags && "pointer-events-none relative pb-2.25 pl-2.5",
+        linkedTags &&
+          looksDone(review) &&
+          "opacity-60 group-hover/row:opacity-100 group-focus-within/row:opacity-100 peer-aria-[current=page]:opacity-100",
+      )}
+    >
+      {(review.branch || review.movedTo) && (
+        <span
+          aria-hidden={linkedTags || undefined}
+          className={cn(
+            "truncate font-mono",
+            review.tags.length > 0 && "min-w-[6ch] shrink-[4] after:inline-block after:w-1",
+          )}
+        >
+          {review.movedTo ? `Moved to ${new URL(review.movedTo).host}` : review.branch}
+        </span>
+      )}
+      {review.tags.length > 0 && (
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <Icon icon={Tag} size={14} />
+          {linkedTags ? (
+            <TagLinks tags={review.tags} limit={tagLimit} />
+          ) : (
+            <span
+              role="img"
+              aria-label={`Tags: ${review.tags.map((tag) => tag.name).join(", ")}`}
+              className="inline-flex min-w-0 gap-1"
+            >
+              <span className="truncate">
+                {review.tags
+                  .slice(0, tagLimit)
+                  .map((tag) => tag.name)
+                  .join(" · ")}
+              </span>
+              {review.tags.length > tagLimit && <span className="shrink-0"> +{review.tags.length - tagLimit}</span>}
+            </span>
+          )}
+        </span>
+      )}
+    </span>
+  );
   const contents = (
     <>
       <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5 text-11 leading-[1.2] text-fg-3">
@@ -124,34 +175,7 @@ export function ReviewRow({
           {review.title}
         </span>
       </span>
-      <span className="col-start-1 row-start-3 flex min-w-0 items-center text-12 leading-[1.3] text-fg-3">
-        {(review.branch || review.movedTo) && (
-          <span
-            className={cn(
-              "truncate font-mono",
-              review.tags.length > 0 && "min-w-[6ch] shrink-[4] after:inline-block after:w-1",
-            )}
-          >
-            {review.movedTo ? `Moved to ${new URL(review.movedTo).host}` : review.branch}
-          </span>
-        )}
-        {review.tags.length > 0 && (
-          <span
-            role="img"
-            aria-label={`Tags: ${review.tags.map((tag) => tag.name).join(", ")}`}
-            className="inline-flex min-w-0 items-center gap-1"
-          >
-            <Icon icon={Tag} size={14} />
-            <span className="truncate">
-              {review.tags
-                .slice(0, tagLimit)
-                .map((tag) => tag.name)
-                .join(" · ")}
-            </span>
-            {review.tags.length > tagLimit && <span className="shrink-0"> +{review.tags.length - tagLimit}</span>}
-          </span>
-        )}
-      </span>
+      {linkedTags ? review.branch && <span className="sr-only">{review.branch}</span> : branchAndTags}
       {!review.movedTo && (
         <span className="col-start-2 row-start-3 flex items-center justify-end gap-2 text-11 font-medium leading-none text-fg-3 tabular-nums">
           {review.openThreads > 0 && (
@@ -180,7 +204,7 @@ export function ReviewRow({
     </>
   );
   const className = cn(
-    "group relative grid w-full grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 rounded-sm px-2.5 pt-2 pb-2.25 text-left text-fg-2 no-underline",
+    "group relative grid w-full rounded-sm px-2.5 pt-2 pb-2.25 text-left text-fg-2 no-underline",
     highlight && "em-inbox-new",
   );
   return (
@@ -195,44 +219,59 @@ export function ReviewRow({
       )}
     >
       {review.movedTo ? (
-        <div className={cn(className, "opacity-50")} aria-disabled="true">
+        <div
+          className={cn(
+            className,
+            "grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 opacity-50",
+          )}
+          aria-disabled="true"
+        >
           {contents}
         </div>
       ) : (
-        <Link
-          ref={link}
-          draggable={pinOrder ? false : undefined}
-          {...menuTrigger}
+        <div
+          ref={swipe.content}
           {...swipe.handlers}
-          data-inbox-row={review.id}
-          data-row-menu={review.id}
-          aria-keyshortcuts={hint["aria-keyshortcuts"]}
-          to="/r/$reviewId"
-          params={{ reviewId: review.id }}
-          search={{ rev: review.newestRevision }}
-          activeOptions={{ includeSearch: false }}
-          activeProps={{ "aria-current": "page" }}
-          onClick={(event) => {
-            swipe.guardClick(event);
-            if (
-              !event.defaultPrevented &&
-              event.button === 0 &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              !event.shiftKey &&
-              !event.altKey
-            )
-              onOpen?.();
-          }}
+          onClickCapture={swipe.guardClick}
           className={cn(
-            className,
-            "touch-pan-y touch-pinch-zoom hover:bg-hover hover:text-fg-2 aria-[current=page]:bg-active motion-reduce:transition-none",
+            "group/row grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 touch-pan-y touch-pinch-zoom motion-reduce:transition-none",
             !swipe.dragging && "transition-transform duration-(--dur-2) ease-(--ease-out)",
-            looksDone(review) && doneDimmed,
           )}
         >
-          {contents}
-        </Link>
+          <Link
+            ref={link}
+            draggable={pinOrder ? false : undefined}
+            {...menuTrigger}
+            data-inbox-row={review.id}
+            data-row-menu={review.id}
+            aria-keyshortcuts={hint["aria-keyshortcuts"]}
+            to="/r/$reviewId"
+            params={{ reviewId: review.id }}
+            search={{ rev: review.newestRevision }}
+            state={itemsOrigin ? (state) => ({ itemsOrigin, itemsOriginKey: state.__TSR_key ?? state.key }) : undefined}
+            activeOptions={{ includeSearch: false }}
+            activeProps={{ "aria-current": "page" }}
+            onClick={(event) => {
+              if (
+                !event.defaultPrevented &&
+                event.button === 0 &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey &&
+                !event.altKey
+              )
+                onOpen?.();
+            }}
+            className={cn(
+              className,
+              "peer col-start-1 col-span-full row-start-1 row-span-3 grid-cols-subgrid grid-rows-subgrid group-hover/row:bg-hover hover:text-fg-2 aria-[current=page]:bg-active",
+              looksDone(review) && [doneDimmed, "group-hover/row:opacity-100 group-focus-within/row:opacity-100"],
+            )}
+          >
+            {contents}
+          </Link>
+          {linkedTags && branchAndTags}
+        </div>
       )}
       {pinOrder?.meta.draggable && !review.movedTo && (
         <span aria-hidden="true" className="em-pin-grip pointer-events-none absolute top-2 left-0 text-fg-3">

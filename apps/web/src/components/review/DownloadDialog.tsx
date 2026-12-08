@@ -1,12 +1,6 @@
 import { LIMITS, type RevisionView, reviewDownloadPath } from "@recense/contract";
 import { type RefObject, useEffect, useState } from "react";
-import {
-  downloadBaseIsHtml,
-  downloadBaseLabel,
-  downloadDocChoices,
-  downloadHasComments,
-  downloadHasDiff,
-} from "../../lib/download.ts";
+import { downloadBaseIsHtml, downloadBaseLabel, downloadDocChoices, downloadHasComments } from "../../lib/download.ts";
 import { useDownloadTheme } from "../../lib/theme.ts";
 import { Button } from "../ui/Button.tsx";
 import { Checkbox } from "../ui/Checkbox.tsx";
@@ -16,6 +10,7 @@ import type { MenuOrigin } from "../ui/menu-origin.ts";
 export function DownloadDialog({
   reviewId,
   revision,
+  hasDiff,
   open,
   origin,
   onOpenChange,
@@ -23,6 +18,7 @@ export function DownloadDialog({
 }: {
   reviewId: string;
   revision: RevisionView;
+  hasDiff: boolean;
   open: boolean;
   origin?: MenuOrigin | null;
   onOpenChange: (open: boolean) => void;
@@ -35,7 +31,6 @@ export function DownloadDialog({
   const base = downloadBaseLabel(revision);
   const choices = downloadDocChoices(revision);
   const hasComments = downloadHasComments(revision);
-  const hasDiff = downloadHasDiff(revision);
   useEffect(() => {
     if (open) {
       setTickedIds([]);
@@ -77,7 +72,7 @@ export function DownloadDialog({
             <a
               href={reviewDownloadPath(reviewId, revision.seq, tickedIds, {
                 comments,
-                diff,
+                diff: hasDiff && diff,
                 theme,
               })}
               download

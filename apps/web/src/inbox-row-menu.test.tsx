@@ -9,6 +9,7 @@ import { type InboxData, inboxQuery } from "./api/queries.ts";
 import { useRowMenuTrigger } from "./components/inbox/RowMenu.tsx";
 import { beginReviewSend, finishReviewSend } from "./lib/drafts.ts";
 import { openHandoffNotice } from "./lib/handoff-notices.ts";
+import { itemsTagUrl } from "./lib/item-query-url.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { SWIPE_CLICK_WINDOW_MS, SWIPE_REVEAL_PX, SWIPE_SLOP_PX, useRowSwipe } from "./lib/use-row-swipe.ts";
 
@@ -376,7 +377,7 @@ test.each([1280, 390])("edit tags filters and stages creation until Save at %dpx
   expect(dialog.getByRole<HTMLInputElement>("checkbox", { name: "evening" }).checked).toBe(true);
   expect(writes()).toHaveLength(0);
   fireEvent.click(dialog.getByRole("button", { name: "Save tags" }));
-  expect(await screen.findByRole("img", { name: "Tags: evening" })).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "Show items tagged evening" })).toBeTruthy();
 });
 test("a failed tag create sends no add or remove and keeps the editor open", async () => {
   width = 1280;
@@ -461,18 +462,25 @@ test("a staged name keeps the tag another device renamed to it, after an earlier
     expect((JSON.parse(String(init?.body)) as { remove: string[] }).remove).not.toContain(later.id);
 });
 test.each([
-  [1280, "/", "evening · exports · follow-up +1"],
-  [390, "/", "evening +3"],
-  [1280, `/r/${id}`, "evening +3"],
-] as const)("rows show their tag names at %dpx on %s", async (pixels, path, summary) => {
+  [1280, "/", 3],
+  [390, "/", 1],
+  [1280, `/r/${id}`, 1],
+] as const)("rows show their tag names at %dpx on %s", async (pixels, path, limit) => {
   width = pixels;
-  target({
-    branch: null,
-    tags: ["evening", "exports", "follow-up", "night"].map((name) => ({ id: crypto.randomUUID(), name })),
-  });
+  const names = ["evening", "exports", "follow-up", "night"];
+  target({ branch: null, tags: names.map((name) => ({ id: crypto.randomUUID(), name })) });
   mount(path);
-  const group = await screen.findByRole("img", { name: "Tags: evening, exports, follow-up, night" });
-  expect(group.textContent).toBe(summary);
+  const links = await screen.findAllByRole("link", { name: /^Show items tagged / });
+  expect(links.map((link) => link.textContent)).toEqual(names.slice(0, limit));
+  const more = screen.getByRole("button", { name: limit === 3 ? "1 more tag" : "3 more tags" });
+  expect(more.textContent).toBe(`+${names.length - limit}`);
+  fireEvent.keyDown(more, { key: "ArrowDown" });
+  const menu = await screen.findByRole("menu");
+  expect(
+    within(menu)
+      .getAllByRole("menuitem", { name: /^Show items tagged / })
+      .map((link) => link.textContent),
+  ).toEqual(names.slice(limit));
 });
 
 test("move to group lists groups and moves the row", async () => {
@@ -819,11 +827,11 @@ test("phone swipe reveals actions, suppresses navigation and opens the shared Sn
   const expected = labels(await rowMenu());
   await escapeMenu();
   const row = await rowLink();
-  expect(row.style.transform).toBe("");
+  expect(row.parentElement?.style.transform).toBe("");
   drag(row, -80);
   expect(fireEvent.click(row, { detail: 1 })).toBe(false);
   expect(history.location.pathname).toBe("/");
-  expect(row.style.transform).toBe(`translateX(-${SWIPE_REVEAL_PX}px)`);
+  expect(row.parentElement?.style.transform).toBe(`translateX(-${SWIPE_REVEAL_PX}px)`);
   const button = actionsButton();
   expect(button).toBeTruthy();
   if (!button) throw new Error("Missing swipe action");
@@ -837,7 +845,7 @@ test("phone swipe reveals actions, suppresses navigation and opens the shared Sn
   expect(dialog.classList.contains("left-1/2")).toBe(true);
   expect([dialog.style.left, dialog.style.top]).toEqual(["", ""]);
   expect(actionsButton()).toBeNull();
-  expect(row.style.transform).toBe("");
+  expect(row.parentElement?.style.transform).toBe("");
   fireEvent.click(within(dialog).getByRole("button", { name: "Until it changes" }));
   await waitFor(() =>
     expect(writes()).toEqual([["POST", `/api/v1/reviews/${targetId}/snooze`, '{"untilRevision":true}']]),
@@ -853,6 +861,53 @@ test.each([390, 900, 1280])("the swipe action has a 44 px target at %s px", asyn
   expect(button?.classList.contains("size-11")).toBe(true);
   expect(button?.classList.contains("h-10")).toBe(false);
   expect(button?.classList.contains("w-[2.5rem]")).toBe(false);
+});
+
+test("the previous-row shortcut starts from the focused tag's row", async () => {
+  target({ tags: [{ id: crypto.randomUUID(), name: "evening" }] });
+  mount();
+  const first = await rowLink("Open review");
+  const tag = screen.getByRole("link", { name: "Show items tagged evening" });
+  tag.focus();
+  fireEvent.keyDown(tag, { key: "k" });
+  expect(document.activeElement).toBe(first);
+});
+
+test("swiping the tag overflow reveals actions and keeps the tag controls first in tab order", async () => {
+  width = 390;
+  const night = { id: crypto.randomUUID(), name: "night" };
+  const assigned = [{ id: crypto.randomUUID(), name: "evening" }, { id: crypto.randomUUID(), name: "exports" }, night];
+  target({ tags: assigned });
+  const { history } = mount();
+  const review = await rowLink();
+  const tag = screen.getByRole("link", { name: "Show items tagged evening" });
+  const more = screen.getByRole("button", { name: "2 more tags" });
+  expect(more.textContent).toBe("+2");
+  drag(more, -80);
+  expect(fireEvent.click(more, { detail: 1 })).toBe(false);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(actionsButton()).toBeTruthy();
+  const controls = review.closest("li")?.querySelectorAll<HTMLElement>("a[href], button");
+  expect(Array.from(controls ?? []).filter((control) => control.tabIndex >= 0)).toEqual([
+    review,
+    tag,
+    more,
+    actionsButton(),
+  ]);
+  more.focus();
+  fireEvent.keyDown(more, { key: "ArrowDown" });
+  const menu = await screen.findByRole("menu");
+  const links = within(menu).getAllByRole("menuitem");
+  expect(links.map((link) => [link.tagName, link.getAttribute("aria-label"), link.getAttribute("href")])).toEqual(
+    assigned.slice(1).map((tag) => ["A", `Show items tagged ${tag.name}`, itemsTagUrl(tag.id)]),
+  );
+  await escapeMenu();
+  await waitFor(() => expect(document.activeElement).toBe(more));
+  fireEvent.pointerDown(document.body);
+  drag(more, 0);
+  fireEvent.click(more, { detail: 1 });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Show items tagged night" }));
+  await waitFor(() => expect(history.location.href).toBe(itemsTagUrl(night.id)));
 });
 
 test("a keyboard activation opens the row after a drag that fired no click", async () => {
@@ -898,7 +953,7 @@ test.each(["mouse", "pen", "vertical", "short", "cancel"])(
         gesture === "cancel",
       );
     expect(actionsButton()).toBeNull();
-    expect(row.style.transform).toBe("");
+    expect(row.parentElement?.style.transform).toBe("");
   },
 );
 
@@ -909,7 +964,7 @@ test.each(["release", "cancel"])("a quick swipe %s resets the row before the dra
   act(() => {
     drag(row, -SWIPE_SLOP_PX - 1, 0, "touch", end === "cancel");
   });
-  expect(row.style.transform).toBe("");
+  expect(row.parentElement?.style.transform).toBe("");
   expect(actionsButton()).toBeNull();
 });
 

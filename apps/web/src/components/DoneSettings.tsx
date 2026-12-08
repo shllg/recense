@@ -3,7 +3,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { doneQuery } from "../api/queries.ts";
-import { type InboxKind, inboxKindOptions } from "../lib/inbox-list.ts";
+import { type InboxKind, inboxKindOptions, isInboxKind } from "../lib/inbox-list.ts";
 import { relativeTime } from "../lib/time.ts";
 import { Button } from "./ui/Button.tsx";
 import { SegmentedControl } from "./ui/SegmentedControl.tsx";
@@ -78,7 +78,7 @@ export function DoneSettings({ sectionsAboveSettled = true }: { sectionsAboveSet
           value={kind}
           options={inboxKindOptions}
           onChange={(value) => {
-            if (value === "" || value === "review" || value === "publish") setKind(value);
+            if (isInboxKind(value)) setKind(value);
           }}
         />
         {machines.length > 1 && (

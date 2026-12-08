@@ -17,6 +17,8 @@ export * from "./hidden-writeup.ts";
 export * from "./import.ts";
 export * from "./import-budget.ts";
 export * from "./import-index.ts";
+export * from "./item-kinds.ts";
+export * from "./items.ts";
 export * from "./lifecycle.ts";
 export * from "./limits.ts";
 // Agent reads of copied review links.

@@ -53,10 +53,10 @@ function rowToFocus(request: RowMenuTarget): HTMLElement | null {
   return null;
 }
 
-export function RowMenuProvider({ children }: { children: ReactNode }) {
+export function RowMenuProvider({ children, items }: { children: ReactNode; items?: InboxItem[] }) {
   const [menu, setMenu] = useState<{ request: RowMenuTarget; open: boolean } | null>(null);
   const followedRow = useRef<HTMLElement | null>(null);
-  const inbox = useQuery(inboxQuery());
+  const inbox = useQuery({ ...inboxQuery(), enabled: items === undefined });
   const open = useCallback((request: RowMenuRequest) => {
     followedRow.current = null;
     const surface = request.row.closest("[data-row-menu-surface]");
@@ -91,9 +91,11 @@ export function RowMenuProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("focusout", onBlur);
     };
   }, [request]);
+  // On Items the visible query owns the row, including rows beyond the inbox caps.
+  const rows = items ?? inbox.data?.items;
   useLayoutEffect(() => {
     const followed = followedRow.current;
-    if (!request || !inbox.data || !followed || followed.isConnected) return;
+    if (!request || !rows || !followed || followed.isConnected) return;
     if (document.activeElement && document.activeElement !== document.body) {
       followedRow.current = null;
       return;
@@ -101,8 +103,8 @@ export function RowMenuProvider({ children }: { children: ReactNode }) {
     const row = rowToFocus(request);
     followedRow.current = row;
     row?.focus({ preventScroll: true });
-  }, [inbox.data, request]);
-  const item = inbox.data?.items.find((item) => item.id === menu?.request.reviewId);
+  }, [rows, request]);
+  const item = rows?.find((item) => item.id === menu?.request.reviewId);
   if (menu?.open && (!item || item.movedTo)) setMenu({ ...menu, open: false });
   return (
     <RowMenuContext value={open}>

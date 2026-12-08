@@ -1356,6 +1356,18 @@ test("a code review with only diff files opens the Download dialog", async () =>
   expect(dialog.getAllByRole("checkbox")).toEqual([dialog.getByRole("checkbox", { name: /^Code diff/ })]);
 });
 
+test("an older review revision keeps its downloadable diff after the item becomes a pub", async () => {
+  review = { ...item, newestRevision: 2, kind: "publish" };
+  withDownloadDocs(0, { files: [downloadDiffFile] });
+  mount(`/r/${id}?rev=1`);
+  await selectDownloadDialog();
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
+  fireEvent.click(dialog.getByRole("checkbox", { name: /^Code diff/ }));
+  expect(dialog.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+    reviewDownloadPath(id, 1, [], { diff: true }),
+  );
+});
+
 test("a pub never offers the diff choice", async () => {
   const value = withDownloadDocs(2, { writeupEmpty: true });
   value.files.push(downloadDiffFile);

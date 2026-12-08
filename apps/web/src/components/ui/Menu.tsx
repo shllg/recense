@@ -25,6 +25,8 @@ export type MenuItem =
       label: string;
       /** A long label loses its start instead of its end, so a path keeps its file name. */
       truncateStart?: boolean;
+      /** Render a toggle with its current checked state. */
+      checked?: boolean;
       title?: string;
       icon?: IconComponent;
       hint?: string;
@@ -46,6 +48,8 @@ export interface MenuProps {
   size?: "sm" | "md" | "lg";
   items: MenuItem[];
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /** Receives the trigger element, so a dialog an item opens can return focus to it. */
   triggerRef?: Ref<HTMLButtonElement>;
 }
@@ -59,9 +63,9 @@ export interface MenuProps {
  * An `opensDialog` item's `onSelect` receives the menu's origin, read when the item was picked, so
  * its dialog can open in the menu's place.
  */
-export function Menu({ label, trigger, align = "right", size = "md", items, defaultOpen, triggerRef }: MenuProps) {
+export function Menu({ label, trigger, align = "right", size = "md", items, triggerRef, ...openProps }: MenuProps) {
   return (
-    <Primitive.Root defaultOpen={defaultOpen}>
+    <Primitive.Root {...openProps}>
       <Primitive.Trigger asChild aria-label={label} ref={triggerRef}>
         {trigger ?? <IconButton label={label} icon={Ellipsis} size={size} />}
       </Primitive.Trigger>
@@ -79,7 +83,9 @@ export interface AnchoredMenuProps {
   side?: "bottom" | "right";
   align?: "start" | "end";
   size?: "sm" | "md" | "lg";
-  items: MenuItem[];
+  items?: MenuItem[];
+  /** A value picker replaces the menu at its anchor with focusable form controls. */
+  children?: ReactNode;
   /** A keyboard opening starts on the first enabled item. */
   focusFirstItem?: boolean;
   /** Gets focus on close unless the reader clicked or tapped outside. */
@@ -94,7 +100,8 @@ export function AnchoredMenu({
   side = "bottom",
   align = "start",
   size = "md",
-  items,
+  items = [],
+  children,
   focusFirstItem = false,
   returnFocus,
 }: AnchoredMenuProps) {
@@ -132,6 +139,7 @@ export function AnchoredMenu({
         ref={content}
         aria-label={label}
         items={items}
+        role={children ? "dialog" : "menu"}
         size={size}
         side={side}
         align={align}
@@ -140,7 +148,9 @@ export function AnchoredMenu({
         onFocus={(event) => {
           if (!focusFirstItem || entered.current || event.target !== event.currentTarget) return;
           entered.current = true;
-          content.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus();
+          content.current
+            ?.querySelector<HTMLElement>('[data-autofocus], [role^="menuitem"]:not([data-disabled])')
+            ?.focus();
         }}
         onInteractOutside={() => {
           outside.current = true;
@@ -154,13 +164,16 @@ export function AnchoredMenu({
           outside.current = false;
           entered.current = false;
         }}
-      />
+      >
+        {children}
+      </MenuContent>
     </Primitive.Root>
   );
 }
 
 function MenuContent({
   items,
+  children,
   size,
   onCloseAutoFocus,
   ...contentProps
@@ -185,6 +198,7 @@ function MenuContent({
           items.some((item) => "radioGroup" in item) && "min-w-[15rem]",
         )}
       >
+        {children}
         {items.map((item, index) => {
           if ("radioGroup" in item)
             return (
@@ -266,8 +280,10 @@ function MenuContent({
                 {item.heading}
               </Primitive.Label>
             );
+          const Item = item.checked === undefined ? Primitive.Item : Primitive.CheckboxItem;
           return (
-            <Primitive.Item
+            <Item
+              checked={item.checked}
               // biome-ignore lint/suspicious/noArrayIndexKey: Menu descriptions have no ids and may repeat labels.
               key={index}
               asChild={item.asChild}
@@ -292,6 +308,9 @@ function MenuContent({
                 item.danger && "text-danger-fg hover:text-danger-fg [&>svg]:text-danger-fg",
               )}
             >
+              {item.checked !== undefined && (
+                <span className="inline-flex w-4">{item.checked && <Icon icon={Check} size={14} />}</span>
+              )}
               {item.icon && <Icon icon={item.icon} />}
               <Slottable>
                 {item.asChild ? (
@@ -308,7 +327,7 @@ function MenuContent({
                 </span>
               )}
               {item.kbd && <Kbd className="ml-auto shrink-0">{item.kbd}</Kbd>}
-            </Primitive.Item>
+            </Item>
           );
         })}
       </Primitive.Content>

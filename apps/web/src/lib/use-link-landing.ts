@@ -4,6 +4,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { revisionQuery } from "../api/queries.ts";
 import type { ReviewSearch } from "../router.tsx";
+import { keepItemsOrigin } from "./item-query-url.ts";
 import {
   fallbackNote,
   linkedDoc,
@@ -151,6 +152,7 @@ export function useLinkLanding(
     else if (passage && seq !== undefined)
       setVisit((v) => (v.missedRevision === seq ? v : { ...v, missedRevision: seq }));
     void navigate({
+      state: keepItemsOrigin,
       search: { ...search, rev: toRevision === "latest" ? undefined : toRevision },
       hash,
       replace: true,

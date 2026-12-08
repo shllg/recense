@@ -1,0 +1,964 @@
+import { InboxItem, type ItemQueryRequest } from "@recense/contract";
+import { QueryClient } from "@tanstack/react-query";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { App } from "./App.tsx";
+import { itemsQuery } from "./api/items.ts";
+import { decodeItemFilters } from "./lib/item-filters.ts";
+import { allItems, encodeItemFilters, itemsTagUrl } from "./lib/item-query-url.ts";
+import { Events } from "./test/events.ts";
+
+const id = (n: number) => `77777777-7777-4777-8777-${String(n).padStart(12, "0")}`;
+const tag = { id: id(10), name: "evening" };
+const weekend = { id: id(11), name: "weekend" };
+const definition = { ...allItems, where: { field: "tag" as const, op: "is" as const, values: [tag.id] } };
+const url = itemsTagUrl(tag.id);
+const time = "2026-10-10T12:00:00.000Z";
+const cursorFor = (itemId: string) => `${Date.parse(time)}.${itemId}`;
+const cursor = cursorFor(id(2));
+const origin = { id: id(20), name: "Workshop" };
+const row = (n: number) =>
+  InboxItem.parse({
+    id: id(n),
+    title: `Parcel note ${n}`,
+    origin,
+    branch: "main",
+    repo: null,
+    project: "Parcel",
+    state: "open",
+    newestRevision: 1,
+    agentWaiting: false,
+    pendingSend: false,
+    unsentCount: 0,
+    openThreads: 0,
+    list: "active",
+    updatedAt: time,
+    movedTo: null,
+    snoozedUntil: null,
+    snoozed: false,
+    activeUntil: null,
+    releasedAt: null,
+    pickedUpAt: null,
+    kind: "review",
+    tags: [tag],
+  });
+let client: QueryClient;
+let requests: ItemQueryRequest[];
+let items: InboxItem[];
+let tags: InboxItem["tags"];
+let width: number;
+let status: number;
+let deleted: boolean;
+let nextChangeAt: string | null;
+let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+beforeEach(() => {
+  width = 1280;
+  status = 200;
+  deleted = false;
+  nextChangeAt = null;
+  requests = [];
+  items = [1, 2, 3, 4].map(row);
+  tags = [tag, weekend];
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: [...query.matchAll(/\((min|max)-width:\s*(\d+)px\)/g)].every(([, bound, px]) =>
+      bound === "min" ? width >= Number(px) : width <= Number(px),
+    ),
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+    const path = String(input);
+    if (path === "/api/v1/items/query") {
+      const body = JSON.parse(String(init?.body)) as ItemQueryRequest;
+      requests.push(body);
+      if (status !== 200)
+        return Response.json(
+          { error: { code: status === 404 ? "not_found" : "invalid_request", message: "Unavailable" } },
+          { status },
+        );
+      const page = body.cursor ? items.slice(2) : items.slice(0, 2);
+      const last = page.at(-1);
+      return Response.json({
+        items: page,
+        total: items.length,
+        nextCursor: !body.cursor && page.length < items.length && last ? cursorFor(last.id) : null,
+        nextChangeAt,
+        serverTime: time,
+        machines: [origin],
+        projects: ["Parcel"],
+      });
+    }
+    if (path === "/api/v1/tags")
+      return Response.json({ tags: (deleted ? [weekend] : tags).map((t) => ({ ...t, items: 1 })) });
+    if (path === "/api/v1/reviews")
+      return Response.json({
+        items: [row(8)],
+        groups: [],
+        approvedActiveHours: 12,
+        approvedActiveLimit: 5,
+        serverTime: time,
+      });
+    if (init?.method === "PUT" && path.endsWith("/pin")) {
+      items = items.map((item) => (path === `/api/v1/reviews/${item.id}/pin` ? { ...item, pinnedAt: time } : item));
+      return new Response(null, { status: 204 });
+    }
+    if (path.includes("/revisions/"))
+      return Response.json({
+        seq: 1,
+        base: null,
+        head: null,
+        main: null,
+        writeupEmpty: false,
+        topics: [],
+        files: [],
+        writeup: {
+          sections: [
+            {
+              key: "overview",
+              label: "Overview",
+              topic: null,
+              blocks: [
+                {
+                  id: "overview-12345678",
+                  section: "overview",
+                  kind: "paragraph",
+                  text: "Parcel notes",
+                  html: "<p>Parcel notes</p>",
+                },
+              ],
+            },
+          ],
+        },
+        docs: [],
+        threads: [],
+        changedBlocks: [],
+      });
+    const item = [...items, row(8)].find(({ id }) => path === `/api/v1/reviews/${id}`);
+    if (item) return Response.json({ ...item, revisions: [{ seq: 1, createdAt: time }] });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+});
+afterEach(() => {
+  cleanup();
+  client.clear();
+  vi.unstubAllGlobals();
+});
+
+function mount(path = url) {
+  const history = createMemoryHistory({ initialEntries: [path] });
+  return { ...render(<App queryClient={client} history={history} />), history };
+}
+const button = (name: string) => screen.getByRole("button", { name });
+const findRow = (n: number) => screen.findByRole("link", { name: new RegExp(`Parcel note ${n}`) });
+
+test.each(["/", "/items?search=Parcel"])(
+  "a row tag on %s reveals actions on swipe and pushes a tag-only list on tap",
+  async (path) => {
+    width = 390;
+    const { history } = mount(path);
+    const review = await findRow(path === "/" ? 8 : 1);
+    const li = review.closest("li");
+    if (!li) throw new Error("Missing row");
+    const tagLink = within(li).getByRole("link", { name: "Show items tagged evening" });
+    expect(review.contains(tagLink)).toBe(false);
+    expect(tagLink.getAttribute("href")).toBe(url);
+    const start = { pointerType: "touch", pointerId: 1, clientX: 120, clientY: 40 };
+    const end = { ...start, clientX: 40 };
+    fireEvent.pointerDown(tagLink, start);
+    fireEvent.pointerMove(tagLink, end);
+    fireEvent.pointerUp(tagLink, end);
+    expect(fireEvent.click(tagLink, { detail: 1 })).toBe(false);
+    expect(review.parentElement?.style.transform).toBe("translateX(-56px)");
+    expect(within(li).getByRole("button", { name: /Actions for/ })).toBeTruthy();
+    expect(history.location.href).toBe(path);
+    fireEvent.pointerDown(document.body);
+    fireEvent.pointerDown(tagLink, start);
+    fireEvent.pointerUp(tagLink, start);
+    fireEvent.click(tagLink, { detail: 1 });
+    await screen.findByRole("button", { name: "Tag is evening" });
+    expect(history.location.href).toBe(url);
+    expect(history.length).toBe(2);
+    expect(requests.at(-1)).toEqual({ definition });
+    expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith("/api/v1/reviews/"))).toBe(false);
+    act(() => history.back());
+    await waitFor(() => expect(history.location.href).toBe(path));
+    fireEvent.click(await findRow(path === "/" ? 8 : 1));
+    await screen.findByRole("heading", { name: path === "/" ? "Parcel note 8" : "Parcel note 1", level: 1 });
+  },
+);
+
+test("following the current tag pushes an entry and discards a pending search", async () => {
+  const { history } = mount();
+  await findRow(1);
+  const [link] = screen.getAllByRole("link", { name: "Show items tagged evening" });
+  if (!link) throw new Error("Missing tag link");
+  const search = screen.getByRole("searchbox", { name: "Search items" });
+  fireEvent.change(search, { target: { value: "unfinished search" } });
+  fireEvent.click(link);
+  await waitFor(() => expect(history.length).toBe(2));
+  expect(history.location.href).toBe(url);
+  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search items" }).value).toBe("");
+});
+
+test.each(["settings", "facts", "details"] as const)("the %s tag opens its filtered Items page", async (entry) => {
+  const { history } = mount(entry === "settings" ? "/settings" : `/r/${id(8)}`);
+  if (entry === "details") {
+    fireEvent.keyDown(await screen.findByRole("button", { name: "More review actions" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Review details…" }));
+  }
+  const scope =
+    entry === "settings"
+      ? await screen.findByRole("region", { name: "Tags" })
+      : entry === "details"
+        ? await screen.findByRole("alertdialog", { name: "Review details" })
+        : await screen.findByRole("region", { name: "Review facts" });
+  fireEvent.click(await within(scope).findByRole("link", { name: "Show items tagged evening" }));
+  await screen.findByRole("button", { name: "Tag is evening" });
+  expect(history.location.href).toBe(url);
+  expect(requests.at(-1)).toEqual({ definition });
+});
+
+test.each(["/", `/r/${id(8)}`])("the phone More menu opens Items from %s", async (path) => {
+  width = 390;
+  const { history } = mount(path);
+  await screen.findByRole("heading", { name: path === "/" ? "Inbox" : "Parcel note 8", level: 1 });
+  fireEvent.keyDown(await screen.findByRole("button", { name: "More" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Items" }));
+  await findRow(1);
+  expect(history.location.href).toBe("/items");
+  expect(requests).toEqual([{ definition: allItems }]);
+});
+
+test("a shared filter restores its definition, list, count and cursor", async () => {
+  const first = mount();
+  await findRow(2);
+  expect(button("Tag is evening")).toBeTruthy();
+  expect(screen.getByText("Recently updated · No limit")).toBeTruthy();
+  expect(screen.getByText("4 items").getAttribute("aria-live")).toBe("polite");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.queryByRole("region", { name: "Active" })).toBeNull();
+  fireEvent.click(button("Load more"));
+  await findRow(4);
+  expect(screen.getAllByRole("listitem")).toHaveLength(4);
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  expect(requests).toEqual([{ definition }, { definition, cursor }]);
+  first.unmount();
+  client.clear();
+  mount(first.history.location.href);
+  await findRow(1);
+  expect(button("Tag is evening")).toBeTruthy();
+  expect(requests.at(-1)).toEqual({ definition });
+});
+
+test("temporary search replaces its entry and stays apart from the filter", async () => {
+  const { history } = mount();
+  const search = await screen.findByRole("searchbox", { name: "Search items" });
+  search.focus();
+  fireEvent.change(search, { target: { value: "Parcel" } });
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition, search: "Parcel" }));
+  expect(history.location.search).toBe("?search=Parcel");
+  expect(history.location.hash).toBe(url.slice(6));
+  expect(history.length).toBe(1);
+  expect(document.activeElement).toBe(search);
+});
+
+test("add at the menu, change the operator and move focus after removing chips", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Kind" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pub" }));
+  const kind = { field: "kind", op: "is", values: ["publish"] };
+  await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ all: [definition.where, kind] }));
+  fireEvent.click(button("Tag is evening"));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "is not" }));
+  await waitFor(() =>
+    expect(requests.at(-1)?.definition.where).toEqual({ all: [{ ...definition.where, op: "isNot" }, kind] }),
+  );
+  fireEvent.click(button("Remove tag filter evening"));
+  await waitFor(() => expect(document.activeElement).toBe(button("Kind is Pub")));
+  fireEvent.click(button("Remove kind filter Pub"));
+  await waitFor(() => expect(document.activeElement).toBe(button("Add filter")));
+  expect(history.location.href).toBe("/items");
+  expect(history.length).toBe(1);
+});
+
+test("Tag picker uses names, and phone edits are applied together", async () => {
+  width = 390;
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Tag" }));
+  expect(await screen.findByRole("heading", { name: "Choose a tag" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find a tag" }), { target: { value: "eve" } });
+  expect(screen.queryByRole("button", { name: "weekend" })).toBeNull();
+  const choice = button("evening");
+  expect(choice.querySelector("bdi")?.textContent).toBe("evening");
+  fireEvent.click(choice);
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition }));
+  fireEvent.click(button("Tag is evening"));
+  const sheet = await screen.findByRole("dialog", { name: "Tag is evening" });
+  expect(within(sheet).getByRole("heading").querySelector("bdi")?.textContent).toBe("evening");
+  expect(within(sheet).getByText("Choose a tag")).toBeTruthy();
+  const checkbox = within(sheet).getByRole("checkbox", { name: "weekend" });
+  expect(checkbox.closest("label")?.querySelector("bdi")?.textContent).toBe("weekend");
+  fireEvent.click(checkbox);
+  expect(requests.at(-1)).toEqual({ definition });
+  fireEvent.click(button("Apply"));
+  expect(await screen.findByRole("button", { name: "Tag is evening or weekend" })).toBeTruthy();
+  fireEvent.click(button("Sort and limit…"));
+  fireEvent.click(await screen.findByRole("radio", { name: "Recently created" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Maximum items" }), { target: { value: "20" } });
+  fireEvent.click(button("Apply"));
+  await screen.findByText("Recently created · At most 20 items");
+  expect(requests.at(-1)?.definition).toMatchObject({ sort: "created", limit: 20 });
+});
+
+test("the chip and its menu isolate tag names from the operator and conjunction", async () => {
+  const name = "late\u202eevening";
+  tags = [{ ...tag, name }, weekend];
+  const where = { ...definition.where, op: "isNot" as const, values: [tag.id, weekend.id] };
+  mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
+  const chip = await screen.findByRole("button", { name: `Tag is not ${name} or weekend` });
+  const value = within(chip).getByText(name, { selector: "bdi" });
+  expect(value.previousSibling?.textContent).toBe("Tag is not ");
+  expect(value.nextSibling?.textContent).toBe(" or ");
+  expect(value.nextElementSibling?.tagName).toBe("BDI");
+  expect(value.nextElementSibling?.textContent).toBe("weekend");
+  fireEvent.click(chip);
+  const choice = await screen.findByRole("menuitemcheckbox", { name });
+  expect(choice.querySelector("bdi")?.textContent).toBe(name);
+  fireEvent.click(choice);
+  expect(await screen.findByRole("button", { name: "Tag is not weekend" })).toBeTruthy();
+});
+
+test("Text matches is an editable filter and Escape returns to its chip", async () => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Text matches" }));
+  const field = await screen.findByRole("textbox", { name: "Text matches" });
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  fireEvent.change(field, { target: { value: "parcel" } });
+  fireEvent.click(button("Add"));
+  await waitFor(() =>
+    expect(requests.at(-1)).toEqual({
+      definition: { ...allItems, where: { field: "text", op: "matches", value: "parcel" } },
+    }),
+  );
+  const chip = button("Text matches parcel");
+  fireEvent.click(chip);
+  fireEvent.keyDown(await screen.findByRole("textbox", { name: "Text matches" }), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(chip));
+});
+
+test.each([
+  "/items#filters=!",
+  "/items#other",
+  "/items?items=absent",
+  "/items?items=false",
+  `/items?search=${"1".repeat(201)}`,
+  "/items?search=one+two+three+four+five+six+seven+eight+nine",
+  "/items?search=%5B382%5D",
+  "/items?search=null",
+])("rejects %s before querying", async (path) => {
+  const { history } = mount(path);
+  await screen.findByText("This filter link cannot be opened.");
+  expect(requests).toEqual([]);
+  fireEvent.click(screen.getByRole("link", { name: "Open all items" }));
+  await findRow(1);
+  expect(history.location.href).toBe("/items");
+  expect(requests).toEqual([{ definition: allItems }]);
+});
+
+test.each([400, 404, 500])("handles query response %i", async (error) => {
+  status = error;
+  mount();
+  await screen.findByText(
+    error === 400
+      ? "This filter link cannot be opened."
+      : error === 404
+        ? "No items match these filters."
+        : "Could not load items.",
+  );
+  expect(requests).toEqual([{ definition }]);
+  if (error === 500) {
+    status = 200;
+    fireEvent.click(button("Retry"));
+    await findRow(1);
+    expect(requests).toEqual([{ definition }, { definition }]);
+  }
+});
+
+test("a tag assignment event and a stream reopen refresh the filtered rows", async () => {
+  mount();
+  await findRow(2);
+  items = [row(3)];
+  act(() => Events.opened.at(-1)?.emit("tags", { reviewId: id(2) }));
+  await findRow(3);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+  items = [row(4)];
+  act(() => Events.opened.at(-1)?.open());
+  await findRow(4);
+  expect(requests).toEqual([{ definition }, { definition }, { definition }]);
+});
+
+test("a wake scheduled against the server clock refreshes the open list", async () => {
+  nextChangeAt = new Date(Date.parse(time) + 60).toISOString();
+  mount();
+  await findRow(2);
+  items = [row(3)];
+  nextChangeAt = null;
+  await findRow(3);
+  expect(requests).toEqual([{ definition }, { definition }]);
+});
+
+async function mountBeforeWake() {
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  nextChangeAt = new Date(Date.parse(time) + 60_000).toISOString();
+  mount();
+  await findRow(2);
+  nextChangeAt = null;
+}
+
+function holdNextResponse() {
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  const held = Promise.withResolvers<void>();
+  fetchMock.mockImplementationOnce(async (input, init) => {
+    const response = await base(input, init);
+    await held.promise;
+    return response;
+  });
+  return held.resolve;
+}
+
+test.each(["wake", "focus"])("%s during Load more refreshes both pages from the first page", async (trigger) => {
+  await mountBeforeWake();
+  const release = holdNextResponse();
+  fireEvent.click(button("Load more"));
+  items = [row(5), row(6), row(7)];
+  if (trigger === "wake") await act(() => vi.advanceTimersByTimeAsync(61_000));
+  else act(() => window.dispatchEvent(new Event("focus")));
+  expect(requests).toEqual([{ definition }, { definition, cursor }]);
+
+  release();
+  await findRow(7);
+  expect(requests).toEqual([
+    { definition },
+    { definition, cursor },
+    { definition },
+    { definition, cursor: cursorFor(id(6)) },
+  ]);
+  expect(screen.queryByRole("link", { name: /Parcel note [1-4]/ })).toBeNull();
+  expect(screen.getByText("3 items")).toBeTruthy();
+});
+
+test("wake joins a first-page refresh in flight", async () => {
+  await mountBeforeWake();
+  const release = holdNextResponse();
+  items = [row(5)];
+  const refresh = client.refetchQueries({ queryKey: itemsQuery(definition).queryKey, exact: true });
+  await act(() => vi.advanceTimersByTimeAsync(61_000));
+  release();
+  await act(() => refresh);
+  await findRow(5);
+  expect(requests).toEqual([{ definition }, { definition }]);
+});
+
+test.each([200, 500])("focus reads once after an in-flight first-page refresh settles with %i", async (code) => {
+  mount();
+  await findRow(2);
+  status = code;
+  const release = holdNextResponse();
+  const refresh = client.refetchQueries({ queryKey: itemsQuery(definition).queryKey, exact: true });
+  items = [row(5)];
+  status = 200;
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    act(() => window.dispatchEvent(new Event("focus")));
+    clock.mockReturnValue(1001);
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(requests).toEqual([{ definition }, { definition }]);
+  } finally {
+    clock.mockRestore();
+    release();
+  }
+  await act(() => refresh);
+  await findRow(5);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+  expect(requests).toEqual([{ definition }, { definition }, { definition }]);
+});
+
+test("a tag deletion drops the rows of a negated filter", async () => {
+  const where = { ...definition.where, op: "isNot" as const };
+  mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
+  await findRow(1);
+  status = 404;
+  deleted = true;
+  act(() => Events.opened.at(-1)?.emit("tags", {}));
+  await screen.findByText("No items match these filters.");
+  expect(button("Tag is not a removed tag")).toBeTruthy();
+  expect(screen.queryByRole("listitem")).toBeNull();
+  expect(requests.at(-1)?.definition.where).toEqual(where);
+});
+
+test("a refresh after a tag deletion keeps the machine name and project choices", async () => {
+  const where = { all: [definition.where, { field: "machine" as const, op: "is" as const, values: [origin.id] }] };
+  mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
+  await findRow(1);
+  expect(button("Machine is Workshop")).toBeTruthy();
+  expect(button("Tag is evening")).toBeTruthy();
+  deleted = true;
+  status = 404;
+  act(() => Events.opened.at(-1)?.emit("tags", {}));
+  await screen.findByText("No items match these filters.");
+  expect(button("Tag is a removed tag")).toBeTruthy();
+  expect(button("Machine is Workshop")).toBeTruthy();
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Project" }));
+  expect(await screen.findByRole("button", { name: "Parcel" })).toBeTruthy();
+});
+
+test("Shift+F10 can pin a row that only the Items cache holds", async () => {
+  mount();
+  const row = await findRow(1);
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  const menu = await screen.findByRole("menu", { name: "Actions for “Parcel note 1”" });
+  expect(within(menu).queryByRole("menuitem", { name: "Move up" })).toBeNull();
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Pin" }));
+  await screen.findByRole("img", { name: "Pinned" });
+  expect(
+    fetchMock.mock.calls.some(
+      ([path, init]) => path === `/api/v1/reviews/${id(1)}/pin` && init?.body === '{"pinned":true}',
+    ),
+  ).toBe(true);
+});
+
+test.each([1280, 768, 390])("at %i px review tabs keep the return URL and restore the opened row", async (pixels) => {
+  width = pixels;
+  const path = url.replace("/items#", "/items?search=Parcel#");
+  const { history } = mount(path);
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  const fourth = await findRow(4);
+  screen.getByRole("main").scrollTop = 320;
+  fireEvent.click(fourth);
+  await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
+  expect(history.location.state.itemsOrigin).toBe(path);
+  const backLabel = pixels === 390 ? "Items" : "Back to items";
+  expect(screen.getByRole("link", { name: backLabel }).getAttribute("href")).toBe(path);
+  const comments = await screen.findByRole(pixels === 390 ? "link" : "tab", { name: "Comments" });
+  fireEvent.click(comments);
+  await waitFor(() => expect(history.location.search).toContain("tab=comments"));
+  expect(history.location.state.itemsOrigin).toBe(path);
+  fireEvent.click(screen.getByRole("link", { name: backLabel }));
+  const restored = await findRow(4);
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(screen.getByRole("main").scrollTop).toBe(320);
+  expect(history.location.href).toBe(path);
+});
+
+test("the return address survives a reload of the review history entry", async () => {
+  const view = mount();
+  fireEvent.click(await findRow(1));
+  await screen.findByRole("link", { name: "Back to items" });
+  view.unmount();
+  client.clear();
+  render(<App queryClient={client} history={view.history} />);
+  expect((await screen.findByRole("link", { name: "Back to items" })).getAttribute("href")).toBe(url);
+});
+
+test("Escape returns focus to the filter opener on desktop and phone", async () => {
+  const view = mount();
+  await findRow(1);
+  const chip = button("Tag is evening");
+  fireEvent.click(chip);
+  fireEvent.keyDown(await screen.findByRole("menu", { name: "Tag is evening" }), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(chip));
+  view.unmount();
+  width = 390;
+  mount();
+  await findRow(1);
+  const opener = button("Tag is evening");
+  fireEvent.click(opener);
+  fireEvent.keyDown(await screen.findByRole("dialog", { name: "Tag is evening" }), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+test("browser Back restores the opened row and direct inbox navigation keeps the phone Inbox link", async () => {
+  width = 390;
+  const view = mount();
+  fireEvent.click(await findRow(1));
+  await screen.findByRole("link", { name: "Items" });
+  act(() => view.history.back());
+  const restored = await findRow(1);
+  expect(document.activeElement).toBe(restored);
+  view.unmount();
+  mount("/");
+  fireEvent.click(await findRow(8));
+  expect((await screen.findByRole("link", { name: "Inbox" })).getAttribute("href")).toBe("/");
+});
+
+test("UTF-8 nested filters round-trip and oversized or invalid definitions fail closed", () => {
+  const nested = {
+    ...allItems,
+    where: { not: { any: [{ field: "text" as const, op: "matches" as const, value: "配達 📦" }] } },
+  };
+  expect(decodeItemFilters(encodeItemFilters(nested))).toEqual(nested);
+  expect(decodeItemFilters(`filters=${"A".repeat(12_000)}`)).toBeNull();
+  expect(decodeItemFilters(`filters=${btoa('{"version":2}')}`)).toBeNull();
+});
+
+test.each([
+  ["1.00", "1.00"],
+  ["382", "382"],
+  ["false", "false"],
+  ["%221.00%22", "1.00"], // The router quotes numeric text in links the app writes.
+  ["%22Parcel%22", '"Parcel"'],
+])("the URL search %s queries %s", async (encoded, search) => {
+  mount(`/items?search=${encoded}`);
+  await findRow(1);
+  expect(requests).toEqual([{ definition: allItems, search }]);
+  expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search items" }).value).toBe(search);
+});
+
+test("focus on a still-visible Items window refreshes only the list and throttles a burst", async () => {
+  mount();
+  await findRow(1);
+  const inboxReads = () => fetchMock.mock.calls.filter(([path]) => path === "/api/v1/reviews").length;
+  const before = inboxReads();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    items = [row(3)];
+    act(() => window.dispatchEvent(new Event("focus")));
+    await findRow(3);
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(requests).toEqual([{ definition }, { definition }]);
+    clock.mockReturnValue(1001);
+    items = [row(4)];
+    act(() => window.dispatchEvent(new Event("focus")));
+    await findRow(4);
+    expect(requests).toHaveLength(3);
+    expect(inboxReads()).toBe(before);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("returning after garbage collection reloads the remembered pages before restoring the row", async () => {
+  // Let the inactive Items query's normal GC callback run while the review is open.
+  const schedule = globalThis.setTimeout;
+  const timer = vi
+    .spyOn(globalThis, "setTimeout")
+    .mockImplementation((fn, ms, ...args) => schedule(fn, ms === 30 * 60_000 ? 0 : ms, ...args));
+  try {
+    mount();
+    await findRow(1);
+    fireEvent.click(button("Load more"));
+    const last = await findRow(4);
+    screen.getByRole("main").scrollTop = 320;
+    fireEvent.click(last);
+    const back = await screen.findByRole("link", { name: "Back to items" });
+    await waitFor(() => expect(client.getQueriesData({ queryKey: ["items"] })).toHaveLength(0));
+    requests.length = 0;
+    fireEvent.click(back);
+    const restored = await findRow(4);
+    await waitFor(() => expect(document.activeElement).toBe(restored));
+    expect(screen.getByRole("main").scrollTop).toBe(320);
+    expect(requests).toEqual([{ definition }, { definition, cursor }]);
+  } finally {
+    timer.mockRestore();
+  }
+});
+
+test("Load more waits for a refresh in flight and then loads from the fresh pages", async () => {
+  mount();
+  await findRow(1);
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fetchMock.mockImplementation(async (input, init) => {
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as ItemQueryRequest) : null;
+    if (String(input) === "/api/v1/items/query" && !body?.cursor) await held;
+    return base(input, init);
+  });
+  items = [row(1), row(3), row(4)];
+  act(() => window.dispatchEvent(new Event("focus")));
+  await waitFor(() => expect(button("Load more").getAttribute("aria-busy")).toBe("true"));
+  const calls = requests.length;
+  fireEvent.click(button("Load more"));
+  expect(requests).toHaveLength(calls);
+  release();
+  await waitFor(() => expect(button("Load more").getAttribute("aria-busy")).not.toBe("true"));
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+  fireEvent.click(button("Load more"));
+  await findRow(4);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+});
+
+test("a failed Load more keeps the rows and shows the failure beside them", async () => {
+  mount();
+  await findRow(1);
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  fetchMock.mockImplementation(async (input, init) => {
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as ItemQueryRequest) : null;
+    if (String(input) === "/api/v1/items/query" && body?.cursor)
+      return Response.json({ error: { code: "server_error", message: "Unavailable" } }, { status: 500 });
+    return base(input, init);
+  });
+  const first = await findRow(1);
+  first.focus();
+  fireEvent.click(button("Load more"));
+  await screen.findByRole("alert");
+  expect(screen.getByRole("alert").textContent).toBe("Could not load items.");
+  expect(screen.getByRole("link", { name: /Parcel note 1/ })).toBe(first);
+  expect(document.activeElement).toBe(first);
+  expect(screen.getByRole("link", { name: /Parcel note 2/ })).toBeTruthy();
+  fetchMock.mockImplementation(base);
+  fireEvent.click(button("Retry"));
+  await findRow(4);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a failed background refresh keeps the loaded rows", async () => {
+  mount();
+  await findRow(1);
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch");
+  fetchMock.mockImplementation(async (input, init) =>
+    String(input) === "/api/v1/items/query"
+      ? Response.json({ error: { code: "server_error", message: "Unavailable" } }, { status: 500 })
+      : base(input, init),
+  );
+  act(() => window.dispatchEvent(new Event("focus")));
+  await screen.findByRole("alert");
+  expect(screen.getByRole("link", { name: /Parcel note 1/ })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Parcel note 2/ })).toBeTruthy();
+});
+
+test("a fresh visit to the same Items URL starts at the top and Back restores its own entry", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  const fourth = await findRow(4);
+  screen.getByRole("main").scrollTop = 320;
+  fireEvent.click(fourth);
+  await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
+  act(() => history.back());
+  const restored = await findRow(4);
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(screen.getByRole("main").scrollTop).toBe(320);
+  const [tagLink] = screen.getAllByRole("link", { name: "Show items tagged evening" });
+  if (!tagLink) throw new Error("Missing tag link");
+  fireEvent.click(tagLink);
+  await waitFor(() => expect(history.length).toBe(2));
+  await findRow(1);
+  expect(screen.getByRole("main").scrollTop).toBe(0);
+  expect(document.activeElement).not.toBe(await findRow(1));
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("Back to items on the first review restores its visit after a second visit to the same URL", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  const fourth = await findRow(4);
+  screen.getByRole("main").scrollTop = 320;
+  fireEvent.click(fourth);
+  const facts = await screen.findByRole("region", { name: "Review facts" });
+  client.removeQueries({ queryKey: ["items"] });
+  fireEvent.click(within(facts).getByRole("link", { name: "Show items tagged evening" }));
+  const first = await findRow(1);
+  expect(history.location.href).toBe(url);
+  expect(screen.queryByRole("link", { name: /Parcel note 4/ })).toBeNull();
+  screen.getByRole("main").scrollTop = 50;
+  fireEvent.click(first);
+  await screen.findByRole("heading", { name: "Parcel note 1", level: 1 });
+  act(() => history.go(-2));
+  await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
+  fireEvent.click(screen.getByRole("link", { name: "Back to items" }));
+  const restored = await findRow(4);
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(screen.getByRole("main").scrollTop).toBe(320);
+});
+
+test("tag links and the way back keep a 40 px touch target on coarse pointers", async () => {
+  mount();
+  const link = (await screen.findAllByRole("link", { name: "Show items tagged evening" }))[0];
+  expect(link?.className).toContain("[@media(pointer:coarse)]:min-h-10");
+  expect(link?.className).toContain("[@media(pointer:coarse)]:min-w-10");
+  fireEvent.click(await findRow(1));
+  const back = await screen.findByRole("link", { name: "Back to items" });
+  expect(back.className).toContain("[@media(pointer:coarse)]:min-h-10");
+});
+
+test("Load more in the same tick as a refresh does not cancel it or bring a removed row back", async () => {
+  mount();
+  await findRow(1);
+  const more = button("Load more");
+  items = [row(1), row(3), row(4)];
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+    fireEvent.click(more);
+  });
+  await waitFor(() => expect(button("Load more").getAttribute("aria-busy")).not.toBe("true"));
+  expect(requests).toEqual([{ definition }, { definition }]);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+});
+
+test("Retry after a failed Load more leaves a same-tick focus refresh in flight", async () => {
+  mount();
+  await findRow(1);
+  status = 500;
+  fireEvent.click(button("Load more"));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  status = 200;
+  items = [row(3), row(4), row(5)];
+  requests.length = 0;
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+    fireEvent.click(retry);
+  });
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(requests).toEqual([{ definition }]);
+  await findRow(3);
+  expect(screen.queryByRole("link", { name: /Parcel note 1/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Parcel note 5/ })).toBeNull();
+});
+
+async function backToUnavailableItems(responseStatus: 404 | 500) {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  const fourth = await findRow(4);
+  screen.getByRole("main").scrollTop = 320;
+  fireEvent.click(fourth);
+  await screen.findByRole("heading", { name: "Parcel note 4", level: 1 });
+  client.removeQueries({ queryKey: ["items"] });
+  // The 404 is the first answer after eviction. The 500 fails a refresh of one cached page.
+  if (responseStatus === 500) await client.fetchInfiniteQuery(itemsQuery(definition));
+  status = responseStatus;
+  requests.length = 0;
+  act(() => history.back());
+  if (responseStatus === 404) await screen.findByText("No items match these filters.");
+  else await screen.findByRole("alert");
+  expect(requests).toEqual([{ definition }]);
+}
+
+test("Back waits for a successful refresh before fetching a remembered page", async () => {
+  await backToUnavailableItems(500);
+  status = 200;
+  fireEvent.click(button("Retry"));
+  const restored = await findRow(4);
+  expect(document.activeElement).toBe(restored);
+  expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+});
+
+test("Back restores the remembered pages, scroll and row when a missing list returns", async () => {
+  await backToUnavailableItems(404);
+  expect(screen.getByRole("main").scrollTop).toBe(0);
+  status = 200;
+  act(() => window.dispatchEvent(new Event("focus")));
+  const restored = await findRow(4);
+  expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+  expect(screen.getByRole("main").scrollTop).toBe(320);
+  expect(document.activeElement).toBe(restored);
+});
+
+test.each([
+  [404, "keydown"],
+  [500, "wheel"],
+] as const)("after a %i on Back, %s cancels the pending restore", async (responseStatus, input) => {
+  await backToUnavailableItems(responseStatus);
+  const main = screen.getByRole("main");
+  const search = screen.getByRole("searchbox", { name: "Search items" });
+  search.focus();
+  if (input === "keydown") fireEvent.keyDown(search, { key: "ArrowRight" });
+  else fireEvent.wheel(main, { deltaY: 40 });
+  main.scrollTop = 40;
+
+  items = [row(5), row(2), row(4)];
+  status = 200;
+  act(() => window.dispatchEvent(new Event("focus")));
+  await findRow(5);
+  expect(requests).toEqual([{ definition }, { definition }]);
+  expect(main.scrollTop).toBe(40);
+  expect(document.activeElement).toBe(search);
+});
+
+test("after a failed refresh one Load more click refreshes and appends from the new cursor", async () => {
+  mount();
+  await findRow(1);
+  status = 500;
+  act(() => window.dispatchEvent(new Event("focus")));
+  await screen.findByRole("alert");
+  status = 200;
+  items = [row(1), row(3), row(4)];
+  requests.length = 0;
+  fireEvent.click(button("Load more"));
+  await findRow(4);
+  expect(requests).toEqual([{ definition }, { definition, cursor: cursorFor(id(3)) }]);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+});
+
+test("a missing next page keeps the whole list empty across a remount and a failed refresh", async () => {
+  const view = mount();
+  await findRow(1);
+  status = 404;
+  fireEvent.click(button("Load more"));
+  await screen.findByText("No items match these filters.");
+  expect(screen.getByText("0 items")).toBeTruthy();
+  status = 500;
+  act(() => window.dispatchEvent(new Event("focus")));
+  await screen.findByRole("alert");
+  view.unmount();
+  render(<App queryClient={client} history={view.history} />);
+  await screen.findByRole("alert");
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  expect(screen.getByText("No items match these filters.")).toBeTruthy();
+  expect(button("Clear filters")).toBeTruthy();
+  status = 200;
+  items = [row(5)];
+  fireEvent.click(button("Retry"));
+  await findRow(5);
+  expect(screen.getByText("1 item")).toBeTruthy();
+});
+
+test("a 404 followed by a failed refresh before the next render replaces all cached pages", async () => {
+  mount();
+  await findRow(1);
+  fireEvent.click(button("Load more"));
+  await findRow(4);
+  const query = { queryKey: ["items"] };
+  await act(async () => {
+    status = 404;
+    await client.refetchQueries(query);
+    status = 500;
+    await client.refetchQueries(query);
+  });
+  await screen.findByRole("alert");
+  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+  expect(screen.getByText("0 items")).toBeTruthy();
+  expect(screen.getByText("No items match these filters.")).toBeTruthy();
+  status = 200;
+  items = [row(5), row(6), row(7)];
+  requests.length = 0;
+  fireEvent.click(button("Retry"));
+  await findRow(5);
+  expect(requests).toEqual([{ definition }]);
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+});

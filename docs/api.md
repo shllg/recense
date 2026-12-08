@@ -191,6 +191,8 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | PUT | `/api/v1/reviews/:id/group` | Reviewer | Move a review or pub into a group, or remove it (204). |
 | PUT | `/api/v1/reviews/:id/pin` | Reviewer | Pin or unpin a review or pub (204). |
 | PUT | `/api/v1/reviews/:id/pin/place` | Reviewer | Move a pin directly before or after another pin (204). |
+| POST | `/api/v1/items/query` | Reviewer | Query reviews and pubs (200 `ItemQueryResult`). Requires `read`. |
+| GET | `/api/v1/item-kinds` | Reviewer | List item kinds and capabilities (200 `ItemKindList`). Requires `read`. |
 | GET | `/api/v1/tags` | Reviewer | List tags with their item counts (200 `TagList`). |
 | POST | `/api/v1/tags` | Reviewer | Create a tag (201) or return the existing name match (200). |
 | PATCH | `/api/v1/tags/:id` | Reviewer | Rename a tag (200). |
@@ -3198,6 +3200,71 @@ Each write emits a `tags` event after commit. Create, rename and delete emit an 
 on the owner's stream. Adding or removing an item's tag emits `{ reviewId }` on both the owner's
 stream and that review's stream.
 
+### Item query
+
+`POST /api/v1/items/query` takes `{ definition, search?, cursor? }`. The definition
+is `{ version: 1, where?, sort: "updated" | "created", limit: number | null }`.
+Omitting `where` selects every candidate. A numeric limit is an integer from 1 through
+10,000. Use null to keep all matches.
+
+A node is `{ all: [node, ...] }`, `{ any: [node, ...] }`, `{ not: node }`, or one of
+the conditions below. Each child list holds 1–32 nodes. Request, definition and node
+objects reject unknown keys.
+
+| Field | Operator | Operand |
+|---|---|---|
+| `kind` | `is`, `isNot` | `values` of `review` or `publish` |
+| `tag`, `group`, `machine` | `is`, `isNot` | `values` of tag, group or origin machine UUIDs |
+| `project` | `is`, `isNot` | `values` of exact project names, 1–200 characters each |
+| `text` | `matches` | one string in `value` |
+
+For example, `{"field":"kind","op":"is","values":["publish"]}` selects pubs. With
+`is`, several values match any of them. With `isNot`, an item must carry none of
+them. Each `values` list holds 1–32 distinct entries. Text and temporary search each
+accept up to 200 characters and eight whitespace-separated words, and must contain
+text after trimming. Each word matches a case-insensitive subsequence in the title,
+branch, machine name or project.
+
+The server applies the following steps in order.
+
+1. Select the owner's unbinned reviews and pubs, excluding moved local copies.
+   Candidates include older done items, approvals, snoozes, pins and group members.
+2. Resolve every referenced tag and group against the owner, and each machine
+   against candidate origins. Any missing, deleted or foreign id returns `404 not_found`,
+   including ids inside `not` or `isNot`.
+3. Evaluate the tree, including every Text matches condition.
+4. Sort by last update or creation time, newest first, then by id ascending.
+5. Keep the first `limit` matches when a limit is set.
+6. Apply the temporary `search` across those rows. With a limit of 20, a match
+   ranked 21st stays outside the result.
+7. Return up to 100 rows after the cursor. Pass the opaque `nextCursor` back
+   unchanged with the same definition and search. It identifies the last row by
+   its sort time and id. A malformed cursor returns `400 invalid_request`.
+
+The response is `{ items: InboxItem[], total, nextCursor, nextChangeAt, serverTime,
+machines: [{ id, name }], projects: string[] }`. Each item appears once. `total`
+counts all matches after the limit and search, before paging. The final page has
+`nextCursor: null`. `nextChangeAt` gives the earliest future snooze end or active
+approval expiry across all matching pages. If any page lists an active ungrouped
+approval, this also includes the earliest snooze end among the owner's ungrouped
+open inbox items, even one outside the result. A waking item can take an approval's
+place. When none of these times is scheduled, `nextChangeAt` is null.
+Timestamps use ISO 8601 UTC. `serverTime` supplies the clock for scheduling a refresh.
+Machines and projects are distinct choices from all candidates, ordered by name.
+
+The compact JSON definition can use up to 8192 UTF-8 bytes, four node levels (a root
+condition is level one), and 32 nodes including groups, conditions and every child
+of `not`. Invalid definitions return `400 invalid_request`. The entire request body
+can use up to 16384 bytes before the server returns `413 too_large`.
+
+`GET /api/v1/item-kinds` returns `{ kinds: [{ key, label, pluralLabel, icon, capabilities }] }`
+in the order below. Each capability is a boolean in `capabilities`.
+
+| Key | Label | Plural label | Icon | approve | diff | send |
+|---|---|---|---|---|---|---|
+| `review` | Review | Reviews | `file-diff` | true | true | true |
+| `publish` | Pub | Pubs | `file-text` | true | false | true |
+
 ### Sends, replies and waiting
 
 `CreateThreadRequest = { revision, target: Target, body: CommentBody }` creates a thread
@@ -3406,6 +3473,13 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `doneItems` | 100 items returned per page of the Done list |
 | `doneQueryChars` | 200 characters in a Done search |
 | `doneQueryWords` | 8 whitespace-separated words in a Done search |
+| `itemQueryBytes` | 8192 UTF-8 bytes per compact definition |
+| `itemQueryDepth` | 4 node levels per definition |
+| `itemQueryNodes` | 32 nodes per definition |
+| `itemQueryValues` | 32 distinct values per condition |
+| `itemQueryPage` | 100 items per response page |
+| `itemQueryMaxItems` | 10000 items for a numeric definition limit |
+| `itemQueryRequestBytes` | 16384 bytes per item query request |
 | `binItems` | 200 reviews returned in the bin list |
 | `importRevisions` | 1000 revisions per import |
 | `importThreads` | 1000 threads per import |

@@ -1,5 +1,17 @@
 import { FilePath, ReviewLinkFrom, ReviewLinkSpan } from "@recense/contract";
-import { createRootRoute, createRoute, createRouter, Link, Outlet, type RouterHistory } from "@tanstack/react-router";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  defaultParseSearch,
+  defaultStringifySearch,
+  Link,
+  lazyRouteComponent,
+  Outlet,
+  type RouterHistory,
+} from "@tanstack/react-router";
+import { AppFrame } from "./components/layout/AppFrame.tsx";
+import { validateItemsSearch } from "./lib/item-query-url.ts";
 import { cancelThreadActionFocus } from "./lib/thread-action-focus.ts";
 import { DevicesPage } from "./routes/devices.tsx";
 import { InboxPage } from "./routes/inbox.tsx";
@@ -19,6 +31,23 @@ export type ReviewSearch = {
   span?: string;
   view?: "reading" | "original" | "source";
 };
+
+function parseWebSearch(query: string) {
+  const params: Record<string, unknown> = defaultParseSearch(query);
+  const term = params.search;
+  if (typeof term !== "string" && typeof term !== "number" && typeof term !== "boolean") return params;
+  const raw = new URLSearchParams(query).get("search");
+  if (raw === term) return params;
+  // The router quotes JSON-like text in links it writes. Honor that encoding
+  // while preserving the original spelling of a hand-written search.
+  if (typeof term === "string") {
+    const encoded = new URLSearchParams(defaultStringifySearch({ search: term }));
+    if (encoded.get("search") === raw) return params;
+  }
+  params.search = raw;
+  return params;
+}
+
 export function validateReviewSearch(input: Record<string, unknown>): ReviewSearch {
   const rev = typeof input.rev === "string" || typeof input.rev === "number" ? Number(input.rev) : NaN;
   const doc = FilePath.safeParse(input.doc).data;
@@ -54,6 +83,21 @@ const root = createRootRoute({
   ),
 });
 const inbox = createRoute({ getParentRoute: () => root, path: "/", component: InboxPage });
+const items = createRoute({
+  getParentRoute: () => root,
+  path: "/items",
+  validateSearch: validateItemsSearch,
+  component: lazyRouteComponent(async () => {
+    const { ItemsPage } = await import("./routes/items.tsx");
+    return {
+      default: () => (
+        <AppFrame>
+          <ItemsPage />
+        </AppFrame>
+      ),
+    };
+  }),
+});
 const review = createRoute({
   getParentRoute: () => root,
   path: "/r/$reviewId",
@@ -74,6 +118,7 @@ export const createWebRouter = (history?: RouterHistory) => {
   const router = createRouter({
     routeTree: root.addChildren([
       inbox,
+      items,
       review,
       pair,
       devices.addChildren([pairDevice]),
@@ -82,14 +127,15 @@ export const createWebRouter = (history?: RouterHistory) => {
       integrations,
     ]),
     history,
+    parseSearch: parseWebSearch,
     search: { strict: true },
   });
   router.subscribe("onBeforeNavigate", cancelThreadActionFocus);
   // Initialize with default (uncached) scrolling. Passing a predicate to the
   // constructor enables the cache even when it returns false for some routes.
   // This version has no route-level switch; navigation flags miss direct URLs
-  // and history traversal. The runtime predicate suppresses only review scrolls.
-  router.update({ scrollRestoration: ({ location }) => !/^\/r\/[^/]+\/?$/.test(location.pathname) });
+  // and history traversal. The runtime predicate suppresses scrolls on routes that restore their own position.
+  router.update({ scrollRestoration: ({ location }) => !/^\/(?:r\/[^/]+|items)\/?$/.test(location.pathname) });
   return router;
 };
 declare module "@tanstack/react-router" {

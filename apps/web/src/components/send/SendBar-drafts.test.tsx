@@ -95,8 +95,8 @@ test.each(["Send", "Approve"].flatMap((action) => ["success", "failure"].map((ou
       else pending.reject(new Error("Synthetic failure"));
     });
     if (outcome === "success") {
-      // The mutation refreshes all three queries even if the remounted notice also asks for a pick-up.
-      for (const queryKey of [["revision", id], ["review", id], ["inbox"]]) {
+      // The mutation refreshes both lists and the review and revision even if the remounted notice also asks for a pick-up.
+      for (const queryKey of [["revision", id], ["review", id], ["inbox"], ["items"]]) {
         expect(invalidate).toHaveBeenCalledWith({ queryKey });
       }
     }
@@ -140,7 +140,7 @@ test.each(["success", "failure"])("fix1 deleting holds Send through request and 
     else pending.reject(new Error("Synthetic failure"));
   });
   if (outcome === "success") {
-    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(4));
     expect(button("Send").disabled).toBe(true);
     await act(async () => refresh.resolve());
   }
@@ -178,7 +178,7 @@ test("fix1 deleting clears a dismissed edit before refresh even when its card un
   await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
   view.rerender(bar());
   await act(async () => pending.resolve(new Response(null, { status: 204 })));
-  await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(4));
   expect(hasDraft(editDraftKey(id, id))).toBe(false);
   expect(listDrafts(id)).toHaveLength(0);
   expect(button("Send").disabled).toBe(true);
@@ -332,7 +332,7 @@ test("all pending saves must finish refreshing before either action unlocks", as
   const first = Promise.withResolvers<void>();
   const second = Promise.withResolvers<void>();
   let refreshes = 0;
-  vi.spyOn(client, "invalidateQueries").mockImplementation(() => (++refreshes <= 3 ? first.promise : second.promise));
+  vi.spyOn(client, "invalidateQueries").mockImplementation(() => (++refreshes <= 4 ? first.promise : second.promise));
   mount(
     <>
       {bar()}
@@ -346,7 +346,7 @@ test("all pending saves must finish refreshing before either action unlocks", as
     fireEvent.change(input, { target: { value: `Comment ${index}` } });
   });
   for (const button of screen.getAllByRole("button", { name: "Save comment" })) fireEvent.click(button);
-  await waitFor(() => expect(refreshes).toBe(6));
+  await waitFor(() => expect(refreshes).toBe(8));
   expect(listDrafts(id)).toHaveLength(0);
   expect(button("Send").disabled).toBe(true);
   expect(button(/^Approve/).disabled).toBe(true);
@@ -392,7 +392,7 @@ test.each(["success", "failure"])(
       else patch.reject(new Error("Synthetic failure"));
     });
     if (outcome === "success") {
-      await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
+      await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(4));
       expect(listDrafts(id)).toHaveLength(0);
       expect(screen.queryByText("1 unsaved comment: save or discard it first.")).toBeNull();
       expect(button("Send").disabled).toBe(true);

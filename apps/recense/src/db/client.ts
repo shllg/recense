@@ -3,6 +3,7 @@ import { closeSync, fchmodSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
+import { sql } from "drizzle-orm";
 import { drizzle, type SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
 import { ensureStateDir, stateFileError, tightenSecretFile } from "../state/files.ts";
 import * as schema from "./schema.ts";
@@ -13,6 +14,7 @@ export type Queries = Omit<SqliteRemoteDatabase<typeof schema>, "transaction" | 
   exec(sql: string): Promise<void>;
 };
 type Operation<T> = (queries: Queries) => Promise<T>;
+type SnapshotOperation<T> = (queries: Queries, version: number) => Promise<T>;
 
 export class NestedDbCallError extends Error {
   constructor() {
@@ -26,6 +28,11 @@ export interface Db {
   query<T>(fn: Operation<T>): Promise<T>;
   // A separate read-only WAL connection sees committed rows during a writer transaction.
   read<T>(fn: Operation<T>): Promise<T>;
+  // The callback may await only database calls on its q. Snapshots share a serial queue
+  // and hold a WAL read mark until COMMIT, so waiting on outside work stalls every item query.
+  // The version belongs to this snapshot connection. Publish derived cache entries only
+  // through ifCurrent, after COMMIT confirms no writer advanced it during the snapshot.
+  readSnapshot<T>(fn: SnapshotOperation<T>, ifCurrent?: (value: T) => void): Promise<T>;
   transaction<T>(fn: Operation<T>, options?: { offThread?: boolean }): Promise<T>;
   close(): Promise<void>;
 }
@@ -157,27 +164,41 @@ export function openDb(file: string): Db {
     throw error;
   }
 
-  const reader = new DatabaseSync(file, { readOnly: true });
-  reader.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA query_only = ON;");
+  function openReader() {
+    const connection = new DatabaseSync(file, { readOnly: true });
+    connection.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA query_only = ON;");
+    return connection;
+  }
+  const reader = openReader();
+  let snapshotReader: DatabaseSync | undefined;
   const reads = new Set<Promise<unknown>>();
   let writer: ReturnType<typeof transactionWriter> | undefined;
-  let queue = Promise.resolve();
+  const queues = { writer: Promise.resolve(), snapshot: Promise.resolve() };
   const scope = new AsyncLocalStorage<{ active: boolean }>();
   let closing: Promise<void> | undefined;
-  function enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const result = queue.then(fn);
-    queue = result.then(
+  function enqueue<T>(queue: keyof typeof queues, fn: () => Promise<T>): Promise<T> {
+    const result = queues[queue].then(fn);
+    queues[queue] = result.then(
       () => {},
       () => {},
     );
     return result;
   }
 
-  function execute<T>(fn: Operation<T>, transaction: boolean, readOnly = false, offThread = false): Promise<T> {
+  function execute<T>(
+    fn: Operation<T>,
+    mode: "query" | "transaction" | "read" | "snapshot",
+    offThread = false,
+  ): Promise<T> {
     if (scope.getStore()?.active) return Promise.reject(new NestedDbCallError());
     if (closing) return Promise.reject(new Error("Database is closed"));
-    const connection = readOnly ? reader : raw;
+    const transaction = mode === "transaction";
     const run = async () => {
+      let connection = mode === "read" ? reader : raw;
+      if (mode === "snapshot") {
+        snapshotReader ??= openReader();
+        connection = snapshotReader;
+      }
       if (transaction && offThread && !writer) {
         const created = transactionWriter(file, () => {
           // The old worker's exit must not clear a replacement created after its error.
@@ -234,13 +255,13 @@ export function openDb(file: string): Db {
         }
       });
     };
-    return readOnly ? run() : enqueue(run);
+    return mode === "read" ? run() : enqueue(mode === "snapshot" ? "snapshot" : "writer", run);
   }
 
   return {
-    query: (fn) => execute(fn, false),
+    query: (fn) => execute(fn, "query"),
     read: (fn) => {
-      const pending = execute(fn, false, true);
+      const pending = execute(fn, "read");
       reads.add(pending);
       pending.then(
         () => reads.delete(pending),
@@ -248,10 +269,34 @@ export function openDb(file: string): Db {
       );
       return pending;
     },
-    transaction: (fn, options) => execute(fn, true, false, options?.offThread),
+    readSnapshot<T>(fn: SnapshotOperation<T>, ifCurrent?: (value: T) => void) {
+      return execute(async (q) => {
+        const version = async () => {
+          const [row] = await q.values<[number]>(sql`PRAGMA data_version`);
+          if (!row) throw new Error("Missing SQLite data_version");
+          return row[0];
+        };
+        await q.exec("BEGIN");
+        let value: T;
+        let before: number;
+        try {
+          before = await version(); // The first read pins the WAL snapshot.
+          value = await fn(q, before);
+          await q.exec("COMMIT");
+        } catch (error) {
+          await q.exec("ROLLBACK");
+          throw error;
+        }
+        if (ifCurrent && before === (await version())) ifCurrent(value);
+        return value;
+      }, "snapshot");
+    },
+    transaction: (fn, options) => execute(fn, "transaction", options?.offThread),
     close() {
       if (scope.getStore()?.active) return Promise.reject(new NestedDbCallError());
-      closing ??= enqueue(async () => {
+      closing ??= enqueue("writer", async () => {
+        await queues.snapshot;
+        snapshotReader?.close();
         await Promise.allSettled(reads);
         await writer?.close();
         reader.close();

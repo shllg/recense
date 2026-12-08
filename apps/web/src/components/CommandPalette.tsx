@@ -1,5 +1,5 @@
 import * as Primitive from "@radix-ui/react-dialog";
-import { fuzzyMatch, type InboxItem, type ShortcutCommand } from "@recense/contract";
+import { fuzzyMatch, type InboxItem, itemKind } from "@recense/contract";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
@@ -23,20 +23,24 @@ import { cn } from "./ui/utils.ts";
 
 const BIDI_CONTROL = /\p{Bidi_Control}/gu;
 
+const paletteLabels = { ...shortcutLabels, "items.open": "Items" };
+type PaletteCommand = keyof typeof paletteLabels;
 type PaletteRow = { score: number } & (
-  | { key: `command:${ShortcutCommand}`; command: ShortcutCommand }
+  | { key: `command:${PaletteCommand}`; command: PaletteCommand }
   | { key: `view:${ChangeLevel}`; level: ChangeLevel; label: string }
   | { key: `item:${string}`; item: InboxItem; done: boolean }
 );
 type RowKey = PaletteRow["key"];
-type PendingTarget = { command: ShortcutCommand } | { reviewId: string; rev: number };
+type PendingTarget = { command: PaletteCommand } | { reviewId: string; rev: number };
 
 function matchingGroups(query: string, items: ReturnType<typeof matchInboxItems>) {
   const groups: { label: string; rows: PaletteRow[]; score: number }[] = shortcutGroups.map((group) => {
-    const rows = group.commands
+    const commands: PaletteCommand[] =
+      group.label === "Everywhere" ? [...group.commands, "items.open"] : group.commands;
+    const rows = commands
       .filter((command) => command !== "palette.open")
       .flatMap<PaletteRow>((command) => {
-        const score = fuzzyMatch(query, shortcutLabels[command]);
+        const score = fuzzyMatch(query, paletteLabels[command]);
         return score === null ? [] : [{ key: `command:${command}`, command, score }];
       })
       .toSorted((a, b) => b.score - a.score);
@@ -103,9 +107,9 @@ export function CommandPalette() {
   );
   const groups = matchingGroups(query, matches);
   const rows = new Map(groups.flatMap((group) => group.rows.map((row) => [row.key, row] as const)));
-  const isAvailable = (row: PaletteRow) =>
-    "command" in row ? available.has(row.command) : !("item" in row && row.item.movedTo);
-  const selectable = [...rows.values()].filter(isAvailable).map((row) => row.key);
+  const isAvailable = (row: PaletteRow, commands = available) =>
+    "command" in row ? row.command === "items.open" || commands.has(row.command) : !("item" in row && row.item.movedTo);
+  const selectable = [...rows.values()].filter((row) => isAvailable(row)).map((row) => row.key);
   const active = selected === null ? (selectable[0] ?? null) : selectable.includes(selected) ? selected : null;
   const activeId = active ? rowId(active) : undefined;
 
@@ -135,7 +139,7 @@ export function CommandPalette() {
       changeOpen(false);
       return;
     }
-    if ("command" in row ? !runner.available().has(row.command) : row.item.movedTo) return;
+    if (!isAvailable(row, runner.available())) return;
     pending.current =
       "command" in row ? { command: row.command } : { reviewId: row.item.id, rev: row.item.newestRevision };
     changeOpen(false);
@@ -168,8 +172,10 @@ export function CommandPalette() {
             const target = pending.current;
             pending.current = null;
             if (!target || hasOpenOverlay()) return;
-            if ("command" in target) runner.run(target.command);
-            else
+            if ("command" in target) {
+              if (target.command === "items.open") void navigate({ to: "/items" });
+              else runner.run(target.command);
+            } else
               void navigate({
                 to: "/r/$reviewId",
                 params: { reviewId: target.reviewId },
@@ -282,8 +288,8 @@ export function CommandPalette() {
                   >
                     {"command" in row ? (
                       <>
-                        <span>{shortcutLabels[row.command]}</span>
-                        {keys[row.command] !== null && (
+                        <span>{paletteLabels[row.command]}</span>
+                        {row.command !== "items.open" && keys[row.command] !== null && (
                           <Kbd className="ml-auto shrink-0">{keyLabel(keys[row.command])}</Kbd>
                         )}
                       </>
@@ -299,7 +305,7 @@ export function CommandPalette() {
                         </span>
                         <span className="flex text-12 text-fg-3">
                           <span className="min-w-0 truncate">
-                            {row.item.kind === "review" ? "Review" : "Pub"} ·{" "}
+                            {itemKind(row.item.kind).label} ·{" "}
                             <bdi>{row.item.origin.name.replace(BIDI_CONTROL, "")}</bdi>
                             {row.item.project !== null && (
                               <>

@@ -17,6 +17,7 @@ import { docFilename, docTitle } from "../../lib/doc-navigation.ts";
 import { docTldrRange } from "../../lib/doc-tldr.ts";
 import { docKey, docView, threadOnDoc } from "../../lib/doc-view.ts";
 import type { DocNavigation, HtmlPosition } from "../../lib/frame-messages.ts";
+import { keepItemsOrigin } from "../../lib/item-query-url.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
@@ -233,6 +234,7 @@ export function DocView({
                     if (node) rows.current.set(docKey(doc), node);
                     else rows.current.delete(docKey(doc));
                   }}
+                  state={keepItemsOrigin}
                   to="/r/$reviewId"
                   params={{ reviewId: props.reviewId }}
                   search={{
@@ -364,6 +366,7 @@ export function DocView({
           {docs.length > 1 && (
             <Button asChild variant="ghost" className="em-doc-control">
               <Link
+                state={keepItemsOrigin}
                 to="/r/$reviewId"
                 aria-label="All docs"
                 params={{ reviewId: props.reviewId }}

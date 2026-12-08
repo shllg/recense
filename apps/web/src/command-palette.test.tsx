@@ -216,6 +216,16 @@ const search = (input: HTMLInputElement, value: string) => fireEvent.change(inpu
 const caps = (button: HTMLElement) => [...button.querySelectorAll("kbd")].map((cap) => cap.textContent);
 const shortcutRowCount = Object.keys(SHORTCUT_DEFAULTS).length - jumpCommands.length - 1;
 
+test("the Items command opens the all-items page", async () => {
+  const history = mount();
+  await ready();
+  const input = await openPalette();
+  search(input, "items");
+  expect(selected()).toBe(option("Items"));
+  press("Enter", {}, input);
+  await waitFor(() => expect(history.location.href).toBe("/items"));
+});
+
 test("the keyboard selects each Changes level from the View group", async () => {
   mount();
   await ready();
@@ -532,7 +542,7 @@ test("lists every other command in its group with live keys and no hint for an o
   mount();
   await ready();
   await openPalette();
-  expect(screen.getAllByRole("option")).toHaveLength(shortcutRowCount + 3);
+  expect(screen.getAllByRole("option")).toHaveLength(shortcutRowCount + 4);
   expect(screen.queryByRole("option", { name: /Open the command palette/ })).toBeNull();
   for (const group of shortcutGroups) {
     const section = screen.getByRole("group", { name: group.label });
@@ -1301,7 +1311,7 @@ test("blank queries show shortcut and view actions, including after searching", 
     search(input, value);
     expect(screen.queryByRole("group", { name: "Reviews and pubs" })).toBeNull();
     expect(screen.queryByRole("option", { name: /^Review 1/ })).toBeNull();
-    expect(screen.getAllByRole("option")).toHaveLength(shortcutRowCount + 3);
+    expect(screen.getAllByRole("option")).toHaveLength(shortcutRowCount + 4);
     search(input, "review");
     expect(screen.getByRole("group", { name: "Reviews and pubs" })).toBeTruthy();
   }

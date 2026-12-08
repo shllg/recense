@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { keepItemsOrigin } from "../../lib/item-query-url.ts";
 import { usePaneMode } from "../../lib/layout.ts";
 import { leaveReviewSpot } from "../../lib/review-link.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
@@ -53,6 +54,7 @@ export function ReviewTabs({
   const changeTab = (tab: string) => {
     if (tab !== "writeup" && tab !== "files" && tab !== "docs" && tab !== "comments" && tab !== "diff") return false;
     void navigate({
+      state: keepItemsOrigin,
       to: "/r/$reviewId",
       params: { reviewId: id },
       search: { ...leaveReviewSpot(search), tab, thread: undefined },

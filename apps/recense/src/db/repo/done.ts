@@ -1,32 +1,24 @@
 import { createItemFilter, type DoneItem, type DoneQuery, DoneView, LIMITS } from "@recense/contract";
-import { and, asc, desc, eq, inArray, isNull, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { Db, Queries } from "../client.ts";
 import { instances, repos, reviewGroupMembers, reviews, revisions } from "../schema.ts";
-import { listItemTags } from "./items.ts";
+import { itemProject, listItemTags, newestRevisionJoin, revisionKind } from "./items.ts";
 
 export function doneRowsQuery(ownerId: string, q: Queries) {
-  const newestSeq = q
-    .select({ seq: max(revisions.seq) })
-    .from(revisions)
-    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviews.id)));
   return q
     .select({
       id: reviews.id,
       title: reviews.title,
       state: reviews.state,
       origin: { id: reviews.originInstanceId, name: instances.name },
-      project: sql<string | null>`coalesce(${reviews.project}, nullif(${repos.name}, '.git'))`.as("project"),
+      project: itemProject,
       branch: reviews.branch,
       updatedAt: reviews.updatedAt,
       newestRevision: revisions.seq,
-      kind: sql<DoneItem["kind"]>`case when ${revisions.writeupEmpty} and ${revisions.base} is null
-        then 'publish' else 'review' end`.as("kind"),
+      kind: revisionKind,
     })
     .from(reviews)
-    .innerJoin(
-      revisions,
-      and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviews.id), eq(revisions.seq, newestSeq)),
-    )
+    .innerJoin(revisions, newestRevisionJoin(ownerId, q))
     .innerJoin(instances, eq(instances.id, reviews.originInstanceId))
     .leftJoin(repos, and(eq(repos.ownerId, ownerId), eq(repos.id, reviews.repoId)))
     .leftJoin(

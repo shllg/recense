@@ -1,4 +1,4 @@
-import { type ReviewView, type RevisionView, reviewDownloadPath } from "@recense/contract";
+import { itemKind, type ReviewView, type RevisionView, reviewDownloadPath } from "@recense/contract";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { FileDown, Info, MessageSquarePlus, X } from "lucide-react";
@@ -68,6 +68,7 @@ import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib
 import { draftKey, hasDraft, type SavedDraft, saveDraft, subscribeDrafts } from "../lib/drafts.ts";
 import { usePublishedRevision } from "../lib/events.tsx";
 import { getHandoffNotice, useHasHandoffNotice } from "../lib/handoff-notices.ts";
+import { keepItemsOrigin } from "../lib/item-query-url.ts";
 import { useInboxCollapsed, useLayout, usePaneMode } from "../lib/layout.ts";
 import { openingView } from "../lib/opening-view.ts";
 import { focusReadingTarget } from "../lib/reading-focus.ts";
@@ -416,8 +417,13 @@ function LoadedReview({
   const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<{ panel: "details" | "download"; origin?: MenuOrigin } | null>(null);
+  // The item's kind describes its newest revision. Older revisions carry their own shape.
+  const downloadableDiff =
+    !!revision &&
+    downloadHasDiff(revision) &&
+    (revision.seq !== review.newestRevision || itemKind(review.kind).capabilities.diff);
   const openDownload =
-    revision && (downloadDocChoices(revision).length > 0 || downloadHasComments(revision) || downloadHasDiff(revision))
+    revision && (downloadDocChoices(revision).length > 0 || downloadHasComments(revision) || downloadableDiff)
       ? (origin?: MenuOrigin) => setDialog({ panel: "download", origin })
       : undefined;
   const diffFiles = revision?.files.filter((file) => file.role === "diff") ?? [];
@@ -567,7 +573,7 @@ function LoadedReview({
         ? /^(0|[1-9]\d*)$/.test(currentIntent.headingId) && openDoc.headings?.[Number(currentIntent.headingId)]
         : openDoc.kind === "markdown" && openDoc.headings?.some((heading) => heading.id === currentIntent.headingId)));
   const setRevision = (rev: number) => {
-    void navigate({ search: { ...leaveReviewSpot(search), tab, rev } });
+    void navigate({ state: keepItemsOrigin, search: { ...leaveReviewSpot(search), tab, rev } });
   };
   const [requested, setRequested] = useState<PendingReadingIntent | null>(null);
   const [threadJump, setThreadJump] = useState<ThreadJump & { navigation: string }>();
@@ -610,7 +616,7 @@ function LoadedReview({
       const next = leaveReviewSpot(destination);
       // A repeated Resume or link click is a new intent even when the URL is unchanged.
       setRequested({ ...readingIntent(next, nextHash, next.rev ?? initialRevision), token: {}, jumpThread: true });
-      void navigate({ search: next, hash: nextHash, replace });
+      void navigate({ state: keepItemsOrigin, search: next, hash: nextHash, replace });
     },
     [initialRevision, navigate],
   );
@@ -776,7 +782,14 @@ function LoadedReview({
     // Navigation may start after render, before this effect writes.
     const replaceAddress = (search: ReviewSearch, hash: string) => {
       if (!ownsAddress(router.latestLocation.pathname)) return;
-      void navigate({ to: "/r/$reviewId", params: { reviewId: routeId }, search, hash, replace: true });
+      void navigate({
+        state: keepItemsOrigin,
+        to: "/r/$reviewId",
+        params: { reviewId: routeId },
+        search,
+        hash,
+        replace: true,
+      });
     };
     const current = currentIntent;
     let created = false;
@@ -1037,6 +1050,7 @@ function LoadedReview({
           key={`${review.id}:${seq}`}
           reviewId={review.id}
           revision={revision}
+          hasDiff={downloadableDiff}
           open={dialog?.panel === "download"}
           origin={dialog?.origin}
           onOpenChange={(open) => !open && setDialog(null)}

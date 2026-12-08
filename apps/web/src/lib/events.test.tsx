@@ -62,6 +62,7 @@ test("all valid events refresh inbox and their review; comment, delivery and ret
       await tick();
       expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
         ["inbox"],
+        ["items"],
         ["publish", "send", "claimed", "retire"].includes(type) ? ["review"] : ["review", reviewId],
         ...(["publish", "send", "claimed", "retire"].includes(type) ? [["done"]] : []),
         ...(["thread", "send", "claimed", "confirmed", "retire"].includes(type) ? [["revision", reviewId]] : []),
@@ -85,6 +86,7 @@ test("a burst invalidates each query key once per 200 ms while publishing the ba
   await tick(1);
   expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
     ["inbox"],
+    ["items"],
     ["review", id],
     ["revision", id],
     ["review"],
@@ -94,7 +96,7 @@ test("a burst invalidates each query key once per 200 ms while publishing the ba
   invalidate.mockClear();
   act(() => source().emit("thread", { reviewId: id, revision: 1, threadId: other }));
   await tick();
-  expect(invalidate).toHaveBeenCalledTimes(3);
+  expect(invalidate).toHaveBeenCalledTimes(4);
 });
 
 test("malformed and invalid source events are ignored", async () => {
@@ -148,7 +150,12 @@ test("two tabs share one stream, parse forwarded events, and refresh the followe
   await tick();
   for (const tab of [leader, follower]) {
     expect(tab.view.getByLabelText(id).textContent).toBe("3");
-    expect(tab.invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review"], ["done"]]);
+    expect(tab.invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
+      ["inbox"],
+      ["items"],
+      ["review"],
+      ["done"],
+    ]);
     tab.invalidate.mockClear();
   }
   act(() => source().open());
@@ -327,6 +334,7 @@ test.each(["publish", "send", "claimed", "unsnooze", "retire", "reopen", "bin", 
     expect(otherReview.fetcher).toHaveBeenCalledOnce();
     expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
       ["inbox"],
+      ["items"],
       ["review"],
       ...(type === "unsnooze" ? [] : [["done"]]),
       ...(["bin", "restore", "delete"].includes(type) ? [["bin"]] : []),
@@ -354,6 +362,7 @@ test.each(["snooze", "thread", "waiting", "confirmed"])(
     expect(otherReview.fetcher).not.toHaveBeenCalled();
     expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
       ["inbox"],
+      ["items"],
       ["review", id],
       ...(["thread", "confirmed"].includes(type) ? [["revision", id]] : []),
     ]);
@@ -750,11 +759,21 @@ test("groups refresh Done, inbox and either the moved review or all review views
   const { invalidate } = await mount();
   act(() => source().emit("groups", { reviewId: id }));
   await tick();
-  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review", id], ["done"]]);
+  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
+    ["inbox"],
+    ["items"],
+    ["review", id],
+    ["done"],
+  ]);
   invalidate.mockClear();
   act(() => source().emit("groups", {}));
   await tick();
-  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review"], ["done"]]);
+  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
+    ["inbox"],
+    ["items"],
+    ["review"],
+    ["done"],
+  ]);
 });
 
 test.each([{}, { reviewId: id }])(
@@ -765,6 +784,7 @@ test.each([{}, { reviewId: id }])(
     await tick();
     expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([
       ["inbox"],
+      ["items"],
       event.reviewId ? ["review", id] : ["review"],
       ["done"],
       ["tags"],
@@ -773,11 +793,11 @@ test.each([{}, { reviewId: id }])(
 );
 
 test.each([
-  { type: "tags", payload: {} },
-  { type: "delete", payload: { reviewId: id, revision: 1 } },
-])("a $type event during the first tag fetch loads the updated list", async ({ type, payload }) => {
+  { type: "tags", payload: {}, key: ["tags"] },
+  { type: "delete", payload: { reviewId: id, revision: 1 }, key: ["tags"] },
+  { type: "tags", payload: { reviewId: id }, key: ["items", { version: 1 }] },
+])("a $type event during the first $key fetch loads the updated list", async ({ type, payload, key }) => {
   const { client } = await mount();
-  const key = ["tags"];
   const first = Promise.withResolvers<string[]>();
   const fetcher = vi.fn<() => Promise<string[]>>().mockReturnValueOnce(first.promise).mockResolvedValueOnce(["new"]);
   const observer = new QueryObserver(client, { queryKey: key, queryFn: fetcher });
@@ -795,11 +815,11 @@ test.each([
   }
 });
 
-test("pins refresh only the inbox and the pinned review", async () => {
+test("pins refresh Items, the inbox and the pinned review", async () => {
   const { invalidate } = await mount();
   act(() => source().emit("pins", { reviewId: id }));
   await tick();
-  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["review", id]]);
+  expect(invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["inbox"], ["items"], ["review", id]]);
 });
 
 test("themes events refresh only the theme list, without a review id", async () => {

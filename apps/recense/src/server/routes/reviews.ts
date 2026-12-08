@@ -31,7 +31,6 @@ import {
   lte,
   max,
   ne,
-  not,
   notInArray,
   or,
   type SQL,
@@ -40,22 +39,18 @@ import {
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
 import { listGroups } from "../../db/repo/groups.ts";
-import { listItemTags } from "../../db/repo/items.ts";
+import { inboxRows, inboxSelection } from "../../db/repo/items.ts";
 import { topicView } from "../../db/repo/reviews.ts";
-import { snoozeInEffect } from "../../db/repo/snooze.ts";
 import { readTopicMedia, readTopicSources, viewedGroups } from "../../db/repo/viewed.ts";
 import {
   agentNotes,
-  agentWaiters,
   changedBlocks,
   comments,
   deliveries,
   diffImages,
   docAssets,
   files,
-  instances,
   placements,
-  repos,
   reviewGroupMembers,
   reviewPins,
   reviews,
@@ -86,12 +81,6 @@ export function publishMeta(rendered: unknown) {
 
 /** Counts use one grouped query per kind, independent of the number of inbox rows. */
 async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetting, reviewId?: string) {
-  const latest = q
-    .select({ reviewId: revisions.reviewId, seq: max(revisions.seq).as("newest_seq") })
-    .from(revisions)
-    .where(eq(revisions.ownerId, ownerId))
-    .groupBy(revisions.reviewId)
-    .as("latest");
   const now = deps.now();
   const serverTime = new Date(now).toISOString();
   const settings = await readSettings(ownerId, q, file);
@@ -100,84 +89,35 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
   const doneDays = settings.doneDays.value;
   const inDoneWindow = doneDays > 0 ? gt(reviews.updatedAt, now - doneDays * 86_400_000) : undefined;
   const livePin = and(isNotNull(reviewPins.reviewId), isNull(reviews.movedToUrl));
-  const approvedWindow = approvedActiveHours * 3_600_000;
-  const cutoff = now - approvedWindow;
-  const select = (where: SQL | undefined, order: SQL[], limit: number) =>
-    q
-      .select({
-        review: reviews,
-        groupId: reviewGroupMembers.groupId,
-        pinnedAt: reviewPins.createdAt,
-        pinOrder: reviewPins.position,
-        origin: { id: instances.id, name: instances.name },
-        repo: repos.key,
-        repoName: repos.name,
-        newestRevision: latest.seq,
-      })
-      .from(reviews)
-      .leftJoin(
-        reviewGroupMembers,
-        and(eq(reviewGroupMembers.ownerId, ownerId), eq(reviewGroupMembers.reviewId, reviews.id)),
-      )
-      .innerJoin(latest, eq(latest.reviewId, reviews.id))
-      .leftJoin(reviewPins, and(eq(reviewPins.ownerId, ownerId), eq(reviewPins.reviewId, reviews.id)))
-      .innerJoin(instances, eq(instances.id, reviews.originInstanceId))
-      .leftJoin(repos, and(eq(repos.ownerId, ownerId), eq(repos.id, reviews.repoId)))
-      .where(
-        and(
-          eq(reviews.ownerId, ownerId),
-          reviewId === undefined
-            ? isNull(reviews.binnedAt)
-            : or(isNull(reviews.binnedAt), isNotNull(reviews.movedToUrl)),
-          where,
-        ),
-      )
-      .orderBy(...order)
-      .limit(limit)
-      .all();
+  const { select, asleep, openActive, activeApprovals } = inboxSelection(ownerId, q, now, reviewId);
   let remainingPins: number = LIMITS.pins;
   const selectBlock = async (where: SQL | undefined, order: SQL[]) => {
     const rows = await select(where, order, LIMITS.inboxItems);
     if (remainingPins === 0 || rows.length < LIMITS.inboxItems) return rows;
-    const listed = new Set(rows.map(({ review }) => review.id));
+    const listed = new Set(rows.map((row) => row.id));
     const pinned = await select(
       and(where, livePin, listed.size ? notInArray(reviews.id, [...listed]) : undefined),
       order,
       remainingPins,
     );
-    const overflow = pinned.filter(({ review }) => !listed.has(review.id));
+    const overflow = pinned.filter((row) => !listed.has(row.id));
     remainingPins -= overflow.length;
     return [...rows, ...overflow];
   };
-  const asleep = and(isNotNull(reviews.snoozedAt), or(isNull(reviews.snoozedUntil), gt(reviews.snoozedUntil, now)));
   const isOpen = eq(reviews.state, "open");
-  const recentlyApproved = and(
-    sql`${approvedActiveHours} > 0`,
-    eq(reviews.state, "approved"),
-    isNotNull(reviews.approvedAt),
-    gt(reviews.approvedAt, cutoff),
-  );
-  const activity = (review: typeof reviews.$inferSelect) =>
+  const activity = (review: Pick<typeof reviews.$inferSelect, "state" | "updatedAt" | "snoozedUntil">) =>
     review.state === "open" ? Math.max(review.updatedAt, review.snoozedUntil ?? 0) : review.updatedAt;
   const active =
     reviewId === undefined
-      ? await selectBlock(and(isNull(reviewGroupMembers.groupId), isOpen, not(asleep as SQL)), [
+      ? await selectBlock(openActive, [
           sql`max(${reviews.updatedAt}, coalesce(${reviews.snoozedUntil}, 0)) desc`,
           asc(reviews.id),
         ])
       : [];
-  const places = Math.min(approvedActiveLimit, LIMITS.inboxItems - active.length);
-  if (reviewId === undefined && approvedActiveHours > 0 && places > 0)
-    active.push(
-      ...(await select(
-        and(isNull(reviewGroupMembers.groupId), recentlyApproved),
-        [desc(reviews.approvedAt), asc(reviews.id)],
-        places,
-      )),
-    );
-  const activeApprovedIds = new Set(
-    active.filter(({ review }) => review.state === "approved").map(({ review }) => review.id),
-  );
+  const approvals =
+    reviewId === undefined ? await activeApprovals(approvedActiveHours, approvedActiveLimit, active.length) : [];
+  active.push(...approvals);
+  const activeApprovedIds = new Set(approvals.map((row) => row.id));
   const rows =
     reviewId === undefined
       ? [
@@ -205,160 +145,17 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
       : await select(eq(reviews.id, reviewId), [asc(reviews.id)], 1);
   const groups = reviewId === undefined ? await listGroups(ownerId, q) : [];
   if (!rows.length) return { items: [], groups, serverTime, approvedActiveHours, approvedActiveLimit };
-  const ids = rows.map((row) => row.review.id);
-  const tags = await listItemTags(ownerId, q, ids);
-  const drafts = await q
-    .select({ id: comments.reviewId, count: count() })
-    .from(comments)
-    .where(
-      and(
-        eq(comments.ownerId, ownerId),
-        inArray(comments.reviewId, ids),
-        eq(comments.author, "user"),
-        isNull(comments.sendId),
-      ),
-    )
-    .groupBy(comments.reviewId)
-    .all();
-  const open = await q
-    .select({ id: threads.reviewId, count: count() })
-    .from(threads)
-    .where(and(eq(threads.ownerId, ownerId), inArray(threads.reviewId, ids), ne(threads.state, "resolved")))
-    .groupBy(threads.reviewId)
-    .all();
-  const pending = await q
-    .select({ id: sends.reviewId, count: count() })
-    .from(sends)
-    .leftJoin(
-      deliveries,
-      and(
-        eq(deliveries.ownerId, ownerId),
-        eq(deliveries.reviewId, sends.reviewId),
-        eq(deliveries.id, sends.deliveryId),
-      ),
-    )
-    .where(
-      and(
-        eq(sends.ownerId, ownerId),
-        inArray(sends.reviewId, ids),
-        isNull(sends.setAsideAt),
-        isNull(deliveries.confirmedAt),
-      ),
-    )
-    .groupBy(sends.reviewId)
-    .all();
-  const answered =
-    reviewId === undefined
-      ? await q
-          .select({ id: sends.reviewId })
-          .from(sends)
-          .innerJoin(
-            revisions,
-            and(
-              eq(revisions.ownerId, ownerId),
-              eq(revisions.reviewId, sends.reviewId),
-              eq(revisions.id, sends.revisionId),
-            ),
-          )
-          .innerJoin(latest, and(eq(latest.reviewId, sends.reviewId), eq(latest.seq, revisions.seq)))
-          .where(and(eq(sends.ownerId, ownerId), inArray(sends.reviewId, ids), isNull(sends.setAsideAt)))
-          .groupBy(sends.reviewId)
-          .all()
-      : [];
-  const answeredIds = new Set(answered.map((row) => row.id));
-  // Latest confirmed delivery that carried a live Send made on the review's newest revision.
-  const confirmed = await q
-    .select({ id: sends.reviewId, seq: revisions.seq, at: max(deliveries.confirmedAt) })
-    .from(sends)
-    .innerJoin(
-      deliveries,
-      and(
-        eq(deliveries.ownerId, ownerId),
-        eq(deliveries.reviewId, sends.reviewId),
-        eq(deliveries.id, sends.deliveryId),
-      ),
-    )
-    .innerJoin(revisions, and(eq(revisions.ownerId, ownerId), eq(revisions.id, sends.revisionId)))
-    .where(
-      and(
-        eq(sends.ownerId, ownerId),
-        inArray(sends.reviewId, ids),
-        isNull(sends.setAsideAt),
-        isNotNull(deliveries.confirmedAt),
-      ),
-    )
-    .groupBy(sends.reviewId, revisions.seq)
-    .all();
-  const newestSeq = new Map(rows.map(({ review, newestRevision }) => [review.id, newestRevision]));
-  // A published document has an empty writeup and no diff base on its newest revision.
-  const shapes = await q
-    .select({ id: revisions.reviewId, seq: revisions.seq, empty: revisions.writeupEmpty, base: revisions.base })
-    .from(revisions)
-    .where(and(eq(revisions.ownerId, ownerId), inArray(revisions.reviewId, ids)))
-    .all();
-  const publishIds = new Set(
-    shapes.filter((row) => row.seq === newestSeq.get(row.id) && row.empty && row.base === null).map((row) => row.id),
+  const { items, answeredIds } = await inboxRows(
+    ownerId,
+    q,
+    rows.map((row) => row.id),
+    {
+      now,
+      approvedActiveHours,
+      activeApprovedIds: reviewId === undefined ? activeApprovedIds : undefined,
+      agentWaiting: deps.events?.agentWaiting.bind(deps.events),
+    },
   );
-  const pickedUp = new Map<string, number>();
-  for (const row of confirmed) if (row.at !== null && row.seq === newestSeq.get(row.id)) pickedUp.set(row.id, row.at);
-  const draftCounts = new Map(drafts.map((row) => [row.id, row.count]));
-  const openCounts = new Map(open.map((row) => [row.id, row.count]));
-  const pendingIds = new Set(pending.map((row) => row.id));
-  const directWaits = await q
-    .select({ reviewId: agentWaiters.reviewId })
-    .from(agentWaiters)
-    .where(
-      and(
-        eq(agentWaiters.ownerId, ownerId),
-        inArray(agentWaiters.reviewId, ids),
-        gt(agentWaiters.expiresAt, deps.now()),
-      ),
-    )
-    .groupBy(agentWaiters.reviewId);
-  const waitingIds = new Set(directWaits.map((row) => row.reviewId));
-  const items = rows.map(({ review, origin, repo, repoName, newestRevision, groupId, pinnedAt, pinOrder }) => {
-    const snoozed = review.state === "open" && snoozeInEffect(review, now);
-    const activeUntil =
-      approvedActiveHours > 0 &&
-      review.state === "approved" &&
-      review.approvedAt !== null &&
-      (reviewId === undefined && groupId === null ? activeApprovedIds.has(review.id) : review.approvedAt > cutoff)
-        ? new Date(review.approvedAt + approvedWindow).toISOString()
-        : null;
-    return {
-      id: review.id,
-      groupId,
-      tags: tags.get(review.id) ?? [],
-      pinnedAt: pinnedAt === null || review.movedToUrl !== null ? null : new Date(pinnedAt).toISOString(),
-      pinOrder: pinnedAt === null || review.movedToUrl !== null ? null : pinOrder,
-      title: review.title,
-      origin,
-      repo,
-      project: review.project ?? (repoName !== ".git" ? repoName : null),
-      branch: review.branch,
-      state: review.state,
-      newestRevision,
-      unsentCount: draftCounts.get(review.id) ?? 0,
-      openThreads: openCounts.get(review.id) ?? 0,
-      pendingSend: pendingIds.has(review.id),
-      agentWaiting: (deps.events?.agentWaiting(ownerId, review.id) ?? false) || waitingIds.has(review.id),
-      updatedAt: new Date(review.updatedAt).toISOString(),
-      movedTo: review.movedToUrl,
-      importedAt: review.importedAt === null ? null : new Date(review.importedAt).toISOString(),
-      list:
-        review.state === "settled" || (review.state === "approved" && activeUntil === null)
-          ? ("done" as const)
-          : snoozed
-            ? ("snoozed" as const)
-            : ("active" as const),
-      snoozed,
-      activeUntil,
-      snoozedUntil: snoozed && review.snoozedUntil !== null ? new Date(review.snoozedUntil).toISOString() : null,
-      releasedAt: review.releasedAt === null ? null : new Date(review.releasedAt).toISOString(),
-      kind: publishIds.has(review.id) ? ("publish" as const) : ("review" as const),
-      pickedUpAt: pickedUp.has(review.id) ? new Date(pickedUp.get(review.id) as number).toISOString() : null,
-    };
-  });
   const group = (item: (typeof items)[number]) => {
     if (item.state === "approved") return 4;
     if (item.agentWaiting) return 0;
@@ -366,7 +163,7 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
     // A pub is a document to read, so a Send on it does not move it to Answered.
     return item.kind === "review" && answeredIds.has(item.id) ? 3 : 2;
   };
-  const activities = new Map(rows.map(({ review }) => [review.id, activity(review)]));
+  const activities = new Map(rows.map((review) => [review.id, activity(review)]));
   return {
     groups,
     serverTime,

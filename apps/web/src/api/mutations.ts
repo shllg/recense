@@ -26,7 +26,7 @@ import {
   trackReviewDraftSave,
 } from "../lib/drafts.ts";
 import { inboxSections } from "../lib/inbox-list.ts";
-import { refreshQueries } from "../lib/query-refresh.ts";
+import { cancelFirstItemsRead, refreshQueries } from "../lib/query-refresh.ts";
 import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
 import { viewedTargets } from "../lib/viewed-targets.ts";
@@ -132,7 +132,7 @@ export function useLifecycleMutation(reviewId: string) {
       if (input.action === "bin") {
         await change(`${path}/bin`, "POST");
         // No review refetch: the page navigates away first, and it would answer 409 review_in_bin.
-        void client.invalidateQueries({ queryKey: ["inbox"] });
+        void invalidateItemLists(client);
         void client.invalidateQueries({ queryKey: ["bin"] });
         return;
       }
@@ -140,17 +140,25 @@ export function useLifecycleMutation(reviewId: string) {
       // The caller closes its dialog when the server answers; the refetch lands after.
       if (input.action === "retire") void client.invalidateQueries({ queryKey: ["revision", reviewId] });
       void client.invalidateQueries({ queryKey: ["review", reviewId] });
-      void client.invalidateQueries({ queryKey: ["inbox"] });
+      void invalidateItemLists(client);
     },
     onError: (error) => {
       // Unsent comments appeared elsewhere: refetch so the dialog can name the new count.
       if (error instanceof ApiError && error.code === "unsent_comments") {
         void client.invalidateQueries({ queryKey: ["revision", reviewId] });
         void client.invalidateQueries({ queryKey: ["review", reviewId] });
-        void client.invalidateQueries({ queryKey: ["inbox"] });
+        void invalidateItemLists(client);
       }
     },
   });
+}
+
+function invalidateItemLists(client: QueryClient) {
+  cancelFirstItemsRead(client);
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ["inbox"] }),
+    client.invalidateQueries({ queryKey: ["items"] }),
+  ]);
 }
 
 type Accepted = { kind: "send" | "approve"; revision?: number };
@@ -287,7 +295,7 @@ export function useReviewMutation(reviewId: string, key?: string) {
             if (refresh === "background") {
               void client.invalidateQueries({ queryKey: ["revision", reviewId] }).catch(() => undefined);
               void client.invalidateQueries({ queryKey: ["review", reviewId] }).catch(() => undefined);
-              void client.invalidateQueries({ queryKey: ["inbox"] }).catch(() => undefined);
+              void invalidateItemLists(client).catch(() => undefined);
             }
             throw error;
           }
@@ -302,7 +310,7 @@ export function useReviewMutation(reviewId: string, key?: string) {
         const refetched = Promise.all([
           client.invalidateQueries({ queryKey: ["revision", reviewId] }),
           client.invalidateQueries({ queryKey: ["review", reviewId] }),
-          client.invalidateQueries({ queryKey: ["inbox"] }),
+          invalidateItemLists(client),
         ]);
         if (refresh === "background") void refetched.catch(() => undefined);
         else await refetched;
@@ -326,7 +334,7 @@ function useTagMutation<T, R>(mutationFn: (input: T) => Promise<R>, itemId?: str
   return useMutation({
     mutationFn,
     onSettled: () =>
-      refreshQueries(client, [["tags"], ["inbox"], itemId ? ["review", itemId] : ["review"], ["done"]], {
+      refreshQueries(client, [["tags"], ["inbox"], ["items"], itemId ? ["review", itemId] : ["review"], ["done"]], {
         settled: true,
       }),
   });
@@ -361,7 +369,7 @@ export function useCreateGroup() {
   return useMutation({
     mutationFn: (name: string) => post("/api/v1/groups", { name }, InboxGroup),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["inbox"] });
+      void invalidateItemLists(client);
     },
   });
 }
@@ -370,7 +378,7 @@ export function useRenameGroup() {
   return useMutation({
     mutationFn: ({ id, name }: InboxGroup) => patch(`/api/v1/groups/${encodeURIComponent(id)}`, { name }, InboxGroup),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["inbox"] });
+      void invalidateItemLists(client);
       void client.invalidateQueries({ queryKey: ["review"] });
     },
   });
@@ -380,7 +388,7 @@ export function useDeleteGroup() {
   return useMutation({
     mutationFn: (id: string) => change(`/api/v1/groups/${encodeURIComponent(id)}`, "DELETE"),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["inbox"] });
+      void invalidateItemLists(client);
       void client.invalidateQueries({ queryKey: ["review"] });
     },
   });
@@ -391,7 +399,7 @@ export function useMoveToGroup(reviewId: string) {
     mutationFn: (groupId: string | null) =>
       change(`/api/v1/reviews/${encodeURIComponent(reviewId)}/group`, "PUT", { groupId }),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["inbox"] });
+      void invalidateItemLists(client);
       void client.invalidateQueries({ queryKey: ["review", reviewId] });
     },
   });
@@ -402,10 +410,7 @@ export function usePinReview(reviewId: string) {
   return useMutation({
     mutationFn: (pinned: boolean) => change(`/api/v1/reviews/${encodeURIComponent(reviewId)}/pin`, "PUT", { pinned }),
     onSuccess: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: ["inbox"] }),
-        client.invalidateQueries({ queryKey: ["review", reviewId] }),
-      ]),
+      Promise.all([invalidateItemLists(client), client.invalidateQueries({ queryKey: ["review", reviewId] })]),
   });
 }
 
@@ -433,6 +438,8 @@ export function usePlacePin() {
       });
     },
     onSettled: (_data, error, { reviewId }) => {
+      cancelFirstItemsRead(client);
+      void client.invalidateQueries({ queryKey: ["items"] });
       // Settle promptly; the pin list waits for placements and this refetch before announcing the saved place.
       void client.invalidateQueries({
         queryKey: ["inbox"],
