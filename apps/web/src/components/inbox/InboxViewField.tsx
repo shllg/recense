@@ -60,7 +60,7 @@ export function InboxViewField({
   return (
     <fieldset
       aria-label="Inbox view and search"
-      className="m-0 flex min-w-0 items-center rounded-sm border border-line-2 bg-surface p-0 shadow-inset focus-within:border-line-focus focus-within:shadow-[0_0_0_3px_var(--accent-tint-2)] any-pointer-coarse:[&_:is(a,button,input)]:min-h-(--touch-min) any-pointer-coarse:[&_:is(a,button)]:min-w-(--touch-min)"
+      className="m-0 flex min-w-0 items-center rounded-sm border border-line-2 bg-surface p-0 shadow-inset has-[input:focus]:border-line-focus has-[input:focus]:shadow-[0_0_0_3px_var(--accent-tint-2)] any-pointer-coarse:[&_:is(a,button,input)]:min-h-(--touch-min) any-pointer-coarse:[&_:is(a,button)]:min-w-(--touch-min)"
     >
       {phone ? (
         <Sheet side="bottom" title="Switch view" open={open} onOpenChange={onOpenChange} trigger={trigger}>

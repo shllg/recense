@@ -227,7 +227,7 @@ export function Inbox({
         {query.isSuccess && filteredCount === 0 && (filter || view.key !== "all") && (
           <div className="p-4">
             <p className="text-fg-3">{filter ? "No items match your search." : `No items in ${view.name}.`}</p>
-            <Button variant="ghost" onClick={filter ? clearSearch : () => setMenuOpen(true)}>
+            <Button variant="ghost" className="-ml-3" onClick={filter ? clearSearch : () => setMenuOpen(true)}>
               {filter ? "Clear search" : "Choose another view"}
             </Button>
           </div>
