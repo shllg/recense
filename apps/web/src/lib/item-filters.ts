@@ -20,8 +20,17 @@ export function decodeItemFilters(hash: string): ItemQueryDefinition | null {
 
 export type ItemCondition = Extract<ItemQueryNode, { field: string }>;
 export type ItemField = ItemCondition["field"];
+export const editableFields = [
+  "kind",
+  "tag",
+  "group",
+  "machine",
+  "project",
+  "text",
+] as const satisfies readonly ItemField[];
+export type EditableField = (typeof editableFields)[number];
 export type Choice = { id: string; name: string };
-export type FilterChoices = Record<Exclude<ItemField, "text">, readonly Choice[]>;
+export type FilterChoices = Record<Exclude<ItemField, "text" | "waiting">, readonly Choice[]>;
 
 export const fieldLabels = {
   kind: "Kind",
@@ -30,6 +39,7 @@ export const fieldLabels = {
   machine: "Machine",
   project: "Project",
   text: "Text matches",
+  waiting: "Agent waiting",
 } satisfies Record<ItemField, string>;
 
 export function conditions({ where }: ItemQueryDefinition) {
@@ -54,6 +64,7 @@ export function valueName(field: keyof FilterChoices, value: string, choices: Fi
 export type LabelPart = string | { value: string };
 
 export function filterValues(node: ItemCondition, choices: FilterChoices): LabelPart[] {
+  if (node.field === "waiting") return [];
   if (node.field === "text") return [{ value: node.value }];
   return node.values.flatMap((id, index) => {
     const name = { value: valueName(node.field, id, choices) };
@@ -68,6 +79,7 @@ export function filterLabel(node: ItemQueryNode, choices: FilterChoices): LabelP
     const join = "all" in node ? " and " : " or ";
     return ["(", ...children.flatMap((child, index) => [index === 0 ? "" : join, ...filterLabel(child, choices)]), ")"];
   }
+  if (node.field === "waiting") return [node.op === "is" ? fieldLabels.waiting : "Agent not waiting"];
   const prefix =
     node.field === "text" ? "Text matches" : `${fieldLabels[node.field]} ${node.op === "is" ? "is" : "is not"}`;
   return [`${prefix} `, ...filterValues(node, choices)];

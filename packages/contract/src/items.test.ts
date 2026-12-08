@@ -33,6 +33,8 @@ test("rejects unknown syntax and invalid operands", () => {
     withNode({ not: pub, all: [pub] }),
     withNode({ field: "text", op: "is", value: "abc" }),
     withNode({ field: "text", op: "matches", value: " " }),
+    withNode({ field: "waiting", op: "is", values: [] }),
+    withNode({ field: "waiting", op: "isNot", value: false }),
     withNode({ field: "machine", op: "is", values: ["Archive"] }),
     withNode({ field: "project", op: "is", values: Array.from({ length: 33 }, (_, i) => String(i)) }),
   ])
@@ -40,6 +42,11 @@ test("rejects unknown syntax and invalid operands", () => {
   for (const search of ["", "  ", "x".repeat(201), "a b c d e f g h i"])
     expect(ItemQueryRequest.safeParse({ definition, search }).success).toBe(false);
   expect(ItemQueryRequest.safeParse({ definition, extra: true }).success).toBe(false);
+});
+
+test.each(["is", "isNot"])("waiting accepts %s with no operand", (op) => {
+  const definition = withNode({ field: "waiting", op });
+  expect(ItemQueryDefinition.parse(definition)).toEqual(definition);
 });
 
 test("measures the compact UTF-8 bytes before trimming text", () => {

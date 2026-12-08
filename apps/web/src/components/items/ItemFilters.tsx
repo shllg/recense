@@ -3,12 +3,13 @@ import { ChevronDown, Plus, X } from "lucide-react";
 import { useRef, useState } from "react";
 import {
   conditions,
+  type EditableField,
+  editableFields,
   type FilterChoices,
   fieldLabels,
   filterLabel,
   filterValues,
   type ItemCondition,
-  type ItemField,
   type LabelPart,
   pickerChoices,
   toggleValue,
@@ -35,7 +36,7 @@ function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
 }
 
 type Panel = PanelAnchor &
-  ({ kind: "sort" } | { kind: "add"; field: ItemField } | { kind: "edit" | "menu"; index: number });
+  ({ kind: "sort" } | { kind: "add"; field: EditableField } | { kind: "edit" | "menu"; index: number });
 
 function describeLabel(parts: LabelPart[]) {
   return {
@@ -88,7 +89,8 @@ export function ItemFilters({
     void change(next);
   };
   const editNode = panel?.kind === "edit" ? nodes[panel.index] : undefined;
-  const field = panel?.kind === "add" ? panel.field : editNode && "field" in editNode ? editNode.field : undefined;
+  const editCondition = editNode && "field" in editNode && editNode.field !== "waiting" ? editNode : undefined;
+  const field = panel?.kind === "add" ? panel.field : editCondition?.field;
   const update = (node: ItemCondition) =>
     panel?.kind === "edit" ? replace(panel.index, node) : withConditions(definition, [...nodes, node]);
 
@@ -137,7 +139,7 @@ export function ItemFilters({
               const parts = filterLabel(node, choices);
               const label = describeLabel(parts);
               const removeLabel = describeLabel(
-                "field" in node
+                "field" in node && node.field !== "waiting"
                   ? [`Remove ${node.field} filter `, ...filterValues(node, choices)]
                   : ["Remove ", ...parts, " filter"],
               );
@@ -199,11 +201,11 @@ export function ItemFilters({
           }
           items={[
             { heading: "Add filter" },
-            ...Object.entries(fieldLabels).map(([field, label]) => ({
-              label,
+            ...editableFields.map((field) => ({
+              label: fieldLabels[field],
               opensDialog: true,
               onSelect: (origin?: MenuOrigin) => {
-                if (add.current) setPanel({ kind: "add", field: field as ItemField, ...anchor(add.current, origin) });
+                if (add.current) setPanel({ kind: "add", field, ...anchor(add.current, origin) });
               },
             })),
           ]}
@@ -224,7 +226,7 @@ export function ItemFilters({
         <ConditionPanel
           {...panel}
           field={field}
-          condition={editNode && "field" in editNode ? editNode : undefined}
+          condition={editCondition}
           choices={choices}
           title={
             editNode

@@ -18,6 +18,7 @@ export * from "./import.ts";
 export * from "./import-budget.ts";
 export * from "./import-index.ts";
 export * from "./item-kinds.ts";
+export * from "./item-views.ts";
 export * from "./items.ts";
 export * from "./lifecycle.ts";
 export * from "./limits.ts";

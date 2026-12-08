@@ -53,6 +53,7 @@ import { tagRoutes } from "./routes/tags.ts";
 import { themeRoutes } from "./routes/themes.ts";
 import { threadRoutes } from "./routes/threads.ts";
 import { viewedRoutes } from "./routes/viewed.ts";
+import { viewRoutes } from "./routes/views.ts";
 
 export interface AppDeps {
   db: Db;
@@ -97,6 +98,7 @@ export const ENDPOINTS = [
   { method: "POST", path: "/api/v1/import", scope: "publish" },
   { method: "GET", path: "/api/v1/agent/reviews", scope: "publish" },
   { method: "GET", path: "/api/v1/item-kinds", scope: "read" },
+  { method: "GET", path: "/api/v1/views", scope: "read" },
   { method: "POST", path: "/api/v1/items/query", scope: "read" },
   { method: "GET", path: "/api/v1/tags", scope: "read" },
   { method: "POST", path: "/api/v1/tags", scope: "send" },
@@ -235,6 +237,7 @@ export function createApp(deps: AppDeps) {
 
   downloadRoutes(app, deps);
   itemRoutes(app, deps);
+  viewRoutes(app);
   lifecycleRoutes(app, deps);
   doneRoutes(app, deps);
   groupRoutes(app, deps);

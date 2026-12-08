@@ -19,6 +19,7 @@ import {
   isNotNull,
   isNull,
   max,
+  min,
   ne,
   not,
   or,
@@ -141,7 +142,27 @@ interface ItemRowContext {
   now: number;
   approvedActiveHours: number;
   activeApprovedIds?: ReadonlySet<string>;
+  waitingIds?: ReadonlySet<string>;
   agentWaiting?: (ownerId: string, reviewId: string) => boolean;
+}
+
+async function itemWaiters(ownerId: string, q: Queries, context: ItemRowContext, pageIds?: string[]) {
+  const rows = await q
+    .select({ id: agentWaiters.reviewId, expiry: min(agentWaiters.expiresAt) })
+    .from(agentWaiters)
+    .where(
+      and(
+        eq(agentWaiters.ownerId, ownerId),
+        gt(agentWaiters.expiresAt, context.now),
+        pageIds && inArray(agentWaiters.reviewId, pageIds),
+      ),
+    )
+    .groupBy(agentWaiters.reviewId);
+  const expiries = new Map(rows.map(({ id, expiry }) => [id, expiry]));
+  return {
+    expiries,
+    has: (id: string) => (context.agentWaiting?.(ownerId, id) ?? false) || expiries.has(id),
+  };
 }
 
 function approvalEnd(review: ReviewTiming, groupId: string | null, context: ItemRowContext) {
@@ -252,18 +273,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
   const draftCounts = new Map(drafts.map((row) => [row.id, row.count]));
   const openCounts = new Map(open.map((row) => [row.id, row.count]));
   const pendingIds = new Set(pending.map((row) => row.id));
-  const directWaits = await q
-    .select({ reviewId: agentWaiters.reviewId })
-    .from(agentWaiters)
-    .where(
-      and(
-        eq(agentWaiters.ownerId, ownerId),
-        inArray(agentWaiters.reviewId, ids),
-        gt(agentWaiters.expiresAt, context.now),
-      ),
-    )
-    .groupBy(agentWaiters.reviewId);
-  const waitingIds = new Set(directWaits.map((row) => row.reviewId));
+  const waiting = context.waitingIds ?? (await itemWaiters(ownerId, q, context, ids));
 
   const byId = new Map(rows.map((row) => [row.review.id, row]));
   const items: (InboxItem & { importedAt: string | null })[] = [];
@@ -290,7 +300,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
       unsentCount: draftCounts.get(review.id) ?? 0,
       openThreads: openCounts.get(review.id) ?? 0,
       pendingSend: pendingIds.has(review.id),
-      agentWaiting: (context.agentWaiting?.(ownerId, review.id) ?? false) || waitingIds.has(review.id),
+      agentWaiting: waiting.has(review.id),
       updatedAt: new Date(review.updatedAt).toISOString(),
       movedTo: review.movedToUrl,
       importedAt: review.importedAt === null ? null : new Date(review.importedAt).toISOString(),
@@ -347,6 +357,7 @@ type Candidate = Awaited<ReturnType<typeof candidates>>[number];
 function prepareFilter(where?: ItemQueryNode) {
   const refs = { tag: new Set<string>(), group: new Set<string>(), machine: new Set<string>() };
   const tagsByItem = new Map<string, Set<string>>();
+  let waitingIds: Set<string> | undefined;
   function compile(node: ItemQueryNode): (row: Candidate) => boolean {
     if ("all" in node) {
       const children = node.all.map(compile);
@@ -361,6 +372,11 @@ function prepareFilter(where?: ItemQueryNode) {
       return (row) => !child(row);
     }
     if (node.field === "text") return createItemFilter(node.value);
+    if (node.field === "waiting") {
+      waitingIds ??= new Set<string>();
+      const ids = waitingIds;
+      return (row) => ids.has(row.id) === (node.op === "is");
+    }
     const field = node.field;
     if (field === "tag" || field === "group" || field === "machine") for (const id of node.values) refs[field].add(id);
     const values = new Set<string | null>(node.values);
@@ -385,7 +401,7 @@ function prepareFilter(where?: ItemQueryNode) {
     };
   }
   const matches = where && compile(where);
-  return { refs, tagsByItem, matches };
+  return { refs, tagsByItem, waitingIds, matches };
 }
 
 type ItemOptions = Pick<ItemRowContext, "now" | "approvedActiveHours" | "agentWaiting"> & {
@@ -394,7 +410,7 @@ type ItemOptions = Pick<ItemRowContext, "now" | "approvedActiveHours" | "agentWa
 
 async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequest, options: ItemOptions) {
   const { definition, search } = request;
-  const { refs, tagsByItem, matches } = prepareFilter(definition.where);
+  const { refs, tagsByItem, waitingIds, matches } = prepareFilter(definition.where);
   const rows = await candidates(ownerId, q);
   const machines = new Map<string, Candidate["origin"]>();
   const projects = new Set<string>();
@@ -428,6 +444,14 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
     if (owned.length !== refs.group.size) throw new ApiError("not_found");
   }
 
+  let nextChange = Infinity;
+  if (waitingIds) {
+    const waiters = await itemWaiters(ownerId, q, options);
+    for (const { id } of rows) {
+      if (waiters.has(id)) waitingIds.add(id);
+      nextChange = Math.min(nextChange, waiters.expiries.get(id) ?? Infinity);
+    }
+  }
   const time = definition.sort === "created" ? "createdAt" : "updatedAt";
   let selected = matches ? rows.filter(matches) : rows;
   selected.sort((a, b) => b[time] - a[time] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -436,7 +460,6 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
 
   const { now, approvedActiveHours, approvedActiveLimit } = options;
   const activeApprovedIds = new Set<string>();
-  let nextChange = Infinity;
   if (
     approvedActiveLimit > 0 &&
     selected.some((row) => row.groupId === null && approvalEnd(row, null, options) !== null)
@@ -456,7 +479,7 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
         [asc(reviews.snoozedUntil)],
         1,
       );
-      nextChange = nextWake?.snoozedUntil ?? Infinity;
+      nextChange = Math.min(nextChange, nextWake?.snoozedUntil ?? Infinity);
     }
   }
   const context = { ...options, activeApprovedIds };
@@ -469,6 +492,7 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
   return {
     sorted: selected.map((row) => ({ id: row.id, at: row[time] })),
     activeApprovedIds,
+    waitingIds,
     evaluatedAt: now,
     nextChange,
     machines: [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
@@ -506,7 +530,7 @@ async function itemPage(
     ownerId,
     q,
     page.map((row) => row.id),
-    { ...options, activeApprovedIds },
+    { ...options, activeApprovedIds, waitingIds: evaluation.waitingIds },
     listedItem,
   );
   return {
@@ -541,6 +565,8 @@ export function createItemQuery(db: Db) {
         return { key, evaluation, page: await itemPage(ownerId, q, evaluation, options, request.cursor) };
       },
       ({ key, evaluation }) => {
+        // Skip caching waiting selections because live waits and stored expiries change between writes.
+        if (evaluation.waitingIds) return;
         cache.delete(key);
         cache.set(key, evaluation);
         const oldest = cache.keys().next();

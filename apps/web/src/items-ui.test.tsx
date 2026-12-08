@@ -266,6 +266,42 @@ test("temporary search replaces its entry and stays apart from the filter", asyn
   expect(document.activeElement).toBe(search);
 });
 
+test("the Reviews filter in the URL shows Agent waiting and can be removed as one chip", async () => {
+  const hash = encodeItemFilters({
+    ...allItems,
+    where: {
+      any: [
+        { field: "kind", op: "is", values: ["review"] },
+        { field: "waiting", op: "is" },
+      ],
+    },
+  });
+  const { history } = mount(`/items#${hash}`);
+  const label = "(Kind is Review or Agent waiting)";
+  const chip = await screen.findByRole("button", { name: label });
+  expect(chip.textContent).toBe(label);
+  fireEvent.click(chip);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove filter" }));
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition: allItems }));
+  expect(history.location.href).toBe("/items");
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+});
+
+test("a standalone Agent not waiting chip opens a remove-only sheet on the phone", async () => {
+  width = 390;
+  const hash = encodeItemFilters({ ...allItems, where: { field: "waiting", op: "isNot" } });
+  mount(`/items#${hash}`);
+  const label = "Agent not waiting";
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  const sheet = await screen.findByRole("dialog", { name: label });
+  expect(within(sheet).queryByRole("searchbox")).toBeNull();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Remove filter" }));
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition: allItems }));
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  await screen.findByRole("menuitem", { name: "Kind" });
+  expect(screen.queryByRole("menuitem", { name: "Agent waiting" })).toBeNull();
+});
+
 test("add at the menu, change the operator and move focus after removing chips", async () => {
   const { history } = mount();
   await findRow(1);
