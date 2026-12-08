@@ -134,7 +134,7 @@ export function TagSettings({
         Tags
       </h2>
       {list.isPending && <p role="status">Loading tags…</p>}
-      {list.isError && (
+      {list.data === undefined && list.isError && (
         <>
           <p role="alert">Could not load tags.</p>
           <Button onClick={() => void list.refetch()}>Retry</Button>

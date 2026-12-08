@@ -1349,6 +1349,8 @@ test("views refresh clean pages and preserve drafts and their revisions across e
   expect(second.history.location.href).toBe(eveningUrl);
   expect(second.history.length).toBe(1);
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  await changeLimit(40);
+  expect(screen.queryByText("Evening changed on another device.")).toBeNull();
 });
 
 test("a failed save leaves the draft in place", async () => {
@@ -1481,7 +1483,9 @@ test.each(["absent", "newer"])("a %s view posts no query and offers visible view
   }
   fireEvent.keyDown(button("Choose another view"), { key: "ArrowDown" });
   const menu = within(await screen.findByRole("menu"));
-  expect(menu.getAllByRole("menuitem").map((el) => el.textContent)).toEqual(["Evening", "Reviews", "All"]);
+  expect(menu.getAllByRole("menuitem").map((el) => el.textContent)).toEqual(
+    kind === "absent" ? ["Evening", "Reviews", "All"] : ["Reviews", "All"],
+  );
   fireEvent.click(menu.getByRole("menuitem", { name: "Reviews" }));
   await findRow(1);
   expect(history.location.href).toBe("/items?items=reviews");
@@ -1573,23 +1577,36 @@ test.each(["sort", "add menu", "add", "edit", "chip menu"])(
   },
 );
 
-test("a draft edited during Save keeps the new edit and saves against this browser's returned revision", async () => {
-  views.push(evening);
-  const gate = Promise.withResolvers<void>();
-  patchGate = gate.promise;
-  const { history } = mount(eveningUrl);
-  await changeLimit(10);
-  fireEvent.click(button("Save"));
-  await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
-  await changeLimit(20);
-  gate.resolve();
-  await waitFor(() =>
-    expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 20 }, 2)}`),
-  );
-  fireEvent.click(button("Save"));
-  await waitFor(() => expect(history.location.href).toBe(eveningUrl));
-  expect(views.at(-1)).toMatchObject({ definition: { ...definition, limit: 20 }, revision: 3 });
-});
+test.each(["edit", "restore then edit", "edit then reopen"])(
+  "a draft can %s during Save and save again",
+  async (action) => {
+    views.push({ ...evening, definition: { ...definition, limit: 5 } });
+    const gate = Promise.withResolvers<void>();
+    patchGate = gate.promise;
+    const { history } = mount(eveningUrl);
+    await changeLimit(10);
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
+    if (action === "restore then edit") {
+      await changeLimit(5);
+      expect(history.location.href).toBe(eveningUrl);
+    }
+    await changeLimit(20);
+    if (action === "edit then reopen") {
+      fireEvent.click(await findRow(1));
+      await screen.findByRole("heading", { name: "Parcel note 1", level: 1 });
+      act(() => history.back());
+      await screen.findByRole("button", { name: "Save" });
+    }
+    gate.resolve();
+    await waitFor(() =>
+      expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 20 }, 2)}`),
+    );
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(views.at(-1)).toMatchObject({ definition: { ...definition, limit: 20 }, revision: 3 });
+  },
+);
 
 test.each(["Save", "Rename view", "Delete view", "Hide from inbox"])(
   "Items recovers from a 404 on %s",
@@ -1636,7 +1653,9 @@ test.each(["deleted", "newer", "missing on reload"])(
     await screen.findByText(kind === "newer" ? "This view needs a newer recense." : "This view is unavailable.");
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     fireEvent.keyDown(button("Choose another view"), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Reviews" }));
+    const choices = within(await screen.findByRole("menu"));
+    expect(choices.queryByRole("menuitem", { name: "Evening" })).toBeNull();
+    fireEvent.click(choices.getByRole("menuitem", { name: "Reviews" }));
     const discard = within(
       await screen.findByRole("alertdialog", { name: `Discard changes to ${absentOnLoad ? "this view" : "Evening"}?` }),
     );
@@ -1678,4 +1697,173 @@ test("saved inbox search sends the settled term and keeps the previous rows unti
   response.resolve();
   await findRow(3);
   expect(screen.queryByRole("link", { name: /Parcel note 1/ })).toBeNull();
+});
+
+test("Save as view keeps its typed name when a pending Save clears the draft", async () => {
+  views.push(evening);
+  const gate = Promise.withResolvers<void>();
+  patchGate = gate.promise;
+  const { history } = mount(eveningUrl);
+  await changeLimit(10);
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
+  fireEvent.click(button("Save as view…"));
+  const field = await screen.findByRole("textbox", { name: "View name" });
+  fireEvent.change(field, { target: { value: "Night list" } });
+  gate.resolve();
+  await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "View name" }).value).toBe("Night list");
+});
+
+test.each([2, 3])("a delayed revision 2 Save preserves cached revision %i and its preferences", async (revision) => {
+  views.push(evening);
+  const { history } = mount(eveningUrl);
+  await changeLimit(20);
+  const release = holdNextResponse();
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(views.at(-1)?.revision).toBe(2));
+  views = [
+    ...BUILT_IN_VIEWS,
+    { ...evening, hidden: true, revision, definition: { ...definition, limit: revision === 2 ? 20 : 30 } },
+  ];
+  await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+  failViewReads = true;
+  release();
+  await waitFor(() => expect(client.getQueryState(["views"])?.status).toBe("error"));
+  expect(client.getQueryData(["views"])).toEqual({ views });
+  expect(history.location.href).toBe(eveningUrl);
+});
+
+test("creating before the first views load waits for the full list before opening the new view", async () => {
+  views.push(evening);
+  const initial = Promise.withResolvers<Response>();
+  const refetch = Promise.withResolvers<Response>();
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch fixture");
+  let reads = 0;
+  fetchMock.mockImplementation((path, init) => {
+    if (path === "/api/v1/views" && init?.method !== "POST") return ++reads === 1 ? initial.promise : refetch.promise;
+    return base(path, init);
+  });
+  const { history } = mount("/items");
+  fireEvent.click(await screen.findByRole("button", { name: "Save as view…" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Night list" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+  await waitFor(() => expect(reads).toBe(2));
+  expect(client.getQueryData(["views"])).toBeUndefined();
+  expect(history.location.href).toBe("/items");
+  initial.resolve(Response.json({ views: [evening] }));
+  refetch.resolve(Response.json({ views }));
+  await screen.findByRole("heading", { name: "Night list", level: 1 });
+  expect(client.getQueryData(["views"])).toEqual({ views });
+});
+
+test("a delayed create keeps a copy already renamed on another device", async () => {
+  views.push(evening);
+  mount(eveningUrl);
+  await findRow(1);
+  fireEvent.click(await screen.findByRole("button", { name: "Save as view…" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Night list" } });
+  const release = holdNextResponse();
+  fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+  await waitFor(() => expect(views.at(-1)?.name).toBe("Night list"));
+  views = views.map((view) => (view.key === id(31) ? { ...view, name: "Renamed", revision: 2 } : view));
+  await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+  failViewReads = true;
+  release();
+  await waitFor(() => expect(client.getQueryState(["views"])?.status).toBe("error"));
+  expect(client.getQueryData(["views"])).toEqual({ views });
+  await screen.findByRole("heading", { name: "Renamed", level: 1 });
+});
+
+test.each([1280, 390])("Choose another view omits the current newer inbox view at %i px", async (pixels) => {
+  width = pixels;
+  views.push({ ...evening, definition: { version: 2 } });
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await screen.findByText("This view needs a newer recense.");
+  fireEvent.click(button("Choose another view"));
+  const role = pixels === 390 ? "radio" : "menuitemradio";
+  await screen.findByRole(role, { name: "Reviews" });
+  expect(screen.queryByRole(role, { name: "Evening" })).toBeNull();
+});
+
+test("Items keeps tag names in chips and the picker after a failed tags refetch", async () => {
+  mount(url);
+  await screen.findByRole("button", { name: "Tag is evening" });
+  fetchMock.mockResolvedValueOnce(Response.error());
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["tags"] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(client.getQueryState(["tags"])?.status).toBe("error");
+  fireEvent.click(button("Tag is evening"));
+  expect(await screen.findByRole("menuitemcheckbox", { name: "weekend" })).toBeTruthy();
+});
+
+test("a missing view in the loaded inbox list stays unavailable after a failed refetch", async () => {
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await screen.findByText("This view is unavailable.");
+  failViewReads = true;
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["views"] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(client.getQueryState(["views"])?.status).toBe("error");
+  expect(screen.getByText("This view is unavailable.")).toBeTruthy();
+});
+
+test.each(["newer", "runnable"])(
+  "the first query after a %s inbox definition changes uses the current search",
+  async (initial) => {
+    views.push(initial === "newer" ? { ...evening, definition: { version: 2 } } : evening);
+    localStorage.setItem("recense:inbox-view", evening.key);
+    mount("/");
+    if (initial === "newer") await screen.findByText("This view needs a newer recense.");
+    else await findRow(1);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Parcel" } });
+    const changed = { ...definition, limit: 10 };
+    views = [...BUILT_IN_VIEWS, { ...evening, definition: changed, revision: 2 }];
+    await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    await waitFor(() =>
+      expect(requests.find((request) => request.definition.limit === 10)).toEqual({
+        definition: changed,
+        search: "Parcel",
+      }),
+    );
+  },
+);
+
+test("a disappeared view's draft names machines from cached Items pages and inbox origins", async () => {
+  const firstMachine = { id: id(21), name: "Garden" };
+  const laterMachine = { id: id(22), name: "Studio" };
+  const draft = {
+    ...allItems,
+    where: { field: "machine" as const, op: "is" as const, values: [origin.id, firstMachine.id, laterMachine.id] },
+  };
+  views.push(evening);
+  mount(`${eveningUrl}#${encodeItemFilters(draft, 1)}`);
+  await findRow(1);
+  const page = client.getQueryData(itemsQuery(draft).queryKey)?.pages[0];
+  if (!page) throw new Error("Missing Items page");
+  client.setQueryData(itemsQuery(draft).queryKey, {
+    pages: [{ ...page, machines: [firstMachine] }],
+    pageParams: [undefined],
+  });
+  client.setQueryData(itemsQuery(allItems).queryKey, {
+    pages: [
+      { ...page, machines: [] },
+      { ...page, machines: [laterMachine] },
+    ],
+    pageParams: [undefined, cursor],
+  });
+  views = [...BUILT_IN_VIEWS];
+  await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+  await screen.findByText("This view is unavailable.");
+  fireEvent.click(button("Save as view…"));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByRole("listitem").textContent).toBe("Machine is Workshop or Garden or Studio");
 });

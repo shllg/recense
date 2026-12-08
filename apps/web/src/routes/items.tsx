@@ -4,11 +4,19 @@ import {
   ITEM_KINDS,
   type ItemQueryDefinition,
   ItemQueryRequest,
+  type ItemQueryResult,
   type ItemView,
   isRunnableDefinition,
   LIMITS,
 } from "@recense/contract";
-import { hashKey, type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  type InfiniteData,
+  type QueryClient,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -243,18 +251,14 @@ function ItemList({
   );
   const choices = {
     kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
-    tag: tags.isSuccess ? tags.data.tags : undefined,
+    tag: tags.data?.tags,
     group: inbox.data?.groups ?? [],
     machine: first?.machines ?? [],
     project: first?.projects.map((name) => ({ id: name, name })) ?? [],
   };
   return (
     <>
-      <ItemsViewHeading
-        key={`${view.key}/${revision ?? ""}`}
-        {...viewProps}
-        editor={{ definition, choices, revision, dirty }}
-      />
+      <ItemsViewHeading key={view.key} {...viewProps} editor={{ definition, choices, revision, dirty }} />
       {broken ? (
         <BrokenLink />
       ) : (
@@ -314,7 +318,15 @@ function ItemList({
   );
 }
 
-function UnavailableView({ message, views }: { message: string; views: readonly ItemView[] }) {
+function UnavailableView({
+  message,
+  views,
+  currentKey,
+}: {
+  message: string;
+  views: readonly ItemView[];
+  currentKey?: string;
+}) {
   return (
     <div className="space-y-2 py-4">
       <p role="alert">{message}</p>
@@ -323,7 +335,7 @@ function UnavailableView({ message, views }: { message: string; views: readonly 
         align="left"
         trigger={<Button>Choose another view</Button>}
         items={views
-          .filter((view) => !view.hidden)
+          .filter((view) => !view.hidden && view.key !== currentKey)
           .map(({ name, key }) => ({
             label: name,
             asChild: true,
@@ -351,11 +363,20 @@ function UnavailableDraftHeading({
 }) {
   const tags = useQuery(tagsQuery());
   const inbox = useQuery(inboxQuery());
+  const client = useQueryClient();
+  const machines = new Map<string, ItemQueryResult["machines"][number]>();
+  const cachedLists = client.getQueriesData<InfiniteData<Pick<ItemQueryResult, "machines">>>({ queryKey: ["items"] });
+  for (const [, list] of cachedLists) {
+    for (const page of list?.pages ?? []) {
+      for (const machine of page.machines) machines.set(machine.id, machine);
+    }
+  }
+  for (const { origin } of inbox.data?.items ?? []) machines.set(origin.id, origin);
   const choices = {
     kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
-    tag: tags.isSuccess ? tags.data.tags : undefined,
+    tag: tags.data?.tags,
     group: inbox.data?.groups ?? [],
-    machine: inbox.data?.items.map(({ origin }) => origin) ?? [],
+    machine: [...machines.values()],
     project: [],
   };
   return (
@@ -377,7 +398,7 @@ function ItemsContent() {
   const view = views.find(({ key }) => key === (items ?? "all"));
   const draft = decodeItemFilters(location.hash);
   const term = ItemQueryRequest.shape.search.safeParse(search);
-  const preferencesReady = !!query.data && !query.isPlaceholderData;
+  const preferencesReady = query.data !== undefined && !query.isPlaceholderData;
   const allView = views.find(({ key }) => key === "all") ?? BUILT_IN_VIEWS[0];
   const headingView = view && (!location.hash || !view.builtIn) ? view : allView;
   const viewProps = { view: headingView, preferencesReady };
@@ -391,9 +412,9 @@ function ItemsContent() {
   if (!term.success || (location.hash && !draft)) {
     problem = <BrokenLink />;
   } else if (!view) {
-    if (query.isPlaceholderData || query.isPending) {
+    if (!preferencesReady && !query.isError) {
       problem = <p role="status">Loading views…</p>;
-    } else if (query.isError && !query.data) {
+    } else if (!preferencesReady && query.isError) {
       problem = (
         <div className="space-y-2 py-4">
           <p role="alert">Could not load views.</p>
@@ -433,7 +454,7 @@ function ItemsContent() {
       ) : (
         <ItemsViewHeading key={headingView.key} {...viewProps} />
       )}
-      {unavailable ? <UnavailableView views={views} message={unavailable} /> : problem}
+      {unavailable ? <UnavailableView views={views} currentKey={items} message={unavailable} /> : problem}
     </>
   );
 }

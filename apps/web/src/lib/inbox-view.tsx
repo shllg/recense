@@ -120,9 +120,10 @@ export function useSavedInboxItems(view: ItemView | undefined, search?: string) 
   const tagIds = definition && tags.data && new Set(tags.data.tags.map(({ id }) => id));
   const missingTag = !!tagIds && referencesTag(definition?.where, (id) => !tagIds.has(id));
   const [term, setTerm] = useState(search);
-  const [previousKey, setPreviousKey] = useState(view?.key);
-  if (previousKey !== view?.key) {
-    setPreviousKey(view?.key);
+  const identity = hashKey([view?.key, definition]);
+  const [previousIdentity, setPreviousIdentity] = useState(identity);
+  if (previousIdentity !== identity) {
+    setPreviousIdentity(identity);
     setTerm(search);
   }
   useEffect(() => {

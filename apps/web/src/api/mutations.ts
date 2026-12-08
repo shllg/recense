@@ -1,7 +1,6 @@
 import {
   APPROVED_ACTIVE_HOURS,
   APPROVED_ACTIVE_LIMIT,
-  BUILT_IN_VIEWS,
   type CreateItemViewRequest,
   InboxGroup,
   type InboxItem,
@@ -37,7 +36,7 @@ import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
 import { viewedTargets } from "../lib/viewed-targets.ts";
 import { ApiError, change, patch, post } from "./client.ts";
-import { type InboxData, serverNow } from "./queries.ts";
+import { type InboxData, serverNow, viewsQuery } from "./queries.ts";
 
 function applyViewed(view: RevisionView, body: ViewedRequest): RevisionView {
   if (view.seq !== body.revision) return view;
@@ -339,13 +338,6 @@ export function isMissingView(error: unknown) {
   return error instanceof ApiError && error.status === 404;
 }
 
-function upsertView(list: ItemViewList, view: ItemView) {
-  const views = list.views.some(({ key }) => key === view.key)
-    ? list.views.map((entry) => (entry.key === view.key ? view : entry))
-    : [...list.views, view];
-  return { views };
-}
-
 function withoutView(list: ItemViewList, key: string) {
   return { views: list.views.filter((view) => view.key !== key) };
 }
@@ -357,9 +349,15 @@ function useViewMutation<T, R>(
 ) {
   const client = useQueryClient();
   async function reconcile(update: (list: ItemViewList) => ItemViewList) {
-    const queryKey = ["views"];
+    const options = viewsQuery();
+    const { queryKey } = options;
     await client.cancelQueries({ queryKey });
-    client.setQueryData<ItemViewList>(queryKey, (list) => update(list ?? { views: [...BUILT_IN_VIEWS] }));
+    const list = client.getQueryData(queryKey);
+    if (list === undefined) {
+      await client.prefetchQuery(options);
+      return;
+    }
+    client.setQueryData(queryKey, update(list));
     void client.invalidateQueries({ queryKey });
   }
   return useMutation({
@@ -372,13 +370,20 @@ function useViewMutation<T, R>(
 }
 
 export function useCreateView() {
-  return useViewMutation((body: CreateItemViewRequest) => post("/api/v1/views", body, ItemView), upsertView);
+  return useViewMutation(
+    (body: CreateItemViewRequest) => post("/api/v1/views", body, ItemView),
+    (list, created) => (list.views.some(({ key }) => key === created.key) ? list : { views: [...list.views, created] }),
+  );
 }
 export function useUpdateView() {
   return useViewMutation(
     ({ id, ...body }: UpdateItemViewRequest & { id: string }) =>
       patch(`/api/v1/views/${encodeURIComponent(id)}`, body, ItemView),
-    upsertView,
+    (list, saved) => ({
+      views: list.views.map((entry) =>
+        entry.key === saved.key && (entry.revision ?? 0) < (saved.revision ?? 0) ? saved : entry,
+      ),
+    }),
     ({ id }) => id,
   );
 }

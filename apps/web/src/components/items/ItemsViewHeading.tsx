@@ -1,8 +1,8 @@
 import { type ItemQueryDefinition, type ItemView, isRunnableDefinition } from "@recense/contract";
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChevronDown } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client.ts";
 import { isMissingView, useChangeViewPreference, useUpdateView } from "../../api/mutations.ts";
 import { decodeItemFilters, type FilterChoices } from "../../lib/item-filters.ts";
@@ -40,6 +40,10 @@ export function ItemsViewHeading({
   const client = useQueryClient();
   const preferences = useChangeViewPreference();
   const save = useUpdateView();
+  const { isError, reset } = save;
+  useEffect(() => {
+    if (!canSave && isError) reset();
+  }, [canSave, isError, reset]);
   const toast = useToast();
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -95,31 +99,21 @@ export function ItemsViewHeading({
   }
 
   const loadSaved = () => navigate({ search: true, hash: "", replace: true, resetScroll: false });
-  function saveDraft() {
+  async function saveDraft() {
     if (!view || !editor?.revision || !canSave || save.isPending) return;
-    const hash = router.state.location.hash;
-    save.mutate(
-      { id: view.key, definition: editor.definition, revision: editor.revision },
-      {
-        onSuccess: (saved) => {
-          const location = router.state.location;
-          if (location.pathname !== "/items" || location.search.items !== view.key) return;
-          if (location.hash === hash) {
-            void loadSaved();
-            return;
-          }
-          const draft = decodeItemFilters(location.hash);
-          if (draft && draft.revision === editor.revision && saved.revision !== null) {
-            void navigate({
-              search: true,
-              hash: encodeItemFilters(draft.definition, saved.revision),
-              replace: true,
-              resetScroll: false,
-            });
-          }
-        },
-      },
-    );
+    const saved = await save
+      .mutateAsync({ id: view.key, definition: editor.definition, revision: editor.revision })
+      .catch(() => undefined); // The mutation error is shown beside the draft.
+    if (!saved || saved.revision === null) return;
+    const location = router.state.location;
+    if (location.pathname !== "/items" || location.search.items !== view.key) return;
+    const draft = decodeItemFilters(location.hash);
+    if (!draft || draft.revision !== editor.revision) return;
+    const hash =
+      hashKey([draft.definition]) === hashKey([saved.definition])
+        ? ""
+        : encodeItemFilters(draft.definition, saved.revision);
+    await navigate({ search: true, hash, replace: true, resetScroll: false });
   }
   const saveButton = (
     <Button variant="primary" size={phone ? "lg" : "md"} loading={save.isPending} onClick={saveDraft}>

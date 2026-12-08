@@ -412,6 +412,7 @@ function AppearanceSettings() {
 export function SettingsPage() {
   const tags = useQuery(tagsQuery());
   const views = useQuery(viewsQuery());
+  const knownViews = views.isPlaceholderData ? undefined : views.data?.views;
   const settings = useQuery(settingsQuery());
   const themes = useQuery(themesQuery());
   return (
@@ -425,14 +426,10 @@ export function SettingsPage() {
           {settings.data && <InboxSettings settings={settings.data} />}
           <ViewSettings
             list={views}
-            tags={tags.isSuccess ? tags.data.tags : undefined}
+            tags={tags.data?.tags}
             sectionsAboveSettled={!settings.isPending && !themes.isPending}
           />
-          <TagSettings
-            list={tags}
-            views={views.isSuccess && !views.isPlaceholderData ? views.data.views : undefined}
-            viewsFailed={views.isError}
-          />
+          <TagSettings list={tags} views={knownViews} viewsFailed={knownViews === undefined && views.isError} />
           {settings.data && <ShortcutSettings keys={settings.data.keys} />}
           <section aria-labelledby="integrations-settings" className="mt-10">
             <h2 id="integrations-settings" className="mb-2 text-16 font-semibold">

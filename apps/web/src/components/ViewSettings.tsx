@@ -98,13 +98,13 @@ export function ViewSettings({
   const returnFocus = useRef<HTMLElement | null>(null);
   const preferences = useChangeViewPreference();
   const toast = useToast();
-  const views = list.isPlaceholderData ? [] : (list.data?.views ?? []);
+  const views = list.isPlaceholderData ? undefined : list.data?.views;
   const inbox = useQuery({ ...inboxQuery(), enabled: panel?.action === "duplicate" });
   const hash = useLocation({ select: (location) => location.hash });
   useEffect(() => {
     if (hash === "views" && sectionsAboveSettled) heading.current?.scrollIntoView();
   }, [hash, sectionsAboveSettled]);
-  const gone = panel && list.data && !list.isPlaceholderData && !views.some(({ key }) => key === panel.view.key);
+  const gone = panel && views && !views.some(({ key }) => key === panel.view.key);
   useEffect(() => {
     if (gone) {
       returnFocus.current = heading.current;
@@ -132,14 +132,14 @@ export function ViewSettings({
         Views
       </h2>
       {(list.isPlaceholderData || list.isPending) && <p role="status">Loading views…</p>}
-      {list.isError && (
+      {views === undefined && list.isError && (
         <>
           <p role="alert">Could not load views.</p>
           <Button onClick={() => void list.refetch()}>Retry</Button>
         </>
       )}
       <ul className="m-0 list-none divide-y divide-line-1 p-0">
-        {views.map((view, index) => (
+        {views?.map((view, index) => (
           <ViewRow
             key={view.key}
             view={view}

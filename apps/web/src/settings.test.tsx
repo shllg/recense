@@ -1522,7 +1522,8 @@ test.each(["Move up", "Delete view…"])(
     viewsResponse = Promise.resolve(Response.error());
     fireEvent.click(menu.getByRole("menuitem", { name: action }));
     if (action === "Delete view…") fireEvent.click(await screen.findByRole("button", { name: "Delete view" }));
-    await screen.findByText("Could not load views.");
+    await waitFor(() => expect(client.getQueryState(["views"])?.status).toBe("error"));
+    expect(screen.queryByText("Could not load views.")).toBeNull();
     const region = within(screen.getByRole("region", { name: "Views" }));
     expect(region.getAllByRole("listitem").map((row) => row.querySelector("bdi")?.textContent)).toEqual(
       action === "Move up" ? ["All", "Reviews", "Evening", "Pubs"] : ["All", "Reviews", "Pubs"],
@@ -1530,3 +1531,32 @@ test.each(["Move up", "Delete view…"])(
     expect(client.getQueryData(["views"])).toEqual({ views });
   },
 );
+
+test("Settings keeps the affected view names and tag chips after failed refetches", async () => {
+  const tag = { id: crypto.randomUUID(), name: "Dusk", items: 1, createdBy: "reviewer" as const };
+  tags = [tag];
+  views.push({
+    ...evening,
+    definition: { ...BUILT_IN_VIEWS[0].definition, where: { field: "tag", op: "is", values: [tag.id] } },
+  });
+  const { client } = setup();
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for tag “Dusk”" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete tag…" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  const warning = "This tag is used by 1 view. Evening will need new filters.";
+  await dialog.findByText(warning);
+  tagsResponse = viewsResponse = Promise.resolve(Response.error());
+  await act(async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["tags"] }),
+      client.invalidateQueries({ queryKey: ["views"] }),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(dialog.getByText(warning)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByText("Could not load tags.")).toBeNull();
+  await viewAction("Evening", "Duplicate view…");
+  const duplicate = within(await screen.findByRole("alertdialog"));
+  expect(duplicate.getByRole("listitem").textContent).toBe("Tag is Dusk");
+});

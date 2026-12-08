@@ -63,7 +63,7 @@ export function Inbox({
   const input = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const { reviewId } = useParams({ strict: false });
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [viewMenu, setViewMenu] = useState<"all" | "others" | null>(null);
   const clearSearch = () => {
     updateView({ filter: "" });
     input.current?.focus();
@@ -145,7 +145,7 @@ export function Inbox({
   useShortcut(
     "inbox.filter",
     () => {
-      setMenuOpen(true);
+      setViewMenu("all");
       return true;
     },
     { enabled: state.views.length > 0, priority: 10 },
@@ -172,8 +172,9 @@ export function Inbox({
       : saved.missingTag
         ? "A tag used by this view was deleted."
         : null;
-  const loadingViews = !view && state.viewsQuery.isPlaceholderData;
-  const failedViews = !view && state.viewsQuery.isError;
+  const viewsKnown = state.viewsQuery.data !== undefined && !state.viewsQuery.isPlaceholderData;
+  const loadingViews = !view && !viewsKnown && !state.viewsQuery.isError;
+  const failedViews = !view && !viewsKnown && state.viewsQuery.isError;
   const emptyView =
     view &&
     results.isSuccess &&
@@ -219,9 +220,11 @@ export function Inbox({
         ))}
       <div className={compact ? "px-2.5 pb-2" : "mb-3"}>
         <InboxViewField
-          state={state}
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
+          state={
+            viewMenu === "others" ? { ...state, views: state.views.filter(({ key }) => key !== state.viewKey) } : state
+          }
+          open={viewMenu !== null}
+          onOpenChange={(open) => setViewMenu(open ? "all" : null)}
           onOpenItems={onOpen}
           shortcutsAvailable={shortcutsAvailable}
           clearSearch={clearSearch}
@@ -278,7 +281,7 @@ export function Inbox({
               <Button
                 variant="ghost"
                 className="-ml-3 any-pointer-coarse:min-h-(--touch-min)"
-                onClick={!viewProblem && filter ? clearSearch : () => setMenuOpen(true)}
+                onClick={!viewProblem && filter ? clearSearch : () => setViewMenu("others")}
               >
                 {!viewProblem && filter ? "Clear search" : "Choose another view"}
               </Button>
