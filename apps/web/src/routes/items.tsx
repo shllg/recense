@@ -21,6 +21,7 @@ type Position = { top: number; row: string; pages: number };
 // Limit automatic recovery to the largest bounded view (10,000 rows).
 const maxRestorePages = Math.ceil(LIMITS.itemQueryMaxItems / LIMITS.itemQueryPage);
 const positions = new WeakMap<QueryClient, Map<string, Position>>();
+const followedByRefresh = new WeakSet<Promise<unknown>>();
 
 function pageState(client: QueryClient, queryKey: QueryKey) {
   if (client.isFetching({ queryKey, exact: true })) return "busy";
@@ -99,20 +100,25 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
 
   const { refetch, fetchNextPage, hasNextPage, isFetching } = query;
   const pages = query.data?.pages.length ?? 0;
-  const refresh = useEffectEvent(() => {
+  const refresh = useEffectEvent((reason: "focus" | "wake") => {
     // Keep the follow-up on this list even if the observer switches filters.
     const activeList = { queryKey, exact: true, type: "active" } as const;
     const cached = client.getQueryCache().find(activeList);
     const refetchPages = () => client.refetchQueries(activeList, { cancelRefetch: false });
-    if (cached?.state.fetchMeta?.fetchMore?.direction === "forward" && cached.promise) {
-      // Start from page one once the append settles, including a failed append.
-      return cached.promise.then(refetchPages, refetchPages);
+    const running = cached?.promise;
+    if (running && (reason === "focus" || cached.state.fetchMeta?.fetchMore?.direction === "forward")) {
+      // Focus needs a post-focus read. A wake only has to follow an append.
+      if (!followedByRefresh.has(running)) {
+        followedByRefresh.add(running);
+        void running.then(refetchPages, refetchPages);
+      }
+    } else {
+      void refetchPages();
     }
-    return refetchPages();
   });
   useWakeTimer([first?.wakeAt], () => {
     void client.invalidateQueries({ queryKey: ["items"], refetchType: "none" });
-    void refresh();
+    refresh("wake");
   });
   useEffect(() => {
     let lastFocus = -Infinity;
@@ -120,7 +126,7 @@ function ItemList({ definition, search, href }: { definition: ItemQueryDefinitio
       const now = performance.now();
       if (now - lastFocus < 1000) return;
       lastFocus = now;
-      void refresh();
+      refresh("focus");
     }
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);

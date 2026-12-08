@@ -6,12 +6,13 @@ import {
   type FilterChoices,
   fieldLabels,
   filterLabel,
+  filterValues,
   type ItemCondition,
   type ItemField,
+  type LabelPart,
   pickerChoices,
   toggleValue,
   valueCondition,
-  valueName,
   withConditions,
 } from "../../lib/item-filters.ts";
 import { useLayout } from "../../lib/layout.ts";
@@ -20,6 +21,7 @@ import { IconButton } from "../ui/IconButton.tsx";
 import { AnchoredMenu, Menu, type MenuItem } from "../ui/Menu.tsx";
 import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { useToast } from "../ui/Toast.tsx";
+import { Tooltip } from "../ui/Tooltip.tsx";
 import { ConditionPanel, FilterPanel, operators, type PanelAnchor, SortPanel } from "./FilterPanel.tsx";
 
 function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
@@ -34,6 +36,17 @@ function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
 
 type Panel = PanelAnchor &
   ({ kind: "sort" } | { kind: "add"; field: ItemField } | { kind: "edit" | "menu"; index: number });
+
+function describeLabel(parts: LabelPart[]) {
+  return {
+    text: parts.map((part) => (typeof part === "string" ? part : part.value)).join(""),
+    content: parts.map((part, index) => {
+      if (typeof part === "string") return part;
+      // biome-ignore lint/suspicious/noArrayIndexKey: Names may repeat in a composed label.
+      return <bdi key={index}>{part.value}</bdi>;
+    }),
+  };
+}
 
 export function ItemFilters({
   definition,
@@ -97,6 +110,12 @@ export function ItemFilters({
         const toggled = toggleValue(node.values, id);
         return {
           label: name,
+          asChild: true,
+          children: (
+            <div>
+              <bdi className="min-w-0 truncate">{name}</bdi>
+            </div>
+          ),
           checked: node.values.some((value) => value === id),
           disabled: toggled.length === 0 || toggled.length > LIMITS.itemQueryValues,
           onSelect: () => apply(select(node.op, toggled)),
@@ -115,13 +134,13 @@ export function ItemFilters({
         {nodes.length > 0 && (
           <div className="flex min-w-0 max-w-[calc(100%+0.75rem)] items-center gap-2 overflow-x-auto px-1.5 py-1 -mx-1.5 md:contents">
             {nodes.map((node, index) => {
-              const label = filterLabel(node, choices);
-              const removeLabel =
-                "values" in node
-                  ? `Remove ${node.field} filter ${node.values.map((id) => valueName(node.field, id, choices)).join(" or ")}`
-                  : "field" in node
-                    ? `Remove text filter ${node.value}`
-                    : `Remove ${label} filter`;
+              const parts = filterLabel(node, choices);
+              const label = describeLabel(parts);
+              const removeLabel = describeLabel(
+                "field" in node
+                  ? [`Remove ${node.field} filter `, ...filterValues(node, choices)]
+                  : ["Remove ", ...parts, " filter"],
+              );
               const form = phone || ("field" in node && node.field === "text");
               const chip = (
                 <Button
@@ -129,11 +148,12 @@ export function ItemFilters({
                   variant="ghost"
                   iconRight={ChevronDown}
                   data-item-chip={index}
+                  aria-label={label.text}
                   aria-haspopup={form ? "dialog" : "menu"}
                   aria-expanded={!!panel && "index" in panel && panel.index === index}
                   onClick={(event) => setPanel({ kind: form ? "edit" : "menu", index, ...anchor(event.currentTarget) })}
                 >
-                  <span className="max-w-[13rem] truncate">{label}</span>
+                  <span className="max-w-[13rem] truncate">{label.content}</span>
                 </Button>
               );
               return (
@@ -145,7 +165,7 @@ export function ItemFilters({
                   {chip}
                   {panel?.kind === "menu" && panel.index === index && (
                     <AnchoredMenu
-                      label={label}
+                      label={label.text}
                       anchor={panel.rect}
                       open
                       items={chipMenu(node, index)}
@@ -154,7 +174,15 @@ export function ItemFilters({
                       returnFocus={() => panel.opener}
                     />
                   )}
-                  <IconButton size="sm" label={removeLabel} icon={X} onClick={() => void remove(index)} />
+                  <Tooltip content={removeLabel.content}>
+                    <IconButton
+                      size="sm"
+                      label={removeLabel.text}
+                      tooltip={false}
+                      icon={X}
+                      onClick={() => void remove(index)}
+                    />
+                  </Tooltip>
                 </div>
               );
             })}
@@ -198,7 +226,13 @@ export function ItemFilters({
           field={field}
           condition={editNode && "field" in editNode ? editNode : undefined}
           choices={choices}
-          title={editNode ? filterLabel(editNode, choices) : field === "text" ? fieldLabels.text : `Choose a ${field}`}
+          title={
+            editNode
+              ? describeLabel(filterLabel(editNode, choices))
+              : field === "text"
+                ? fieldLabels.text
+                : `Choose a ${field}`
+          }
           apply={(node) => apply(update(node))}
           close={close}
           remove={panel.kind === "edit" ? () => void remove(panel.index) : undefined}
@@ -207,7 +241,7 @@ export function ItemFilters({
       {panel?.kind === "edit" && editNode && !field && (
         <FilterPanel
           {...panel}
-          title={filterLabel(editNode, choices)}
+          title={describeLabel(filterLabel(editNode, choices))}
           close={close}
           actions={<Button onClick={close}>Cancel</Button>}
         >

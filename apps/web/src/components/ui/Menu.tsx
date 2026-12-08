@@ -48,6 +48,8 @@ export interface MenuProps {
   size?: "sm" | "md" | "lg";
   items: MenuItem[];
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /** Receives the trigger element, so a dialog an item opens can return focus to it. */
   triggerRef?: Ref<HTMLButtonElement>;
 }
@@ -61,9 +63,9 @@ export interface MenuProps {
  * An `opensDialog` item's `onSelect` receives the menu's origin, read when the item was picked, so
  * its dialog can open in the menu's place.
  */
-export function Menu({ label, trigger, align = "right", size = "md", items, defaultOpen, triggerRef }: MenuProps) {
+export function Menu({ label, trigger, align = "right", size = "md", items, triggerRef, ...openProps }: MenuProps) {
   return (
-    <Primitive.Root defaultOpen={defaultOpen}>
+    <Primitive.Root {...openProps}>
       <Primitive.Trigger asChild aria-label={label} ref={triggerRef}>
         {trigger ?? <IconButton label={label} icon={Ellipsis} size={size} />}
       </Primitive.Trigger>

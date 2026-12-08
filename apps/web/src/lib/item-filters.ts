@@ -51,14 +51,26 @@ export function valueName(field: keyof FilterChoices, value: string, choices: Fi
   );
 }
 
-export function filterLabel(node: ItemQueryNode, choices: FilterChoices): string {
-  if ("not" in node) return `Not (${filterLabel(node.not, choices)})`;
+export type LabelPart = string | { value: string };
+
+export function filterValues(node: ItemCondition, choices: FilterChoices): LabelPart[] {
+  if (node.field === "text") return [{ value: node.value }];
+  return node.values.flatMap((id, index) => {
+    const name = { value: valueName(node.field, id, choices) };
+    return index === 0 ? [name] : [" or ", name];
+  });
+}
+
+export function filterLabel(node: ItemQueryNode, choices: FilterChoices): LabelPart[] {
+  if ("not" in node) return ["Not (", ...filterLabel(node.not, choices), ")"];
   if ("all" in node || "any" in node) {
     const children = "all" in node ? node.all : node.any;
-    return `(${children.map((child) => filterLabel(child, choices)).join("all" in node ? " and " : " or ")})`;
+    const join = "all" in node ? " and " : " or ";
+    return ["(", ...children.flatMap((child, index) => [index === 0 ? "" : join, ...filterLabel(child, choices)]), ")"];
   }
-  if (node.field === "text") return `Text matches ${node.value}`;
-  return `${fieldLabels[node.field]} ${node.op === "is" ? "is" : "is not"} ${node.values.map((id) => valueName(node.field, id, choices)).join(" or ")}`;
+  const prefix =
+    node.field === "text" ? "Text matches" : `${fieldLabels[node.field]} ${node.op === "is" ? "is" : "is not"}`;
+  return [`${prefix} `, ...filterValues(node, choices)];
 }
 
 export function valueCondition(field: keyof FilterChoices, op: "is" | "isNot", values: string[]): ItemCondition {

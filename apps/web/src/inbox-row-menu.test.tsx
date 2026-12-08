@@ -873,7 +873,7 @@ test("the previous-row shortcut starts from the focused tag's row", async () => 
   expect(document.activeElement).toBe(first);
 });
 
-test("tag controls stay outside the row gesture and precede the revealed action in tab order", async () => {
+test("swiping the tag overflow reveals actions and keeps the tag controls first in tab order", async () => {
   width = 390;
   const night = { id: crypto.randomUUID(), name: "night" };
   const assigned = [{ id: crypto.randomUUID(), name: "evening" }, { id: crypto.randomUUID(), name: "exports" }, night];
@@ -883,9 +883,10 @@ test("tag controls stay outside the row gesture and precede the revealed action 
   const tag = screen.getByRole("link", { name: "Show items tagged evening" });
   const more = screen.getByRole("button", { name: "2 more tags" });
   expect(more.textContent).toBe("+2");
-  drag(tag, -80);
-  expect(actionsButton()).toBeNull();
-  drag(review, -80);
+  drag(more, -80);
+  expect(fireEvent.click(more, { detail: 1 })).toBe(false);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(actionsButton()).toBeTruthy();
   const controls = review.closest("li")?.querySelectorAll<HTMLElement>("a[href], button");
   expect(Array.from(controls ?? []).filter((control) => control.tabIndex >= 0)).toEqual([
     review,
@@ -902,7 +903,9 @@ test("tag controls stay outside the row gesture and precede the revealed action 
   );
   await escapeMenu();
   await waitFor(() => expect(document.activeElement).toBe(more));
-  fireEvent.keyDown(more, { key: "ArrowDown" });
+  fireEvent.pointerDown(document.body);
+  drag(more, 0);
+  fireEvent.click(more, { detail: 1 });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Show items tagged night" }));
   await waitFor(() => expect(history.location.href).toBe(itemsTagUrl(night.id)));
 });

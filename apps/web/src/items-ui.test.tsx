@@ -46,6 +46,7 @@ const row = (n: number) =>
 let client: QueryClient;
 let requests: ItemQueryRequest[];
 let items: InboxItem[];
+let tags: InboxItem["tags"];
 let width: number;
 let status: number;
 let deleted: boolean;
@@ -58,6 +59,7 @@ beforeEach(() => {
   nextChangeAt = null;
   requests = [];
   items = [1, 2, 3, 4].map(row);
+  tags = [tag, weekend];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal("matchMedia", (query: string) => ({
     media: query,
@@ -90,7 +92,7 @@ beforeEach(() => {
       });
     }
     if (path === "/api/v1/tags")
-      return Response.json({ tags: (deleted ? [weekend] : [tag, weekend]).map((t) => ({ ...t, items: 1 })) });
+      return Response.json({ tags: (deleted ? [weekend] : tags).map((t) => ({ ...t, items: 1 })) });
     if (path === "/api/v1/reviews")
       return Response.json({
         items: [row(8)],
@@ -154,8 +156,9 @@ const button = (name: string) => screen.getByRole("button", { name });
 const findRow = (n: number) => screen.findByRole("link", { name: new RegExp(`Parcel note ${n}`) });
 
 test.each(["/", "/items?search=Parcel"])(
-  "a row tag on %s pushes a tag-only list, independently of opening the review",
+  "a row tag on %s reveals actions on swipe and pushes a tag-only list on tap",
   async (path) => {
+    width = 390;
     const { history } = mount(path);
     const review = await findRow(path === "/" ? 8 : 1);
     const li = review.closest("li");
@@ -163,7 +166,19 @@ test.each(["/", "/items?search=Parcel"])(
     const tagLink = within(li).getByRole("link", { name: "Show items tagged evening" });
     expect(review.contains(tagLink)).toBe(false);
     expect(tagLink.getAttribute("href")).toBe(url);
-    fireEvent.click(tagLink);
+    const start = { pointerType: "touch", pointerId: 1, clientX: 120, clientY: 40 };
+    const end = { ...start, clientX: 40 };
+    fireEvent.pointerDown(tagLink, start);
+    fireEvent.pointerMove(tagLink, end);
+    fireEvent.pointerUp(tagLink, end);
+    expect(fireEvent.click(tagLink, { detail: 1 })).toBe(false);
+    expect(review.parentElement?.style.transform).toBe("translateX(-56px)");
+    expect(within(li).getByRole("button", { name: /Actions for/ })).toBeTruthy();
+    expect(history.location.href).toBe(path);
+    fireEvent.pointerDown(document.body);
+    fireEvent.pointerDown(tagLink, start);
+    fireEvent.pointerUp(tagLink, start);
+    fireEvent.click(tagLink, { detail: 1 });
     await screen.findByRole("button", { name: "Tag is evening" });
     expect(history.location.href).toBe(url);
     expect(history.length).toBe(2);
@@ -281,12 +296,17 @@ test("Tag picker uses names, and phone edits are applied together", async () => 
   expect(await screen.findByRole("heading", { name: "Choose a tag" })).toBeTruthy();
   fireEvent.change(screen.getByRole("searchbox", { name: "Find a tag" }), { target: { value: "eve" } });
   expect(screen.queryByRole("button", { name: "weekend" })).toBeNull();
-  fireEvent.click(button("evening"));
+  const choice = button("evening");
+  expect(choice.querySelector("bdi")?.textContent).toBe("evening");
+  fireEvent.click(choice);
   await waitFor(() => expect(requests.at(-1)).toEqual({ definition }));
   fireEvent.click(button("Tag is evening"));
   const sheet = await screen.findByRole("dialog", { name: "Tag is evening" });
+  expect(within(sheet).getByRole("heading").querySelector("bdi")?.textContent).toBe("evening");
   expect(within(sheet).getByText("Choose a tag")).toBeTruthy();
-  fireEvent.click(within(sheet).getByRole("checkbox", { name: "weekend" }));
+  const checkbox = within(sheet).getByRole("checkbox", { name: "weekend" });
+  expect(checkbox.closest("label")?.querySelector("bdi")?.textContent).toBe("weekend");
+  fireEvent.click(checkbox);
   expect(requests.at(-1)).toEqual({ definition });
   fireEvent.click(button("Apply"));
   expect(await screen.findByRole("button", { name: "Tag is evening or weekend" })).toBeTruthy();
@@ -296,6 +316,24 @@ test("Tag picker uses names, and phone edits are applied together", async () => 
   fireEvent.click(button("Apply"));
   await screen.findByText("Recently created · At most 20 items");
   expect(requests.at(-1)?.definition).toMatchObject({ sort: "created", limit: 20 });
+});
+
+test("the chip and its menu isolate tag names from the operator and conjunction", async () => {
+  const name = "late\u202eevening";
+  tags = [{ ...tag, name }, weekend];
+  const where = { ...definition.where, op: "isNot" as const, values: [tag.id, weekend.id] };
+  mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
+  const chip = await screen.findByRole("button", { name: `Tag is not ${name} or weekend` });
+  const value = within(chip).getByText(name, { selector: "bdi" });
+  expect(value.previousSibling?.textContent).toBe("Tag is not ");
+  expect(value.nextSibling?.textContent).toBe(" or ");
+  expect(value.nextElementSibling?.tagName).toBe("BDI");
+  expect(value.nextElementSibling?.textContent).toBe("weekend");
+  fireEvent.click(chip);
+  const choice = await screen.findByRole("menuitemcheckbox", { name });
+  expect(choice.querySelector("bdi")?.textContent).toBe(name);
+  fireEvent.click(choice);
+  expect(await screen.findByRole("button", { name: "Tag is not weekend" })).toBeTruthy();
 });
 
 test("Text matches is an editable filter and Escape returns to its chip", async () => {
@@ -423,17 +461,40 @@ test.each(["wake", "focus"])("%s during Load more refreshes both pages from the 
   expect(screen.getByText("3 items")).toBeTruthy();
 });
 
-test("wake and focus join a first-page refresh in flight", async () => {
+test("wake joins a first-page refresh in flight", async () => {
   await mountBeforeWake();
   const release = holdNextResponse();
   items = [row(5)];
   const refresh = client.refetchQueries({ queryKey: itemsQuery(definition).queryKey, exact: true });
-  act(() => window.dispatchEvent(new Event("focus")));
   await act(() => vi.advanceTimersByTimeAsync(61_000));
   release();
   await act(() => refresh);
   await findRow(5);
   expect(requests).toEqual([{ definition }, { definition }]);
+});
+
+test.each([200, 500])("focus reads once after an in-flight first-page refresh settles with %i", async (code) => {
+  mount();
+  await findRow(2);
+  status = code;
+  const release = holdNextResponse();
+  const refresh = client.refetchQueries({ queryKey: itemsQuery(definition).queryKey, exact: true });
+  items = [row(5)];
+  status = 200;
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    act(() => window.dispatchEvent(new Event("focus")));
+    clock.mockReturnValue(1001);
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(requests).toEqual([{ definition }, { definition }]);
+  } finally {
+    clock.mockRestore();
+    release();
+  }
+  await act(() => refresh);
+  await findRow(5);
+  expect(screen.queryByRole("link", { name: /Parcel note 2/ })).toBeNull();
+  expect(requests).toEqual([{ definition }, { definition }, { definition }]);
 });
 
 test("a tag deletion drops the rows of a negated filter", async () => {

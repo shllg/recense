@@ -47,6 +47,8 @@ export function useRowSwipe<T extends HTMLElement = HTMLAnchorElement>(enabled: 
     onPointerDown(event: PointerEvent<HTMLElement>) {
       swallowClickAt.current = null;
       if (!enabled || event.pointerType !== "touch") return;
+      // The overflow menu's portal also bubbles through the row.
+      if (!event.currentTarget.contains(event.target as Node)) return;
       gesture.current = {
         pointerId: event.pointerId,
         x: event.clientX,
@@ -111,7 +113,10 @@ export function useRowSwipe<T extends HTMLElement = HTMLAnchorElement>(enabled: 
     guardClick(event: MouseEvent<HTMLElement>) {
       const at = swallowClickAt.current;
       swallowClickAt.current = null;
-      if (event.detail > 0 && at !== null && performance.now() - at <= SWIPE_CLICK_WINDOW_MS) event.preventDefault();
+      if (event.detail > 0 && at !== null && performance.now() - at <= SWIPE_CLICK_WINDOW_MS) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     },
   };
 }

@@ -231,8 +231,10 @@ export function ReviewRow({
       ) : (
         <div
           ref={swipe.content}
+          {...swipe.handlers}
+          onClickCapture={swipe.guardClick}
           className={cn(
-            "group/row grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 motion-reduce:transition-none",
+            "group/row grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 touch-pan-y touch-pinch-zoom motion-reduce:transition-none",
             !swipe.dragging && "transition-transform duration-(--dur-2) ease-(--ease-out)",
           )}
         >
@@ -240,7 +242,6 @@ export function ReviewRow({
             ref={link}
             draggable={pinOrder ? false : undefined}
             {...menuTrigger}
-            {...swipe.handlers}
             data-inbox-row={review.id}
             data-row-menu={review.id}
             aria-keyshortcuts={hint["aria-keyshortcuts"]}
@@ -251,7 +252,6 @@ export function ReviewRow({
             activeOptions={{ includeSearch: false }}
             activeProps={{ "aria-current": "page" }}
             onClick={(event) => {
-              swipe.guardClick(event);
               if (
                 !event.defaultPrevented &&
                 event.button === 0 &&
@@ -264,7 +264,7 @@ export function ReviewRow({
             }}
             className={cn(
               className,
-              "peer col-start-1 col-span-full row-start-1 row-span-3 grid-cols-subgrid grid-rows-subgrid touch-pan-y touch-pinch-zoom group-hover/row:bg-hover hover:text-fg-2 aria-[current=page]:bg-active",
+              "peer col-start-1 col-span-full row-start-1 row-span-3 grid-cols-subgrid grid-rows-subgrid group-hover/row:bg-hover hover:text-fg-2 aria-[current=page]:bg-active",
               looksDone(review) && [doneDimmed, "group-hover/row:opacity-100 group-focus-within/row:opacity-100"],
             )}
           >

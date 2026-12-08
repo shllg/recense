@@ -1,6 +1,6 @@
 import type { ItemTag } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
-import { Fragment } from "react";
+import { Fragment, useRef, useState } from "react";
 import { plural } from "../lib/count.ts";
 import { itemsTagLinkProps } from "../lib/item-query-url.ts";
 import { Menu } from "./ui/Menu.tsx";
@@ -29,31 +29,44 @@ export function TagLinks({ tags, limit }: { tags: ItemTag[]; limit: number }) {
           </Link>
         </Fragment>
       ))}
-      {more.length > 0 && (
-        <Menu
-          label={`${more.length} more ${plural(more.length, "tag")}`}
-          trigger={
-            <button
-              type="button"
-              className={cn(
-                "pointer-events-auto shrink-0 rounded-sm hover:bg-hover hover:text-fg-1",
-                rowTagTouchTarget,
-              )}
-            >
-              +{more.length}
-            </button>
-          }
-          items={more.map((tag) => ({
-            label: tag.name,
-            asChild: true,
-            children: (
-              <Link {...itemsTagLinkProps(tag)}>
-                <bdi className="truncate">{tag.name}</bdi>
-              </Link>
-            ),
-          }))}
-        />
-      )}
+      {more.length > 0 && <MoreTags tags={more} />}
     </>
+  );
+}
+
+function MoreTags({ tags }: { tags: ItemTag[] }) {
+  const [open, setOpen] = useState(false);
+  const touchPress = useRef(false);
+  return (
+    <Menu
+      open={open}
+      onOpenChange={setOpen}
+      label={`${tags.length} more ${plural(tags.length, "tag")}`}
+      trigger={
+        <button
+          type="button"
+          onPointerDown={(event) => {
+            touchPress.current = event.pointerType === "touch" && event.button === 0;
+            // A touch can still become a row swipe. Open only on the resulting tap.
+            if (touchPress.current) event.preventDefault();
+          }}
+          onClick={(event) => {
+            if (touchPress.current && event.detail > 0) setOpen(true);
+          }}
+          className={cn("pointer-events-auto shrink-0 rounded-sm hover:bg-hover hover:text-fg-1", rowTagTouchTarget)}
+        >
+          +{tags.length}
+        </button>
+      }
+      items={tags.map((tag) => ({
+        label: tag.name,
+        asChild: true,
+        children: (
+          <Link {...itemsTagLinkProps(tag)}>
+            <bdi className="truncate">{tag.name}</bdi>
+          </Link>
+        ),
+      }))}
+    />
   );
 }

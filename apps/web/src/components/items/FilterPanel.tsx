@@ -20,7 +20,7 @@ import { Sheet } from "../ui/Sheet.tsx";
 import { TextField } from "../ui/TextField.tsx";
 
 export type PanelAnchor = { opener: HTMLButtonElement; rect: DOMRect; origin: MenuOrigin };
-type PanelProps = PanelAnchor & { title: string; close: () => void };
+type PanelProps = PanelAnchor & { title: string | { text: string; content: ReactNode }; close: () => void };
 export function FilterPanel({
   title,
   placement,
@@ -35,10 +35,12 @@ export function FilterPanel({
     if (!open) close();
   };
   const layout = useLayout();
+  const label = typeof title === "string" ? title : title.text;
+  const heading = typeof title === "string" ? title : title.content;
   if (placement === "picker")
     return (
       <AnchoredMenu
-        label={title}
+        label={label}
         open
         anchor={rect}
         onOpenChange={onOpenChange}
@@ -47,27 +49,27 @@ export function FilterPanel({
       >
         {/* Form controls own their keys; the surrounding menu would consume Tab and typed letters. */}
         <form
-          aria-label={title}
+          aria-label={label}
           onSubmit={(event) => event.preventDefault()}
           onKeyDown={(event) => {
             if (event.key !== "Escape") event.stopPropagation();
           }}
           className="w-[min(18rem,80vw)] p-2"
         >
-          <h2 className="mb-2 text-14 font-semibold">{title}</h2>
+          <h2 className="mb-2 text-14 font-semibold">{heading}</h2>
           {children}
           <div className="mt-3 flex justify-end gap-2">{actions}</div>
         </form>
       </AnchoredMenu>
     );
   return layout === "phone" ? (
-    <Sheet side="bottom" open title={title} footer={actions} onOpenChange={onOpenChange} returnFocus={() => opener}>
+    <Sheet side="bottom" open title={heading} footer={actions} onOpenChange={onOpenChange} returnFocus={() => opener}>
       {children}
     </Sheet>
   ) : (
     <Dialog
       open
-      title={title}
+      title={heading}
       origin={origin}
       description={null}
       actions={actions}
@@ -212,7 +214,7 @@ export function ConditionPanel({
                 condition ? (
                   <Checkbox
                     key={id}
-                    label={name}
+                    label={<bdi>{name}</bdi>}
                     checked={values.includes(id)}
                     className="items-center py-2 [@media(pointer:coarse)]:min-h-11"
                     onChange={() => setValues(toggleValue(values, id))}
@@ -224,7 +226,7 @@ export function ConditionPanel({
                     className="justify-start [@media(pointer:coarse)]:min-h-11"
                     onClick={() => apply(valueCondition(field, op, [id]))}
                   >
-                    {name}
+                    <bdi>{name}</bdi>
                   </Button>
                 ),
               )}
