@@ -37,6 +37,7 @@ export function TagEditor({
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const boxes = useRef(new Map<string, HTMLInputElement>());
 
   const assigned = new Map(tags.map(({ id, addedBy }) => [id, addedBy]));
   const existing = list.data?.tags ?? [];
@@ -172,14 +173,19 @@ export function TagEditor({
           {rows
             .filter((row) => tagNameKey(row.name).includes(searchKey))
             .map(({ id, name, reviewer, agent }) => (
-              <div key={id ?? `new:${name}`} className="flex items-center gap-2">
+              <div key={id ?? `new:${name}`} className="flex flex-wrap items-center gap-x-2">
                 <Checkbox
+                  ref={(box) => {
+                    if (!id) return;
+                    if (box) boxes.current.set(id, box);
+                    else boxes.current.delete(id);
+                  }}
                   label={<bdi className="wrap-anywhere">{name}</bdi>}
                   aria-label={name}
                   description={agent ? (reviewer ? "You and agent" : "Agent") : reviewer ? "You" : undefined}
                   checked={reviewer || agent}
                   disabled={saving}
-                  className="min-h-8 min-w-0 flex-1 items-center [@media(pointer:coarse)]:min-h-11"
+                  className="min-h-8 min-w-0 flex-1 basis-40 items-center [@media(pointer:coarse)]:min-h-11 [&>span:last-child]:min-w-0"
                   onChange={(event) => toggle(id, name, event.target.checked)}
                 />
                 {id && agent && !reviewer && (
@@ -189,8 +195,8 @@ export function TagEditor({
                     className="shrink-0 [@media(pointer:coarse)]:min-h-11"
                     aria-label={`Add as mine, ${name}`}
                     disabled={saving}
-                    onClick={(event) => {
-                      event.currentTarget.parentElement?.querySelector("input")?.focus();
+                    onClick={() => {
+                      boxes.current.get(id)?.focus();
                       setError("");
                       setEdits((current) => new Map(current).set(id, true));
                     }}
