@@ -52,13 +52,13 @@ test("publish creates one machine contribution and preserves all assignments on 
   const { reviewId: id } = f;
   const capabilities = Capabilities.parse(await (await f.request("/capabilities", "GET", undefined, "agent")).json());
   expect(capabilities.features).toContain("agent-tags");
-  for (const patch of [
-    { tags: [{ name: "Evening", addedBy: "reviewer" }] },
-    { tags: ["Evening"], addedBy: "reviewer" },
-  ])
-    await error(await publish(patch), 400, "invalid_request");
+  await error(await publish({ tags: [{ name: "Evening", addedBy: "reviewer" }] }), 400, "invalid_request");
   expect(await list()).toEqual([]);
-  expect(PublishResponse.parse(await (await publish({ tags: ["Evening"] })).json()).revision).toBe(2);
+  const provenance = { addedBy: "reviewer", createdBy: "reviewer", createdInstanceId: randomUUID() };
+  const published = await publish({ tags: ["Evening"], ...provenance });
+  expect(published.status).toBe(200);
+  expect(PublishResponse.parse(await published.json()).revision).toBe(2);
+  expect(await (await agentTags(id)).json()).toEqual({ tags: [{ name: "Evening", addedBy: ["agent"] }] });
   const [tag] = await list();
   if (!tag) throw new Error("Missing created tag");
   expect(tag).toMatchObject({ name: "Evening", createdBy: "agent", items: 1 });
@@ -71,7 +71,7 @@ test("publish creates one machine contribution and preserves all assignments on 
   );
   expect(row?.machine).toBe(f.instanceId);
   expect((await f.request(`/items/${id}/tags/${tag.id}`, "PUT")).status).toBe(204);
-  expect((await publish({})).status).toBe(200);
+  expect((await publish(provenance)).status).toBe(200);
   expect(await (await agentTags(id)).json()).toEqual({ tags: [{ name: "Evening", addedBy: ["reviewer", "agent"] }] });
   expect(await (await agentTags(id, { remove: ["missing", "evening"] })).json()).toEqual({
     tags: [{ name: "Evening", addedBy: ["reviewer"] }],

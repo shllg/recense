@@ -13,7 +13,7 @@ export async function itemTags(stateDir: string, id: string, change: AgentItemTa
   const target = await resolveTarget(stateDir);
   signal?.throwIfAborted();
   try {
-    if (target.via === "direct") return await itemTagsDirect(stateDir, id, change);
+    if (target.via === "direct") return await itemTagsDirect(stateDir, id, change, signal);
     requireAgentTags(target.features);
     const response = await apiRequest(stateDir, target, `/agent/reviews/${id}/tags`, {
       method: change ? "PATCH" : "GET",

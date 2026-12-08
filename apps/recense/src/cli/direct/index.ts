@@ -133,9 +133,13 @@ export function listDirect(stateDir: string, query: AgentReviewQuery = {}) {
   );
 }
 
-export function itemTagsDirect(stateDir: string, id: string, change: AgentItemTagsChange | null) {
+export function itemTagsDirect(stateDir: string, id: string, change: AgentItemTagsChange | null, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   return withState(stateDir, async ({ db }, { ownerId, instanceId }) => {
-    const run = (q: Queries) => changeAgentItemTags(ownerId, q, instanceId, id, change, Date.now());
+    const run = (q: Queries) => {
+      signal?.throwIfAborted();
+      return changeAgentItemTags(ownerId, q, instanceId, id, change, Date.now());
+    };
     return change ? db.transaction(run) : db.readSnapshot(run);
   });
 }

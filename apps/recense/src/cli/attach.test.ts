@@ -7,6 +7,7 @@ import {
   Capabilities,
   DIFF_IMAGES_FEATURE,
   InboxList,
+  LIMITS,
   PairingCreated,
   PublishResponse,
   REVIEW_BIN_FEATURE,
@@ -252,6 +253,46 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(repeated.code, repeated.text).toBe(0);
     expect(repeated.text).toContain("copied 0 reviews, skipped 2.");
     expect(await assignments()).toEqual([]);
+  });
+
+  test.each(["first send", "resend"])("the hub's machine tag limit clears the local mark on a %s", async (send) => {
+    const f = await fixture();
+    const { reviewId } = (await f.publish()).result;
+    expect((await f.command(["tags", reviewId, "--add", "Evening"])).code).toBe(0);
+    const local = await f.reviewer();
+    const hub = await initializeServerState(f.hubDir);
+    f.cleanup.push(() => hub.db.close());
+    await hub.db.query(async (q) => {
+      await q.insert(instances).values(local.instance);
+      await q.insert(tags).values(
+        Array.from({ length: LIMITS.agentMachineTags }, (_, i) => ({
+          ownerId: hub.ownerId,
+          name: String(i),
+          nameKey: String(i),
+          createdBy: "agent" as const,
+          createdInstanceId: local.instance.id,
+        })),
+      );
+    });
+    const localItem = and(eq(reviews.ownerId, local.ownerId), eq(reviews.id, reviewId));
+    if (send === "resend")
+      await local.db.query((q) =>
+        q
+          .update(reviews)
+          .set({ movedToUrl: `${f.hub.url}/r/${reviewId}` })
+          .where(localItem),
+      );
+
+    const result = await f.command(["attach", f.pairing.url]);
+    expect(result.code).toBe(1);
+    expect(result.text).toContain("copied 0 reviews, skipped 0.");
+    expect(await local.db.read((q) => q.select().from(reviews).where(localItem).get())).toMatchObject({
+      movedToUrl: null,
+    });
+    expect(result.stderr).toContain(
+      `recense: could not copy review ${reviewId}: A machine can create at most ${LIMITS.agentMachineTags} tag names.\n`,
+    );
+    expect(await hub.db.read((q) => q.select().from(reviews).where(eq(reviews.ownerId, hub.ownerId)))).toEqual([]);
   });
 
   test("machine pairing prints attach instruction without a QR code", async () => {

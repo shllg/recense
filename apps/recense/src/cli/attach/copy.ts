@@ -145,11 +145,12 @@ async function copy(
             if (refused(error)) {
               // blob_missing proves absence: it comes from inside the import
               // slot, after checking that the hub does not already hold the review.
-              evidence.latest =
-                (evidence.newMark && !unknownSeen) ||
-                (error instanceof CliApiError && [400, 413].includes(error.status))
-                  ? "absent"
-                  : "other";
+              // The only import 409 is invalid_state in the creating transaction.
+              // Its preflight found no review, and the refusal rolls back the insert.
+              const provesAbsence =
+                error instanceof CliApiError &&
+                ([400, 413].includes(error.status) || (error.status === 409 && error.code === "invalid_state"));
+              evidence.latest = (evidence.newMark && !unknownSeen) || provesAbsence ? "absent" : "other";
             }
             signal.throwIfAborted();
             if (error instanceof CliApiError && error.status === 429 && error.code === "rate_limited" && retries < 5) {

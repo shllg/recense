@@ -23,6 +23,13 @@ const doc = {
   flag: null,
 };
 
+test.each([{}, { tags: ["Evening"] }])("publish strips top-level tag provenance with %j", (fields) => {
+  const input = { ...request, ...fields };
+  expect(
+    PublishRequest.parse({ ...input, addedBy: "reviewer", createdBy: "reviewer", createdInstanceId: randomUUID() }),
+  ).toEqual(input);
+});
+
 test("diff image sides follow the file status and each side's extension", () => {
   const old = { blob: "b".repeat(64) };
   const next = { flag: "oversized" };
