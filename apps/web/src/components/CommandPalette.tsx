@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { inboxQuery, itemSearchQuery, serverNow } from "../api/queries.ts";
-import { matchInboxItems, withSearchResults } from "../lib/inbox-list.ts";
+import { matchPaletteItems } from "../lib/inbox-list.ts";
 import {
   type ChangeLevel,
   changeLevelLabels,
@@ -33,7 +33,7 @@ type PaletteRow = { score: number } & (
 type RowKey = PaletteRow["key"];
 type PendingTarget = { command: PaletteCommand } | { reviewId: string; rev: number };
 
-function matchingGroups(query: string, items: ReturnType<typeof matchInboxItems>) {
+function matchingGroups(query: string, items: ReturnType<typeof matchPaletteItems>) {
   const groups: { label: string; rows: PaletteRow[]; score: number }[] = shortcutGroups.map((group) => {
     const commands: PaletteCommand[] =
       group.label === "Everywhere" ? [...group.commands, "items.open"] : group.commands;
@@ -107,7 +107,7 @@ export function CommandPalette() {
   }, [open, query]);
   const search = useQuery({
     ...itemSearchQuery(term),
-    enabled: open && term !== "" && data !== undefined,
+    enabled: open && term !== "",
     placeholderData: keepPreviousData,
   });
   const keys = useShortcutKeys();
@@ -117,9 +117,7 @@ export function CommandPalette() {
   // Large inboxes match on each keystroke; selection changes must not repeat that work.
   const matches = useMemo(
     () =>
-      open && data !== undefined
-        ? matchInboxItems(withSearchResults(data.items, search.data?.items ?? []), serverNow(data), query, data.groups)
-        : [],
+      open ? matchPaletteItems(data?.items ?? [], search.data?.items ?? [], serverNow(data), query, data?.groups) : [],
     [open, data, search.data, query],
   );
   const groups = matchingGroups(query, matches);
@@ -133,9 +131,13 @@ export function CommandPalette() {
   const searchQuery = ItemSearchQuery.safeParse({ q: query });
   const noRows = groups.length === 0;
   const current = searchQuery.success && term === searchQuery.data.q;
-  const searchFailed = open && noRows && ((data === undefined && inbox.isError) || (current && search.isError));
+  const searchFailed = open && noRows && current && search.isError;
   const searching =
-    open && noRows && !searchFailed && searchQuery.success && (data === undefined || !current || search.isFetching);
+    open &&
+    noRows &&
+    !searchFailed &&
+    searchQuery.success &&
+    ((data === undefined && !inbox.isError) || !current || search.isFetching);
   const statusText =
     !noRows || searchFailed
       ? ""

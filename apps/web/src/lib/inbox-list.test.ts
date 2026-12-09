@@ -6,8 +6,8 @@ import {
   inboxSequence,
   jumpRows,
   matchInboxItems,
+  matchPaletteItems,
   sectionOpen,
-  withSearchResults,
 } from "./inbox-list.ts";
 
 import { matchesItemQuery } from "./item-views.ts";
@@ -317,17 +317,44 @@ test("palette only searches the first title limit characters of a branch", () =>
   expect(matchInboxItems([outside, inside], now, "needle").map(({ item }) => item)).toEqual([inside]);
 });
 
-test("search appends unseen rows and keeps the loaded inbox copy", () => {
+test("palette keeps loaded copies and breaks ties by inbox order, then search order", () => {
   const loaded = item(1, { newestRevision: 3 });
+  const pinned = item(4, { pinnedAt });
   const found = item(2);
-  expect(withSearchResults([loaded], [found, item(1)])).toEqual([loaded, found]);
+  const other = item(3);
+  const matches = matchPaletteItems([loaded, pinned], [other, item(1), found, other], now, "item");
+  expect(matches.map(({ item }) => item)).toEqual([pinned, loaded, other, found]);
+});
+
+test("palette skips a matching search copy when the loaded copy no longer matches", () => {
+  expect(matchPaletteItems([item(1)], [item(1, { title: "Quartz" })], now, "quartz")).toEqual([]);
+});
+
+test.each(["", " \t\n"])("palette skips loaded and search rows for a blank query %j", (query) => {
+  expect(matchPaletteItems([item(1)], [item(2)], now, query)).toEqual([]);
+});
+
+test("palette ranks search rows by their group, pin and active window even with an empty group list", () => {
+  const settled = item(1, { state: "settled", list: "done" });
+  const grouped = item(2, { state: "settled", list: "done", groupId: a.id });
+  const pinned = item(3, { state: "settled", list: "done", pinnedAt });
+  const active = item(4, { state: "approved", activeUntil: "2026-11-04T13:00:00.000Z" });
+  const expired = item(5, { state: "approved", activeUntil: "2026-11-04T11:00:00.000Z" });
+  const matches = matchPaletteItems([], [settled, grouped, expired, pinned, active], now, "item", []);
+  expect(matches.map(({ item, done }) => [item, done])).toEqual([
+    [grouped, false],
+    [pinned, false],
+    [active, false],
+    [settled, true],
+    [expired, true],
+  ]);
 });
 
 test("palette ranks inbox and search matches together, with older done items last", () => {
   const loaded = item(1, { title: "Test harness" });
   const pastCap = item(2, { title: "Harness results" });
   const old = item(3, { title: "Harness", state: "settled", list: "done", updatedAt: "2025-01-01T00:00:00.000Z" });
-  const matches = matchInboxItems(withSearchResults([loaded], [old, pastCap]), now, "harness");
+  const matches = matchPaletteItems([loaded], [old, pastCap], now, "harness");
   expect(matches.map(({ item, done }) => [item, done])).toEqual([
     [pastCap, false],
     [loaded, false],

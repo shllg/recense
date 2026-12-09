@@ -14,7 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
-import { inboxQuery, itemSearchQuery, reviewQuery } from "./api/queries.ts";
+import { inboxQuery, reviewQuery } from "./api/queries.ts";
 import { ThreadCard } from "./components/threads/ThreadCard.tsx";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
@@ -1523,50 +1523,47 @@ test("agent-written titles and metadata render only as text", async () => {
   expect(group.querySelector("img, script, svg, b")).toBeNull();
 });
 
-test("the palette waits for the inbox on settings before searching and ranking a settled group member", async () => {
-  inboxGroups = [{ id: ids[0], name: "Saved", members: 1 }];
-  inbox[1] = { ...(inbox[1] as InboxItem), title: "Notes on quartz" };
-  const member: InboxItem = {
-    ...(inbox.pop() as InboxItem),
-    title: "Quartz",
-    state: "settled",
-    list: "done",
-    groupId: ids[0],
-  };
-  searchItems = [member];
-  client.setQueryData(itemSearchQuery("quartz").queryKey, {
-    items: [{ ...member, title: "Cached quartz" }],
-    total: 1,
-  });
+test("a settled search result in a group missing from the cached inbox ranks before Done", async () => {
+  inboxGroups = [{ id: ids[1], name: "Older group", members: 0 }];
+  inbox[1] = { ...(inbox[1] as InboxItem), title: "Quartz", state: "settled", list: "done" };
+  searchItems = [
+    { ...(inbox.pop() as InboxItem), title: "Notes on quartz", state: "settled", list: "done", groupId: ids[0] },
+  ];
+  mount();
+  await ready();
+  const input = await openPalette();
+  search(input, "quartz");
+  const grouped = await screen.findByRole("option", { name: /^Notes on quartz/ });
+  const done = screen.getByRole("option", { name: /^Quartz.*Done/ });
+  expect(client.getQueryData(inboxQuery().queryKey)?.groups).toEqual(inboxGroups);
+  expect(grouped.textContent).not.toContain("Done");
+  expect(screen.getAllByRole("option")).toEqual([grouped, done]);
+});
+
+test("a cold palette shows search results after the typing pause while the inbox is still loading", async () => {
+  searchItems = [{ ...(inbox.pop() as InboxItem), title: "Quartz index" }];
   mount("/settings");
   await screen.findByText("The bin is empty.");
-  expect(fetcher.mock.calls.filter(([path]) => path === "/api/v1/reviews")).toHaveLength(0);
   const respond = fetcher.getMockImplementation();
+  if (!respond) throw new Error("Missing fixture response");
   let release = () => {};
   const response = new Promise<void>((resolve) => {
     release = resolve;
   });
   fetcher.mockImplementation(async (path, init) => {
     if (path === "/api/v1/reviews") await response;
-    if (!respond) throw new Error("Missing fixture response");
     return respond(path, init);
   });
   const input = await openPalette();
-  vi.useFakeTimers();
   try {
     search(input, "quartz");
-    await act(() => vi.advanceTimersByTimeAsync(150));
-    expect(fetcher.mock.calls.filter(([path]) => path.startsWith("/api/v1/items/search"))).toHaveLength(0);
-    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    const found = await screen.findByRole("option", { name: /^Quartz index/ });
+    expect(fetcher.mock.calls.some(([path]) => path === "/api/v1/items/search?q=quartz")).toBe(true);
+    expect(client.getQueryState(inboxQuery().queryKey)).toMatchObject({ status: "pending", fetchStatus: "fetching" });
+    expect(selected()).toBe(found);
   } finally {
-    vi.useRealTimers();
+    release();
   }
-  expect(fetcher.mock.calls.filter(([path]) => path === "/api/v1/reviews")).toHaveLength(1);
-  release();
-  const grouped = await screen.findByRole("option", { name: /^Quartz/ });
-  expect(grouped.textContent).not.toContain("Done");
-  expect(screen.getAllByRole("option")).toEqual([grouped, option("Notes on quartz")]);
-  expect(selected()).toBe(grouped);
 });
 
 test.each(["repeat", "typing", "pointer", "arrows"])(
