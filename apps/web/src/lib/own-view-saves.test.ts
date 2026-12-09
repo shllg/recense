@@ -3,12 +3,44 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 const viewKey = "77777777-7777-4777-8777-000000000001";
 const otherView = "77777777-7777-4777-8777-000000000002";
 const storageKey = "recense:view-saves";
+const pendingKey = "recense:pending-view-saves:v1";
+const definition = { version: 1, sort: "updated", limit: 10 } as const;
 
 beforeEach(() => {
   vi.resetModules();
   vi.stubGlobal("sessionStorage", new Storage());
 });
 afterEach(() => vi.unstubAllGlobals());
+
+test("pending saves keep the newest 50 valid records through a reload", async () => {
+  const { pendingViewSaves } = await import("./own-view-saves.ts");
+  for (let from = 1; from <= 51; from++) pendingViewSaves.add({ viewKey, from, definition });
+  const persisted = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null");
+  expect(persisted).toHaveLength(50);
+  expect(persisted[0].from).toBe(2);
+  sessionStorage.setItem(pendingKey, JSON.stringify([...persisted, null, { viewKey, from: 52, definition: {} }]));
+  vi.resetModules();
+  const reloaded = (await import("./own-view-saves.ts")).pendingViewSaves;
+  expect(reloaded.snapshot()).toEqual(persisted);
+  expect(reloaded.snapshot()).toBe(reloaded.snapshot());
+});
+
+test("a failed pending save in memory removes only that request and notifies subscribers", async () => {
+  vi.spyOn(sessionStorage, "setItem").mockImplementation(() => {
+    throw new Error("Storage unavailable");
+  });
+  const { pendingViewSaves } = await import("./own-view-saves.ts");
+  const changed = vi.fn();
+  const unsubscribe = pendingViewSaves.subscribe(changed);
+  const input = { viewKey, from: 1, definition };
+  pendingViewSaves.add(input);
+  const retry = pendingViewSaves.add(input);
+  if (!retry) throw new Error("Missing pending save");
+  pendingViewSaves.remove([retry]);
+  expect(pendingViewSaves.snapshot()).toEqual([input]);
+  expect(changed).toHaveBeenCalledTimes(3);
+  unsubscribe();
+});
 
 test("the newest 50 own saves survive a reload", async () => {
   const { recordOwnViewSave } = await import("./own-view-saves.ts");

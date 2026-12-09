@@ -5,6 +5,9 @@ import {
   type UseInfiniteQueryResult,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useEffectEvent } from "react";
+
+const followedByRefresh = new WeakSet<Promise<unknown>>();
 
 function pageState(client: QueryClient, queryKey: QueryKey) {
   if (client.isFetching({ queryKey, exact: true })) return "busy";
@@ -18,7 +21,38 @@ export function useItemPagination(
   query: UseInfiniteQueryResult<InfiniteData<{ nextCursor: string | null }>>,
 ) {
   const client = useQueryClient();
-  const { refetch, fetchNextPage } = query;
+  const { refetch, fetchNextPage, isEnabled } = query;
+  function refresh(reason: "focus" | "wake") {
+    if (!isEnabled) return;
+    // Keep the follow-up on this list even if the observer switches filters.
+    const activeList = { queryKey, exact: true, type: "active" } as const;
+    const cached = client.getQueryCache().find(activeList);
+    const refetchPages = () => client.refetchQueries(activeList, { cancelRefetch: false });
+    const running = cached?.promise;
+    if (running && (reason === "focus" || cached.state.fetchMeta?.fetchMore?.direction === "forward")) {
+      // Focus needs a post-focus read. A wake only has to follow an append.
+      if (!followedByRefresh.has(running)) {
+        followedByRefresh.add(running);
+        void running.then(refetchPages, refetchPages);
+      }
+    } else {
+      void refetchPages();
+    }
+  }
+  const refreshOnFocus = useEffectEvent(() => refresh("focus"));
+  useEffect(() => {
+    if (!isEnabled) return;
+    let lastFocus = -Infinity;
+    function onFocus() {
+      const now = performance.now();
+      if (now - lastFocus < 1000) return;
+      lastFocus = now;
+      refreshOnFocus();
+    }
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [isEnabled]);
+
   function retry() {
     const state = pageState(client, queryKey);
     if (state === "busy") return;
@@ -36,5 +70,10 @@ export function useItemPagination(
     }
     await fetchNextPage({ cancelRefetch: false });
   }
-  return { retry, loadMore, ready: () => pageState(client, queryKey) === "ready" };
+  return {
+    retry,
+    loadMore,
+    refreshOnWake: () => refresh("wake"),
+    ready: () => pageState(client, queryKey) === "ready",
+  };
 }

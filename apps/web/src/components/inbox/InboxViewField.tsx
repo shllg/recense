@@ -98,7 +98,11 @@ export function InboxViewField({
         {phone ? (
           <Sheet side="bottom" title="Switch view" open={open} onOpenChange={onOpenChange} trigger={trigger}>
             {status}
-            {retry && <Button onClick={retry}>Retry</Button>}
+            {retry && (
+              <Button className="min-h-[44px]" onClick={retry}>
+                Retry
+              </Button>
+            )}
             {options && (
               <RadioGroup
                 variant="plain"

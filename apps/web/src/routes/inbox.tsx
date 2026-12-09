@@ -169,7 +169,7 @@ export function Inbox({
   const highlighted = useInboxArrivals(items);
   const Heading = compact ? "h3" : "h2";
   const viewItems = builtIn ? (matches ? items.filter(matches) : items) : saved.rows;
-  const partialTotal = saved.hasMore ? saved.query.data?.pages[0]?.total : undefined;
+  const { partialTotal } = saved;
   const results = builtIn ? query : saved.query;
   const viewProblem = !view
     ? "This view is unavailable."

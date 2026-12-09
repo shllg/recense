@@ -148,12 +148,20 @@ export function useSavedInboxItems(view: ItemView | undefined, search?: string) 
           getNextPageParam: () => undefined,
         },
   );
-  const { loadMore } = useItemPagination(options?.queryKey ?? inactiveSavedInboxKey, query);
+  const { loadMore, refreshOnWake } = useItemPagination(options?.queryKey ?? inactiveSavedInboxKey, query);
   const pages = definition && !missingTag ? query.data?.pages : undefined;
   const missing = pages?.some((page) => page.missing);
   const rows = !missing && pages ? pages.flatMap((page) => page.items) : [];
-  useWakeTimer([pages?.[0]?.wakeAt], () => void query.refetch({ cancelRefetch: false }));
-  return { rows, missingTag, query, loadMore, hasMore: !missing && !missingTag && !!definition && query.hasNextPage };
+  useWakeTimer([pages?.[0]?.wakeAt], refreshOnWake);
+  const partialTotal = !missing && pages?.at(-1)?.nextCursor ? pages[0]?.total : undefined;
+  return {
+    rows,
+    partialTotal,
+    missingTag,
+    query,
+    loadMore,
+    hasMore: !missing && !missingTag && !!definition && query.hasNextPage,
+  };
 }
 
 export function useInboxScroll(surface: InboxSurface, scroller: () => HTMLElement | null | undefined, ready: boolean) {
