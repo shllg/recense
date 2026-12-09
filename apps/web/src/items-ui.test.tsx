@@ -56,6 +56,7 @@ let views: ItemView[];
 let client: QueryClient;
 let requests: ItemQueryRequest[];
 let items: InboxItem[];
+let machines: InboxItem["origin"][];
 let tags: InboxItem["tags"];
 let width: number;
 let status: number;
@@ -67,6 +68,7 @@ let nextChangeAt: string | null;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 beforeEach(() => {
   vi.stubGlobal("localStorage", new Storage());
+  vi.stubGlobal("sessionStorage", new Storage());
   views = [...BUILT_IN_VIEWS];
   width = 1280;
   status = 200;
@@ -77,6 +79,7 @@ beforeEach(() => {
   nextChangeAt = null;
   requests = [];
   items = [1, 2, 3, 4].map(row);
+  machines = [origin];
   tags = [tag, weekend];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -140,7 +143,7 @@ beforeEach(() => {
         nextCursor: !body.cursor && page.length < items.length && last ? cursorFor(last.id) : null,
         nextChangeAt,
         serverTime: time,
-        machines: [origin],
+        machines,
         projects: ["Parcel"],
       });
     }
@@ -1599,14 +1602,69 @@ test.each(["edit", "restore then edit", "edit then reopen"])(
       await screen.findByRole("button", { name: "Save" });
     }
     gate.resolve();
-    await waitFor(() =>
-      expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 20 }, 2)}`),
-    );
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 20 }, 1)}`);
     fireEvent.click(button("Save"));
     await waitFor(() => expect(history.location.href).toBe(eveningUrl));
     expect(views.at(-1)).toMatchObject({ definition: { ...definition, limit: 20 }, revision: 3 });
   },
 );
+
+test.each(["history Back", "Back to items", "a fresh mount"])(
+  "an edited draft saves after %s when the first Save finishes on a review",
+  async (returnBy) => {
+    views.push(evening);
+    const gate = Promise.withResolvers<void>();
+    patchGate = gate.promise;
+    const page = mount(eveningUrl);
+    await changeLimit(10);
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
+    await changeLimit(20);
+    const oldUrl = page.history.location.href;
+    fireEvent.click(await findRow(1));
+    const back = await screen.findByRole("link", { name: "Back to items" });
+    expect(back.getAttribute("href")).toBe(oldUrl);
+    gate.resolve();
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    let history = page.history;
+    if (returnBy === "history Back") act(() => history.back());
+    else if (returnBy === "Back to items") fireEvent.click(back);
+    else {
+      page.unmount();
+      client.clear();
+      history = mount(oldUrl).history;
+    }
+    const save = await screen.findByRole("button", { name: "Save" });
+    expect(history.location.href).toBe(oldUrl);
+    fireEvent.click(save);
+    const endpoint = `/api/v1/views/${evening.key}`;
+    await waitFor(() => expect(sent("PATCH", endpoint).definition.limit).toBe(20));
+    expect(sent("PATCH", endpoint).revision).toBe(2);
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(views.at(-1)).toMatchObject({ definition: { ...definition, limit: 20 }, revision: 3 });
+  },
+);
+
+test("an old draft follows two own saves and still reports another device's change", async () => {
+  views.push(evening);
+  const path = (limit: number) => `${eveningUrl}#${encodeItemFilters({ ...definition, limit }, 1)}`;
+  for (const [index, limit] of [10, 20].entries()) {
+    const page = mount(path(limit));
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent("PATCH", `/api/v1/views/${evening.key}`).definition.limit).toBe(limit));
+    expect(sent("PATCH", `/api/v1/views/${evening.key}`).revision).toBe(index + 1);
+    await waitFor(() => expect(page.history.location.href).toBe(eveningUrl));
+    page.unmount();
+    client.clear();
+  }
+  views = [...BUILT_IN_VIEWS, { ...evening, revision: 4 }];
+  const { history } = mount(path(30));
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await screen.findByText("Evening changed on another device.");
+  expect(sent("PATCH", `/api/v1/views/${evening.key}`).revision).toBe(3);
+  expect(history.location.href).toBe(path(30));
+});
 
 test.each(["Save", "Rename view", "Delete view", "Hide from inbox"])(
   "Items recovers from a 404 on %s",
@@ -1837,33 +1895,28 @@ test.each(["newer", "runnable"])(
   },
 );
 
-test("a disappeared view's draft names machines from cached Items pages and inbox origins", async () => {
-  const firstMachine = { id: id(21), name: "Garden" };
-  const laterMachine = { id: id(22), name: "Studio" };
-  const draft = {
-    ...allItems,
-    where: { field: "machine" as const, op: "is" as const, values: [origin.id, firstMachine.id, laterMachine.id] },
-  };
-  views.push(evening);
-  mount(`${eveningUrl}#${encodeItemFilters(draft, 1)}`);
-  await findRow(1);
-  const page = client.getQueryData(itemsQuery(draft).queryKey)?.pages[0];
-  if (!page) throw new Error("Missing Items page");
-  client.setQueryData(itemsQuery(draft).queryKey, {
-    pages: [{ ...page, machines: [firstMachine] }],
-    pageParams: [undefined],
-  });
-  client.setQueryData(itemsQuery(allItems).queryKey, {
-    pages: [
-      { ...page, machines: [] },
-      { ...page, machines: [laterMachine] },
-    ],
-    pageParams: [undefined, cursor],
-  });
-  views = [...BUILT_IN_VIEWS];
-  await act(() => client.invalidateQueries({ queryKey: ["views"] }));
-  await screen.findByText("This view is unavailable.");
-  fireEvent.click(button("Save as view…"));
-  const dialog = within(await screen.findByRole("alertdialog"));
-  expect(dialog.getByRole("listitem").textContent).toBe("Machine is Workshop or Garden or Studio");
-});
+test.each(["after deletion", "on a fresh mount"])(
+  "a missing view's draft names machines %s and follows renames",
+  async (when) => {
+    const garden = { id: id(21), name: "Garden" };
+    machines = [garden];
+    const draft = {
+      ...allItems,
+      where: { field: "machine" as const, op: "is" as const, values: [origin.id, garden.id] },
+    };
+    if (when === "after deletion") views.push(evening);
+    mount(`${eveningUrl}#${encodeItemFilters(draft, 1)}`);
+    if (when === "after deletion") {
+      await findRow(1);
+      views = [...BUILT_IN_VIEWS];
+      await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    }
+    await screen.findByText("This view is unavailable.");
+    fireEvent.click(button("Save as view…"));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    await waitFor(() => expect(dialog.getByRole("listitem").textContent).toBe("Machine is Workshop or Garden"));
+    machines = [{ ...garden, name: "Studio" }];
+    await act(() => client.invalidateQueries({ queryKey: ["items"] }));
+    await waitFor(() => expect(dialog.getByRole("listitem").textContent).toBe("Machine is Workshop or Studio"));
+  },
+);

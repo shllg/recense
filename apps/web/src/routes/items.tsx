@@ -4,19 +4,11 @@ import {
   ITEM_KINDS,
   type ItemQueryDefinition,
   ItemQueryRequest,
-  type ItemQueryResult,
   type ItemView,
   isRunnableDefinition,
   LIMITS,
 } from "@recense/contract";
-import {
-  hashKey,
-  type InfiniteData,
-  type QueryClient,
-  useInfiniteQuery,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { hashKey, type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -363,21 +355,19 @@ function UnavailableDraftHeading({
 }) {
   const tags = useQuery(tagsQuery());
   const inbox = useQuery(inboxQuery());
-  const client = useQueryClient();
-  const machines = new Map<string, ItemQueryResult["machines"][number]>();
-  const cachedLists = client.getQueriesData<InfiniteData<Pick<ItemQueryResult, "machines">>>({ queryKey: ["items"] });
-  for (const [, list] of cachedLists) {
-    for (const page of list?.pages ?? []) {
-      for (const machine of page.machines) machines.set(machine.id, machine);
-    }
+  const candidates = useInfiniteQuery(itemsQuery({ ...allItems, limit: 1 })).data?.pages[0];
+  const machines = new Map(candidates?.machines.map((machine) => [machine.id, machine]));
+  const projects = new Set(candidates?.projects);
+  for (const { origin, project } of inbox.data?.items ?? []) {
+    machines.set(origin.id, origin);
+    if (project) projects.add(project);
   }
-  for (const { origin } of inbox.data?.items ?? []) machines.set(origin.id, origin);
   const choices = {
     kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
     tag: tags.data?.tags,
     group: inbox.data?.groups ?? [],
     machine: [...machines.values()],
-    project: [],
+    project: [...projects].map((name) => ({ id: name, name })),
   };
   return (
     <ItemsViewHeading

@@ -6,8 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client.ts";
 import { isMissingView, useChangeViewPreference, useUpdateView } from "../../api/mutations.ts";
 import { decodeItemFilters, type FilterChoices } from "../../lib/item-filters.ts";
-import { encodeItemFilters } from "../../lib/item-query-url.ts";
 import { useLayout } from "../../lib/layout.ts";
+import { recordOwnViewSave, resolveViewRevision } from "../../lib/own-view-saves.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Menu, type MenuItem } from "../ui/Menu.tsx";
@@ -101,19 +101,18 @@ export function ItemsViewHeading({
   const loadSaved = () => navigate({ search: true, hash: "", replace: true, resetScroll: false });
   async function saveDraft() {
     if (!view || !editor?.revision || !canSave || save.isPending) return;
+    const revision = resolveViewRevision(view.key, editor.revision);
     const saved = await save
-      .mutateAsync({ id: view.key, definition: editor.definition, revision: editor.revision })
+      .mutateAsync({ id: view.key, definition: editor.definition, revision })
       .catch(() => undefined); // The mutation error is shown beside the draft.
     if (!saved || saved.revision === null) return;
+    recordOwnViewSave(view.key, revision, saved.revision);
     const location = router.state.location;
     if (location.pathname !== "/items" || location.search.items !== view.key) return;
     const draft = decodeItemFilters(location.hash);
-    if (!draft || draft.revision !== editor.revision) return;
-    const hash =
-      hashKey([draft.definition]) === hashKey([saved.definition])
-        ? ""
-        : encodeItemFilters(draft.definition, saved.revision);
-    await navigate({ search: true, hash, replace: true, resetScroll: false });
+    if (draft?.revision === editor.revision && hashKey([draft.definition]) === hashKey([saved.definition])) {
+      await loadSaved();
+    }
   }
   const saveButton = (
     <Button variant="primary" size={phone ? "lg" : "md"} loading={save.isPending} onClick={saveDraft}>
