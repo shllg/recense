@@ -247,6 +247,31 @@ test("adding or rewriting the gate receipt is reported as an ignored change", (t
   assert.equal(rewritten.stdout, "ignored changed: .wt/gate.json\n");
 });
 
+test("replacing the gate receipt with a directory or force-staging it reports ignored removal", (t) => {
+  const { cwd, git, takeSnapshot } = repository(t);
+  writeFileSync(join(cwd, ".gitignore"), ".wt/\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "base");
+  const receipt = join(cwd, ".wt/gate.json");
+  mkdirSync(join(cwd, ".wt"));
+  writeFileSync(receipt, "base");
+  const compare = takeSnapshot();
+
+  rmSync(receipt);
+  mkdirSync(receipt);
+  const directory = compare();
+  assert.equal(directory.status, 1, directory.stderr);
+  assert.equal(directory.stdout, "ignored removed: .wt/gate.json\n");
+
+  rmSync(receipt, { recursive: true });
+  writeFileSync(receipt, "rewritten");
+  git("add", "-f", ".wt/gate.json");
+  const staged = compare();
+  assert.equal(staged.status, 1, staged.stderr);
+  // The staged path gets a cleanup line before the ignored-file comparison reports its removal.
+  assert.equal(staged.stdout, ".wt/gate.json\nignored removed: .wt/gate.json\n");
+});
+
 test("both index flags are reported even on allowed paths, with and without a snapshot", (t) => {
   const { cwd, git, check, snapshot } = repository(t);
   const dir = "apps/web/public";
