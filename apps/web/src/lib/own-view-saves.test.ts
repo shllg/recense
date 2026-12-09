@@ -13,40 +13,6 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function failNextStorageRead() {
-  vi.spyOn(sessionStorage, "getItem").mockImplementationOnce(() => {
-    throw new Error("Storage unavailable");
-  });
-}
-
-test("a failed first read keeps new sent saves in memory and preserves stored sent saves across reload", async () => {
-  const stored = JSON.stringify([{ viewKey: otherView, from: 2, definition }]);
-  sessionStorage.setItem(sentKey, stored);
-  const { recordSentViewSave, resolveViewRevision } = await import("./own-view-saves.ts");
-  failNextStorageRead();
-  recordSentViewSave(viewKey, 2, definition);
-  expect(sessionStorage.getItem(sentKey)).toBe(stored);
-  expect(resolveViewRevision(viewKey, 2, listed)).toBe(3);
-
-  vi.resetModules();
-  const reloaded = await import("./own-view-saves.ts");
-  expect(reloaded.resolveViewRevision(otherView, 2, listed)).toBe(3);
-});
-
-test("a failed first read keeps new own saves in memory and preserves stored links across reload", async () => {
-  const stored = JSON.stringify([{ viewKey: otherView, from: 1, to: 2 }]);
-  sessionStorage.setItem(storageKey, stored);
-  const { recordOwnViewSave, resolveViewRevision } = await import("./own-view-saves.ts");
-  failNextStorageRead();
-  recordOwnViewSave(viewKey, 2, 3);
-  expect(sessionStorage.getItem(storageKey)).toBe(stored);
-  expect(resolveViewRevision(viewKey, 2, listed)).toBe(3);
-
-  vi.resetModules();
-  const reloaded = await import("./own-view-saves.ts");
-  expect(reloaded.resolveViewRevision(otherView, 1, listed)).toBe(2);
-});
-
 test("the newest 50 own saves survive a reload", async () => {
   const { recordOwnViewSave } = await import("./own-view-saves.ts");
   for (let from = 1; from <= 51; from++) recordOwnViewSave(viewKey, from, from + 1);

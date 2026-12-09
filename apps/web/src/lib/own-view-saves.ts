@@ -20,12 +20,11 @@ function parseSaves<T>(raw: string | null, schema: z.ZodType<T>): T[] {
 
 function createSaveStore<T>(storageKey: string, schema: z.ZodType<T>) {
   let memory: T[] = [];
-  let cachedRaw: string | null | undefined;
+  let cachedRaw: string | null = null;
   let pendingWrite = false;
-  let memoryOnly = false;
 
   function read() {
-    if (!memoryOnly && !pendingWrite) {
+    if (!pendingWrite) {
       try {
         const raw = sessionStorage.getItem(storageKey);
         if (raw !== cachedRaw) {
@@ -33,8 +32,7 @@ function createSaveStore<T>(storageKey: string, schema: z.ZodType<T>) {
           cachedRaw = raw;
         }
       } catch {
-        // Keep the last copy. If the first read failed, protect the unread records until reload.
-        memoryOnly = cachedRaw === undefined;
+        // Storage is unavailable. Keep the last in-memory copy.
       }
     }
     return memory;
@@ -42,7 +40,6 @@ function createSaveStore<T>(storageKey: string, schema: z.ZodType<T>) {
 
   function write(entries: T[]) {
     memory = entries.slice(-maxEntries);
-    if (memoryOnly) return;
     try {
       cachedRaw = JSON.stringify(memory);
       sessionStorage.setItem(storageKey, cachedRaw);
