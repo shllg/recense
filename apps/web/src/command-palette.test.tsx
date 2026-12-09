@@ -655,7 +655,7 @@ test("finds letters with gaps, resets selection on search and shows when no comm
   expect(input.getAttribute("aria-activedescendant")).toBe(selected()?.id);
   search(input, "xyz");
   expect(screen.queryAllByRole("option")).toHaveLength(0);
-  expect(screen.getByText("Nothing matches.")).toBe(status);
+  expect((await screen.findByText("Nothing matches.")) === status).toBe(true);
   expect(input.hasAttribute("aria-activedescendant")).toBe(false);
   expect(press("ArrowDown", {}, input).defaultPrevented).toBe(true);
   press("Enter", {}, input);
@@ -1318,6 +1318,60 @@ test("local items and commands still work when the server search fails", async (
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(option("Show keyboard shortcuts"));
   await screen.findByRole("alertdialog", { name: "Keyboard shortcuts" });
+});
+
+test("the status line says Loading until the server answered, then Nothing matches", async () => {
+  mount();
+  await ready();
+  const input = await openPalette();
+  const respond = fetcher.getMockImplementation();
+  if (!respond) throw new Error("Missing fixture response");
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fetcher.mockImplementation(async (path, init) => {
+    if (path.startsWith("/api/v1/items/search?")) await gate;
+    return respond(path, init);
+  });
+  const status = () => within(screen.getByRole("dialog", { name: "Command palette" })).getByRole("status");
+  vi.useFakeTimers();
+  try {
+    search(input, "zzqq");
+    expect(status().textContent).toBe("Loading matches…");
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(status().textContent).toBe("Loading matches…");
+    search(input, "zzqqx");
+    expect(status().textContent).toBe("Loading matches…");
+    await act(() => vi.advanceTimersByTimeAsync(150));
+  } finally {
+    vi.useRealTimers();
+  }
+  await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path === "/api/v1/items/search?q=zzqqx")).toBe(true));
+  expect(status().textContent).toBe("Loading matches…");
+  release();
+  await waitFor(() => expect(status().textContent).toBe("Nothing matches."));
+});
+
+test("the status line reports a failed older-items search and an over-limit query", async () => {
+  mount();
+  await ready();
+  const input = await openPalette();
+  const respond = fetcher.getMockImplementation();
+  if (!respond) throw new Error("Missing fixture response");
+  fetcher.mockImplementation((path, init) =>
+    path.startsWith("/api/v1/items/search?")
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : respond(path, init),
+  );
+  search(input, "zzqq");
+  expect((await screen.findByRole("alert")).textContent).toBe("Could not search older items.");
+  expect(within(screen.getByRole("dialog", { name: "Command palette" })).getByRole("status").textContent).toBe("");
+  search(input, "z".repeat(LIMITS.doneQueryChars + 1));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(within(screen.getByRole("dialog", { name: "Command palette" })).getByRole("status").textContent).toBe(
+    "Nothing matches. Queries this long are not searched in older items.",
+  );
 });
 
 test("Done stays outside the truncating metadata when the branch is long", async () => {

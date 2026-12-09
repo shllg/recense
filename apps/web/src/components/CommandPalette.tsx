@@ -96,7 +96,8 @@ export function CommandPalette() {
   const listId = `${id}-results`;
   const rowId = (key: RowKey) => `${id}-${key}`;
   const navigate = useNavigate();
-  const { data } = useQuery({ ...inboxQuery(), enabled: open, subscribed: open });
+  const inbox = useQuery({ ...inboxQuery(), enabled: open, subscribed: open });
+  const data = inbox.data;
   useEffect(() => {
     if (!open || !query.trim()) return;
     const parsed = ItemSearchQuery.safeParse({ q: query });
@@ -128,6 +129,21 @@ export function CommandPalette() {
   const selectable = [...rows.values()].filter((row) => isAvailable(row)).map((row) => row.key);
   const active = selected === null ? (selectable[0] ?? null) : selectable.includes(selected) ? selected : null;
   const activeId = active ? rowId(active) : undefined;
+  // With no rows, say whether older items are still being searched, could not be, or have been searched.
+  const searchQuery = ItemSearchQuery.safeParse({ q: query });
+  const noRows = groups.length === 0;
+  const current = searchQuery.success && term === searchQuery.data.q;
+  const searchFailed = open && noRows && ((data === undefined && inbox.isError) || (current && search.isError));
+  const searching =
+    open && noRows && !searchFailed && searchQuery.success && (data === undefined || !current || search.isFetching);
+  const statusText =
+    !noRows || searchFailed
+      ? ""
+      : searching
+        ? "Loading matches…"
+        : searchQuery.success || !query.trim()
+          ? "Nothing matches."
+          : "Nothing matches. Queries this long are not searched in older items.";
 
   function changeQuery(value: string) {
     armed.current = null;
@@ -354,8 +370,13 @@ export function CommandPalette() {
             ))}
           </div>
           <p role="status" className="px-4 py-3 text-14 text-fg-2 empty:p-0">
-            {groups.length === 0 ? "Nothing matches." : ""}
+            {statusText}
           </p>
+          {searchFailed && (
+            <p role="alert" className="px-4 py-3 text-14 text-fg-2">
+              Could not search older items.
+            </p>
+          )}
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>
