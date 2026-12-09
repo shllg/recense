@@ -1,4 +1,4 @@
-import { type TagList, TagName, type TagView } from "@recense/contract";
+import { type ItemView, isRunnableDefinition, type TagList, TagName, type TagView } from "@recense/contract";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Ellipsis, Tag } from "lucide-react";
@@ -7,6 +7,7 @@ import { ApiError } from "../api/client.ts";
 import { mutationMessage, useDeleteTag, useRenameTag } from "../api/mutations.ts";
 import { plural } from "../lib/count.ts";
 import { itemsTagLinkProps } from "../lib/item-query-url.ts";
+import { referencesTag } from "../lib/item-views.ts";
 import { tagTouchTarget } from "./TagLinks.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Dialog } from "./ui/Dialog.tsx";
@@ -54,7 +55,15 @@ function TagRow({ tag, open }: { tag: TagView; open: (action: TagAction) => void
   );
 }
 
-export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
+export function TagSettings({
+  list,
+  views,
+  viewsFailed,
+}: {
+  list: UseQueryResult<TagList>;
+  views: ItemView[] | undefined;
+  viewsFailed: boolean;
+}) {
   const [panel, setPanel] = useState<TagAction | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -69,6 +78,15 @@ export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
   const pending = rename.isPending || remove.isPending;
   const tag = list.data?.tags.find((t) => t.id === panel?.tag.id) ?? panel?.tag;
   const renaming = panel?.action === "rename";
+  const affected =
+    panel?.action === "delete" && tag && views
+      ? views.filter(
+          (view) =>
+            !view.builtIn &&
+            isRunnableDefinition(view.definition) &&
+            referencesTag(view.definition.where, (id) => id === tag.id),
+        )
+      : [];
   const gone = !!panel && (missing || (!!list.data && !list.data.tags.some((t) => t.id === panel.tag.id)));
   useEffect(() => {
     if (!gone || inFlight) return;
@@ -116,7 +134,7 @@ export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
         Tags
       </h2>
       {list.isPending && <p role="status">Loading tags…</p>}
-      {list.isError && (
+      {list.data === undefined && list.isError && (
         <>
           <p role="alert">Could not load tags.</p>
           <Button onClick={() => void list.refetch()}>Retry</Button>
@@ -142,11 +160,26 @@ export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
           title={renaming ? "Rename tag" : `Delete tag "${tag.name}"?`}
           titleClassName="wrap-anywhere"
           description={
-            renaming
-              ? null
-              : tag.items === 0
-                ? "No item has this tag."
-                : `${tag.items} ${plural(tag.items, "item loses", "items lose")} this tag.`
+            renaming ? null : (
+              <>
+                <span>
+                  {tag.items === 0
+                    ? "No item has this tag."
+                    : `${tag.items} ${plural(tag.items, "item loses", "items lose")} this tag.`}
+                </span>
+                {!views && (
+                  <span className="mt-2 block" role="status">
+                    {viewsFailed ? "Could not check which views use this tag." : "Checking views…"}
+                  </span>
+                )}
+                {affected.length > 0 && (
+                  <span className="mt-2 block">
+                    This tag is used by {affected.length} {plural(affected.length, "view")}.{" "}
+                    {new Intl.ListFormat("en-GB").format(affected.map((view) => view.name))} will need new filters.
+                  </span>
+                )}
+              </>
+            )
           }
           actions={
             <>
@@ -158,7 +191,12 @@ export function TagSettings({ list }: { list: UseQueryResult<TagList> }) {
                   Rename tag
                 </Button>
               ) : (
-                <Button variant="danger" loading={pending} onClick={() => void save()}>
+                <Button
+                  variant="danger"
+                  disabled={!views && !viewsFailed}
+                  loading={pending}
+                  onClick={() => void save()}
+                >
                   Delete tag
                 </Button>
               )}

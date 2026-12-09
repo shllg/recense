@@ -1,18 +1,21 @@
 import { ItemKindKey, ItemQueryDefinition, type ItemQueryNode, LIMITS } from "@recense/contract";
-import { allItems } from "./item-query-url.ts";
 
-export function decodeItemFilters(hash: string): ItemQueryDefinition | null {
-  if (!hash) return allItems;
-  const prefix = "filters=";
-  if (!hash.startsWith(prefix) || hash.length > prefix.length + Math.ceil((LIMITS.itemQueryBytes * 4) / 3)) return null;
-  const encoded = hash.slice(prefix.length);
-  if (!/^[a-zA-Z0-9_-]+$/.test(encoded)) return null;
+export function decodeItemFilters(hash: string): { definition: ItemQueryDefinition; revision?: number } | null {
+  // Bound both the encoded definition and the optional safe-integer revision before decoding.
+  const maxEncoded = Math.ceil((LIMITS.itemQueryBytes * 4) / 3);
+  if (hash.length > "filters=&revision=".length + maxEncoded + 16) return null;
+  const match = /^filters=([a-zA-Z0-9_-]+)(?:&revision=([1-9][0-9]{0,15}))?$/.exec(hash);
+  const encoded = match?.[1];
+  if (!encoded || encoded.length > maxEncoded) return null;
+  const revision = match[2] === undefined ? undefined : Number(match[2]);
+  if (revision !== undefined && !Number.isSafeInteger(revision)) return null;
   try {
     const bytes = Uint8Array.from(atob(encoded.replaceAll("-", "+").replaceAll("_", "/")), (char) =>
       char.charCodeAt(0),
     );
     const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return ItemQueryDefinition.safeParse(JSON.parse(json)).data ?? null;
+    const definition = ItemQueryDefinition.safeParse(JSON.parse(json)).data;
+    return definition ? { definition, revision } : null;
   } catch {
     return null;
   }
@@ -30,7 +33,9 @@ export const editableFields = [
 ] as const satisfies readonly ItemField[];
 export type EditableField = (typeof editableFields)[number];
 export type Choice = { id: string; name: string };
-export type FilterChoices = Record<Exclude<ItemField, "text" | "waiting">, readonly Choice[]>;
+export type FilterChoices = Record<Exclude<ItemField, "text" | "waiting" | "tag">, readonly Choice[]> & {
+  tag: readonly Choice[] | undefined;
+};
 
 export const fieldLabels = {
   kind: "Kind",
@@ -55,10 +60,10 @@ export function withConditions(
 }
 
 export function valueName(field: keyof FilterChoices, value: string, choices: FilterChoices) {
-  return (
-    choices[field].find((item) => item.id === value)?.name ??
-    (field === "project" || field === "kind" ? value : `a removed ${field}`)
-  );
+  const choice = choices[field]?.find((item) => item.id === value);
+  if (choice) return choice.name;
+  if (field === "tag") return choices.tag ? "Deleted tag" : "…";
+  return field === "project" || field === "kind" ? value : `a removed ${field}`;
 }
 
 export type LabelPart = string | { value: string };
@@ -97,7 +102,7 @@ export function pickerChoices(
   values: readonly string[],
   choices: FilterChoices,
 ): readonly Choice[] {
-  const options = choices[field];
+  const options = choices[field] ?? [];
   const missing = values.filter((id) => !options.some((option) => option.id === id));
   return [...options, ...missing.map((id) => ({ id, name: valueName(field, id, choices) }))];
 }

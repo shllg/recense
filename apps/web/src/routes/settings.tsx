@@ -13,7 +13,7 @@ import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { ApiError, change, patch } from "../api/client.ts";
 import { mutationMessage } from "../api/mutations.ts";
-import { binQuery, settingsQuery, tagsQuery, themesQuery } from "../api/queries.ts";
+import { binQuery, settingsQuery, tagsQuery, themesQuery, viewsQuery } from "../api/queries.ts";
 import { DoneSettings } from "../components/DoneSettings.tsx";
 import { AppFrame } from "../components/layout/AppFrame.tsx";
 import { ShortcutSettings } from "../components/ShortcutSettings.tsx";
@@ -25,6 +25,7 @@ import { RadioGroup } from "../components/ui/RadioGroup.tsx";
 import { SegmentedControl } from "../components/ui/SegmentedControl.tsx";
 import { TextField } from "../components/ui/TextField.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
+import { ViewSettings } from "../components/ViewSettings.tsx";
 import { plural } from "../lib/count.ts";
 import { pickedTheme, pickedThemeName, selectCustomTheme, setThemePick, useThemeState } from "../lib/theme.ts";
 import { relativeTime } from "../lib/time.ts";
@@ -410,6 +411,8 @@ function AppearanceSettings() {
 
 export function SettingsPage() {
   const tags = useQuery(tagsQuery());
+  const views = useQuery(viewsQuery());
+  const knownViews = views.isPlaceholderData ? undefined : views.data?.views;
   const settings = useQuery(settingsQuery());
   const themes = useQuery(themesQuery());
   return (
@@ -421,7 +424,12 @@ export function SettingsPage() {
           {settings.isPending && <p role="status">Loading settings…</p>}
           {settings.isError && <p role="alert">Could not load settings. Try again.</p>}
           {settings.data && <InboxSettings settings={settings.data} />}
-          <TagSettings list={tags} />
+          <ViewSettings
+            list={views}
+            tags={tags.data?.tags}
+            sectionsAboveSettled={!settings.isPending && !themes.isPending}
+          />
+          <TagSettings list={tags} views={knownViews} viewsFailed={knownViews === undefined && views.isError} />
           {settings.data && <ShortcutSettings keys={settings.data.keys} />}
           <section aria-labelledby="integrations-settings" className="mt-10">
             <h2 id="integrations-settings" className="mb-2 text-16 font-semibold">
@@ -432,7 +440,11 @@ export function SettingsPage() {
               <Link to="/settings/integrations">Open integrations</Link>
             </p>
           </section>
-          <DoneSettings sectionsAboveSettled={!settings.isPending && !themes.isPending && !tags.isPending} />
+          <DoneSettings
+            sectionsAboveSettled={
+              !settings.isPending && !themes.isPending && !tags.isPending && !views.isPlaceholderData
+            }
+          />
           <BinSettings />
         </div>
       </main>

@@ -100,7 +100,9 @@ export function inboxSections(
   });
 }
 
-function openInboxRows(sections: ReturnType<typeof inboxSections>): { key: string; row: InboxItem }[] {
+type NavigableSection = Pick<ReturnType<typeof inboxSections>[number], "key" | "expanded" | "rows">;
+
+function openInboxRows(sections: NavigableSection[]): { key: string; row: InboxItem }[] {
   const seen = new Set<string>();
   return sections.flatMap(({ key, expanded, rows }) =>
     expanded
@@ -113,7 +115,7 @@ function openInboxRows(sections: ReturnType<typeof inboxSections>): { key: strin
   );
 }
 
-export function jumpRows(sections: ReturnType<typeof inboxSections>, count: number) {
+export function jumpRows(sections: NavigableSection[], count: number) {
   return openInboxRows(sections).slice(0, count);
 }
 
@@ -133,7 +135,7 @@ export function matchInboxItems(items: InboxItem[], now: number, query: string, 
     .toSorted((a, b) => Number(a.done) - Number(b.done) || b.score - a.score);
 }
 
-export function inboxSequence(sections: ReturnType<typeof inboxSections>) {
+export function inboxSequence(sections: NavigableSection[]) {
   return openInboxRows(sections).map(({ row }) => row);
 }
 

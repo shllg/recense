@@ -35,6 +35,7 @@ export type MenuItem =
       onSelect?: (origin?: MenuOrigin) => void;
       /** The item can open a dialog: `onSelect` then runs after the menu has closed and unmounted. */
       opensDialog?: boolean;
+      keepOpen?: boolean;
       disabled?: boolean;
       danger?: boolean;
       /** Supply a Link as children when asChild is true. */
@@ -43,6 +44,7 @@ export type MenuItem =
     };
 export interface MenuProps {
   label: string;
+  children?: ReactNode;
   trigger?: ReactElement;
   align?: "left" | "right";
   size?: "sm" | "md" | "lg";
@@ -63,13 +65,24 @@ export interface MenuProps {
  * An `opensDialog` item's `onSelect` receives the menu's origin, read when the item was picked, so
  * its dialog can open in the menu's place.
  */
-export function Menu({ label, trigger, align = "right", size = "md", items, triggerRef, ...openProps }: MenuProps) {
+export function Menu({
+  label,
+  children,
+  trigger,
+  align = "right",
+  size = "md",
+  items,
+  triggerRef,
+  ...openProps
+}: MenuProps) {
   return (
     <Primitive.Root {...openProps}>
       <Primitive.Trigger asChild aria-label={label} ref={triggerRef}>
         {trigger ?? <IconButton label={label} icon={Ellipsis} size={size} />}
       </Primitive.Trigger>
-      <MenuContent items={items} size={size} align={align === "left" ? "start" : "end"} sideOffset={4} />
+      <MenuContent items={items} size={size} align={align === "left" ? "start" : "end"} sideOffset={4}>
+        {children}
+      </MenuContent>
     </Primitive.Root>
   );
 }
@@ -296,7 +309,10 @@ function MenuContent({
                       const origin = menu ? menuOriginOf(menu) : undefined;
                       selected.current = () => item.onSelect?.(origin);
                     }
-                  : () => item.onSelect?.()
+                  : (event) => {
+                      if (item.keepOpen) event.preventDefault();
+                      item.onSelect?.();
+                    }
               }
               title={item.title}
               aria-label={item.kbd ? item.label : undefined}

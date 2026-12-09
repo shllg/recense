@@ -1,4 +1,5 @@
 import { ItemQueryDefinition, type ItemQueryNode, LIMITS } from "@recense/contract";
+import { hashKey } from "@tanstack/react-query";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { useRef, useState } from "react";
 import {
@@ -10,12 +11,12 @@ import {
   filterLabel,
   filterValues,
   type ItemCondition,
-  type LabelPart,
   pickerChoices,
   toggleValue,
   valueCondition,
   withConditions,
 } from "../../lib/item-filters.ts";
+import { referencesTag, replaceTag } from "../../lib/item-views.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -24,6 +25,7 @@ import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { useToast } from "../ui/Toast.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 import { ConditionPanel, FilterPanel, operators, type PanelAnchor, SortPanel } from "./FilterPanel.tsx";
+import { describeLabel } from "./filter-label.tsx";
 
 function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
   const rect = opener.getBoundingClientRect();
@@ -35,37 +37,41 @@ function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
   };
 }
 
-type Panel = PanelAnchor &
-  ({ kind: "sort" } | { kind: "add"; field: EditableField } | { kind: "edit" | "menu"; index: number });
-
-function describeLabel(parts: LabelPart[]) {
-  return {
-    text: parts.map((part) => (typeof part === "string" ? part : part.value)).join(""),
-    content: parts.map((part, index) => {
-      if (typeof part === "string") return part;
-      // biome-ignore lint/suspicious/noArrayIndexKey: Names may repeat in a composed label.
-      return <bdi key={index}>{part.value}</bdi>;
-    }),
-  };
-}
+type Panel =
+  | { kind: "fields" }
+  | (PanelAnchor &
+      (
+        | { kind: "sort" }
+        | { kind: "replaceTag"; index: number; deleted: string }
+        | { kind: "add"; field: EditableField }
+        | { kind: "edit" | "menu"; index: number }
+      ));
 
 export function ItemFilters({
   definition,
   choices,
+  deletedTag,
   change,
 }: {
   definition: ItemQueryDefinition;
   choices: FilterChoices;
+  deletedTag?: string;
   change: (next: ItemQueryDefinition) => Promise<void>;
 }) {
   const toast = useToast();
   const phone = useLayout() === "phone";
   const [panel, setPanel] = useState<Panel | null>(null);
+  const base = hashKey([definition]);
+  const [previousBase, setPreviousBase] = useState(base);
+  if (previousBase !== base) {
+    setPreviousBase(base);
+    setPanel(null);
+  }
   const add = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const nodes = conditions(definition);
   const close = () => setPanel(null);
-  const replace = (index: number, node: ItemCondition) =>
+  const replace = (index: number, node: ItemQueryNode) =>
     withConditions(
       definition,
       nodes.map((old, i) => (i === index ? node : old)),
@@ -150,6 +156,7 @@ export function ItemFilters({
                   variant="ghost"
                   iconRight={ChevronDown}
                   data-item-chip={index}
+                  data-editable-condition={("field" in node && node.field !== "waiting") || undefined}
                   aria-label={label.text}
                   aria-haspopup={form ? "dialog" : "menu"}
                   aria-expanded={!!panel && "index" in panel && panel.index === index}
@@ -191,11 +198,15 @@ export function ItemFilters({
           </div>
         )}
         <Menu
+          open={panel?.kind === "fields"}
+          onOpenChange={(open) =>
+            setPanel((current) => (open ? { kind: "fields" } : current?.kind === "fields" ? null : current))
+          }
           label="Add filter"
           align="left"
           triggerRef={add}
           trigger={
-            <Button size="sm" icon={Plus}>
+            <Button size="sm" icon={Plus} data-add-filter>
               Add filter
             </Button>
           }
@@ -219,10 +230,40 @@ export function ItemFilters({
           Sort and limit…
         </Button>
       </div>
+      {deletedTag && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-14">
+          <p role="status">A tag used by this view was deleted.</p>
+          <Button
+            size="sm"
+            aria-haspopup="dialog"
+            onClick={() => {
+              const index = nodes.findIndex((node) => referencesTag(node, (id) => id === deletedTag));
+              const chip = row.current?.querySelector<HTMLButtonElement>(`[data-item-chip="${index}"]`);
+              if (chip) setPanel({ kind: "replaceTag", deleted: deletedTag, index, ...anchor(chip) });
+            }}
+          >
+            Replace tag…
+          </Button>
+        </div>
+      )}
+      {panel?.kind === "replaceTag" && panel.deleted === deletedTag && (
+        <ConditionPanel
+          {...panel}
+          field="tag"
+          choices={choices}
+          title="Choose a tag"
+          close={close}
+          apply={(selection) => {
+            const replacement = selection.field === "tag" && selection.values[0];
+            const node = nodes[panel.index];
+            if (node && replacement) apply(replace(panel.index, replaceTag(node, panel.deleted, replacement)));
+          }}
+        />
+      )}
       {panel?.kind === "sort" && (
         <SortPanel {...panel} definition={definition} title="Sort and limit…" close={close} apply={apply} />
       )}
-      {panel && field && (
+      {(panel?.kind === "edit" || panel?.kind === "add") && field && (
         <ConditionPanel
           {...panel}
           field={field}

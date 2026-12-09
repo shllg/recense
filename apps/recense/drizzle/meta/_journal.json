@@ -239,6 +239,13 @@
       "when": 1796638513614,
       "tag": "0033_item_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1796740473147,
+      "tag": "0034_item_views",
+      "breakpoints": true
     }
   ]
 }

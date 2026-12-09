@@ -29,6 +29,10 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
       return;
     }
     const receive = (event: ReviewEvent) => {
+      if (event.type === "views") {
+        void client.cancelQueries({ queryKey: ["views"] }).then(() => refreshQueries(client, [["views"]]));
+        return;
+      }
       if (event.type === "themes") {
         requestThemeSync();
         // A first fetch without data otherwise absorbs invalidation while it is pending.

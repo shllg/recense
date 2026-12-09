@@ -1,14 +1,15 @@
 import { LIMITS } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, List, X } from "lucide-react";
+import { ChevronDown, List, Pencil, Plus, Settings, X } from "lucide-react";
 import { type Ref, useId } from "react";
 import type { useInboxView } from "../../lib/inbox-view.tsx";
+import { editViewLink } from "../../lib/item-query-url.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Button, type ButtonProps } from "../ui/Button.tsx";
 import { FieldMessage } from "../ui/field.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
-import { Menu } from "../ui/Menu.tsx";
+import { Menu, type MenuItem } from "../ui/Menu.tsx";
 import { RadioGroup } from "../ui/RadioGroup.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { TextField } from "../ui/TextField.tsx";
@@ -25,7 +26,7 @@ function ViewButton({ hint, children, ...props }: ButtonProps & { hint?: string 
 }
 
 export function InboxViewField({
-  state: { view, views, filter, search, updateView },
+  state: { view, viewKey, views, viewsQuery, filter, search, updateView },
   open,
   onOpenChange,
   onOpenItems,
@@ -44,20 +45,50 @@ export function InboxViewField({
   const phone = useLayout() === "phone";
   const hint = useShortcutHints();
   const filterHint = shortcutsAvailable ? hint("inbox.filter") : {};
-  const label = `Switch view, ${view.name}`;
+  const name = view?.name ?? "Choose a view";
+  const label = `Switch view, ${name}`;
   const trigger = (
     <ViewButton aria-label={label} aria-keyshortcuts={filterHint["aria-keyshortcuts"]} hint={filterHint.kbd}>
-      {view.name}
+      <bdi>{name}</bdi>
     </ViewButton>
   );
-  const options = views.map(({ key, name }) => ({ value: key, label: name }));
+  const options = views?.filter((view) => !view.hidden).map(({ key, name }) => ({ value: key, label: name }));
+  const status = !options && (
+    <p role={viewsQuery.isError ? "alert" : "status"} className="px-2.5 py-2 text-13 text-fg-2">
+      {viewsQuery.isError ? "Could not load views." : "Loading views…"}
+    </p>
+  );
+  const retry = !options && viewsQuery.isError ? () => void viewsQuery.refetch() : undefined;
   const choose = (viewKey: string) => {
     updateView({ viewKey, filter: "" });
     onOpenChange(false);
   };
+  const viewItems: MenuItem[] = [];
+  if (options) {
+    viewItems.push({
+      radioGroup: {
+        label: "Views",
+        value: viewKey,
+        items: options.map(({ value, label }) => ({ value, label: <bdi className="min-w-0 truncate">{label}</bdi> })),
+        onValueChange: choose,
+      },
+    });
+  } else if (retry) {
+    viewItems.push({ label: "Retry", keepOpen: true, onSelect: retry });
+  }
   const errorId = useId();
-  const itemsLink = { to: "/items", search: { items: view.key, search: search.data }, onClick: onOpenItems } as const;
+  const itemsLink = { to: "/items", search: { items: viewKey, search: search.data }, onClick: onOpenItems } as const;
 
+  const links = [
+    { label: "Open items", icon: List, props: itemsLink },
+    ...(view && !view.builtIn ? [{ label: "Edit view…", icon: Pencil, props: editViewLink(view.key) }] : []),
+    { label: "New view…", icon: Plus, props: { to: "/items", state: { itemsFocus: "add" } } as const },
+    { label: "Manage views…", icon: Settings, props: { to: "/settings", hash: "views" } as const },
+  ];
+  const follow = () => {
+    onOpenChange(false);
+    onOpenItems?.();
+  };
   return (
     <div className="space-y-1.5">
       <fieldset
@@ -66,17 +97,37 @@ export function InboxViewField({
       >
         {phone ? (
           <Sheet side="bottom" title="Switch view" open={open} onOpenChange={onOpenChange} trigger={trigger}>
-            <RadioGroup
-              variant="plain"
-              label="Views"
-              className="[&>legend]:sr-only [&>label]:min-h-[44px] [&>label]:items-center"
-              options={options}
-              value={view.key}
-              onSelect={choose}
-            />
-            <Button asChild variant="ghost" icon={List} className="min-h-[44px] w-full justify-start px-1">
-              <Link {...itemsLink}>Open items</Link>
-            </Button>
+            {status}
+            {retry && (
+              <Button className="min-h-[44px]" onClick={retry}>
+                Retry
+              </Button>
+            )}
+            {options && (
+              <RadioGroup
+                variant="plain"
+                label="Views"
+                className="[&>legend]:sr-only [&>label]:min-h-[44px] [&>label]:items-center [&>label]:wrap-anywhere"
+                options={options}
+                value={viewKey}
+                onSelect={choose}
+              />
+            )}
+            <div className="space-y-1 border-t border-line-1 pt-3">
+              {links.map(({ label, icon, props }) => (
+                <Button
+                  key={label}
+                  asChild
+                  variant="ghost"
+                  icon={icon}
+                  className="min-h-[44px] w-full justify-start px-1"
+                >
+                  <Link {...props} onClick={follow}>
+                    {label}
+                  </Link>
+                </Button>
+              ))}
+            </div>
           </Sheet>
         ) : (
           <Menu
@@ -86,11 +137,22 @@ export function InboxViewField({
             open={open}
             onOpenChange={onOpenChange}
             items={[
-              { radioGroup: { value: view.key, items: options, onValueChange: choose } },
+              ...viewItems,
               { separator: true },
-              { label: "Open items", icon: List, asChild: true, children: <Link {...itemsLink}>Open items</Link> },
+              ...links.map(({ label, icon, props }) => ({
+                label,
+                icon,
+                asChild: true,
+                children: (
+                  <Link {...props} onClick={onOpenItems}>
+                    {label}
+                  </Link>
+                ),
+              })),
             ]}
-          />
+          >
+            {status}
+          </Menu>
         )}
         <TextField
           ref={inputRef}

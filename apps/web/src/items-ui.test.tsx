@@ -1,6 +1,14 @@
-import { BUILT_IN_VIEWS, InboxItem, type ItemQueryRequest } from "@recense/contract";
-import { QueryClient } from "@tanstack/react-query";
-import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  BUILT_IN_VIEWS,
+  type CreateItemViewRequest,
+  InboxItem,
+  type ItemQueryRequest,
+  type ItemView,
+  type ItemViewPreferenceChange,
+  type UpdateItemViewRequest,
+} from "@recense/contract";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
+import { createBrowserHistory, createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -43,22 +51,37 @@ const row = (n: number) =>
     kind: "review",
     tags: [tag],
   });
+const evening: ItemView = { key: id(30), name: "Evening", definition, builtIn: false, hidden: false, revision: 1 };
+let views: ItemView[];
 let client: QueryClient;
 let requests: ItemQueryRequest[];
 let items: InboxItem[];
+let machines: InboxItem["origin"][];
 let tags: InboxItem["tags"];
 let width: number;
 let status: number;
+let patchStatus: number;
+let patchGate: Promise<void> | undefined;
+let viewReadGate: Promise<void> | undefined;
+let failViewReads: boolean;
 let deleted: boolean;
 let nextChangeAt: string | null;
 let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 beforeEach(() => {
+  vi.stubGlobal("localStorage", new Storage());
+  vi.stubGlobal("sessionStorage", new Storage());
+  views = [...BUILT_IN_VIEWS];
   width = 1280;
   status = 200;
+  patchStatus = 200;
+  patchGate = undefined;
+  viewReadGate = undefined;
+  failViewReads = false;
   deleted = false;
   nextChangeAt = null;
   requests = [];
   items = [1, 2, 3, 4].map(row);
+  machines = [origin];
   tags = [tag, weekend];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -71,7 +94,44 @@ beforeEach(() => {
   }));
   fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = String(input);
-    if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
+    if (path === "/api/v1/views" && init?.method === "POST") {
+      const body: CreateItemViewRequest = JSON.parse(String(init.body));
+      const created = { ...evening, ...body, key: id(31) };
+      views = [...views, created];
+      return Response.json(created, { status: 201 });
+    }
+    const addressed = path.startsWith("/api/v1/views/") || path.startsWith("/api/v1/view-preferences/");
+    if (addressed && !views.some(({ key }) => path.endsWith(`/${key}`))) {
+      return Response.json({ error: { code: "not_found", message: "Missing view" } }, { status: 404 });
+    }
+    const saved = views.find(({ key }) => path === `/api/v1/views/${key}`);
+    if (saved && init?.method === "PATCH") {
+      await patchGate;
+      const body: UpdateItemViewRequest = JSON.parse(String(init.body));
+      if (patchStatus !== 200 || (body.definition && body.revision !== saved.revision)) {
+        const conflict = patchStatus === 200;
+        return Response.json(
+          { error: { code: conflict ? "stale_revision" : "internal", message: "Failed" } },
+          { status: conflict ? 409 : patchStatus },
+        );
+      }
+      const updated = { ...saved, ...body, revision: (saved.revision ?? 0) + 1 };
+      views = views.map((view) => (view.key === saved.key ? updated : view));
+      return Response.json(updated);
+    }
+    if (saved && init?.method === "DELETE") {
+      views = views.filter(({ key }) => key !== saved.key);
+      return new Response(null, { status: 204 });
+    }
+    if (path.startsWith("/api/v1/view-preferences/") && init?.method === "PATCH") {
+      const { hidden }: ItemViewPreferenceChange = JSON.parse(String(init.body));
+      views = views.map((view) => (path.endsWith(`/${view.key}`) ? { ...view, hidden: hidden ?? view.hidden } : view));
+      return Response.json({ views });
+    }
+    if (path === "/api/v1/views") {
+      await viewReadGate;
+      return failViewReads ? Response.error() : Response.json({ views });
+    }
     if (path === "/api/v1/items/query") {
       const body = JSON.parse(String(init?.body)) as ItemQueryRequest;
       requests.push(body);
@@ -88,7 +148,7 @@ beforeEach(() => {
         nextCursor: !body.cursor && page.length < items.length && last ? cursorFor(last.id) : null,
         nextChangeAt,
         serverTime: time,
-        machines: [origin],
+        machines,
         projects: ["Parcel"],
       });
     }
@@ -281,7 +341,7 @@ test("a view outside the placeholder waits for its definition before querying it
   await screen.findByText("Loading views…");
   expect(requests).toEqual([]);
   expect(screen.queryByRole("alert")).toBeNull();
-  const project = { key: "project", name: "Project notes", definition, builtIn: false };
+  const project = { key: "project", name: "Project notes", definition, builtIn: false, hidden: false, revision: 1 };
   response.resolve(Response.json({ views: [...BUILT_IN_VIEWS, project] }));
   await screen.findByRole("heading", { name: "Project notes", level: 1 });
   await findRow(1);
@@ -431,8 +491,7 @@ test("Text matches is an editable filter and Escape returns to its chip", async 
 test.each([
   "/items#filters=!",
   "/items#other",
-  "/items?items=absent",
-  "/items?items=false",
+  `/items#${encodeItemFilters(definition)}&other=1`,
   `/items?search=${"1".repeat(201)}`,
   "/items?search=one+two+three+four+five+six+seven+eight+nine",
   "/items?search=%5B382%5D",
@@ -489,13 +548,13 @@ test("a wake scheduled against the server clock refreshes the open list", async 
   expect(requests).toEqual([{ definition }, { definition }]);
 });
 
-async function mountBeforeWake() {
+async function mountBeforeWake(path = url) {
   vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
   onTestFinished(() => {
     vi.useRealTimers();
   });
   nextChangeAt = new Date(Date.parse(time) + 60_000).toISOString();
-  mount();
+  mount(path);
   await findRow(2);
   nextChangeAt = null;
 }
@@ -511,6 +570,45 @@ function holdNextResponse() {
   });
   return held.resolve;
 }
+
+test("the inbox rail and open sheet read the same saved list once on window focus", async () => {
+  width = 900;
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount(`/r/${id(8)}`);
+  await findRow(1);
+  fireEvent.click(button("Show inbox"));
+  const sheet = within(await screen.findByRole("dialog", { name: "Inbox" }));
+  await sheet.findByRole("link", { name: /Parcel note 1/ });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const before = requests.length;
+  items = [row(5)];
+  act(() => window.dispatchEvent(new Event("focus")));
+  await sheet.findByRole("link", { name: /Parcel note 5/ });
+  expect(requests.slice(before)).toEqual([{ definition }]);
+});
+
+test.each(["wake", "focus"])(
+  "a saved inbox %s during Load more reads both pages again after the append",
+  async (trigger) => {
+    views.push(evening);
+    localStorage.setItem("recense:inbox-view", evening.key);
+    await mountBeforeWake("/");
+    const release = holdNextResponse();
+    fireEvent.click(button("Load more"));
+    await waitFor(() => expect(requests.at(-1)).toEqual({ definition, cursor }));
+    items = [...items, row(5)];
+    if (trigger === "wake") await act(() => vi.advanceTimersByTimeAsync(61_000));
+    else act(() => window.dispatchEvent(new Event("focus")));
+    expect(requests).toEqual([{ definition }, { definition, cursor }]);
+    release();
+    await findRow(5);
+    expect(requests).toEqual([{ definition }, { definition, cursor }, { definition }, { definition, cursor }]);
+    expect([...document.querySelectorAll<HTMLElement>("[data-inbox-row]")].map((el) => el.dataset.inboxRow)).toEqual(
+      [1, 2, 3, 4, 5].map(id),
+    );
+  },
+);
 
 test.each(["wake", "focus"])("%s during Load more refreshes both pages from the first page", async (trigger) => {
   await mountBeforeWake();
@@ -577,7 +675,7 @@ test("a tag deletion drops the rows of a negated filter", async () => {
   deleted = true;
   act(() => Events.opened.at(-1)?.emit("tags", {}));
   await screen.findByText("No items match these filters.");
-  expect(button("Tag is not a removed tag")).toBeTruthy();
+  expect(button("Tag is not Deleted tag")).toBeTruthy();
   expect(screen.queryByRole("listitem")).toBeNull();
   expect(requests.at(-1)?.definition.where).toEqual(where);
 });
@@ -592,7 +690,7 @@ test("a refresh after a tag deletion keeps the machine name and project choices"
   status = 404;
   act(() => Events.opened.at(-1)?.emit("tags", {}));
   await screen.findByText("No items match these filters.");
-  expect(button("Tag is a removed tag")).toBeTruthy();
+  expect(button("Tag is Deleted tag")).toBeTruthy();
   expect(button("Machine is Workshop")).toBeTruthy();
   fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Project" }));
@@ -684,7 +782,11 @@ test("UTF-8 nested filters round-trip and oversized or invalid definitions fail 
     ...allItems,
     where: { not: { any: [{ field: "text" as const, op: "matches" as const, value: "配達 📦" }] } },
   };
-  expect(decodeItemFilters(encodeItemFilters(nested))).toEqual(nested);
+  expect(decodeItemFilters(encodeItemFilters(nested))).toEqual({ definition: nested });
+  expect(decodeItemFilters(encodeItemFilters(nested, 9))).toEqual({ definition: nested, revision: 9 });
+  for (const suffix of ["&", "&revision=0", "&revision=-1", "&revision=1&x", "&revision=9007199254740992"]) {
+    expect(decodeItemFilters(encodeItemFilters(nested) + suffix)).toBeNull();
+  }
   expect(decodeItemFilters(`filters=${"A".repeat(12_000)}`)).toBeNull();
   expect(decodeItemFilters(`filters=${btoa('{"version":2}')}`)).toBeNull();
 });
@@ -970,11 +1072,13 @@ test.each([
   expect(document.activeElement).toBe(search);
 });
 
-test("after a failed refresh one Load more click refreshes and appends from the new cursor", async () => {
-  mount();
+test.each(["Items", "saved inbox"])("after a failed %s refresh Load more uses the new cursor", async (surface) => {
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount(surface === "Items" ? url : "/");
   await findRow(1);
   status = 500;
-  act(() => window.dispatchEvent(new Event("focus")));
+  await act(() => client.invalidateQueries({ queryKey: ["items"] }));
   await screen.findByRole("alert");
   status = 200;
   items = [row(1), row(3), row(4)];
@@ -1034,3 +1138,1057 @@ test("a 404 followed by a failed refresh before the next render replaces all cac
   expect(requests).toEqual([{ definition }]);
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
 });
+
+async function openInboxMenu(name: string) {
+  const trigger = await screen.findByRole("button", { name: `Switch view, ${name}` });
+  if (width === 390) fireEvent.click(trigger);
+  else fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  return within(await screen.findByRole(width === 390 ? "dialog" : "menu"));
+}
+
+test.each([1280, 390])("the inbox chooser waits for the owner's visible views at %i px", async (pixels) => {
+  width = pixels;
+  views = [evening, BUILT_IN_VIEWS[1], { ...BUILT_IN_VIEWS[2], hidden: true }, BUILT_IN_VIEWS[0]];
+  const gate = Promise.withResolvers<void>();
+  viewReadGate = gate.promise;
+  mount("/");
+  await findRow(8);
+  const menu = await openInboxMenu("All");
+  const role = pixels === 390 ? "radio" : "menuitemradio";
+  expect(menu.queryAllByRole(role)).toHaveLength(0);
+  expect(menu.getByRole("status").textContent).toBe("Loading views…");
+  expect(menu.getByRole(pixels === 390 ? "link" : "menuitem", { name: "Open items" })).toBeTruthy();
+  gate.resolve();
+  await menu.findByRole(role, { name: "Evening" });
+  expect(menu.getAllByRole(role)).toHaveLength(3);
+  for (const name of ["All", "Reviews"]) expect(menu.getByRole(role, { name })).toBeTruthy();
+  expect(menu.queryByRole(role, { name: "Pubs" })).toBeNull();
+  expect(menu.queryByRole("status")).toBeNull();
+});
+
+test.each([1280, 390])("the inbox chooser retries a failed views read at %i px", async (pixels) => {
+  width = pixels;
+  failViewReads = true;
+  mount("/");
+  await findRow(8);
+  const menu = await openInboxMenu("All");
+  const role = pixels === 390 ? "radio" : "menuitemradio";
+  expect(menu.queryAllByRole(role)).toHaveLength(0);
+  expect(menu.getByRole("alert").textContent).toBe("Could not load views.");
+  failViewReads = false;
+  const retry = menu.getByRole(pixels === 390 ? "button" : "menuitem", { name: "Retry" });
+  if (pixels === 390) expect(retry.classList.contains("min-h-[44px]")).toBe(true);
+  fireEvent.click(retry);
+  await menu.findByRole(role, { name: "Reviews" });
+  expect(menu.getAllByRole(role)).toHaveLength(3);
+  expect(menu.queryByRole("alert")).toBeNull();
+});
+
+test("the Items heading waits for the stored visibility before offering a toggle", async () => {
+  views = views.map((view) => ({ ...view, hidden: view.key === "pubs" }));
+  const gate = Promise.withResolvers<void>();
+  viewReadGate = gate.promise;
+  mount("/items?items=pubs");
+  await findRow(1);
+  const menu = await headingMenu("Pubs");
+  expect(menu.queryByRole("menuitem", { name: /Hide from inbox|Show in inbox/ })).toBeNull();
+  gate.resolve();
+  expect(await menu.findByRole("menuitem", { name: "Show in inbox" })).toBeTruthy();
+});
+
+test.each([1280, 390])(
+  "at %i px the inbox menu follows the visible order and edits without changing the pick",
+  async (pixels) => {
+    width = pixels;
+    views = [evening, BUILT_IN_VIEWS[1], { ...BUILT_IN_VIEWS[0], hidden: true }, BUILT_IN_VIEWS[2]];
+    const { history } = mount("/");
+    await findRow(8);
+    const phone = width === 390;
+    const menu = await openInboxMenu("All");
+    const radios = phone ? "radio" : "menuitemradio";
+    const actions = phone ? "link" : "menuitem";
+    expect(menu.getAllByRole(radios).map((el) => (phone ? el.closest("label")?.textContent : el.textContent))).toEqual([
+      "Evening",
+      "Reviews",
+      "Pubs",
+    ]);
+    expect(menu.getAllByRole(actions).map((el) => el.textContent)).toEqual([
+      "Open items",
+      "New view…",
+      "Manage views…",
+    ]);
+    fireEvent.click(menu.getByRole(radios, { name: "Evening" }));
+    await findRow(1);
+    const saved = await openInboxMenu("Evening");
+    expect(saved.getAllByRole(actions).map((el) => el.textContent)).toEqual([
+      "Open items",
+      "Edit view…",
+      "New view…",
+      "Manage views…",
+    ]);
+    expect(saved.getByRole(actions, { name: "Manage views…" }).getAttribute("href")).toBe("/settings#views");
+    fireEvent.click(saved.getByRole(actions, { name: "Edit view…" }));
+    const chip = await screen.findByRole("button", { name: "Tag is evening" });
+    await waitFor(() => expect(document.activeElement).toBe(chip));
+    expect(history.location.href).toBe(`/items?items=${evening.key}`);
+    expect(history.location.state.itemsFocus).toBeUndefined();
+    expect(localStorage.getItem("recense:inbox-view")).toBe(evening.key);
+  },
+);
+
+test("New view opens a blank draft with Add filter focused", async () => {
+  localStorage.setItem("recense:inbox-view", "reviews");
+  const { history } = mount("/");
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Switch view, Reviews" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "New view…" }));
+  const add = await screen.findByRole("button", { name: "Add filter" });
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  expect(history.location.href).toBe("/items");
+  expect(localStorage.getItem("recense:inbox-view")).toBe("reviews");
+});
+
+test("a partially loaded saved inbox keeps its total while a search is pending", async () => {
+  localStorage.setItem("recense:inbox-view", evening.key);
+  views.push(evening);
+  items = Array.from({ length: 120 }, (_, i) => ({ ...row(i + 1), agentWaiting: i === 119 }));
+  mount("/");
+  await findRow(1);
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      items: [row(3), row(4)],
+      total: 120,
+      nextCursor: cursorFor(id(4)),
+      nextChangeAt: null,
+      serverTime: time,
+      machines,
+      projects: ["Parcel"],
+    }),
+  );
+  fireEvent.click(button("Load more"));
+  await findRow(4);
+  expect(screen.queryByText(/Nothing needs you/)).toBeNull();
+  expect(screen.getByText("120 items")).toBeTruthy();
+  items = [row(5)];
+  const release = holdNextResponse();
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Parcel" } });
+  await waitFor(() => expect(requests.at(-1)?.search).toBe("Parcel"));
+  expect(screen.getByRole("link", { name: /Parcel note 4/ })).toBeTruthy();
+  expect(screen.queryByText(/Nothing needs you/)).toBeNull();
+  expect(screen.getByText("120 items")).toBeTruthy();
+  release();
+  await findRow(5);
+  expect(screen.getByText(/Nothing needs you/)).toBeTruthy();
+});
+
+test("the saved inbox pages in server order and counts attention once fully loaded", async () => {
+  localStorage.setItem("recense:inbox-view", evening.key);
+  views.push(evening);
+  items = [{ ...row(4), agentWaiting: true }, row(3), row(2), { ...row(1), origin: { id: id(21), name: "Garden" } }];
+  mount("/");
+  await findRow(3);
+  expect(requests).toEqual([{ definition }]);
+  const rows = () => [...document.querySelectorAll<HTMLElement>("[data-inbox-row]")].map((el) => el.dataset.inboxRow);
+  expect(rows()).toEqual([id(4), id(3)]);
+  expect(screen.queryByRole("region", { name: "Active" })).toBeNull();
+  expect(screen.getByText("4 items")).toBeTruthy();
+  fireEvent.click(button("Load more"));
+  await findRow(1);
+  expect(rows()).toEqual([id(4), id(3), id(2), id(1)]);
+  expect(screen.getByText("1 needs you · 2 machines")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  const search = screen.getByRole("textbox", { name: "Search items" });
+  fireEvent.change(search, { target: { value: "Parcel" } });
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition, search: "Parcel" }));
+  const changed = { ...definition, limit: 1 };
+  views = [...BUILT_IN_VIEWS, { ...evening, revision: 2, definition: changed }];
+  items = [row(1)];
+  act(() => Events.opened.at(-1)?.emit("views", {}));
+  await waitFor(() => expect(rows()).toEqual([id(1)]));
+  expect(screen.getByText("Nothing needs you · 1 machine")).toBeTruthy();
+  expect(requests.at(-1)).toEqual({ definition: changed, search: "Parcel" });
+});
+
+test("the inbox waits for a stored view and offers the chooser when it is unavailable", async () => {
+  const response = Promise.withResolvers<Response>();
+  const fetchOther = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation((path, init) => {
+    if (path === "/api/v1/views") return response.promise;
+    if (!fetchOther) throw new Error("Missing fetch fixture");
+    return fetchOther(path, init);
+  });
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await screen.findByText("Loading views…");
+  expect(document.querySelector("[data-inbox-row]")).toBeNull();
+  response.resolve(Response.json({ views }));
+  await screen.findByText("This view is unavailable.");
+  expect(requests).toEqual([]);
+  fireEvent.click(button("Choose another view"));
+  expect(await screen.findByRole("menuitemradio", { name: "All" })).toBeTruthy();
+});
+
+test("a newer saved inbox view cannot run", async () => {
+  views.push({ ...evening, definition: { version: 2 } });
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await screen.findByText("This view needs a newer recense.");
+  expect(button("Choose another view")).toBeTruthy();
+  expect(requests).toEqual([]);
+  expect(document.querySelector("[data-inbox-row]")).toBeNull();
+});
+
+test("a tag deleted under not and isNot removes all saved inbox rows and links to the filter", async () => {
+  const tagFilter = {
+    ...definition,
+    where: { not: { any: [{ field: "tag" as const, op: "isNot" as const, values: [tag.id] }] } },
+  };
+  views.push({ ...evening, definition: tagFilter });
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await findRow(1);
+  deleted = true;
+  act(() => Events.opened.at(-1)?.emit("tags", {}));
+  await screen.findByText("A tag used by this view was deleted.");
+  expect(document.querySelector("[data-inbox-row]")).toBeNull();
+  expect(screen.getByRole("link", { name: "Edit view…" }).getAttribute("href")).toBe(`/items?items=${evening.key}`);
+});
+
+test("a missing reference on a later page hides even the first page of the saved inbox", async () => {
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await findRow(1);
+  status = 404;
+  fireEvent.click(button("Load more"));
+  await screen.findByText("No items in Evening.");
+  expect(button("Choose another view")).toBeTruthy();
+  expect(document.querySelector("[data-inbox-row]")).toBeNull();
+});
+
+test("the saved inbox uses its displayed order for next, previous and numbered jumps", async () => {
+  localStorage.setItem("recense:inbox-view", evening.key);
+  views.push(evening);
+  items = [row(3), row(1)];
+  const { history } = mount("/");
+  const first = await findRow(3);
+  const second = await findRow(1);
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "j" });
+  expect(document.activeElement).toBe(second);
+  fireEvent.keyDown(second, { key: "k" });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: "2", altKey: true });
+  await screen.findByRole("heading", { name: "Parcel note 1", level: 1 });
+  expect(history.location.pathname).toBe(`/r/${id(1)}`);
+});
+
+test.each([true, false])(
+  "Edit filters focuses the first editable chip or Add filter (editable=%s)",
+  async (editable) => {
+    const waiting = { field: "waiting", op: "is" } as const;
+    const where = editable ? { all: [waiting, definition.where] } : waiting;
+    views.push({ ...evening, definition: { ...definition, where } });
+    const { history } = mount("/settings#views");
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for view “Evening”" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit filters…" }));
+    const target = await screen.findByRole("button", { name: editable ? "Tag is evening" : "Add filter" });
+    await waitFor(() => expect(document.activeElement).toBe(target));
+    expect(history.location.href).toBe(`/items?items=${evening.key}`);
+    expect(history.location.state.itemsFocus).toBeUndefined();
+  },
+);
+
+const eveningUrl = `/items?items=${evening.key}`;
+const sentSavesKey = "recense:sent-view-saves:v1";
+const sentSave = { viewKey: evening.key, from: 1, definition: { ...definition, limit: 10 } };
+
+async function changeLimit(value: number) {
+  fireEvent.click(await screen.findByRole("button", { name: "Sort and limit…" }));
+  fireEvent.change(await screen.findByRole("spinbutton", { name: "Maximum items" }), {
+    target: { value: String(value) },
+  });
+  fireEvent.click(button("Apply"));
+  await screen.findByText(`Recently updated · At most ${value} items`);
+}
+
+async function headingMenu(name: string) {
+  const heading = await screen.findByRole("heading", { name, level: 1 });
+  fireEvent.keyDown(within(heading).getByRole("button", { name }), { key: "ArrowDown" });
+  return within(await screen.findByRole("menu"));
+}
+
+function sent(method: string, path: string) {
+  const call = fetchMock.mock.calls.findLast(([input, init]) => input === path && init?.method === method);
+  expect(call).toBeDefined();
+  return JSON.parse(String(call?.[1]?.body));
+}
+
+test.each([768, 1280])(
+  "at %i px saving a named draft uses the starting revision and replaces its URL",
+  async (pixels) => {
+    width = pixels;
+    views.push({ ...evening, revision: 3 });
+    const { history } = mount(eveningUrl);
+    await changeLimit(20);
+    expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 20 }, 3)}`);
+    expect(history.location.hash).toMatch(/&revision=3$/);
+    failViewReads = true;
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(sent("PATCH", `/api/v1/views/${evening.key}`)).toEqual({
+      definition: { ...definition, limit: 20 },
+      revision: 3,
+    });
+    expect(history.length).toBe(1);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.getByText("Recently updated · At most 20 items")).toBeTruthy();
+  },
+);
+
+test("views refresh clean pages and preserve drafts and their revisions across edits, conflicts and reloads", async () => {
+  views.push(evening);
+  const first = mount(eveningUrl);
+  await findRow(1);
+  const remoteLimit = (limit: number, revision: number) => {
+    views = [...BUILT_IN_VIEWS, { ...evening, revision, definition: { ...definition, limit } }];
+    act(() => Events.opened.at(-1)?.emit("views", {}));
+  };
+  remoteLimit(10, 2);
+  await screen.findByText("Recently updated · At most 10 items");
+  await changeLimit(20);
+  remoteLimit(30, 3);
+  await waitFor(() => expect(client.getQueryData(["views"])).toEqual({ views }));
+  await changeLimit(25);
+  const path = first.history.location.href;
+  expect(path).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 25 }, 2)}`);
+  async function conflict() {
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await screen.findByText("Evening changed on another device.");
+    expect(button("Load saved view")).toBeTruthy();
+    expect(button("Save as view…")).toBeTruthy();
+    expect(sent("PATCH", `/api/v1/views/${evening.key}`)).toEqual({
+      definition: { ...definition, limit: 25 },
+      revision: 2,
+    });
+  }
+  await conflict();
+  expect(first.history.location.href).toBe(path);
+  first.unmount();
+  client.clear();
+  const second = mount(path);
+  await conflict();
+  expect(second.history.location.href).toBe(path);
+  fireEvent.click(button("Load saved view"));
+  await screen.findByText("Recently updated · At most 30 items");
+  expect(second.history.location.href).toBe(eveningUrl);
+  expect(second.history.length).toBe(1);
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  await changeLimit(40);
+  expect(screen.queryByText("Evening changed on another device.")).toBeNull();
+});
+
+test("a failed save leaves the draft in place", async () => {
+  views.push(evening);
+  patchStatus = 500;
+  const { history } = mount(eveningUrl);
+  await changeLimit(20);
+  const path = history.location.href;
+  fireEvent.click(button("Save"));
+  await screen.findByText("Could not save view.");
+  expect(history.location.href).toBe(path);
+  expect(button("Save")).toBeTruthy();
+});
+
+test.each([
+  { outcome: "its own save committed", revision: 2, listed: sentSave.definition, expectedRevision: 2 },
+  { outcome: "another device saved", revision: 2, listed: definition, expectedRevision: 1 },
+  { outcome: "the request never committed", revision: 1, listed: definition, expectedRevision: 1 },
+])("saving a reloaded draft when $outcome", async ({ revision, listed, expectedRevision, outcome }) => {
+  sessionStorage.setItem(sentSavesKey, JSON.stringify([sentSave]));
+  views.push({ ...evening, revision, definition: listed });
+  const draft = { ...definition, limit: 20 };
+  const path = `${eveningUrl}#${encodeItemFilters(draft, 1)}`;
+  const { history } = mount(path);
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  const endpoint = `/api/v1/views/${evening.key}`;
+  await waitFor(() => expect(sent("PATCH", endpoint).definition).toEqual(draft));
+  expect(sent("PATCH", endpoint).revision).toBe(expectedRevision);
+  if (outcome === "another device saved") {
+    await screen.findByText("Evening changed on another device.");
+    expect(history.location.href).toBe(path);
+    expect(JSON.parse(sessionStorage.getItem(sentSavesKey) ?? "[]")).toEqual([]);
+  } else {
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(views.at(-1)).toMatchObject({ definition: draft, revision: revision + 1 });
+    expect(screen.queryByText("Evening changed on another device.")).toBeNull();
+  }
+});
+
+test("a reloaded draft equal to the saved definition clears even with an uncommitted request", async () => {
+  sessionStorage.setItem(sentSavesKey, JSON.stringify([sentSave]));
+  views.push(evening);
+  const { history } = mount(`${eveningUrl}#${encodeItemFilters(definition, 1)}`);
+  await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(JSON.parse(sessionStorage.getItem(sentSavesKey) ?? "[]")).toEqual([sentSave]);
+});
+
+test.each([
+  ["online", 200],
+  ["online", 500],
+  ["offline", 200],
+] as const)("a Save started %s is recorded only until its HTTP %i response", async (start, status) => {
+  views.push(evening);
+  patchStatus = status;
+  const gate = Promise.withResolvers<void>();
+  patchGate = gate.promise;
+  const { history } = mount(`${eveningUrl}#${encodeItemFilters(sentSave.definition, 1)}`);
+  const save = await screen.findByRole("button", { name: "Save" });
+  const wasOnline = onlineManager.isOnline();
+  try {
+    if (start === "offline") act(() => onlineManager.setOnline(false));
+    fireEvent.click(save);
+    if (start === "offline") {
+      await waitFor(() => expect(save.getAttribute("aria-busy")).toBe("true"));
+      expect(sessionStorage.getItem(sentSavesKey)).toBeNull();
+      act(() => onlineManager.setOnline(true));
+    }
+    await waitFor(() => expect(sent("PATCH", `/api/v1/views/${evening.key}`).revision).toBe(1));
+    expect(JSON.parse(sessionStorage.getItem(sentSavesKey) ?? "[]")).toEqual([sentSave]);
+  } finally {
+    gate.resolve();
+    act(() => onlineManager.setOnline(wasOnline));
+  }
+  if (status === 500) await screen.findByText("Could not save view.");
+  else await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+  expect(JSON.parse(sessionStorage.getItem(sentSavesKey) ?? "[]")).toEqual([]);
+});
+
+test("Save as view copies the draft without the temporary search and opens the new view", async () => {
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", "reviews");
+  const { history } = mount(`${eveningUrl}&search=parcel`);
+  await changeLimit(20);
+  fireEvent.click(button("Save as view…"));
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Save as view" }));
+  expect(dialog.getByText("evening", { selector: "bdi" })).toBeTruthy();
+  expect(dialog.getByRole<HTMLInputElement>("textbox", { name: "View name" }).value).toBe("");
+  failViewReads = true;
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Night list" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+  await screen.findByRole("heading", { name: "Night list", level: 1 });
+  expect(sent("POST", "/api/v1/views")).toEqual({ definition: { ...definition, limit: 20 }, name: "Night list" });
+  expect(history.location.href).toBe(`/items?items=${id(31)}`);
+  expect(history.length).toBe(2);
+  expect(localStorage.getItem("recense:inbox-view")).toBe("reviews");
+  act(() => history.back());
+  await screen.findByRole("button", { name: "Save" });
+  expect(history.location.hash).toMatch(/&revision=1$/);
+});
+
+test("leaving a named draft for another Items view asks to discard, searching and opening rows do not", async () => {
+  views.push(evening);
+  const { history } = mount(eveningUrl);
+  await changeLimit(20);
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search items" }), { target: { value: "Parcel" } });
+  await waitFor(() => expect(requests.at(-1)?.search).toBe("Parcel"));
+  const draft = history.location.href;
+  fireEvent.click(await findRow(1));
+  await screen.findByRole("heading", { name: "Parcel note 1", level: 1 });
+  act(() => history.back());
+  await findRow(1);
+  expect(history.location.href).toBe(draft);
+  for (const action of ["Keep editing", "Discard changes"]) {
+    const [tagLink] = screen.getAllByRole("link", { name: "Show items tagged evening" });
+    if (!tagLink) throw new Error("Missing row tag link");
+    fireEvent.click(tagLink);
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Discard changes to Evening?" }));
+    await waitFor(() => expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Keep editing" })));
+    expect(history.location.href).toBe(draft);
+    fireEvent.click(dialog.getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  }
+  expect(history.location.href).toBe(url);
+});
+
+test("browser Back to another named view waits for the discard decision", async () => {
+  views.push(evening);
+  const original = window.location.href;
+  const state = window.history.state;
+  window.history.replaceState(null, "", "/items?items=reviews");
+  const history = createBrowserHistory({ window });
+  try {
+    history.push(eveningUrl);
+    render(<App queryClient={client} history={history} />);
+    await changeLimit(20);
+    const draft = history.location.href;
+    act(() => history.back());
+    let dialog = within(await screen.findByRole("alertdialog", { name: "Discard changes to Evening?" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(window.location.hash).toMatch(/&revision=1$/));
+    expect(history.location.href).toBe(draft);
+    act(() => history.back());
+    dialog = within(await screen.findByRole("alertdialog", { name: "Discard changes to Evening?" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Discard changes" }));
+    await screen.findByRole("heading", { name: "Reviews", level: 1 });
+    expect(history.location.href).toBe("/items?items=reviews");
+  } finally {
+    cleanup();
+    history.destroy();
+    window.history.replaceState(state, "", original);
+  }
+});
+
+test("a nested deleted tag keeps its condition and can be replaced from its picker", async () => {
+  const nested = (value: string) => ({
+    ...allItems,
+    where: { not: { any: [{ ...definition.where, op: "isNot" as const, values: [value] }] } },
+  });
+  views.push({ ...evening, definition: nested(tag.id) });
+  deleted = true;
+  status = 404;
+  client.setQueryData(["tags"], { tags: [weekend] });
+  const { history } = mount(eveningUrl);
+  await screen.findByText("A tag used by this view was deleted.");
+  expect(screen.getByText("Deleted tag", { selector: "bdi" })).toBeTruthy();
+  expect(screen.queryByRole("listitem")).toBeNull();
+  act(() => window.dispatchEvent(new Event("focus")));
+  await act(() => client.invalidateQueries({ queryKey: ["items"] }));
+  expect(requests).toEqual([]);
+  fireEvent.click(button("Replace tag…"));
+  const picker = within(await screen.findByRole("dialog", { name: "Choose a tag" }));
+  status = 200;
+  fireEvent.click(picker.getByRole("button", { name: "weekend" }));
+  await findRow(1);
+  expect(requests.at(-1)).toEqual({ definition: nested(weekend.id) });
+  expect(history.location.search).toBe(`?items=${evening.key}`);
+  expect(button("Save")).toBeTruthy();
+});
+
+test.each(["absent", "newer"])("a %s view posts no query and offers visible views in owner order", async (kind) => {
+  views = [
+    { ...evening, definition: { version: 2 } },
+    BUILT_IN_VIEWS[1],
+    { ...BUILT_IN_VIEWS[2], hidden: true },
+    BUILT_IN_VIEWS[0],
+  ];
+  const { history } = mount(kind === "absent" ? "/items?items=absent" : eveningUrl);
+  await screen.findByText(kind === "absent" ? "This view is unavailable." : "This view needs a newer recense.");
+  expect(requests).toEqual([]);
+  if (kind === "newer") {
+    const menu = await headingMenu("Evening");
+    expect(menu.queryByRole("menuitem", { name: "Duplicate view…" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  }
+  fireEvent.keyDown(button("Choose another view"), { key: "ArrowDown" });
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getAllByRole("menuitem").map((el) => el.textContent)).toEqual(
+    kind === "absent" ? ["Evening", "Reviews", "All"] : ["Reviews", "All"],
+  );
+  fireEvent.click(menu.getByRole("menuitem", { name: "Reviews" }));
+  await findRow(1);
+  expect(history.location.href).toBe("/items?items=reviews");
+});
+
+test.each(["Reviews", "Evening"])("the %s view menu duplicates the stored definition", async (name) => {
+  views.push(evening);
+  const saved = name === "Evening";
+  mount(saved ? eveningUrl : "/items?items=reviews");
+  if (saved) await changeLimit(20);
+  const menu = await headingMenu(name);
+  expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(
+    saved
+      ? ["Rename view…", "Duplicate view…", "Hide from inbox", "Delete view…"]
+      : ["Duplicate view…", "Hide from inbox"],
+  );
+  fireEvent.click(menu.getByRole("menuitem", { name: "Duplicate view…" }));
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Duplicate view" }));
+  expect(dialog.getByRole<HTMLInputElement>("textbox").value).toBe(`${name} copy`);
+  fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+  if (saved) {
+    const discard = within(await screen.findByRole("alertdialog", { name: "Discard changes to Evening?" }));
+    fireEvent.click(discard.getByRole("button", { name: "Discard changes" }));
+  }
+  await screen.findByRole("heading", { name: `${name} copy`, level: 1 });
+  expect(sent("POST", "/api/v1/views")).toEqual({
+    name: `${name} copy`,
+    definition: saved ? definition : BUILT_IN_VIEWS[1].definition,
+  });
+});
+
+test("a hidden view opens by link and its menu shows, renames and deletes it", async () => {
+  views = [{ ...evening, hidden: true }, BUILT_IN_VIEWS[0], { ...BUILT_IN_VIEWS[2], hidden: true }, BUILT_IN_VIEWS[1]];
+  const { history } = mount(eveningUrl);
+  const menu = await headingMenu("Evening");
+  failViewReads = true;
+  fireEvent.click(menu.getByRole("menuitem", { name: "Show in inbox" }));
+  await waitFor(() => expect(views[0]?.hidden).toBe(false));
+  expect(sent("PATCH", `/api/v1/view-preferences/${evening.key}`)).toEqual({ hidden: false });
+  const updatedMenu = await headingMenu("Evening");
+  expect(updatedMenu.getByRole("menuitem", { name: "Hide from inbox" })).toBeTruthy();
+  fireEvent.click(updatedMenu.getByRole("menuitem", { name: "Rename view…" }));
+  const rename = within(await screen.findByRole("alertdialog", { name: "Rename view" }));
+  fireEvent.change(rename.getByRole("textbox"), { target: { value: "After work" } });
+  fireEvent.click(rename.getByRole("button", { name: "Rename view" }));
+  fireEvent.click((await headingMenu("After work")).getByRole("menuitem", { name: "Delete view…" }));
+  const confirm = within(await screen.findByRole("alertdialog", { name: 'Delete "After work"?' }));
+  fireEvent.click(confirm.getByRole("button", { name: "Delete view" }));
+  await screen.findByRole("heading", { name: "All", level: 1 });
+  expect(history.location.href).toBe("/items");
+  expect(history.length).toBe(1);
+  expect(client.getQueryData(["views"])).toEqual({ views });
+});
+
+test("phone offers Save as view in the menu and Save in a bottom bar when Clear filters changes the view", async () => {
+  views.push(evening);
+  width = 390;
+  items = [];
+  const { history } = mount(eveningUrl);
+  expect((await headingMenu("Evening")).getAllByRole("menuitem")[0]?.textContent).toBe("Save as view…");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(screen.queryByRole("button", { name: "Save as view…" })).toBeNull();
+  expect(screen.queryByText("Unsaved changes")).toBeNull();
+  fireEvent.click(button("Clear filters"));
+  await screen.findByText("Unsaved changes");
+  expect(button("Save")).toBeTruthy();
+  expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters(allItems, 1)}`);
+});
+
+test.each(["sort", "add menu", "add", "edit", "chip menu"])(
+  "a changed base definition closes the open %s panel",
+  async (panel) => {
+    views.push(evening);
+    if (panel === "edit") width = 390;
+    const { history } = mount(eveningUrl);
+    const chip = await screen.findByRole("button", { name: "Tag is evening" });
+    if (panel === "sort") fireEvent.click(button("Sort and limit…"));
+    else if (panel === "add" || panel === "add menu") {
+      fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+      if (panel === "add") fireEvent.click(await screen.findByRole("menuitem", { name: "Tag" }));
+    } else fireEvent.click(chip);
+    const role = panel === "sort" ? "alertdialog" : panel.endsWith("menu") ? "menu" : "dialog";
+    await screen.findByRole(role);
+    views = [...BUILT_IN_VIEWS, { ...evening, definition: { ...definition, limit: 12 }, revision: 2 }];
+    await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    await screen.findByText("Recently updated · At most 12 items");
+    expect(screen.queryByRole(role)).toBeNull();
+    expect(history.location.hash).toBe("");
+  },
+);
+
+test("reverting a filter during Save keeps the draft for the next revision", async () => {
+  views.push(evening);
+  const gate = Promise.withResolvers<void>();
+  patchGate = gate.promise;
+  const { history } = mount(eveningUrl);
+  fireEvent.click(await screen.findByRole("button", { name: "Tag is evening" }));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "is not" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
+  fireEvent.click(button("Tag is not evening"));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "is" }));
+  await screen.findByRole("button", { name: "Tag is evening" });
+  gate.resolve();
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters(definition, 1)}`);
+  expect(button("Tag is evening")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+  expect(sent("PATCH", `/api/v1/views/${evening.key}`)).toEqual({ definition, revision: 2 });
+  expect(views.at(-1)).toMatchObject({ definition, revision: 3 });
+  expect(screen.queryByText("Evening changed on another device.")).toBeNull();
+});
+
+test.each(["local rename", "local rename then remote edit"])("saving a draft after a %s", async (changes) => {
+  views.push(evening);
+  const { history } = mount(eveningUrl);
+  await changeLimit(20);
+  const draft = history.location.href;
+  fireEvent.click((await headingMenu("Evening")).getByRole("menuitem", { name: "Rename view…" }));
+  const rename = within(await screen.findByRole("alertdialog", { name: "Rename view" }));
+  fireEvent.change(rename.getByRole("textbox"), { target: { value: "Night list" } });
+  fireEvent.click(rename.getByRole("button", { name: "Rename view" }));
+  await screen.findByRole("heading", { name: "Night list", level: 1 });
+  if (changes === "local rename then remote edit") {
+    views = [
+      ...BUILT_IN_VIEWS,
+      { ...evening, name: "Night list", definition: { ...definition, limit: 10 }, revision: 3 },
+    ];
+    await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+  }
+  fireEvent.click(button("Save"));
+  const endpoint = `/api/v1/views/${evening.key}`;
+  await waitFor(() => expect(sent("PATCH", endpoint).definition).toEqual({ ...definition, limit: 20 }));
+  expect(sent("PATCH", endpoint).revision).toBe(2);
+  if (changes === "local rename then remote edit") {
+    await screen.findByText("Night list changed on another device.");
+    expect(history.location.href).toBe(draft);
+  } else {
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(views.at(-1)).toMatchObject({ name: "Night list", revision: 3, definition: { ...definition, limit: 20 } });
+    expect(screen.queryByText("Night list changed on another device.")).toBeNull();
+  }
+});
+
+test("a draft matching the listed view clears while a rename is in flight", async () => {
+  views.push(evening);
+  const draft = { ...definition, limit: 20 };
+  const { history } = mount(`${eveningUrl}#${encodeItemFilters(draft, 1)}`);
+  fireEvent.click((await headingMenu("Evening")).getByRole("menuitem", { name: "Rename view…" }));
+  const rename = within(await screen.findByRole("alertdialog", { name: "Rename view" }));
+  fireEvent.change(rename.getByRole("textbox"), { target: { value: "Night list" } });
+  const release = holdNextResponse();
+  try {
+    fireEvent.click(rename.getByRole("button", { name: "Rename view" }));
+    await waitFor(() => expect(views.at(-1)?.name).toBe("Night list"));
+    views = [...BUILT_IN_VIEWS, { ...evening, name: "Night list", revision: 3, definition: draft }];
+    await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(client.isMutating()).toBe(1);
+  } finally {
+    release();
+  }
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+});
+
+test.each(["edit", "restore then edit", "edit then reopen"])(
+  "a draft can %s during Save and save again",
+  async (action) => {
+    views.push({ ...evening, definition: { ...definition, limit: 5 } });
+    const gate = Promise.withResolvers<void>();
+    patchGate = gate.promise;
+    const { history } = mount(eveningUrl);
+    await changeLimit(10);
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
+    if (action === "restore then edit") {
+      await changeLimit(5);
+      expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 5 }, 1)}`);
+    }
+    await changeLimit(20);
+    if (action === "edit then reopen") {
+      fireEvent.click(await findRow(1));
+      await screen.findByRole("heading", { name: "Parcel note 1", level: 1 });
+      act(() => history.back());
+      await screen.findByRole("button", { name: "Save" });
+    }
+    gate.resolve();
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters({ ...definition, limit: 20 }, 1)}`);
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(views.at(-1)).toMatchObject({ definition: { ...definition, limit: 20 }, revision: 3 });
+  },
+);
+
+test.each(["history Back", "Back to items", "a fresh mount"])(
+  "an edited draft saves after %s when the first Save finishes on a review",
+  async (returnBy) => {
+    views.push(evening);
+    const gate = Promise.withResolvers<void>();
+    patchGate = gate.promise;
+    const page = mount(eveningUrl);
+    await changeLimit(10);
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
+    await changeLimit(20);
+    const oldUrl = page.history.location.href;
+    fireEvent.click(await findRow(1));
+    const back = await screen.findByRole("link", { name: "Back to items" });
+    expect(back.getAttribute("href")).toBe(oldUrl);
+    gate.resolve();
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    let history = page.history;
+    if (returnBy === "history Back") act(() => history.back());
+    else if (returnBy === "Back to items") fireEvent.click(back);
+    else {
+      page.unmount();
+      client.clear();
+      history = mount(oldUrl).history;
+    }
+    const save = await screen.findByRole("button", { name: "Save" });
+    expect(history.location.href).toBe(oldUrl);
+    fireEvent.click(save);
+    const endpoint = `/api/v1/views/${evening.key}`;
+    await waitFor(() => expect(sent("PATCH", endpoint).definition.limit).toBe(20));
+    expect(sent("PATCH", endpoint).revision).toBe(2);
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(views.at(-1)).toMatchObject({ definition: { ...definition, limit: 20 }, revision: 3 });
+  },
+);
+
+test("an old draft follows two own saves and still reports another device's change", async () => {
+  views.push(evening);
+  const path = (limit: number) => `${eveningUrl}#${encodeItemFilters({ ...definition, limit }, 1)}`;
+  for (const [index, limit] of [10, 20].entries()) {
+    const page = mount(path(limit));
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await waitFor(() => expect(sent("PATCH", `/api/v1/views/${evening.key}`).definition.limit).toBe(limit));
+    expect(sent("PATCH", `/api/v1/views/${evening.key}`).revision).toBe(index + 1);
+    await waitFor(() => expect(page.history.location.href).toBe(eveningUrl));
+    page.unmount();
+    client.clear();
+  }
+  views = [...BUILT_IN_VIEWS, { ...evening, revision: 4 }];
+  const { history } = mount(path(30));
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await screen.findByText("Evening changed on another device.");
+  expect(sent("PATCH", `/api/v1/views/${evening.key}`).revision).toBe(3);
+  expect(history.location.href).toBe(path(30));
+});
+
+test.each(["Save", "Rename view", "Delete view", "Hide from inbox"])(
+  "Items recovers from a 404 on %s",
+  async (action) => {
+    views.push(evening);
+    localStorage.setItem("recense:inbox-view", evening.key);
+    mount(eveningUrl);
+    if (action === "Save") {
+      await changeLimit(20);
+      views = [...BUILT_IN_VIEWS];
+      fireEvent.click(button("Save"));
+    } else {
+      const menu = await headingMenu("Evening");
+      views = [...BUILT_IN_VIEWS];
+      if (action === "Hide from inbox") fireEvent.click(menu.getByRole("menuitem", { name: action }));
+      else {
+        fireEvent.click(menu.getByRole("menuitem", { name: `${action}…` }));
+        const dialog = within(await screen.findByRole("alertdialog"));
+        fireEvent.click(dialog.getByRole("button", { name: action }));
+      }
+    }
+    await screen.findByText("This view is unavailable.");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText("Could not change views.")).toBeNull();
+    if (action === "Delete view") expect(localStorage.getItem("recense:inbox-view")).toBe("all");
+    expect(fetchMock.mock.calls.filter(([path]) => path === "/api/v1/views").length).toBeGreaterThan(1);
+  },
+);
+
+test.each(["deleted", "newer", "missing on reload"])(
+  "a %s view preserves its draft for discard or Save as view",
+  async (kind) => {
+    const absentOnLoad = kind === "missing on reload";
+    if (!absentOnLoad) views.push(evening);
+    const draft = { ...definition, limit: 20 };
+    const path = `${eveningUrl}#${encodeItemFilters(draft, 1)}`;
+    const { history } = mount(absentOnLoad ? path : eveningUrl);
+    if (!absentOnLoad) {
+      await changeLimit(20);
+      views = [...BUILT_IN_VIEWS];
+      if (kind === "newer") views.push({ ...evening, revision: 2, definition: { version: 2 } });
+      await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    }
+    await screen.findByText(kind === "newer" ? "This view needs a newer recense." : "This view is unavailable.");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.keyDown(button("Choose another view"), { key: "ArrowDown" });
+    const choices = within(await screen.findByRole("menu"));
+    expect(choices.queryByRole("menuitem", { name: "Evening" })).toBeNull();
+    fireEvent.click(choices.getByRole("menuitem", { name: "Reviews" }));
+    const discard = within(
+      await screen.findByRole("alertdialog", { name: `Discard changes to ${absentOnLoad ? "this view" : "Evening"}?` }),
+    );
+    fireEvent.click(discard.getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(history.location.href).toBe(path);
+    fireEvent.click(button("Save as view…"));
+    const dialog = within(await screen.findByRole("alertdialog", { name: "Save as view" }));
+    fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Recovered" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+    await screen.findByRole("heading", { name: "Recovered", level: 1 });
+    expect(sent("POST", "/api/v1/views")).toEqual({ name: "Recovered", definition: draft });
+  },
+);
+
+test("saved inbox search sends the settled term and keeps the previous rows until its response", async () => {
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await findRow(1);
+  const response = Promise.withResolvers<void>();
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch fixture");
+  const terms: string[] = [];
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path === "/api/v1/items/query") {
+      terms.push(JSON.parse(String(init?.body)).search);
+      await response.promise;
+    }
+    return base(path, init);
+  });
+  const input = screen.getByRole("textbox", { name: "Search items" });
+  for (const value of ["P", "Pa", "Parcel"]) fireEvent.change(input, { target: { value } });
+  expect(terms).toEqual([]);
+  await waitFor(() => expect(terms).toEqual(["Parcel"]));
+  expect(screen.getByRole("link", { name: /Parcel note 1/ })).toBeTruthy();
+  expect(screen.queryByText("Loading items…")).toBeNull();
+  items = [row(3)];
+  response.resolve();
+  await findRow(3);
+  expect(screen.queryByRole("link", { name: /Parcel note 1/ })).toBeNull();
+});
+
+test("Save as view keeps its typed name when a pending Save clears the draft", async () => {
+  views.push(evening);
+  const gate = Promise.withResolvers<void>();
+  patchGate = gate.promise;
+  const { history } = mount(eveningUrl);
+  await changeLimit(10);
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
+  fireEvent.click(button("Save as view…"));
+  const field = await screen.findByRole("textbox", { name: "View name" });
+  fireEvent.change(field, { target: { value: "Night list" } });
+  gate.resolve();
+  await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "View name" }).value).toBe("Night list");
+});
+
+test.each([2, 3])("a delayed revision 2 Save preserves cached revision %i and its preferences", async (revision) => {
+  views.push(evening);
+  const { history } = mount(eveningUrl);
+  await changeLimit(20);
+  const release = holdNextResponse();
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(views.at(-1)?.revision).toBe(2));
+  views = [
+    ...BUILT_IN_VIEWS,
+    { ...evening, hidden: true, revision, definition: { ...definition, limit: revision === 2 ? 20 : 30 } },
+  ];
+  await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+  failViewReads = true;
+  release();
+  await waitFor(() => expect(client.getQueryState(["views"])?.status).toBe("error"));
+  expect(client.getQueryData(["views"])).toEqual({ views });
+  expect(history.location.href).toBe(eveningUrl);
+});
+
+test("creating before the first views load waits for the full list before opening the new view", async () => {
+  views.push(evening);
+  const initial = Promise.withResolvers<Response>();
+  const refetch = Promise.withResolvers<Response>();
+  const base = fetchMock.getMockImplementation();
+  if (!base) throw new Error("Missing fetch fixture");
+  let reads = 0;
+  fetchMock.mockImplementation((path, init) => {
+    if (path === "/api/v1/views" && init?.method !== "POST") return ++reads === 1 ? initial.promise : refetch.promise;
+    return base(path, init);
+  });
+  const { history } = mount("/items");
+  fireEvent.click(await screen.findByRole("button", { name: "Save as view…" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Night list" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+  await waitFor(() => expect(reads).toBe(2));
+  expect(client.getQueryData(["views"])).toBeUndefined();
+  expect(history.location.href).toBe("/items");
+  initial.resolve(Response.json({ views: [evening] }));
+  refetch.resolve(Response.json({ views }));
+  await screen.findByRole("heading", { name: "Night list", level: 1 });
+  expect(client.getQueryData(["views"])).toEqual({ views });
+});
+
+test("a delayed create keeps a copy already renamed on another device", async () => {
+  views.push(evening);
+  mount(eveningUrl);
+  await findRow(1);
+  fireEvent.click(await screen.findByRole("button", { name: "Save as view…" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  fireEvent.change(dialog.getByRole("textbox"), { target: { value: "Night list" } });
+  const release = holdNextResponse();
+  fireEvent.click(dialog.getByRole("button", { name: "Save view" }));
+  await waitFor(() => expect(views.at(-1)?.name).toBe("Night list"));
+  views = views.map((view) => (view.key === id(31) ? { ...view, name: "Renamed", revision: 2 } : view));
+  await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+  failViewReads = true;
+  release();
+  await waitFor(() => expect(client.getQueryState(["views"])?.status).toBe("error"));
+  expect(client.getQueryData(["views"])).toEqual({ views });
+  await screen.findByRole("heading", { name: "Renamed", level: 1 });
+});
+
+test.each([1280, 390])("Choose another view omits the current newer inbox view at %i px", async (pixels) => {
+  width = pixels;
+  views.push({ ...evening, definition: { version: 2 } });
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await screen.findByText("This view needs a newer recense.");
+  fireEvent.click(button("Choose another view"));
+  const role = pixels === 390 ? "radio" : "menuitemradio";
+  await screen.findByRole(role, { name: "Reviews" });
+  expect(screen.queryByRole(role, { name: "Evening" })).toBeNull();
+});
+
+test("Items keeps tag names in chips and the picker after a failed tags refetch", async () => {
+  mount(url);
+  await screen.findByRole("button", { name: "Tag is evening" });
+  fetchMock.mockResolvedValueOnce(Response.error());
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["tags"] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(client.getQueryState(["tags"])?.status).toBe("error");
+  fireEvent.click(button("Tag is evening"));
+  expect(await screen.findByRole("menuitemcheckbox", { name: "weekend" })).toBeTruthy();
+});
+
+test("a missing view in the loaded inbox list stays unavailable after a failed refetch", async () => {
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount("/");
+  await screen.findByText("This view is unavailable.");
+  failViewReads = true;
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["views"] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(client.getQueryState(["views"])?.status).toBe("error");
+  expect(screen.getByText("This view is unavailable.")).toBeTruthy();
+});
+
+test.each(["newer", "runnable"])(
+  "the first query after a %s inbox definition changes uses the current search",
+  async (initial) => {
+    views.push(initial === "newer" ? { ...evening, definition: { version: 2 } } : evening);
+    localStorage.setItem("recense:inbox-view", evening.key);
+    mount("/");
+    if (initial === "newer") await screen.findByText("This view needs a newer recense.");
+    else await findRow(1);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "Parcel" } });
+    const changed = { ...definition, limit: 10 };
+    views = [...BUILT_IN_VIEWS, { ...evening, definition: changed, revision: 2 }];
+    await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    await waitFor(() =>
+      expect(requests.find((request) => request.definition.limit === 10)).toEqual({
+        definition: changed,
+        search: "Parcel",
+      }),
+    );
+  },
+);
+
+test.each(["after deletion", "on a fresh mount"])(
+  "a missing view's draft names machines %s and follows renames",
+  async (when) => {
+    const garden = { id: id(21), name: "Garden" };
+    machines = [garden];
+    const draft = {
+      ...allItems,
+      where: { field: "machine" as const, op: "is" as const, values: [origin.id, garden.id] },
+    };
+    if (when === "after deletion") views.push(evening);
+    mount(`${eveningUrl}#${encodeItemFilters(draft, 1)}`);
+    if (when === "after deletion") {
+      await findRow(1);
+      views = [...BUILT_IN_VIEWS];
+      await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    }
+    await screen.findByText("This view is unavailable.");
+    fireEvent.click(button("Save as view…"));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    await waitFor(() => expect(dialog.getByRole("listitem").textContent).toBe("Machine is Workshop or Garden"));
+    machines = [{ ...garden, name: "Studio" }];
+    await act(() => client.invalidateQueries({ queryKey: ["items"] }));
+    await waitFor(() => expect(dialog.getByRole("listitem").textContent).toBe("Machine is Workshop or Studio"));
+  },
+);

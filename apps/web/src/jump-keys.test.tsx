@@ -1,4 +1,5 @@
 import {
+  BUILT_IN_VIEWS,
   type InboxItem,
   type InboxListGroup,
   KeysSetting,
@@ -102,6 +103,7 @@ beforeEach(() => {
     removeEventListener() {},
   }));
   fetcher = vi.fn(async (path, init) => {
+    if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
     if (path === "/api/v1/session") return new Response(null, { status: 204 });
     if (path === "/api/v1/settings") {
       if (init?.method === "PATCH") {

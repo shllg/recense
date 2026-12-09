@@ -61,7 +61,7 @@ const itemQueryNode: z.ZodType<ItemQueryNode> = z.lazy(() => {
 const encoder = new TextEncoder();
 
 // Measure compact JSON without serializing an unbounded container, including unknown keys.
-function fitsByteLimit(value: unknown): boolean {
+export function fitsItemQueryByteLimit(value: unknown): boolean {
   const pending: unknown[] = [value];
   let bytes = 0;
   while (pending.length) {
@@ -111,7 +111,7 @@ export function withinItemQueryLimits(definition: unknown): boolean {
       nodes.push({ node: node.not, depth: depth + 1 });
     }
   }
-  return fitsByteLimit(definition);
+  return fitsItemQueryByteLimit(definition);
 }
 
 export const ItemQueryDefinition = z

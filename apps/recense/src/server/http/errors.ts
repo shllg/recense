@@ -34,6 +34,9 @@ const DETAILS = {
   group_exists: { code: "invalid_state", message: "A group with this name exists." },
   group_limit: { code: "invalid_state", message: "You have the most groups allowed. Delete one first." },
   tag_exists: { code: "invalid_state", message: "A tag with this name exists." },
+  view_exists: { code: "invalid_state", message: "A view with this name exists." },
+  view_limit: { code: "invalid_state", message: `You can save at most ${LIMITS.savedViews} views. Delete one first.` },
+  view_changed: { code: "stale_revision", message: "This view changed on another device." },
   tag_limit: { code: "invalid_state", message: `You can have at most ${LIMITS.tags} tags. Delete one first.` },
   agent_tag_limit: {
     code: "invalid_state",

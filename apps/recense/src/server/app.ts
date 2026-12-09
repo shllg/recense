@@ -101,6 +101,10 @@ export const ENDPOINTS = [
   { method: "GET", path: "/api/v1/agent/reviews", scope: "publish" },
   { method: "GET", path: "/api/v1/item-kinds", scope: "read" },
   { method: "GET", path: "/api/v1/views", scope: "read" },
+  { method: "POST", path: "/api/v1/views", scope: "send" },
+  { method: "PATCH", path: "/api/v1/views/:id", scope: "send" },
+  { method: "DELETE", path: "/api/v1/views/:id", scope: "send" },
+  { method: "PATCH", path: "/api/v1/view-preferences/:key", scope: "send" },
   { method: "POST", path: "/api/v1/items/query", scope: "read" },
   { method: "GET", path: "/api/v1/tags", scope: "read" },
   { method: "POST", path: "/api/v1/tags", scope: "send" },
@@ -156,6 +160,13 @@ const endpointMatchers = ENDPOINTS.map((entry) => ({
   ...entry,
   match: new RegExp(`^${entry.path.replace(/:[^/]+/g, "[^/]+").replace(/\*/g, ".*")}$`),
 }));
+const itemQuerySizePaths = new Set<string>([
+  "/api/v1/items/query",
+  "/api/v1/agent/reviews/:id/tags",
+  "/api/v1/views",
+  "/api/v1/views/:id",
+  "/api/v1/view-preferences/:key",
+]);
 
 export function createApp(deps: AppDeps) {
   deps.events ??= new ReviewEvents(deps.now);
@@ -188,7 +199,7 @@ export function createApp(deps: AppDeps) {
       ? LIMITS.publishJsonBytes
       : ["/api/v1/session", "/api/v1/machines"].includes(c.req.path)
         ? LIMITS.publicJsonBytes
-        : c.req.path === "/api/v1/items/query" || endpoint?.path === "/api/v1/agent/reviews/:id/tags"
+        : endpoint && itemQuerySizePaths.has(endpoint.path)
           ? LIMITS.itemQueryRequestBytes
           : LIMITS.requestJsonBytes;
     if (json) checkContentLength(c, limit);
@@ -239,7 +250,7 @@ export function createApp(deps: AppDeps) {
 
   downloadRoutes(app, deps);
   itemRoutes(app, deps);
-  viewRoutes(app);
+  viewRoutes(app, deps);
   lifecycleRoutes(app, deps);
   doneRoutes(app, deps);
   groupRoutes(app, deps);
