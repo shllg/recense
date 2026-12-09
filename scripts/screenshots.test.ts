@@ -541,15 +541,71 @@ function git(cwd: string, env: Record<string, string>, ...args: string[]) {
   return execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
+function assertFixtureDate(repo: string, env: Record<string, string>, commit: string, start: number) {
+  const [author, committer] = git(repo, env, "log", "-1", "--format=%at %ct", commit).split(" ");
+  assert.equal(author, committer, `author and committer dates differ for ${commit}`);
+  const seconds = Number(author);
+  assert(seconds >= start && seconds < start + 3600, `commit ${commit} falls outside the fixture hour`);
+  assert.equal((seconds - start) % 60, 0, `commit ${commit} falls between fixture minutes`);
+}
+
 test("two fixture builds produce identical commit ids in the review and notes repositories", (t) => {
   const build = () => {
     const { root, env } = fixtureGitRoot(t);
     const { repo, notes, ...heads } = buildFixtureRepos(join(root, "repos"), env, git);
-    const dates = git(repo, env, "log", "-1", "--format=%at %ct", heads.baseCommit);
-    assert.equal(dates, `${FIXTURE_START} ${FIXTURE_START}`);
+    // The final reset leaves mainHead2 outside the branch histories.
+    for (const commit of git(repo, env, "rev-list", "--all", heads.mainHead2).split("\n")) {
+      assertFixtureDate(repo, env, commit, FIXTURE_START);
+    }
+    for (const commit of git(notes, env, "rev-list", "--all").split("\n")) {
+      assertFixtureDate(notes, env, commit, FIXTURE_START);
+    }
     return { ...heads, notesHead: git(notes, env, "rev-parse", "HEAD") };
   };
   assert.deepEqual(build(), build());
+});
+
+test("attached machines' review and notes commits have fixed dates and identical ids across runs", async (t) => {
+  const { root: tmpDir, env: hubEnv } = fixtureGitRoot(t);
+  const { repo: hubRepo, notes: hubNotes } = buildFixtureRepos(join(tmpDir, "repos"), hubEnv, git);
+  const outside = join(tmpDir, "outside");
+  mkdirSync(outside);
+  const attach = async () => {
+    const sealedRoot = mkdtempSync(join(tmpDir, "sealed-"));
+    await attachMachines({
+      sealed: {
+        git,
+        pairingLink: async () => pair,
+        run: async (_command, args) => {
+          if (args.includes("attach")) return { code: 0, stdout: "", stderr: "recense: attached to synthetic" };
+          assert(args.includes("publish"));
+          return { code: 0, stdout: JSON.stringify({ reviewId: "synthetic" }), stderr: "" };
+        },
+      },
+      entry: "synthetic-cli",
+      origin,
+      sealedRoot,
+      tmpDir,
+      realStateDirs: [outside],
+      hubEnv,
+      hubRepo,
+      hubNotes,
+      identity: IDENTITY,
+      fixturesDir: fileURLToPath(new URL("./screenshots/fixtures", import.meta.url)),
+    });
+    return MACHINES.map(({ name, review }) => {
+      const machineRoot = join(sealedRoot, "machines", name);
+      const env = childEnvironment(machineRoot, process.platform);
+      const readHead = (repoName: string, ref: string) => {
+        const repo = join(machineRoot, "repos", repoName);
+        const head = git(repo, env, "rev-parse", ref);
+        assertFixtureDate(repo, env, head, FIXTURE_START + 86_400);
+        return head;
+      };
+      return { reviewHead: readHead("recense", review.branch), notesHead: readHead("notes", "HEAD") };
+    });
+  };
+  assert.deepEqual(await attach(), await attach());
 });
 
 test("fixture commits advance both git dates by one minute", (t) => {
