@@ -62,7 +62,7 @@ export function PhoneTabs({
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "-mt-1.5 ml-0.5 inline-grid h-[15px] min-w-[15px] place-items-center rounded-full px-1 text-[9.5px] font-semibold leading-none whitespace-nowrap tabular-nums [word-spacing:-0.2em]",
+                        "-mt-1.5 ml-0.5 inline-grid h-[15px] min-w-[15px] shrink-0 place-items-center rounded-full px-1 text-[9.5px] font-semibold leading-none whitespace-nowrap tabular-nums [word-spacing:-0.2em]",
                         threadCounts && threadCounts.unsent > 0 ? "bg-accent text-accent-fg" : "bg-active text-fg-2",
                       )}
                     >
