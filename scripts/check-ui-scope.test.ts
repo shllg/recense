@@ -272,6 +272,31 @@ test("replacing the gate receipt with a directory or force-staging it reports ig
   assert.equal(staged.stdout, ".wt/gate.json\nignored removed: .wt/gate.json\n");
 });
 
+test("replacing the receipt's parent with a file or symlink reports ignored removal", (t) => {
+  const { cwd, git, takeSnapshot } = repository(t);
+  writeFileSync(join(cwd, ".gitignore"), ".wt/\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "base");
+  const parent = join(cwd, ".wt");
+  mkdirSync(parent);
+  writeFileSync(join(parent, "gate.json"), "base");
+  const compare = takeSnapshot();
+
+  rmSync(parent, { recursive: true });
+  writeFileSync(parent, "replacement");
+  const file = compare();
+  assert.equal(file.status, 1, file.stderr);
+  assert.equal(file.stdout, ".wt\nignored removed: .wt/gate.json\n");
+
+  rmSync(parent);
+  const empty = join(dirname(cwd), "empty");
+  mkdirSync(empty);
+  symlinkSync(empty, parent, "dir");
+  const link = compare();
+  assert.equal(link.status, 1, link.stderr);
+  assert.equal(link.stdout, "symlink: .wt\nignored removed: .wt/gate.json\n");
+});
+
 test("both index flags are reported even on allowed paths, with and without a snapshot", (t) => {
   const { cwd, git, check, snapshot } = repository(t);
   const dir = "apps/web/public";

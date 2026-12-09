@@ -456,6 +456,7 @@ async function main(args: string[]): Promise<number> {
           (tracked.has(path) ? restore : remove).add(path);
         } else {
           if (path === gateReceipt && !files.has(path) &&
+              lstatSync(join(cwd, dirname(gateReceipt)), { throwIfNoEntry: false })?.isDirectory() &&
               !lstatSync(join(cwd, path), { throwIfNoEntry: false })) continue;
           report(path, files.has(path) ? "ignored changed: " : "ignored removed: ");
           if (tracked.has(path)) restore.add(path);
