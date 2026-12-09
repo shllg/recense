@@ -9,7 +9,7 @@ import { ViewNameDialog } from "./SaveViewDialog.tsx";
 type Props = Pick<DialogProps, "origin" | "returnFocus"> & { view: ItemView; onClose: () => void };
 
 export function RenameViewDialog({ view, onClose, ...props }: Props) {
-  const rename = useUpdateView(view.key);
+  const rename = useUpdateView(view.key, "rename");
   return (
     <ViewNameDialog
       {...props}

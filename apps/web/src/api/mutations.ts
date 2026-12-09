@@ -37,7 +37,7 @@ import {
   trackReviewDraftSave,
 } from "../lib/drafts.ts";
 import { inboxSections } from "../lib/inbox-list.ts";
-import { recordOwnViewSave } from "../lib/own-view-saves.ts";
+import { recordOwnViewSave, recordSentViewSave } from "../lib/own-view-saves.ts";
 import { cancelFirstItemsRead, refreshQueries } from "../lib/query-refresh.ts";
 import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
@@ -387,13 +387,21 @@ export function useCreateView() {
 }
 export const viewUpdateKey = (id: string | undefined) => ["update-view", id] as const;
 
-export function useUpdateView(id: string | undefined) {
+export function useUpdateView(id: string | undefined, kind: "filters" | "rename") {
   return useViewMutation(
     async (body: UpdateItemViewRequest) => {
       if (!id) throw new Error("Missing view");
-      const saved = await patch(`/api/v1/views/${encodeURIComponent(id)}`, body, ItemView);
-      if (saved.revision !== null) recordOwnViewSave(id, body.revision ?? saved.revision - 1, saved.revision);
-      return saved;
+      const finish =
+        body.definition && body.revision !== undefined
+          ? recordSentViewSave(id, body.revision, body.definition)
+          : undefined;
+      try {
+        const saved = await patch(`/api/v1/views/${encodeURIComponent(id)}`, body, ItemView);
+        if (saved.revision !== null) recordOwnViewSave(id, body.revision ?? saved.revision - 1, saved.revision);
+        return saved;
+      } finally {
+        finish?.();
+      }
     },
     (list, saved) => ({
       views: list.views.map((entry) =>
@@ -401,7 +409,7 @@ export function useUpdateView(id: string | undefined) {
       ),
     }),
     () => id,
-    viewUpdateKey(id),
+    kind === "filters" ? viewUpdateKey(id) : undefined,
   );
 }
 export function useDeleteView() {

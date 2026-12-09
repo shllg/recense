@@ -7,7 +7,7 @@ import {
   type ItemViewPreferenceChange,
   type UpdateItemViewRequest,
 } from "@recense/contract";
-import { QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
 import { createBrowserHistory, createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
@@ -1400,6 +1400,9 @@ test.each([true, false])(
 );
 
 const eveningUrl = `/items?items=${evening.key}`;
+const sentSavesKey = "recense:sent-view-saves:v1";
+const sentSave = { viewKey: evening.key, from: 1, definition: { ...definition, limit: 10 } };
+
 async function changeLimit(value: number) {
   fireEvent.click(await screen.findByRole("button", { name: "Sort and limit…" }));
   fireEvent.change(await screen.findByRole("spinbutton", { name: "Maximum items" }), {
@@ -1495,6 +1498,71 @@ test("a failed save leaves the draft in place", async () => {
   await screen.findByText("Could not save view.");
   expect(history.location.href).toBe(path);
   expect(button("Save")).toBeTruthy();
+});
+
+test.each([
+  { outcome: "its own save committed", revision: 2, listed: sentSave.definition, expectedRevision: 2 },
+  { outcome: "another device saved", revision: 2, listed: definition, expectedRevision: 1 },
+  { outcome: "the request never committed", revision: 1, listed: definition, expectedRevision: 1 },
+])("saving a reloaded draft when $outcome", async ({ revision, listed, expectedRevision, outcome }) => {
+  sessionStorage.setItem(sentSavesKey, JSON.stringify([sentSave]));
+  views.push({ ...evening, revision, definition: listed });
+  const draft = { ...definition, limit: 20 };
+  const path = `${eveningUrl}#${encodeItemFilters(draft, 1)}`;
+  const { history } = mount(path);
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  const endpoint = `/api/v1/views/${evening.key}`;
+  await waitFor(() => expect(sent("PATCH", endpoint).definition).toEqual(draft));
+  expect(sent("PATCH", endpoint).revision).toBe(expectedRevision);
+  if (outcome === "another device saved") {
+    await screen.findByText("Evening changed on another device.");
+    expect(history.location.href).toBe(path);
+    expect(JSON.parse(sessionStorage.getItem(sentSavesKey) ?? "[]")).toEqual([]);
+  } else {
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(views.at(-1)).toMatchObject({ definition: draft, revision: revision + 1 });
+    expect(screen.queryByText("Evening changed on another device.")).toBeNull();
+  }
+});
+
+test("a reloaded draft equal to the saved definition clears even with an uncommitted request", async () => {
+  sessionStorage.setItem(sentSavesKey, JSON.stringify([sentSave]));
+  views.push(evening);
+  const { history } = mount(`${eveningUrl}#${encodeItemFilters(definition, 1)}`);
+  await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(JSON.parse(sessionStorage.getItem(sentSavesKey) ?? "[]")).toEqual([sentSave]);
+});
+
+test.each([
+  ["online", 200],
+  ["online", 500],
+  ["offline", 200],
+] as const)("a Save started %s is recorded only until its HTTP %i response", async (start, status) => {
+  views.push(evening);
+  patchStatus = status;
+  const gate = Promise.withResolvers<void>();
+  patchGate = gate.promise;
+  const { history } = mount(`${eveningUrl}#${encodeItemFilters(sentSave.definition, 1)}`);
+  const save = await screen.findByRole("button", { name: "Save" });
+  const wasOnline = onlineManager.isOnline();
+  try {
+    if (start === "offline") act(() => onlineManager.setOnline(false));
+    fireEvent.click(save);
+    if (start === "offline") {
+      await waitFor(() => expect(save.getAttribute("aria-busy")).toBe("true"));
+      expect(sessionStorage.getItem(sentSavesKey)).toBeNull();
+      act(() => onlineManager.setOnline(true));
+    }
+    await waitFor(() => expect(sent("PATCH", `/api/v1/views/${evening.key}`).revision).toBe(1));
+    expect(JSON.parse(sessionStorage.getItem(sentSavesKey) ?? "[]")).toEqual([sentSave]);
+  } finally {
+    gate.resolve();
+    act(() => onlineManager.setOnline(wasOnline));
+  }
+  if (status === 500) await screen.findByText("Could not save view.");
+  else await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+  expect(JSON.parse(sessionStorage.getItem(sentSavesKey) ?? "[]")).toEqual([]);
 });
 
 test("Save as view copies the draft without the temporary search and opens the new view", async () => {
@@ -1761,6 +1829,27 @@ test.each(["local rename", "local rename then remote edit"])("saving a draft aft
     expect(views.at(-1)).toMatchObject({ name: "Night list", revision: 3, definition: { ...definition, limit: 20 } });
     expect(screen.queryByText("Night list changed on another device.")).toBeNull();
   }
+});
+
+test("a draft matching the listed view clears while a rename is in flight", async () => {
+  views.push(evening);
+  const draft = { ...definition, limit: 20 };
+  const { history } = mount(`${eveningUrl}#${encodeItemFilters(draft, 1)}`);
+  fireEvent.click((await headingMenu("Evening")).getByRole("menuitem", { name: "Rename view…" }));
+  const rename = within(await screen.findByRole("alertdialog", { name: "Rename view" }));
+  fireEvent.change(rename.getByRole("textbox"), { target: { value: "Night list" } });
+  const release = holdNextResponse();
+  try {
+    fireEvent.click(rename.getByRole("button", { name: "Rename view" }));
+    await waitFor(() => expect(views.at(-1)?.name).toBe("Night list"));
+    views = [...BUILT_IN_VIEWS, { ...evening, name: "Night list", revision: 3, definition: draft }];
+    await act(() => client.invalidateQueries({ queryKey: ["views"] }));
+    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
+    expect(client.isMutating()).toBe(1);
+  } finally {
+    release();
+  }
+  await waitFor(() => expect(client.isMutating()).toBe(0));
 });
 
 test.each(["edit", "restore then edit", "edit then reopen"])(

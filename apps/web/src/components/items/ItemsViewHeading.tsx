@@ -39,7 +39,7 @@ export function ItemsViewHeading({
   const router = useRouter();
   const client = useQueryClient();
   const preferences = useChangeViewPreference();
-  const save = useUpdateView(view?.key);
+  const save = useUpdateView(view?.key, "filters");
   const { isError, reset } = save;
   useEffect(() => {
     if (!canSave && isError) reset();
@@ -102,7 +102,7 @@ export function ItemsViewHeading({
   const loadSaved = () => navigate({ search: true, hash: "", replace: true, resetScroll: false });
   async function saveDraft() {
     if (!view || !editor?.revision || !canSave || save.isPending) return;
-    const revision = resolveViewRevision(view.key, editor.revision);
+    const revision = resolveViewRevision(view.key, editor.revision, view);
     const saved = await save.mutateAsync({ definition: editor.definition, revision }).catch(() => undefined); // The mutation error is shown beside the draft.
     if (!saved || saved.revision === null) return;
     const location = router.state.location;
