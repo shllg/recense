@@ -12,9 +12,11 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
+  rmSync,
   writeSync,
 } from "node:fs";
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isatty } from "node:tty";
 import { pathToFileURL } from "node:url";
 import type { Command, CommandTable } from "./command.ts";
@@ -80,6 +82,14 @@ export const terminal = {
 /** `fix/inbox` -> `fix--inbox`. */
 export function worktreeDirName(branch: string): string {
   return branch.replaceAll("/", "--");
+}
+
+/**
+ * The private folder the lifecycle skills give `recense prepare`, outside the worktree and its git folders.
+ * Its name is the branch as written.
+ */
+export function reviewFolder(repo: Repo, branch: string): string {
+  return join(repo.mainRoot, ".wt", "reviews", ...branch.split("/"));
 }
 
 export interface SetupOptions {
@@ -746,11 +756,40 @@ function resolveTarget(repo: Repo, target: string): string {
   throw new WtError(2, "No worktree managed by bin/wt matches that target.");
 }
 
+function removeReviewFolder(repo: Repo, branch: string): void {
+  if (!plainBranch(branch)) return;
+  const wt = join(repo.mainRoot, ".wt");
+  const reviews = join(wt, "reviews");
+  const folder = reviewFolder(repo, branch);
+  const branchParents: string[] = [];
+  for (let parent = dirname(folder); parent !== reviews; parent = dirname(parent)) {
+    branchParents.push(parent);
+  }
+  try {
+    for (const dir of [wt, reviews, ...branchParents.toReversed()]) {
+      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+    }
+    if (!lstatSync(folder, { throwIfNoEntry: false })) return;
+    rmSync(folder, { recursive: true, force: true });
+  } catch {
+    process.stderr.write(`note: the review folder ${folder} could not be removed.\n`);
+    return;
+  }
+  for (const dir of branchParents) {
+    try {
+      rmdirSync(dir);
+    } catch {
+      break;
+    }
+  }
+  say(`Removed the review folder ${folder}.`);
+}
+
 /**
- * Removes a registered worktree after the safety guard, frees its port and registry entry, and deletes the
- * local branch (best effort). `discard` needs a terminal and the typed branch name, skips only the clean and
- * containment checks, and never the agent and listener checks. `closeWorkspace` closes the herdr workspace
- * linked to the removed worktree, as the very last step.
+ * Removes a registered worktree and its review folder after the safety guard, frees its port and registry
+ * entry, and deletes the local branch (best effort). `discard` needs a terminal and the typed branch name,
+ * skips only the clean and containment checks, and never the agent and listener checks. `closeWorkspace`
+ * closes the herdr workspace linked to the removed worktree, as the very last step.
  */
 export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean; discard: boolean }): void {
   const branch = resolveTarget(repo, o.target);
@@ -767,6 +806,7 @@ export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean
     withRegistry(repo, (r) => {
       delete r.worktrees[branch];
     });
+    removeReviewFolder(repo, branch);
     say(
       `The directory was already gone. Removed the registry entry and freed port ${entry.port}. The branch was kept.`,
     );
@@ -797,6 +837,7 @@ export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean
   const deleted = plainBranch(branch) && gitTry(repo, ["branch", "-D", "--", branch]).code === 0;
   say(`Removed ${entry.path}; port ${entry.port} is free.`);
   say(deleted ? `Deleted local branch ${branch}.` : `The local branch ${branch} was not deleted.`);
+  removeReviewFolder(repo, branch);
   // Last: closing the workspace can end the caller's own session.
   // A discarded worktree was not merged, so the workspace closes without the "merged" notification.
   if (o.closeWorkspace) closeWorkspace(repo, entry.path, branch, { notifyMerged: !o.discard, removedEntry: entry });

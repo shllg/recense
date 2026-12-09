@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -39,6 +40,7 @@ import {
   formatList,
   gc,
   list,
+  reviewFolder,
   safetyGuard,
   setBeforeWorktreeAddHookForTests,
   setup,
@@ -453,6 +455,89 @@ test("cleanup removes and frees", () =>
     assert.equal(newWorktree(repo, "feat-b").port, P0, "the port is reusable");
   }));
 
+test("cleanup removes the branch's review folder and keeps another branch's files", () =>
+  scenario({}, ({ repo, fx }) => {
+    newWorktree(repo, "feat-a");
+    const reviews = join(fx.main, ".wt", "reviews");
+    const folder = join(reviews, "feat-a");
+    const other = join(reviews, "feat-b");
+    assert.equal(reviewFolder(repo, "feat-a"), folder);
+    assert.equal(reviewFolder(repo, "fix/inbox"), join(reviews, "fix", "inbox"));
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(other, { recursive: true, mode: 0o700 });
+    writeFileSync(join(folder, "wait-1.json"), "{}\n");
+    writeFileSync(join(other, "x.json"), "{}\n");
+
+    cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(folder), false);
+    assert.equal(readFileSync(join(other, "x.json"), "utf8"), "{}\n");
+  }));
+
+test("cleanup of a slashed branch removes its review folder and empty parent", () =>
+  scenario({}, ({ repo, fx }) => {
+    newWorktree(repo, "fix/inbox");
+    const reviews = join(fx.main, ".wt", "reviews");
+    const parent = join(reviews, "fix");
+    const folder = join(parent, "inbox");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(join(folder, "wait-1.json"), "{}\n");
+
+    cleanup(repo, { target: "fix/inbox", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(folder), false);
+    assert.equal(existsSync(parent), false);
+    assert.ok(statSync(reviews).isDirectory());
+  }));
+
+test("cleanup of a slashed branch keeps a parent containing another review", () =>
+  scenario({}, ({ repo, fx }) => {
+    newWorktree(repo, "fix/inbox");
+    const parent = join(fx.main, ".wt", "reviews", "fix");
+    const folder = join(parent, "inbox");
+    const other = join(parent, "other");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(other, { recursive: true, mode: 0o700 });
+    writeFileSync(join(other, "x.json"), "{}\n");
+
+    cleanup(repo, { target: "fix/inbox", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(folder), false);
+    assert.equal(readFileSync(join(other, "x.json"), "utf8"), "{}\n");
+  }));
+
+test("cleanup of a slashed branch skips a symlinked review folder parent", () =>
+  scenario({}, ({ repo, fx, env }) => {
+    const worktree = newWorktree(repo, "fix/inbox");
+    const target = join(env.root, "elsewhere");
+    mkdirSync(join(target, "inbox"), { recursive: true, mode: 0o700 });
+    const saved = join(target, "inbox", "wait-1.json");
+    writeFileSync(saved, "{}\n");
+    const reviews = join(fx.main, ".wt", "reviews");
+    mkdirSync(reviews, { recursive: true, mode: 0o700 });
+    const parent = join(reviews, "fix");
+    symlinkSync(target, parent, "dir");
+
+    cleanup(repo, { target: "fix/inbox", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(worktree.path), false);
+    assert.equal(readlinkSync(parent), target);
+    assert.equal(readFileSync(saved, "utf8"), "{}\n");
+  }));
+
+test("cleanup skips a symlinked reviews directory and keeps its target's contents", () =>
+  scenario({}, ({ repo, fx, env }) => {
+    const worktree = newWorktree(repo, "feat-a");
+    const target = join(env.root, "elsewhere");
+    mkdirSync(join(target, "feat-a"), { recursive: true, mode: 0o700 });
+    const saved = join(target, "feat-a", "wait-1.json");
+    writeFileSync(saved, "{}\n");
+    const wt = join(fx.main, ".wt");
+    mkdirSync(wt, { recursive: true, mode: 0o700 });
+    symlinkSync(target, join(wt, "reviews"), "dir");
+
+    cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(worktree.path), false);
+    assert.ok(existsSync(join(wt, "reviews")));
+    assert.equal(readFileSync(saved, "utf8"), "{}\n");
+  }));
+
 test("cleanup takes a path and a slashed branch", () =>
   scenario({}, ({ repo, fx }) => {
     const r = newWorktree(repo, "fix/inbox");
@@ -469,21 +554,27 @@ test("cleanup takes a path and a slashed branch", () =>
 test("cleanup refuses and removes nothing when the guard fails", () =>
   scenario({}, ({ repo, fx }) => {
     const r = newWorktree(repo, "feat-a");
+    const folder = reviewFolder(repo, "feat-a");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(join(r.path, "stray.txt"), "x");
     assert.throws(
       () => cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false }),
       (e: unknown) => e instanceof WtError && e.code === 1 && /not-clean/.test(e.message),
     );
     assert.ok(existsSync(r.path));
+    assert.ok(existsSync(folder));
     assert.ok(readRegistry(repo).worktrees["feat-a"]);
     assert.notEqual(gitIn(fx.main, "branch", "--list", "feat-a"), "");
   }));
 
-test("cleanup of a registry entry whose directory is gone drops the entry and keeps the branch", () =>
+test("cleanup of a missing worktree drops the registry entry and review folder and keeps the branch", () =>
   scenario({}, ({ repo, fx }) => {
     const r = newWorktree(repo, "feat-a");
+    const folder = reviewFolder(repo, "feat-a");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
     gitIn(fx.main, "worktree", "remove", "--force", r.path);
     cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(folder), false);
     assert.deepEqual(Object.keys(readRegistry(repo).worktrees), []);
     assert.notEqual(gitIn(fx.main, "branch", "--list", "feat-a"), "");
   }));

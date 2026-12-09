@@ -332,11 +332,15 @@ for CI and threads; back here, the list above picks the next round.
 1. Check once more: tree clean, `git rev-parse HEAD` equals `headRefOid`, CI green.
    For a fixer hand-off, run `<main>/bin/findings show <id>` for each id in `.wt/bundle.json`.
    Collect the ids still claimed by the PR's head branch.
-2. Make the review folder: `<top>/.wt/review`, where `<top>` is `git rev-parse --show-toplevel`.
-   Create it with `mkdir -p -m 700 <top>/.wt/review`, written out literally. It is per worktree
-   and gitignored, and only this worktree's session writes it.
+2. Make the review folder `<main>/.wt/reviews/<branch>`, where `<branch>` is
+   `git symbolic-ref --quiet --short HEAD`. Create it with
+   `mkdir -p -m 700 <main>/.wt/reviews/<branch>`, written out literally. `recense prepare` refuses
+   a folder inside the worktree or its git folders; this one is outside both, gitignored and on
+   disk, so it survives a reboot. Only this worktree's session writes it, and `bin/wt cleanup`
+   removes it with the worktree.
 3. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target
-   `origin/main`, with `head` set to the full PR head commit, and the PR URL for `links`. Tell it to use `<top>/.wt/review` as the review folder, in place of a new temporary one.
+   `origin/main`, with `head` set to the full PR head commit, and the PR URL for `links`. Tell it
+   to use `<main>/.wt/reviews/<branch>` as the review folder, in place of a new temporary one.
    Also give it the `summary` from `<top>/.wt/bundle-diff.json` (its `head` equals the PR head)
    and each reason from `.wt/bundle-reason.md`. Tell it to list the summary under `checked`.
    When a route is over 5 KB, tell it to name that growth and its reason as the **Biggest risk**
@@ -381,7 +385,7 @@ List the current ids in the local hand-off writeup as in step 8.3.
 - `approve`: read the PR again with `gh pr view --repo github.com/<owner>/<name> <n> --json headRefOid,isDraft`.
   Run `<main>/bin/wt approval --onto origin/main --head <headRefOid>` in its worktree.
   - Exit 0, the PR is not a draft, and the mode in `.wt/worktree.json` is `github`: run
-    `/e-pr-merge`, passing the literal review folder `<top>/.wt/review` as a locator.
+    `/e-pr-merge`, passing the literal review folder `<main>/.wt/reviews/<branch>` as a locator.
     `/e-pr-merge` checks the approval itself. Do not ask. Approval does not authorize anything else.
   - Exit 0 on a draft PR: report the approval and stop. Marking it ready is the owner's step.
   - Exit 1 with `not approved: an owner answer is waiting in review <id>`: when `<id>` is the review

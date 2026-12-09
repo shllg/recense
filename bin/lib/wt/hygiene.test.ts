@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gitIn, makeTestEnv } from "./test-support.ts";
+import { reviewFolder } from "./worktree.ts";
 
 const root = resolve(import.meta.dirname, "..", "..", "..");
 
@@ -322,7 +323,7 @@ test("local landing checks saved feedback and returns to the wait step when land
   const land = skill.slice(skill.indexOf("## 4. Land"), skill.indexOf("## 5."));
   const verify = land.lastIndexOf("RECENSE_HARNESS=all pnpm gate");
   const tracked = land.indexOf("3. Run `git -C <top> ls-files -- .wt`");
-  const check = land.indexOf("check the folder and its entries");
+  const check = land.indexOf("check the review folder `<main>/.wt/reviews/<branch>` and its entries");
   const saved = land.indexOf("List saved results");
   const command = land.indexOf("<main>/bin/wt land");
   assert.ok(verify >= 0 && verify < tracked && tracked < check && check < saved && saved < command);
@@ -354,11 +355,35 @@ test("PR finalization waits again for a pending owner answer and the lifecycle s
   }
 });
 
+test("the lifecycle hand-offs give recense prepare one review folder outside the worktree", () => {
+  const folderTemplate = "<main>/.wt/reviews/<branch>";
+  for (const name of ["e-pr-finalize", "e-merge-local", "e-pr-merge"]) {
+    const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
+    assert.ok(skill.includes(`\`${folderTemplate}\``), name);
+    assert.doesNotMatch(skill, /\.wt\/review(?![\w-])/, name);
+    if (name !== "e-pr-merge") assert.ok(skill.includes("`mkdir -p -m 700 <main>/.wt/reviews/<branch>`"), name);
+    if (name !== "e-pr-finalize") assert.match(skill, /removes the worktree and its review\s+folder/, name);
+  }
+  const mainRoot = join(root, "example");
+  const repo = {
+    mainRoot,
+    commonDir: join(mainRoot, ".git"),
+    worktreesDir: join(mainRoot, ".claude", "worktrees"),
+    callerTop: mainRoot,
+    callerBranch: "main",
+  };
+  const branch = "feat-a";
+  assert.equal(reviewFolder(repo, branch), join(mainRoot, ".wt", "reviews", branch));
+  const slashedBranch = "fix/inbox";
+  const expected = folderTemplate.replace("<main>", mainRoot).replace("<branch>", slashedBranch);
+  assert.equal(reviewFolder(repo, slashedBranch), expected);
+});
+
 test("the .wt checks run git on the worktree top, also from a subfolder", () => {
   const CHECK = "`git -C <top> ls-files -- .wt`";
   const pinnedSites: Record<string, RegExp[]> = {
     "e-merge-local": [
-      /`git -C <top> ls-files -- \.wt` must succeed and print nothing: the review folder holds local\n\s*feedback files\./,
+      /`git -C <top> ls-files -- \.wt` must succeed and print nothing: `\.wt` holds the worktree's\n\s*private state\./,
       /^3\. Run `git -C <top> ls-files -- \.wt`\. Step 4\.1 may have rebased the worktree onto a new base\.\n {3}The command must succeed and print nothing\./m,
     ],
     "e-pr-merge": [

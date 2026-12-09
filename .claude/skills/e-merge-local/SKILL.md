@@ -35,8 +35,8 @@ local `main` as one signed commit. The owner pushes `main` later.
    session runs in a worktree under `<main>/.claude/worktrees/`, and the tree is clean. When
    `.wt/worktree.json` names an issue, stop: issue branches land only through a PR (`/e-pr`).
    If `.wt/worktree.json` has `findings`, stop. A findings bundle lands only through a PR. Use `/e-pr`.
-   `git -C <top> ls-files -- .wt` must succeed and print nothing: the review folder holds local
-   feedback files.
+   `git -C <top> ls-files -- .wt` must succeed and print nothing: `.wt` holds the worktree's
+   private state.
 2. `RECENSE_HARNESS=all pnpm gate` must be green at exactly this HEAD: a local landing has no CI,
    so its gate runs every harness file (`.claude/rules/gates.md`). It returns at once when
    `.wt/gate.json` holds a green run of this tree.
@@ -44,13 +44,15 @@ local `main` as one signed commit. The owner pushes `main` later.
 
 ## 2. Publish the review
 
-1. Make the review folder `<top>/.wt/review` with `mkdir -p -m 700 <top>/.wt/review`, written out
-   literally. It is per worktree and gitignored, and only this worktree's session writes it.
+1. Make the review folder `<main>/.wt/reviews/<branch>`, where `<branch>` is this branch, with
+   `mkdir -p -m 700 <main>/.wt/reviews/<branch>`, written out literally. It lies outside the
+   worktree and its git folders, as `recense prepare` requires, and survives a reboot. Only this
+   worktree's session writes it, and `bin/wt cleanup` removes it with the worktree.
 2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target `main`,
    with `head` set to the full commit hash from step 1 and `base` the merge-base with `main`. Tell it
-   to use `<top>/.wt/review` as the review folder, in place of a new temporary one. It returns the
-   review id, the revision, the URL, the literal review folder, the directory it published from and
-   the wait command.
+   to use `<main>/.wt/reviews/<branch>` as the review folder, in place of a new temporary one. It
+   returns the review id, the revision, the URL, the literal review folder, the directory it
+   published from and the wait command.
 3. The subagent set `decisions` to `null`. When this session holds the owner's request first-hand,
    write `decisions` and `needsYou` into `review.json` in that folder as `/e-pr-finalize` step 8.4
    says, then run the republish command from the directory it named. Otherwise leave it `null`.
@@ -101,7 +103,8 @@ restate them here.
    The command must succeed and print nothing.
    Otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
    Write the subject to `<top>/.wt/land-subject.txt` with the Write tool.
-   Before landing, check the folder and its entries as `recense-feedback` says under "Read the hand-off".
+   Before landing, check the review folder `<main>/.wt/reviews/<branch>` and its entries as
+   `recense-feedback` says under "Read the hand-off".
    List saved results as it says and handle any unhandled `go` as in step 3 before landing.
    If a check fails, report the failure and stop.
    For the approved head, run
@@ -125,6 +128,6 @@ owner pushes `main`. Include the `note:` line if present.
 Tell the owner to run `node '<main>/scripts/check-public.ts' --push main` in the
 main checkout first: it checks the history of `main` that `origin` does not have yet, not tags or
 other branches. Then, as the very last call, run
-`<main>/bin/wt cleanup --close-workspace <branch>`. It removes the worktree and closes the workspace,
-which ends this session. If its safety check fails, leave everything, run `<main>/bin/wt notify blocked`,
-and name the failed check.
+`<main>/bin/wt cleanup --close-workspace <branch>`. It removes the worktree and its review folder
+and closes the workspace, which ends this session. If its safety check fails, leave everything,
+run `<main>/bin/wt notify blocked`, and name the failed check.

@@ -126,7 +126,7 @@ Run this procedure only in the PR's worktree.
 A main-checkout run never takes or saves feedback.
 Run `git -C <top> ls-files -- .wt` before reading or saving feedback.
 It must succeed and print nothing.
-Use `<top>/.wt/review` as `<folder>`.
+Use `<main>/.wt/reviews/<branch>` as `<folder>`, where `<branch>` is `headRefName` from step 1.
 Apply the folder and entry checks from `recense-feedback` ("Read the hand-off").
 If any check fails, run `<main>/bin/wt notify blocked`, report which check failed, and stop.
 
@@ -341,7 +341,8 @@ For an owner-run command, keep the worktree unless its visible output shows exit
 4. Only when step 7 permits cleanup and this session runs in the PR's own worktree (the
    top level is under `<main>/.claude/worktrees/` and the branch is the PR's head branch), run
    `<main>/bin/wt cleanup --close-workspace <headRefName>` as the very last call. It checks that the
-   work is safe to remove, removes the worktree and closes the workspace, which ends this session.
+   work is safe to remove, removes the worktree and its review folder and closes the workspace,
+   which ends this session.
 5. When the cleanup safety check fails, leave everything as it is, run `<main>/bin/wt notify blocked`, and
    name the check that failed.
 
