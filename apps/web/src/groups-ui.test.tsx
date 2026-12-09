@@ -1,4 +1,4 @@
-import { type InboxGroup, InboxItem } from "@recense/contract";
+import { BUILT_IN_VIEWS, type InboxGroup, InboxItem } from "@recense/contract";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -56,6 +56,7 @@ beforeEach(() => {
   );
   fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = String(input);
+    if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
     if (init?.method === "PATCH") {
       const body = JSON.parse(String(init.body));
       groups = groups.map((group) => (path.endsWith(group.id) ? { ...group, name: body.name } : group));

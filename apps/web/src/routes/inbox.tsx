@@ -31,6 +31,13 @@ import { jumpCommands } from "../lib/shortcuts.ts";
 import { useJumpShortcuts, useShortcut, useShortcutKeys } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
+function attentionSummary(items: InboxItem[]) {
+  const attention = items.filter(needsAttention).length;
+  const origins = [...new Set(items.map((item) => item.origin.id))];
+  const needsYou = attention ? `${attention} ${plural(attention, "needs", "need")} you` : "Nothing needs you";
+  return `${needsYou} · ${origins.length} ${plural(origins.length, "machine")}`;
+}
+
 export function Inbox({
   surface,
   compact = false,
@@ -148,7 +155,7 @@ export function Inbox({
       setViewMenu("all");
       return true;
     },
-    { enabled: state.views.length > 0, priority: 10 },
+    { enabled: state.views?.length !== 0, priority: 10 },
   );
   useShortcut(
     "inbox.search",
@@ -162,8 +169,7 @@ export function Inbox({
   const highlighted = useInboxArrivals(items);
   const Heading = compact ? "h3" : "h2";
   const viewItems = builtIn ? (matches ? items.filter(matches) : items) : saved.rows;
-  const attention = viewItems.filter(needsAttention).length;
-  const origins = [...new Set(viewItems.map((item) => item.origin.id))];
+  const partialTotal = saved.hasMore ? saved.query.data?.pages[0]?.total : undefined;
   const results = builtIn ? query : saved.query;
   const viewProblem = !view
     ? "This view is unavailable."
@@ -172,9 +178,8 @@ export function Inbox({
       : saved.missingTag
         ? "A tag used by this view was deleted."
         : null;
-  const viewsKnown = state.viewsQuery.data !== undefined && !state.viewsQuery.isPlaceholderData;
-  const loadingViews = !view && !viewsKnown && !state.viewsQuery.isError;
-  const failedViews = !view && !viewsKnown && state.viewsQuery.isError;
+  const loadingViews = !view && !state.views && !state.viewsQuery.isError;
+  const failedViews = !view && !state.views && state.viewsQuery.isError;
   const emptyView =
     view &&
     results.isSuccess &&
@@ -212,8 +217,9 @@ export function Inbox({
             <h1 className="text-24 font-semibold leading-(--lh-tight) tracking-(--tracking-tight)">Inbox</h1>
             {!viewProblem && results.data && (
               <p className="mt-1 text-14 text-fg-3">
-                {attention ? `${attention} ${plural(attention, "needs", "need")} you` : "Nothing needs you"} ·{" "}
-                {origins.length} {plural(origins.length, "machine")}
+                {partialTotal === undefined
+                  ? attentionSummary(viewItems)
+                  : `${partialTotal} ${plural(partialTotal, "item")}`}
               </p>
             )}
           </div>
@@ -221,7 +227,7 @@ export function Inbox({
       <div className={compact ? "px-2.5 pb-2" : "mb-3"}>
         <InboxViewField
           state={
-            viewMenu === "others" ? { ...state, views: state.views.filter(({ key }) => key !== state.viewKey) } : state
+            viewMenu === "others" ? { ...state, views: state.views?.filter(({ key }) => key !== state.viewKey) } : state
           }
           open={viewMenu !== null}
           onOpenChange={(open) => setViewMenu(open ? "all" : null)}

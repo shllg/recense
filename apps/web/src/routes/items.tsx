@@ -8,13 +8,21 @@ import {
   isRunnableDefinition,
   LIMITS,
 } from "@recense/contract";
-import { hashKey, type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  type QueryClient,
+  useInfiniteQuery,
+  useIsMutating,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
 import { itemsQuery } from "../api/items.ts";
-import { inboxQuery, tagsQuery, viewsQuery } from "../api/queries.ts";
+import { viewUpdateKey } from "../api/mutations.ts";
+import { inboxQuery, knownViews, tagsQuery, viewsQuery } from "../api/queries.ts";
 import { ReviewRow } from "../components/inbox/ReviewRow.tsx";
 import { RowMenuProvider } from "../components/inbox/RowMenu.tsx";
 import { ItemFilters } from "../components/items/ItemFilters.tsx";
@@ -90,16 +98,16 @@ function ItemList({
   search,
   href,
   revision,
-  ...viewProps
+  view,
+  views,
 }: {
   view: ItemView;
-  preferencesReady: boolean;
+  views: ItemView[] | undefined;
   definition: ItemQueryDefinition;
   search?: string;
   href: string;
   revision?: number;
 }) {
-  const { view } = viewProps;
   const client = useQueryClient();
   const options = itemsQuery(definition, search);
   const { queryKey } = options;
@@ -215,19 +223,20 @@ function ItemList({
   };
   const stored = hashKey([view.definition]);
   const dirty = revision !== undefined && hashKey([definition]) !== stored;
+  const updating = useIsMutating({ mutationKey: viewUpdateKey(view.key) });
   useEffect(() => {
-    if (revision !== undefined && !dirty) {
-      void navigate({ search: true, hash: "", replace: true, resetScroll: false });
-    }
-  }, [dirty, navigate, revision]);
+    if (revision === undefined || dirty || updating) return;
+    // The mutation can finish before the query observer renders the replacement definition.
+    if (
+      client.getQueryData(viewsQuery().queryKey)?.views !== views ||
+      client.isMutating({ mutationKey: viewUpdateKey(view.key) })
+    )
+      return;
+    void navigate({ search: true, hash: "", replace: true, resetScroll: false });
+  }, [client, dirty, navigate, revision, updating, view.key, views]);
   function change(next: ItemQueryDefinition, clearSearch = false) {
-    // Returning to the saved definition also restores live updates from other devices.
-    const hash =
-      !view.builtIn && hashKey([next]) === stored
-        ? ""
-        : encodeItemFilters(next, revision ?? view.revision ?? undefined);
     return navigate({
-      hash,
+      hash: encodeItemFilters(next, revision ?? view.revision ?? undefined),
       search: { items: view.builtIn ? undefined : view.key, search: clearSearch ? undefined : search },
       replace: true,
       resetScroll: false,
@@ -250,7 +259,12 @@ function ItemList({
   };
   return (
     <>
-      <ItemsViewHeading key={view.key} {...viewProps} editor={{ definition, choices, revision, dirty }} />
+      <ItemsViewHeading
+        key={view.key}
+        view={view}
+        preferencesReady={views !== undefined}
+        editor={{ definition, choices, revision, dirty }}
+      />
       {broken ? (
         <BrokenLink />
       ) : (
@@ -384,12 +398,12 @@ function ItemsContent() {
   // The key and its draft must come from the same history entry, including during Back.
   const { items, search } = validateItemsSearch(location.search);
   const query = useQuery(viewsQuery());
-  const views = query.data?.views ?? BUILT_IN_VIEWS;
-  const view = views.find(({ key }) => key === (items ?? "all"));
+  const views = knownViews(query);
+  const view = (views ?? BUILT_IN_VIEWS).find(({ key }) => key === (items ?? "all"));
   const draft = decodeItemFilters(location.hash);
   const term = ItemQueryRequest.shape.search.safeParse(search);
-  const preferencesReady = query.data !== undefined && !query.isPlaceholderData;
-  const allView = views.find(({ key }) => key === "all") ?? BUILT_IN_VIEWS[0];
+  const preferencesReady = views !== undefined;
+  const allView = views?.find(({ key }) => key === "all") ?? BUILT_IN_VIEWS[0];
   const headingView = view && (!location.hash || !view.builtIn) ? view : allView;
   const viewProps = { view: headingView, preferencesReady };
   const [lastView, setLastView] = useState(view && { key: view.key, name: view.name });
@@ -423,7 +437,8 @@ function ItemsContent() {
     return (
       <ItemList
         key={location.state.__TSR_index}
-        {...viewProps}
+        view={headingView}
+        views={views}
         definition={draft?.definition ?? view.definition}
         revision={draft?.revision}
         search={term.data}
@@ -444,7 +459,7 @@ function ItemsContent() {
       ) : (
         <ItemsViewHeading key={headingView.key} {...viewProps} />
       )}
-      {unavailable ? <UnavailableView views={views} currentKey={items} message={unavailable} /> : problem}
+      {unavailable ? <UnavailableView views={views ?? []} currentKey={items} message={unavailable} /> : problem}
     </>
   );
 }

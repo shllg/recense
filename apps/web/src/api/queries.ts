@@ -13,7 +13,7 @@ import {
   TagList,
   ThemeList,
 } from "@recense/contract";
-import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, queryOptions, type UseQueryResult } from "@tanstack/react-query";
 import { viewedState } from "../lib/viewed-state.ts";
 import { get } from "./client.ts";
 
@@ -61,6 +61,9 @@ export const viewsQuery = () =>
     queryFn: ({ signal }) => get("/api/v1/views", ItemViewList, signal),
     placeholderData: { views: [...BUILT_IN_VIEWS] },
   });
+export const knownViews = (query: UseQueryResult<ItemViewList>) =>
+  query.isPlaceholderData ? undefined : query.data?.views;
+
 export const tagsQuery = () =>
   queryOptions({ queryKey: ["tags"], queryFn: ({ signal }) => get("/api/v1/tags", TagList, signal) });
 export const themesQuery = () =>

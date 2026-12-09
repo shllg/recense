@@ -7,7 +7,7 @@ import { ApiError } from "../../api/client.ts";
 import { isMissingView, useChangeViewPreference, useUpdateView } from "../../api/mutations.ts";
 import { decodeItemFilters, type FilterChoices } from "../../lib/item-filters.ts";
 import { useLayout } from "../../lib/layout.ts";
-import { recordOwnViewSave, resolveViewRevision } from "../../lib/own-view-saves.ts";
+import { resolveViewRevision } from "../../lib/own-view-saves.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
 import { Menu, type MenuItem } from "../ui/Menu.tsx";
@@ -39,7 +39,7 @@ export function ItemsViewHeading({
   const router = useRouter();
   const client = useQueryClient();
   const preferences = useChangeViewPreference();
-  const save = useUpdateView();
+  const save = useUpdateView(view?.key);
   const { isError, reset } = save;
   useEffect(() => {
     if (!canSave && isError) reset();
@@ -82,19 +82,20 @@ export function ItemsViewHeading({
   if (view) {
     if (!view.builtIn) menu.push(dialogItem("Rename view…", "rename"));
     if (isRunnableDefinition(view.definition)) menu.push(dialogItem("Duplicate view…", "duplicate"));
-    menu.push({
-      label: view.hidden ? "Show in inbox" : "Hide from inbox",
-      disabled: !preferencesReady || preferences.isPending,
-      onSelect: () =>
-        preferences.mutate(
-          { key: view.key, hidden: !view.hidden },
-          {
-            onError: (error) => {
-              if (!isMissingView(error)) toast.show({ tone: "danger", title: "Could not change views." });
+    if (preferencesReady)
+      menu.push({
+        label: view.hidden ? "Show in inbox" : "Hide from inbox",
+        disabled: preferences.isPending,
+        onSelect: () =>
+          preferences.mutate(
+            { key: view.key, hidden: !view.hidden },
+            {
+              onError: (error) => {
+                if (!isMissingView(error)) toast.show({ tone: "danger", title: "Could not change views." });
+              },
             },
-          },
-        ),
-    });
+          ),
+      });
     if (!view.builtIn) menu.push(dialogItem("Delete view…", "delete"));
   }
 
@@ -102,11 +103,8 @@ export function ItemsViewHeading({
   async function saveDraft() {
     if (!view || !editor?.revision || !canSave || save.isPending) return;
     const revision = resolveViewRevision(view.key, editor.revision);
-    const saved = await save
-      .mutateAsync({ id: view.key, definition: editor.definition, revision })
-      .catch(() => undefined); // The mutation error is shown beside the draft.
+    const saved = await save.mutateAsync({ definition: editor.definition, revision }).catch(() => undefined); // The mutation error is shown beside the draft.
     if (!saved || saved.revision === null) return;
-    recordOwnViewSave(view.key, revision, saved.revision);
     const location = router.state.location;
     if (location.pathname !== "/items" || location.search.items !== view.key) return;
     const draft = decodeItemFilters(location.hash);

@@ -9,7 +9,7 @@ import { ViewNameDialog } from "./SaveViewDialog.tsx";
 type Props = Pick<DialogProps, "origin" | "returnFocus"> & { view: ItemView; onClose: () => void };
 
 export function RenameViewDialog({ view, onClose, ...props }: Props) {
-  const rename = useUpdateView();
+  const rename = useUpdateView(view.key);
   return (
     <ViewNameDialog
       {...props}
@@ -20,7 +20,7 @@ export function RenameViewDialog({ view, onClose, ...props }: Props) {
       onClose={onClose}
       onSubmit={async (name) => {
         try {
-          await rename.mutateAsync({ id: view.key, name });
+          await rename.mutateAsync({ name });
           onClose();
         } catch (error) {
           // The refreshed list dismisses the dialog and restores focus when its row is gone.

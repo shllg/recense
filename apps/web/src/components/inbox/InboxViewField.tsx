@@ -9,7 +9,7 @@ import { useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Button, type ButtonProps } from "../ui/Button.tsx";
 import { FieldMessage } from "../ui/field.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
-import { Menu } from "../ui/Menu.tsx";
+import { Menu, type MenuItem } from "../ui/Menu.tsx";
 import { RadioGroup } from "../ui/RadioGroup.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { TextField } from "../ui/TextField.tsx";
@@ -26,7 +26,7 @@ function ViewButton({ hint, children, ...props }: ButtonProps & { hint?: string 
 }
 
 export function InboxViewField({
-  state: { view, viewKey, views, filter, search, updateView },
+  state: { view, viewKey, views, viewsQuery, filter, search, updateView },
   open,
   onOpenChange,
   onOpenItems,
@@ -52,11 +52,30 @@ export function InboxViewField({
       <bdi>{name}</bdi>
     </ViewButton>
   );
-  const options = views.filter((view) => !view.hidden).map(({ key, name }) => ({ value: key, label: name }));
+  const options = views?.filter((view) => !view.hidden).map(({ key, name }) => ({ value: key, label: name }));
+  const status = !options && (
+    <p role={viewsQuery.isError ? "alert" : "status"} className="px-2.5 py-2 text-13 text-fg-2">
+      {viewsQuery.isError ? "Could not load views." : "Loading views…"}
+    </p>
+  );
+  const retry = !options && viewsQuery.isError ? () => void viewsQuery.refetch() : undefined;
   const choose = (viewKey: string) => {
     updateView({ viewKey, filter: "" });
     onOpenChange(false);
   };
+  const viewItems: MenuItem[] = [];
+  if (options) {
+    viewItems.push({
+      radioGroup: {
+        label: "Views",
+        value: viewKey,
+        items: options.map(({ value, label }) => ({ value, label: <bdi className="min-w-0 truncate">{label}</bdi> })),
+        onValueChange: choose,
+      },
+    });
+  } else if (retry) {
+    viewItems.push({ label: "Retry", keepOpen: true, onSelect: retry });
+  }
   const errorId = useId();
   const itemsLink = { to: "/items", search: { items: viewKey, search: search.data }, onClick: onOpenItems } as const;
 
@@ -78,14 +97,18 @@ export function InboxViewField({
       >
         {phone ? (
           <Sheet side="bottom" title="Switch view" open={open} onOpenChange={onOpenChange} trigger={trigger}>
-            <RadioGroup
-              variant="plain"
-              label="Views"
-              className="[&>legend]:sr-only [&>label]:min-h-[44px] [&>label]:items-center [&>label]:wrap-anywhere"
-              options={options}
-              value={viewKey}
-              onSelect={choose}
-            />
+            {status}
+            {retry && <Button onClick={retry}>Retry</Button>}
+            {options && (
+              <RadioGroup
+                variant="plain"
+                label="Views"
+                className="[&>legend]:sr-only [&>label]:min-h-[44px] [&>label]:items-center [&>label]:wrap-anywhere"
+                options={options}
+                value={viewKey}
+                onSelect={choose}
+              />
+            )}
             <div className="space-y-1 border-t border-line-1 pt-3">
               {links.map(({ label, icon, props }) => (
                 <Button
@@ -110,17 +133,7 @@ export function InboxViewField({
             open={open}
             onOpenChange={onOpenChange}
             items={[
-              {
-                radioGroup: {
-                  label: "Views",
-                  value: viewKey,
-                  items: options.map(({ value, label }) => ({
-                    value,
-                    label: <bdi className="min-w-0 truncate">{label}</bdi>,
-                  })),
-                  onValueChange: choose,
-                },
-              },
+              ...viewItems,
               { separator: true },
               ...links.map(({ label, icon, props }) => ({
                 label,
@@ -133,7 +146,9 @@ export function InboxViewField({
                 ),
               })),
             ]}
-          />
+          >
+            {status}
+          </Menu>
         )}
         <TextField
           ref={inputRef}

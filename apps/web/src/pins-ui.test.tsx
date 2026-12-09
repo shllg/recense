@@ -1,4 +1,5 @@
 import {
+  BUILT_IN_VIEWS,
   InboxItem,
   KeysSetting,
   placePin,
@@ -85,6 +86,7 @@ beforeEach(() => {
   }));
   fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const path = String(input);
+    if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
     if (path === "/api/v1/session") return new Response(null, { status: 204 });
     if (path === "/api/v1/settings") return Response.json(defaultSettings());
     if (init?.method === "PUT" && path.endsWith("/pin/place")) {

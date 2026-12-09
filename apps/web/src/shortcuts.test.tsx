@@ -129,6 +129,7 @@ beforeEach(() => {
     return this.classList.contains("em-diff-pane") ? new DOMRect(0, 0, 900, 600) : new DOMRect();
   });
   fetcher = vi.fn(async (path, init) => {
+    if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
     if (path === "/api/v1/session") return new Response(null, { status: 204 });
     if (path === "/api/v1/settings") {
       if (init?.method === "PATCH") {

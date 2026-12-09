@@ -17,7 +17,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { itemsQuery } from "../api/items.ts";
-import { tagsQuery, viewsQuery } from "../api/queries.ts";
+import { knownViews, tagsQuery, viewsQuery } from "../api/queries.ts";
 import { matchesItemQuery, referencesTag } from "./item-views.ts";
 import { useItemPagination } from "./use-item-pagination.ts";
 import { useWakeTimer } from "./wake-timer.ts";
@@ -101,8 +101,8 @@ export function useInboxView() {
   const state = useSyncExternalStore(store.subscribe, store.snapshot);
   useLayoutEffect(() => store.syncStoredView(), [store]);
   const query = useQuery(viewsQuery());
-  const views: readonly ItemView[] = query.data?.views ?? BUILT_IN_VIEWS;
-  const view = views.find(({ key }) => key === state.viewKey);
+  const views = knownViews(query);
+  const view = (views ?? BUILT_IN_VIEWS).find(({ key }) => key === state.viewKey);
   const definition = view?.definition;
   const matches =
     view?.builtIn && view.key !== "all" && definition && isRunnableDefinition(definition)
@@ -152,7 +152,7 @@ export function useSavedInboxItems(view: ItemView | undefined, search?: string) 
   const pages = definition && !missingTag ? query.data?.pages : undefined;
   const missing = pages?.some((page) => page.missing);
   const rows = !missing && pages ? pages.flatMap((page) => page.items) : [];
-  useWakeTimer([pages?.[0]?.wakeAt], () => void query.refetch());
+  useWakeTimer([pages?.[0]?.wakeAt], () => void query.refetch({ cancelRefetch: false }));
   return { rows, missingTag, query, loadMore, hasMore: !missing && !missingTag && !!definition && query.hasNextPage };
 }
 
