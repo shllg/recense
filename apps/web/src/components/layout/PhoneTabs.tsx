@@ -53,26 +53,28 @@ export function PhoneTabs({
                 : "text-fg-3",
             )}
           >
-            <span className="relative flex flex-col items-center gap-[3px]">
-              <Icon icon={tab.icon} size={18} />
-              <span>{tab.id === "files" ? `Files ${viewedCount}/${filesCount}` : tab.label}</span>
-              {tab.id === "comments" && count && (
-                <>
+            <span className="relative flex w-full flex-col items-center gap-[3px]">
+              {tab.id === "comments" && count ? (
+                <span className="grid w-full grid-cols-[1fr_auto_1fr] items-start">
+                  {/* The side columns keep the icon centred until a wide count pushes it left. */}
+                  <Icon icon={tab.icon} size={18} className="col-start-2" />
                   <Tooltip content={count.description}>
-                    {/* Grow right up to 34px, then shift left by the excess width. */}
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "absolute -top-1.5 left-[calc(50%+3px)] inline-grid h-[15px] min-w-[15px] translate-x-[min(0px,calc(34px-100%))] place-items-center rounded-full px-1 text-[9.5px] font-semibold leading-none whitespace-nowrap tabular-nums [word-spacing:-0.2em]",
+                        "col-start-3 -mt-1.5 ml-0.5 inline-grid h-[15px] min-w-[15px] place-items-center justify-self-start rounded-full px-1 text-[9.5px] font-semibold leading-none whitespace-nowrap tabular-nums [word-spacing:-0.2em]",
                         threadCounts && threadCounts.unsent > 0 ? "bg-accent text-accent-fg" : "bg-active text-fg-2",
                       )}
                     >
                       {count.text}
                     </span>
                   </Tooltip>
-                  <span className="sr-only"> {count.description}</span>
-                </>
+                </span>
+              ) : (
+                <Icon icon={tab.icon} size={18} />
               )}
+              <span>{tab.id === "files" ? `Files ${viewedCount}/${filesCount}` : tab.label}</span>
+              {tab.id === "comments" && count && <span className="sr-only"> {count.description}</span>}
             </span>
           </Link>
         ))}
