@@ -35,8 +35,8 @@ local `main` as one signed commit. The owner pushes `main` later.
    session runs in a worktree under `<main>/.claude/worktrees/`, and the tree is clean. When
    `.wt/worktree.json` names an issue, stop: issue branches land only through a PR (`/e-pr`).
    If `.wt/worktree.json` has `findings`, stop. A findings bundle lands only through a PR. Use `/e-pr`.
-   `git -C <top> ls-files -- .wt` must succeed and print nothing: `.wt` holds the worktree's
-   private state.
+   `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt` must succeed and print
+   nothing: `.wt` holds the worktree's private state, and `<main>/.wt` holds the review folder.
 2. `RECENSE_HARNESS=all pnpm gate` must be green at exactly this HEAD: a local landing has no CI,
    so its gate runs every harness file (`.claude/rules/gates.md`). It returns at once when
    `.wt/gate.json` holds a green run of this tree.
@@ -48,6 +48,9 @@ local `main` as one signed commit. The owner pushes `main` later.
    `mkdir -p -m 700 <main>/.wt/reviews/<branch>`, written out literally. It lies outside the
    worktree and its git folders, as `recense prepare` requires, and survives a reboot. Only this
    worktree's session writes it, and `bin/wt cleanup` removes it with the worktree.
+   Then run `realpath -e <main>` and `realpath -e <main>/.wt/reviews/<branch>`: the second must
+   print the first followed by `/.wt/reviews/<branch>`. Otherwise a symlink lies on the way: run
+   `<main>/bin/wt notify blocked`, report it and stop.
 2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target `main`,
    with `head` set to the full commit hash from step 1 and `base` the merge-base with `main`. Tell it
    to use `<main>/.wt/reviews/<branch>` as the review folder, in place of a new temporary one. It
@@ -99,8 +102,8 @@ restate them here.
 2. Write `<top>/.wt/land-body.md`. The subject is a Conventional Commits line of at most 72
    characters. The body has `## Summary` with one to three bullets, then every distinct `Sync:`
    trailer from the branch's commits. No attribution.
-3. Run `git -C <top> ls-files -- .wt`. Step 4.1 may have rebased the worktree onto a new base.
-   The command must succeed and print nothing.
+3. Run `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt`. Step 4.1 may have
+   rebased the worktree onto a new base. Each command must succeed and print nothing.
    Otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
    Write the subject to `<top>/.wt/land-subject.txt` with the Write tool.
    Before landing, check the review folder `<main>/.wt/reviews/<branch>` and its entries as

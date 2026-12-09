@@ -361,7 +361,14 @@ test("the lifecycle hand-offs give recense prepare one review folder outside the
     const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
     assert.ok(skill.includes(`\`${folderTemplate}\``), name);
     assert.doesNotMatch(skill, /\.wt\/review(?![\w-])/, name);
-    if (name !== "e-pr-merge") assert.ok(skill.includes("`mkdir -p -m 700 <main>/.wt/reviews/<branch>`"), name);
+    if (name !== "e-pr-merge") {
+      assert.ok(skill.includes("`mkdir -p -m 700 <main>/.wt/reviews/<branch>`"), name);
+      assert.match(
+        skill,
+        /Then run `realpath -e <main>` and `realpath -e <main>\/\.wt\/reviews\/<branch>`: the second must\s+print the first followed by `\/\.wt\/reviews\/<branch>`\. Otherwise a symlink lies on the way: run\s+`<main>\/bin\/wt notify blocked`, report it and stop\./,
+        name,
+      );
+    }
     if (name !== "e-pr-finalize") assert.match(skill, /removes the worktree and its review\s+folder/, name);
   }
   const mainRoot = join(root, "example");
@@ -381,30 +388,31 @@ test("the lifecycle hand-offs give recense prepare one review folder outside the
 
 test("the .wt checks run git on the worktree top, also from a subfolder", () => {
   const CHECK = "`git -C <top> ls-files -- .wt`";
+  const pair = `${CHECK} and \`git -C <main> ls-files -- .wt\``;
   const pinnedSites: Record<string, RegExp[]> = {
     "e-merge-local": [
-      /`git -C <top> ls-files -- \.wt` must succeed and print nothing: `\.wt` holds the worktree's\n\s*private state\./,
-      /^3\. Run `git -C <top> ls-files -- \.wt`\. Step 4\.1 may have rebased the worktree onto a new base\.\n {3}The command must succeed and print nothing\./m,
+      /`git -C <top> ls-files -- \.wt` and `git -C <main> ls-files -- \.wt` must succeed and print\s+nothing: `\.wt` holds the worktree's private state, and `<main>\/\.wt` holds the review folder\./,
+      /^3\. Run `git -C <top> ls-files -- \.wt` and `git -C <main> ls-files -- \.wt`\. Step 4\.1 may have\s+rebased the worktree onto a new base\. Each command must succeed and print nothing\./m,
     ],
     "e-pr-merge": [
-      /^Run `git -C <top> ls-files -- \.wt` before reading or saving feedback\.\nIt must succeed and print nothing\./m,
+      /^Run `git -C <top> ls-files -- \.wt` and `git -C <main> ls-files -- \.wt` before reading or saving feedback\.\nEach must succeed and print nothing\./m,
     ],
   };
-  let totalChecks = 0;
+  let totalPairs = 0;
   for (const name of SKILLS) {
     const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
     const mentions = skill.split("ls-files").length - 1;
-    const checks = skill.split(CHECK).length - 1;
+    const pairs = skill.split(pair).length - 1;
     const sites = pinnedSites[name] ?? [];
-    assert.equal(mentions, checks, `${name}: every ls-files mention in a lifecycle skill must be the pinned .wt check`);
-    assert.equal(checks, sites.length, name);
+    assert.equal(mentions, 2 * pairs, `${name}: each .wt check must check both the worktree and the main checkout`);
+    assert.equal(pairs, sites.length, name);
     for (const site of sites) assert.match(skill, site, name);
     if (sites.length > 0) {
       assert.ok(skill.includes("`<top>` is `git rev-parse --show-toplevel`"), name);
     }
-    totalChecks += checks;
+    totalPairs += pairs;
   }
-  assert.equal(totalChecks, 3);
+  assert.equal(totalPairs, 3);
 
   const env = makeTestEnv({ ports: false });
   try {

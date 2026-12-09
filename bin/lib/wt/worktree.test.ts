@@ -3,6 +3,7 @@ import {
   appendFileSync,
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -82,6 +83,21 @@ test("setup creates worktree, port and RECENSE_HOME", () =>
     assert.equal(r.port, P0);
     assert.equal(gitIn(r.path, "symbolic-ref", "--short", "HEAD"), "feat-a");
     assert.equal(gitIn(r.path, "rev-parse", "HEAD"), gitIn(fx.main, "rev-parse", "origin/main"));
+  }));
+
+test("setup clears a leftover review and preserves the current review when setup is refused", () =>
+  scenario({}, ({ repo }) => {
+    const folder = reviewFolder(repo, "feat-a");
+    const manifest = join(folder, "review.json");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(manifest, '{"revision":1}\n');
+    newWorktree(repo, "feat-a");
+    assert.equal(existsSync(manifest), false);
+
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(manifest, '{"revision":2}\n');
+    expectCode(() => newWorktree(repo, "feat-a"), 3);
+    assert.equal(readFileSync(manifest, "utf8"), '{"revision":2}\n');
   }));
 
 test("setup, metadata, list and cleanup treat a numbered non-issue branch as a plain branch", () =>
@@ -473,6 +489,55 @@ test("cleanup removes the branch's review folder and keeps another branch's file
     assert.equal(readFileSync(join(other, "x.json"), "utf8"), "{}\n");
   }));
 
+test("cleanup of a stale parent branch preserves the child branch's review", () =>
+  scenario({}, ({ repo, fx }) => {
+    const parent = newWorktree(repo, "fix");
+    gitIn(fx.main, "worktree", "remove", "--force", parent.path);
+    gitIn(fx.main, "branch", "-D", "fix");
+    newWorktree(repo, "fix/inbox");
+    const folder = reviewFolder(repo, "fix");
+    const inbox = reviewFolder(repo, "fix/inbox");
+    mkdirSync(inbox, { recursive: true, mode: 0o700 });
+    writeFileSync(join(folder, "x.json"), "{}\n");
+    writeFileSync(join(inbox, "wait-1.json"), '{"status":"pending"}\n');
+
+    cleanup(repo, { target: "fix", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(join(folder, "x.json")), false);
+    assert.equal(readFileSync(join(inbox, "wait-1.json"), "utf8"), '{"status":"pending"}\n');
+
+    cleanup(repo, { target: "fix/inbox", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(inbox), false);
+    assert.equal(existsSync(folder), false);
+  }));
+
+test("cleanup unlinks a symlink in the review folder's place and preserves its target", () =>
+  scenario({}, ({ repo, fx, env }) => {
+    newWorktree(repo, "feat-a");
+    const target = join(env.root, "elsewhere");
+    mkdirSync(target, { mode: 0o700 });
+    const saved = join(target, "wait-1.json");
+    writeFileSync(saved, "{}\n");
+    const folder = reviewFolder(repo, "feat-a");
+    mkdirSync(join(fx.main, ".wt", "reviews"), { recursive: true, mode: 0o700 });
+    symlinkSync(target, folder, "dir");
+
+    cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false });
+    assert.equal(lstatSync(folder, { throwIfNoEntry: false }), undefined);
+    assert.equal(readFileSync(saved, "utf8"), "{}\n");
+  }));
+
+test("cleanup leaves subdirectories inside a review folder untouched", () =>
+  scenario({}, ({ repo }) => {
+    newWorktree(repo, "feat-a");
+    const sub = join(reviewFolder(repo, "feat-a"), "sub");
+    mkdirSync(sub, { recursive: true, mode: 0o700 });
+    const saved = join(sub, "keep.json");
+    writeFileSync(saved, "{}\n");
+
+    cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false });
+    assert.equal(readFileSync(saved, "utf8"), "{}\n");
+  }));
+
 test("cleanup of a slashed branch removes its review folder and empty parent", () =>
   scenario({}, ({ repo, fx }) => {
     newWorktree(repo, "fix/inbox");
@@ -577,6 +642,28 @@ test("cleanup of a missing worktree drops the registry entry and review folder a
     assert.equal(existsSync(folder), false);
     assert.deepEqual(Object.keys(readRegistry(repo).worktrees), []);
     assert.notEqual(gitIn(fx.main, "branch", "--list", "feat-a"), "");
+  }));
+
+test("gc removes and reports a missing worktree's review folder only when pruning", () =>
+  scenario({}, ({ repo, fx }) => {
+    for (const branch of ["with-review", "without-review"]) {
+      const worktree = newWorktree(repo, branch);
+      gitIn(fx.main, "worktree", "remove", "--force", worktree.path);
+    }
+    const folder = reviewFolder(repo, "with-review");
+    const saved = join(folder, "wait-1.json");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(saved, "{}\n");
+
+    gc(repo, false);
+    assert.equal(readFileSync(saved, "utf8"), "{}\n");
+    const missing = gc(repo, true).items.filter((item) => item.kind === "missing-directory");
+    assert.equal(existsSync(folder), false);
+    assert.equal(
+      missing.find((item) => item.name === "with-review")?.why,
+      "registry entry and review folder removed, branch kept",
+    );
+    assert.equal(missing.find((item) => item.name === "without-review")?.why, "registry entry removed, branch kept");
   }));
 
 test("cleanup --discard needs a terminal, the typed name, and keeps the agent and listener checks", () =>
