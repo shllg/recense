@@ -7,6 +7,7 @@ import {
   jumpRows,
   matchInboxItems,
   sectionOpen,
+  withSearchResults,
 } from "./inbox-list.ts";
 
 import { matchesItemQuery } from "./item-views.ts";
@@ -314,6 +315,24 @@ test("palette only searches the first title limit characters of a branch", () =>
   const outside = item(1, { branch: `${"x".repeat(LIMITS.titleChars)}needle` });
   const inside = item(2, { branch: `${"x".repeat(LIMITS.titleChars - "needle".length)}needle` });
   expect(matchInboxItems([outside, inside], now, "needle").map(({ item }) => item)).toEqual([inside]);
+});
+
+test("search appends unseen rows and keeps the loaded inbox copy", () => {
+  const loaded = item(1, { newestRevision: 3 });
+  const found = item(2);
+  expect(withSearchResults([loaded], [found, item(1)])).toEqual([loaded, found]);
+});
+
+test("palette ranks inbox and search matches together, with older done items last", () => {
+  const loaded = item(1, { title: "Test harness" });
+  const pastCap = item(2, { title: "Harness results" });
+  const old = item(3, { title: "Harness", state: "settled", list: "done", updatedAt: "2025-01-01T00:00:00.000Z" });
+  const matches = matchInboxItems(withSearchResults([loaded], [old, pastCap]), now, "harness");
+  expect(matches.map(({ item, done }) => [item, done])).toEqual([
+    [pastCap, false],
+    [loaded, false],
+    [old, true],
+  ]);
 });
 
 test("palette ranks every active match above Done even when Done scores higher", () => {

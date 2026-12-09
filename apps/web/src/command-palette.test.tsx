@@ -2,6 +2,7 @@ import {
   BUILT_IN_VIEWS,
   type InboxItem,
   KeysSetting,
+  LIMITS,
   type RevisionView,
   type SettingsView,
   SHORTCUT_DEFAULTS,
@@ -95,6 +96,7 @@ let client: QueryClient;
 let settings: SettingsView;
 let revision: RevisionView;
 let inbox: InboxItem[];
+let searchItems: InboxItem[];
 let width: number;
 const mediaQueries = new Set<{ media: string; matches: boolean; events: EventTarget }>();
 function matchesWidth(query: string) {
@@ -122,6 +124,7 @@ beforeEach(() => {
   settings = defaultSettings();
   revision = structuredClone(initialRevision);
   inbox = structuredClone(items);
+  searchItems = [];
   vi.stubGlobal("matchMedia", (query: string) => {
     const media = { matches: matchesWidth(query), media: query, events: new EventTarget() };
     mediaQueries.add(media);
@@ -135,6 +138,8 @@ beforeEach(() => {
   });
   fetcher = vi.fn(async (path, init) => {
     if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
+    if (path.startsWith("/api/v1/items/search?"))
+      return Response.json({ items: searchItems, total: searchItems.length });
     if (path === "/api/v1/session") return new Response(null, { status: 204 });
     if (path === "/api/v1/settings") return Response.json(settings);
     if (path === "/api/v1/devices") return Response.json({ items: [] });
@@ -160,7 +165,7 @@ beforeEach(() => {
     if (path.endsWith("/threads")) return new Response(null, { status: 201 });
     if (path.includes("/revisions/")) return Response.json({ ...revision, seq: Number(path.split("/").at(-1)) });
     const item =
-      inbox.find((item) => path === `/api/v1/reviews/${item.id}`) ??
+      [...inbox, ...searchItems].find((item) => path === `/api/v1/reviews/${item.id}`) ??
       (path === `/api/v1/reviews/${ids[0]}` ? items[0] : undefined);
     if (item)
       return Response.json({
@@ -1236,6 +1241,79 @@ test("Done follows active matches and its higher score determines the item group
     "KeyboardPub · Workshop · main · Done",
   ]);
   expect(selected()).toBe(rows[0]);
+});
+
+test("the palette shows local matches immediately and finds an older done pub after the typing pause", async () => {
+  const archived = inbox.pop() as InboxItem;
+  searchItems = [
+    { ...archived, title: "Quartz", state: "settled", list: "done", updatedAt: "2024-01-01T00:00:00.000Z" },
+  ];
+  inbox[1] = { ...(inbox[1] as InboxItem), title: "Notes on quartz" };
+  mount();
+  await ready();
+  const input = await openPalette();
+  const requests = () =>
+    fetcher.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/v1/items/search"));
+  vi.useFakeTimers();
+  try {
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await advance(150);
+    expect(requests()).toEqual([]);
+    search(input, "qua");
+    await advance(100);
+    search(input, " quartz ");
+    expect(option("Notes on quartz")).toBeTruthy();
+    await advance(149);
+    expect(requests()).toEqual([]);
+    await advance(1);
+    expect(requests()).toEqual(["/api/v1/items/search?q=quartz"]);
+    await advance(1);
+    const found = screen.getByRole("option", { name: /^Quartz.*Done/ });
+    expect(within(screen.getByRole("group", { name: "Reviews and pubs" })).getAllByRole("option")).toEqual([
+      option("Notes on quartz"),
+      found,
+    ]);
+    for (const invalid of [" ", "x".repeat(LIMITS.doneQueryChars + 1), "x ".repeat(LIMITS.doneQueryWords + 1)]) {
+      search(input, invalid);
+      await advance(150);
+    }
+    expect(requests()).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("opens an item beyond the inbox cap at the revision returned by search", async () => {
+  const pastCap = { ...(inbox.pop() as InboxItem), title: "Quartz index", newestRevision: 4 };
+  searchItems = [pastCap];
+  const history = mount();
+  await ready();
+  const input = await openPalette();
+  search(input, "quartz");
+  const found = await screen.findByRole("option", { name: /^Quartz index/ });
+  expect(selected()).toBe(found);
+  press("Enter", {}, input);
+  await waitFor(() => expect(history.location.href).toBe(`/r/${pastCap.id}?rev=4`));
+});
+
+test("local items and commands still work when the server search fails", async () => {
+  inbox[1] = { ...(inbox[1] as InboxItem), title: "Keyboard notes" };
+  mount();
+  await ready();
+  const input = await openPalette();
+  const respond = fetcher.getMockImplementation();
+  if (!respond) throw new Error("Missing fixture response");
+  fetcher.mockImplementation((path, init) =>
+    path.startsWith("/api/v1/items/search?")
+      ? Promise.resolve(new Response(null, { status: 503 }))
+      : respond(path, init),
+  );
+  search(input, "keyboard");
+  await waitFor(() => expect(client.getQueryState(["items", "search", "keyboard"])?.status).toBe("error"));
+  expect(option("Keyboard notes")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(option("Show keyboard shortcuts"));
+  await screen.findByRole("alertdialog", { name: "Keyboard shortcuts" });
 });
 
 test("Done stays outside the truncating metadata when the branch is long", async () => {

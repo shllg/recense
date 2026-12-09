@@ -1,11 +1,11 @@
 import * as Primitive from "@radix-ui/react-dialog";
-import { fuzzyMatch, type InboxItem, itemKind } from "@recense/contract";
-import { useQuery } from "@tanstack/react-query";
+import { fuzzyMatch, type InboxItem, ItemSearchQuery, itemKind } from "@recense/contract";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { inboxQuery, serverNow } from "../api/queries.ts";
-import { matchInboxItems } from "../lib/inbox-list.ts";
+import { inboxQuery, itemSearchQuery, serverNow } from "../api/queries.ts";
+import { matchInboxItems, withSearchResults } from "../lib/inbox-list.ts";
 import {
   type ChangeLevel,
   changeLevelLabels,
@@ -80,6 +80,7 @@ function focusFallback(region: HTMLElement | null) {
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [term, setTerm] = useState("");
   // Null follows the first available result, including results that arrive after opening or typing.
   const [selected, setSelected] = useState<RowKey | null>(null);
   const [node, setNode] = useState<HTMLDivElement | null>(null);
@@ -96,14 +97,34 @@ export function CommandPalette() {
   const rowId = (key: RowKey) => `${id}-${key}`;
   const navigate = useNavigate();
   const { data } = useQuery({ ...inboxQuery(), enabled: open, subscribed: open });
+  useEffect(() => {
+    if (!open || !query.trim()) return;
+    const parsed = ItemSearchQuery.safeParse({ q: query });
+    if (!parsed.success) return;
+    const timer = setTimeout(() => setTerm(parsed.data.q), 150);
+    return () => clearTimeout(timer);
+  }, [open, query]);
+  const search = useQuery({
+    ...itemSearchQuery(term),
+    enabled: open && term !== "",
+    placeholderData: keepPreviousData,
+  });
   const keys = useShortcutKeys();
   const changeLevel = useChangeLevel();
   const runner = useShortcutRunner();
   const available = runner.available();
   // Large inboxes match on each keystroke; selection changes must not repeat that work.
   const matches = useMemo(
-    () => (open ? matchInboxItems(data?.items ?? [], serverNow(data), query, data?.groups) : []),
-    [open, data, query],
+    () =>
+      open
+        ? matchInboxItems(
+            withSearchResults(data?.items ?? [], search.data?.items ?? []),
+            serverNow(data),
+            query,
+            data?.groups,
+          )
+        : [],
+    [open, data, search.data, query],
   );
   const groups = matchingGroups(query, matches);
   const rows = new Map(groups.flatMap((group) => group.rows.map((row) => [row.key, row] as const)));
@@ -113,10 +134,15 @@ export function CommandPalette() {
   const active = selected === null ? (selectable[0] ?? null) : selectable.includes(selected) ? selected : null;
   const activeId = active ? rowId(active) : undefined;
 
-  useShortcut("palette.open", () => {
+  function changeQuery(value: string) {
     armed.current = null;
-    setQuery("");
+    setQuery(value);
+    setTerm("");
     setSelected(null);
+  }
+
+  useShortcut("palette.open", () => {
+    changeQuery("");
     setOpen(true);
     return true;
   });
@@ -199,11 +225,7 @@ export function CommandPalette() {
               autoComplete="off"
               spellCheck={false}
               value={query}
-              onChange={(event) => {
-                armed.current = null;
-                setQuery(event.target.value);
-                setSelected(null);
-              }}
+              onChange={(event) => changeQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key !== "Enter") armed.current = null;

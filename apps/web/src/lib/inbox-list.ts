@@ -119,6 +119,12 @@ export function jumpRows(sections: NavigableSection[], count: number) {
   return openInboxRows(sections).slice(0, count);
 }
 
+export function withSearchResults(loaded: InboxItem[], found: InboxItem[]): InboxItem[] {
+  if (!found.length) return loaded;
+  const loadedIds = new Set(loaded.map((item) => item.id));
+  return [...loaded, ...found.filter((item) => !loadedIds.has(item.id))];
+}
+
 /** Palette matches keep the inbox's display order on ties, with Done after every other section. */
 export function matchInboxItems(items: InboxItem[], now: number, query: string, groups: InboxListGroup[] = []) {
   if (!query.trim()) return [];

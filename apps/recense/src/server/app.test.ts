@@ -277,6 +277,7 @@ test("every documented API endpoint enforces its scope even before its handler e
       } else if (
         path === "/api/v1/publish" ||
         path === "/api/v1/items/query" ||
+        path === "/api/v1/items/search" ||
         path === "/api/v1/groups" ||
         path === "/api/v1/views" ||
         path === "/api/v1/tags" ||

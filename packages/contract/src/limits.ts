@@ -25,6 +25,7 @@ export const LIMITS = {
   doneItems: 100,
   doneQueryChars: 200,
   doneQueryWords: 8,
+  itemSearchItems: 50,
   itemQueryBytes: 8192,
   itemQueryDepth: 4,
   itemQueryNodes: 32,

@@ -5,6 +5,7 @@ import {
   type DoneQuery,
   DoneView,
   InboxList,
+  ItemSearchResult,
   ItemViewList,
   ReviewView,
   RevisionView,
@@ -44,6 +45,11 @@ export const inboxQuery = () =>
       const receivedMono = performance.now();
       return { ...list, receivedAt, receivedMono };
     },
+  });
+export const itemSearchQuery = (q: string) =>
+  queryOptions({
+    queryKey: ["items", "search", q],
+    queryFn: ({ signal }) => get(`/api/v1/items/search?${new URLSearchParams({ q })}`, ItemSearchResult, signal),
   });
 export const reviewQuery = (id: string) =>
   queryOptions({

@@ -55,8 +55,9 @@ recense keeps these keys while its page has focus, also where the browser uses t
 Settings can switch rows 1 to 9 to Ctrl (⌘ on a Mac), leaving row ten without a key, or turn them
 all off to give them back to the browser. Ctrl+0 (⌘0 on a Mac) keeps resetting the browser's zoom.
 Ctrl+Shift+P (⌘⇧P on a Mac) opens the command palette. Type a few letters of a command, or find
-reviews and pubs by title, branch, project or machine. An issue number finds the branch that carries
-it. Done items appear after active ones. Move with the arrow keys and press Enter to open the chosen
+any review or pub outside the bin by title, branch, project or machine. This includes done items
+older than the Done window and items the inbox does not list. An issue number finds the branch that
+carries it. Done items appear after the rest. Move with the arrow keys and press Enter to open the chosen
 item or run the command. Firefox keeps that key for a private window, so pick another one in
 Settings there. In the config file, use
 `"keys": { "inbox.next": "j", "file.toggleViewed": "shift+v", "review.snooze": null }`.

@@ -121,7 +121,7 @@ export function inboxSelection(ownerId: string, q: Queries, now: number, reviewI
   return { select, asleep, openActive, activeApprovals };
 }
 
-type ReviewTiming = Pick<typeof reviews.$inferSelect, "id" | "state" | "approvedAt" | "snoozedAt" | "snoozedUntil">;
+type ReviewTiming = Pick<typeof reviews.$inferSelect, "id" | "state" | "approvedAt">;
 interface ItemRowContext {
   now: number;
   approvedActiveHours: number;
@@ -305,7 +305,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
   return { items, answeredIds: new Set(pickedUp.keys()) };
 }
 
-const listedItem = and(isNull(reviews.binnedAt), isNull(reviews.movedToUrl));
+export const listedItem = and(isNull(reviews.binnedAt), isNull(reviews.movedToUrl));
 
 function candidates(ownerId: string, q: Queries) {
   return q
@@ -388,9 +388,27 @@ function prepareFilter(where?: ItemQueryNode) {
   return { refs, tagsByItem, waitingIds, matches };
 }
 
-type ItemOptions = Pick<ItemRowContext, "now" | "approvedActiveHours" | "agentWaiting"> & {
+export type ItemOptions = Pick<ItemRowContext, "now" | "approvedActiveHours" | "agentWaiting"> & {
   approvedActiveLimit: number;
 };
+
+export async function activeApprovalIds(
+  ownerId: string,
+  q: Queries,
+  selected: (ReviewTiming & { groupId: string | null })[],
+  options: ItemOptions,
+) {
+  const { now, approvedActiveHours, approvedActiveLimit } = options;
+  const ids = new Set<string>();
+  if (
+    approvedActiveLimit > 0 &&
+    selected.some((row) => row.groupId === null && approvalEnd(row, null, options) !== null)
+  ) {
+    const selection = inboxSelection(ownerId, q, now);
+    for (const row of await selection.activeApprovals(approvedActiveHours, approvedActiveLimit)) ids.add(row.id);
+  }
+  return ids;
+}
 
 async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequest, options: ItemOptions) {
   const { definition, search } = request;
@@ -442,29 +460,21 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
   if (definition.limit !== null) selected = selected.slice(0, definition.limit);
   if (search) selected = selected.filter(createItemFilter(search));
 
-  const { now, approvedActiveHours, approvedActiveLimit } = options;
-  const activeApprovedIds = new Set<string>();
-  if (
-    approvedActiveLimit > 0 &&
-    selected.some((row) => row.groupId === null && approvalEnd(row, null, options) !== null)
-  ) {
-    const selection = inboxSelection(ownerId, q, now);
-    for (const row of await selection.activeApprovals(approvedActiveHours, approvedActiveLimit))
-      activeApprovedIds.add(row.id);
-    // A waking open item occupies an approval place even when the filter hides it.
-    if (selected.some((row) => activeApprovedIds.has(row.id))) {
-      const [nextWake] = await selection.select(
-        and(
-          isNull(reviewGroupMembers.groupId),
-          eq(reviews.state, "open"),
-          isNotNull(reviews.snoozedAt),
-          gt(reviews.snoozedUntil, now),
-        ),
-        [asc(reviews.snoozedUntil)],
-        1,
-      );
-      nextChange = Math.min(nextChange, nextWake?.snoozedUntil ?? Infinity);
-    }
+  const { now } = options;
+  const activeApprovedIds = await activeApprovalIds(ownerId, q, selected, options);
+  // A waking open item occupies an approval place even when the filter hides it.
+  if (activeApprovedIds.size && selected.some((row) => activeApprovedIds.has(row.id))) {
+    const [nextWake] = await inboxSelection(ownerId, q, now).select(
+      and(
+        isNull(reviewGroupMembers.groupId),
+        eq(reviews.state, "open"),
+        isNotNull(reviews.snoozedAt),
+        gt(reviews.snoozedUntil, now),
+      ),
+      [asc(reviews.snoozedUntil)],
+      1,
+    );
+    nextChange = Math.min(nextChange, nextWake?.snoozedUntil ?? Infinity);
   }
   const context = { ...options, activeApprovedIds };
   for (const row of selected) {
