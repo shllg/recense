@@ -202,6 +202,51 @@ test("the snapshot detects ignored edits, additions and removals without followi
   assert.match(tampered.stderr, /snapshot sha256 differs/i);
 });
 
+test("only removing the root gate receipt is accepted silently", (t) => {
+  const { cwd, git, snapshot, takeSnapshot } = repository(t);
+  writeFileSync(join(cwd, ".gitignore"), "*\n!.gitignore\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "base");
+  const receipt = join(cwd, ".wt/gate.json");
+  const similar = [".wt/gate.json.tmp", "nested/.wt/gate.json"];
+  mkdirSync(join(cwd, ".wt"));
+  mkdirSync(join(cwd, "nested/.wt"), { recursive: true });
+  writeFileSync(receipt, "base");
+  for (const path of similar) writeFileSync(join(cwd, path), "base");
+  const compare = takeSnapshot();
+  rmSync(receipt, { force: true });
+  const removed = compare();
+  assert.equal(removed.status, 0, removed.stderr + removed.stdout);
+  assert.equal(removed.stdout, "");
+  for (const list of ["restore.nul", "delete.nul"])
+    assert.equal(statSync(join(dirname(snapshot), list)).size, 0, list);
+
+  for (const path of similar) rmSync(join(cwd, path));
+  assertOwnerFinding(snapshot, compare(), similar.map((path) => `ignored removed: ${path}`));
+});
+
+test("adding or rewriting the gate receipt is reported as an ignored change", (t) => {
+  const { cwd, git, snapshot, takeSnapshot } = repository(t);
+  writeFileSync(join(cwd, ".gitignore"), "*\n!.gitignore\n");
+  git("add", ".gitignore");
+  git("commit", "-qm", "base");
+  const withoutReceipt = takeSnapshot();
+  const receipt = join(cwd, ".wt/gate.json");
+  mkdirSync(join(cwd, ".wt"));
+  writeFileSync(receipt, "first");
+  const added = withoutReceipt();
+  assert.equal(added.status, 1, added.stderr);
+  assert.equal(added.stdout, "ignored changed: .wt/gate.json\n");
+  assert.equal(readFileSync(join(dirname(snapshot), "delete.nul"), "utf8"), ".wt/gate.json\0");
+
+  rmSync(snapshot);
+  const withReceipt = takeSnapshot();
+  writeFileSync(receipt, "second");
+  const rewritten = withReceipt();
+  assert.equal(rewritten.status, 1, rewritten.stderr);
+  assert.equal(rewritten.stdout, "ignored changed: .wt/gate.json\n");
+});
+
 test("both index flags are reported even on allowed paths, with and without a snapshot", (t) => {
   const { cwd, git, check, snapshot } = repository(t);
   const dir = "apps/web/public";

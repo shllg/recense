@@ -67,6 +67,8 @@ export function outsideScope(paths: Iterable<string>): string[] {
 }
 
 const workspaceInstall = /^(?:(?:apps|packages)\/[^/]+\/)?node_modules\//;
+// The forced gate in /e-work step 2 removes its receipt. Removal only makes the next gate run.
+const gateReceipt = ".wt/gate.json";
 // Directory paths have a trailing slash.
 const ignoredSkips = [
   /^(?:(?:apps|packages)\/[^/]+\/)?node_modules\/\.(?:vite|vitest-cache|cache)\//,
@@ -449,8 +451,9 @@ async function main(args: string[]): Promise<number> {
           report(key, "main changed: ");
       }
       for (const path of differences(before.files, files)) {
+        if (path === gateReceipt && !files.has(path)) continue;
         if (!before.files.has(path)) {
-          report(path, "ignored new: ");
+          report(path, path === gateReceipt ? "ignored changed: " : "ignored new: ");
           (tracked.has(path) ? restore : remove).add(path);
         } else {
           report(path, files.has(path) ? "ignored changed: " : "ignored removed: ");
