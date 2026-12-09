@@ -8,6 +8,23 @@ import {
 import { useEffect, useEffectEvent } from "react";
 
 const followedByRefresh = new WeakSet<Promise<unknown>>();
+const focusTimes = new WeakMap<QueryClient, Map<string, number>>();
+const focusInterval = 1000;
+
+function shouldRefreshOnFocus(client: QueryClient, queryHash: string) {
+  let times = focusTimes.get(client);
+  if (!times) {
+    times = new Map();
+    focusTimes.set(client, times);
+  }
+  const now = performance.now();
+  if (now - (times.get(queryHash) ?? -Infinity) < focusInterval) return false;
+  for (const [hash, lastFocus] of times) {
+    if (now - lastFocus >= focusInterval) times.delete(hash);
+  }
+  times.set(queryHash, now);
+  return true;
+}
 
 function pageState(client: QueryClient, queryKey: QueryKey) {
   if (client.isFetching({ queryKey, exact: true })) return "busy";
@@ -27,6 +44,7 @@ export function useItemPagination(
     // Keep the follow-up on this list even if the observer switches filters.
     const activeList = { queryKey, exact: true, type: "active" } as const;
     const cached = client.getQueryCache().find(activeList);
+    if (reason === "focus" && cached && !shouldRefreshOnFocus(client, cached.queryHash)) return;
     const refetchPages = () => client.refetchQueries(activeList, { cancelRefetch: false });
     const running = cached?.promise;
     if (running && (reason === "focus" || cached.state.fetchMeta?.fetchMore?.direction === "forward")) {
@@ -42,13 +60,7 @@ export function useItemPagination(
   const refreshOnFocus = useEffectEvent(() => refresh("focus"));
   useEffect(() => {
     if (!isEnabled) return;
-    let lastFocus = -Infinity;
-    function onFocus() {
-      const now = performance.now();
-      if (now - lastFocus < 1000) return;
-      lastFocus = now;
-      refreshOnFocus();
-    }
+    const onFocus = () => refreshOnFocus();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [isEnabled]);

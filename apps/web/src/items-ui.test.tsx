@@ -571,6 +571,23 @@ function holdNextResponse() {
   return held.resolve;
 }
 
+test("the inbox rail and open sheet read the same saved list once on window focus", async () => {
+  width = 900;
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount(`/r/${id(8)}`);
+  await findRow(1);
+  fireEvent.click(button("Show inbox"));
+  const sheet = within(await screen.findByRole("dialog", { name: "Inbox" }));
+  await sheet.findByRole("link", { name: /Parcel note 1/ });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  const before = requests.length;
+  items = [row(5)];
+  act(() => window.dispatchEvent(new Event("focus")));
+  await sheet.findByRole("link", { name: /Parcel note 5/ });
+  expect(requests.slice(before)).toEqual([{ definition }]);
+});
+
 test.each(["wake", "focus"])(
   "a saved inbox %s during Load more reads both pages again after the append",
   async (trigger) => {
@@ -1383,8 +1400,6 @@ test.each([true, false])(
 );
 
 const eveningUrl = `/items?items=${evening.key}`;
-const pendingSavesKey = "recense:pending-view-saves:v1";
-const storedPendingSaves = () => JSON.parse(sessionStorage.getItem(pendingSavesKey) ?? "[]");
 async function changeLimit(value: number) {
   fireEvent.click(await screen.findByRole("button", { name: "Sort and limit…" }));
   fireEvent.change(await screen.findByRole("spinbutton", { name: "Maximum items" }), {
@@ -1470,21 +1485,14 @@ test("views refresh clean pages and preserve drafts and their revisions across e
   expect(screen.queryByText("Evening changed on another device.")).toBeNull();
 });
 
-test("a failed save removes its pending record and leaves the draft in place", async () => {
+test("a failed save leaves the draft in place", async () => {
   views.push(evening);
   patchStatus = 500;
-  const gate = Promise.withResolvers<void>();
-  patchGate = gate.promise;
   const { history } = mount(eveningUrl);
   await changeLimit(20);
   const path = history.location.href;
   fireEvent.click(button("Save"));
-  await waitFor(() =>
-    expect(storedPendingSaves()).toEqual([{ viewKey: evening.key, from: 1, definition: { ...definition, limit: 20 } }]),
-  );
-  gate.resolve();
   await screen.findByText("Could not save view.");
-  expect(storedPendingSaves()).toEqual([]);
   expect(history.location.href).toBe(path);
   expect(button("Save")).toBeTruthy();
 });
@@ -1701,28 +1709,18 @@ test.each(["sort", "add menu", "add", "edit", "chip menu"])(
   },
 );
 
-test("reverting a filter during Save keeps the phone bar, discard prompt and draft for the next revision", async () => {
-  width = 390;
+test("reverting a filter during Save keeps the draft for the next revision", async () => {
   views.push(evening);
   const gate = Promise.withResolvers<void>();
   patchGate = gate.promise;
   const { history } = mount(eveningUrl);
   fireEvent.click(await screen.findByRole("button", { name: "Tag is evening" }));
-  fireEvent.click(await screen.findByRole("radio", { name: "is not" }));
-  fireEvent.click(button("Apply"));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "is not" }));
   fireEvent.click(await screen.findByRole("button", { name: "Save" }));
   await waitFor(() => expect(button("Save").getAttribute("aria-busy")).toBe("true"));
   fireEvent.click(button("Tag is not evening"));
-  fireEvent.click(await screen.findByRole("radio", { name: "is" }));
-  fireEvent.click(button("Apply"));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "is" }));
   await screen.findByRole("button", { name: "Tag is evening" });
-  expect(screen.getByText("Unsaved changes")).toBeTruthy();
-  expect(button("Save").getAttribute("aria-busy")).toBe("true");
-  const [tagLink] = await screen.findAllByRole("link", { name: "Show items tagged evening" });
-  if (!tagLink) throw new Error("Missing row tag link");
-  fireEvent.click(tagLink);
-  const dialog = within(await screen.findByRole("alertdialog", { name: "Discard changes to Evening?" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Keep editing" }));
   gate.resolve();
   await waitFor(() => expect(client.isMutating()).toBe(0));
   expect(history.location.href).toBe(`${eveningUrl}#${encodeItemFilters(definition, 1)}`);
@@ -1733,57 +1731,6 @@ test("reverting a filter during Save keeps the phone bar, discard prompt and dra
   expect(views.at(-1)).toMatchObject({ definition, revision: 3 });
   expect(screen.queryByText("Evening changed on another device.")).toBeNull();
 });
-
-test.each(["commits", "never commits"])(
-  "after a reload a reverted draft saves when the pending PATCH %s",
-  async (outcome) => {
-    const pending = { viewKey: evening.key, from: 1, definition: { ...definition, limit: 20 } };
-    sessionStorage.setItem(pendingSavesKey, JSON.stringify([pending]));
-    views.push(evening);
-    const path = `${eveningUrl}#${encodeItemFilters(definition, 1)}`;
-    const { history } = mount(path);
-    await findRow(1);
-    expect(history.location.href).toBe(path);
-    expect(button("Save")).toBeTruthy();
-    const revision = outcome === "commits" ? 2 : 1;
-    if (outcome === "commits") {
-      views = [...BUILT_IN_VIEWS, { ...evening, revision, definition: pending.definition }];
-      await act(() => client.invalidateQueries({ queryKey: ["views"] }));
-      await waitFor(() => expect(storedPendingSaves()).toEqual([]));
-      expect(history.location.href).toBe(path);
-    }
-    fireEvent.click(button("Save"));
-    await waitFor(() => expect(history.location.href).toBe(eveningUrl));
-    expect(sent("PATCH", `/api/v1/views/${evening.key}`)).toEqual({ definition, revision });
-    expect(views.at(-1)).toMatchObject({ definition, revision: revision + 1 });
-    expect(storedPendingSaves()).toEqual([]);
-    expect(screen.queryByText("Evening changed on another device.")).toBeNull();
-  },
-);
-
-test.each([
-  { revision: 2, limit: 30 },
-  { revision: 3, limit: 20 },
-])(
-  "pending saves leave a remote change at revision $revision subject to the conflict check",
-  async ({ revision, limit }) => {
-    const pending = { viewKey: evening.key, from: 1, definition: { ...definition, limit: 20 } };
-    const other = { ...pending, viewKey: id(32) };
-    sessionStorage.setItem(pendingSavesKey, JSON.stringify([pending, other, { ...pending, viewKey: id(33) }]));
-    views.push(
-      { ...evening, revision, definition: { ...definition, limit } },
-      { ...evening, key: other.viewKey, revision: 2, definition: other.definition },
-    );
-    const path = `${eveningUrl}#${encodeItemFilters(definition, 1)}`;
-    const { history } = mount(path);
-    await findRow(1);
-    expect(storedPendingSaves()).toEqual([other]);
-    fireEvent.click(button("Save"));
-    await screen.findByText("Evening changed on another device.");
-    expect(sent("PATCH", `/api/v1/views/${evening.key}`).revision).toBe(1);
-    expect(history.location.href).toBe(path);
-  },
-);
 
 test.each(["local rename", "local rename then remote edit"])("saving a draft after a %s", async (changes) => {
   views.push(evening);

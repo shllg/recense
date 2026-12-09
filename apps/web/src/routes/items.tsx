@@ -8,12 +8,20 @@ import {
   isRunnableDefinition,
   LIMITS,
 } from "@recense/contract";
-import { hashKey, type QueryClient, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  type QueryClient,
+  useInfiniteQuery,
+  useIsMutating,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { Search } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
 import { itemsQuery } from "../api/items.ts";
+import { viewUpdateKey } from "../api/mutations.ts";
 import { inboxQuery, knownViews, tagsQuery, viewsQuery } from "../api/queries.ts";
 import { ReviewRow } from "../components/inbox/ReviewRow.tsx";
 import { RowMenuProvider } from "../components/inbox/RowMenu.tsx";
@@ -27,7 +35,6 @@ import { decodeItemFilters } from "../lib/item-filters.ts";
 import { allItems, encodeItemFilters, validateItemsSearch } from "../lib/item-query-url.ts";
 import { findReferencedTag } from "../lib/item-views.ts";
 import { useLayout } from "../lib/layout.ts";
-import { type PendingViewSave, pendingViewSaves, resolvePendingViewSaves } from "../lib/own-view-saves.ts";
 import { useItemPagination } from "../lib/use-item-pagination.ts";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
@@ -91,12 +98,10 @@ function ItemList({
   href,
   revision,
   view,
-  preferencesReady,
-  pendingSaves,
+  views,
 }: {
   view: ItemView;
-  preferencesReady: boolean;
-  pendingSaves: readonly PendingViewSave[];
+  views: ItemView[] | undefined;
   definition: ItemQueryDefinition;
   search?: string;
   href: string;
@@ -187,15 +192,19 @@ function ItemList({
     }
     store.set(entryKey, { top: list.current?.closest("main")?.scrollTop ?? 0, row, pages });
   };
-  const draftHash = hashKey([definition]);
-  const dirty =
-    revision !== undefined &&
-    (draftHash !== hashKey([view.definition]) || pendingSaves.some((save) => draftHash !== hashKey([save.definition])));
-  const hasPendingSave = pendingSaves.length > 0;
+  const stored = hashKey([view.definition]);
+  const dirty = revision !== undefined && hashKey([definition]) !== stored;
+  const updating = useIsMutating({ mutationKey: viewUpdateKey(view.key) });
   useEffect(() => {
-    if (revision === undefined || dirty || hasPendingSave) return;
+    if (revision === undefined || dirty || updating) return;
+    // The mutation can finish before the query observer renders the replacement definition.
+    if (
+      client.getQueryData(viewsQuery().queryKey)?.views !== views ||
+      client.isMutating({ mutationKey: viewUpdateKey(view.key) })
+    )
+      return;
     void navigate({ search: true, hash: "", replace: true, resetScroll: false });
-  }, [dirty, navigate, revision, hasPendingSave]);
+  }, [client, dirty, navigate, revision, updating, view.key, views]);
   function change(next: ItemQueryDefinition, clearSearch = false) {
     return navigate({
       hash: encodeItemFilters(next, revision ?? view.revision ?? undefined),
@@ -224,7 +233,7 @@ function ItemList({
       <ItemsViewHeading
         key={view.key}
         view={view}
-        preferencesReady={preferencesReady}
+        preferencesReady={views !== undefined}
         editor={{ definition, choices, revision, dirty }}
       />
       {broken ? (
@@ -362,10 +371,6 @@ function ItemsContent() {
   const query = useQuery(viewsQuery());
   const views = knownViews(query);
   const view = (views ?? BUILT_IN_VIEWS).find(({ key }) => key === (items ?? "all"));
-  const pending = useSyncExternalStore(pendingViewSaves.subscribe, pendingViewSaves.snapshot);
-  useEffect(() => {
-    if (views && pending.length) resolvePendingViewSaves(pending, views, view);
-  }, [pending, views, view]);
   const draft = decodeItemFilters(location.hash);
   const term = ItemQueryRequest.shape.search.safeParse(search);
   const preferencesReady = views !== undefined;
@@ -404,8 +409,7 @@ function ItemsContent() {
       <ItemList
         key={location.state.__TSR_index}
         view={headingView}
-        preferencesReady={preferencesReady}
-        pendingSaves={pending.filter((save) => save.viewKey === view.key && save.from === view.revision)}
+        views={views}
         definition={draft?.definition ?? view.definition}
         revision={draft?.revision}
         search={term.data}
