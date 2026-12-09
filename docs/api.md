@@ -2509,7 +2509,7 @@ These failures never leave a partial revision.
 links?, issueRefs?, intentReview?, repoUrl?, tags? }`. `links`, `repoUrl` and `issueRefs` are described under "Links and repoUrl" at the end of
 this section.
 
-Manifest `tags` needs recense 0.28.0 or later. An older CLI silently ignores the field.
+Manifest `tags` needs recense 0.29.0 or later. An older CLI silently ignores the field.
 The manifest and publish request both accept an optional list of up to eight distinct tag names.
 The CLI combines manifest tags with repeatable `--tag NAME` flags, keeping the first spelling.
 Publishing adds agent contributions in the revision transaction. A refusal rolls back the revision
