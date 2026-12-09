@@ -3311,8 +3311,22 @@ test.each([0, 2])(
     const comments = tabs.getByRole("link", {
       name: count ? "Comments 2 unsent, 2 not resolved, 2 threads in all" : "Comments",
     });
-    if (count) expect(within(comments).getByText("2 / 2 / 2").getAttribute("aria-hidden")).toBe("true");
-    else expect(comments.textContent).toBe("Comments");
+    if (count) {
+      const badge = within(comments).getByText("2 / 2 / 2");
+      const row = badge.parentElement;
+      const icon = comments.querySelector("svg");
+      expect(badge.getAttribute("aria-hidden")).toBe("true");
+      expect(badge.classList.contains("absolute")).toBe(false);
+      expect(row?.classList.contains("flex")).toBe(true);
+      expect(row?.classList.contains("justify-center")).toBe(true);
+      expect(row?.firstElementChild).toBe(icon);
+      expect(icon?.nextElementSibling).toBe(badge);
+      expect(badge.classList.contains("ml-0.5")).toBe(true);
+      expect(badge.classList.contains("shrink-0")).toBe(true);
+    } else {
+      expect(comments.textContent).toBe("Comments");
+      expect(comments.querySelector("svg")?.parentElement?.classList.contains("justify-center")).toBe(false);
+    }
     fireEvent.click(comments);
     await waitFor(() => expect(history.location.search).toContain("tab=comments"));
     expect(comments.getAttribute("aria-current")).toBe("page");
@@ -3362,7 +3376,7 @@ test.each([1280, 390])("Comments tab counts threads and updates before the Send 
   expect(bubble.getAttribute("aria-hidden")).toBe("true");
   expect(bubble.className).toContain("bg-accent");
   if (size === 390) {
-    expect(bubble.classList.contains("translate-x-[min(0px,calc(34px-100%))]")).toBe(true);
+    expect(bubble.classList.contains("ml-0.5")).toBe(true);
     fireEvent.pointerMove(bubble, { pointerType: "mouse" });
     expect((await screen.findByRole("tooltip")).textContent).toBe("2 unsent, 5 not resolved, 9 threads in all");
     expect(screen.getByRole("link", { name: beforeName })).toBe(comments);

@@ -457,7 +457,8 @@ Below 768 px; check at 390×844.
   choices and an Open items row. Closing returns focus to the view button.
 - Bottom tabs on a review only: Writeup, Files N/M, Docs, Comments, Diff, each hidden when empty
   except Comments; 48 px tall (`--tab-touch`), an 18 px icon over an 11 px label. Comments shows
-  "unsent / not resolved / all", filled with accent while anything is unsent.
+  "unsent / not resolved / all", filled with accent while anything is unsent. The count sits 2 px
+  right of the icon, never over it, and the icon and the count centre together as one group.
 - The Send bar sits above the tabs: unsent count and revision, Approve and Send at `lg`. Send
   opens the bottom sheet "Send feedback": mode cards, instructions and a full-width button that
   names the count and the revision.
