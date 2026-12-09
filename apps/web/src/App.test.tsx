@@ -3316,14 +3316,14 @@ test.each([0, 2])(
       const icon = comments.querySelector("svg");
       expect(badge.getAttribute("aria-hidden")).toBe("true");
       expect(badge.classList.contains("absolute")).toBe(false);
-      expect(row?.classList.contains("grid")).toBe(true);
-      expect(row?.classList.contains("grid-cols-[1fr_auto_1fr]")).toBe(true);
+      expect(row?.classList.contains("flex")).toBe(true);
+      expect(row?.classList.contains("justify-center")).toBe(true);
       expect(row?.firstElementChild).toBe(icon);
-      expect(icon?.classList.contains("col-start-2")).toBe(true);
-      expect(badge.classList.contains("col-start-3")).toBe(true);
+      expect(icon?.nextElementSibling).toBe(badge);
+      expect(badge.classList.contains("ml-0.5")).toBe(true);
     } else {
       expect(comments.textContent).toBe("Comments");
-      expect(comments.getElementsByClassName("grid-cols-[1fr_auto_1fr]")).toHaveLength(0);
+      expect(comments.querySelector("svg")?.parentElement?.classList.contains("justify-center")).toBe(false);
     }
     fireEvent.click(comments);
     await waitFor(() => expect(history.location.search).toContain("tab=comments"));
