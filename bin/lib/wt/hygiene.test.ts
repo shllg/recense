@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
 import { gitIn, makeTestEnv } from "./test-support.ts";
 import { reviewFolder } from "./worktree.ts";
@@ -323,7 +323,7 @@ test("local landing checks saved feedback and returns to the wait step when land
   const land = skill.slice(skill.indexOf("## 4. Land"), skill.indexOf("## 5."));
   const verify = land.lastIndexOf("RECENSE_HARNESS=all pnpm gate");
   const tracked = land.indexOf("3. Run `git -C <top> ls-files -- .wt`");
-  const check = land.indexOf("check the review folder `<main>/.wt/reviews/<branch>` and its entries");
+  const check = land.indexOf("check the review folder `<main>/.wt/reviews/<worktree>` and its entries");
   const saved = land.indexOf("List saved results");
   const command = land.indexOf("<main>/bin/wt land");
   assert.ok(verify >= 0 && verify < tracked && tracked < check && check < saved && saved < command);
@@ -356,16 +356,17 @@ test("PR finalization waits again for a pending owner answer and the lifecycle s
 });
 
 test("the lifecycle hand-offs give recense prepare one review folder outside the worktree", () => {
-  const folderTemplate = "<main>/.wt/reviews/<branch>";
+  const folderTemplate = "<main>/.wt/reviews/<worktree>";
   for (const name of ["e-pr-finalize", "e-merge-local", "e-pr-merge"]) {
     const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
     assert.ok(skill.includes(`\`${folderTemplate}\``), name);
+    assert.match(skill, /where `<worktree>` is the last path part of\s+`<top>`/, name);
     assert.doesNotMatch(skill, /\.wt\/review(?![\w-])/, name);
     if (name !== "e-pr-merge") {
-      assert.ok(skill.includes("`mkdir -p -m 700 <main>/.wt/reviews/<branch>`"), name);
+      assert.ok(skill.includes("`mkdir -p -m 700 <main>/.wt/reviews/<worktree>`"), name);
       assert.match(
         skill,
-        /Then run `realpath -e <main>` and `realpath -e <main>\/\.wt\/reviews\/<branch>`: the second must\s+print the first followed by `\/\.wt\/reviews\/<branch>`\. Otherwise a symlink lies on the way: run\s+`<main>\/bin\/wt notify blocked`, report it and stop\./,
+        /Then run `realpath -e <main>` and `realpath -e <main>\/\.wt\/reviews\/<worktree>`: the second must\s+print the first followed by `\/\.wt\/reviews\/<worktree>`\. Otherwise a symlink lies on the way: run\s+`<main>\/bin\/wt notify blocked`, report it and stop\./,
         name,
       );
     }
@@ -379,11 +380,11 @@ test("the lifecycle hand-offs give recense prepare one review folder outside the
     callerTop: mainRoot,
     callerBranch: "main",
   };
-  const branch = "feat-a";
-  assert.equal(reviewFolder(repo, branch), join(mainRoot, ".wt", "reviews", branch));
-  const slashedBranch = "fix/inbox";
-  const expected = folderTemplate.replace("<main>", mainRoot).replace("<branch>", slashedBranch);
-  assert.equal(reviewFolder(repo, slashedBranch), expected);
+  for (const [branch, dir] of Object.entries({ "feat-a": "feat-a", "fix/inbox": "fix--inbox" })) {
+    const top = join(repo.worktreesDir, dir);
+    const expected = folderTemplate.replace("<main>", mainRoot).replace("<worktree>", basename(top));
+    assert.equal(reviewFolder(repo, branch), expected);
+  }
 });
 
 test("the .wt checks run git on the worktree top, also from a subfolder", () => {

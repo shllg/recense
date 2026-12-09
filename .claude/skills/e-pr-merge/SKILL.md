@@ -126,7 +126,7 @@ Run this procedure only in the PR's worktree.
 A main-checkout run never takes or saves feedback.
 Run `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt` before reading or saving feedback.
 Each must succeed and print nothing.
-Use `<main>/.wt/reviews/<branch>` as `<folder>`, where `<branch>` is `headRefName` from step 1.
+Use `<main>/.wt/reviews/<worktree>` as `<folder>`, where `<worktree>` is the last path part of `<top>`.
 Apply the folder and entry checks from `recense-feedback` ("Read the hand-off").
 If any check fails, run `<main>/bin/wt notify blocked`, report which check failed, and stop.
 

@@ -44,16 +44,17 @@ local `main` as one signed commit. The owner pushes `main` later.
 
 ## 2. Publish the review
 
-1. Make the review folder `<main>/.wt/reviews/<branch>`, where `<branch>` is this branch, with
-   `mkdir -p -m 700 <main>/.wt/reviews/<branch>`, written out literally. It lies outside the
+1. Make the review folder `<main>/.wt/reviews/<worktree>`, where `<worktree>` is the last path part of
+   `<top>`, the worktree's folder name, with
+   `mkdir -p -m 700 <main>/.wt/reviews/<worktree>`, written out literally. It lies outside the
    worktree and its git folders, as `recense prepare` requires, and survives a reboot. Only this
    worktree's session writes it, and `bin/wt cleanup` removes it with the worktree.
-   Then run `realpath -e <main>` and `realpath -e <main>/.wt/reviews/<branch>`: the second must
-   print the first followed by `/.wt/reviews/<branch>`. Otherwise a symlink lies on the way: run
+   Then run `realpath -e <main>` and `realpath -e <main>/.wt/reviews/<worktree>`: the second must
+   print the first followed by `/.wt/reviews/<worktree>`. Otherwise a symlink lies on the way: run
    `<main>/bin/wt notify blocked`, report it and stop.
 2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target `main`,
    with `head` set to the full commit hash from step 1 and `base` the merge-base with `main`. Tell it
-   to use `<main>/.wt/reviews/<branch>` as the review folder, in place of a new temporary one. It
+   to use `<main>/.wt/reviews/<worktree>` as the review folder, in place of a new temporary one. It
    returns the review id, the revision, the URL, the literal review folder, the directory it
    published from and the wait command.
 3. The subagent set `decisions` to `null`. When this session holds the owner's request first-hand,
@@ -106,7 +107,7 @@ restate them here.
    rebased the worktree onto a new base. Each command must succeed and print nothing.
    Otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
    Write the subject to `<top>/.wt/land-subject.txt` with the Write tool.
-   Before landing, check the review folder `<main>/.wt/reviews/<branch>` and its entries as
+   Before landing, check the review folder `<main>/.wt/reviews/<worktree>` and its entries as
    `recense-feedback` says under "Read the hand-off".
    List saved results as it says and handle any unhandled `go` as in step 3 before landing.
    If a check fails, report the failure and stop.

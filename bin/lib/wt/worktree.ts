@@ -12,11 +12,10 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmdirSync,
-  unlinkSync,
+  rmSync,
   writeSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { isatty } from "node:tty";
 import { pathToFileURL } from "node:url";
 import type { Command, CommandTable } from "./command.ts";
@@ -86,10 +85,10 @@ export function worktreeDirName(branch: string): string {
 
 /**
  * The private folder the lifecycle skills give `recense prepare`, outside the worktree and its git folders.
- * Its name is the branch as written.
+ * It takes the worktree's own folder name so review folders never nest.
  */
 export function reviewFolder(repo: Repo, branch: string): string {
-  return join(repo.mainRoot, ".wt", "reviews", ...branch.split("/"));
+  return join(repo.mainRoot, ".wt", "reviews", worktreeDirName(branch));
 }
 
 export interface SetupOptions {
@@ -309,7 +308,7 @@ export function originHasBranch(repo: Repo, branch: string): boolean {
 }
 
 /**
- * Clears leftover review files for `branch` and creates its worktree with a port and a private RECENSE_HOME.
+ * Removes the worktree's leftover review folder and creates the worktree with a port and a private RECENSE_HOME.
  * Exit 3 when the branch or directory is taken.
  */
 export function setup(repo: Repo, o: SetupOptions): SetupResult {
@@ -765,52 +764,21 @@ function removeReviewFolder(repo: Repo, branch: string): boolean {
   const wt = join(repo.mainRoot, ".wt");
   const reviews = join(wt, "reviews");
   const folder = reviewFolder(repo, branch);
-  const branchParents: string[] = [];
-  for (let parent = dirname(folder); parent !== reviews; parent = dirname(parent)) {
-    branchParents.push(parent);
-  }
-  let removed = false;
   try {
-    for (const dir of [wt, reviews, ...branchParents.toReversed()]) {
-      if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
-    }
-    const entry = lstatSync(folder, { throwIfNoEntry: false });
-    if (!entry) return false;
-    if (entry.isDirectory()) {
-      for (const child of readdirSync(folder, { withFileTypes: true })) {
-        if (child.isDirectory()) continue; // A nested directory may hold another branch's review.
-        unlinkSync(join(folder, child.name));
-        removed = true;
-      }
-      try {
-        rmdirSync(folder);
-        removed = true;
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "ENOTEMPTY" && code !== "EEXIST") throw error;
-      }
-    } else {
-      unlinkSync(folder);
-      removed = true;
-    }
+    if (!lstatSync(wt, { throwIfNoEntry: false })?.isDirectory()) return false;
+    if (!lstatSync(reviews, { throwIfNoEntry: false })?.isDirectory()) return false;
+    if (!lstatSync(folder, { throwIfNoEntry: false })) return false;
+    rmSync(folder, { recursive: true, force: true });
+    return true;
   } catch {
     process.stderr.write(`note: the review folder ${folder} could not be removed.\n`);
     return false;
   }
-  for (const dir of branchParents) {
-    try {
-      rmdirSync(dir);
-      removed = true;
-    } catch {
-      break;
-    }
-  }
-  return removed;
 }
 
 /**
- * Removes a registered worktree after the safety guard, clears its review files, and preserves nested
- * review folders. Frees its port and registry entry and deletes the local branch (best effort).
+ * Removes a registered worktree and its review folder after the safety guard, frees its port and registry
+ * entry, and deletes the local branch (best effort).
  * `discard` needs a terminal and the typed branch name, skips only the clean and containment checks,
  * and never the agent and listener checks. `closeWorkspace` closes the herdr workspace linked to the
  * removed worktree, as the very last step.
@@ -896,8 +864,9 @@ export function setBeforeBranchDeleteHookForTests(hook: ((branch: string) => voi
 /**
  * Reports registry entries without a directory, directories under .claude/worktrees without an entry
  * (Claude Code's own `worktree-*` branches excluded), local branches merged into origin/main and orphaned
- * finding claims. Pruning clears review files when removing a missing worktree's registry entry, retains
- * locked and unregistered worktrees, and rechecks each claim before release.
+ * finding claims. When pruning a missing worktree's registry entry, removes its review folder if Git
+ * lists no worktree for that branch. Retains locked and unregistered worktrees and rechecks each claim
+ * before release.
  */
 export function gc(repo: Repo, prune: boolean, releaseClaim = releaseOrphanedClaim): GcReport {
   const items: GcItem[] = [];
@@ -923,7 +892,9 @@ export function gc(repo: Repo, prune: boolean, releaseClaim = releaseOrphanedCla
         }
         delete r.worktrees[branch];
         item.state = "removed";
-        item.why = removeReviewFolder(repo, branch)
+        const stillCheckedOut = gitWts.some((wt) => wt.branch === branch);
+        const removedReview = !stillCheckedOut && removeReviewFolder(repo, branch);
+        item.why = removedReview
           ? "registry entry and review folder removed, branch kept"
           : "registry entry removed, branch kept";
       });
