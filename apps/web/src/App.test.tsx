@@ -3321,6 +3321,7 @@ test.each([0, 2])(
       expect(row?.firstElementChild).toBe(icon);
       expect(icon?.nextElementSibling).toBe(badge);
       expect(badge.classList.contains("ml-0.5")).toBe(true);
+      expect(badge.classList.contains("shrink-0")).toBe(true);
     } else {
       expect(comments.textContent).toBe("Comments");
       expect(comments.querySelector("svg")?.parentElement?.classList.contains("justify-center")).toBe(false);
