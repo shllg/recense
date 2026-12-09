@@ -1,6 +1,7 @@
 import {
   BUILT_IN_VIEWS,
   type InboxItem,
+  type InboxListGroup,
   KeysSetting,
   LIMITS,
   type RevisionView,
@@ -13,7 +14,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
-import { inboxQuery, reviewQuery } from "./api/queries.ts";
+import { inboxQuery, itemSearchQuery, reviewQuery } from "./api/queries.ts";
 import { ThreadCard } from "./components/threads/ThreadCard.tsx";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
@@ -96,6 +97,7 @@ let client: QueryClient;
 let settings: SettingsView;
 let revision: RevisionView;
 let inbox: InboxItem[];
+let inboxGroups: InboxListGroup[];
 let searchItems: InboxItem[];
 let width: number;
 const mediaQueries = new Set<{ media: string; matches: boolean; events: EventTarget }>();
@@ -124,6 +126,7 @@ beforeEach(() => {
   settings = defaultSettings();
   revision = structuredClone(initialRevision);
   inbox = structuredClone(items);
+  inboxGroups = [];
   searchItems = [];
   vi.stubGlobal("matchMedia", (query: string) => {
     const media = { matches: matchesWidth(query), media: query, events: new EventTarget() };
@@ -148,6 +151,7 @@ beforeEach(() => {
     if (path === "/api/v1/reviews")
       return Response.json({
         items: inbox,
+        groups: inboxGroups,
         approvedActiveHours: 12,
         approvedActiveLimit: 5,
         serverTime: new Date().toISOString(),
@@ -1465,7 +1469,21 @@ test("agent-written titles and metadata render only as text", async () => {
   expect(group.querySelector("img, script, svg, b")).toBeNull();
 });
 
-test("settings fetches the inbox only when the palette opens and selects results arriving after typing", async () => {
+test("the palette waits for the inbox on settings before searching and ranking a settled group member", async () => {
+  inboxGroups = [{ id: ids[0], name: "Saved", members: 1 }];
+  inbox[1] = { ...(inbox[1] as InboxItem), title: "Notes on quartz" };
+  const member: InboxItem = {
+    ...(inbox.pop() as InboxItem),
+    title: "Quartz",
+    state: "settled",
+    list: "done",
+    groupId: ids[0],
+  };
+  searchItems = [member];
+  client.setQueryData(itemSearchQuery("quartz").queryKey, {
+    items: [{ ...member, title: "Cached quartz" }],
+    total: 1,
+  });
   mount("/settings");
   await screen.findByText("The bin is empty.");
   expect(fetcher.mock.calls.filter(([path]) => path === "/api/v1/reviews")).toHaveLength(0);
@@ -1480,11 +1498,21 @@ test("settings fetches the inbox only when the palette opens and selects results
     return respond(path, init);
   });
   const input = await openPalette();
-  search(input, "Review 2");
-  expect(selected()).toBeNull();
+  vi.useFakeTimers();
+  try {
+    search(input, "quartz");
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(fetcher.mock.calls.filter(([path]) => path.startsWith("/api/v1/items/search"))).toHaveLength(0);
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
   expect(fetcher.mock.calls.filter(([path]) => path === "/api/v1/reviews")).toHaveLength(1);
   release();
-  await waitFor(() => expect(selected()).toBe(option("Review 2")));
+  const grouped = await screen.findByRole("option", { name: /^Quartz/ });
+  expect(grouped.textContent).not.toContain("Done");
+  expect(screen.getAllByRole("option")).toEqual([grouped, option("Notes on quartz")]);
+  expect(selected()).toBe(grouped);
 });
 
 test.each(["repeat", "typing", "pointer", "arrows"])(

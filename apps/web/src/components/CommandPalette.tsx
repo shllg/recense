@@ -106,7 +106,7 @@ export function CommandPalette() {
   }, [open, query]);
   const search = useQuery({
     ...itemSearchQuery(term),
-    enabled: open && term !== "",
+    enabled: open && term !== "" && data !== undefined,
     placeholderData: keepPreviousData,
   });
   const keys = useShortcutKeys();
@@ -116,13 +116,8 @@ export function CommandPalette() {
   // Large inboxes match on each keystroke; selection changes must not repeat that work.
   const matches = useMemo(
     () =>
-      open
-        ? matchInboxItems(
-            withSearchResults(data?.items ?? [], search.data?.items ?? []),
-            serverNow(data),
-            query,
-            data?.groups,
-          )
+      open && data !== undefined
+        ? matchInboxItems(withSearchResults(data.items, search.data?.items ?? []), serverNow(data), query, data.groups)
         : [],
     [open, data, search.data, query],
   );

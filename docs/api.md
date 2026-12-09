@@ -3333,7 +3333,7 @@ in the order below. Each capability is a boolean in `capabilities`.
 `doneQueryChars` (200) characters after trimming and at most `doneQueryWords` (8)
 whitespace-separated words. An invalid query returns `400 invalid_request`.
 
-The palette searches the owner's unbinned reviews and pubs, excluding moved local
+The search covers the owner's unbinned reviews and pubs, excluding moved local
 copies. This includes older done items, snoozes, pins, group members and items past
 the inbox caps. Each word fuzzy-matches the title, machine name, branch or project.
 Only the first `titleChars` characters of each field count.
