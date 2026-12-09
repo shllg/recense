@@ -66,6 +66,21 @@ export const MAIN_TITLE = "Pin a review to the top of the inbox";
 export const REMOTE_URL = "https://github.com/example/recense.git";
 
 export const IDENTITY = { name: "Ada Example", email: "ada@example.com" };
+export const FIXTURE_START = Date.parse("2026-11-05T09:00:00Z") / 1000;
+
+// Git would take the clock time and change the commit ids on every run.
+export function createFixtureCommitter(
+  git: (cwd: string, env: Record<string, string>, ...args: string[]) => string,
+  env: Record<string, string>,
+  start: number,
+) {
+  let seconds = start;
+  return (cwd: string, message: string, commitEnv = env) => {
+    const date = `${seconds} +0000`;
+    git(cwd, { ...commitEnv, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, "commit", "-q", "-m", message);
+    seconds += 60;
+  };
+}
 
 export interface Step {
   fixture: string;

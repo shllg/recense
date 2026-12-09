@@ -2,13 +2,16 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Browser, Page } from "./browser.ts";
 import {
   applyFixture,
   BASE,
   BLOB_BRANCH,
   COMMENTS,
+  createFixtureCommitter,
   DRAFTS_BRANCH,
+  FIXTURE_START,
   IDENTITY,
   INSTANCE_ID,
   MAIN_BRANCH,
@@ -81,34 +84,30 @@ export async function startSealedDemo(options: Options, round: DemoRound = playR
   }
 }
 
-async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry, server, chromium, beforeSend }: RoundContext) {
-  const { origin, cli } = server;
-  const git = (cwd: string, ...args: string[]) => sealed.git(cwd, env, ...args);
-
-  // ---- Fixture repositories ---------------------------------------------------------------
-  step("building fixture repositories");
-  const reposDir = join(sealedRoot, "repos");
+export function buildFixtureRepos(reposDir: string, env: Record<string, string>, runGit: Lifecycle["git"]) {
+  const git = (cwd: string, ...args: string[]) => runGit(cwd, env, ...args);
+  const commit = createFixtureCommitter(runGit, env, FIXTURE_START);
   const repo = join(reposDir, "recense");
   mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q");
   git(repo, "remote", "add", "origin", REMOTE_URL);
-  const commit = (fixture: string, message: string) => {
+  const commitFixture = (fixture: string, message: string) => {
     applyFixture(fixturesDir, fixture, repo);
     git(repo, "add", "-A");
-    git(repo, "commit", "-q", "-m", message);
+    commit(repo, message);
   };
-  commit(BASE.fixture, BASE.message);
+  commitFixture(BASE.fixture, BASE.message);
   git(repo, "branch", "-M", "main");
   const baseCommit = git(repo, "rev-parse", "HEAD");
   const buildBranch = (plan: RepoPlan) => {
     git(repo, "checkout", "-q", "-b", plan.branch, baseCommit);
-    for (const part of plan.steps) commit(part.fixture, part.message);
+    for (const part of plan.steps) commitFixture(part.fixture, part.message);
     return git(repo, "rev-parse", "HEAD");
   };
   const draftsHead = buildBranch(DRAFTS_BRANCH);
   const blobHead = buildBranch(BLOB_BRANCH);
   const mainHead1 = buildBranch(MAIN_BRANCH);
-  commit(MAIN_FIX.fixture, MAIN_FIX.message);
+  commitFixture(MAIN_FIX.fixture, MAIN_FIX.message);
   const mainHead2 = git(repo, "rev-parse", "HEAD");
   git(repo, "checkout", "-q", MAIN_BRANCH.branch);
   git(repo, "reset", "-q", "--hard", mainHead1);
@@ -118,7 +117,44 @@ async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry
   git(notes, "init", "-q");
   applyFixture(fixturesDir, "notes", notes);
   git(notes, "add", "-A");
-  git(notes, "commit", "-q", "-m", "docs: add the first notes");
+  commit(notes, "docs: add the first notes");
+  return { repo, notes, baseCommit, draftsHead, blobHead, mainHead1, mainHead2 };
+}
+
+export async function waitForAgentWaiting(
+  read: () => Promise<boolean>,
+  { ended, timeoutMs = 30_000, intervalMs = 100 }: { ended: () => boolean; timeoutMs?: number; intervalMs?: number },
+) {
+  const stop = new AbortController();
+  const timers = { signal: stop.signal };
+  const poll = async () => {
+    while (!ended()) {
+      const waiting = await read();
+      if (ended()) break;
+      if (waiting) return;
+      await delay(intervalMs, undefined, timers);
+    }
+    throw new Error("The agent's second wait ended before the review showed the agent waiting");
+  };
+  try {
+    await Promise.race([
+      poll(),
+      delay(timeoutMs, undefined, timers).then(() => {
+        throw new Error(`The agent's second wait did not register: the review never showed the agent waiting within ${timeoutMs / 1000} s`);
+      }),
+    ]);
+  } finally {
+    stop.abort();
+  }
+}
+
+async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry, server, chromium, beforeSend }: RoundContext) {
+  const { origin, cli } = server;
+  const git = (cwd: string, ...args: string[]) => sealed.git(cwd, env, ...args);
+
+  step("building fixture repositories");
+  const { repo, notes, baseCommit, draftsHead, blobHead, mainHead1, mainHead2 } =
+    buildFixtureRepos(join(sealedRoot, "repos"), env, sealed.git);
 
   const reviewsDir = join(sealedRoot, "reviews");
   mkdirSync(reviewsDir, { mode: 0o700 });
@@ -353,7 +389,10 @@ async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry
   await cli(["publish", "--manifest", manifestFile, "--review", reviewId], repo);
   await api(desktop, "POST", `/api/v1/threads/${threadIds.retire}/resolve`);
   const keepWaiting = cli(["wait", reviewId, "--timeout", "600", "--save", waitSaved], repo, 630_000);
-  keepWaiting.catch(() => undefined);
+  let secondWaitEnded = false;
+  keepWaiting.finally(() => {
+    secondWaitEnded = true;
+  }).catch(() => undefined);
 
   // The other reviews' states, through the same browser session.
   step("approving, sending and retiring the others");
@@ -379,5 +418,10 @@ async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry
   const addMachines = () => attachMachines({
     sealed, entry, sealedRoot, tmpDir, realStateDirs, hubEnv: env, origin, identity: IDENTITY, hubRepo: repo, hubNotes: notes, fixturesDir,
   });
+  step("the agent's second wait registers");
+  await waitForAgentWaiting(
+    async () => (await api(desktop, "GET", `/api/v1/reviews/${reviewId}`)).agentWaiting === true,
+    { ended: () => secondWaitEnded },
+  );
   return { browser, desktop, reviewId, reviewUrl, planPath, addMachines };
 }

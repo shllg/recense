@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -18,7 +19,17 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { BLOCK_SOCKETS, Browser, DESKTOP, DIAGRAM_DRAWN, Page, PHONE, SOCKET_BLOCKED_URLS } from "./screenshots/browser.ts";
-import { applyFixture, INSTANCE_ID, MACHINES, MAIN_TOPICS, mainWriteup } from "./screenshots/content.ts";
+import {
+  applyFixture,
+  createFixtureCommitter,
+  FIXTURE_START,
+  IDENTITY,
+  INSTANCE_ID,
+  MACHINES,
+  MAIN_TOPICS,
+  mainWriteup,
+} from "./screenshots/content.ts";
+import { buildFixtureRepos, waitForAgentWaiting } from "./screenshots/demo.ts";
 import { writeImages, writeShotSet } from "./screenshots/images.ts";
 import { attachMachines } from "./screenshots/machines.ts";
 import {
@@ -44,6 +55,7 @@ import {
   sealedOrigin,
   socketAllowed,
 } from "./screenshots/safety.ts";
+import { createEnvironmentFolders, gitConfigText } from "./screenshots/sealed.ts";
 import { assertLightShots, captureLightTwin, captureView, LIGHT_VIEWS } from "./screenshots/themes.ts";
 
 test("child environments contain only the allowlist and never inherit parent values", () => {
@@ -408,11 +420,52 @@ test("the screenshot runner's selectors and stored values match the app's source
 
   const badge = readFileSync(new URL("../apps/web/src/components/status/OriginBadge.tsx", import.meta.url), "utf8");
   const inbox = readFileSync(new URL("../apps/web/src/routes/inbox.tsx", import.meta.url), "utf8");
+  const row = readFileSync(new URL("../apps/web/src/components/inbox/ReviewRow.tsx", import.meta.url), "utf8");
   assert(badge.includes('role="img"'));
   assert(badge.includes('aria-label={`From ${origin.name}`}'));
   assert(inbox.includes('plural(origins.length, "machine")'));
+  assert(inbox.includes('${attention} ${plural(attention, "needs", "need")} you'));
+  assert.match(row, /function needsAttention\([^)]*\)\s*\{[^}]*\breview\.agentWaiting\b/);
   assert(runner.includes('[role="img"][aria-label^="From "]'));
   assert(runner.includes("3 machines"));
+});
+
+test("the round waits for the agent and the desktop inbox shows the count before capture", () => {
+  const runner = readFileSync(new URL("./screenshots.ts", import.meta.url), "utf8");
+  const count = runner.indexOf(`await desktop.waitFor("document.body.innerText.includes('1 needs you')"`);
+  assert(count >= 0 && count < runner.indexOf('captureView(desktop, "inbox-desktop"'));
+
+  const demo = readFileSync(new URL("./screenshots/demo.ts", import.meta.url), "utf8");
+  const round = demo.match(/async function playRound\([\s\S]*?\n\}/)?.[0];
+  assert(round);
+  const wait = round.indexOf("await waitForAgentWaiting(");
+  assert(wait >= 0 && wait < round.search(/^  return\b/m));
+});
+
+test("the agent's second wait registers on the third read", async () => {
+  let reads = 0;
+  await waitForAgentWaiting(async () => ++reads === 3, { ended: () => false, intervalMs: 1 });
+  assert.equal(reads, 3);
+});
+
+test("the agent's second wait times out when the review never shows the agent waiting", async () => {
+  await assert.rejects(
+    waitForAgentWaiting(async () => false, { ended: () => false, timeoutMs: 20, intervalMs: 1 }),
+    /the review never showed the agent waiting within 0\.02 s/,
+  );
+});
+
+test("the agent's second wait stops polling when the process ends", async () => {
+  let reads = 0;
+  const read = async () => {
+    reads++;
+    return false;
+  };
+  await assert.rejects(
+    waitForAgentWaiting(read, { ended: () => reads > 0, intervalMs: 1 }),
+    /second wait ended before the review showed the agent waiting/,
+  );
+  assert.equal(reads, 1);
 });
 
 test("the three screenshot machines have distinct names, ids and stable origin tints", () => {
@@ -472,6 +525,44 @@ test("the main screenshot writeup fills the review cards and links to declared t
       if (item.topic !== undefined) assert(slugs.has(item.topic), item.topic);
       assert(!("topic" in item && "section" in item));
     }
+  }
+});
+
+function fixtureGitRoot(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "recense-screenshots-git-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = childEnvironment(root, process.platform);
+  createEnvironmentFolders(env);
+  writeFileSync(env.GIT_CONFIG_GLOBAL as string, gitConfigText(IDENTITY));
+  return { root, env };
+}
+
+function git(cwd: string, env: Record<string, string>, ...args: string[]) {
+  return execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+test("two fixture builds produce identical commit ids in the review and notes repositories", (t) => {
+  const build = () => {
+    const { root, env } = fixtureGitRoot(t);
+    const { repo, notes, ...heads } = buildFixtureRepos(join(root, "repos"), env, git);
+    const dates = git(repo, env, "log", "-1", "--format=%at %ct", heads.baseCommit);
+    assert.equal(dates, `${FIXTURE_START} ${FIXTURE_START}`);
+    return { ...heads, notesHead: git(notes, env, "rev-parse", "HEAD") };
+  };
+  assert.deepEqual(build(), build());
+});
+
+test("fixture commits advance both git dates by one minute", (t) => {
+  const { root, env } = fixtureGitRoot(t);
+  const repo = join(root, "repo");
+  mkdirSync(repo);
+  git(repo, env, "init", "-q");
+  const commit = createFixtureCommitter(git, env, FIXTURE_START);
+  for (const seconds of [FIXTURE_START, FIXTURE_START + 60]) {
+    writeFileSync(join(repo, "note.txt"), String(seconds));
+    git(repo, env, "add", "note.txt");
+    commit(repo, "docs: update the note");
+    assert.equal(git(repo, env, "log", "-1", "--format=%at %ct"), `${seconds} ${seconds}`);
   }
 });
 
