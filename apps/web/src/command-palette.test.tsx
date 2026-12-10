@@ -150,7 +150,8 @@ beforeEach(() => {
   });
   fetcher = vi.fn(async (path, init) => {
     if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
-    if (itemSearchBody(path, init)) return Response.json({ items: searchItems, total: searchItems.length });
+    if (itemSearchBody(path, init))
+      return Response.json({ items: searchItems.slice(0, LIMITS.itemSearchItems), total: searchItems.length });
     if (path === "/api/v1/session") return new Response(null, { status: 204 });
     if (path === "/api/v1/settings") return Response.json(settings);
     if (path === "/api/v1/devices") return Response.json({ items: [] });
@@ -1304,6 +1305,59 @@ test("opens an item beyond the inbox cap at the revision returned by search", as
   expect(selected()).toBe(found);
   press("Enter", {}, input);
   await waitFor(() => expect(history.location.href).toBe(`/r/${pastCap.id}?rev=4`));
+});
+
+test("the last option opens all 73 matches in Items when search returns 50", async () => {
+  searchItems = Array.from({ length: 73 }, (_, index) => ({
+    ...(items[0] as InboxItem),
+    id: crypto.randomUUID(),
+    title: `Quartz ${index + 1}`,
+  }));
+  const history = mount();
+  await ready();
+  const input = await openPalette();
+  search(input, " quartz ");
+  const group = within(await screen.findByRole("group", { name: "Reviews and pubs" }));
+  const all = group.getByRole("option", { name: "Show all 73 matches in Items" });
+  const rows = group.getAllByRole("option");
+  expect(rows).toHaveLength(51);
+  expect(rows.at(-1)).toBe(all);
+  press("ArrowUp", {}, input);
+  expect(selected()).toBe(all);
+  press("Enter", {}, input);
+  await waitFor(() => expect(history.location.href).toBe("/items?search=quartz"));
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+});
+
+test("the all-matches option disappears during the next search and when every match is listed", async () => {
+  const history = mount();
+  await ready();
+  const input = await openPalette();
+  const respond = fetcher.getMockImplementation();
+  if (!respond) throw new Error("Missing fixture response");
+  const next = Promise.withResolvers<Response>();
+  const match = { ...(items[0] as InboxItem), id: crypto.randomUUID(), title: "Quartz index" };
+  fetcher.mockImplementation(async (path, init) => {
+    const body = itemSearchBody(path, init);
+    if (body?.q === "qua") return Response.json({ items: [match], total: 2 });
+    if (body?.q === "quartz") return next.promise;
+    return respond(path, init);
+  });
+  search(input, "qua");
+  const all = await screen.findByRole("option", { name: "Show all 2 matches in Items" });
+  fireEvent.pointerMove(all);
+  keyDown("Enter", {}, input);
+  search(input, "quartz");
+  const allMatches = () => screen.queryByRole("option", { name: /^Show all .* in Items$/ });
+  expect(allMatches()).toBeNull();
+  await waitFor(() => expect(searchBodies()).toContainEqual({ q: "quartz" }));
+  expect(option("Quartz index")).toBeTruthy();
+  expect(allMatches()).toBeNull();
+  fireEvent.keyUp(input, { key: "Enter" });
+  expect(history.location.pathname).toBe(`/r/${ids[0]}`);
+  next.resolve(Response.json({ items: [{ ...match, title: "Quartz notes" }], total: 1 }));
+  await screen.findByRole("option", { name: /^Quartz notes/ });
+  expect(allMatches()).toBeNull();
 });
 
 test("local items and commands still work when the server search fails", async () => {

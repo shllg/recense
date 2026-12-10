@@ -57,8 +57,9 @@ all off to give them back to the browser. Ctrl+0 (⌘0 on a Mac) keeps resetting
 Ctrl+Shift+P (⌘⇧P on a Mac) opens the command palette. Type a few letters of a command, or find
 any review or pub outside the bin by title, branch, project or machine. This includes done items
 older than the Done window and items the inbox does not list. An issue number finds the branch that
-carries it. Done items appear after the rest. Move with the arrow keys and press Enter to open the chosen
-item or run the command. Firefox keeps that key for a private window, so pick another one in
+carries it. Done items appear after the rest. When more items match than the palette lists,
+the last row in “Reviews and pubs” opens them all in Items. Move with the arrow keys and press Enter
+to open the chosen item or run the command. Firefox keeps that key for a private window, so pick another one in
 Settings there. In the config file, use
 `"keys": { "inbox.next": "j", "file.toggleViewed": "shift+v", "review.snooze": null }`.
 `null` turns a shortcut off. A key is one letter, digit or punctuation character, or `shift+`,
