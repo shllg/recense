@@ -112,6 +112,25 @@ test("copy accepts ordinary and limit-length doc links and reports an oversized 
   expect(toast).toHaveBeenLastCalledWith({ title: "Could not copy the link.", tone: "danger" });
 });
 
+test("a late refusal shows the failure toast for the older link after a newer link was copied", async () => {
+  const pending = Promise.withResolvers<void>();
+  stubClipboard({ writeText: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined) });
+  const execCommand = stubCopyCommand(() => true);
+  const firstToast = vi.fn();
+  const secondToast = vi.fn();
+  const getOrigin = () => "https://review.example";
+
+  const first = copyLink((origin) => `${origin}/r/${reviewId}#first`, firstToast, getOrigin);
+  await copyLink((origin) => `${origin}/r/${reviewId}#second`, secondToast, getOrigin);
+  expect(secondToast).toHaveBeenCalledExactlyOnceWith({ title: "Link copied" });
+  expect(firstToast).not.toHaveBeenCalled();
+
+  pending.reject(new Error("Clipboard unavailable"));
+  await first;
+  expect(execCommand).not.toHaveBeenCalled();
+  expect(firstToast).toHaveBeenCalledExactlyOnceWith({ title: "Could not copy the link.", tone: "danger" });
+});
+
 test.each(["missing", "rejects"])("copies the selected link with the fallback (clipboard: %s)", async (api) => {
   const writeText = vi.fn().mockRejectedValue(new Error("Clipboard unavailable"));
   stubClipboard(api === "missing" ? undefined : { writeText });

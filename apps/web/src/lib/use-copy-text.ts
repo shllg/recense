@@ -8,6 +8,7 @@ const NBSP = String.fromCharCode(0xa0);
 export function useCopyText(value: string, noun: "command" | "text") {
   const text = useRef<HTMLElement>(null);
   const timer = useRef<number>(undefined);
+  const attempt = useRef(0);
   const [result, setResult] = useState<"idle" | "copied" | "failed">("idle");
   const [failures, setFailures] = useState(0);
   const alive = useRef(true);
@@ -19,9 +20,11 @@ export function useCopyText(value: string, noun: "command" | "text") {
     };
   }, []);
   const copy = () => {
+    const currentAttempt = ++attempt.current;
     window.clearTimeout(timer.current);
+    const isCurrent = () => alive.current && attempt.current === currentAttempt;
     const settle = (copied: boolean) => {
-      if (!alive.current) return;
+      if (!isCurrent()) return;
       if (copied) {
         setResult("copied");
         timer.current = window.setTimeout(() => setResult("idle"), COPIED_MS);
@@ -30,7 +33,7 @@ export function useCopyText(value: string, noun: "command" | "text") {
         setFailures((count) => count + 1);
       }
     };
-    copyText(value, settle, () => (alive.current ? text.current : null));
+    copyText(value, settle, () => (isCurrent() ? text.current : null));
   };
   const status =
     result === "failed"

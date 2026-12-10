@@ -51,6 +51,54 @@ test("writing to the clipboard succeeds without touching the selection", async (
   expect(selection.getRangeAt(0)).toBe(range);
 });
 
+test.each(["supplied node", "temporary node"])(
+  "a late refusal skips the %s fallback after a newer copy",
+  async (path) => {
+    const pending = Promise.withResolvers<void>();
+    stubClipboard({ writeText: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined) });
+    const { node, selection } = selectPassage();
+    const range = selection.getRangeAt(0);
+    const select = vi.fn(() => node);
+    const createElement = vi.spyOn(document, "createElement");
+    onTestFinished(() => createElement.mockRestore());
+    const execCommand = stubCopyCommand(() => true);
+    const first = vi.fn();
+    const second = vi.fn();
+
+    copyText("first", first, path === "supplied node" ? select : undefined);
+    copyText("second", second);
+    await Promise.resolve();
+    expect(second).toHaveBeenCalledExactlyOnceWith(true);
+    expect(first).not.toHaveBeenCalled();
+
+    pending.reject(new Error("Clipboard unavailable"));
+    await Promise.resolve();
+    expect(first).toHaveBeenCalledExactlyOnceWith(false);
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+    expect(createElement).not.toHaveBeenCalled();
+    expect(selection.getRangeAt(0)).toBe(range);
+  },
+);
+
+test("a refusal before the next copy still runs the fallback", async () => {
+  const pending = Promise.withResolvers<void>();
+  stubClipboard({ writeText: vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined) });
+  const execCommand = stubCopyCommand(() => true);
+  const first = vi.fn();
+  const second = vi.fn();
+
+  copyText("first", first);
+  pending.reject(new Error("Clipboard unavailable"));
+  await Promise.resolve();
+  expect(execCommand).toHaveBeenCalledExactlyOnceWith("copy");
+  expect(first).toHaveBeenCalledExactlyOnceWith(true);
+
+  copyText("second", second);
+  await Promise.resolve();
+  expect(second).toHaveBeenCalledExactlyOnceWith(true);
+});
+
 test.each([
   { api: "missing", command: true },
   { api: "throws", command: false },

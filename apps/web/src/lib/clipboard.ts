@@ -40,9 +40,15 @@ function copyWithSelection(text: string, select?: () => Node | null): boolean {
   }
 }
 
-/** Copies text and reports success, selecting the supplied node or temporarily selecting the text if needed. */
+let latestCopy = 0;
+
+/**
+ * Copies text and reports success, selecting the supplied node or temporarily selecting the text if needed.
+ * If a newer copy has started, the older copy skips the fallback.
+ */
 export function copyText(text: string, settle: (copied: boolean) => void, select?: () => Node | null): void {
-  const fallback = () => settle(copyWithSelection(text, select));
+  const currentCopy = ++latestCopy;
+  const fallback = () => settle(currentCopy === latestCopy && copyWithSelection(text, select));
   try {
     navigator.clipboard.writeText(text).then(() => settle(true), fallback);
   } catch {
