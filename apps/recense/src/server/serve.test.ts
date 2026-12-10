@@ -5,7 +5,7 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { Capabilities } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
-import { expect, test, vi } from "vitest";
+import { assert, expect, test, vi } from "vitest";
 import { ensureServer } from "../cli/server-client.ts";
 import { openDb } from "../db/client.ts";
 import { instances, tokens } from "../db/schema.ts";
@@ -13,10 +13,42 @@ import { testDb } from "../db/test-support.ts";
 import { writeSecretFile } from "../state/files.ts";
 import { createApp } from "./app.ts";
 import { createToken, hashSecret, rotateLocalToken, verifyBearer } from "./auth/tokens.ts";
+import { ReviewEvents } from "./events.ts";
 import { APP_CSP } from "./http/headers.ts";
 import { initializeServerState, removeDiscovery, serverConfig, startServer } from "./serve.ts";
+import * as serverState from "./state.ts";
+import * as storedWaitWatcher from "./stored-wait-watcher.ts";
 
 vi.mock("node:fs/promises", async (original) => ({ ...(await original<typeof import("node:fs/promises")>()) }));
+vi.mock("./state.ts", async (original) => ({ ...(await original<typeof import("./state.ts")>()) }));
+vi.mock("./stored-wait-watcher.ts", async (original) => ({
+  ...(await original<typeof import("./stored-wait-watcher.ts")>()),
+}));
+
+test("startServer starts the stored wait watcher and stops it before closing its database", async () => {
+  const fixture = await testDb();
+  const stop = vi.fn();
+  const initialize = vi.spyOn(serverState, "initializeServerState");
+  const watch = vi.spyOn(storedWaitWatcher, "watchStoredWaits").mockReturnValue(stop);
+  let server: Awaited<ReturnType<typeof startServer>> | undefined;
+  try {
+    server = await startServer({ stateDir: join(fixture.dir, "server"), port: 0 });
+    const state = await initialize.mock.results[0]?.value;
+    assert.isDefined(state);
+    expect(watch).toHaveBeenCalledExactlyOnceWith(state.db, expect.any(ReviewEvents));
+    const closeDb = vi.spyOn(state.db, "close");
+    expect(stop).not.toHaveBeenCalled();
+    await server.close();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(closeDb).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledBefore(closeDb);
+  } finally {
+    await server?.close();
+    watch.mockRestore();
+    initialize.mockRestore();
+    await fixture.cleanup();
+  }
+});
 
 test("startServer finishes the theme baseline before listening can accept a request", async () => {
   const fixture = await testDb();
