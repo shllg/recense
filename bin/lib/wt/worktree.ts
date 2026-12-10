@@ -84,10 +84,10 @@ export function worktreeDirName(branch: string): string {
 }
 
 /**
- * The private folder the lifecycle skills give `recense prepare`, outside the worktree and its git folders.
- * It takes the worktree's own folder name so review folders never nest.
+ * Holds a worktree's review folders outside the worktree and its git folders.
+ * The lifecycle skills create one folder per hand-off with `mktemp -d`.
  */
-export function reviewFolder(repo: Repo, branch: string): string {
+export function reviewRoot(repo: Repo, branch: string): string {
   return join(repo.mainRoot, ".wt", "reviews", worktreeDirName(branch));
 }
 
@@ -307,10 +307,7 @@ export function originHasBranch(repo: Repo, branch: string): boolean {
   throw new WtError(69, "Could not reach origin to check the branch.");
 }
 
-/**
- * Removes the worktree's leftover review folder and creates the worktree with a port and a private RECENSE_HOME.
- * Exit 3 when the branch or directory is taken.
- */
+/** Creates a worktree for `branch` with a port and a private RECENSE_HOME. Exit 3 when the branch or directory is taken. */
 export function setup(repo: Repo, o: SetupOptions): SetupResult {
   if (o.issue !== undefined && o.findings !== undefined)
     throw new WtError(2, "Give either an issue or findings. Nothing was created.");
@@ -384,7 +381,6 @@ export function setup(repo: Repo, o: SetupOptions): SetupResult {
     if (pathExists(path)) {
       throw new WtError(3, "The worktree directory already exists. Nothing was created.");
     }
-    removeReviewFolder(repo, branch);
     const port = allocatePort(r, o.busy ?? new Set());
     mkdirSync(repo.worktreesDir, { recursive: true });
     beforeWorktreeAdd?.(branch);
@@ -759,11 +755,11 @@ function resolveTarget(repo: Repo, target: string): string {
   throw new WtError(2, "No worktree managed by bin/wt matches that target.");
 }
 
-function removeReviewFolder(repo: Repo, branch: string): boolean {
+function removeReviewRoot(repo: Repo, branch: string): boolean {
   if (!plainBranch(branch)) return false;
   const wt = join(repo.mainRoot, ".wt");
   const reviews = join(wt, "reviews");
-  const folder = reviewFolder(repo, branch);
+  const folder = reviewRoot(repo, branch);
   try {
     if (!lstatSync(wt, { throwIfNoEntry: false })?.isDirectory()) return false;
     if (!lstatSync(reviews, { throwIfNoEntry: false })?.isDirectory()) return false;
@@ -777,8 +773,8 @@ function removeReviewFolder(repo: Repo, branch: string): boolean {
 }
 
 /**
- * Removes a registered worktree and its review folder after the safety guard, frees its port and registry
- * entry, and deletes the local branch (best effort).
+ * Removes a registered worktree after the safety guard, frees its port and registry entry, and deletes
+ * the local branch (best effort). After removing the worktree, it also removes the worktree's review folders.
  * `discard` needs a terminal and the typed branch name, skips only the clean and containment checks,
  * and never the agent and listener checks. `closeWorkspace` closes the herdr workspace linked to the
  * removed worktree, as the very last step.
@@ -798,7 +794,6 @@ export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean
     withRegistry(repo, (r) => {
       delete r.worktrees[branch];
     });
-    if (removeReviewFolder(repo, branch)) say(`Removed the review folder ${reviewFolder(repo, branch)}.`);
     say(
       `The directory was already gone. Removed the registry entry and freed port ${entry.port}. The branch was kept.`,
     );
@@ -829,7 +824,7 @@ export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean
   const deleted = plainBranch(branch) && gitTry(repo, ["branch", "-D", "--", branch]).code === 0;
   say(`Removed ${entry.path}; port ${entry.port} is free.`);
   say(deleted ? `Deleted local branch ${branch}.` : `The local branch ${branch} was not deleted.`);
-  if (removeReviewFolder(repo, branch)) say(`Removed the review folder ${reviewFolder(repo, branch)}.`);
+  if (removeReviewRoot(repo, branch)) say(`Removed the review folders ${reviewRoot(repo, branch)}.`);
   // Last: closing the workspace can end the caller's own session.
   // A discarded worktree was not merged, so the workspace closes without the "merged" notification.
   if (o.closeWorkspace) closeWorkspace(repo, entry.path, branch, { notifyMerged: !o.discard, removedEntry: entry });
@@ -864,9 +859,7 @@ export function setBeforeBranchDeleteHookForTests(hook: ((branch: string) => voi
 /**
  * Reports registry entries without a directory, directories under .claude/worktrees without an entry
  * (Claude Code's own `worktree-*` branches excluded), local branches merged into origin/main and orphaned
- * finding claims. When pruning a missing worktree's registry entry, removes its review folder if Git
- * lists no worktree for that branch. Retains locked and unregistered worktrees and rechecks each claim
- * before release.
+ * finding claims. Pruning retains locked and unregistered worktrees and rechecks each claim before release.
  */
 export function gc(repo: Repo, prune: boolean, releaseClaim = releaseOrphanedClaim): GcReport {
   const items: GcItem[] = [];
@@ -886,18 +879,10 @@ export function gc(repo: Repo, prune: boolean, releaseClaim = releaseOrphanedCla
     } else if (prune) {
       gitTry(repo, ["worktree", "prune"]);
       withRegistry(repo, (r) => {
-        if (r.worktrees[branch]?.path !== entry.path || existsSync(entry.path)) {
-          item.state = "kept";
-          return;
-        }
-        delete r.worktrees[branch];
-        item.state = "removed";
-        const stillCheckedOut = gitWts.some((wt) => wt.branch === branch);
-        const removedReview = !stillCheckedOut && removeReviewFolder(repo, branch);
-        item.why = removedReview
-          ? "registry entry and review folder removed, branch kept"
-          : "registry entry removed, branch kept";
+        if (r.worktrees[branch]?.path === entry.path && !existsSync(entry.path)) delete r.worktrees[branch];
       });
+      item.state = "removed";
+      item.why = "registry entry removed, branch kept";
     }
   }
 
