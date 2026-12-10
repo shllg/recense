@@ -323,7 +323,7 @@ test("local landing checks saved feedback and returns to the wait step when land
   const land = skill.slice(skill.indexOf("## 4. Land"), skill.indexOf("## 5."));
   const verify = land.lastIndexOf("RECENSE_HARNESS=all pnpm gate");
   const tracked = land.indexOf("3. Run `git -C <top> ls-files -- .wt`");
-  const check = land.indexOf("check `<folder>` from step 2 and its entries");
+  const check = land.indexOf("check `<folder>` from `<top>/.wt/review-folder` and its entries");
   const saved = land.indexOf("List saved results");
   const command = land.indexOf("<main>/bin/wt land");
   assert.ok(verify >= 0 && verify < tracked && tracked < check && check < saved && saved < command);
@@ -363,13 +363,15 @@ test("the lifecycle hand-offs give recense prepare a fresh review folder outside
     assert.doesNotMatch(skill, /\.wt\/review(?![\w-])/, name);
     assert.ok(!skill.includes(`\`${rootTemplate}\` as \`<folder>\``), name);
     if (name === "e-pr-merge") {
-      assert.ok(skill.includes("Use the review folder `/e-pr-finalize` passed as `<folder>`."), name);
-      assert.ok(skill.includes(`\`ls -dt -- ${rootTemplate}/review.*\``), name);
+      assert.ok(skill.includes("Read `<folder>` from `<top>/.wt/review-folder`"), name);
+      assert.match(skill, /When `\/e-pr-finalize`\s+passed a folder, it must be the same path\./, name);
+      assert.ok(skill.includes("`realpath -e <folder>`"), name);
       assert.match(
         skill,
-        /With none, run `<main>\/bin\/wt notify blocked`, say\s+that no review folder was found, and stop\./,
+        /When the file\s+is missing or empty, the paths differ or the check fails, run `<main>\/bin\/wt notify blocked`,\s+report which check failed, and stop\./,
         name,
       );
+      assert.doesNotMatch(skill, /ls -dt/, name);
     } else {
       assert.ok(skill.includes(`\`mkdir -p -m 700 ${rootTemplate}\``), name);
       assert.ok(skill.includes(`\`mktemp -d ${rootTemplate}/review.XXXXXX\``), name);
@@ -380,6 +382,8 @@ test("the lifecycle hand-offs give recense prepare a fresh review folder outside
         name,
       );
       assert.match(skill, /Tell it\s+to use `<folder>` as the review folder/, name);
+      const recordFolder = "Write the literal `<folder>` as one line to `<top>/.wt/review-folder`";
+      assert.ok(skill.replace(/\s+/g, " ").includes(recordFolder), name);
     }
     if (name !== "e-pr-finalize") assert.match(skill, /removes the worktree and its review\s+folders\b/, name);
   }

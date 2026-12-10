@@ -55,6 +55,8 @@ local `main` as one signed commit. The owner pushes `main` later.
    Then run `realpath -e <main>` and `realpath -e <folder>`: the second must print the first
    followed by `/.wt/reviews/<worktree>/` and the last path part of `<folder>`. Otherwise a symlink
    lies on the way: run `<main>/bin/wt notify blocked`, report it and stop.
+   Write the literal `<folder>` as one line to `<top>/.wt/review-folder` with the Write tool. Later
+   steps, `/e-pr-merge` and a resumed session read `<folder>` from that file.
 2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target `main`,
    with `head` set to the full commit hash from step 1 and `base` the merge-base with `main`. Tell it
    to use `<folder>` as the review folder, in place of a new temporary one. It returns the review
@@ -110,7 +112,7 @@ restate them here.
    rebased the worktree onto a new base. Each command must succeed and print nothing.
    Otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
    Write the subject to `<top>/.wt/land-subject.txt` with the Write tool.
-   Before landing, check `<folder>` from step 2 and its entries as
+   Before landing, check `<folder>` from `<top>/.wt/review-folder` and its entries as
    `recense-feedback` says under "Read the hand-off".
    List saved results as it says and handle any unhandled `go` as in step 3 before landing.
    If a check fails, report the failure and stop.

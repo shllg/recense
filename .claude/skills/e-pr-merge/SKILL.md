@@ -126,10 +126,12 @@ Run this procedure only in the PR's worktree.
 A main-checkout run never takes or saves feedback.
 Run `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt` before reading or saving feedback.
 Each must succeed and print nothing.
-Use the review folder `/e-pr-finalize` passed as `<folder>`. Without one, use the newest hand-off's
-folder: the first line `ls -dt -- <main>/.wt/reviews/<worktree>/review.*` prints, where
-`<worktree>` is the last path part of `<top>`. With none, run `<main>/bin/wt notify blocked`, say
-that no review folder was found, and stop.
+Read `<folder>` from `<top>/.wt/review-folder`, the file the hand-off wrote. When `/e-pr-finalize`
+passed a folder, it must be the same path. Then run `realpath -e <main>` and
+`realpath -e <folder>`: the second must print the first followed by `/.wt/reviews/<worktree>/` and
+the last path part of `<folder>`, where `<worktree>` is the last path part of `<top>`. When the file
+is missing or empty, the paths differ or the check fails, run `<main>/bin/wt notify blocked`,
+report which check failed, and stop.
 Apply the folder and entry checks from `recense-feedback` ("Read the hand-off").
 If any check fails, run `<main>/bin/wt notify blocked`, report which check failed, and stop.
 

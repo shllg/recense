@@ -343,6 +343,8 @@ for CI and threads; back here, the list above picks the next round.
    Then run `realpath -e <main>` and `realpath -e <folder>`: the second must print the first
    followed by `/.wt/reviews/<worktree>/` and the last path part of `<folder>`. Otherwise a symlink
    lies on the way: run `<main>/bin/wt notify blocked`, report it and stop.
+   Write the literal `<folder>` as one line to `<top>/.wt/review-folder` with the Write tool. Later
+   steps, `/e-pr-merge` and a resumed session read `<folder>` from that file.
 3. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target
    `origin/main`, with `head` set to the full PR head commit, and the PR URL for `links`. Tell it
    to use `<folder>` as the review folder, in place of a new temporary one.
