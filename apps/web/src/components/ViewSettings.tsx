@@ -6,13 +6,15 @@ import {
   isRunnableDefinition,
   type TagView,
 } from "@recense/contract";
-import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import { type UseQueryResult, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { itemsQuery } from "../api/items.ts";
 import { isMissingView, useChangeViewPreference } from "../api/mutations.ts";
 import { inboxQuery } from "../api/queries.ts";
-import { editViewLink } from "../lib/item-query-url.ts";
+import { stateChoices } from "../lib/item-filters.ts";
+import { allItems, editViewLink } from "../lib/item-query-url.ts";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { Menu, type MenuItem } from "./ui/Menu.tsx";
@@ -100,6 +102,10 @@ export function ViewSettings({
   const toast = useToast();
   const views = list.isPlaceholderData ? undefined : list.data?.views;
   const inbox = useQuery({ ...inboxQuery(), enabled: panel?.action === "duplicate" });
+  const candidates = useInfiniteQuery({
+    ...itemsQuery({ ...allItems, limit: 1 }),
+    enabled: panel?.action === "duplicate" && !panel.view.builtIn,
+  }).data?.pages[0];
   const hash = useLocation({ select: (location) => location.hash });
   useEffect(() => {
     if (hash === "views" && sectionsAboveSettled) heading.current?.scrollIntoView();
@@ -162,6 +168,9 @@ export function ViewSettings({
             group: inbox.data?.groups ?? [],
             machine: inbox.data?.items.map(({ origin }) => origin) ?? [],
             project: [],
+            state: stateChoices,
+            branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
+            repository: candidates?.repositories ?? [],
           }}
           origin={panel.origin}
           returnFocus={returnFocus}

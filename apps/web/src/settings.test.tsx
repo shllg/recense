@@ -1353,7 +1353,7 @@ test("duplicating Reviews retains the stored waiting rule and leaves the inbox p
   const { fetcher } = setup();
   await viewAction("Reviews", "Duplicate view…");
   const dialog = within(await screen.findByRole("alertdialog", { name: "Duplicate view" }));
-  expect(dialog.getByRole("listitem").textContent).toBe("(Kind is Review or Agent waiting)");
+  expect(dialog.getByRole("listitem").textContent).toBe("(Kind is Review or Agent waiting is yes)");
   expect(dialog.getByText("Recently updated · No limit")).toBeTruthy();
   expect(dialog.getByRole<HTMLInputElement>("textbox", { name: "View name" }).value).toBe("Reviews copy");
   fireEvent.click(dialog.getByRole("button", { name: "Save view" }));

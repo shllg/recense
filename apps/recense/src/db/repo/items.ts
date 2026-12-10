@@ -313,6 +313,9 @@ function candidates(ownerId: string, q: Queries) {
       id: reviews.id,
       title: reviews.title,
       branch: reviews.branch,
+      repo: repos.key,
+      repoName: repos.name,
+      pinnedAt: reviewPins.createdAt,
       origin: { id: instances.id, name: instances.name },
       project: itemProject,
       kind: revisionKind,
@@ -332,16 +335,19 @@ function candidates(ownerId: string, q: Queries) {
       reviewGroupMembers,
       and(eq(reviewGroupMembers.ownerId, ownerId), eq(reviewGroupMembers.reviewId, reviews.id)),
     )
+    .leftJoin(reviewPins, and(eq(reviewPins.ownerId, ownerId), eq(reviewPins.reviewId, reviews.id)))
     .where(and(eq(reviews.ownerId, ownerId), listedItem))
     .all();
 }
 
 type Candidate = Awaited<ReturnType<typeof candidates>>[number];
 
-function prepareFilter(where?: ItemQueryNode) {
+function prepareFilter(now: number, where?: ItemQueryNode) {
   const refs = { tag: new Set<string>(), group: new Set<string>(), machine: new Set<string>() };
   const tagsByItem = new Map<string, Set<string>>();
   let waitingIds: Set<string> | undefined;
+  const windows: { time: "createdAt" | "updatedAt"; duration: number }[] = [];
+  let usesSnooze = false;
   function compile(node: ItemQueryNode): (row: Candidate) => boolean {
     if ("all" in node) {
       const children = node.all.map(compile);
@@ -356,6 +362,22 @@ function prepareFilter(where?: ItemQueryNode) {
       return (row) => !child(row);
     }
     if (node.field === "text") return createItemFilter(node.value);
+    if (node.field === "updated" || node.field === "created") {
+      const time = node.field === "created" ? "createdAt" : "updatedAt";
+      if ("days" in node) {
+        const duration = node.days * 86_400_000;
+        const cutoff = now - duration;
+        windows.push({ time, duration });
+        return node.op === "inLast" ? (row) => row[time] > cutoff : (row) => row[time] <= cutoff;
+      }
+      const at = Date.parse(node.at);
+      return (row) => (node.op === "before" ? row[time] < at : row[time] >= at);
+    }
+    if (node.field === "snoozed") {
+      usesSnooze = true;
+      return (row) => (row.state === "open" && snoozeInEffect(row, now)) === (node.op === "is");
+    }
+    if (node.field === "pinned") return (row) => (row.pinnedAt !== null) === (node.op === "is");
     if (node.field === "waiting") {
       waitingIds ??= new Set<string>();
       const ids = waitingIds;
@@ -378,6 +400,9 @@ function prepareFilter(where?: ItemQueryNode) {
         case "group":
           match = values.has(row.groupId);
           break;
+        case "repository":
+          match = values.has(row.repo);
+          break;
         default:
           match = values.has(row[field]);
       }
@@ -385,7 +410,7 @@ function prepareFilter(where?: ItemQueryNode) {
     };
   }
   const matches = where && compile(where);
-  return { refs, tagsByItem, waitingIds, matches };
+  return { refs, tagsByItem, waitingIds, matches, windows, usesSnooze };
 }
 
 export type ItemOptions = Pick<ItemRowContext, "now" | "approvedActiveHours" | "agentWaiting"> & {
@@ -412,13 +437,25 @@ export async function activeApprovalIds(
 
 async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequest, options: ItemOptions) {
   const { definition, search } = request;
-  const { refs, tagsByItem, waitingIds, matches } = prepareFilter(definition.where);
+  const { now } = options;
+  const { refs, tagsByItem, waitingIds, matches, windows, usesSnooze } = prepareFilter(now, definition.where);
   const rows = await candidates(ownerId, q);
   const machines = new Map<string, Candidate["origin"]>();
   const projects = new Set<string>();
+  const branches = new Set<string>();
+  const repositories = new Map<string, { id: string; name: string }>();
+  let nextChange = Infinity;
   for (const row of rows) {
     machines.set(row.origin.id, row.origin);
     if (row.project !== null) projects.add(row.project);
+    if (row.branch !== null) branches.add(row.branch);
+    if (row.repo !== null && row.repoName !== null) repositories.set(row.repo, { id: row.repo, name: row.repoName });
+    for (const { time, duration } of windows) {
+      const end = row[time] + duration;
+      if (end > now) nextChange = Math.min(nextChange, end);
+    }
+    if (usesSnooze && row.state === "open" && row.snoozedUntil !== null && snoozeInEffect(row, now))
+      nextChange = Math.min(nextChange, row.snoozedUntil);
   }
   for (const id of refs.machine) if (!machines.has(id)) throw new ApiError("not_found");
   if (refs.tag.size) {
@@ -446,7 +483,6 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
     if (owned.length !== refs.group.size) throw new ApiError("not_found");
   }
 
-  let nextChange = Infinity;
   if (waitingIds) {
     const waiters = await itemWaiters(ownerId, q, options);
     for (const { id } of rows) {
@@ -460,7 +496,6 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
   if (definition.limit !== null) selected = selected.slice(0, definition.limit);
   if (search) selected = selected.filter(createItemFilter(search));
 
-  const { now } = options;
   const activeApprovedIds = await activeApprovalIds(ownerId, q, selected, options);
   // A waking open item occupies an approval place even when the filter hides it.
   if (activeApprovedIds.size && selected.some((row) => activeApprovedIds.has(row.id))) {
@@ -491,6 +526,8 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
     nextChange,
     machines: [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
     projects: [...projects].sort((a, b) => a.localeCompare(b)),
+    branches: [...branches].sort((a, b) => a.localeCompare(b)),
+    repositories: [...repositories.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
   };
 }
 
@@ -503,7 +540,7 @@ async function itemPage(
   options: ItemOptions,
   cursor?: string,
 ): Promise<ItemQueryResult> {
-  const { sorted, activeApprovedIds, nextChange, machines, projects } = evaluation;
+  const { sorted, activeApprovedIds, nextChange, machines, projects, branches, repositories } = evaluation;
   let start = 0;
   if (cursor) {
     const separator = cursor.indexOf(".");
@@ -535,6 +572,8 @@ async function itemPage(
     serverTime: new Date(options.now).toISOString(),
     machines,
     projects,
+    branches,
+    repositories,
   };
 }
 

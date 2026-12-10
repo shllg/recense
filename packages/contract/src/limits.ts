@@ -30,6 +30,7 @@ export const LIMITS = {
   itemQueryDepth: 4,
   itemQueryNodes: 32,
   itemQueryValues: 32,
+  itemQueryDays: 3650,
   itemQueryPage: 100,
   itemQueryMaxItems: 10000,
   itemQueryRequestBytes: 16384,

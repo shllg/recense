@@ -50,6 +50,10 @@ test("view conditions and their negations match the item fields", () => {
     project: "One",
     groupId: b.id,
     agentWaiting: true,
+    snoozed: true,
+    pinnedAt: new Date(now).toISOString(),
+    repo: "a".repeat(64),
+    branch: "main",
   });
   const conditions = [
     { field: "kind", op: "is", values: ["publish", "review"] },
@@ -58,6 +62,11 @@ test("view conditions and their negations match the item fields", () => {
     { field: "machine", op: "is", values: [a.id] },
     { field: "project", op: "is", values: ["One"] },
     { field: "waiting", op: "is" },
+    { field: "state", op: "is", values: ["open"] },
+    { field: "snoozed", op: "is" },
+    { field: "pinned", op: "is" },
+    { field: "repository", op: "is", values: ["a".repeat(64)] },
+    { field: "branch", op: "is", values: ["release", "main"] },
   ] satisfies ItemQueryNode[];
   expect(matchesItemQuery(row)).toBe(true);
   for (const condition of conditions) {
@@ -75,6 +84,27 @@ test("view conditions and their negations match the item fields", () => {
   expect(matchesItemQuery(different, combined)).toBe(false);
   expect(matchesItemQuery(row, { not: { any: [text] } })).toBe(false);
   expect(matchesItemQuery(different, { not: { any: [text, { field: "waiting", op: "is" }] } })).toBe(true);
+});
+
+test("nested window and snooze conditions use the same supplied clock at expiry", () => {
+  const row = item(1, {
+    updatedAt: new Date(now - 7 * 86_400_000 + 1).toISOString(),
+    snoozed: true,
+    snoozedUntil: new Date(now + 1).toISOString(),
+  });
+  const where = {
+    not: {
+      any: [
+        { field: "snoozed", op: "isNot" },
+        { field: "updated", op: "notInLast", days: 7 },
+      ],
+    },
+  } satisfies ItemQueryNode;
+  expect(matchesItemQuery(row, where, now)).toBe(true);
+  expect(matchesItemQuery(row, where, now + 1)).toBe(false);
+  expect(matchesItemQuery(row, { field: "updated", op: "inLast", days: 7 }, now + 1)).toBe(false);
+  expect(matchesItemQuery(row, { field: "updated", op: "before", at: row.updatedAt }, now)).toBe(false);
+  expect(matchesItemQuery(row, { field: "updated", op: "after", at: row.updatedAt }, now)).toBe(true);
 });
 
 test("group sections sort by name and id between Snoozed and Done, preserving server row order", () => {

@@ -49,6 +49,49 @@ test.each(["is", "isNot"])("waiting accepts %s with no operand", (op) => {
   expect(ItemQueryDefinition.parse(definition)).toEqual(definition);
 });
 
+test.each(["is", "isNot"])("lifecycle and repository filters accept %s", (op) => {
+  for (const where of [
+    { field: "state", op, values: ["open", "approved", "settled"] },
+    { field: "snoozed", op },
+    { field: "pinned", op },
+    { field: "branch", op, values: ["main", "release"] },
+    { field: "repository", op, values: ["a".repeat(64)] },
+  ])
+    expect(ItemQueryDefinition.parse(withNode(where)).where).toEqual(where);
+});
+
+test.each(["updated", "created"])("%s accepts only the operand for its time operator", (field) => {
+  const at = "2026-02-01T12:00:00Z";
+  for (const op of ["inLast", "notInLast"]) {
+    for (const days of [1, 3650]) {
+      const where = { field, op, days };
+      expect(ItemQueryDefinition.parse(withNode(where)).where).toEqual(where);
+    }
+    for (const operand of [{}, { days: 0 }, { days: 3651 }, { days: 1.5 }, { days: 1, at }, { at }])
+      expect(ItemQueryDefinition.safeParse(withNode({ field, op, ...operand })).success).toBe(false);
+  }
+  for (const op of ["before", "after"]) {
+    expect(ItemQueryDefinition.parse(withNode({ field, op, at })).where).toEqual({ field, op, at });
+    for (const operand of [{}, { at: "today" }, { at: "2026-02-01T12:00:00+01:00" }, { days: 1 }, { at, days: 1 }])
+      expect(ItemQueryDefinition.safeParse(withNode({ field, op, ...operand })).success).toBe(false);
+  }
+});
+
+test("new fields reject extra keys and invalid values", () => {
+  for (const where of [
+    { field: "pinned", op: "is", values: [] },
+    { field: "snoozed", op: "isNot", extra: false },
+    { field: "state", op: "is", values: [] },
+    { field: "repository", op: "is", values: ["Parcel"] },
+    { field: "branch", op: "is" },
+    { field: "branch", op: "is", values: [""] },
+    { field: "branch", op: "is", values: [null] },
+    { field: "branch", op: "is", values: ["a".repeat(LIMITS.pathChars + 1)] },
+    { field: "branch", op: "is", values: Array.from({ length: LIMITS.itemQueryValues + 1 }, (_, i) => String(i)) },
+  ])
+    expect(ItemQueryDefinition.safeParse(withNode(where)).success).toBe(false);
+});
+
 test("measures the compact UTF-8 bytes before trimming text", () => {
   const values = Array.from({ length: 21 }, (_, i) => String(i) + "é".repeat(188));
   values.push("");

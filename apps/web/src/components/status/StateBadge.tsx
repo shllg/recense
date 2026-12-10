@@ -47,15 +47,38 @@ export function StateBadge({
 }
 
 /** Shows when a snoozed review will wake, or that it is waking up. */
-export function SnoozeBadge({ until, now }: { until: string | null; now: number }) {
+export function SnoozeBadge({
+  until,
+  now,
+  variant = "full",
+}: {
+  until: string | null;
+  now: number;
+  variant?: "full" | "compact";
+}) {
+  const waking = until && wakeHasPassed(until, now);
+  const end = until ? `until ${wakeTime(until, now)}` : "until it changes";
   return (
     <span className={cn(baseClasses, pillClasses, "bg-state-snoozed-bg text-state-snoozed-fg")}>
       <Icon icon={BellOff} size={12} strokeWidth={2} />
-      {!until
-        ? "Snoozed until it changes"
-        : wakeHasPassed(until, now)
-          ? "Waking up"
-          : `Snoozed until ${wakeTime(until, now)}`}
+      {variant === "compact" ? (
+        <>
+          <span className="sr-only">Snoozed </span>
+          {waking ? (
+            <span>waking up</span>
+          ) : until ? (
+            <time dateTime={until} title={new Date(until).toLocaleString()}>
+              {end}
+            </time>
+          ) : (
+            <span>{end}</span>
+          )}
+        </>
+      ) : waking ? (
+        "Waking up"
+      ) : (
+        `Snoozed ${end}`
+      )}
     </span>
   );
 }

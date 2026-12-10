@@ -5,7 +5,10 @@ import {
   type FilterChoices,
   fieldLabels,
   type ItemCondition,
+  isTimeField,
+  isYesNoField,
   pickerChoices,
+  type TimeCondition,
   toggleValue,
   valueCondition,
 } from "../../lib/item-filters.ts";
@@ -91,6 +94,17 @@ export const operators = [
   { value: "is", label: "is" },
   { value: "isNot", label: "is not" },
 ];
+export const yesNo = [
+  { value: "is", label: "Yes" },
+  { value: "isNot", label: "No" },
+] satisfies { value: "is" | "isNot"; label: string }[];
+
+const timeOperators = [
+  { value: "inLast", label: "In the last" },
+  { value: "notInLast", label: "Not in the last" },
+  { value: "before", label: "Before" },
+  { value: "after", label: "After" },
+] satisfies { value: TimeCondition["op"]; label: string }[];
 
 export function SortPanel({
   definition,
@@ -138,21 +152,164 @@ export function SortPanel({
   );
 }
 
-export function ConditionPanel({
-  field,
-  condition,
-  choices,
-  apply,
-  remove,
-  ...panel
-}: PanelProps & {
+type ConditionProps = PanelProps & {
   field: EditableField;
   condition?: ItemCondition;
   choices: FilterChoices;
   apply: (node: ItemCondition) => void;
   remove?: () => void;
+};
+
+function ConditionFrame({
+  children,
+  node,
+  ...props
+}: ConditionProps & {
+  children: ReactNode;
+  node?: ItemCondition | null;
 }) {
   const layout = useLayout();
+  const { field, condition, apply, remove } = props;
+  const form = field === "text" || isTimeField(field);
+  return (
+    <FilterPanel
+      {...props}
+      placement={!condition || (form && layout !== "phone") ? "picker" : "panel"}
+      actions={
+        <>
+          <Button onClick={props.close}>Cancel</Button>
+          {(condition || form) && (
+            <Button variant="primary" disabled={!node} onClick={() => node && apply(node)}>
+              {condition ? "Apply" : "Add"}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {children}
+      {remove && (
+        <Button variant="ghost" onClick={remove}>
+          Remove filter
+        </Button>
+      )}
+    </FilterPanel>
+  );
+}
+
+function YesNoPanel(props: ConditionProps & { field: "waiting" | "snoozed" | "pinned" }) {
+  const { field, condition, apply } = props;
+  const [op, setOp] = useState<"is" | "isNot">(condition?.op === "isNot" ? "isNot" : "is");
+  return (
+    <ConditionFrame {...props} node={{ field, op }}>
+      {condition ? (
+        <RadioGroup
+          label={fieldLabels[field]}
+          options={yesNo}
+          variant="plain"
+          value={op}
+          onChange={(v) => setOp(v === "isNot" ? v : "is")}
+        />
+      ) : (
+        yesNo.map(({ value, label }) => (
+          <Button key={value} variant="ghost" onClick={() => apply({ field, op: value })}>
+            {label}
+          </Button>
+        ))
+      )}
+    </ConditionFrame>
+  );
+}
+
+const pad = (part: number) => String(part).padStart(2, "0");
+
+function localDateValue(date: Date) {
+  return `${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function localInstant(date: string, time: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || (time && !/^\d{2}:\d{2}$/.test(time))) return null;
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8));
+  const hour = Number(time.slice(0, 2));
+  const minute = Number(time.slice(3));
+  const instant = new Date(year, month - 1, day, hour, minute);
+  if (year < 100) instant.setFullYear(year, month - 1, day);
+  if (localDateValue(instant) !== date || (time && (instant.getHours() !== hour || instant.getMinutes() !== minute)))
+    return null;
+  return instant.toISOString();
+}
+
+function TimePanel(props: ConditionProps & { field: TimeCondition["field"] }) {
+  const { field, condition } = props;
+  const initial = condition && (condition.field === "updated" || condition.field === "created") ? condition : undefined;
+  const [op, setOp] = useState<TimeCondition["op"]>(initial?.op ?? "inLast");
+  const [days, setDays] = useState(String(initial && "days" in initial ? initial.days : 7));
+  const at = initial && "at" in initial ? initial.at : undefined;
+  const instant = at ? new Date(at) : undefined;
+  const initialDate = instant ? localDateValue(instant) : "";
+  const initialTime =
+    instant && (instant.getHours() || instant.getMinutes() || instant.getSeconds() || instant.getMilliseconds())
+      ? `${pad(instant.getHours())}:${pad(instant.getMinutes())}`
+      : "";
+  const [date, setDate] = useState(initialDate);
+  const [time, setTime] = useState(initialTime);
+  const number = Number(days);
+  let node: TimeCondition | null = null;
+  if (op === "inLast" || op === "notInLast") {
+    if (Number.isInteger(number) && number >= 1 && number <= LIMITS.itemQueryDays) node = { field, op, days: number };
+  } else {
+    // Keep an existing instant's precision and its offset during a repeated local hour.
+    const value = at && date === initialDate && time === initialTime ? at : localInstant(date, time);
+    if (value) node = { field, op, at: value };
+  }
+  return (
+    <ConditionFrame {...props} node={node}>
+      <RadioGroup
+        label="Operator"
+        options={timeOperators}
+        variant="plain"
+        value={op}
+        onChange={(value) => {
+          const option = timeOperators.find((option) => option.value === value);
+          if (option) setOp(option.value);
+        }}
+      />
+      {op === "inLast" || op === "notInLast" ? (
+        <TextField
+          label="Days"
+          type="number"
+          required
+          min={1}
+          max={LIMITS.itemQueryDays}
+          step={1}
+          value={days}
+          onChange={(event) => setDays(event.target.value)}
+        />
+      ) : (
+        <>
+          <TextField label="Date" type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
+          <TextField
+            label="Time (optional)"
+            type="time"
+            value={time}
+            onChange={(event) => setTime(event.target.value)}
+          />
+        </>
+      )}
+    </ConditionFrame>
+  );
+}
+
+export function ConditionPanel(props: ConditionProps) {
+  const { field } = props;
+  if (isTimeField(field)) return <TimePanel {...props} field={field} />;
+  if (isYesNoField(field)) return <YesNoPanel {...props} field={field} />;
+  return <ValueOrTextPanel {...props} field={field} />;
+}
+
+function ValueOrTextPanel(props: ConditionProps & { field: keyof FilterChoices | "text" }) {
+  const { field, choices, condition, apply } = props;
   const [op, setOp] = useState<"is" | "isNot">(condition?.op === "isNot" ? "isNot" : "is");
   const [values, setValues] = useState<string[]>(condition && "values" in condition ? condition.values : []);
   const [input, setInput] = useState(condition?.field === "text" ? condition.value : "");
@@ -165,20 +322,7 @@ export function ConditionPanel({
   const choose = `Choose a ${field}`;
   const find = `Find a ${field}`;
   return (
-    <FilterPanel
-      {...panel}
-      placement={!condition || (field === "text" && layout !== "phone") ? "picker" : "panel"}
-      actions={
-        <>
-          <Button onClick={panel.close}>Cancel</Button>
-          {(condition || field === "text") && (
-            <Button variant="primary" disabled={!valid} onClick={() => apply(node)}>
-              {condition ? "Apply" : "Add"}
-            </Button>
-          )}
-        </>
-      }
-    >
+    <ConditionFrame {...props} node={valid ? node : null}>
       {field === "text" ? (
         <TextField
           label={fieldLabels.text}
@@ -233,11 +377,6 @@ export function ConditionPanel({
           </div>
         </>
       )}
-      {remove && (
-        <Button variant="ghost" onClick={remove}>
-          Remove filter
-        </Button>
-      )}
-    </FilterPanel>
+    </ConditionFrame>
   );
 }

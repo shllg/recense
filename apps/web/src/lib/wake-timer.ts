@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 /** The longest delay setTimeout takes; a later wake time is reached in several steps. */
 const MAX_DELAY_MS = 2 ** 31 - 1;
@@ -13,25 +13,41 @@ const SLACK_MS = 500;
 export function useWakeTimer(times: readonly (string | null | undefined)[], onWake: (passed: string[]) => void) {
   const latest = useRef(onWake);
   latest.current = onWake;
-  const [round, setRound] = useState(0);
   const key = times.join("|");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for `times`, `round` re-arms after a step.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` represents the contents of `times`.
   useEffect(() => {
     const now = Date.now();
-    const future = times
-      .map((time) => (time ? new Date(time).getTime() : Number.NaN))
-      .filter((time) => time > now - SLACK_MS);
-    if (future.length === 0) return;
-    const next = Math.min(...future);
-    const timer = setTimeout(
-      () => {
-        const arrived = Date.now();
-        const passed = times.filter((time): time is string => !!time && new Date(time).getTime() <= arrived);
-        if (passed.length > 0) latest.current(passed);
-        setRound((value) => value + 1);
-      },
-      Math.min(Math.max(next - now, 0) + SLACK_MS, MAX_DELAY_MS),
-    );
-    return () => clearTimeout(timer);
-  }, [key, round]);
+    const entries = times.flatMap((time) => (time ? [{ time, at: Date.parse(time) }] : []));
+    let pending = entries.filter(({ at }) => at > now - SLACK_MS);
+    if (!pending.length) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function arm() {
+      if (!pending.length) return;
+      const next = Math.min(...pending.map(({ at }) => at));
+      timer = setTimeout(() => check(false), Math.min(Math.max(next - Date.now(), 0) + SLACK_MS, MAX_DELAY_MS));
+    }
+    function check(resumed: boolean) {
+      clearTimeout(timer);
+      const arrived = Date.now();
+      const due = pending.filter(({ at }) => at <= arrived);
+      if (due.length) {
+        pending = pending.filter(({ at }) => at > arrived);
+        const passed = resumed ? due : entries.filter(({ at }) => at <= arrived);
+        latest.current(passed.map(({ time }) => time));
+      }
+      arm();
+    }
+    const resume = () => check(true);
+    const visibility = () => {
+      if (document.visibilityState === "visible") resume();
+    };
+    arm();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pageshow", resume);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pageshow", resume);
+    };
+  }, [key]);
 }

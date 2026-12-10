@@ -27,6 +27,15 @@ const values = <T extends z.ZodType<string>>(schema: T) =>
     .max(LIMITS.itemQueryValues)
     .refine((entries) => new Set(entries).size === entries.length);
 const ids = values(z.uuid());
+const branch = InboxItem.shape.branch.unwrap();
+const repo = InboxItem.shape.repo.unwrap();
+function timeCondition<F extends "created" | "updated">(name: F) {
+  const field = z.literal(name);
+  return z.discriminatedUnion("op", [
+    z.strictObject({ field, op: z.enum(["inLast", "notInLast"]), days: z.int().min(1).max(LIMITS.itemQueryDays) }),
+    z.strictObject({ field, op: z.enum(["before", "after"]), at: z.iso.datetime() }),
+  ]);
+}
 
 const condition = z.discriminatedUnion("field", [
   z.strictObject({ field: z.literal("kind"), op, values: values(ItemKindKey) }),
@@ -36,6 +45,13 @@ const condition = z.discriminatedUnion("field", [
   z.strictObject({ field: z.literal("machine"), op, values: ids }),
   z.strictObject({ field: z.literal("project"), op, values: values(z.string().min(1).max(LIMITS.titleChars)) }),
   z.strictObject({ field: z.literal("text"), op: z.literal("matches"), value: queryText }),
+  z.strictObject({ field: z.literal("state"), op, values: values(InboxItem.shape.state) }),
+  z.strictObject({ field: z.literal("snoozed"), op }),
+  z.strictObject({ field: z.literal("pinned"), op }),
+  z.strictObject({ field: z.literal("branch"), op, values: values(branch) }),
+  z.strictObject({ field: z.literal("repository"), op, values: values(repo) }),
+  timeCondition("updated"),
+  timeCondition("created"),
 ]);
 
 export type ItemQueryNode =
@@ -152,5 +168,7 @@ export const ItemQueryResult = z.object({
   serverTime: z.iso.datetime(),
   machines: z.array(InboxItem.shape.origin),
   projects: z.array(z.string()),
+  branches: z.array(branch).default([]),
+  repositories: z.array(z.object({ id: repo, name: z.string() })).default([]),
 });
 export type ItemQueryResult = z.infer<typeof ItemQueryResult>;

@@ -1,4 +1,5 @@
-import { ItemKindKey, ItemQueryDefinition, type ItemQueryNode, LIMITS } from "@recense/contract";
+import { ItemKindKey, ItemQueryDefinition, type ItemQueryNode, LIMITS, ReviewState } from "@recense/contract";
+import { plural } from "./count.ts";
 
 export function decodeItemFilters(hash: string): { definition: ItemQueryDefinition; revision?: number } | null {
   // Bound both the encoded definition and the optional safe-integer revision before decoding.
@@ -30,10 +31,20 @@ export const editableFields = [
   "machine",
   "project",
   "text",
+  "state",
+  "waiting",
+  "snoozed",
+  "pinned",
+  "branch",
+  "repository",
+  "updated",
+  "created",
 ] as const satisfies readonly ItemField[];
 export type EditableField = (typeof editableFields)[number];
 export type Choice = { id: string; name: string };
-export type FilterChoices = Record<Exclude<ItemField, "text" | "waiting" | "tag">, readonly Choice[]> & {
+type ValueCondition = Extract<ItemCondition, { values: string[] }>;
+export type TimeCondition = Extract<ItemCondition, { field: "updated" | "created" }>;
+export type FilterChoices = Record<Exclude<ValueCondition["field"], "tag">, readonly Choice[]> & {
   tag: readonly Choice[] | undefined;
 };
 
@@ -45,7 +56,28 @@ export const fieldLabels = {
   project: "Project",
   text: "Text matches",
   waiting: "Agent waiting",
+  state: "State",
+  pinned: "Pinned",
+  snoozed: "Snoozed",
+  branch: "Branch",
+  repository: "Repository",
+  updated: "Updated",
+  created: "Created",
 } satisfies Record<ItemField, string>;
+
+export const stateChoices = [
+  { id: "open", name: "Open" },
+  { id: "approved", name: "Approved" },
+  { id: "settled", name: "Retired" },
+] as const;
+
+export function isYesNoField(field: ItemField) {
+  return field === "waiting" || field === "snoozed" || field === "pinned";
+}
+
+export function isTimeField(field: ItemField) {
+  return field === "updated" || field === "created";
+}
 
 export function conditions({ where }: ItemQueryDefinition) {
   return where && "all" in where ? where.all : where ? [where] : [];
@@ -63,13 +95,15 @@ export function valueName(field: keyof FilterChoices, value: string, choices: Fi
   const choice = choices[field]?.find((item) => item.id === value);
   if (choice) return choice.name;
   if (field === "tag") return choices.tag ? "Deleted tag" : "…";
-  return field === "project" || field === "kind" ? value : `a removed ${field}`;
+  return field === "project" || field === "kind" || field === "branch" ? value : `a removed ${field}`;
 }
 
 export type LabelPart = string | { value: string };
 
-export function filterValues(node: ItemCondition, choices: FilterChoices): LabelPart[] {
-  if (node.field === "waiting") return [];
+export function filterValues(
+  node: ValueCondition | Extract<ItemCondition, { field: "text" }>,
+  choices: FilterChoices,
+): LabelPart[] {
   if (node.field === "text") return [{ value: node.value }];
   return node.values.flatMap((id, index) => {
     const name = { value: valueName(node.field, id, choices) };
@@ -84,16 +118,29 @@ export function filterLabel(node: ItemQueryNode, choices: FilterChoices): LabelP
     const join = "all" in node ? " and " : " or ";
     return ["(", ...children.flatMap((child, index) => [index === 0 ? "" : join, ...filterLabel(child, choices)]), ")"];
   }
-  if (node.field === "waiting") return [node.op === "is" ? fieldLabels.waiting : "Agent not waiting"];
+  const field = fieldLabels[node.field];
+  if ("days" in node) {
+    const op = node.op === "inLast" ? "in the last" : "not in the last";
+    return [`${field} ${op} ${node.days} ${plural(node.days, "day")}`];
+  }
+  if ("at" in node) {
+    const date = new Date(node.at);
+    const midnight = !(date.getHours() || date.getMinutes() || date.getSeconds() || date.getMilliseconds());
+    const label = midnight
+      ? date.toLocaleDateString()
+      : date.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+    return [`${field} ${node.op} ${label}`];
+  }
+  if (!("values" in node) && node.field !== "text") return [`${field} is ${node.op === "is" ? "yes" : "no"}`];
   const prefix =
     node.field === "text" ? "Text matches" : `${fieldLabels[node.field]} ${node.op === "is" ? "is" : "is not"}`;
   return [`${prefix} `, ...filterValues(node, choices)];
 }
 
 export function valueCondition(field: keyof FilterChoices, op: "is" | "isNot", values: string[]): ItemCondition {
-  return field === "kind"
-    ? { field, op, values: values.map((value) => ItemKindKey.parse(value)) }
-    : { field, op, values };
+  if (field === "kind") return { field, op, values: values.map((value) => ItemKindKey.parse(value)) };
+  if (field === "state") return { field, op, values: values.map((value) => ReviewState.parse(value)) };
+  return { field, op, values };
 }
 
 /** Keep selected entries available to uncheck even after a source disappears. */

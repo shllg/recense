@@ -41,6 +41,27 @@ test("schedules nothing for null or long past times", () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
+test.each(["pageshow", "visibilitychange"])("a resume via %s catches missed times once and re-arms", (event) => {
+  const onWake = vi.fn();
+  render(<Probe times={[after(-10), after(1), after(2), after(10)]} onWake={onWake} />);
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  try {
+    visibility.mockReturnValue("hidden");
+    vi.setSystemTime(after(5));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(onWake).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
+    act(() => (event === "pageshow" ? window : document).dispatchEvent(new Event(event)));
+    act(() => window.dispatchEvent(new Event("pageshow")));
+    expect(onWake.mock.calls).toEqual([[[after(1), after(2)]]]);
+    act(() => void vi.advanceTimersByTime(6000));
+    expect(onWake).toHaveBeenCalledTimes(2);
+    expect(onWake.mock.lastCall?.[0]).toContain(after(10));
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
 test("a changed list re-arms the timer, and unmounting clears it", () => {
   const onWake = vi.fn();
   const view = render(<Probe times={[after(600)]} onWake={onWake} />);

@@ -4,11 +4,11 @@ import { Ellipsis, GripVertical, MessageSquare, Pencil, Pin, Tag } from "lucide-
 import { useRef } from "react";
 import { plural } from "../../lib/count.ts";
 import { jumpBadge, shortcutHint } from "../../lib/shortcuts.ts";
-import { relativeTime, wakeHasPassed, wakeTime } from "../../lib/time.ts";
+import { relativeTime } from "../../lib/time.ts";
 import { useRowSwipe } from "../../lib/use-row-swipe.ts";
 import { agentDotClasses, agentStatusOf, agentStatusText } from "../status/AgentStatus.tsx";
 import { OriginBadge } from "../status/OriginBadge.tsx";
-import { StateBadge } from "../status/StateBadge.tsx";
+import { SnoozeBadge, StateBadge } from "../status/StateBadge.tsx";
 import { TagLinks } from "../TagLinks.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
@@ -139,17 +139,7 @@ export function ReviewRow({
           </span>
         )}
         {review.snoozed ? (
-          review.snoozedUntil ? (
-            wakeHasPassed(review.snoozedUntil, now) ? (
-              <span>waking up</span>
-            ) : (
-              <time dateTime={review.snoozedUntil} title={new Date(review.snoozedUntil).toLocaleString()}>
-                until {wakeTime(review.snoozedUntil, now)}
-              </time>
-            )
-          ) : (
-            <span>until it changes</span>
-          )
+          <SnoozeBadge until={review.snoozedUntil} now={now} variant="compact" />
         ) : review.state === "open" ? (
           <time dateTime={review.updatedAt} title={new Date(review.updatedAt).toLocaleString()}>
             {relativeTime(review.updatedAt, now)}

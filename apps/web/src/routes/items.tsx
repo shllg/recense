@@ -31,7 +31,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { Menu } from "../components/ui/Menu.tsx";
 import { TextField } from "../components/ui/TextField.tsx";
 import { plural } from "../lib/count.ts";
-import { decodeItemFilters } from "../lib/item-filters.ts";
+import { decodeItemFilters, stateChoices } from "../lib/item-filters.ts";
 import { allItems, encodeItemFilters, validateItemsSearch } from "../lib/item-query-url.ts";
 import { findReferencedTag } from "../lib/item-views.ts";
 import { useLayout } from "../lib/layout.ts";
@@ -227,6 +227,9 @@ function ItemList({
     group: inbox.data?.groups ?? [],
     machine: first?.machines ?? [],
     project: first?.projects.map((name) => ({ id: name, name })) ?? [],
+    state: stateChoices,
+    branch: first?.branches.map((name) => ({ id: name, name })) ?? [],
+    repository: first?.repositories ?? [],
   };
   return (
     <>
@@ -353,6 +356,9 @@ function UnavailableDraftHeading({
     group: inbox.data?.groups ?? [],
     machine: [...machines.values()],
     project: [...projects].map((name) => ({ id: name, name })),
+    state: stateChoices,
+    branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
+    repository: candidates?.repositories ?? [],
   };
   return (
     <ItemsViewHeading
