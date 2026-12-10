@@ -3479,7 +3479,8 @@ by expiry counts too. Changes that cancel out between two reads emit nothing: a 
 ends between them, or a wait that ends while another on the same review starts. The event carries
 the review's newest revision from the last read that saw a wait on it. When an owner who had no open
 stream at the previous read opens one, the next read emits once per review with a stored unexpired
-wait. Each owner may open 32 streams across both endpoints combined; additional streams return
+wait. One read sends at most 32 such events per owner; the rest follow on later reads.
+Each owner may open 32 streams across both endpoints combined; additional streams return
 `429 rate_limited`. A stream buffering over 100 events is closed. Device revocation and session logout
 close that device's session streams immediately after the revocation commits, across both endpoints.
 Other sessions remain open. The session is also rechecked when a stream starts and at each 25-second

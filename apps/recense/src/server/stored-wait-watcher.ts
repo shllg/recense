@@ -2,6 +2,8 @@ import type { Db } from "../db/client.ts";
 import { storedWaits } from "../db/repo/waiters.ts";
 import type { ReviewEvents } from "./events.ts";
 
+const MAX_EVENTS_PER_OWNER_PER_READ = 32;
+
 export interface StoredWaitWatcherOptions {
   intervalMs?: number;
   now?: () => number;
@@ -34,12 +36,21 @@ export function watchStoredWaits(
           continue;
         }
         if (!next) continue;
-        const previous = baselines.get(owner) ?? new Map<string, number>();
-        for (const [reviewId, revision] of next)
-          if (!previous.has(reviewId)) events.emit(owner, { type: "waiting", reviewId, revision });
-        for (const [reviewId, revision] of previous)
-          if (!next.has(reviewId)) events.emit(owner, { type: "waiting", reviewId, revision });
-        baselines.set(owner, next);
+        const baseline = baselines.get(owner) ?? new Map<string, number>();
+        const changes: [string, number][] = [];
+        for (const [reviewId, revision] of next) {
+          if (baseline.has(reviewId)) baseline.set(reviewId, revision);
+          else changes.push([reviewId, revision]);
+        }
+        for (const [reviewId, revision] of baseline) {
+          if (!next.has(reviewId)) changes.push([reviewId, revision]);
+        }
+        for (const [reviewId, revision] of changes.slice(0, MAX_EVENTS_PER_OWNER_PER_READ)) {
+          events.emit(owner, { type: "waiting", reviewId, revision });
+          if (next.has(reviewId)) baseline.set(reviewId, revision);
+          else baseline.delete(reviewId);
+        }
+        baselines.set(owner, baseline);
       }
     } finally {
       reading = false;

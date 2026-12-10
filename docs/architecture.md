@@ -73,7 +73,9 @@ of retries, the wait switches to direct mode if discovery still finds no proven 
 publish, wait, feedback, read, reply and MCP tools use the hub; pairing a phone happens on the hub. Only the reviewer command `recense`, explicit
 `recense serve`, and the service start a server. While an owner has an open stream, the server reads
 direct waits every 2 seconds and emits `waiting` for each review that has an unexpired direct wait
-in one read but not in the previous one; changes that cancel out between two reads emit nothing.
+in one of two successive reads but not in the other, so an ended or expired wait emits too.
+One read sends at most 32 such events per owner. The rest follow on later reads.
+Changes that cancel out between reads emit nothing.
 Other direct writes appear on the browser's next load. A direct wait polls every second, renewing a
 30-second database waiter every 10 seconds so a later server can show that the agent is waiting.
 A killed wait's row stops counting after 30 seconds and the next wait removes expired rows for

@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { beginWait, endWait, renewWait } from "../db/repo/waiters.ts";
-import { reviews, revisions } from "../db/schema.ts";
+import type { Queries } from "../db/client.ts";
+import { beginWait, endWait, renewWait, storedWaits } from "../db/repo/waiters.ts";
+import { agentWaiters, reviews, revisions } from "../db/schema.ts";
 import { ReviewEvents } from "./events.ts";
 import { mailboxFixture } from "./mailbox/test-support.ts";
 import { watchStoredWaits } from "./stored-wait-watcher.ts";
@@ -40,13 +42,23 @@ async function openStream(ownerId: string) {
   readers.push(reader);
   const frame = async () => new TextDecoder().decode((await reader.read()).value);
   expect(await frame()).toBe(": connected\n\n");
+  async function readWaiting() {
+    // The marker follows every frame the tick queued for this owner.
+    events.emit(ownerId, { type: "views" });
+    const waits: { reviewId: string; revision: number }[] = [];
+    for (;;) {
+      const message = await frame();
+      if (message === "event: views\ndata: {}\n\n") return waits;
+      const prefix = "event: waiting\ndata: ";
+      expect(message).toMatch(/^event: waiting\ndata: .+\n\n$/);
+      waits.push(JSON.parse(message.slice(prefix.length)));
+    }
+  }
   return {
     close: () => reader.cancel(),
+    readWaiting,
     async expectWaiting(...waits: { reviewId: string; revision: number }[]) {
-      // The marker follows every frame the tick queued for this owner.
-      events.emit(ownerId, { type: "views" });
-      for (const wait of waits) expect(await frame()).toBe(`event: waiting\ndata: ${JSON.stringify(wait)}\n\n`);
-      expect(await frame()).toBe("event: views\ndata: {}\n\n");
+      expect(await readWaiting()).toEqual(waits);
     },
   };
 }
@@ -60,6 +72,82 @@ function begin(ownerId = f.ownerId, reviewId = f.reviewId) {
     f.deps.now(),
   );
 }
+
+async function seedWait(q: Queries, ownerId: string, expiresAt: number, revision: number | null = 1) {
+  const reviewId = randomUUID();
+  await q.insert(reviews).values({
+    id: reviewId,
+    ownerId,
+    originInstanceId: f.instanceId,
+    reviewKey: reviewId.replaceAll("-", "").repeat(2),
+    title: "Synthetic waiting review",
+  });
+  if (revision !== null) {
+    await q.insert(revisions).values({ ownerId, reviewId, seq: revision, contentKey: randomUUID() });
+  }
+  await q.insert(agentWaiters).values({ ownerId, reviewId, expiresAt });
+  return reviewId;
+}
+
+test("stored waits probe the waiters index first and return the newest revision per active review of the owner", async () => {
+  const now = f.deps.now();
+  await begin();
+  await begin();
+  await f.revision(2);
+  const otherReview = await f.db.transaction(async (q) => {
+    await seedWait(q, f.ownerId, now);
+    await seedWait(q, f.otherOwnerId, now + 1);
+    await seedWait(q, f.ownerId, now + 1, null);
+    return seedWait(q, f.ownerId, now + 1);
+  });
+  const plan: string[] = [];
+  const prepare = DatabaseSync.prototype.prepare;
+  vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, query: string) {
+    const statement = prepare.call(this, query);
+    const all = statement.all.bind(statement);
+    vi.spyOn(statement, "all").mockImplementation((...params) => {
+      const steps = prepare.call(this, `EXPLAIN QUERY PLAN ${query}`).all(...params);
+      plan.push(...steps.map((step) => String(step.detail)));
+      return all(...params);
+    });
+    return statement;
+  });
+  expect(await f.db.read((q) => storedWaits(f.ownerId, q, now))).toEqual(
+    new Map([
+      [f.reviewId, 2],
+      [otherReview, 1],
+    ]),
+  );
+  expect(plan[0]).toMatch(/^SEARCH agent_waiters USING (?:COVERING )?INDEX agent_waiters_owner_review_expiry_idx /);
+  expect(plan).toContainEqual(expect.stringContaining("CORRELATED SCALAR SUBQUERY"));
+  expect(plan).toContainEqual(expect.stringMatching(/^SEARCH revisions USING .*INDEX /));
+});
+
+test("70 stored waits starting and then expiring reach the open stream in batches of 32, 32 and 6", async () => {
+  const owner = await openStream(f.ownerId);
+  const waits = await f.db.transaction(async (q) => {
+    const seeded = [];
+    for (let i = 0; i < 70; i++) {
+      const reviewId = await seedWait(q, f.ownerId, f.deps.now() + 30_000);
+      seeded.push({ reviewId, revision: 1 });
+    }
+    return seeded;
+  });
+
+  async function expectBatches() {
+    const received = [];
+    for (const size of [32, 32, 6, 0]) {
+      await tick();
+      const batch = await owner.readWaiting();
+      expect(batch).toHaveLength(size);
+      received.push(...batch);
+    }
+    expect(received).toEqual(expect.arrayContaining(waits));
+  }
+  await expectBatches();
+  f.advance(30_000);
+  await expectBatches();
+});
 
 test("the first wait and last end notify only the review's owner, with its newest revision", async () => {
   const owner = await openStream(f.ownerId);
