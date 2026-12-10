@@ -7,12 +7,15 @@ import * as client from "../db/client.ts";
 import * as waiters from "../db/repo/waiters.ts";
 import { run } from "../main.ts";
 import { verifyBearer } from "../server/auth/tokens.ts";
+import { ReviewEvents } from "../server/events.ts";
 import * as executors from "../server/publish/executor.ts";
 import { startServer } from "../server/serve.ts";
 import { initializeServerState } from "../server/state.ts";
+import { watchStoredWaits } from "../server/stored-wait-watcher.ts";
 import * as tokenFiles from "../state/token-file.ts";
 import { workInThread } from "../test/in-thread-worker.ts";
 import { takeFeedback } from "./commands/wait.ts";
+import { takeDirect } from "./direct/index.ts";
 import { directFixture } from "./direct-test-support.ts";
 import { sandboxHint } from "./http.ts";
 import * as timers from "./pause.ts";
@@ -167,6 +170,38 @@ test("attached publish without a local server refuses an unreachable hub without
   );
   expect(fetcher).toHaveBeenCalledOnce();
   await expect(stat(join(f.stateDir, "recense.db"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("the server stream sees a direct wait start and end through the shared database", async () => {
+  const f = await directFixture();
+  const { result } = await f.publish();
+  const state = await initializeServerState(f.stateDir);
+  f.cleanup.push(() => state.db.close());
+  const events = new ReviewEvents(Date.now);
+  const clock = { setInterval, clearInterval };
+  const interval = vi.spyOn(clock, "setInterval").mockImplementation(() => setInterval(() => {}, 60_000));
+  const stop = watchStoredWaits(state.db, events, { clock });
+  const reader = events.stream(state.ownerId, null, "session").getReader();
+  f.cleanup.push(async () => {
+    stop();
+    await reader.cancel();
+  });
+  const tick = interval.mock.calls[0]?.[0];
+  if (!tick) throw new Error("Missing stored wait interval");
+  const frame = async () => new TextDecoder().decode((await reader.read()).value);
+  expect(await frame()).toBe(": connected\n\n");
+  const { reviewId, revision } = result;
+  const waiting = `event: waiting\ndata: ${JSON.stringify({ reviewId, revision })}\n\n`;
+  let elapsed = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+  vi.spyOn(timers, "pause").mockImplementation(async (ms) => {
+    await tick();
+    expect(await frame()).toBe(waiting);
+    elapsed += ms;
+  });
+  expect(await takeDirect(f.stateDir, reviewId, 1)).toMatchObject({ kind: "pending" });
+  await tick();
+  expect(await frame()).toBe(waiting);
 });
 
 test("direct wait takes a Send that arrives during its final sleep", async () => {

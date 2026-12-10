@@ -1,9 +1,26 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, gt, lte, max, sql } from "drizzle-orm";
 import type { Principal } from "../../server/auth/principal.ts";
-import type { Db } from "../client.ts";
-import { agentWaiters } from "../schema.ts";
+import type { Db, Queries } from "../client.ts";
+import { agentWaiters, revisions } from "../schema.ts";
 import { requireReview } from "./thread-access.ts";
+
+export async function storedWaits(ownerId: string, q: Queries, now: number): Promise<Map<string, number>> {
+  const newestRevision = q
+    .select({ seq: max(revisions.seq) })
+    .from(revisions)
+    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, agentWaiters.reviewId)));
+  const rows = await q
+    .select({ reviewId: agentWaiters.reviewId, revision: sql<number | null>`${newestRevision}` })
+    .from(agentWaiters)
+    .where(and(eq(agentWaiters.ownerId, ownerId), gt(agentWaiters.expiresAt, now)))
+    .groupBy(agentWaiters.reviewId);
+  const waits = new Map<string, number>();
+  for (const { reviewId, revision } of rows) {
+    if (revision !== null) waits.set(reviewId, revision);
+  }
+  return waits;
+}
 
 export function beginWait(ownerId: string, db: Db, principal: Principal, reviewId: string, now: number) {
   return db.transaction(

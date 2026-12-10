@@ -134,6 +134,9 @@ export class ReviewEvents {
   closeSession(ownerId: string, tokenId: string) {
     for (const stop of [...(this.sessions.get(ownedKey(ownerId, tokenId)) ?? [])]) stop();
   }
+  streamOwners(): string[] {
+    return [...this.streams.keys()];
+  }
   stream(
     ownerId: string,
     reviewId: string | null,

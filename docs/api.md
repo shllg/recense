@@ -1129,8 +1129,9 @@ revision can change it. Both views carry it.
 
 `agentWaiting` is true for a server-held wait (including its 35-second grace
 period) or an unexpired direct-wait row for the same owner and review. Direct waits renew a
-30-second expiry every 10 seconds and delete their row when they end. They emit no live event;
-views reflect direct writes on their next load.
+30-second expiry every 10 seconds and delete their row when they end. While the owner has an open
+event stream, the server reads them every 2 seconds and emits `waiting` for a change, as the events
+section below says. Other direct writes show on a view's next load.
 
 `GET /api/v1/reviews` returns `InboxList = { items: InboxItem[], groups: InboxListGroup[], serverTime: string,
 approvedActiveHours: ApprovedActiveHours, approvedActiveLimit: ApprovedActiveLimit }`.
@@ -3470,14 +3471,20 @@ The waiting event signals a change: `agentWaiting(ownerId, reviewId)` is true wh
 for a Send, from the moment its first read finds nothing to return, and for 35 seconds after the
 last waiting take ends without a result. That grace bridges the gap between take rounds. A take
 that returns a Send or `closed` ends the waiting state at once, grace included, unless another
-take on the same review is still waiting. Views also include
-unexpired direct waits, which do not emit waiting events. Each owner may open 32 streams
-across both endpoints combined; additional streams return `429 rate_limited`. A stream
-buffering over 100 events is closed. Device revocation and session logout close that
-device's session streams immediately after the revocation commits, across both endpoints.
-Other sessions remain open. The session is also rechecked when a stream starts and at each
-25-second `ping`; expiry or revocation outside these routes closes the stream at that
-check.
+take on the same review is still waiting. Views also include unexpired direct waits written by the
+CLI without a server. While the owner has an open stream, the server reads these waits every 2
+seconds and compares each read with that owner's previous one. It emits `waiting` for each review
+that has an unexpired direct wait in one of the two reads but not in the other, so a wait that ends
+by expiry counts too. Changes that cancel out between two reads emit nothing: a wait that starts and
+ends between them, or a wait that ends while another on the same review starts. The event carries
+the review's newest revision from the last read that saw a wait on it. When an owner who had no open
+stream at the previous read opens one, the next read emits once per review with a stored unexpired
+wait. One read sends at most 32 such events per owner; the rest follow on later reads.
+Each owner may open 32 streams across both endpoints combined; additional streams return
+`429 rate_limited`. A stream buffering over 100 events is closed. Device revocation and session logout
+close that device's session streams immediately after the revocation commits, across both endpoints.
+Other sessions remain open. The session is also rechecked when a stream starts and at each 25-second
+`ping`; expiry or revocation outside these routes closes the stream at that check.
 
 `ThreadState` is `open`, `sent`, `answered` or `resolved`. `Outcome` is `fixed`, `explained`,
 `held` or `declined`; `resolved` is never an agent outcome.
