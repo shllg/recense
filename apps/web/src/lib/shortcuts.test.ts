@@ -5,6 +5,7 @@ import {
   digitOf,
   hasOpenOverlay,
   ignoreShortcut,
+  ignoreShortcutEvent,
   jumpBadge,
   jumpKey,
   jumpKeysLabel,
@@ -13,6 +14,7 @@ import {
   matchesShortcut,
   parseShortcut,
   shortcutHint,
+  shortcutLayer,
 } from "./shortcuts.ts";
 
 const key = (value: string, options: KeyboardEventInit = {}) =>
@@ -208,6 +210,38 @@ test.each(["dialog", "alertdialog", "menu"])("ignores open %s, but not closed or
   content.remove();
   expect(hasOpenOverlay()).toBe(false);
   expect(ignoreShortcut(key("j"))).toBe(false);
+});
+
+function openInboxSheet() {
+  const sheet = document.body.appendChild(document.createElement("div"));
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("data-inbox-keys", "");
+  return sheet;
+}
+
+test("the inbox sheet limits shortcuts to its handlers and keeps text input editable", () => {
+  expect(shortcutLayer()).toBe("app");
+  const sheet = openInboxSheet();
+  expect(shortcutLayer()).toBe("inbox-sheet");
+  expect(hasOpenOverlay()).toBe(true);
+  expect(ignoreShortcut(key("j"))).toBe(true);
+  expect(ignoreShortcutEvent(key("j"))).toBe(false);
+  const input = sheet.appendChild(document.createElement("input"));
+  const event = key("j");
+  input.dispatchEvent(event);
+  expect(ignoreShortcutEvent(event)).toBe(true);
+});
+
+test.each(["dialog", "alertdialog", "menu"])("an open %s above the inbox sheet blocks its shortcuts", (role) => {
+  openInboxSheet();
+  const overlay = document.body.appendChild(document.createElement("div"));
+  overlay.setAttribute("role", role);
+  expect(shortcutLayer()).toBeNull();
+  overlay.setAttribute("data-state", "closed");
+  expect(shortcutLayer()).toBe("inbox-sheet");
+  overlay.setAttribute("data-state", "open");
+  overlay.hidden = true;
+  expect(shortcutLayer()).toBe("inbox-sheet");
 });
 
 test("a review overlay leaves app shortcuts available until another dialog opens", () => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLayout } from "../../lib/layout.ts";
-import { useShortcut } from "../../lib/use-shortcut.tsx";
+import { InboxSheetShortcuts, useShortcut } from "../../lib/use-shortcut.tsx";
 import { Inbox } from "../../routes/inbox.tsx";
 import { InboxRail } from "../inbox/InboxRail.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
@@ -61,6 +61,7 @@ export function ReviewInbox({
       <InboxRail showRef={showInbox} onShow={() => (layout === "tablet" ? setOpen(true) : onCollapsedChange(false))} />
       {layout === "tablet" && (
         <Sheet
+          data-inbox-keys
           side="left"
           title="Inbox"
           open={open}
@@ -85,17 +86,19 @@ export function ReviewInbox({
             );
           }}
         >
-          <Inbox
-            surface="sheet"
-            compact
-            hideHead
-            searchRef={search}
-            onOpen={() => {
-              openedReview.current = true;
-              focusSearch.current = false;
-              setOpen(false);
-            }}
-          />
+          <InboxSheetShortcuts value={true}>
+            <Inbox
+              surface="sheet"
+              compact
+              hideHead
+              searchRef={search}
+              onOpen={() => {
+                openedReview.current = true;
+                focusSearch.current = false;
+                setOpen(false);
+              }}
+            />
+          </InboxSheetShortcuts>
         </Sheet>
       )}
     </>

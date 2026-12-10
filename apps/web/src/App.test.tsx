@@ -2806,6 +2806,57 @@ test("tablet inbox sheet restores open sections and its body scroll after row na
   expect(reopened.querySelector<HTMLElement>(".overflow-auto")?.scrollTop).toBe(280);
 });
 
+test("tablet inbox sheet handles its own shortcuts until a menu or confirmation opens", async () => {
+  width = 768;
+  withInboxNavigation();
+  const { history } = mount(`/r/${id}?tab=writeup`);
+  const writeup = await screen.findByRole("tab", { name: "Writeup", selected: true });
+  const inbox = await openReviewInbox();
+  const current = await inbox.findByRole("link", { name: /Synthetic review/ });
+  const next = inbox.getByRole("link", { name: /Another proposal/ });
+  const search = inbox.getByRole("textbox", { name: "Search items" });
+  const view = inbox.getByRole("button", { name: "Switch view, All" });
+  const press = (key: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key });
+
+  expect(view.getAttribute("aria-keyshortcuts")).toBe("F");
+  expect(search.getAttribute("aria-keyshortcuts")).toBe("/");
+  expect(next.hasAttribute("aria-keyshortcuts")).toBe(false);
+  press("/");
+  expect(document.activeElement).toBe(search);
+  expect(press("j")).toBe(true);
+  expect(document.activeElement).toBe(search);
+
+  act(() => view.focus());
+  press("j");
+  expect(document.activeElement).toBe(next);
+  press("k");
+  expect(document.activeElement).toBe(current);
+  expect(screen.getByRole("dialog", { name: "Inbox" }).contains(current)).toBe(true);
+  expect(history.location.pathname).toBe(`/r/${id}`);
+  expect(press("2")).toBe(true);
+  expect(writeup.getAttribute("aria-selected")).toBe("true");
+
+  press("f");
+  const menu = await screen.findByRole("menu", { name: "Switch view, All" });
+  const menuFocus = document.activeElement;
+  expect(menu.contains(menuFocus)).toBe(true);
+  press("j");
+  expect(document.activeElement).toBe(menuFocus);
+  press("Escape");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+  act(() => current.focus());
+  press("ContextMenu");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const confirm = await screen.findByRole("alertdialog", { name: `Delete “${item.title}”?` });
+  const cancel = within(confirm).getByRole("button", { name: "Cancel" });
+  for (const key of ["j", "/", "f"]) {
+    expect(press(key)).toBe(true);
+    expect(document.activeElement).toBe(cancel);
+  }
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
 test("tablet search shortcut does not refocus search when the inbox reopens after a pick", async () => {
   width = 900;
   withInboxNavigation();

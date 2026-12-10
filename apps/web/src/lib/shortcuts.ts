@@ -204,7 +204,7 @@ export function captureShortcut(event: KeyEvent): { key?: string; error?: string
   };
 }
 
-export function ignoreShortcut(event: KeyboardEvent, { allowRepeat = false }: { allowRepeat?: boolean } = {}) {
+export function ignoreShortcutEvent(event: KeyboardEvent, { allowRepeat = false }: { allowRepeat?: boolean } = {}) {
   if (
     keyAlreadyHandled(event) ||
     (event.repeat && !allowRepeat) ||
@@ -225,18 +225,32 @@ export function ignoreShortcut(event: KeyboardEvent, { allowRepeat = false }: { 
     )
       return true;
   }
-  return hasOpenOverlay();
+  return false;
 }
 
-export function hasOpenOverlay() {
+export function ignoreShortcut(event: KeyboardEvent, options: { allowRepeat?: boolean } = {}) {
+  return ignoreShortcutEvent(event, options) || hasOpenOverlay();
+}
+
+function openOverlays() {
   // Radix unmounts closed content; during exit animations it carries data-state="closed".
-  return [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].some(
+  return [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].filter(
     (content) =>
       content.getAttribute("data-state") !== "closed" &&
       !content.closest("[hidden]") &&
       !content.hasAttribute("data-reading-thread-popover") &&
       !content.hasAttribute("data-review-overlay"),
   );
+}
+
+export function hasOpenOverlay() {
+  return openOverlays().length > 0;
+}
+
+export function shortcutLayer(): "app" | "inbox-sheet" | null {
+  const overlays = openOverlays();
+  if (overlays.length === 0) return "app";
+  return overlays.every((overlay) => overlay.hasAttribute("data-inbox-keys")) ? "inbox-sheet" : null;
 }
 
 export function jumpKeysLabel(values: KeyBinding[], platform = navigator.platform): string {

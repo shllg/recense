@@ -32,7 +32,6 @@ export function InboxViewField({
   onOpenItems,
   inputRef,
   clearSearch,
-  shortcutsAvailable,
 }: {
   state: ReturnType<typeof useInboxView>;
   open: boolean;
@@ -40,11 +39,10 @@ export function InboxViewField({
   onOpenItems?: () => void;
   inputRef: Ref<HTMLInputElement>;
   clearSearch: () => void;
-  shortcutsAvailable: boolean;
 }) {
   const phone = useLayout() === "phone";
   const hint = useShortcutHints();
-  const filterHint = shortcutsAvailable ? hint("inbox.filter") : {};
+  const filterHint = hint("inbox.filter");
   const name = view?.name ?? "Choose a view";
   const label = `Switch view, ${name}`;
   const trigger = (
@@ -158,7 +156,7 @@ export function InboxViewField({
           ref={inputRef}
           size="sm"
           aria-label="Search items"
-          aria-keyshortcuts={shortcutsAvailable ? hint("inbox.search")["aria-keyshortcuts"] : undefined}
+          aria-keyshortcuts={hint("inbox.search")["aria-keyshortcuts"]}
           placeholder="Search items"
           aria-invalid={search.success ? undefined : true}
           aria-describedby={search.success ? undefined : errorId}
