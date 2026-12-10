@@ -4,6 +4,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
+  use,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -17,18 +18,20 @@ import { Dialog } from "../components/ui/Dialog.tsx";
 import { Kbd } from "../components/ui/Kbd.tsx";
 import { useLayout } from "./layout.ts";
 import {
-  ignoreShortcut,
+  ignoreShortcutEvent,
   jumpCommands,
   matchesShortcut,
   shortcutCommands,
   shortcutDialogGroups,
   shortcutHint,
+  shortcutLayer,
 } from "./shortcuts.ts";
 
 type Handler = () => boolean;
 type Registration = {
   command: ShortcutCommand;
   priority: number;
+  inboxSheet: boolean;
   handle: Handler;
   when: () => boolean;
   holdRepeats?: boolean;
@@ -65,6 +68,7 @@ function createRegistry() {
 const emptyRegistry = createRegistry();
 const Shortcuts = createContext<ReturnType<typeof createRegistry> | null>(null);
 export const ReviewBlocked = createContext(false);
+export const InboxSheetShortcuts = createContext(false);
 
 function orderedHandlers(registry: Set<Registration>) {
   return [...registry].reverse().sort((a, b) => b.priority - a.priority);
@@ -121,6 +125,7 @@ export function useShortcut(
 ) {
   const registry = useContext(Shortcuts);
   const blocked = useContext(ReviewBlocked);
+  const inboxSheet = use(InboxSheetShortcuts);
   const latest = useRef({ handler, when });
   useLayoutEffect(() => {
     latest.current = { handler, when };
@@ -130,15 +135,17 @@ export function useShortcut(
     return registry.register({
       command,
       priority,
+      inboxSheet,
       handle: () => latest.current.handler(),
       when: () => latest.current.when?.() ?? true,
     });
-  }, [registry, command, enabled, blocked, priority]);
+  }, [registry, command, enabled, blocked, priority, inboxSheet]);
 }
 
 export function useJumpShortcuts(open: (index: number) => void, { enabled = true, priority = 0 } = {}) {
   const registry = useContext(Shortcuts);
   const blocked = useContext(ReviewBlocked);
+  const inboxSheet = use(InboxSheetShortcuts);
   const latest = useRef(open);
   useLayoutEffect(() => {
     latest.current = open;
@@ -149,6 +156,7 @@ export function useJumpShortcuts(open: (index: number) => void, { enabled = true
       registry.register({
         command,
         priority,
+        inboxSheet,
         handle: () => {
           latest.current(index);
           return true;
@@ -160,7 +168,7 @@ export function useJumpShortcuts(open: (index: number) => void, { enabled = true
     return () => {
       for (const remove of unregister) remove();
     };
-  }, [registry, enabled, blocked, priority]);
+  }, [registry, enabled, blocked, priority, inboxSheet]);
 }
 
 function GlobalShortcuts({ keys }: { keys: Record<ShortcutCommand, KeyBinding> }) {
@@ -226,11 +234,14 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
   });
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (current.current === "phone" || ignoreShortcut(event, { allowRepeat: true })) return;
+      if (current.current === "phone" || ignoreShortcutEvent(event, { allowRepeat: true })) return;
+      const layer = shortcutLayer();
+      if (layer === null) return;
       // Cache writes take effect even before React Query's batched render notification.
       const settings = client.getQueryData<SettingsView>(["settings"]);
       const handlers = orderedHandlers(registry.entries);
       for (const entry of handlers) {
+        if (layer === "inbox-sheet" && !entry.inboxSheet) continue;
         const key = settings ? settings.keys.commands[entry.command].value : SHORTCUT_DEFAULTS[entry.command];
         if (!matchesShortcut(event, key) || !entry.when()) continue;
         if (event.repeat) {

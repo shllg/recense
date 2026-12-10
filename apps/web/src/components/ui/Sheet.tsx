@@ -12,6 +12,7 @@ export interface SheetProps {
   side?: "right" | "left" | "bottom" | "full";
   bodyClassName?: string;
   "data-diff-scroll"?: boolean;
+  "data-inbox-keys"?: boolean;
   title: ReactNode;
   description?: ReactNode;
   footer?: ReactNode;
@@ -41,6 +42,7 @@ export function Sheet({
   side = "right",
   bodyClassName,
   "data-diff-scroll": diffScroll,
+  "data-inbox-keys": inboxKeys,
   title,
   description,
   footer,
@@ -69,6 +71,7 @@ export function Sheet({
         <Dialog.Overlay className={overlayClass} />
         <Dialog.Content
           ref={attach}
+          data-inbox-keys={inboxKeys || undefined}
           onEscapeKeyDown={(event) => {
             // A dismissible inline editor handles Escape before its containing sheet closes.
             if (event.target instanceof Element && event.target.closest("[data-inline-composer-dismiss]"))

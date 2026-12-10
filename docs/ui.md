@@ -434,8 +434,9 @@ Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigatio
 - The palette ("Search reviews and commands") lists commands and a "Reviews and pubs" group;
   done items rank below the rest.
 - Shortcuts never fire in a text field, a select or contenteditable, with Alt (except Alt+digit,
-  the inbox jump keys), during IME composition, or while a dialog, sheet or menu is open. A
-  handler that cannot act returns `false`.
+  the inbox jump keys), during IME composition, or while a dialog, sheet or menu is open.
+  When the tablet inbox sheet is the only open overlay, its view and search keys work and
+  j/k move focus between its rows. A handler that cannot act returns `false`.
 - A key shown in the UI comes from the current binding through `keyLabel`; never write a
   changeable key into a label. When a shortcut presses a control, its Tooltip says what it does
   in a few words, then shows the key. Put the key and `aria-keyshortcuts` on the control the key acts

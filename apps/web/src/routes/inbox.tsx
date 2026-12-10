@@ -63,7 +63,7 @@ export function Inbox({
   const done = useInfiniteQuery({ ...doneQuery({}), enabled: !!builtIn && emptyInbox });
   const donePage = done.data?.pages[0];
   const layout = useLayout();
-  const shortcutsAvailable = surface !== "sheet" && layout !== "phone";
+  const jumpKeys = surface !== "sheet" && layout !== "phone";
   const keys = useShortcutKeys();
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -115,7 +115,7 @@ export function Inbox({
       })
     : [];
   const ordered = builtIn ? sections : [{ key: "saved", expanded: true, rows: saved.rows }];
-  const numberedRows = shortcutsAvailable ? jumpRows(ordered, jumpCommands.length) : [];
+  const numberedRows = jumpKeys ? jumpRows(ordered, jumpCommands.length) : [];
   useJumpShortcuts(
     (index) => {
       const item = numberedRows[index]?.row;
@@ -123,11 +123,11 @@ export function Inbox({
       void navigate({ to: "/r/$reviewId", params: { reviewId: item.id }, search: { rev: item.newestRevision } });
       onOpen?.();
     },
-    { enabled: shortcutsAvailable, priority: 10 },
+    { enabled: jumpKeys, priority: 10 },
   );
   const filteredCount = sections.reduce((count, section) => count + section.rows.length, 0);
   const move = (delta: 1 | -1) => {
-    if (reviewId) {
+    if (reviewId && surface !== "sheet") {
       const item = adjacentInboxItem(inboxSequence(ordered), reviewId, delta);
       if (!item) return false;
       void navigate({ to: "/r/$reviewId", params: { reviewId: item.id }, search: { rev: item.newestRevision } });
@@ -135,9 +135,10 @@ export function Inbox({
     } else {
       const links = [...(root.current?.querySelectorAll<HTMLAnchorElement>("a[data-inbox-row]") ?? [])];
       const focusedRow = document.activeElement?.closest("li")?.querySelector<HTMLAnchorElement>("a[data-inbox-row]");
+      const focusedIndex = focusedRow ? links.indexOf(focusedRow) : -1;
       const index = adjacentInboxRow(
         links.map((link) => link.dataset.inboxRow ?? ""),
-        focusedRow ? links.indexOf(focusedRow) : -1,
+        focusedIndex >= 0 ? focusedIndex : links.findIndex((link) => link.getAttribute("aria-current") === "page"),
         delta,
       );
       const link = links[index];
@@ -232,7 +233,6 @@ export function Inbox({
           open={viewMenu !== null}
           onOpenChange={(open) => setViewMenu(open ? "all" : null)}
           onOpenItems={onOpen}
-          shortcutsAvailable={shortcutsAvailable}
           clearSearch={clearSearch}
           inputRef={(node) => {
             input.current = node;
