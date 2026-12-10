@@ -119,6 +119,12 @@ export function jumpRows(sections: NavigableSection[], count: number) {
   return openInboxRows(sections).slice(0, count);
 }
 
+type ItemMatch = { item: InboxItem; score: number; done: boolean };
+
+function compareItemMatches(a: ItemMatch, b: ItemMatch) {
+  return Number(a.done) - Number(b.done) || b.score - a.score;
+}
+
 /** Palette matches keep the inbox's display order on ties, with Done after every other section. */
 export function matchInboxItems(items: InboxItem[], now: number, query: string, groups: InboxListGroup[] = []) {
   if (!query.trim()) return [];
@@ -132,7 +138,29 @@ export function matchInboxItems(items: InboxItem[], now: number, query: string, 
         return score === null ? [] : [{ item, score, done: list === "done" }];
       }),
     )
-    .toSorted((a, b) => Number(a.done) - Number(b.done) || b.score - a.score);
+    .toSorted(compareItemMatches);
+}
+
+export function matchPaletteItems(
+  loaded: InboxItem[],
+  found: InboxItem[],
+  now: number,
+  query: string,
+  groups: InboxListGroup[] = [],
+) {
+  const matches = matchInboxItems(loaded, now, query, groups);
+  if (!found.length || !query.trim()) return matches;
+  const seen = new Set(loaded.map((item) => item.id));
+  for (const item of found) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    const score = matchItemFields(query, item);
+    if (score === null) continue;
+    // A search result can belong to a group newer than the cached inbox.
+    const done = item.groupId === null && item.pinnedAt === null && effectiveList(item, now) === "done";
+    matches.push({ item, score, done });
+  }
+  return matches.sort(compareItemMatches);
 }
 
 export function inboxSequence(sections: NavigableSection[]) {

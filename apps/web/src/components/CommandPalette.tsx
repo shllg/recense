@@ -1,11 +1,12 @@
 import * as Primitive from "@radix-ui/react-dialog";
-import { fuzzyMatch, type InboxItem, itemKind } from "@recense/contract";
-import { useQuery } from "@tanstack/react-query";
+import { fuzzyMatch, type InboxItem, ItemSearchRequest, itemKind } from "@recense/contract";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { inboxQuery, serverNow } from "../api/queries.ts";
-import { matchInboxItems } from "../lib/inbox-list.ts";
+import { inboxQuery, itemSearchQuery, serverNow } from "../api/queries.ts";
+import { plural } from "../lib/count.ts";
+import { matchPaletteItems } from "../lib/inbox-list.ts";
 import {
   type ChangeLevel,
   changeLevelLabels,
@@ -27,13 +28,14 @@ const paletteLabels = { ...shortcutLabels, "items.open": "Items" };
 type PaletteCommand = keyof typeof paletteLabels;
 type PaletteRow = { score: number } & (
   | { key: `command:${PaletteCommand}`; command: PaletteCommand }
+  | { key: "all-matches"; command: "items.open"; label: string; search: string }
   | { key: `view:${ChangeLevel}`; level: ChangeLevel; label: string }
   | { key: `item:${string}`; item: InboxItem; done: boolean }
 );
 type RowKey = PaletteRow["key"];
-type PendingTarget = { command: PaletteCommand } | { reviewId: string; rev: number };
+type PendingTarget = { command: PaletteCommand; search?: string } | { reviewId: string; rev: number };
 
-function matchingGroups(query: string, items: ReturnType<typeof matchInboxItems>) {
+function matchingGroups(query: string, items: ReturnType<typeof matchPaletteItems>, allMatchesTotal?: number) {
   const groups: { label: string; rows: PaletteRow[]; score: number }[] = shortcutGroups.map((group) => {
     const commands: PaletteCommand[] =
       group.label === "Everywhere" ? [...group.commands, "items.open"] : group.commands;
@@ -54,10 +56,20 @@ function matchingGroups(query: string, items: ReturnType<typeof matchInboxItems>
     })
     .toSorted((a, b) => b.score - a.score);
   groups.push({ label: "View", rows: view, score: view[0]?.score ?? 0 });
-  if (items.length > 0) {
+  const rows = items.map<PaletteRow>((match) => ({ ...match, key: `item:${match.item.id}` }));
+  if (allMatchesTotal !== undefined) {
+    rows.push({
+      key: "all-matches",
+      command: "items.open",
+      label: `Show all ${allMatchesTotal} ${plural(allMatchesTotal, "match", "matches")} in Items`,
+      search: query.trim(),
+      score: 0,
+    });
+  }
+  if (rows.length > 0) {
     groups.push({
       label: "Reviews and pubs",
-      rows: items.map((match) => ({ ...match, key: `item:${match.item.id}` })),
+      rows,
       score: items.reduce((best, match) => Math.max(best, match.score), -Infinity),
     });
   }
@@ -80,6 +92,7 @@ function focusFallback(region: HTMLElement | null) {
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [term, setTerm] = useState("");
   // Null follows the first available result, including results that arrive after opening or typing.
   const [selected, setSelected] = useState<RowKey | null>(null);
   const [node, setNode] = useState<HTMLDivElement | null>(null);
@@ -95,28 +108,68 @@ export function CommandPalette() {
   const listId = `${id}-results`;
   const rowId = (key: RowKey) => `${id}-${key}`;
   const navigate = useNavigate();
-  const { data } = useQuery({ ...inboxQuery(), enabled: open, subscribed: open });
+  const inbox = useQuery({ ...inboxQuery(), enabled: open, subscribed: open });
+  const data = inbox.data;
+  useEffect(() => {
+    if (!open || !query.trim()) return;
+    const parsed = ItemSearchRequest.safeParse({ q: query });
+    if (!parsed.success) return;
+    const timer = setTimeout(() => setTerm(parsed.data.q), 150);
+    return () => clearTimeout(timer);
+  }, [open, query]);
+  const search = useQuery({
+    ...itemSearchQuery(term),
+    enabled: open && term !== "",
+    placeholderData: keepPreviousData,
+  });
   const keys = useShortcutKeys();
   const changeLevel = useChangeLevel();
   const runner = useShortcutRunner();
   const available = runner.available();
   // Large inboxes match on each keystroke; selection changes must not repeat that work.
   const matches = useMemo(
-    () => (open ? matchInboxItems(data?.items ?? [], serverNow(data), query, data?.groups) : []),
-    [open, data, query],
+    () =>
+      open ? matchPaletteItems(data?.items ?? [], search.data?.items ?? [], serverNow(data), query, data?.groups) : [],
+    [open, data, search.data, query],
   );
-  const groups = matchingGroups(query, matches);
+  const searchQuery = ItemSearchRequest.safeParse({ q: query });
+  const current = searchQuery.success && term === searchQuery.data.q;
+  const hasMoreMatches =
+    current && search.isSuccess && !search.isPlaceholderData && search.data.total > search.data.items.length;
+  const groups = matchingGroups(query, matches, hasMoreMatches ? search.data.total : undefined);
   const rows = new Map(groups.flatMap((group) => group.rows.map((row) => [row.key, row] as const)));
   const isAvailable = (row: PaletteRow, commands = available) =>
     "command" in row ? row.command === "items.open" || commands.has(row.command) : !("item" in row && row.item.movedTo);
   const selectable = [...rows.values()].filter((row) => isAvailable(row)).map((row) => row.key);
   const active = selected === null ? (selectable[0] ?? null) : selectable.includes(selected) ? selected : null;
   const activeId = active ? rowId(active) : undefined;
+  // With no rows, say whether older items are still being searched, could not be, or have been searched.
+  const noRows = groups.length === 0;
+  const searchFailed = open && noRows && current && search.isError;
+  const searching =
+    open &&
+    noRows &&
+    !searchFailed &&
+    searchQuery.success &&
+    ((data === undefined && !inbox.isError) || !current || search.isFetching);
+  const statusText =
+    !noRows || searchFailed
+      ? ""
+      : searching
+        ? "Loading matches…"
+        : searchQuery.success || !query.trim()
+          ? "Nothing matches."
+          : "Nothing matches. Queries this long are not searched in older items.";
+
+  function changeQuery(value: string) {
+    armed.current = null;
+    setQuery(value);
+    setTerm("");
+    setSelected(null);
+  }
 
   useShortcut("palette.open", () => {
-    armed.current = null;
-    setQuery("");
-    setSelected(null);
+    changeQuery("");
     setOpen(true);
     return true;
   });
@@ -140,8 +193,7 @@ export function CommandPalette() {
       return;
     }
     if (!isAvailable(row, runner.available())) return;
-    pending.current =
-      "command" in row ? { command: row.command } : { reviewId: row.item.id, rev: row.item.newestRevision };
+    pending.current = "command" in row ? row : { reviewId: row.item.id, rev: row.item.newestRevision };
     changeOpen(false);
   }
 
@@ -173,7 +225,7 @@ export function CommandPalette() {
             pending.current = null;
             if (!target || hasOpenOverlay()) return;
             if ("command" in target) {
-              if (target.command === "items.open") void navigate({ to: "/items" });
+              if (target.command === "items.open") void navigate({ to: "/items", search: { search: target.search } });
               else runner.run(target.command);
             } else
               void navigate({
@@ -199,11 +251,7 @@ export function CommandPalette() {
               autoComplete="off"
               spellCheck={false}
               value={query}
-              onChange={(event) => {
-                armed.current = null;
-                setQuery(event.target.value);
-                setSelected(null);
-              }}
+              onChange={(event) => changeQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key !== "Enter") armed.current = null;
@@ -288,7 +336,7 @@ export function CommandPalette() {
                   >
                     {"command" in row ? (
                       <>
-                        <span>{paletteLabels[row.command]}</span>
+                        <span>{row.key === "all-matches" ? row.label : paletteLabels[row.command]}</span>
                         {row.command !== "items.open" && keys[row.command] !== null && (
                           <Kbd className="ml-auto shrink-0">{keyLabel(keys[row.command])}</Kbd>
                         )}
@@ -337,8 +385,13 @@ export function CommandPalette() {
             ))}
           </div>
           <p role="status" className="px-4 py-3 text-14 text-fg-2 empty:p-0">
-            {groups.length === 0 ? "Nothing matches." : ""}
+            {statusText}
           </p>
+          {searchFailed && (
+            <p role="alert" className="px-4 py-3 text-14 text-fg-2">
+              Could not search older items.
+            </p>
+          )}
         </Primitive.Content>
       </Primitive.Portal>
     </Primitive.Root>

@@ -117,7 +117,7 @@ ignore the origin in the copied link.
   limit with `413 too_large` before parsing, then validate with the contract schemas.
   `POST /api/v1/publish` and `POST /api/v1/import` permit at most `publishJsonBytes` (8388608 bytes).
   `POST /session` and `POST /machines` permit `publicJsonBytes` (4096 bytes).
-  `POST /items/query`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
+  `POST /items/query`, `POST /items/search`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
   `PATCH /view-preferences/:key` permit `itemQueryRequestBytes` (16 KiB).
   Other JSON routes permit at most `requestJsonBytes` (1048576 bytes).
 - Every request checks `Host` against `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, and
@@ -194,6 +194,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | PUT | `/api/v1/reviews/:id/pin` | Reviewer | Pin or unpin a review or pub (204). |
 | PUT | `/api/v1/reviews/:id/pin/place` | Reviewer | Move a pin directly before or after another pin (204). |
 | POST | `/api/v1/items/query` | Reviewer | Query reviews and pubs (200 `ItemQueryResult`). Requires `read`. |
+| POST | `/api/v1/items/search` | Reviewer | Rank reviews and pubs for the command palette with `{ q }` (200 `ItemSearchResult`). Requires `read`. |
 | GET | `/api/v1/item-kinds` | Reviewer | List item kinds and capabilities (200 `ItemKindList`). Requires `read`. |
 | GET | `/api/v1/views` | Reviewer | List item views (200 `ItemViewList`). Requires `read`. |
 | POST | `/api/v1/views` | Reviewer | Save a view (201 `ItemView`). Requires `send`. |
@@ -3326,6 +3327,24 @@ in the order below. Each capability is a boolean in `capabilities`.
 | `review` | Review | Reviews | `file-diff` | true | true | true |
 | `publish` | Pub | Pubs | `file-text` | true | false | true |
 
+### Item search
+
+`POST /api/v1/items/search` requires `read` and takes `{ q }` as a JSON body. The required `q` takes 1 to
+`doneQueryChars` (200) characters after trimming and at most `doneQueryWords` (8)
+whitespace-separated words. The server refuses unknown keys. An invalid body returns `400 invalid_request`.
+
+The search covers the owner's unbinned reviews and pubs, excluding moved local
+copies. This includes older done items, snoozes, pins, group members and items past
+the inbox caps. Each word fuzzy-matches the title, machine name, branch or project.
+Only the first `titleChars` characters of each field count.
+
+Items outside the inbox's Done section come first. A done item is ungrouped,
+unpinned and either settled or approved without an active approval place.
+Within each set, higher match scores come first, then newer `updatedAt`, then id
+ascending. The response is `ItemSearchResult = { items: InboxItem[], total }`.
+It returns up to `itemSearchItems` (50) rows with the same fields as the inbox.
+`total` counts every match.
+
 ### Views
 
 Views and their preferences belong to the owner and are shared across the owner's devices.
@@ -3592,6 +3611,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `doneItems` | 100 items returned per page of the Done list |
 | `doneQueryChars` | 200 characters in a Done search |
 | `doneQueryWords` | 8 whitespace-separated words in a Done search |
+| `itemSearchItems` | 50 items returned by a command palette search |
 | `itemQueryBytes` | 8192 UTF-8 bytes per compact definition |
 | `itemQueryDepth` | 4 node levels per definition |
 | `itemQueryNodes` | 32 nodes per definition |

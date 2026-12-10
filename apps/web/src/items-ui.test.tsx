@@ -841,7 +841,7 @@ test("returning after garbage collection reloads the remembered pages before res
     screen.getByRole("main").scrollTop = 320;
     fireEvent.click(last);
     const back = await screen.findByRole("link", { name: "Back to items" });
-    await waitFor(() => expect(client.getQueriesData({ queryKey: ["items"] })).toHaveLength(0));
+    await waitFor(() => expect(client.getQueryState(itemsQuery(definition).queryKey)).toBeUndefined());
     requests.length = 0;
     fireEvent.click(back);
     const restored = await findRow(4);
