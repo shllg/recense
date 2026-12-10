@@ -3,7 +3,7 @@ import { fuzzyQueryWords } from "./fuzzy-match.ts";
 import { LIMITS } from "./limits.ts";
 import { InboxItem } from "./views.ts";
 
-export const ItemSearchQuery = z.object({
+export const ItemSearchRequest = z.strictObject({
   q: z
     .string()
     .trim()
@@ -11,7 +11,7 @@ export const ItemSearchQuery = z.object({
     .max(LIMITS.doneQueryChars)
     .refine((value) => fuzzyQueryWords(value).length <= LIMITS.doneQueryWords),
 });
-export type ItemSearchQuery = z.infer<typeof ItemSearchQuery>;
+export type ItemSearchRequest = z.infer<typeof ItemSearchRequest>;
 
 export const ItemSearchResult = z.object({
   items: z.array(InboxItem).max(LIMITS.itemSearchItems),

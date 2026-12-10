@@ -222,6 +222,7 @@ test("content requests ignore session cookies when checking for a missing Origin
 });
 
 test("every documented API endpoint enforces its scope even before its handler exists", async () => {
+  expect(ENDPOINTS).toContainEqual({ method: "POST", path: "/api/v1/items/search", scope: "read" });
   expect(ENDPOINTS).toContainEqual({ method: "PUT", path: "/api/v1/reviews/:id/pin", scope: "send" });
   expect(ENDPOINTS).toContainEqual({ method: "PUT", path: "/api/v1/reviews/:id/pin/place", scope: "send" });
   const cookie = await login();

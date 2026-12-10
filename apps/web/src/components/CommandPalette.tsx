@@ -1,5 +1,5 @@
 import * as Primitive from "@radix-ui/react-dialog";
-import { fuzzyMatch, type InboxItem, ItemSearchQuery, itemKind } from "@recense/contract";
+import { fuzzyMatch, type InboxItem, ItemSearchRequest, itemKind } from "@recense/contract";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
@@ -100,7 +100,7 @@ export function CommandPalette() {
   const data = inbox.data;
   useEffect(() => {
     if (!open || !query.trim()) return;
-    const parsed = ItemSearchQuery.safeParse({ q: query });
+    const parsed = ItemSearchRequest.safeParse({ q: query });
     if (!parsed.success) return;
     const timer = setTimeout(() => setTerm(parsed.data.q), 150);
     return () => clearTimeout(timer);
@@ -128,7 +128,7 @@ export function CommandPalette() {
   const active = selected === null ? (selectable[0] ?? null) : selectable.includes(selected) ? selected : null;
   const activeId = active ? rowId(active) : undefined;
   // With no rows, say whether older items are still being searched, could not be, or have been searched.
-  const searchQuery = ItemSearchQuery.safeParse({ q: query });
+  const searchQuery = ItemSearchRequest.safeParse({ q: query });
   const noRows = groups.length === 0;
   const current = searchQuery.success && term === searchQuery.data.q;
   const searchFailed = open && noRows && current && search.isError;

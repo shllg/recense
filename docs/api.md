@@ -117,7 +117,7 @@ ignore the origin in the copied link.
   limit with `413 too_large` before parsing, then validate with the contract schemas.
   `POST /api/v1/publish` and `POST /api/v1/import` permit at most `publishJsonBytes` (8388608 bytes).
   `POST /session` and `POST /machines` permit `publicJsonBytes` (4096 bytes).
-  `POST /items/query`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
+  `POST /items/query`, `POST /items/search`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
   `PATCH /view-preferences/:key` permit `itemQueryRequestBytes` (16 KiB).
   Other JSON routes permit at most `requestJsonBytes` (1048576 bytes).
 - Every request checks `Host` against `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, and
@@ -194,7 +194,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | PUT | `/api/v1/reviews/:id/pin` | Reviewer | Pin or unpin a review or pub (204). |
 | PUT | `/api/v1/reviews/:id/pin/place` | Reviewer | Move a pin directly before or after another pin (204). |
 | POST | `/api/v1/items/query` | Reviewer | Query reviews and pubs (200 `ItemQueryResult`). Requires `read`. |
-| GET | `/api/v1/items/search` | Reviewer | Rank reviews and pubs for the command palette (200 `ItemSearchResult`). Requires `read`. |
+| POST | `/api/v1/items/search` | Reviewer | Rank reviews and pubs for the command palette with `{ q }` (200 `ItemSearchResult`). Requires `read`. |
 | GET | `/api/v1/item-kinds` | Reviewer | List item kinds and capabilities (200 `ItemKindList`). Requires `read`. |
 | GET | `/api/v1/views` | Reviewer | List item views (200 `ItemViewList`). Requires `read`. |
 | POST | `/api/v1/views` | Reviewer | Save a view (201 `ItemView`). Requires `send`. |
@@ -3329,9 +3329,9 @@ in the order below. Each capability is a boolean in `capabilities`.
 
 ### Item search
 
-`GET /api/v1/items/search` requires `read`. The required `q` takes 1 to
+`POST /api/v1/items/search` requires `read` and takes `{ q }` as a JSON body. The required `q` takes 1 to
 `doneQueryChars` (200) characters after trimming and at most `doneQueryWords` (8)
-whitespace-separated words. An invalid query returns `400 invalid_request`.
+whitespace-separated words. The server refuses unknown keys. An invalid body returns `400 invalid_request`.
 
 The search covers the owner's unbinned reviews and pubs, excluding moved local
 copies. This includes older done items, snoozes, pins, group members and items past

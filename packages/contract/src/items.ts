@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ItemSearchQuery } from "./item-search.ts";
+import { ItemSearchRequest } from "./item-search.ts";
 import { LIMITS } from "./limits.ts";
 import { InboxItem } from "./views.ts";
 
@@ -18,7 +18,7 @@ export type ItemKindInfo = z.infer<typeof ItemKindInfo>;
 export const ItemKindList = z.object({ kinds: z.array(ItemKindInfo) });
 export type ItemKindList = z.infer<typeof ItemKindList>;
 
-const queryText = z.string().max(LIMITS.doneQueryChars).pipe(ItemSearchQuery.shape.q);
+const queryText = z.string().max(LIMITS.doneQueryChars).pipe(ItemSearchRequest.shape.q);
 const op = z.enum(["is", "isNot"]);
 const values = <T extends z.ZodType<string>>(schema: T) =>
   z

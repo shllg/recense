@@ -1,6 +1,6 @@
 import {
   createItemFilter,
-  type ItemSearchQuery,
+  type ItemSearchRequest,
   type ItemSearchResult,
   LIMITS,
   matchItemFields,
@@ -20,7 +20,7 @@ import {
 export function searchItems(
   ownerId: string,
   db: Db,
-  { q: term }: ItemSearchQuery,
+  { q: term }: ItemSearchRequest,
   options: ItemOptions,
 ): Promise<ItemSearchResult> {
   return db.read(async (q) => {

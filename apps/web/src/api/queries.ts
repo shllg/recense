@@ -16,7 +16,7 @@ import {
 } from "@recense/contract";
 import { infiniteQueryOptions, keepPreviousData, queryOptions, type UseQueryResult } from "@tanstack/react-query";
 import { viewedState } from "../lib/viewed-state.ts";
-import { get } from "./client.ts";
+import { get, post } from "./client.ts";
 
 /** Inbox cache data records both browser clocks when the response arrived, in milliseconds. */
 export type InboxData = InboxList & { receivedAt: number; receivedMono: number };
@@ -49,7 +49,7 @@ export const inboxQuery = () =>
 export const itemSearchQuery = (q: string) =>
   queryOptions({
     queryKey: ["items", "search", q],
-    queryFn: ({ signal }) => get(`/api/v1/items/search?${new URLSearchParams({ q })}`, ItemSearchResult, signal),
+    queryFn: ({ signal }) => post("/api/v1/items/search", { q }, ItemSearchResult, signal),
   });
 export const reviewQuery = (id: string) =>
   queryOptions({

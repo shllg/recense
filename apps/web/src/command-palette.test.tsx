@@ -118,6 +118,15 @@ function resize(widthPx: number) {
   }
 }
 let fetcher: ReturnType<typeof vi.fn<(path: string, init?: RequestInit) => Promise<Response>>>;
+const itemSearchPath = "/api/v1/items/search";
+function itemSearchBody(path: string, init?: RequestInit) {
+  if (path === itemSearchPath && init?.method === "POST") return JSON.parse(String(init.body)) as { q: string };
+}
+function searchBodies() {
+  return fetcher.mock.calls
+    .filter(([path]) => path.startsWith(itemSearchPath))
+    .map(([path, init]) => itemSearchBody(path, init));
+}
 beforeEach(() => {
   width = 1280;
   mediaQueries.clear();
@@ -141,8 +150,7 @@ beforeEach(() => {
   });
   fetcher = vi.fn(async (path, init) => {
     if (path === "/api/v1/views") return Response.json({ views: BUILT_IN_VIEWS });
-    if (path.startsWith("/api/v1/items/search?"))
-      return Response.json({ items: searchItems, total: searchItems.length });
+    if (itemSearchBody(path, init)) return Response.json({ items: searchItems, total: searchItems.length });
     if (path === "/api/v1/session") return new Response(null, { status: 204 });
     if (path === "/api/v1/settings") return Response.json(settings);
     if (path === "/api/v1/devices") return Response.json({ items: [] });
@@ -1256,21 +1264,19 @@ test("the palette shows local matches immediately and finds an older done pub af
   mount();
   await ready();
   const input = await openPalette();
-  const requests = () =>
-    fetcher.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/v1/items/search"));
   vi.useFakeTimers();
   try {
     const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     await advance(150);
-    expect(requests()).toEqual([]);
+    expect(searchBodies()).toEqual([]);
     search(input, "qua");
     await advance(100);
     search(input, " quartz ");
     expect(option("Notes on quartz")).toBeTruthy();
     await advance(149);
-    expect(requests()).toEqual([]);
+    expect(searchBodies()).toEqual([]);
     await advance(1);
-    expect(requests()).toEqual(["/api/v1/items/search?q=quartz"]);
+    expect(searchBodies()).toEqual([{ q: "quartz" }]);
     await advance(1);
     const found = screen.getByRole("option", { name: /^Quartz.*Done/ });
     expect(within(screen.getByRole("group", { name: "Reviews and pubs" })).getAllByRole("option")).toEqual([
@@ -1281,7 +1287,7 @@ test("the palette shows local matches immediately and finds an older done pub af
       search(input, invalid);
       await advance(150);
     }
-    expect(requests()).toHaveLength(1);
+    expect(searchBodies()).toHaveLength(1);
   } finally {
     vi.useRealTimers();
   }
@@ -1308,9 +1314,7 @@ test("local items and commands still work when the server search fails", async (
   const respond = fetcher.getMockImplementation();
   if (!respond) throw new Error("Missing fixture response");
   fetcher.mockImplementation((path, init) =>
-    path.startsWith("/api/v1/items/search?")
-      ? Promise.resolve(new Response(null, { status: 503 }))
-      : respond(path, init),
+    itemSearchBody(path, init) ? Promise.resolve(new Response(null, { status: 503 })) : respond(path, init),
   );
   search(input, "keyboard");
   await waitFor(() => expect(client.getQueryState(["items", "search", "keyboard"])?.status).toBe("error"));
@@ -1331,7 +1335,7 @@ test("the status line says Loading until the server answered, then Nothing match
     release = resolve;
   });
   fetcher.mockImplementation(async (path, init) => {
-    if (path.startsWith("/api/v1/items/search?")) await gate;
+    if (itemSearchBody(path, init)) await gate;
     return respond(path, init);
   });
   const status = () => within(screen.getByRole("dialog", { name: "Command palette" })).getByRole("status");
@@ -1347,7 +1351,7 @@ test("the status line says Loading until the server answered, then Nothing match
   } finally {
     vi.useRealTimers();
   }
-  await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path === "/api/v1/items/search?q=zzqqx")).toBe(true));
+  await waitFor(() => expect(searchBodies()).toContainEqual({ q: "zzqqx" }));
   expect(status().textContent).toBe("Loading matches…");
   release();
   await waitFor(() => expect(status().textContent).toBe("Nothing matches."));
@@ -1360,9 +1364,7 @@ test("the status line reports a failed older-items search and an over-limit quer
   const respond = fetcher.getMockImplementation();
   if (!respond) throw new Error("Missing fixture response");
   fetcher.mockImplementation((path, init) =>
-    path.startsWith("/api/v1/items/search?")
-      ? Promise.resolve(new Response(null, { status: 503 }))
-      : respond(path, init),
+    itemSearchBody(path, init) ? Promise.resolve(new Response(null, { status: 503 })) : respond(path, init),
   );
   search(input, "zzqq");
   expect((await screen.findByRole("alert")).textContent).toBe("Could not search older items.");
@@ -1558,7 +1560,7 @@ test("a cold palette shows search results after the typing pause while the inbox
   try {
     search(input, "quartz");
     const found = await screen.findByRole("option", { name: /^Quartz index/ });
-    expect(fetcher.mock.calls.some(([path]) => path === "/api/v1/items/search?q=quartz")).toBe(true);
+    expect(searchBodies()).toContainEqual({ q: "quartz" });
     expect(client.getQueryState(inboxQuery().queryKey)).toMatchObject({ status: "pending", fetchStatus: "fetching" });
     expect(selected()).toBe(found);
   } finally {

@@ -1,12 +1,13 @@
 import { expect, test } from "vitest";
-import { ItemSearchQuery, ItemSearchResult, LIMITS } from "./index.ts";
+import { ItemSearchRequest, ItemSearchResult, LIMITS } from "./index.ts";
 
-test("search trims q before checking its length and ignores extra parameters", () => {
+test("search trims q before checking its limits and rejects unknown body keys", () => {
   const q = "x".repeat(LIMITS.doneQueryChars);
-  expect(ItemSearchQuery.parse({ q: `  ${q}\t`, extra: "unused" })).toEqual({ q });
-  expect(ItemSearchQuery.parse({ q: "  atlas brief  " })).toEqual({ q: "atlas brief" });
+  expect(ItemSearchRequest.parse({ q: `  ${q}\t` })).toEqual({ q });
+  expect(ItemSearchRequest.parse({ q: "  atlas brief  " })).toEqual({ q: "atlas brief" });
+  expect(ItemSearchRequest.safeParse({ q, extra: "unused" }).success).toBe(false);
   for (const invalid of [{}, { q: " \t" }, { q: `${q}x` }, { q: "a ".repeat(LIMITS.doneQueryWords + 1) }])
-    expect(ItemSearchQuery.safeParse(invalid).success).toBe(false);
+    expect(ItemSearchRequest.safeParse(invalid).success).toBe(false);
 });
 
 test("search caps inbox rows while total counts all matches", () => {

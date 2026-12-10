@@ -38,7 +38,7 @@ async function seed(rows: ReturnType<typeof row>[]) {
 }
 
 async function search(q: string, who: "reviewer" | "foreign" = "reviewer") {
-  const response = await f.request(`/items/search?${new URLSearchParams({ q })}`, "GET", undefined, who);
+  const response = await f.request("/items/search", "POST", { q }, who);
   expect(response.status).toBe(200);
   const body = await response.json();
   const parsed = ItemSearchResult.parse(body);
@@ -125,8 +125,38 @@ test("only the owner's listed items contribute to rows and total", async () => {
 
 test("search requires a valid q and reviewer read access", async () => {
   for (const q of [undefined, " \t", "x".repeat(LIMITS.doneQueryChars + 1), "x ".repeat(LIMITS.doneQueryWords + 1)]) {
-    const params = new URLSearchParams(q === undefined ? {} : { q });
-    await error(await f.request(`/items/search?${params}`, "GET"), 400, "invalid_request");
+    await error(await f.request("/items/search", "POST", { q }), 400, "invalid_request");
   }
-  await error(await f.request("/items/search?q=atlas", "GET", undefined, "agent"), 403, "forbidden");
+  await error(await f.request("/items/search", "POST", { q: "atlas", extra: true }), 400, "invalid_request");
+  await error(await f.request("/items/search", "POST", { q: "atlas" }, "agent"), 403, "forbidden");
+});
+
+test("GET does not serve item search results", async () => {
+  await error(await f.request("/items/search?q=atlas", "GET"), 404, "not_found");
+});
+
+test("a cookie search requires the app origin", async () => {
+  const { baseUrl } = f.deps.config;
+  for (const origin of ["https://example.com", undefined]) {
+    const headers = new Headers({
+      Host: new URL(baseUrl).host,
+      Cookie: "recense_session=synthetic",
+      "Content-Type": "application/json",
+    });
+    if (origin) headers.set("Origin", origin);
+    const response = await f.app.request(`${baseUrl}/api/v1/items/search`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ q: "atlas" }),
+    });
+    await error(response, 403, "bad_origin");
+  }
+});
+
+test("search rejects bodies over the item query byte limit", async () => {
+  await error(
+    await f.request("/items/search", "POST", { q: "x".repeat(LIMITS.itemQueryRequestBytes) }),
+    413,
+    "too_large",
+  );
 });

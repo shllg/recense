@@ -3,7 +3,7 @@ import {
   ItemKindList,
   ItemQueryRequest,
   ItemQueryResult,
-  ItemSearchQuery,
+  ItemSearchRequest,
   ItemSearchResult,
 } from "@recense/contract";
 import type { Hono } from "hono";
@@ -13,7 +13,6 @@ import { createItemQuery } from "../../db/repo/items.ts";
 import type { AppDeps } from "../app.ts";
 import type { AppEnv } from "../auth/principal.ts";
 import { parseBody } from "../http/body.ts";
-import { ApiError } from "../http/errors.ts";
 import { type FileSetting, readFileSetting, readSettings } from "../settings.ts";
 
 export function itemRoutes(app: Hono<AppEnv>, deps: AppDeps) {
@@ -35,13 +34,12 @@ export function itemRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     const result = await queryItems(ownerId, request, (q) => options(ownerId, q, file));
     return c.json(ItemQueryResult.parse(result));
   });
-  app.get("/api/v1/items/search", async (c) => {
-    const query = ItemSearchQuery.safeParse(c.req.query());
-    if (!query.success) throw new ApiError("invalid_request");
+  app.post("/api/v1/items/search", async (c) => {
+    const request = parseBody(c, ItemSearchRequest);
     const ownerId = c.get("principal").ownerId;
     const file = await readFileSetting(deps.configFile);
     const settings = await deps.db.read((q) => options(ownerId, q, file));
-    const result = await searchItems(ownerId, deps.db, query.data, settings);
+    const result = await searchItems(ownerId, deps.db, request, settings);
     return c.json(ItemSearchResult.parse(result));
   });
 }
