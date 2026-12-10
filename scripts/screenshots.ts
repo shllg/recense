@@ -72,6 +72,7 @@ async function capture(
   step("capturing the inbox");
   await desktop.goto(`${origin}/`);
   await desktop.waitFor("document.body.innerText.includes('Release notes for 0.9')", "the inbox rows");
+  await desktop.waitFor("document.body.innerText.includes('1 needs you')", 'the inbox to read "1 needs you"');
   await showDone(desktop);
   await desktop.settle("the inbox");
   await captureView(desktop, "inbox-desktop", shots);

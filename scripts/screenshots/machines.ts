@@ -1,7 +1,15 @@
 // Extra machine origins for the screenshot inbox, each with its own attached CLI and fixture clones.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applyFixture, MACHINE_PUBLISH_ORDER, MACHINES, REMOTE_URL, smallReview } from "./content.ts";
+import {
+  applyFixture,
+  createFixtureCommitter,
+  FIXTURE_START,
+  MACHINE_PUBLISH_ORDER,
+  MACHINES,
+  REMOTE_URL,
+  smallReview,
+} from "./content.ts";
 import { assertSealedPaths, canonicalPath, childEnvironment, inside } from "./safety.ts";
 import { createEnvironmentFolders, type createSealedLifecycle, gitConfigText } from "./sealed.ts";
 
@@ -32,6 +40,7 @@ export async function attachMachines({
   const commands = new Map<string, { env: Record<string, string>; review: PublishCommand; pub: PublishCommand }>();
   const machinesRoot = join(sealedRoot, "machines");
   mkdirSync(machinesRoot, { mode: 0o700 });
+  const commit = createFixtureCommitter(sealed.git, hubEnv, FIXTURE_START + 86_400);
   for (const { id, name, review, pub } of MACHINES) {
     step(`attaching ${name}`);
     const machineRoot = join(machinesRoot, name);
@@ -66,11 +75,11 @@ export async function attachMachines({
     git(repo, "checkout", "-q", "-b", review.branch, base);
     applyFixture(fixturesDir, review.fixture, repo);
     git(repo, "add", "-A");
-    git(repo, "commit", "-q", "-m", review.message);
+    commit(repo, review.message, env);
     const head = git(repo, "rev-parse", "HEAD");
     applyFixture(fixturesDir, pub.fixture, notes);
     git(notes, "add", "-A");
-    git(notes, "commit", "-q", "-m", `docs: add ${pub.path}`);
+    commit(notes, `docs: add ${pub.path}`, env);
 
     const folder = join(machineRoot, "reviews", review.topic.slug);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
