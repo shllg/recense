@@ -1,6 +1,6 @@
 import { decodeReviewLink, MAX_REVIEW_LINK_HREF_LENGTH } from "@recense/contract";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { expect, onTestFinished, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { createWebRouter, validateReviewSearch } from "../router.tsx";
 import { buildReviewLink, copyLink, type ReviewLinkSpot } from "./review-link.ts";
 
@@ -8,6 +8,26 @@ const reviewId = "11111111-1111-4111-8111-111111111111";
 const from = 3;
 const path = "docs/seed & soil.md";
 const blockId = "doc-12345678-87654321";
+const execCommandDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
+
+afterEach(() => {
+  if (execCommandDescriptor) Object.defineProperty(document, "execCommand", execCommandDescriptor);
+  else Reflect.deleteProperty(document, "execCommand");
+});
+
+function stubCopyCommand(run: () => boolean) {
+  const execCommand = vi.fn(run);
+  Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+  return execCommand;
+}
+
+function stubClipboard(clipboard?: Pick<Clipboard, "writeText">) {
+  vi.stubGlobal("navigator", { clipboard });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+}
+
 function roundTrip(spot: ReviewLinkSpot, publicOrigin?: string) {
   const router = createWebRouter(createMemoryHistory({ initialEntries: [`/r/${reviewId}?rev=3&thread=old#old`] }));
   const url = new URL(buildReviewLink(router, reviewId, from, spot, publicOrigin));
@@ -56,10 +76,8 @@ test("copy accepts ordinary and limit-length doc links and reports an oversized 
   const router = createWebRouter(createMemoryHistory());
   const link = (path: string) => buildReviewLink(router, reviewId, from, { kind: "doc-span", path, blockId });
   const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("navigator", { clipboard: { writeText } });
-  onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
+  stubClipboard({ writeText });
+  const execCommand = stubCopyCommand(() => true);
   const toast = vi.fn();
   await copyLink(
     () => link(path),
@@ -74,6 +92,14 @@ test("copy accepts ordinary and limit-length doc links and reports an oversized 
   const hrefLength = link(prefix).length - location.origin.length;
   const atLimit = prefix + "a".repeat(MAX_REVIEW_LINK_HREF_LENGTH - hrefLength);
   expect(link(atLimit).length - location.origin.length).toBe(8192);
+  await copyLink(
+    () => link(atLimit),
+    toast,
+    () => undefined,
+  );
+  expect(writeText).toHaveBeenLastCalledWith(link(atLimit));
+  expect(toast).toHaveBeenLastCalledWith({ title: "Link copied" });
+  writeText.mockClear();
   const tooLong = `${atLimit}a`;
   expect(() => link(tooLong)).toThrow(RangeError);
   await copyLink(
@@ -81,6 +107,43 @@ test("copy accepts ordinary and limit-length doc links and reports an oversized 
     toast,
     () => undefined,
   );
-  expect(writeText).toHaveBeenCalledTimes(1);
+  expect(writeText).not.toHaveBeenCalled();
+  expect(execCommand).not.toHaveBeenCalled();
   expect(toast).toHaveBeenLastCalledWith({ title: "Could not copy the link.", tone: "danger" });
 });
+
+test.each(["missing", "rejects"])("copies the selected link with the fallback (clipboard: %s)", async (api) => {
+  const writeText = vi.fn().mockRejectedValue(new Error("Clipboard unavailable"));
+  stubClipboard(api === "missing" ? undefined : { writeText });
+  let selected: string | undefined;
+  const execCommand = stubCopyCommand(() => {
+    selected = window.getSelection()?.toString();
+    return true;
+  });
+  const toast = vi.fn();
+  const origin = "https://review.example";
+  const url = (origin?: string) => `${origin}/r/${reviewId}`;
+  const pending = copyLink(url, toast, () => origin);
+  if (api === "missing") expect(toast).toHaveBeenCalledExactlyOnceWith({ title: "Link copied" });
+  await pending;
+  expect(execCommand).toHaveBeenCalledExactlyOnceWith("copy");
+  expect(selected).toBe(url(origin));
+  expect(toast).toHaveBeenCalledExactlyOnceWith({ title: "Link copied" });
+});
+
+test.each([undefined, "Could not copy the link. Copy it from the address bar."])(
+  "a failed copy command shows the failure toast for %s",
+  async (failure) => {
+    stubClipboard();
+    const execCommand = stubCopyCommand(() => false);
+    const toast = vi.fn();
+    await copyLink(
+      () => `https://review.example/r/${reviewId}`,
+      toast,
+      () => undefined,
+      failure,
+    );
+    expect(execCommand).toHaveBeenCalledExactlyOnceWith("copy");
+    expect(toast).toHaveBeenCalledExactlyOnceWith({ title: failure ?? "Could not copy the link.", tone: "danger" });
+  },
+);
