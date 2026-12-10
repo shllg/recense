@@ -232,25 +232,30 @@ export function ignoreShortcut(event: KeyboardEvent, options: { allowRepeat?: bo
   return ignoreShortcutEvent(event, options) || hasOpenOverlay();
 }
 
-function openOverlays() {
+const overlaySelector = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+
+function isOpenOverlay(content: Element) {
   // Radix unmounts closed content; during exit animations it carries data-state="closed".
-  return [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].filter(
-    (content) =>
-      content.getAttribute("data-state") !== "closed" &&
-      !content.closest("[hidden]") &&
-      !content.hasAttribute("data-reading-thread-popover") &&
-      !content.hasAttribute("data-review-overlay"),
+  return (
+    content.getAttribute("data-state") !== "closed" &&
+    !content.closest("[hidden]") &&
+    !content.hasAttribute("data-reading-thread-popover") &&
+    !content.hasAttribute("data-review-overlay")
   );
 }
 
 export function hasOpenOverlay() {
-  return openOverlays().length > 0;
+  return [...document.querySelectorAll(overlaySelector)].some(isOpenOverlay);
 }
 
 export function shortcutLayer(): "app" | "inbox-sheet" | null {
-  const overlays = openOverlays();
-  if (overlays.length === 0) return "app";
-  return overlays.every((overlay) => overlay.hasAttribute("data-inbox-keys")) ? "inbox-sheet" : null;
+  let hasInboxSheet = false;
+  for (const overlay of document.querySelectorAll(overlaySelector)) {
+    if (!isOpenOverlay(overlay)) continue;
+    if (!overlay.hasAttribute("data-inbox-keys")) return null;
+    hasInboxSheet = true;
+  }
+  return hasInboxSheet ? "inbox-sheet" : "app";
 }
 
 export function jumpKeysLabel(values: KeyBinding[], platform = navigator.platform): string {

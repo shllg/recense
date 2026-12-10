@@ -4,6 +4,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
+  use,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -124,7 +125,7 @@ export function useShortcut(
 ) {
   const registry = useContext(Shortcuts);
   const blocked = useContext(ReviewBlocked);
-  const inboxSheet = useContext(InboxSheetShortcuts);
+  const inboxSheet = use(InboxSheetShortcuts);
   const latest = useRef({ handler, when });
   useLayoutEffect(() => {
     latest.current = { handler, when };
@@ -144,7 +145,7 @@ export function useShortcut(
 export function useJumpShortcuts(open: (index: number) => void, { enabled = true, priority = 0 } = {}) {
   const registry = useContext(Shortcuts);
   const blocked = useContext(ReviewBlocked);
-  const inboxSheet = useContext(InboxSheetShortcuts);
+  const inboxSheet = use(InboxSheetShortcuts);
   const latest = useRef(open);
   useLayoutEffect(() => {
     latest.current = open;
