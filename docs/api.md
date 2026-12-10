@@ -3470,8 +3470,12 @@ The waiting event signals a change: `agentWaiting(ownerId, reviewId)` is true wh
 for a Send, from the moment its first read finds nothing to return, and for 35 seconds after the
 last waiting take ends without a result. That grace bridges the gap between take rounds. A take
 that returns a Send or `closed` ends the waiting state at once, grace included, unless another
-take on the same review is still waiting. Views also include
-unexpired direct waits, which do not emit waiting events. Each owner may open 32 streams
+take on the same review is still waiting. Views also include unexpired direct waits written by the
+CLI without a server. While the owner has an open stream, the server reads these waits every 2 seconds.
+It emits `waiting` when a review gains its first unexpired direct wait or loses its last, including
+by expiry. The event carries the review's newest revision from the last read that saw the wait.
+The first read after an owner's streams open emits once per review with a stored unexpired wait.
+Each owner may open 32 streams
 across both endpoints combined; additional streams return `429 rate_limited`. A stream
 buffering over 100 events is closed. Device revocation and session logout close that
 device's session streams immediately after the revocation commits, across both endpoints.

@@ -1,9 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, gt, lte, sql } from "drizzle-orm";
 import type { Principal } from "../../server/auth/principal.ts";
-import type { Db } from "../client.ts";
-import { agentWaiters } from "../schema.ts";
+import type { Db, Queries } from "../client.ts";
+import { agentWaiters, revisions } from "../schema.ts";
 import { requireReview } from "./thread-access.ts";
+
+export async function storedWaits(ownerId: string, q: Queries, now: number): Promise<Map<string, number>> {
+  const rows = await q
+    .select({ reviewId: agentWaiters.reviewId, revision: sql<number>`max(${revisions.seq})` })
+    .from(agentWaiters)
+    .innerJoin(revisions, and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, agentWaiters.reviewId)))
+    .where(and(eq(agentWaiters.ownerId, ownerId), gt(agentWaiters.expiresAt, now)))
+    .groupBy(agentWaiters.reviewId);
+  return new Map(rows.map(({ reviewId, revision }) => [reviewId, revision]));
+}
 
 export function beginWait(ownerId: string, db: Db, principal: Principal, reviewId: string, now: number) {
   return db.transaction(
