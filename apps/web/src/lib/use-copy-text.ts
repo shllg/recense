@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { copyText } from "./clipboard.ts";
 
 const COPIED_MS = 2000;
 /** U+00A0 keeps repeated failure announcements distinct. */
@@ -7,6 +8,7 @@ const NBSP = String.fromCharCode(0xa0);
 export function useCopyText(value: string, noun: "command" | "text") {
   const text = useRef<HTMLElement>(null);
   const timer = useRef<number>(undefined);
+  const attempt = useRef(0);
   const [result, setResult] = useState<"idle" | "copied" | "failed">("idle");
   const [failures, setFailures] = useState(0);
   const alive = useRef(true);
@@ -18,39 +20,20 @@ export function useCopyText(value: string, noun: "command" | "text") {
     };
   }, []);
   const copy = () => {
+    const currentAttempt = ++attempt.current;
     window.clearTimeout(timer.current);
-    const done = () => {
-      if (!alive.current) return;
-      setResult("copied");
-      timer.current = window.setTimeout(() => setResult("idle"), COPIED_MS);
-    };
-    const failed = () => {
-      if (!alive.current) return;
-      const node = text.current;
-      const selection = window.getSelection();
-      if (node && selection) {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-      let copied = false;
-      try {
-        copied = typeof document.execCommand === "function" && document.execCommand("copy");
-      } catch {
-        copied = false;
-      }
-      if (copied) done();
-      else {
+    const isCurrent = () => alive.current && attempt.current === currentAttempt;
+    const settle = (copied: boolean) => {
+      if (!isCurrent()) return;
+      if (copied) {
+        setResult("copied");
+        timer.current = window.setTimeout(() => setResult("idle"), COPIED_MS);
+      } else {
         setResult("failed");
         setFailures((count) => count + 1);
       }
     };
-    try {
-      navigator.clipboard.writeText(value).then(done, failed);
-    } catch {
-      failed();
-    }
+    copyText(value, settle, () => (isCurrent() ? text.current : null));
   };
   const status =
     result === "failed"

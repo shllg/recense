@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { copyText } from "../../lib/clipboard.ts";
 import { Icon } from "./Icon.tsx";
 import { cn, focusRing } from "./utils.ts";
 
@@ -20,7 +21,7 @@ type TextBlock = { content: ReactNode; className: string };
 
 /** A heading trigger with selectable text blocks and a Copy action. The first block is the fallback selection. */
 export function CopyTextMenu({
-  text: copyText,
+  text: value,
   noun,
   heading: { as: Heading, ...headingProps },
   trigger,
@@ -41,15 +42,15 @@ export function CopyTextMenu({
   const attempt = useRef(0);
   const [result, setResult] = useState<"idle" | "copied" | "failed">("idle");
   const [failures, setFailures] = useState(0);
-  const previousCopyText = useRef(copyText);
+  const previousCopyText = useRef(value);
   useEffect(() => {
-    if (previousCopyText.current === copyText) return;
-    previousCopyText.current = copyText;
+    if (previousCopyText.current === value) return;
+    previousCopyText.current = value;
     attempt.current += 1;
     window.clearTimeout(timer.current);
     setResult("idle");
     setFailures(0);
-  }, [copyText]);
+  }, [value]);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -72,39 +73,19 @@ export function CopyTextMenu({
   const copy = () => {
     const currentAttempt = ++attempt.current;
     window.clearTimeout(timer.current);
-    const done = () => {
-      if (!alive.current || attempt.current !== currentAttempt) return;
-      window.clearTimeout(timer.current);
-      setResult("copied");
-      timer.current = window.setTimeout(() => setResult("idle"), COPIED_MS);
-    };
-    const failed = () => {
-      if (!alive.current || attempt.current !== currentAttempt) return;
-      const node = text.current;
-      const selection = window.getSelection();
-      if (node && selection) {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-      let copied = false;
-      try {
-        copied = typeof document.execCommand === "function" && document.execCommand("copy");
-      } catch {
-        copied = false;
-      }
-      if (copied) done();
-      else {
+    const isCurrent = () => alive.current && attempt.current === currentAttempt;
+    const settle = (copied: boolean) => {
+      if (!isCurrent()) return;
+      if (copied) {
+        window.clearTimeout(timer.current);
+        setResult("copied");
+        timer.current = window.setTimeout(() => setResult("idle"), COPIED_MS);
+      } else {
         setResult("failed");
         setFailures((count) => count + 1);
       }
     };
-    try {
-      navigator.clipboard.writeText(copyText).then(done, failed);
-    } catch {
-      failed();
-    }
+    copyText(value, settle, () => (isCurrent() ? text.current : null));
   };
   return (
     <Primitive.Root open={open} onOpenChange={changeOpen}>

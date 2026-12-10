@@ -522,6 +522,31 @@ test("Copy writes the command, reads Copied for 2 seconds and announces it", asy
   expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
 });
 
+test("a late refusal leaves the newer Copy click showing Copied", async () => {
+  const pending = Promise.withResolvers<void>();
+  const writeText = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  const execCommand = vi.fn(() => false);
+  Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true, writable: true });
+  try {
+    mount({ agent: idle });
+    openResume();
+    const copy = screen.getByRole("button", { name: "Copy" });
+    fireEvent.click(copy);
+    fireEvent.click(copy);
+    await settle();
+    expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+
+    pending.reject(new Error("denied"));
+    await settle();
+    expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(screen.queryByText("Select and copy the command")).toBeNull();
+    expect(execCommand).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(document, "execCommand");
+  }
+});
+
 test("a failed Copy selects the command text and asks the reader to copy it", async () => {
   const writeText = vi.fn().mockRejectedValue(new Error("denied"));
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

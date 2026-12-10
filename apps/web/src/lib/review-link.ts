@@ -11,6 +11,7 @@ import { createContext } from "react";
 import { passageFingerprint } from "../../../../packages/core/src/passage/passage.ts";
 import type { ToastMessage } from "../components/ui/Toast.tsx";
 import type { ReviewSearch } from "../router.tsx";
+import { copyText } from "./clipboard.ts";
 
 // A reader is available once settings settle. Returning undefined selects the page origin.
 export const PublicOrigin = createContext<(() => string | undefined) | null>(null);
@@ -68,16 +69,24 @@ export function buildReviewLink(
   return absoluteReviewLink(link.href, publicOrigin);
 }
 
-export async function copyLink(
+export function copyLink(
   url: (origin?: string) => string,
   show: (toast: ToastMessage) => void,
   getOrigin: () => string | undefined,
   failure = "Could not copy the link.",
-) {
-  try {
-    await navigator.clipboard.writeText(url(getOrigin()));
-    show({ title: "Link copied" });
-  } catch {
-    show({ title: failure, tone: "danger" });
-  }
+): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let link: string;
+    try {
+      link = url(getOrigin());
+    } catch {
+      show({ title: failure, tone: "danger" });
+      resolve();
+      return;
+    }
+    copyText(link, (copied) => {
+      show(copied ? { title: "Link copied" } : { title: failure, tone: "danger" });
+      resolve();
+    });
+  });
 }
