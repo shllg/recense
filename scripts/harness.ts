@@ -1,7 +1,8 @@
 // Select the repository checks that can observe a product change. Tooling changes always run every check.
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
-import { availableParallelism, constants } from "node:os";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { availableParallelism, constants, tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseTestWorkers } from "./test-workers.mjs";
 
 export const harnessFiles = [
@@ -119,6 +120,16 @@ export function selectHarness(env: NodeJS.ProcessEnv, changes?: Changes): Select
     .map(({ file }) => file), `product changes only since ${changes.base.slice(0, 7)}`);
 }
 
+// Each spawned hook and bin/wt process would otherwise strip and compile the same TypeScript again.
+export function withCompileCache<T>(run: (env: NodeJS.ProcessEnv) => T, parent: NodeJS.ProcessEnv = process.env): T {
+  const cache = mkdtempSync(join(tmpdir(), "recense-harness-compile-cache-"));
+  try {
+    return run({ ...parent, NODE_COMPILE_CACHE: cache });
+  } finally {
+    rmSync(cache, { recursive: true, force: true });
+  }
+}
+
 function main(): number {
   try {
     const env = process.env;
@@ -127,9 +138,8 @@ function main(): number {
     const { harness, line } = selectHarness(env, auto ? changedPaths(env.RECENSE_GATE_BASE) : undefined);
     console.log(line);
     const flags = concurrency === undefined ? [] : [`--test-concurrency=${concurrency}`];
-    const child = spawnSync(process.execPath, ["--test", ...flags, ...(harness === "all" ? harnessFiles : harness)], {
-      stdio: "inherit",
-    });
+    const args = ["--test", ...flags, ...(harness === "all" ? harnessFiles : harness)];
+    const child = withCompileCache((env) => spawnSync(process.execPath, args, { env, stdio: "inherit" }));
     if (child.error) throw child.error;
     return child.status ?? (child.signal ? 128 + constants.signals[child.signal] : 1);
   } catch (error) {

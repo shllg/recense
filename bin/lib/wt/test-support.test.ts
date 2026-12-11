@@ -4,10 +4,34 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Fixture, fakeGithubOrigin, type TestEnv } from "./test-support.ts";
+import { type Fixture, fakeGithubOrigin, runWt, type TestEnv } from "./test-support.ts";
 
 const GITHUB_ORIGIN = "https://github.com/owner/repo.git\n";
 const BYTES = Buffer.from([0x00, 0xff, 0xe9, 0x0a, 0x80]);
+
+test("runWt forwards the compile cache when set and accepts an override", async () => {
+  const saved = process.env.NODE_COMPILE_CACHE;
+  const cwd = mkdtempSync(join(tmpdir(), "wt-compile-cache-"));
+  const readCache = async (env?: Record<string, string>) => {
+    const args = ["-e", "console.log(JSON.stringify(process.env.NODE_COMPILE_CACHE ?? null))"];
+    const result = await runWt(process.execPath, args, { cwd, env });
+    assert.equal(result.code, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  try {
+    delete process.env.NODE_COMPILE_CACHE;
+    assert.equal(await readCache(), null);
+    const inherited = mkdtempSync(join(cwd, "inherited-"));
+    process.env.NODE_COMPILE_CACHE = inherited;
+    assert.equal(await readCache(), inherited);
+    const override = mkdtempSync(join(cwd, "override-"));
+    assert.equal(await readCache({ NODE_COMPILE_CACHE: override }), override);
+  } finally {
+    if (saved === undefined) delete process.env.NODE_COMPILE_CACHE;
+    else process.env.NODE_COMPILE_CACHE = saved;
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 /** Exercise the Git wrapper with a synthetic executable, without a repository or transport. */
 function scenario(

@@ -20,7 +20,19 @@ mkdirSync(noRepo);
 after(() => rmSync(temp, { recursive: true, force: true }));
 
 // No caller startup files, git overrides or credentials. No inspected command is ever run.
-const env = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull };
+// Hook processes share the harness compile cache when set.
+const env = {
+  PATH: process.env.PATH,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: devNull,
+  ...(process.env.NODE_COMPILE_CACHE === undefined ? {} : { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }),
+};
+
+test("the hook environment forwards the compile cache only when present", () => {
+  assert.equal(Object.hasOwn(env, "NODE_COMPILE_CACHE"), Object.hasOwn(process.env, "NODE_COMPILE_CACHE"));
+  assert.equal(env.NODE_COMPILE_CACHE, process.env.NODE_COMPILE_CACHE);
+});
+
 function git(args: string[]) {
   const result = spawnSync("git", args, { encoding: "utf8", env, timeout: 5000, stdio: ["ignore", "pipe", "pipe"] });
   assert.equal(result.error, undefined);
