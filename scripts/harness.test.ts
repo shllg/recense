@@ -1,24 +1,73 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
-import { changedPaths, harnessFiles, isProductPath, mergeBase, selectHarness, withCompileCache, workerCount } from "./harness.ts";
+import {
+  changedPaths, harnessFiles, isAlive, isProductPath, mergeBase, selectHarness, sweepCompileCaches, withCompileCache,
+  workerCount,
+} from "./harness.ts";
 
-test("the harness replaces the parent compile cache for the run and removes it afterwards", () => {
+function withTempDir(run: (root: string) => void): void {
+  const root = mkdtempSync(join(tmpdir(), "recense-harness-test-"));
+  try {
+    run(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function exitedPid(): number {
+  const child = spawnSync(process.execPath, ["-e", ""], { stdio: "ignore" });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0);
+  return child.pid;
+}
+
+test("the harness distinguishes a running process from an exited child", () => {
+  assert.equal(isAlive(process.pid), true);
+  assert.equal(isAlive(exitedPid()), false);
+});
+
+test("the sweep removes only compile cache directories belonging to dead harnesses", () => withTempDir((root) => {
+  const prefix = "recense-harness-compile-cache-";
+  const dead = join(root, `${prefix}31-Abc123`);
+  mkdirSync(dead);
+  writeFileSync(join(dead, "compiled"), "test");
+  const keptDirs = [
+    `${prefix}32-Abc123`, "other-31-Abc123", `${prefix}Abc123`, `${prefix}31-Abc12`, `${prefix}31-Abc1234`,
+    `${prefix}31-Abc_23`, "target",
+  ];
+  for (const name of keptDirs) mkdirSync(join(root, name));
+  const link = `${prefix}31-Link12`;
+  symlinkSync(join(root, "target"), join(root, link), "dir");
+  const file = `${prefix}31-File12`;
+  writeFileSync(join(root, file), "test");
+
+  sweepCompileCaches(root, (pid) => pid === 32);
+  assert.deepEqual(readdirSync(root).sort(), [...keptDirs, link, file].sort());
+}));
+
+test("the harness replaces the parent compile cache for the run and removes it afterwards", () => withTempDir((root) => {
   const parent = { PATH: "test-path", NODE_COMPILE_CACHE: "parent-cache" };
+  const stale = mkdtempSync(join(root, `recense-harness-compile-cache-${exitedPid()}-`));
   const cache = withCompileCache((env) => {
+    assert(!existsSync(stale));
     assert.equal(env.PATH, parent.PATH);
     const dir = env.NODE_COMPILE_CACHE;
     assert(dir);
     assert.notEqual(dir, parent.NODE_COMPILE_CACHE);
+    assert.equal(dirname(dir), root);
+    assert(basename(dir).startsWith(`recense-harness-compile-cache-${process.pid}-`));
     assert(statSync(dir).isDirectory());
     writeFileSync(join(dir, "compiled"), "test");
     return dir;
-  }, parent);
+  }, parent, root);
   assert(!existsSync(cache));
-});
+}));
 
-test("the harness removes the compile cache and propagates the callback error", () => {
+test("the harness removes the compile cache and propagates the callback error", () => withTempDir((root) => {
   const failure = new Error("spawn failed");
   let cache = "";
   assert.throws(() => withCompileCache((env) => {
@@ -26,9 +75,9 @@ test("the harness removes the compile cache and propagates the callback error", 
     cache = env.NODE_COMPILE_CACHE;
     assert(statSync(cache).isDirectory());
     throw failure;
-  }), (error) => error === failure);
+  }, undefined, root), (error) => error === failure);
   assert(!existsSync(cache));
-});
+}));
 
 test("the harness contains every test directly under scripts and bin/lib/wt exactly once", () => {
   const all = ["scripts", "bin/lib/wt"].flatMap((dir) =>

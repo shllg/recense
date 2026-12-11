@@ -1,6 +1,6 @@
 // Select the repository checks that can observe a product change. Tooling changes always run every check.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { availableParallelism, constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseTestWorkers } from "./test-workers.mjs";
@@ -120,9 +120,44 @@ export function selectHarness(env: NodeJS.ProcessEnv, changes?: Changes): Select
     .map(({ file }) => file), `product changes only since ${changes.base.slice(0, 7)}`);
 }
 
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code !== "ESRCH";
+  }
+}
+
+// A killed harness cannot clean up, so the next run removes its cache while live runs keep theirs.
+export function sweepCompileCaches(dir: string, alive: (pid: number) => boolean = isAlive): void {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const match = /^recense-harness-compile-cache-([1-9]\d*)-[A-Za-z0-9]{6}$/.exec(name);
+    if (!match) continue;
+    try {
+      if (alive(Number(match[1]))) continue;
+      const path = join(dir, name);
+      const entry = lstatSync(path);
+      if (!entry.isDirectory() || (process.getuid && entry.uid !== process.getuid())) continue;
+      rmSync(path, { recursive: true, force: true });
+    } catch {
+      continue;
+    }
+  }
+}
+
 // Each spawned hook and bin/wt process would otherwise strip and compile the same TypeScript again.
-export function withCompileCache<T>(run: (env: NodeJS.ProcessEnv) => T, parent: NodeJS.ProcessEnv = process.env): T {
-  const cache = mkdtempSync(join(tmpdir(), "recense-harness-compile-cache-"));
+export function withCompileCache<T>(
+  run: (env: NodeJS.ProcessEnv) => T, parent: NodeJS.ProcessEnv = process.env, dir = tmpdir(),
+): T {
+  sweepCompileCaches(dir);
+  const cache = mkdtempSync(join(dir, `recense-harness-compile-cache-${process.pid}-`));
   try {
     return run({ ...parent, NODE_COMPILE_CACHE: cache });
   } finally {
