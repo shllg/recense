@@ -210,11 +210,19 @@ function YesNoPanel(props: ConditionProps & { field: "waiting" | "snoozed" | "pi
           onChange={(v) => setOp(v === "isNot" ? v : "is")}
         />
       ) : (
-        yesNo.map(({ value, label }) => (
-          <Button key={value} variant="ghost" onClick={() => apply({ field, op: value })}>
-            {label}
-          </Button>
-        ))
+        <div className="flex flex-col">
+          {yesNo.map(({ value, label }) => (
+            <Button
+              key={value}
+              variant="ghost"
+              className="justify-start [@media(pointer:coarse)]:min-h-11"
+              data-autofocus={value === "is" || undefined}
+              onClick={() => apply({ field, op: value })}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
       )}
     </ConditionFrame>
   );
@@ -278,7 +286,10 @@ function TimePanel(props: ConditionProps & { field: TimeCondition["field"] }) {
       {op === "inLast" || op === "notInLast" ? (
         <TextField
           label="Days"
+          className="mt-3"
+          data-autofocus
           type="number"
+          error={node ? undefined : `Enter a whole number from 1 to ${LIMITS.itemQueryDays}.`}
           required
           min={1}
           max={LIMITS.itemQueryDays}
@@ -288,9 +299,19 @@ function TimePanel(props: ConditionProps & { field: TimeCondition["field"] }) {
         />
       ) : (
         <>
-          <TextField label="Date" type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
+          <TextField
+            label="Date"
+            className="mt-3"
+            type="date"
+            required
+            hint={node || time ? undefined : "Pick a date to continue."}
+            error={!node && time ? "Pick a date." : undefined}
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
           <TextField
             label="Time (optional)"
+            className="mt-3"
             type="time"
             value={time}
             onChange={(event) => setTime(event.target.value)}
