@@ -1,5 +1,5 @@
 // Select the repository checks that can observe a product change. Tooling changes always run every check.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { availableParallelism, constants, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,33 +121,16 @@ export function selectHarness(env: NodeJS.ProcessEnv, changes?: Changes): Select
 }
 
 // Each spawned hook and bin/wt process would otherwise strip and compile the same TypeScript again.
-export async function withCompileCache<T>(
-  run: (env: NodeJS.ProcessEnv) => T | Promise<T>, parent: NodeJS.ProcessEnv = process.env,
-): Promise<T> {
+export function withCompileCache<T>(run: (env: NodeJS.ProcessEnv) => T, parent: NodeJS.ProcessEnv = process.env): T {
   const cache = mkdtempSync(join(tmpdir(), "recense-harness-compile-cache-"));
   try {
-    return await run({ ...parent, NODE_COMPILE_CACHE: cache });
+    return run({ ...parent, NODE_COMPILE_CACHE: cache });
   } finally {
     rmSync(cache, { recursive: true, force: true });
   }
 }
 
-export function spawnHarness(args: string[], env: NodeJS.ProcessEnv) {
-  const child = spawn(process.execPath, args, { env, stdio: "inherit" });
-  // SIGKILL cannot be handled.
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  const forward = (signal: NodeJS.Signals) => child.kill(signal);
-  for (const signal of signals) process.on(signal, forward);
-  const exited = new Promise<number>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (code, signal) => resolve(code ?? (signal ? 128 + constants.signals[signal] : 1)));
-  }).finally(() => {
-    for (const signal of signals) process.off(signal, forward);
-  });
-  return { child, exited };
-}
-
-async function main(): Promise<number> {
+function main(): number {
   try {
     const env = process.env;
     const concurrency = workerCount(env);
@@ -156,11 +139,13 @@ async function main(): Promise<number> {
     console.log(line);
     const flags = concurrency === undefined ? [] : [`--test-concurrency=${concurrency}`];
     const args = ["--test", ...flags, ...(harness === "all" ? harnessFiles : harness)];
-    return await withCompileCache((env) => spawnHarness(args, env).exited);
+    const child = withCompileCache((env) => spawnSync(process.execPath, args, { env, stdio: "inherit" }));
+    if (child.error) throw child.error;
+    return child.status ?? (child.signal ? 128 + constants.signals[child.signal] : 1);
   } catch (error) {
     console.error(`harness: ${(error as Error).message}`);
     return 2;
   }
 }
 
-if (import.meta.main) process.exitCode = await main();
+if (import.meta.main) process.exitCode = main();

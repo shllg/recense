@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { constants } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-  changedPaths, harnessFiles, isProductPath, mergeBase, selectHarness, spawnHarness, withCompileCache, workerCount,
-} from "./harness.ts";
+import { changedPaths, harnessFiles, isProductPath, mergeBase, selectHarness, withCompileCache, workerCount } from "./harness.ts";
 
-test("the harness replaces the parent compile cache for the run and removes it afterwards", async () => {
+test("the harness replaces the parent compile cache for the run and removes it afterwards", () => {
   const parent = { PATH: "test-path", NODE_COMPILE_CACHE: "parent-cache" };
-  const cache = await withCompileCache((env) => {
+  const cache = withCompileCache((env) => {
     assert.equal(env.PATH, parent.PATH);
     const dir = env.NODE_COMPILE_CACHE;
     assert(dir);
@@ -22,52 +18,16 @@ test("the harness replaces the parent compile cache for the run and removes it a
   assert(!existsSync(cache));
 });
 
-test("the harness removes the compile cache and propagates the callback error", async () => {
+test("the harness removes the compile cache and propagates the callback error", () => {
   const failure = new Error("spawn failed");
   let cache = "";
-  await assert.rejects(withCompileCache((env) => {
+  assert.throws(() => withCompileCache((env) => {
     assert(env.NODE_COMPILE_CACHE);
     cache = env.NODE_COMPILE_CACHE;
     assert(statSync(cache).isDirectory());
     throw failure;
   }), (error) => error === failure);
   assert(!existsSync(cache));
-});
-
-test("the compile cache lasts until the callback resolves or rejects", async () => {
-  const failure = new Error("child failed");
-  for (const fails of [false, true]) {
-    let cache = "";
-    const result = withCompileCache(async (env) => {
-      assert(env.NODE_COMPILE_CACHE);
-      cache = env.NODE_COMPILE_CACHE;
-      await Promise.resolve();
-      assert(statSync(cache).isDirectory());
-      if (fails) throw failure;
-    });
-    if (fails) await assert.rejects(result, (error) => error === failure);
-    else await result;
-    assert(!existsSync(cache));
-  }
-});
-
-test("the harness forwards SIGTERM to its child and removes its signal listeners", async (t) => {
-  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  const listeners = () => signals.map((signal) => process.listeners(signal));
-  const before = listeners();
-  const { child, exited } = spawnHarness(["-e", "setTimeout(() => {}, 600000)"], {});
-  try {
-    await once(child, "spawn");
-    const delivered = once(process, "SIGTERM", { signal: t.signal });
-    process.kill(process.pid, "SIGTERM");
-    await delivered;
-    assert(child.killed, "the harness must forward SIGTERM");
-    assert.equal(await exited, 128 + constants.signals.SIGTERM);
-    assert.deepEqual(listeners(), before);
-  } finally {
-    child.kill("SIGKILL");
-    await exited;
-  }
 });
 
 test("the harness contains every test directly under scripts and bin/lib/wt exactly once", () => {
