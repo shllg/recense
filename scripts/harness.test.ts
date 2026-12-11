@@ -1,7 +1,34 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { changedPaths, harnessFiles, isProductPath, mergeBase, selectHarness, workerCount } from "./harness.ts";
+import { changedPaths, harnessFiles, isProductPath, mergeBase, selectHarness, withCompileCache, workerCount } from "./harness.ts";
+
+test("the harness replaces the parent compile cache for the run and removes it afterwards", () => {
+  const parent = { PATH: "test-path", NODE_COMPILE_CACHE: "parent-cache" };
+  const cache = withCompileCache((env) => {
+    assert.equal(env.PATH, parent.PATH);
+    const dir = env.NODE_COMPILE_CACHE;
+    assert(dir);
+    assert.notEqual(dir, parent.NODE_COMPILE_CACHE);
+    assert(statSync(dir).isDirectory());
+    writeFileSync(join(dir, "compiled"), "test");
+    return dir;
+  }, parent);
+  assert(!existsSync(cache));
+});
+
+test("the harness removes the compile cache and propagates the callback error", () => {
+  const failure = new Error("spawn failed");
+  let cache = "";
+  assert.throws(() => withCompileCache((env) => {
+    assert(env.NODE_COMPILE_CACHE);
+    cache = env.NODE_COMPILE_CACHE;
+    assert(statSync(cache).isDirectory());
+    throw failure;
+  }), (error) => error === failure);
+  assert(!existsSync(cache));
+});
 
 test("the harness contains every test directly under scripts and bin/lib/wt exactly once", () => {
   const all = ["scripts", "bin/lib/wt"].flatMap((dir) =>

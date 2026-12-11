@@ -617,8 +617,8 @@ export interface WtRun {
 
 /**
  * Runs bin/wt (or any other program, such as a node script through process.execPath) as a child process with
- * a controlled environment: the test PATH and HOME, plus `env`. Never inherits the test process's
- * environment. For a path ending in `bin/wt` this is the real launcher.
+ * the test PATH and HOME and TERM set to dumb. It also forwards NODE_COMPILE_CACHE to share the harness
+ * compile cache. Entries in `env` override these values. For a path ending in `bin/wt` this is the real launcher.
  */
 export function runWt(
   wtPath: string,
@@ -639,7 +639,13 @@ function spawnWt(
   return new Promise((resolve, reject) => {
     const child: ChildProcess = spawn(wtPath, args, {
       cwd: o.cwd,
-      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", TERM: "dumb", ...o.env },
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: process.env.HOME ?? "",
+        TERM: "dumb",
+        ...(process.env.NODE_COMPILE_CACHE === undefined ? {} : { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }),
+        ...o.env,
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
