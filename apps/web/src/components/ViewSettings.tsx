@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { itemsQuery } from "../api/items.ts";
 import { isMissingView, useChangeViewPreference } from "../api/mutations.ts";
 import { inboxQuery } from "../api/queries.ts";
-import { stateChoices } from "../lib/item-filters.ts";
+import { repositoryChoices, stateChoices } from "../lib/item-filters.ts";
 import { allItems, editViewLink } from "../lib/item-query-url.ts";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
@@ -170,7 +170,7 @@ export function ViewSettings({
             project: [],
             state: stateChoices,
             branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
-            repository: candidates?.repositories ?? [],
+            repository: repositoryChoices(candidates?.repositories),
           }}
           origin={panel.origin}
           returnFocus={returnFocus}

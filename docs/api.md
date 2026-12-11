@@ -3259,7 +3259,7 @@ stream and that review's stream.
 ### Item query
 
 `POST /api/v1/items/query` takes `{ definition, search?, cursor? }`. The definition
-is `{ version: 1, where?, sort: "updated" | "created", limit: number | null }`.
+is `{ version: 1 | 2, where?, sort: "updated" | "created", limit: number | null }`.
 Omitting `where` selects every candidate. A numeric limit is an integer from 1 through
 10,000. Use null to keep all matches.
 
@@ -3280,7 +3280,11 @@ objects reject unknown keys.
 | `branch` | `is`, `isNot` | `values` of exact branch names, 1–4096 characters each |
 | `repository` | `is`, `isNot` | `values` of SHA-256 repo keys |
 | `updated`, `created` | `inLast`, `notInLast` | integer `days` from 1 through 3650 |
-| `updated`, `created` | `before`, `after` | UTC instant in `at` |
+| `updated`, `created` | `before`, `after` | UTC instant in `at` with millisecond precision, e.g. `2026-02-01T12:00:00.123Z` |
+
+A definition that uses `state`, `snoozed`, `pinned`, `branch`, `repository`, `updated` or
+`created` anywhere in its filter tree requires version 2. Sending it as version 1 returns
+`400 invalid_request`. Definitions using only older fields can use either version.
 
 For example, `{"field":"kind","op":"is","values":["publish"]}` selects pubs. With
 `is`, several values match any of them. With `isNot`, an item must carry none of
@@ -3420,10 +3424,10 @@ A name matching another saved view or a built-in name under Unicode case folding
 `409 invalid_state` with "A view with this name exists." Creating a 51st saved view gives
 `409 invalid_state` with "You can save at most 50 views. Delete one first."
 
-Create and update accept the version 1 definition and limits described in Item query. Request
+Create and update accept the definitions and limits described in Item query. Request
 objects reject unknown fields, including temporary search. Invalid requests give `400 invalid_request`,
 and bodies over 16 KiB give `413 too_large`. Adding filter fields raises the definition version.
-Version 1 runs. A stored higher version lists as `{ version: n }`. Clients show that the view
+Versions 1 and 2 run. A stored version of 3 or higher lists as `{ version: n }`. Clients show that the view
 needs a newer recense and never run its definition.
 
 Every successful write emits one `views` event with an empty payload on the owner's stream after commit.

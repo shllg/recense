@@ -27,6 +27,7 @@ const cursorFor = (itemId: string) => `${Date.parse(time)}.${itemId}`;
 const cursor = cursorFor(id(2));
 const origin = { id: id(20), name: "Workshop" };
 const repository = { id: "a".repeat(64), name: "Parcel repo" };
+const candidatesRequest = { definition: { ...allItems, limit: 1 } };
 const row = (n: number) =>
   InboxItem.parse({
     id: id(n),
@@ -58,6 +59,7 @@ let client: QueryClient;
 let requests: ItemQueryRequest[];
 let items: InboxItem[];
 let machines: InboxItem["origin"][];
+let repositories: (typeof repository)[];
 let tags: InboxItem["tags"];
 let width: number;
 let status: number;
@@ -83,6 +85,7 @@ beforeEach(() => {
   requests = [];
   items = [1, 2, 3, 4].map(row);
   machines = [origin];
+  repositories = [repository];
   tags = [tag, weekend];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -136,7 +139,7 @@ beforeEach(() => {
     if (path === "/api/v1/items/query") {
       const body = JSON.parse(String(init?.body)) as ItemQueryRequest;
       requests.push(body);
-      if (status !== 200)
+      if (status !== 200 && !(status === 404 && !body.definition.where))
         return Response.json(
           { error: { code: status === 404 ? "not_found" : "invalid_request", message: "Unavailable" } },
           { status },
@@ -152,7 +155,7 @@ beforeEach(() => {
         machines,
         projects: ["Parcel"],
         branches: ["main"],
-        repositories: [repository],
+        repositories,
       });
     }
     if (path === "/api/v1/tags")
@@ -440,7 +443,7 @@ test.each([
   fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: field }));
   fireEvent.click(await screen.findByRole("button", { name: choice }));
-  await waitFor(() => expect(requests.at(-1)?.definition).toEqual({ ...allItems, where }));
+  await waitFor(() => expect(requests.at(-1)?.definition).toEqual({ ...allItems, version: 2, where }));
   fireEvent.click(await screen.findByRole("button", { name: label }));
   const role = "values" in where ? "menuitemcheckbox" : "menuitemradio";
   expect((await screen.findByRole(role, { name: choice })).getAttribute("aria-checked")).toBe("true");
@@ -448,6 +451,43 @@ test.each([
     fireEvent.click(screen.getByRole(role, { name: "No" }));
     await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field: "pinned", op: "isNot" }));
   }
+});
+
+test("removing the last version 2 chip queries and saves the remaining filters as version 1", async () => {
+  views.push({
+    ...evening,
+    definition: { ...definition, version: 2, where: { all: [definition.where, { field: "pinned", op: "is" }] } },
+  });
+  mount(eveningUrl);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove Pinned is yes filter" }));
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition }));
+  fireEvent.click(button("Save"));
+  await waitFor(() =>
+    expect(views.find((view) => view.key === evening.key)).toMatchObject({ definition, revision: 2 }),
+  );
+});
+
+test("repository pickers and chips distinguish repeated names by their keys", async () => {
+  const second = { ...repository, id: "b".repeat(64) };
+  const unique = { id: "c".repeat(64), name: "Garden" };
+  repositories = [repository, second, unique];
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Repository" }));
+  const firstName = "Parcel repo · aaaaaaa";
+  const secondName = "Parcel repo · bbbbbbb";
+  expect(await screen.findByRole("button", { name: firstName })).toBeTruthy();
+  expect(button(unique.name)).toBeTruthy();
+  fireEvent.click(button(secondName));
+  fireEvent.click(await screen.findByRole("button", { name: `Repository is ${secondName}` }));
+  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: firstName }));
+  await screen.findByRole("button", { name: `Repository is ${secondName} or ${firstName}` });
+  expect(requests.at(-1)?.definition.where).toEqual({
+    field: "repository",
+    op: "is",
+    values: [second.id, repository.id],
+  });
 });
 
 test("a rolling window opens with seven days and edits its operator and bounds", async () => {
@@ -636,7 +676,12 @@ test.each([400, 404, 500])("handles query response %i", async (error) => {
         ? "No items match these filters."
         : "Could not load items.",
   );
-  expect(requests).toEqual([{ definition }]);
+  if (error === 404) {
+    await waitFor(() => expect(requests).toEqual([{ definition }, candidatesRequest]));
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+    expect(await screen.findByRole("button", { name: "main" })).toBeTruthy();
+  } else expect(requests).toEqual([{ definition }]);
   if (error === 500) {
     status = 200;
     fireEvent.click(button("Retry"));
@@ -681,7 +726,8 @@ async function mountBeforeWake(path = url) {
 
 test("returning to Items after a hidden snooze deadline refreshes its rows", async () => {
   const where = { all: [definition.where, { field: "snoozed", op: "isNot" } as const] };
-  await mountBeforeWake(`/items#${encodeItemFilters({ ...allItems, where })}`);
+  const awake = { ...allItems, version: 2 as const, where };
+  await mountBeforeWake(`/items#${encodeItemFilters(awake)}`);
   const visibility = vi.spyOn(document, "visibilityState", "get");
   try {
     visibility.mockReturnValue("hidden");
@@ -691,7 +737,7 @@ test("returning to Items after a hidden snooze deadline refreshes its rows", asy
     visibility.mockReturnValue("visible");
     act(() => document.dispatchEvent(new Event("visibilitychange")));
     await findRow(3);
-    expect(requests).toEqual([{ definition: { ...allItems, where } }, { definition: { ...allItems, where } }]);
+    expect(requests).toEqual([{ definition: awake }, { definition: awake }]);
   } finally {
     visibility.mockRestore();
   }
@@ -815,7 +861,8 @@ test("a tag deletion drops the rows of a negated filter", async () => {
   await screen.findByText("No items match these filters.");
   expect(button("Tag is not Deleted tag")).toBeTruthy();
   expect(screen.queryByRole("listitem")).toBeNull();
-  expect(requests.at(-1)?.definition.where).toEqual(where);
+  await waitFor(() => expect(requests.at(-1)).toEqual(candidatesRequest));
+  expect(requests[0]?.definition.where).toEqual(where);
 });
 
 test("a refresh after a tag deletion keeps candidate names and choices", async () => {
@@ -826,7 +873,7 @@ test("a refresh after a tag deletion keeps candidate names and choices", async (
       { field: "repository" as const, op: "is" as const, values: [repository.id] },
     ],
   };
-  mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
   await findRow(1);
   expect(button("Machine is Workshop")).toBeTruthy();
   expect(button("Tag is evening")).toBeTruthy();
@@ -934,12 +981,14 @@ test("UTF-8 nested filters round-trip and oversized or invalid definitions fail 
     where: { not: { any: [{ field: "text" as const, op: "matches" as const, value: "配達 📦" }] } },
   };
   expect(decodeItemFilters(encodeItemFilters(nested))).toEqual({ definition: nested });
+  const versionTwoDefaults = { ...allItems, version: 2 as const };
+  expect(decodeItemFilters(encodeItemFilters(versionTwoDefaults))).toEqual({ definition: versionTwoDefaults });
   expect(decodeItemFilters(encodeItemFilters(nested, 9))).toEqual({ definition: nested, revision: 9 });
   for (const suffix of ["&", "&revision=0", "&revision=-1", "&revision=1&x", "&revision=9007199254740992"]) {
     expect(decodeItemFilters(encodeItemFilters(nested) + suffix)).toBeNull();
   }
   expect(decodeItemFilters(`filters=${"A".repeat(12_000)}`)).toBeNull();
-  expect(decodeItemFilters(`filters=${btoa('{"version":2}')}`)).toBeNull();
+  expect(decodeItemFilters(`filters=${btoa('{"version":3}')}`)).toBeNull();
 });
 
 test.each([
@@ -1177,9 +1226,14 @@ async function backToUnavailableItems(responseStatus: 404 | 500) {
   status = responseStatus;
   requests.length = 0;
   act(() => history.back());
-  if (responseStatus === 404) await screen.findByText("No items match these filters.");
-  else await screen.findByRole("alert");
-  expect(requests).toEqual([{ definition }]);
+  if (responseStatus === 404) {
+    await screen.findByText("No items match these filters.");
+    await waitFor(() => expect(requests).toEqual([{ definition }, candidatesRequest]));
+  } else {
+    await screen.findByRole("alert");
+    expect(requests).toEqual([{ definition }]);
+  }
+  requests.length = 0;
 }
 
 test("Back waits for a successful refresh before fetching a remembered page", async () => {
@@ -1188,7 +1242,7 @@ test("Back waits for a successful refresh before fetching a remembered page", as
   fireEvent.click(button("Retry"));
   const restored = await findRow(4);
   expect(document.activeElement).toBe(restored);
-  expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+  expect(requests).toEqual([{ definition }, { definition, cursor }]);
 });
 
 test("Back restores the remembered pages, scroll and row when a missing list returns", async () => {
@@ -1197,7 +1251,7 @@ test("Back restores the remembered pages, scroll and row when a missing list ret
   status = 200;
   act(() => window.dispatchEvent(new Event("focus")));
   const restored = await findRow(4);
-  expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+  expect(requests).toEqual([{ definition }, { definition, cursor }]);
   expect(screen.getByRole("main").scrollTop).toBe(320);
   expect(document.activeElement).toBe(restored);
 });
@@ -1218,7 +1272,7 @@ test.each([
   status = 200;
   act(() => window.dispatchEvent(new Event("focus")));
   await findRow(5);
-  expect(requests).toEqual([{ definition }, { definition }]);
+  expect(requests).toEqual([{ definition }]);
   expect(main.scrollTop).toBe(40);
   expect(document.activeElement).toBe(search);
 });
@@ -1479,7 +1533,7 @@ test("the inbox waits for a stored view and offers the chooser when it is unavai
 });
 
 test("a newer saved inbox view cannot run", async () => {
-  views.push({ ...evening, definition: { version: 2 } });
+  views.push({ ...evening, definition: { version: 3 } });
   localStorage.setItem("recense:inbox-view", evening.key);
   mount("/");
   await screen.findByText("This view needs a newer recense.");
@@ -1807,7 +1861,17 @@ test("a nested deleted tag keeps its condition and can be replaced from its pick
   expect(screen.queryByRole("listitem")).toBeNull();
   act(() => window.dispatchEvent(new Event("focus")));
   await act(() => client.invalidateQueries({ queryKey: ["items"] }));
-  expect(requests).toEqual([]);
+  expect(requests.length).toBeGreaterThan(0);
+  for (const request of requests) expect(request).toEqual(candidatesRequest);
+  for (const [field, choice] of [
+    ["Branch", "main"],
+    ["Repository", repository.name],
+  ] as const) {
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: field }));
+    expect(await screen.findByRole("button", { name: choice })).toBeTruthy();
+    fireEvent.click(button("Cancel"));
+  }
   fireEvent.click(button("Replace tag…"));
   const picker = within(await screen.findByRole("dialog", { name: "Choose a tag" }));
   status = 200;
@@ -1820,7 +1884,7 @@ test("a nested deleted tag keeps its condition and can be replaced from its pick
 
 test.each(["absent", "newer"])("a %s view posts no query and offers visible views in owner order", async (kind) => {
   views = [
-    { ...evening, definition: { version: 2 } },
+    { ...evening, definition: { version: 3 } },
     BUILT_IN_VIEWS[1],
     { ...BUILT_IN_VIEWS[2], hidden: true },
     BUILT_IN_VIEWS[0],
@@ -2129,7 +2193,7 @@ test.each(["deleted", "newer", "missing on reload"])(
     if (!absentOnLoad) {
       await changeLimit(20);
       views = [...BUILT_IN_VIEWS];
-      if (kind === "newer") views.push({ ...evening, revision: 2, definition: { version: 2 } });
+      if (kind === "newer") views.push({ ...evening, revision: 2, definition: { version: 3 } });
       await act(() => client.invalidateQueries({ queryKey: ["views"] }));
     }
     await screen.findByText(kind === "newer" ? "This view needs a newer recense." : "This view is unavailable.");
@@ -2262,7 +2326,7 @@ test("a delayed create keeps a copy already renamed on another device", async ()
 
 test.each([1280, 390])("Choose another view omits the current newer inbox view at %i px", async (pixels) => {
   width = pixels;
-  views.push({ ...evening, definition: { version: 2 } });
+  views.push({ ...evening, definition: { version: 3 } });
   localStorage.setItem("recense:inbox-view", evening.key);
   mount("/");
   await screen.findByText("This view needs a newer recense.");
@@ -2301,7 +2365,7 @@ test("a missing view in the loaded inbox list stays unavailable after a failed r
 test.each(["newer", "runnable"])(
   "the first query after a %s inbox definition changes uses the current search",
   async (initial) => {
-    views.push(initial === "newer" ? { ...evening, definition: { version: 2 } } : evening);
+    views.push(initial === "newer" ? { ...evening, definition: { version: 3 } } : evening);
     localStorage.setItem("recense:inbox-view", evening.key);
     mount("/");
     if (initial === "newer") await screen.findByText("This view needs a newer recense.");

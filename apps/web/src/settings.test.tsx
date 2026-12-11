@@ -1273,7 +1273,7 @@ test.each([
     key: crypto.randomUUID(),
     name: "Future",
     hidden: true,
-    definition: { version: 2 },
+    definition: { version: 3 },
   });
   setup();
   const menu = await openViewMenu(name);

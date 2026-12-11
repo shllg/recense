@@ -1,4 +1,11 @@
-import { ItemKindKey, ItemQueryDefinition, type ItemQueryNode, LIMITS, ReviewState } from "@recense/contract";
+import {
+  ItemKindKey,
+  ItemQueryDefinition,
+  type ItemQueryNode,
+  LIMITS,
+  ReviewState,
+  requiredItemQueryVersion,
+} from "@recense/contract";
 import { plural } from "./count.ts";
 
 export function decodeItemFilters(hash: string): { definition: ItemQueryDefinition; revision?: number } | null {
@@ -42,6 +49,15 @@ export const editableFields = [
 ] as const satisfies readonly ItemField[];
 export type EditableField = (typeof editableFields)[number];
 export type Choice = { id: string; name: string };
+
+export function repositoryChoices(repositories: readonly Choice[] = []): Choice[] {
+  const counts = new Map<string, number>();
+  for (const { name } of repositories) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return repositories.map((repo) =>
+    counts.get(repo.name) === 1 ? repo : { id: repo.id, name: `${repo.name} · ${repo.id.slice(0, 7)}` },
+  );
+}
+
 type ValueCondition = Extract<ItemCondition, { values: string[] }>;
 export type TimeCondition = Extract<ItemCondition, { field: "updated" | "created" }>;
 export type FilterChoices = Record<Exclude<ValueCondition["field"], "tag">, readonly Choice[]> & {
@@ -88,7 +104,7 @@ export function withConditions(
   nodes: ItemQueryNode[],
 ): ItemQueryDefinition {
   const where = nodes.length > 1 ? { all: nodes } : nodes[0];
-  return where ? { ...definition, where } : definition;
+  return { ...definition, version: requiredItemQueryVersion(where), ...(where && { where }) };
 }
 
 export function valueName(field: keyof FilterChoices, value: string, choices: FilterChoices) {

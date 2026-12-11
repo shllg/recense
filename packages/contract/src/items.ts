@@ -33,7 +33,7 @@ function timeCondition<F extends "created" | "updated">(name: F) {
   const field = z.literal(name);
   return z.discriminatedUnion("op", [
     z.strictObject({ field, op: z.enum(["inLast", "notInLast"]), days: z.int().min(1).max(LIMITS.itemQueryDays) }),
-    z.strictObject({ field, op: z.enum(["before", "after"]), at: z.iso.datetime() }),
+    z.strictObject({ field, op: z.enum(["before", "after"]), at: z.iso.datetime({ precision: 3 }) }),
   ]);
 }
 
@@ -59,6 +59,32 @@ export type ItemQueryNode =
   | { all: ItemQueryNode[] }
   | { any: ItemQueryNode[] }
   | { not: ItemQueryNode };
+
+const fieldVersion = {
+  kind: 1,
+  waiting: 1,
+  tag: 1,
+  group: 1,
+  machine: 1,
+  project: 1,
+  text: 1,
+  state: 2,
+  snoozed: 2,
+  pinned: 2,
+  branch: 2,
+  repository: 2,
+  updated: 2,
+  created: 2,
+} satisfies Record<z.infer<typeof condition>["field"], 1 | 2>;
+
+export function requiredItemQueryVersion(where?: ItemQueryNode): 1 | 2 {
+  if (!where) return 1;
+  if ("field" in where) return fieldVersion[where.field];
+  if ("not" in where) return requiredItemQueryVersion(where.not);
+  const children = "all" in where ? where.all : where.any;
+  return children.some((child) => requiredItemQueryVersion(child) === 2) ? 2 : 1;
+}
+
 const itemQueryNode: z.ZodType<ItemQueryNode> = z.lazy(() => {
   const children = z.array(itemQueryNode).min(1).max(LIMITS.itemQueryNodes);
   return z.union([
@@ -130,12 +156,13 @@ export const ItemQueryDefinition = z
   .refine(withinItemQueryLimits)
   .pipe(
     z.strictObject({
-      version: z.literal(1),
+      version: z.literal([1, 2]),
       where: itemQueryNode.optional(),
       sort: z.enum(["updated", "created"]),
       limit: z.int().min(1).max(LIMITS.itemQueryMaxItems).nullable(),
     }),
-  );
+  )
+  .refine(({ version, where }) => version >= requiredItemQueryVersion(where));
 export type ItemQueryDefinition = z.infer<typeof ItemQueryDefinition>;
 
 // Canonical epoch milliseconds within the Date range, a dot, then a UUID.

@@ -200,15 +200,32 @@ test("built-ins, missing and foreign views cannot be changed and foreign prefere
   expect(await list("foreign")).toEqual([{ ...before[0], hidden: true }, ...before.slice(1), foreign]);
 });
 
+test("a saved view with a new filter stores and lists the version 2 definition", async () => {
+  const pinned = { ...definition, version: 2, where: { field: "pinned", op: "is" } };
+  const response = await f.request("/views", "POST", { name: "Pinned items", definition: pinned });
+  expect(response.status).toBe(201);
+  const saved = ItemView.parse(await response.json());
+  expect(saved.definition).toEqual(pinned);
+  const stored = await f.db.read((q) =>
+    q
+      .select({ version: itemViews.definitionVersion })
+      .from(itemViews)
+      .where(and(eq(itemViews.ownerId, f.ownerId), eq(itemViews.id, saved.key)))
+      .get(),
+  );
+  expect(stored?.version).toBe(2);
+  expect(await list()).toContainEqual(saved);
+});
+
 test("a future definition lists only its version and survives a rename", async () => {
   const saved = await create("Future");
-  const future = JSON.stringify({ version: 2, unknownFilter: "future" });
+  const future = JSON.stringify({ version: 3, unknownFilter: "future" });
   const owned = and(eq(itemViews.ownerId, f.ownerId), eq(itemViews.id, saved.key));
-  await f.db.query((q) => q.update(itemViews).set({ definitionVersion: 2, definition: future }).where(owned));
-  expect(await list()).toContainEqual({ ...saved, definition: { version: 2 } });
+  await f.db.query((q) => q.update(itemViews).set({ definitionVersion: 3, definition: future }).where(owned));
+  expect(await list()).toContainEqual({ ...saved, definition: { version: 3 } });
   const renamed = await patch(saved.key, { name: "From another device" });
   expect(renamed.status).toBe(200);
-  expect(await renamed.json()).toMatchObject({ definition: { version: 2 }, revision: 2 });
+  expect(await renamed.json()).toMatchObject({ definition: { version: 3 }, revision: 2 });
   expect(
     await f.db.read((q) => q.select({ definition: itemViews.definition }).from(itemViews).where(owned).get()),
   ).toEqual({ definition: future });

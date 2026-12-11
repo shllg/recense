@@ -9,6 +9,7 @@ import {
   type ItemQueryRequest,
   ItemQueryResult,
   LIMITS,
+  requiredItemQueryVersion,
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -69,7 +70,7 @@ const condition = (field: "tag" | "group" | "machine" | "project", ...values: st
   op: "is",
   values,
 });
-const withFilter = (where: ItemQueryNode) => ({ ...all, where });
+const withFilter = (where: ItemQueryNode) => ({ ...all, version: requiredItemQueryVersion(where), where });
 
 async function tag(name: string, ownerId = f.ownerId) {
   const id = randomUUID();
@@ -498,7 +499,8 @@ test("the routes require a reviewer session before looking up ids and list both 
 test("refuses malformed cursors, unknown syntax, excessive trees and oversized bodies", async () => {
   const node = condition("project", "Demo");
   for (const definition of [
-    { ...all, version: 2 },
+    { ...all, version: 3 },
+    { ...all, where: { field: "pinned", op: "is" } },
     { ...all, where: { ...node, field: "unknown" } },
     { ...all, where: { ...node, op: "equal" } },
     withFilter({ not: { not: { not: { not: node } } } }),

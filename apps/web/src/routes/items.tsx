@@ -31,7 +31,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { Menu } from "../components/ui/Menu.tsx";
 import { TextField } from "../components/ui/TextField.tsx";
 import { plural } from "../lib/count.ts";
-import { decodeItemFilters, stateChoices } from "../lib/item-filters.ts";
+import { decodeItemFilters, repositoryChoices, stateChoices } from "../lib/item-filters.ts";
 import { allItems, encodeItemFilters, validateItemsSearch } from "../lib/item-query-url.ts";
 import { findReferencedTag } from "../lib/item-views.ts";
 import { useLayout } from "../lib/layout.ts";
@@ -139,6 +139,10 @@ function ItemList({
     });
   }, [itemsFocus, navigate]);
   const first = query.data?.pages[0];
+  const needCandidates = !!deletedTag || first?.missing === true;
+  const fallback = useInfiniteQuery({ ...itemsQuery({ ...allItems, limit: 1 }), enabled: needCandidates }).data
+    ?.pages[0];
+  const candidates = needCandidates && fallback && !fallback.missing ? fallback : first;
   const missing = !!deletedTag || query.data?.pages.some((page) => page.missing);
   const broken = !deletedTag && query.error instanceof ApiError && query.error.status === 400;
   const items = missing ? [] : (query.data?.pages.flatMap((page) => page.items) ?? []);
@@ -225,11 +229,11 @@ function ItemList({
     kind: ITEM_KINDS.map(({ key, label }) => ({ id: key, name: label })),
     tag: tags.data?.tags,
     group: inbox.data?.groups ?? [],
-    machine: first?.machines ?? [],
-    project: first?.projects.map((name) => ({ id: name, name })) ?? [],
+    machine: candidates?.machines ?? [],
+    project: candidates?.projects.map((name) => ({ id: name, name })) ?? [],
     state: stateChoices,
-    branch: first?.branches.map((name) => ({ id: name, name })) ?? [],
-    repository: first?.repositories ?? [],
+    branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
+    repository: repositoryChoices(candidates?.repositories),
   };
   return (
     <>
@@ -358,7 +362,7 @@ function UnavailableDraftHeading({
     project: [...projects].map((name) => ({ id: name, name })),
     state: stateChoices,
     branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
-    repository: candidates?.repositories ?? [],
+    repository: repositoryChoices(candidates?.repositories),
   };
   return (
     <ItemsViewHeading
