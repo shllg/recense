@@ -200,21 +200,39 @@ test("built-ins, missing and foreign views cannot be changed and foreign prefere
   expect(await list("foreign")).toEqual([{ ...before[0], hidden: true }, ...before.slice(1), foreign]);
 });
 
+async function storedDefinitionVersion(key: string) {
+  const stored = await f.db.read((q) =>
+    q
+      .select({ version: itemViews.definitionVersion })
+      .from(itemViews)
+      .where(and(eq(itemViews.ownerId, f.ownerId), eq(itemViews.id, key)))
+      .get(),
+  );
+  return stored?.version;
+}
+
 test("a saved view with a new filter stores and lists the version 2 definition", async () => {
   const pinned = { ...definition, version: 2, where: { field: "pinned", op: "is" } };
   const response = await f.request("/views", "POST", { name: "Pinned items", definition: pinned });
   expect(response.status).toBe(201);
   const saved = ItemView.parse(await response.json());
   expect(saved.definition).toEqual(pinned);
-  const stored = await f.db.read((q) =>
-    q
-      .select({ version: itemViews.definitionVersion })
-      .from(itemViews)
-      .where(and(eq(itemViews.ownerId, f.ownerId), eq(itemViews.id, saved.key)))
-      .get(),
-  );
-  expect(stored?.version).toBe(2);
+  expect(await storedDefinitionVersion(saved.key)).toBe(2);
   expect(await list()).toContainEqual(saved);
+});
+
+test("patching a saved view stores and lists each definition version and rejects a new field in version 1", async () => {
+  const saved = await create("Changing filters");
+  const pinned = { ...definition, version: 2, where: { field: "pinned", op: "is" } };
+  let revision = saved.revision;
+  for (const next of [pinned, definition]) {
+    const response = await patch(saved.key, { definition: next, revision });
+    expect(response.status).toBe(200);
+    revision = ItemView.parse(await response.json()).revision;
+    expect(await storedDefinitionVersion(saved.key)).toBe(next.version);
+    expect(await list()).toContainEqual({ ...saved, revision, definition: next });
+  }
+  await error(await patch(saved.key, { definition: { ...pinned, version: 1 }, revision }), 400, "invalid_request");
 });
 
 test("a future definition lists only its version and survives a rename", async () => {

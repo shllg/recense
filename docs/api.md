@@ -3280,7 +3280,7 @@ objects reject unknown keys.
 | `branch` | `is`, `isNot` | `values` of exact branch names, 1–4096 characters each |
 | `repository` | `is`, `isNot` | `values` of SHA-256 repo keys |
 | `updated`, `created` | `inLast`, `notInLast` | integer `days` from 1 through 3650 |
-| `updated`, `created` | `before`, `after` | UTC instant in `at` with millisecond precision, e.g. `2026-02-01T12:00:00.123Z` |
+| `updated`, `created` | `before`, `after` | UTC instant in `at` as `YYYY-MM-DDTHH:MM:SS.sssZ`, with exactly three fractional digits and a literal `Z`. Any other form, including a missing fraction or a numeric offset, returns `400 invalid_request`. |
 
 A definition that uses `state`, `snoozed`, `pinned`, `branch`, `repository`, `updated` or
 `created` anywhere in its filter tree requires version 2. Sending it as version 1 returns

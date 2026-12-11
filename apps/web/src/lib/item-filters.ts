@@ -51,11 +51,37 @@ export type EditableField = (typeof editableFields)[number];
 export type Choice = { id: string; name: string };
 
 export function repositoryChoices(repositories: readonly Choice[] = []): Choice[] {
-  const counts = new Map<string, number>();
-  for (const { name } of repositories) counts.set(name, (counts.get(name) ?? 0) + 1);
-  return repositories.map((repo) =>
-    counts.get(repo.name) === 1 ? repo : { id: repo.id, name: `${repo.name} · ${repo.id.slice(0, 7)}` },
-  );
+  const choices = repositories.map((repo) => ({ repo, label: repo.name, prefixLength: 0 }));
+  while (true) {
+    const groups = new Map<string, typeof choices>();
+    for (const choice of choices) {
+      const key = choice.label
+        .normalize("NFC")
+        .replace(/[\p{DI}\p{Cf}]/gu, "")
+        .replace(/\s+/gu, " ")
+        .trim()
+        .toLowerCase();
+      const group = groups.get(key);
+      if (group) group.push(choice);
+      else groups.set(key, [choice]);
+    }
+    if (groups.size === choices.length) break;
+
+    // A longer prefix can collide with another plain name, so regroup all labels on the next pass.
+    let lengthened = false;
+    for (const group of groups.values()) {
+      if (group.length === 1) continue;
+      for (const choice of group) {
+        const { id, name } = choice.repo;
+        if (choice.prefixLength === id.length) continue;
+        choice.prefixLength = Math.min(id.length, Math.max(7, choice.prefixLength + 1));
+        choice.label = `${name} · ${id.slice(0, choice.prefixLength)}`;
+        lengthened = true;
+      }
+    }
+    if (!lengthened) break;
+  }
+  return choices.map(({ repo, label }) => ({ id: repo.id, name: label }));
 }
 
 type ValueCondition = Extract<ItemCondition, { values: string[] }>;
