@@ -55,8 +55,9 @@ local `main` as one signed commit. The owner pushes `main` later.
    Then run `realpath -e <main>` and `realpath -e <folder>`: the second must print the first
    followed by `/.wt/reviews/<worktree>/` and the last path part of `<folder>`. Otherwise a symlink
    lies on the way: run `<main>/bin/wt notify blocked`, report it and stop.
-   Write the literal `<folder>` as one line to `<top>/.wt/review-folder` with the Write tool. Later
-   steps, `/e-pr-merge` and a resumed session read `<folder>` from that file.
+   Keep `<folder>` in this session for steps 2 to 4; never write it to a file. A session that no
+   longer knows it starts again at step 2 with a new folder: step 4.3 checks the saved results in
+   every folder under `<main>/.wt/reviews/<worktree>`.
 2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target `main`,
    with `head` set to the full commit hash from step 1 and `base` the merge-base with `main`. Tell it
    to use `<folder>` as the review folder, in place of a new temporary one. It returns the review
@@ -112,9 +113,20 @@ restate them here.
    rebased the worktree onto a new base. Each command must succeed and print nothing.
    Otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
    Write the subject to `<top>/.wt/land-subject.txt` with the Write tool.
-   Before landing, check `<folder>` from `<top>/.wt/review-folder` and its entries as
-   `recense-feedback` says under "Read the hand-off".
-   List saved results as it says and handle any unhandled `go` as in step 3 before landing.
+   Before landing, check every hand-off folder of this worktree, also those of earlier
+   hand-offs. Run `realpath -e <main>` and `realpath -e '<main>/.wt/reviews/<worktree>'`: the
+   second must print the first followed by `/.wt/reviews/<worktree>`. Then run this check; it
+   must print nothing:
+
+   ```sh
+   find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 \( ! -type d -o ! -user "$(id -u)" -o ! -name 'review.[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]' \)
+   ```
+
+   Each path `find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 -type d | sort`
+   prints is a `<folder>`; the folder from step 2 must be one of them. Check each `<folder>` and
+   its entries as `recense-feedback` says under "Read the hand-off".
+   List saved results in each `<folder>` as it says and handle any unhandled `go` as in step 3
+   before landing.
    If a check fails, report the failure and stop.
    For the approved head, run
    `<main>/bin/wt land --match-head <approved head> --subject-file <top>/.wt/land-subject.txt --body-file <top>/.wt/land-body.md`.

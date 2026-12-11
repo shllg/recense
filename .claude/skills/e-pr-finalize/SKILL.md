@@ -332,7 +332,9 @@ for CI and threads; back here, the list above picks the next round.
 1. Check once more: tree clean, `git rev-parse HEAD` equals `headRefOid`, CI green.
    For a fixer hand-off, run `<main>/bin/findings show <id>` for each id in `.wt/bundle.json`.
    Collect the ids still claimed by the PR's head branch.
-2. Make a fresh review folder for this hand-off under `<main>/.wt/reviews/<worktree>`, where
+2. Run `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt`. Each must succeed and
+   print nothing; otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
+   Make a fresh review folder for this hand-off under `<main>/.wt/reviews/<worktree>`, where
    `<worktree>` is the last path part of `<top>`, the worktree's folder name. Run
    `mkdir -p -m 700 <main>/.wt/reviews/<worktree>`, then
    `mktemp -d <main>/.wt/reviews/<worktree>/review.XXXXXX`, both written out literally, and keep
@@ -343,8 +345,9 @@ for CI and threads; back here, the list above picks the next round.
    Then run `realpath -e <main>` and `realpath -e <folder>`: the second must print the first
    followed by `/.wt/reviews/<worktree>/` and the last path part of `<folder>`. Otherwise a symlink
    lies on the way: run `<main>/bin/wt notify blocked`, report it and stop.
-   Write the literal `<folder>` as one line to `<top>/.wt/review-folder` with the Write tool. Later
-   steps, `/e-pr-merge` and a resumed session read `<folder>` from that file.
+   Keep `<folder>` in this session for steps 8 and 9; never write it to a file. A session that no
+   longer knows it starts again at step 8 with a new folder: `/e-pr-merge` checks the saved results
+   in every folder under `<main>/.wt/reviews/<worktree>`.
 3. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target
    `origin/main`, with `head` set to the full PR head commit, and the PR URL for `links`. Tell it
    to use `<folder>` as the review folder, in place of a new temporary one.

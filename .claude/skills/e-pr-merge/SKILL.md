@@ -126,24 +126,34 @@ Run this procedure only in the PR's worktree.
 A main-checkout run never takes or saves feedback.
 Run `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt` before reading or saving feedback.
 Each must succeed and print nothing.
-Read `<folder>` from `<top>/.wt/review-folder`, the file the hand-off wrote. When `/e-pr-finalize`
-passed a folder, it must be the same path. Then run `realpath -e <main>` and
-`realpath -e <folder>`: the second must print the first followed by `/.wt/reviews/<worktree>/` and
-the last path part of `<folder>`, where `<worktree>` is the last path part of `<top>`. When the file
-is missing or empty, the paths differ or the check fails, run `<main>/bin/wt notify blocked`,
-report which check failed, and stop.
-Apply the folder and entry checks from `recense-feedback` ("Read the hand-off").
+Each hand-off made its own folder under `<main>/.wt/reviews/<worktree>`, where `<worktree>` is the
+last path part of `<top>`. Never take a folder path from a file. Run `realpath -e <main>` and
+`realpath -e '<main>/.wt/reviews/<worktree>'`: the second must print the first followed by
+`/.wt/reviews/<worktree>`. Then run this check; it must print nothing:
+
+```sh
+find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 \( ! -type d -o ! -user "$(id -u)" -o ! -name 'review.[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]' \)
+```
+
+List the hand-off folders with
+`find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 -type d | sort`.
+Each printed path is a `<folder>`. When `/e-pr-finalize` passed a folder, it must be one of them.
+When a check fails or no folder is listed, run `<main>/bin/wt notify blocked`, report which check
+failed, and stop.
+Apply the folder and entry checks from `recense-feedback` ("Read the hand-off") to each `<folder>`.
 If any check fails, run `<main>/bin/wt notify blocked`, report which check failed, and stop.
 
-List saved results as `recense-feedback` says.
+List saved results in each `<folder>` as `recense-feedback` says.
 Delete each saved `pending` file and continue checking saved results.
-For a saved `go`, `approve` or `closed` whose `deliveryId` is absent from `handled.txt`, hand the review id and folder back to `/e-pr-finalize` and stop.
+For a saved `go`, `approve` or `closed` whose `deliveryId` is absent from that folder's `handled.txt`,
+hand the review id and that folder back to `/e-pr-finalize` and stop.
 Otherwise continue where this procedure was called.
 
 ### Take the waiting answer
 
 Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
-The id from the `bin/wt approval` refusal must be the review id `/e-pr-finalize` reported with `<folder>`.
+Use the folder `/e-pr-finalize` passed as `<folder>`. The id from the `bin/wt approval` refusal
+must be the review id `/e-pr-finalize` reported with it.
 If it names another review, or that id is not known in this session, run `<main>/bin/wt notify blocked`,
 report the id and stop.
 Then run `recense feedback <review-id> --save "<folder>"` with that id.

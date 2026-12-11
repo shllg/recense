@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
 import { gitIn, makeTestEnv } from "./test-support.ts";
@@ -265,7 +265,7 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(check.slice(saved), /Delete each saved `pending` file and continue checking saved results/);
   assert.match(
     check.slice(saved),
-    /saved `go`, `approve` or `closed` whose `deliveryId` is absent from `handled.txt`[^\n]*\/e-pr-finalize[^\n]*stop/,
+    /saved `go`, `approve` or `closed` whose `deliveryId` is absent from that folder's `handled.txt`,\s+hand the review id and that folder back to `\/e-pr-finalize` and stop/,
   );
   assert.doesNotMatch(check, /recense feedback/);
 
@@ -276,7 +276,7 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(beforeTake, /only in the PR's worktree\. Run "Check saved feedback" first\./);
   assert.match(
     beforeTake,
-    /The id from the `bin\/wt approval` refusal must be the review id `\/e-pr-finalize` reported with `<folder>`\./,
+    /Use the folder `\/e-pr-finalize` passed as `<folder>`\. The id from the `bin\/wt approval` refusal\s+must be the review id `\/e-pr-finalize` reported with it\./,
   );
   assert.match(
     beforeTake,
@@ -323,7 +323,7 @@ test("local landing checks saved feedback and returns to the wait step when land
   const land = skill.slice(skill.indexOf("## 4. Land"), skill.indexOf("## 5."));
   const verify = land.lastIndexOf("RECENSE_HARNESS=all pnpm gate");
   const tracked = land.indexOf("3. Run `git -C <top> ls-files -- .wt`");
-  const check = land.indexOf("check `<folder>` from `<top>/.wt/review-folder` and its entries");
+  const check = land.indexOf("check every hand-off folder of this worktree");
   const saved = land.indexOf("List saved results");
   const command = land.indexOf("<main>/bin/wt land");
   assert.ok(verify >= 0 && verify < tracked && tracked < check && check < saved && saved < command);
@@ -355,23 +355,37 @@ test("PR finalization waits again for a pending owner answer and the lifecycle s
   }
 });
 
+const SCAN_CHECK = String.raw`find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 \( ! -type d -o ! -user "$(id -u)" -o ! -name 'review.[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]' \)`;
+
 test("the lifecycle hand-offs give recense prepare a fresh review folder outside the worktree", () => {
   const rootTemplate = "<main>/.wt/reviews/<worktree>";
   for (const name of ["e-pr-finalize", "e-merge-local", "e-pr-merge"]) {
     const skill = readFileSync(join(root, ".claude", "skills", name, "SKILL.md"), "utf8");
-    assert.match(skill, /`<worktree>` is the last path part of\s+`<top>`/, name);
+    assert.match(skill, /`<worktree>` is the\s+last path part of\s+`<top>`/, name);
+    assert.doesNotMatch(skill, /review-folder/, name);
+    assert.doesNotMatch(skill, /ls -dt/, name);
     assert.doesNotMatch(skill, /\.wt\/review(?![\w-])/, name);
     assert.ok(!skill.includes(`\`${rootTemplate}\` as \`<folder>\``), name);
-    if (name === "e-pr-merge") {
-      assert.ok(skill.includes("Read `<folder>` from `<top>/.wt/review-folder`"), name);
-      assert.match(skill, /When `\/e-pr-finalize`\s+passed a folder, it must be the same path\./, name);
-      assert.ok(skill.includes("`realpath -e <folder>`"), name);
+    if (name !== "e-pr-finalize") {
+      assert.ok(skill.includes(SCAN_CHECK), name);
       assert.match(
         skill,
-        /When the file\s+is missing or empty, the paths differ or the check fails, run `<main>\/bin\/wt notify blocked`,\s+report which check failed, and stop\./,
+        /`realpath -e <main>` and\s+`realpath -e '<main>\/\.wt\/reviews\/<worktree>'`: the\s+second must print the first followed by\s+`\/\.wt\/reviews\/<worktree>`/,
         name,
       );
-      assert.doesNotMatch(skill, /ls -dt/, name);
+      assert.ok(skill.includes(`find '${rootTemplate}' -mindepth 1 -maxdepth 1 -type d | sort`), name);
+      assert.match(skill, /removes the worktree and its review\s+folders\b/, name);
+    }
+    if (name === "e-merge-local") assert.match(skill, /the folder from step 2 must be one of them/, name);
+    if (name === "e-pr-merge") {
+      assert.ok(skill.includes("Never take a folder path from a file."), name);
+      assert.match(skill, /When `\/e-pr-finalize` passed a folder, it must be one of them\./, name);
+      assert.ok(skill.includes("absent from that folder's `handled.txt`"), name);
+      assert.match(
+        skill,
+        /When a check fails or no folder is listed, run `<main>\/bin\/wt notify blocked`, report which check\s+failed, and stop\./,
+        name,
+      );
     } else {
       assert.ok(skill.includes(`\`mkdir -p -m 700 ${rootTemplate}\``), name);
       assert.ok(skill.includes(`\`mktemp -d ${rootTemplate}/review.XXXXXX\``), name);
@@ -382,10 +396,8 @@ test("the lifecycle hand-offs give recense prepare a fresh review folder outside
         name,
       );
       assert.match(skill, /Tell it\s+to use `<folder>` as the review folder/, name);
-      const recordFolder = "Write the literal `<folder>` as one line to `<top>/.wt/review-folder`";
-      assert.ok(skill.replace(/\s+/g, " ").includes(recordFolder), name);
+      assert.ok(skill.includes("never write it to a file"), name);
     }
-    if (name !== "e-pr-finalize") assert.match(skill, /removes the worktree and its review\s+folders\b/, name);
   }
   const mainRoot = join(root, "example");
   const repo = {
@@ -402,10 +414,42 @@ test("the lifecycle hand-offs give recense prepare a fresh review folder outside
   }
 });
 
+test("the hand-off folder scan reports every invalid entry", () => {
+  const env = makeTestEnv({ ports: false });
+  try {
+    const scanRoot = join(env.root, "root");
+    mkdirSync(scanRoot);
+    mkdirSync(join(scanRoot, "review.Ab12Cd"));
+    mkdirSync(join(scanRoot, "review.abc"));
+    writeFileSync(join(scanRoot, "review.abcdef"), "");
+    symlinkSync("review.Ab12Cd", join(scanRoot, "review.zzzzzz"));
+    mkdirSync(join(scanRoot, "review.ab-def"));
+
+    const command = SCAN_CHECK.replace("'<main>/.wt/reviews/<worktree>'", "'root'");
+    const scan = spawnSync("sh", ["-c", command], {
+      cwd: env.root,
+      env: { ...process.env, PATH: env.realPath },
+      encoding: "utf8",
+    });
+    assert.equal(scan.status, 0, scan.stderr);
+    assert.deepEqual(scan.stdout.trimEnd().split("\n").sort(), [
+      "root/review.ab-def",
+      "root/review.abc",
+      "root/review.abcdef",
+      "root/review.zzzzzz",
+    ]);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test("the .wt checks run git on the worktree top, also from a subfolder", () => {
   const CHECK = "`git -C <top> ls-files -- .wt`";
   const pair = `${CHECK} and \`git -C <main> ls-files -- .wt\``;
   const pinnedSites: Record<string, RegExp[]> = {
+    "e-pr-finalize": [
+      /^2\. Run `git -C <top> ls-files -- \.wt` and `git -C <main> ls-files -- \.wt`\. Each must succeed and\s+print nothing; otherwise run `<main>\/bin\/wt notify blocked`, report the failure and stop\.\s+Make a fresh review folder/m,
+    ],
     "e-merge-local": [
       /`git -C <top> ls-files -- \.wt` and `git -C <main> ls-files -- \.wt` must succeed and print\s+nothing: `\.wt` holds the worktree's private state, and `<main>\/\.wt` holds the review folders\./,
       /^3\. Run `git -C <top> ls-files -- \.wt` and `git -C <main> ls-files -- \.wt`\. Step 4\.1 may have\s+rebased the worktree onto a new base\. Each command must succeed and print nothing\./m,
@@ -428,7 +472,7 @@ test("the .wt checks run git on the worktree top, also from a subfolder", () => 
     }
     totalPairs += pairs;
   }
-  assert.equal(totalPairs, 3);
+  assert.equal(totalPairs, 4);
 
   const env = makeTestEnv({ ports: false });
   try {
