@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeSync,
 } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -80,6 +81,14 @@ export const terminal = {
 /** `fix/inbox` -> `fix--inbox`. */
 export function worktreeDirName(branch: string): string {
   return branch.replaceAll("/", "--");
+}
+
+/**
+ * Holds a worktree's review folders outside the worktree and its git folders.
+ * The lifecycle skills create one folder per hand-off with `mktemp -d`.
+ */
+export function reviewRoot(repo: Repo, branch: string): string {
+  return join(repo.mainRoot, ".wt", "reviews", worktreeDirName(branch));
 }
 
 export interface SetupOptions {
@@ -746,11 +755,29 @@ function resolveTarget(repo: Repo, target: string): string {
   throw new WtError(2, "No worktree managed by bin/wt matches that target.");
 }
 
+function removeReviewRoot(repo: Repo, branch: string): boolean {
+  if (!plainBranch(branch)) return false;
+  const wt = join(repo.mainRoot, ".wt");
+  const reviews = join(wt, "reviews");
+  const folder = reviewRoot(repo, branch);
+  try {
+    if (!lstatSync(wt, { throwIfNoEntry: false })?.isDirectory()) return false;
+    if (!lstatSync(reviews, { throwIfNoEntry: false })?.isDirectory()) return false;
+    if (!lstatSync(folder, { throwIfNoEntry: false })) return false;
+    rmSync(folder, { recursive: true, force: true });
+    return true;
+  } catch {
+    process.stderr.write(`note: the review folder ${folder} could not be removed.\n`);
+    return false;
+  }
+}
+
 /**
- * Removes a registered worktree after the safety guard, frees its port and registry entry, and deletes the
- * local branch (best effort). `discard` needs a terminal and the typed branch name, skips only the clean and
- * containment checks, and never the agent and listener checks. `closeWorkspace` closes the herdr workspace
- * linked to the removed worktree, as the very last step.
+ * Removes a registered worktree after the safety guard, frees its port and registry entry, and deletes
+ * the local branch (best effort). After removing the worktree, it also removes the worktree's review folders.
+ * `discard` needs a terminal and the typed branch name, skips only the clean and containment checks,
+ * and never the agent and listener checks. `closeWorkspace` closes the herdr workspace linked to the
+ * removed worktree, as the very last step.
  */
 export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean; discard: boolean }): void {
   const branch = resolveTarget(repo, o.target);
@@ -797,6 +824,7 @@ export function cleanup(repo: Repo, o: { target: string; closeWorkspace: boolean
   const deleted = plainBranch(branch) && gitTry(repo, ["branch", "-D", "--", branch]).code === 0;
   say(`Removed ${entry.path}; port ${entry.port} is free.`);
   say(deleted ? `Deleted local branch ${branch}.` : `The local branch ${branch} was not deleted.`);
+  if (removeReviewRoot(repo, branch)) say(`Removed the review folders ${reviewRoot(repo, branch)}.`);
   // Last: closing the workspace can end the caller's own session.
   // A discarded worktree was not merged, so the workspace closes without the "merged" notification.
   if (o.closeWorkspace) closeWorkspace(repo, entry.path, branch, { notifyMerged: !o.discard, removedEntry: entry });

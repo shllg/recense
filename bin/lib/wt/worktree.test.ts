@@ -3,14 +3,16 @@ import {
   appendFileSync,
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { PORT_MAX, PORT_MIN, readRegistry, registryPath, withRegistry } from "./registry.ts";
 import { gitTry, type Repo, resolveRepo } from "./repo.ts";
@@ -39,6 +41,7 @@ import {
   formatList,
   gc,
   list,
+  reviewRoot,
   safetyGuard,
   setBeforeWorktreeAddHookForTests,
   setup,
@@ -80,6 +83,17 @@ test("setup creates worktree, port and RECENSE_HOME", () =>
     assert.equal(r.port, P0);
     assert.equal(gitIn(r.path, "symbolic-ref", "--short", "HEAD"), "feat-a");
     assert.equal(gitIn(r.path, "rev-parse", "HEAD"), gitIn(fx.main, "rev-parse", "origin/main"));
+  }));
+
+test("setup keeps an existing hand-off in the worktree's review root", () =>
+  scenario({}, ({ repo }) => {
+    const folder = join(reviewRoot(repo, "feat-a"), "review.abc");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const manifest = join(folder, "review.json");
+    writeFileSync(manifest, '{"revision":1}\n');
+
+    newWorktree(repo, "feat-a");
+    assert.equal(readFileSync(manifest, "utf8"), '{"revision":1}\n');
   }));
 
 test("setup, metadata, list and cleanup treat a numbered non-issue branch as a plain branch", () =>
@@ -453,6 +467,73 @@ test("cleanup removes and frees", () =>
     assert.equal(newWorktree(repo, "feat-b").port, P0, "the port is reusable");
   }));
 
+test("cleanup removes all hand-offs for its worktree and keeps another worktree's review", () =>
+  scenario({ withBin: true }, async ({ repo, fx }) => {
+    newWorktree(repo, "feat-a");
+    const inbox = newWorktree(repo, "fix/inbox");
+    const reviews = join(fx.main, ".wt", "reviews");
+    const root = join(reviews, "feat-a");
+    const other = join(reviews, basename(inbox.path));
+    assert.equal(basename(inbox.path), "fix--inbox");
+    assert.equal(reviewRoot(repo, "feat-a"), root);
+    assert.equal(reviewRoot(repo, "fix/inbox"), other);
+    for (const folder of [join(root, "review.abc123"), join(root, "review.def456"), join(other, "review.ghi789")]) {
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      writeFileSync(join(folder, "review.json"), "{}\n");
+    }
+
+    const result = await runWt(join(fx.main, "bin", "wt"), ["cleanup", "feat-a"], { cwd: fx.main });
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(result.stdout.split("\n").includes(`Removed the review folders ${root}.`));
+    assert.equal(existsSync(root), false);
+    assert.equal(readFileSync(join(other, "review.ghi789", "review.json"), "utf8"), "{}\n");
+  }));
+
+test("setup of fix/review.json preserves the live fix worktree's review manifest", () =>
+  scenario({}, ({ repo, fx }) => {
+    newWorktree(repo, "fix");
+    const folder = join(fx.main, ".wt", "reviews", "fix", "review.abc");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const manifest = join(folder, "review.json");
+    writeFileSync(manifest, '{"revision":1}\n');
+
+    expectCode(() => newWorktree(repo, "fix/review.json"), 1);
+    assert.equal(readFileSync(manifest, "utf8"), '{"revision":1}\n');
+  }));
+
+test("cleanup unlinks a symlink in the review root's place and preserves its target", () =>
+  scenario({}, ({ repo, fx, env }) => {
+    newWorktree(repo, "feat-a");
+    const target = join(env.root, "elsewhere");
+    mkdirSync(target, { mode: 0o700 });
+    const saved = join(target, "wait-1.json");
+    writeFileSync(saved, "{}\n");
+    const folder = reviewRoot(repo, "feat-a");
+    mkdirSync(join(fx.main, ".wt", "reviews"), { recursive: true, mode: 0o700 });
+    symlinkSync(target, folder, "dir");
+
+    cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false });
+    assert.equal(lstatSync(folder, { throwIfNoEntry: false }), undefined);
+    assert.equal(readFileSync(saved, "utf8"), "{}\n");
+  }));
+
+test("cleanup skips a symlinked reviews directory and keeps its target's contents", () =>
+  scenario({}, ({ repo, fx, env }) => {
+    const worktree = newWorktree(repo, "feat-a");
+    const target = join(env.root, "elsewhere");
+    mkdirSync(join(target, "feat-a"), { recursive: true, mode: 0o700 });
+    const saved = join(target, "feat-a", "wait-1.json");
+    writeFileSync(saved, "{}\n");
+    const wt = join(fx.main, ".wt");
+    mkdirSync(wt, { recursive: true, mode: 0o700 });
+    symlinkSync(target, join(wt, "reviews"), "dir");
+
+    cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false });
+    assert.equal(existsSync(worktree.path), false);
+    assert.ok(existsSync(join(wt, "reviews")));
+    assert.equal(readFileSync(saved, "utf8"), "{}\n");
+  }));
+
 test("cleanup takes a path and a slashed branch", () =>
   scenario({}, ({ repo, fx }) => {
     const r = newWorktree(repo, "fix/inbox");
@@ -469,23 +550,48 @@ test("cleanup takes a path and a slashed branch", () =>
 test("cleanup refuses and removes nothing when the guard fails", () =>
   scenario({}, ({ repo, fx }) => {
     const r = newWorktree(repo, "feat-a");
+    const folder = reviewRoot(repo, "feat-a");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(join(r.path, "stray.txt"), "x");
     assert.throws(
       () => cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false }),
       (e: unknown) => e instanceof WtError && e.code === 1 && /not-clean/.test(e.message),
     );
     assert.ok(existsSync(r.path));
+    assert.ok(existsSync(folder));
     assert.ok(readRegistry(repo).worktrees["feat-a"]);
     assert.notEqual(gitIn(fx.main, "branch", "--list", "feat-a"), "");
   }));
 
-test("cleanup of a registry entry whose directory is gone drops the entry and keeps the branch", () =>
+test("cleanup keeps the branch and its hand-offs when the worktree directory is already gone", () =>
   scenario({}, ({ repo, fx }) => {
-    const r = newWorktree(repo, "feat-a");
-    gitIn(fx.main, "worktree", "remove", "--force", r.path);
+    const worktree = newWorktree(repo, "feat-a");
+    const folder = join(reviewRoot(repo, "feat-a"), "review.abc");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const saved = join(folder, "wait-1.json");
+    writeFileSync(saved, '{"status":"pending"}\n');
+    rmSync(worktree.path, { recursive: true });
+
     cleanup(repo, { target: "feat-a", closeWorkspace: false, discard: false });
+    assert.equal(readFileSync(saved, "utf8"), '{"status":"pending"}\n');
     assert.deepEqual(Object.keys(readRegistry(repo).worktrees), []);
     assert.notEqual(gitIn(fx.main, "branch", "--list", "feat-a"), "");
+  }));
+
+test("gc prunes a missing worktree's registry entry and keeps its hand-offs", () =>
+  scenario({}, ({ repo, fx }) => {
+    const worktree = newWorktree(repo, "feat-a");
+    gitIn(fx.main, "worktree", "remove", "--force", worktree.path);
+    const folder = join(reviewRoot(repo, "feat-a"), "review.abc");
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const saved = join(folder, "wait-1.json");
+    writeFileSync(saved, '{"status":"pending"}\n');
+
+    const item = gc(repo, true).items.find((i) => i.kind === "missing-directory" && i.name === "feat-a");
+    assert.equal(item?.state, "removed");
+    assert.equal(item?.why, "registry entry removed, branch kept");
+    assert.equal(readRegistry(repo).worktrees["feat-a"], undefined);
+    assert.equal(readFileSync(saved, "utf8"), '{"status":"pending"}\n');
   }));
 
 test("cleanup --discard needs a terminal, the typed name, and keeps the agent and listener checks", () =>

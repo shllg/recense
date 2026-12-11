@@ -35,8 +35,8 @@ local `main` as one signed commit. The owner pushes `main` later.
    session runs in a worktree under `<main>/.claude/worktrees/`, and the tree is clean. When
    `.wt/worktree.json` names an issue, stop: issue branches land only through a PR (`/e-pr`).
    If `.wt/worktree.json` has `findings`, stop. A findings bundle lands only through a PR. Use `/e-pr`.
-   `git -C <top> ls-files -- .wt` must succeed and print nothing: the review folder holds local
-   feedback files.
+   `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt` must succeed and print
+   nothing: `.wt` holds the worktree's private state, and `<main>/.wt` holds the review folders.
 2. `RECENSE_HARNESS=all pnpm gate` must be green at exactly this HEAD: a local landing has no CI,
    so its gate runs every harness file (`.claude/rules/gates.md`). It returns at once when
    `.wt/gate.json` holds a green run of this tree.
@@ -44,13 +44,25 @@ local `main` as one signed commit. The owner pushes `main` later.
 
 ## 2. Publish the review
 
-1. Make the review folder `<top>/.wt/review` with `mkdir -p -m 700 <top>/.wt/review`, written out
-   literally. It is per worktree and gitignored, and only this worktree's session writes it.
+1. Make a fresh review folder for this hand-off under `<main>/.wt/reviews/<worktree>`, where
+   `<worktree>` is the last path part of `<top>`, the worktree's folder name. Run
+   `mkdir -p -m 700 <main>/.wt/reviews/<worktree>`, then
+   `mktemp -d <main>/.wt/reviews/<worktree>/review.XXXXXX`, both written out literally, and keep
+   the printed path as `<folder>`. `recense prepare` refuses a folder inside the worktree or its git
+   folders, or one that already holds a `review.json`; this one is outside both, new, gitignored and
+   on disk, so it survives a reboot. Only this worktree's session writes it, and `bin/wt cleanup`
+   removes `<main>/.wt/reviews/<worktree>` with the worktree.
+   Then run `realpath -e <main>` and `realpath -e <folder>`: the second must print the first
+   followed by `/.wt/reviews/<worktree>/` and the last path part of `<folder>`. Otherwise a symlink
+   lies on the way: run `<main>/bin/wt notify blocked`, report it and stop.
+   Keep `<folder>` in this session for steps 2 to 4; never write it to a file. A session that no
+   longer knows it starts again at step 2 with a new folder: step 4.3 checks the saved results in
+   every folder under `<main>/.wt/reviews/<worktree>`.
 2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target `main`,
    with `head` set to the full commit hash from step 1 and `base` the merge-base with `main`. Tell it
-   to use `<top>/.wt/review` as the review folder, in place of a new temporary one. It returns the
-   review id, the revision, the URL, the literal review folder, the directory it published from and
-   the wait command.
+   to use `<folder>` as the review folder, in place of a new temporary one. It returns the review
+   id, the revision, the URL, the literal review folder, the directory it published from and the
+   wait command.
 3. The subagent set `decisions` to `null`. When this session holds the owner's request first-hand,
    write `decisions` and `needsYou` into `review.json` in that folder as `/e-pr-finalize` step 8.4
    says, then run the republish command from the directory it named. Otherwise leave it `null`.
@@ -97,12 +109,24 @@ restate them here.
 2. Write `<top>/.wt/land-body.md`. The subject is a Conventional Commits line of at most 72
    characters. The body has `## Summary` with one to three bullets, then every distinct `Sync:`
    trailer from the branch's commits. No attribution.
-3. Run `git -C <top> ls-files -- .wt`. Step 4.1 may have rebased the worktree onto a new base.
-   The command must succeed and print nothing.
+3. Run `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt`. Step 4.1 may have
+   rebased the worktree onto a new base. Each command must succeed and print nothing.
    Otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
    Write the subject to `<top>/.wt/land-subject.txt` with the Write tool.
-   Before landing, check the folder and its entries as `recense-feedback` says under "Read the hand-off".
-   List saved results as it says and handle any unhandled `go` as in step 3 before landing.
+   Before landing, check every hand-off folder of this worktree, also those of earlier
+   hand-offs. Run `realpath -e <main>` and `realpath -e '<main>/.wt/reviews/<worktree>'`: the
+   second must print the first followed by `/.wt/reviews/<worktree>`. Then run this check; it
+   must print nothing:
+
+   ```sh
+   find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 \( ! -type d -o ! -user "$(id -u)" -o ! -name 'review.[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]' \)
+   ```
+
+   Each path `find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 -type d | sort`
+   prints is a `<folder>`; the folder from step 2 must be one of them. Check each `<folder>` and
+   its entries as `recense-feedback` says under "Read the hand-off".
+   List saved results in each `<folder>` as it says and handle any unhandled `go` as in step 3
+   before landing.
    If a check fails, report the failure and stop.
    For the approved head, run
    `<main>/bin/wt land --match-head <approved head> --subject-file <top>/.wt/land-subject.txt --body-file <top>/.wt/land-body.md`.
@@ -125,6 +149,6 @@ owner pushes `main`. Include the `note:` line if present.
 Tell the owner to run `node '<main>/scripts/check-public.ts' --push main` in the
 main checkout first: it checks the history of `main` that `origin` does not have yet, not tags or
 other branches. Then, as the very last call, run
-`<main>/bin/wt cleanup --close-workspace <branch>`. It removes the worktree and closes the workspace,
-which ends this session. If its safety check fails, leave everything, run `<main>/bin/wt notify blocked`,
-and name the failed check.
+`<main>/bin/wt cleanup --close-workspace <branch>`. It removes the worktree and its review folders
+and closes the workspace, which ends this session. If its safety check fails, leave everything,
+run `<main>/bin/wt notify blocked`, and name the failed check.

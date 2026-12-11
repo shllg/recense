@@ -332,11 +332,25 @@ for CI and threads; back here, the list above picks the next round.
 1. Check once more: tree clean, `git rev-parse HEAD` equals `headRefOid`, CI green.
    For a fixer hand-off, run `<main>/bin/findings show <id>` for each id in `.wt/bundle.json`.
    Collect the ids still claimed by the PR's head branch.
-2. Make the review folder: `<top>/.wt/review`, where `<top>` is `git rev-parse --show-toplevel`.
-   Create it with `mkdir -p -m 700 <top>/.wt/review`, written out literally. It is per worktree
-   and gitignored, and only this worktree's session writes it.
+2. Run `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt`. Each must succeed and
+   print nothing; otherwise run `<main>/bin/wt notify blocked`, report the failure and stop.
+   Make a fresh review folder for this hand-off under `<main>/.wt/reviews/<worktree>`, where
+   `<worktree>` is the last path part of `<top>`, the worktree's folder name. Run
+   `mkdir -p -m 700 <main>/.wt/reviews/<worktree>`, then
+   `mktemp -d <main>/.wt/reviews/<worktree>/review.XXXXXX`, both written out literally, and keep
+   the printed path as `<folder>`. `recense prepare` refuses a folder inside the worktree or its git
+   folders, or one that already holds a `review.json`; this one is outside both, new, gitignored and
+   on disk, so it survives a reboot. Only this worktree's session writes it, and `bin/wt cleanup`
+   removes `<main>/.wt/reviews/<worktree>` with the worktree.
+   Then run `realpath -e <main>` and `realpath -e <folder>`: the second must print the first
+   followed by `/.wt/reviews/<worktree>/` and the last path part of `<folder>`. Otherwise a symlink
+   lies on the way: run `<main>/bin/wt notify blocked`, report it and stop.
+   Keep `<folder>` in this session for steps 8 and 9; never write it to a file. A session that no
+   longer knows it starts again at step 8 with a new folder: `/e-pr-merge` checks the saved results
+   in every folder under `<main>/.wt/reviews/<worktree>`.
 3. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target
-   `origin/main`, with `head` set to the full PR head commit, and the PR URL for `links`. Tell it to use `<top>/.wt/review` as the review folder, in place of a new temporary one.
+   `origin/main`, with `head` set to the full PR head commit, and the PR URL for `links`. Tell it
+   to use `<folder>` as the review folder, in place of a new temporary one.
    Also give it the `summary` from `<top>/.wt/bundle-diff.json` (its `head` equals the PR head)
    and each reason from `.wt/bundle-reason.md`. Tell it to list the summary under `checked`.
    When a route is over 5 KB, tell it to name that growth and its reason as the **Biggest risk**
@@ -375,13 +389,13 @@ List the current ids in the local hand-off writeup as in step 8.3.
 
 - `go`: handle it with `recense-feedback`. Fixes go back through steps 1 to 7 (commit, push, CI,
   threads, and one `owner-check` round over these fixes in step 7). Then publish the next revision
-  with `head` at the new head commit, carrying the bundle summary and reasons for that head as
-  step 8.3 says, from a `.wt/bundle-diff.json` whose `head` equals that commit. Run
+  from the same `<folder>` with `head` at the new head commit, carrying the bundle summary and
+  reasons for that head as step 8.3 says, from a `.wt/bundle-diff.json` whose `head` equals that commit. Run
   `<main>/bin/wt notify review-ready` and wait again.
 - `approve`: read the PR again with `gh pr view --repo github.com/<owner>/<name> <n> --json headRefOid,isDraft`.
   Run `<main>/bin/wt approval --onto origin/main --head <headRefOid>` in its worktree.
   - Exit 0, the PR is not a draft, and the mode in `.wt/worktree.json` is `github`: run
-    `/e-pr-merge`, passing the literal review folder `<top>/.wt/review` as a locator.
+    `/e-pr-merge`, passing the literal `<folder>` from step 8 as a locator.
     `/e-pr-merge` checks the approval itself. Do not ask. Approval does not authorize anything else.
   - Exit 0 on a draft PR: report the approval and stop. Marking it ready is the owner's step.
   - Exit 1 with `not approved: an owner answer is waiting in review <id>`: when `<id>` is the review

@@ -124,21 +124,36 @@ and it refuses while an owner answer waits in recense, also in the main checkout
 
 Run this procedure only in the PR's worktree.
 A main-checkout run never takes or saves feedback.
-Run `git -C <top> ls-files -- .wt` before reading or saving feedback.
-It must succeed and print nothing.
-Use `<top>/.wt/review` as `<folder>`.
-Apply the folder and entry checks from `recense-feedback` ("Read the hand-off").
+Run `git -C <top> ls-files -- .wt` and `git -C <main> ls-files -- .wt` before reading or saving feedback.
+Each must succeed and print nothing.
+Each hand-off made its own folder under `<main>/.wt/reviews/<worktree>`, where `<worktree>` is the
+last path part of `<top>`. Never take a folder path from a file. Run `realpath -e <main>` and
+`realpath -e '<main>/.wt/reviews/<worktree>'`: the second must print the first followed by
+`/.wt/reviews/<worktree>`. Then run this check; it must print nothing:
+
+```sh
+find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 \( ! -type d -o ! -user "$(id -u)" -o ! -name 'review.[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]' \)
+```
+
+List the hand-off folders with
+`find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 -type d | sort`.
+Each printed path is a `<folder>`. When `/e-pr-finalize` passed a folder, it must be one of them.
+When a check fails or no folder is listed, run `<main>/bin/wt notify blocked`, report which check
+failed, and stop.
+Apply the folder and entry checks from `recense-feedback` ("Read the hand-off") to each `<folder>`.
 If any check fails, run `<main>/bin/wt notify blocked`, report which check failed, and stop.
 
-List saved results as `recense-feedback` says.
+List saved results in each `<folder>` as `recense-feedback` says.
 Delete each saved `pending` file and continue checking saved results.
-For a saved `go`, `approve` or `closed` whose `deliveryId` is absent from `handled.txt`, hand the review id and folder back to `/e-pr-finalize` and stop.
+For a saved `go`, `approve` or `closed` whose `deliveryId` is absent from that folder's `handled.txt`,
+hand the review id and that folder back to `/e-pr-finalize` and stop.
 Otherwise continue where this procedure was called.
 
 ### Take the waiting answer
 
 Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
-The id from the `bin/wt approval` refusal must be the review id `/e-pr-finalize` reported with `<folder>`.
+Use the folder `/e-pr-finalize` passed as `<folder>`. The id from the `bin/wt approval` refusal
+must be the review id `/e-pr-finalize` reported with it.
 If it names another review, or that id is not known in this session, run `<main>/bin/wt notify blocked`,
 report the id and stop.
 Then run `recense feedback <review-id> --save "<folder>"` with that id.
@@ -341,7 +356,8 @@ For an owner-run command, keep the worktree unless its visible output shows exit
 4. Only when step 7 permits cleanup and this session runs in the PR's own worktree (the
    top level is under `<main>/.claude/worktrees/` and the branch is the PR's head branch), run
    `<main>/bin/wt cleanup --close-workspace <headRefName>` as the very last call. It checks that the
-   work is safe to remove, removes the worktree and closes the workspace, which ends this session.
+   work is safe to remove, removes the worktree and its review folders and closes the workspace,
+   which ends this session.
 5. When the cleanup safety check fails, leave everything as it is, run `<main>/bin/wt notify blocked`, and
    name the check that failed.
 
