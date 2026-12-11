@@ -1,6 +1,7 @@
 import { DoneQuery, type ItemQueryDefinition, LIMITS } from "@recense/contract";
 import { type ReactNode, useState } from "react";
 import {
+  choiceText,
   type EditableField,
   type FilterChoices,
   fieldLabels,
@@ -21,6 +22,7 @@ import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { RadioGroup } from "../ui/RadioGroup.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 import { TextField } from "../ui/TextField.tsx";
+import { ChoiceName } from "./ChoiceName.tsx";
 
 export type PanelAnchor = { opener: HTMLButtonElement; rect: DOMRect; origin: MenuOrigin };
 type PanelProps = PanelAnchor & { title: string | { text: string; content: ReactNode }; close: () => void };
@@ -342,6 +344,7 @@ function ValueOrTextPanel(props: ConditionProps & { field: keyof FilterChoices |
       : values.length > 0 && values.length <= LIMITS.itemQueryValues;
   const choose = `Choose a ${field}`;
   const find = `Find a ${field}`;
+  const search = input.trim().toLocaleLowerCase();
   return (
     <ConditionFrame {...props} node={valid ? node : null}>
       {field === "text" ? (
@@ -374,12 +377,12 @@ function ValueOrTextPanel(props: ConditionProps & { field: keyof FilterChoices |
           />
           <div className="mt-2 flex max-h-[35dvh] flex-col overflow-y-auto">
             {pickerChoices(field, values, choices)
-              .filter((choice) => choice.name.toLocaleLowerCase().includes(input.trim().toLocaleLowerCase()))
-              .map(({ id, name }) =>
+              .filter(({ name, key }) => choiceText(name, key).toLocaleLowerCase().includes(search))
+              .map(({ id, name, key }) =>
                 condition ? (
                   <Checkbox
                     key={id}
-                    label={<bdi>{name}</bdi>}
+                    label={<ChoiceName name={name} repoKey={key} />}
                     checked={values.includes(id)}
                     className="items-center py-2 [@media(pointer:coarse)]:min-h-11"
                     onChange={() => setValues(toggleValue(values, id))}
@@ -388,10 +391,10 @@ function ValueOrTextPanel(props: ConditionProps & { field: keyof FilterChoices |
                   <Button
                     key={id}
                     variant="ghost"
-                    className="justify-start [@media(pointer:coarse)]:min-h-11"
+                    className="h-auto min-h-8 justify-start py-1 text-left [@media(pointer:coarse)]:min-h-11"
                     onClick={() => apply(valueCondition(field, op, [id]))}
                   >
-                    <bdi>{name}</bdi>
+                    <ChoiceName name={name} repoKey={key} />
                   </Button>
                 ),
               )}

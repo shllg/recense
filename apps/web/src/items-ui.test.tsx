@@ -27,6 +27,7 @@ const cursorFor = (itemId: string) => `${Date.parse(time)}.${itemId}`;
 const cursor = cursorFor(id(2));
 const origin = { id: id(20), name: "Workshop" };
 const repository = { id: "a".repeat(64), name: "Parcel repo" };
+const repositoryLabel = "Parcel repo aaaaaaa";
 const candidatesRequest = { definition: { ...allItems, limit: 1 } };
 const row = (n: number) =>
   InboxItem.parse({
@@ -433,8 +434,8 @@ test.each([
   ["Branch", "main", "Branch is main", { field: "branch", op: "is", values: ["main"] }],
   [
     "Repository",
-    repository.name,
-    "Repository is Parcel repo",
+    repositoryLabel,
+    `Repository is ${repositoryLabel}`,
     { field: "repository", op: "is", values: [repository.id] },
   ],
 ] as const)("adding %s sends its condition and reopens its selected value", async (field, choice, label, where) => {
@@ -467,27 +468,70 @@ test("removing the last version 2 chip queries and saves the remaining filters a
   );
 });
 
-test("repository pickers and chips distinguish repeated names by their keys", async () => {
-  const second = { ...repository, id: "b".repeat(64) };
-  const unique = { id: "c".repeat(64), name: "Garden" };
-  repositories = [repository, second, unique];
+function expectIsolatedRepoKey(control: HTMLElement, name: string, key: string) {
+  const bdi = within(control).getByText(name, { selector: "bdi" });
+  const keyElement = bdi.nextElementSibling;
+  expect(keyElement?.textContent).toBe(key);
+  expect(keyElement?.closest("bdi")).toBeNull();
+  expect(keyElement?.getAttribute("dir")).toBe("ltr");
+  expect(keyElement?.getAttribute("translate")).toBe("no");
+}
+
+test("repository picker, chip menu and chip isolate each key from look-alike names and bidi overrides", async () => {
+  const choices = [
+    { name: "App", key: "abcdef1" },
+    { name: "Аpp", key: "bcdef12" },
+    { name: "App · \u202e1fedcba", key: "cdef123" },
+  ];
+  repositories = choices.map(({ name, key }) => ({ name, id: key.padEnd(64, "0") }));
   mount("/items");
   await findRow(1);
   fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Repository" }));
-  const firstName = "Parcel repo · aaaaaaa";
-  const secondName = "Parcel repo · bbbbbbb";
-  expect(await screen.findByRole("button", { name: firstName })).toBeTruthy();
-  expect(button(unique.name)).toBeTruthy();
-  fireEvent.click(button(secondName));
-  fireEvent.click(await screen.findByRole("button", { name: `Repository is ${secondName}` }));
-  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: firstName }));
-  await screen.findByRole("button", { name: `Repository is ${secondName} or ${firstName}` });
+  for (const { name, key } of choices) {
+    expectIsolatedRepoKey(await screen.findByRole("button", { name: `${name} ${key}` }), name, key);
+  }
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find a repository" }), { target: { value: "ABCDEF1" } });
+  expect(screen.queryByRole("button", { name: "Аpp bcdef12" })).toBeNull();
+  fireEvent.click(button("App abcdef1"));
+  fireEvent.click(await screen.findByRole("button", { name: "Repository is App abcdef1" }));
+  for (const { name, key } of choices) {
+    expectIsolatedRepoKey(await screen.findByRole("menuitemcheckbox", { name: `${name} ${key}` }), name, key);
+  }
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Аpp bcdef12" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Repository is App abcdef1 or Аpp bcdef12" }));
+  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "App · \u202e1fedcba cdef123" }));
+  const values = choices.map(({ name, key }) => `${name} ${key}`).join(" or ");
+  const chip = await screen.findByRole("button", { name: `Repository is ${values}` });
+  for (const { name, key } of choices) expectIsolatedRepoKey(chip, name, key);
+  expect(chip.textContent).toBe(`Repository is ${values}`);
+  expect(button(`Remove repository filter ${values}`)).toBeTruthy();
   expect(requests.at(-1)?.definition.where).toEqual({
     field: "repository",
     op: "is",
-    values: [second.id, repository.id],
+    values: repositories.map(({ id }) => id),
   });
+});
+
+test("the phone repository editor keeps a removed repository's key in its chip and checkbox", async () => {
+  width = 390;
+  const removed = "deadbee".padEnd(64, "f");
+  const where = { field: "repository" as const, op: "is" as const, values: [removed] };
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
+  const title = "Repository is a removed repository deadbee";
+  const chip = await screen.findByRole("button", { name: title });
+  expectIsolatedRepoKey(chip, "a removed repository", "deadbee");
+  fireEvent.click(chip);
+  const sheet = within(await screen.findByRole("dialog", { name: title }));
+  for (const [name, key] of [
+    [repository.name, "aaaaaaa"],
+    ["a removed repository", "deadbee"],
+  ] as const) {
+    const checkbox = sheet.getByRole<HTMLInputElement>("checkbox", { name: `${name} ${key}` });
+    const label = checkbox.closest("label");
+    expect(label).toBeTruthy();
+    if (label) expectIsolatedRepoKey(label, name, key);
+  }
 });
 
 test("a rolling window opens with seven days and edits its operator and bounds", async () => {
@@ -883,7 +927,7 @@ test("a refresh after a tag deletion keeps candidate names and choices", async (
   await screen.findByText("No items match these filters.");
   expect(button("Tag is Deleted tag")).toBeTruthy();
   expect(button("Machine is Workshop")).toBeTruthy();
-  expect(button("Repository is Parcel repo")).toBeTruthy();
+  expect(button(`Repository is ${repositoryLabel}`)).toBeTruthy();
   for (const [field, choice] of [
     ["Project", "Parcel"],
     ["Branch", "main"],
@@ -1865,7 +1909,7 @@ test("a nested deleted tag keeps its condition and can be replaced from its pick
   for (const request of requests) expect(request).toEqual(candidatesRequest);
   for (const [field, choice] of [
     ["Branch", "main"],
-    ["Repository", repository.name],
+    ["Repository", repositoryLabel],
   ] as const) {
     fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: field }));

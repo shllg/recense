@@ -48,40 +48,30 @@ export const editableFields = [
   "created",
 ] as const satisfies readonly ItemField[];
 export type EditableField = (typeof editableFields)[number];
-export type Choice = { id: string; name: string };
+export type Choice = { id: string; name: string; key?: string };
+
+const minRepoKeyLength = 7;
+
+function sharedPrefixLength(id: string, neighbor = "") {
+  let length = 0;
+  while (length < id.length && id[length] === neighbor[length]) length++;
+  return length;
+}
 
 export function repositoryChoices(repositories: readonly Choice[] = []): Choice[] {
-  const choices = repositories.map((repo) => ({ repo, label: repo.name, prefixLength: 0 }));
-  while (true) {
-    const groups = new Map<string, typeof choices>();
-    for (const choice of choices) {
-      const key = choice.label
-        .normalize("NFC")
-        .replace(/[\p{DI}\p{Cf}]/gu, "")
-        .replace(/\s+/gu, " ")
-        .trim()
-        .toLowerCase();
-      const group = groups.get(key);
-      if (group) group.push(choice);
-      else groups.set(key, [choice]);
-    }
-    if (groups.size === choices.length) break;
+  const ids = repositories.map(({ id }) => id).sort();
+  // In sorted order, one of the two neighbors shares the longest prefix.
+  const lengths = new Map(
+    ids.map((id, i) => [
+      id,
+      Math.max(minRepoKeyLength, 1 + sharedPrefixLength(id, ids[i - 1]), 1 + sharedPrefixLength(id, ids[i + 1])),
+    ]),
+  );
+  return repositories.map(({ id, name }) => ({ id, name, key: id.slice(0, lengths.get(id)) }));
+}
 
-    // A longer prefix can collide with another plain name, so regroup all labels on the next pass.
-    let lengthened = false;
-    for (const group of groups.values()) {
-      if (group.length === 1) continue;
-      for (const choice of group) {
-        const { id, name } = choice.repo;
-        if (choice.prefixLength === id.length) continue;
-        choice.prefixLength = Math.min(id.length, Math.max(7, choice.prefixLength + 1));
-        choice.label = `${name} · ${id.slice(0, choice.prefixLength)}`;
-        lengthened = true;
-      }
-    }
-    if (!lengthened) break;
-  }
-  return choices.map(({ repo, label }) => ({ id: repo.id, name: label }));
+export function choiceText(name: string, key?: string) {
+  return key ? `${name} ${key}` : name;
 }
 
 type ValueCondition = Extract<ItemCondition, { values: string[] }>;
@@ -133,14 +123,13 @@ export function withConditions(
   return { ...definition, version: requiredItemQueryVersion(where), ...(where && { where }) };
 }
 
-export function valueName(field: keyof FilterChoices, value: string, choices: FilterChoices) {
-  const choice = choices[field]?.find((item) => item.id === value);
-  if (choice) return choice.name;
-  if (field === "tag") return choices.tag ? "Deleted tag" : "…";
-  return field === "project" || field === "kind" || field === "branch" ? value : `a removed ${field}`;
+function missingChoice(field: keyof FilterChoices, id: string, choices: FilterChoices): Choice {
+  if (field === "repository") return { id, name: "a removed repository", key: id.slice(0, minRepoKeyLength) };
+  if (field === "tag") return { id, name: choices.tag ? "Deleted tag" : "…" };
+  return { id, name: field === "project" || field === "kind" || field === "branch" ? id : `a removed ${field}` };
 }
 
-export type LabelPart = string | { value: string };
+export type LabelPart = string | { value: string; key?: string };
 
 export function filterValues(
   node: ValueCondition | Extract<ItemCondition, { field: "text" }>,
@@ -148,8 +137,9 @@ export function filterValues(
 ): LabelPart[] {
   if (node.field === "text") return [{ value: node.value }];
   return node.values.flatMap((id, index) => {
-    const name = { value: valueName(node.field, id, choices) };
-    return index === 0 ? [name] : [" or ", name];
+    const choice = choices[node.field]?.find((item) => item.id === id) ?? missingChoice(node.field, id, choices);
+    const part = { value: choice.name, key: choice.key };
+    return index === 0 ? [part] : [" or ", part];
   });
 }
 
@@ -193,7 +183,7 @@ export function pickerChoices(
 ): readonly Choice[] {
   const options = choices[field] ?? [];
   const missing = values.filter((id) => !options.some((option) => option.id === id));
-  return [...options, ...missing.map((id) => ({ id, name: valueName(field, id, choices) }))];
+  return [...options, ...missing.map((id) => missingChoice(field, id, choices))];
 }
 
 export function toggleValue(values: readonly string[], id: string) {
