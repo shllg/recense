@@ -233,7 +233,7 @@ function ItemList({
     project: candidates?.projects.map((name) => ({ id: name, name })) ?? [],
     state: stateChoices,
     branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
-    repository: repositoryChoices(candidates?.repositories),
+    ...repositoryChoices(candidates?.repositories, definition.where),
   };
   return (
     <>
@@ -362,7 +362,7 @@ function UnavailableDraftHeading({
     project: [...projects].map((name) => ({ id: name, name })),
     state: stateChoices,
     branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
-    repository: repositoryChoices(candidates?.repositories),
+    ...repositoryChoices(candidates?.repositories, definition.where),
   };
   return (
     <ItemsViewHeading

@@ -1,9 +1,16 @@
-export function ChoiceName({ name, repoKey, className }: { name: string; repoKey?: string; className?: string }) {
-  if (!repoKey) return <bdi className={className}>{name}</bdi>;
+export function ChoiceName({ name, repoKey, compact = false }: { name: string; repoKey?: string; compact?: boolean }) {
+  if (!repoKey) return <bdi className={compact ? "min-w-0 truncate" : "wrap-anywhere whitespace-normal"}>{name}</bdi>;
   return (
-    <span className="min-w-0 max-w-full wrap-anywhere whitespace-normal">
-      <bdi className="inline-block max-w-full truncate align-bottom">{name}</bdi>{" "}
-      <span dir="ltr" translate="no" className="font-mono text-fg-3">
+    <span
+      className={
+        compact
+          ? "inline-flex min-w-0 max-w-full items-baseline gap-1 overflow-hidden align-bottom whitespace-nowrap"
+          : "min-w-0 wrap-anywhere whitespace-normal"
+      }
+    >
+      <bdi className={compact ? "min-w-0 truncate" : undefined}>{name}</bdi>
+      <span className="sr-only">, key</span>{" "}
+      <span dir="ltr" translate="no" className="shrink-0 font-mono text-fg-3">
         {repoKey}
       </span>
     </span>

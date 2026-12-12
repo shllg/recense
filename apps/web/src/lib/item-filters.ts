@@ -58,26 +58,40 @@ function sharedPrefixLength(id: string, neighbor = "") {
   return length;
 }
 
-export function repositoryChoices(repositories: readonly Choice[] = []): Choice[] {
-  const ids = repositories.map(({ id }) => id).sort();
+function namedRepositories(node?: ItemQueryNode): string[] {
+  if (!node) return [];
+  if ("field" in node) return node.field === "repository" ? node.values : [];
+  if ("not" in node) return namedRepositories(node.not);
+  return ("all" in node ? node.all : node.any).flatMap(namedRepositories);
+}
+
+export function repositoryChoices(repositories: readonly Choice[] = [], where?: ItemQueryNode) {
+  const missing = new Set(namedRepositories(where));
+  for (const { id } of repositories) missing.delete(id);
+  const ids = [...repositories.map(({ id }) => id), ...missing].sort();
   // In sorted order, one of the two neighbors shares the longest prefix.
-  const lengths = new Map(
-    ids.map((id, i) => [
-      id,
-      Math.max(minRepoKeyLength, 1 + sharedPrefixLength(id, ids[i - 1]), 1 + sharedPrefixLength(id, ids[i + 1])),
-    ]),
+  const repositoryKeys = new Map(
+    ids.map((id, i) => {
+      const shared = Math.max(sharedPrefixLength(id, ids[i - 1]), sharedPrefixLength(id, ids[i + 1]));
+      return [id, id.slice(0, Math.max(minRepoKeyLength, shared + 1))];
+    }),
   );
-  return repositories.map(({ id, name }) => ({ id, name, key: id.slice(0, lengths.get(id)) }));
+  return {
+    repository: repositories.map(({ id, name }) => ({ id, name, key: repositoryKeys.get(id) })),
+    repositoryKeys,
+  };
 }
 
 export function choiceText(name: string, key?: string) {
-  return key ? `${name} ${key}` : name;
+  return key ? `${name}, key ${key}` : name;
 }
 
 type ValueCondition = Extract<ItemCondition, { values: string[] }>;
+export type ValueField = ValueCondition["field"];
 export type TimeCondition = Extract<ItemCondition, { field: "updated" | "created" }>;
-export type FilterChoices = Record<Exclude<ValueCondition["field"], "tag">, readonly Choice[]> & {
+export type FilterChoices = Record<Exclude<ValueField, "tag">, readonly Choice[]> & {
   tag: readonly Choice[] | undefined;
+  repositoryKeys: ReadonlyMap<string, string>;
 };
 
 export const fieldLabels = {
@@ -123,8 +137,8 @@ export function withConditions(
   return { ...definition, version: requiredItemQueryVersion(where), ...(where && { where }) };
 }
 
-function missingChoice(field: keyof FilterChoices, id: string, choices: FilterChoices): Choice {
-  if (field === "repository") return { id, name: "a removed repository", key: id.slice(0, minRepoKeyLength) };
+function missingChoice(field: ValueField, id: string, choices: FilterChoices): Choice {
+  if (field === "repository") return { id, name: "a removed repository", key: choices.repositoryKeys.get(id) };
   if (field === "tag") return { id, name: choices.tag ? "Deleted tag" : "…" };
   return { id, name: field === "project" || field === "kind" || field === "branch" ? id : `a removed ${field}` };
 }
@@ -169,18 +183,14 @@ export function filterLabel(node: ItemQueryNode, choices: FilterChoices): LabelP
   return [`${prefix} `, ...filterValues(node, choices)];
 }
 
-export function valueCondition(field: keyof FilterChoices, op: "is" | "isNot", values: string[]): ItemCondition {
+export function valueCondition(field: ValueField, op: "is" | "isNot", values: string[]): ItemCondition {
   if (field === "kind") return { field, op, values: values.map((value) => ItemKindKey.parse(value)) };
   if (field === "state") return { field, op, values: values.map((value) => ReviewState.parse(value)) };
   return { field, op, values };
 }
 
 /** Keep selected entries available to uncheck even after a source disappears. */
-export function pickerChoices(
-  field: keyof FilterChoices,
-  values: readonly string[],
-  choices: FilterChoices,
-): readonly Choice[] {
+export function pickerChoices(field: ValueField, values: readonly string[], choices: FilterChoices): readonly Choice[] {
   const options = choices[field] ?? [];
   const missing = values.filter((id) => !options.some((option) => option.id === id));
   return [...options, ...missing.map((id) => missingChoice(field, id, choices))];

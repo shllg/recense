@@ -170,7 +170,7 @@ export function ViewSettings({
             project: [],
             state: stateChoices,
             branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
-            repository: repositoryChoices(candidates?.repositories),
+            ...repositoryChoices(candidates?.repositories, panel.view.definition.where),
           }}
           origin={panel.origin}
           returnFocus={returnFocus}

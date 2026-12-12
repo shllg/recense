@@ -135,13 +135,14 @@ export function ItemFilters({
       { heading: `Choose a ${node.field}` },
       ...pickerChoices(node.field, node.values, choices).map(({ id, name, key }) => {
         const toggled = toggleValue(node.values, id);
+        const label = choiceText(name, key);
         return {
-          label: choiceText(name, key),
+          label,
           asChild: true,
           children: (
-            <div className={key ? "min-h-max" : undefined}>
-              <ChoiceName name={name} repoKey={key} className="min-w-0 truncate" />
-            </div>
+            <button type="button" aria-label={label}>
+              <ChoiceName name={name} repoKey={key} compact />
+            </button>
           ),
           checked: node.values.some((value) => value === id),
           disabled: toggled.length === 0 || toggled.length > LIMITS.itemQueryValues,
@@ -162,8 +163,8 @@ export function ItemFilters({
           <div className="flex min-w-0 max-w-[calc(100%+0.75rem)] items-center gap-2 overflow-x-auto px-1.5 py-1 -mx-1.5 md:contents">
             {nodes.map((node, index) => {
               const parts = filterLabel(node, choices);
-              const hasRepoKey = parts.some((part) => typeof part !== "string" && part.key);
-              const label = describeLabel(parts);
+              const singleRepository = "field" in node && node.field === "repository" && node.values.length === 1;
+              const label = describeLabel(parts, true);
               const removeLabel = describeLabel(
                 "values" in node || ("field" in node && node.field === "text")
                   ? [`Remove ${node.field} filter `, ...filterValues(node, choices)]
@@ -174,7 +175,6 @@ export function ItemFilters({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className={hasRepoKey ? "h-auto min-h-7 py-1" : undefined}
                   iconRight={ChevronDown}
                   data-item-chip={index}
                   data-editable-condition={"field" in node || undefined}
@@ -183,7 +183,11 @@ export function ItemFilters({
                   aria-expanded={!!panel && "index" in panel && panel.index === index}
                   onClick={(event) => setPanel({ kind: form ? "edit" : "menu", index, ...anchor(event.currentTarget) })}
                 >
-                  <span className={hasRepoKey ? "max-w-[13rem] whitespace-normal text-left" : "max-w-[13rem] truncate"}>
+                  <span
+                    className={
+                      singleRepository ? "flex max-w-[13rem] items-baseline gap-1 truncate" : "max-w-[13rem] truncate"
+                    }
+                  >
                     {label.content}
                   </span>
                 </Button>

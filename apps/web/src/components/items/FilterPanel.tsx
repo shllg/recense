@@ -11,6 +11,7 @@ import {
   pickerChoices,
   type TimeCondition,
   toggleValue,
+  type ValueField,
   valueCondition,
 } from "../../lib/item-filters.ts";
 import { useLayout } from "../../lib/layout.ts";
@@ -41,7 +42,15 @@ export function FilterPanel({
   };
   const layout = useLayout();
   const label = typeof title === "string" ? title : title.text;
-  const heading = typeof title === "string" ? title : title.content;
+  const heading =
+    typeof title === "string" ? (
+      title
+    ) : (
+      <>
+        <span className="sr-only">{title.text}</span>
+        <span aria-hidden="true">{title.content}</span>
+      </>
+    );
   if (placement === "picker")
     return (
       <AnchoredMenu
@@ -331,7 +340,7 @@ export function ConditionPanel(props: ConditionProps) {
   return <ValueOrTextPanel {...props} field={field} />;
 }
 
-function ValueOrTextPanel(props: ConditionProps & { field: keyof FilterChoices | "text" }) {
+function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }) {
   const { field, choices, condition, apply } = props;
   const [op, setOp] = useState<"is" | "isNot">(condition?.op === "isNot" ? "isNot" : "is");
   const [values, setValues] = useState<string[]>(condition && "values" in condition ? condition.values : []);
@@ -383,6 +392,7 @@ function ValueOrTextPanel(props: ConditionProps & { field: keyof FilterChoices |
                   <Checkbox
                     key={id}
                     label={<ChoiceName name={name} repoKey={key} />}
+                    aria-label={choiceText(name, key)}
                     checked={values.includes(id)}
                     className="items-center py-2 [@media(pointer:coarse)]:min-h-11"
                     onChange={() => setValues(toggleValue(values, id))}
@@ -391,7 +401,8 @@ function ValueOrTextPanel(props: ConditionProps & { field: keyof FilterChoices |
                   <Button
                     key={id}
                     variant="ghost"
-                    className="h-auto min-h-8 justify-start py-1 text-left [@media(pointer:coarse)]:min-h-11"
+                    aria-label={choiceText(name, key)}
+                    className="h-auto min-h-8 shrink-0 justify-start py-1 text-left [@media(pointer:coarse)]:min-h-11"
                     onClick={() => apply(valueCondition(field, op, [id]))}
                   >
                     <ChoiceName name={name} repoKey={key} />
