@@ -493,15 +493,16 @@ test("repository picker, chip menu and chip isolate each key from look-alike nam
     expect(option.classList.contains("shrink-0")).toBe(true);
     expect(within(option).getByText(name).closest(".wrap-anywhere.whitespace-normal")).toBeTruthy();
   }
-  fireEvent.change(screen.getByRole("searchbox", { name: "Find a repository" }), { target: { value: "ABCDEF1" } });
+  const search = screen.getByRole("searchbox", { name: "Find a repository" });
+  fireEvent.change(search, { target: { value: "key" } });
+  expect(screen.queryAllByRole("button", { name: /, key / })).toHaveLength(0);
+  fireEvent.change(search, { target: { value: "ABCDEF1" } });
   expect(screen.queryByRole("button", { name: "Аpp, key bcdef12" })).toBeNull();
+  expect(button("App, key abcdef1")).toBeTruthy();
+  fireEvent.change(search, { target: { value: "App abcdef1" } });
   fireEvent.click(button("App, key abcdef1"));
   const single = await screen.findByRole("button", { name: "Repository is App, key abcdef1" });
-  const singleName = within(single).getByText("App", { selector: "bdi" });
-  expect(singleName.classList.contains("truncate")).toBe(true);
-  expect(single.firstElementChild?.classList.contains("max-w-[13rem]")).toBe(true);
-  expect(single.firstElementChild?.classList.contains("truncate")).toBe(true);
-  expect(within(single).getByText("abcdef1").classList.contains("shrink-0")).toBe(true);
+  expectIsolatedRepoKey(single, "App", "abcdef1");
   fireEvent.click(single);
   for (const { name, key } of choices) {
     expectIsolatedRepoKey(await screen.findByRole("menuitemcheckbox", { name: `${name}, key ${key}` }), name, key);
@@ -519,6 +520,47 @@ test("repository picker, chip menu and chip isolate each key from look-alike nam
     op: "is",
     values: repositories.map(({ id }) => id),
   });
+});
+
+test("a compound chip wraps both repository keys and a long unbroken branch", async () => {
+  const keys = ["b", "c"].map((digit) => "a".repeat(63) + digit);
+  repositories = keys.map((id) => ({ id, name: "App" }));
+  const branch = "x".repeat(80);
+  const hash = encodeItemFilters({
+    ...allItems,
+    version: 2,
+    where: {
+      any: [
+        { field: "repository", op: "is", values: keys },
+        { field: "branch", op: "is", values: [branch] },
+      ],
+    },
+  });
+  mount(`/items#${hash}`);
+  const names = keys.map((key) => `App, key ${key}`).join(" or ");
+  const chip = await screen.findByRole("button", { name: `(Repository is ${names} or Branch is ${branch})` });
+  for (const key of keys) expectIsolatedRepoKey(chip, "App", key);
+  expect([...chip.classList]).toEqual(expect.arrayContaining(["h-auto", "min-h-7", "py-1"]));
+  const branchName = within(chip).getByText(branch, { selector: "bdi" });
+  expect([...(branchName.parentElement?.classList ?? [])]).toEqual(
+    expect.arrayContaining(["max-w-[13rem]", "whitespace-normal", "wrap-anywhere", "text-left"]),
+  );
+  expect(chip.querySelector(".truncate, .whitespace-nowrap")).toBeNull();
+});
+
+test("a single-repository chip shows its entire 30-digit key", async () => {
+  const prefix = "a".repeat(29);
+  const key = `${prefix}b`;
+  const id = key.padEnd(64, "0");
+  repositories = [
+    { name: "App", id },
+    { name: "Other", id: `${prefix}c`.padEnd(64, "0") },
+  ];
+  const where = { field: "repository" as const, op: "is" as const, values: [id] };
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
+  const chip = await screen.findByRole("button", { name: `Repository is App, key ${key}` });
+  expectIsolatedRepoKey(chip, "App", key);
+  expect(chip.querySelector(".truncate")).toBeNull();
 });
 
 test.each([390, 1280])("colliding live and removed repository keys in chips and pickers at %i px", async (viewport) => {
@@ -557,6 +599,26 @@ test.each([390, 1280])("colliding live and removed repository keys in chips and 
   fireEvent.click(await screen.findByRole("menuitem", { name: "Repository" }));
   const picker = within(await screen.findByRole("form", { name: "Choose a repository" }));
   expect(picker.getAllByRole("button").map((entry) => entry.textContent)).toEqual([`${name}, key deadbee0`, "Cancel"]);
+});
+
+test("a checked repository keeps its unique key when it disappears from the open phone editor", async () => {
+  width = 390;
+  const live = { name: "App", id: "abcdef10".padEnd(64, "0") };
+  const picked = { name: "Other", id: "abcdef11".padEnd(64, "0") };
+  repositories = [live, picked];
+  const where = { field: "repository" as const, op: "is" as const, values: [live.id] };
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
+  const title = "Repository is App, key abcdef10";
+  fireEvent.click(await screen.findByRole("button", { name: title }));
+  const sheet = within(await screen.findByRole("dialog", { name: title }));
+  fireEvent.click(sheet.getByRole("checkbox", { name: "Other, key abcdef11" }));
+  repositories = [live];
+  await act(() => client.invalidateQueries({ queryKey: ["items"] }));
+  const removed = await sheet.findByRole<HTMLInputElement>("checkbox", { name: "a removed repository, key abcdef11" });
+  expect(removed.checked).toBe(true);
+  expect(sheet.getByRole<HTMLInputElement>("checkbox", { name: "App, key abcdef10" }).checked).toBe(true);
+  fireEvent.click(sheet.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ ...where, values: [live.id, picked.id] }));
 });
 
 test("a rolling window opens with seven days and edits its operator and bounds", async () => {
@@ -679,6 +741,21 @@ test("Tag picker uses names, and phone edits are applied together", async () => 
   expect(requests.at(-1)?.definition).toMatchObject({ sort: "created", limit: 20 });
 });
 
+test("Space during chip menu typeahead leaves the filter unchanged", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.click(button("Tag is evening"));
+  const menu = within(await screen.findByRole("menu", { name: "Tag is evening" }));
+  const weekend = menu.getByRole("menuitemcheckbox", { name: "weekend" });
+  fireEvent.keyDown(menu.getByRole("menuitemradio", { name: "is" }), { key: "w" });
+  await waitFor(() => expect(document.activeElement).toBe(weekend));
+  fireEvent.keyDown(weekend, { key: " ", code: "Space" });
+  fireEvent.keyUp(weekend, { key: " ", code: "Space" });
+  expect(screen.getByRole("menuitemcheckbox", { name: "weekend" }).getAttribute("aria-checked")).toBe("false");
+  expect(history.location.href).toBe(url);
+  for (const entry of menu.getAllByRole("menuitemcheckbox")) expect(entry.tagName).toBe("DIV");
+});
+
 test("the chip and its menu isolate tag names from the operator and conjunction", async () => {
   const name = "late\u202eevening";
   tags = [{ ...tag, name }, weekend];
@@ -686,6 +763,8 @@ test("the chip and its menu isolate tag names from the operator and conjunction"
   mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
   const chip = await screen.findByRole("button", { name: `Tag is not ${name} or weekend` });
   const value = within(chip).getByText(name, { selector: "bdi" });
+  expect(value.classList.contains("truncate")).toBe(true);
+  expect(value.parentElement?.classList.contains("truncate")).toBe(true);
   expect(value.previousSibling?.textContent).toBe("Tag is not ");
   expect(value.nextSibling?.textContent).toBe(" or ");
   expect(value.nextElementSibling?.tagName).toBe("BDI");

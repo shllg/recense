@@ -65,17 +65,21 @@ function namedRepositories(node?: ItemQueryNode): string[] {
   return ("all" in node ? node.all : node.any).flatMap(namedRepositories);
 }
 
-export function repositoryChoices(repositories: readonly Choice[] = [], where?: ItemQueryNode) {
-  const missing = new Set(namedRepositories(where));
+function shortestRepositoryKeys(repositories: readonly Choice[], referencedIds: Iterable<string>) {
+  const missing = new Set(referencedIds);
   for (const { id } of repositories) missing.delete(id);
   const ids = [...repositories.map(({ id }) => id), ...missing].sort();
   // In sorted order, one of the two neighbors shares the longest prefix.
-  const repositoryKeys = new Map(
+  return new Map(
     ids.map((id, i) => {
       const shared = Math.max(sharedPrefixLength(id, ids[i - 1]), sharedPrefixLength(id, ids[i + 1]));
       return [id, id.slice(0, Math.max(minRepoKeyLength, shared + 1))];
     }),
   );
+}
+
+export function repositoryChoices(repositories: readonly Choice[] = [], where?: ItemQueryNode) {
+  const repositoryKeys = shortestRepositoryKeys(repositories, namedRepositories(where));
   return {
     repository: repositories.map(({ id, name }) => ({ id, name, key: repositoryKeys.get(id) })),
     repositoryKeys,
@@ -193,7 +197,12 @@ export function valueCondition(field: ValueField, op: "is" | "isNot", values: st
 export function pickerChoices(field: ValueField, values: readonly string[], choices: FilterChoices): readonly Choice[] {
   const options = choices[field] ?? [];
   const missing = values.filter((id) => !options.some((option) => option.id === id));
-  return [...options, ...missing.map((id) => missingChoice(field, id, choices))];
+  const entries = [...options, ...missing.map((id) => missingChoice(field, id, choices))];
+  if (field === "repository" && values.some((id) => !choices.repositoryKeys.has(id))) {
+    const keys = shortestRepositoryKeys(options, [...choices.repositoryKeys.keys(), ...values]);
+    return entries.map((entry) => ({ ...entry, key: keys.get(entry.id) }));
+  }
+  return entries;
 }
 
 export function toggleValue(values: readonly string[], id: string) {

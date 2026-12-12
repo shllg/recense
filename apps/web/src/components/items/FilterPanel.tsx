@@ -386,7 +386,7 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
           />
           <div className="mt-2 flex max-h-[35dvh] flex-col overflow-y-auto">
             {pickerChoices(field, values, choices)
-              .filter(({ name, key }) => choiceText(name, key).toLocaleLowerCase().includes(search))
+              .filter(({ name, key }) => (key ? `${name} ${key}` : name).toLocaleLowerCase().includes(search))
               .map(({ id, name, key }) =>
                 condition ? (
                   <Checkbox
