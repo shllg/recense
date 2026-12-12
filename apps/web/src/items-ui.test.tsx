@@ -681,6 +681,56 @@ test("a date-only Created filter uses local midnight and prefills the phone edit
   expect((await screen.findByLabelText<HTMLInputElement>("Time (optional)")).value).toBe("09:45");
 });
 
+test("reopening Created before on desktop focuses Date and lets Tab reach Time and Apply", async () => {
+  const midnight = new Date(2026, 2, 19);
+  const where = { field: "created", op: "before", at: midnight.toISOString() } as const;
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
+  fireEvent.click(await screen.findByRole("button", { name: `Created before ${midnight.toLocaleDateString()}` }));
+  const form = await screen.findByRole("form");
+  const date = within(form).getByLabelText("Date");
+  const time = within(form).getByLabelText("Time (optional)");
+  const apply = within(form).getByRole("button", { name: "Apply" });
+  await waitFor(() => expect(document.activeElement).toBe(date));
+  // happy-dom leaves native Tab traversal to the browser. Check the focusable controls in DOM order
+  // and dispatch Tab at each one to catch a surrounding menu consuming it.
+  const controls = [...form.querySelectorAll<HTMLElement>("input:not([disabled]), button:not([disabled])")].filter(
+    (control) => !control.hasAttribute("tabindex") || control.tabIndex >= 0,
+  );
+  const fromDate = controls.slice(controls.indexOf(date));
+  expect(fromDate[1]).toBe(time);
+  expect(fromDate.at(-1)).toBe(apply);
+  for (const control of fromDate.slice(0, -1)) expect(fireEvent.keyDown(control, { key: "Tab" })).toBe(true);
+});
+
+test("a missing date and a nonexistent local time mark their respective fields", async () => {
+  vi.stubEnv("TZ", "America/New_York");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Created" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Before" }));
+  const date = screen.getByLabelText("Date");
+  const time = screen.getByLabelText("Time (optional)");
+  fireEvent.change(time, { target: { value: "02:30" } });
+  expect(date.getAttribute("aria-describedby")).toBe(screen.getByText("Pick a date.").id);
+  fireEvent.change(date, { target: { value: "2026-03-08" } });
+  expect(date.hasAttribute("aria-invalid")).toBe(false);
+  expect(time.getAttribute("aria-describedby")).toBe(screen.getByText("This time does not exist on that date.").id);
+  expect(button("Add").hasAttribute("disabled")).toBe(true);
+  fireEvent.change(time, { target: { value: "03:30" } });
+  expect(time.hasAttribute("aria-invalid")).toBe(false);
+  expect(button("Add").hasAttribute("disabled")).toBe(false);
+
+  // Apia skipped this entire date when it moved across the date line.
+  vi.stubEnv("TZ", "Pacific/Apia");
+  fireEvent.change(time, { target: { value: "" } });
+  fireEvent.change(date, { target: { value: "2011-12-30" } });
+  expect(time.hasAttribute("aria-invalid")).toBe(false);
+});
+
 test("a tag view keeps a snoozed row's badge", async () => {
   items = [{ ...row(1), snoozed: true, list: "snoozed" }];
   mount();
@@ -2011,14 +2061,17 @@ test("a nested deleted tag keeps its condition and can be replaced from its pick
   await act(() => client.invalidateQueries({ queryKey: ["items"] }));
   expect(requests.length).toBeGreaterThan(0);
   for (const request of requests) expect(request).toEqual(candidatesRequest);
+  const add = button("Add filter");
   for (const [field, choice] of [
     ["Branch", "main"],
     ["Repository", repositoryLabel],
   ] as const) {
-    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.keyDown(add, { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: field }));
     expect(await screen.findByRole("button", { name: choice })).toBeTruthy();
     fireEvent.click(button("Cancel"));
+    // The closing picker restores focus asynchronously. Opening the next one first dismisses it.
+    await waitFor(() => expect(document.activeElement).toBe(add));
   }
   fireEvent.click(button("Replace tag…"));
   const picker = within(await screen.findByRole("dialog", { name: "Choose a tag" }));

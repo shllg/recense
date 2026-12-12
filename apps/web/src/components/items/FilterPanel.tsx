@@ -313,10 +313,11 @@ function TimePanel(props: ConditionProps & { field: TimeCondition["field"] }) {
           <TextField
             label="Date"
             className="mt-3"
+            data-autofocus
             type="date"
             required
-            hint={node || time ? undefined : "Pick a date to continue."}
-            error={!node && time ? "Pick a date." : undefined}
+            hint={!date && !time ? "Pick a date to continue." : undefined}
+            error={!date && time ? "Pick a date." : undefined}
             value={date}
             onChange={(event) => setDate(event.target.value)}
           />
@@ -324,6 +325,7 @@ function TimePanel(props: ConditionProps & { field: TimeCondition["field"] }) {
             label="Time (optional)"
             className="mt-3"
             type="time"
+            error={date && time && !node ? "This time does not exist on that date." : undefined}
             value={time}
             onChange={(event) => setTime(event.target.value)}
           />

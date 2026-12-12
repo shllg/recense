@@ -78,10 +78,10 @@ function shortestRepositoryKeys(repositories: readonly Choice[], referencedIds: 
   );
 }
 
-export function repositoryChoices(repositories: readonly Choice[] = [], where?: ItemQueryNode) {
-  const repositoryKeys = shortestRepositoryKeys(repositories, namedRepositories(where));
+export function repositoryChoices(repositories: readonly Choice[] | undefined, where?: ItemQueryNode) {
+  const repositoryKeys = shortestRepositoryKeys(repositories ?? [], namedRepositories(where));
   return {
-    repository: repositories.map(({ id, name }) => ({ id, name, key: repositoryKeys.get(id) })),
+    repository: repositories?.map(({ id, name }) => ({ id, name, key: repositoryKeys.get(id) })),
     repositoryKeys,
   };
 }
@@ -93,8 +93,9 @@ export function choiceText(name: string, key?: string) {
 type ValueCondition = Extract<ItemCondition, { values: string[] }>;
 export type ValueField = ValueCondition["field"];
 export type TimeCondition = Extract<ItemCondition, { field: "updated" | "created" }>;
-export type FilterChoices = Record<Exclude<ValueField, "tag">, readonly Choice[]> & {
+export type FilterChoices = Record<Exclude<ValueField, "tag" | "repository">, readonly Choice[]> & {
   tag: readonly Choice[] | undefined;
+  repository: readonly Choice[] | undefined;
   repositoryKeys: ReadonlyMap<string, string>;
 };
 
@@ -142,7 +143,8 @@ export function withConditions(
 }
 
 function missingChoice(field: ValueField, id: string, choices: FilterChoices): Choice {
-  if (field === "repository") return { id, name: "a removed repository", key: choices.repositoryKeys.get(id) };
+  if (field === "repository")
+    return { id, name: choices.repository ? "a removed repository" : "…", key: choices.repositoryKeys.get(id) };
   if (field === "tag") return { id, name: choices.tag ? "Deleted tag" : "…" };
   return { id, name: field === "project" || field === "kind" || field === "branch" ? id : `a removed ${field}` };
 }

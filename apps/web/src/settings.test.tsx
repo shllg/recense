@@ -38,6 +38,16 @@ let tags: TagView[];
 let views: ItemView[];
 let viewsResponse: Promise<Response> | undefined;
 let tagsResponse: Promise<Response> | undefined;
+let itemsResponse: Promise<Response> | undefined;
+const emptyItems = {
+  items: [],
+  total: 0,
+  nextCursor: null,
+  nextChangeAt: null,
+  serverTime: "2026-11-04T10:00:00.000Z",
+  machines: [],
+  projects: [],
+};
 const evening: ItemView = {
   ...BUILT_IN_VIEWS[0],
   key: "77777777-7777-4777-8777-000000000030",
@@ -55,6 +65,7 @@ beforeEach(() => {
   views = [...BUILT_IN_VIEWS];
   viewsResponse = undefined;
   tagsResponse = undefined;
+  itemsResponse = undefined;
   doneResponse = () => ({ items: [], total: 0, more: false, machines: [], projects: [] });
 });
 
@@ -221,6 +232,7 @@ function setup(
     serverTime: "2026-11-04T10:00:00.000Z",
   };
   const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path === "/api/v1/items/query") return itemsResponse ?? Response.json(emptyItems);
     if (path === "/api/v1/views" && init?.method !== "POST")
       return viewsResponse ? (await viewsResponse).clone() : Response.json({ views });
     if (path === "/api/v1/views" && init?.method === "POST") {
@@ -1491,6 +1503,26 @@ test("Duplicate shows an unresolved tag while the tags list is pending or failed
   tagsResponse = Promise.resolve(Response.json({ tags: [tag] }));
   await act(() => client.invalidateQueries({ queryKey: ["tags"] }));
   await dialog.findByText("Dusk");
+});
+
+test("Duplicate shows a repository's key while loading and its name when the list arrives", async () => {
+  const repository = { id: "abcdef1".padEnd(64, "0"), name: "Parcel" };
+  views.push({
+    ...evening,
+    definition: {
+      ...BUILT_IN_VIEWS[0].definition,
+      version: 2,
+      where: { field: "repository", op: "is", values: [repository.id] },
+    },
+  });
+  const held = Promise.withResolvers<Response>();
+  itemsResponse = held.promise;
+  setup();
+  await viewAction("Evening", "Duplicate view…");
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Duplicate view" }));
+  expect(dialog.getByRole("listitem").textContent).toBe("Repository is …, key abcdef1");
+  held.resolve(Response.json({ ...emptyItems, repositories: [repository] }));
+  await waitFor(() => expect(dialog.getByRole("listitem").textContent).toBe("Repository is Parcel, key abcdef1"));
 });
 
 test("view names validate code points on input and allow 60 two-unit characters", async () => {
