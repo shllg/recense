@@ -149,10 +149,14 @@ function ItemList({
 
   const { fetchNextPage, hasNextPage, isFetching } = query;
   const pages = query.data?.pages.length ?? 0;
-  useWakeTimer([first?.wakeAt], () => {
-    void client.invalidateQueries({ queryKey: ["items"], refetchType: "none" });
-    pagination.refreshOnWake();
-  });
+  useWakeTimer(
+    [first?.wakeAt],
+    () => {
+      void client.invalidateQueries({ queryKey: ["items"], refetchType: "none" });
+      pagination.refreshOnWake();
+    },
+    "query",
+  );
   useLayoutEffect(() => {
     if (!first || restoreDone.current) return;
     const store = positions.get(client);

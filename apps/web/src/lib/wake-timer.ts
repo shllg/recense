@@ -5,20 +5,48 @@ const MAX_DELAY_MS = 2 ** 31 - 1;
 /** Past the wake time, so a server that compares with its own clock no longer lists the review as snoozed. */
 const SLACK_MS = 500;
 
+const resumes = new Set<() => void>();
+function resumeAll() {
+  for (const resume of resumes) resume();
+}
+function onVisibilityChange() {
+  if (document.visibilityState === "visible") resumeAll();
+}
+function subscribeResume(resume: () => void) {
+  if (!resumes.size) {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pageshow", resumeAll);
+  }
+  resumes.add(resume);
+  return () => {
+    resumes.delete(resume);
+    if (!resumes.size) {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pageshow", resumeAll);
+    }
+  };
+}
+
 /**
- * Calls `onWake` with the wake times that have passed, once the earliest future one arrives. The
- * server ends a timed snooze on read and sends no event, so a page left open must ask again itself.
- * Times that are null or already past schedule nothing.
+ * Timed snoozes and approval windows end without an event. Query deadlines are computed on
+ * receipt and may already be due when the last page commits or a cached page is restored.
  */
-export function useWakeTimer(times: readonly (string | null | undefined)[], onWake: (passed: string[]) => void) {
+export function useWakeTimer(
+  times: readonly (string | null | undefined)[],
+  onWake: (passed: string[]) => void,
+  source: "review" | "query" = "review",
+) {
   const latest = useRef(onWake);
   latest.current = onWake;
+  const reported = useRef(new Set<string>());
   const key = times.join("|");
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` represents the contents of `times`.
   useEffect(() => {
     const now = Date.now();
     const entries = times.flatMap((time) => (time ? [{ time, at: Date.parse(time) }] : []));
-    let pending = entries.filter(({ at }) => at > now - SLACK_MS);
+    let pending = entries.filter(({ time, at }) =>
+      source === "query" ? Number.isFinite(at) && !reported.current.has(time) : at > now - SLACK_MS,
+    );
     if (!pending.length) return;
     let timer: ReturnType<typeof setTimeout>;
     function arm() {
@@ -32,22 +60,19 @@ export function useWakeTimer(times: readonly (string | null | undefined)[], onWa
       const due = pending.filter(({ at }) => at <= arrived);
       if (due.length) {
         pending = pending.filter(({ at }) => at > arrived);
-        const passed = resumed ? due : entries.filter(({ at }) => at <= arrived);
+        if (source === "query") for (const { time } of due) reported.current.add(time);
+        const passed = resumed || source === "query" ? due : entries.filter(({ at }) => at <= arrived);
         latest.current(passed.map(({ time }) => time));
       }
       arm();
     }
-    const resume = () => check(true);
-    const visibility = () => {
-      if (document.visibilityState === "visible") resume();
-    };
-    arm();
-    document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pageshow", resume);
+    if (source === "query") check(false);
+    else arm();
+    if (!pending.length) return;
+    const unsubscribe = subscribeResume(() => check(true));
     return () => {
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pageshow", resume);
+      unsubscribe();
     };
-  }, [key]);
+  }, [key, source]);
 }
