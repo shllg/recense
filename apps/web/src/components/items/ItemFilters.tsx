@@ -210,7 +210,7 @@ export function ItemFilters({
                       returnFocus={() => panel.opener}
                     />
                   )}
-                  <Tooltip content={removeLabel.content}>
+                  <Tooltip content={<span className="[&_[translate=no]]:text-fg-inverse">{removeLabel.content}</span>}>
                     <IconButton
                       size="sm"
                       label={removeLabel.text}
