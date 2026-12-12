@@ -77,7 +77,7 @@ test("settling a sent save ignores malformed entries, preserves other views and 
       { ...current, viewKey: "all" },
       { ...current, from: 3.5 },
       { ...current, from: 0 },
-      { ...current, definition: { version: 2 } },
+      { ...current, definition: { version: 3 } },
       { ...current, from: 1 },
       { ...current, from: 2 },
       other,

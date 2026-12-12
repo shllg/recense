@@ -26,6 +26,9 @@ const time = "2026-10-10T12:00:00.000Z";
 const cursorFor = (itemId: string) => `${Date.parse(time)}.${itemId}`;
 const cursor = cursorFor(id(2));
 const origin = { id: id(20), name: "Workshop" };
+const repository = { id: "a".repeat(64), name: "Parcel repo" };
+const repositoryLabel = "Parcel repo, key aaaaaaa";
+const candidatesRequest = { definition: { ...allItems, limit: 1 } };
 const row = (n: number) =>
   InboxItem.parse({
     id: id(n),
@@ -57,6 +60,7 @@ let client: QueryClient;
 let requests: ItemQueryRequest[];
 let items: InboxItem[];
 let machines: InboxItem["origin"][];
+let repositories: (typeof repository)[];
 let tags: InboxItem["tags"];
 let width: number;
 let status: number;
@@ -82,6 +86,7 @@ beforeEach(() => {
   requests = [];
   items = [1, 2, 3, 4].map(row);
   machines = [origin];
+  repositories = [repository];
   tags = [tag, weekend];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -135,7 +140,7 @@ beforeEach(() => {
     if (path === "/api/v1/items/query") {
       const body = JSON.parse(String(init?.body)) as ItemQueryRequest;
       requests.push(body);
-      if (status !== 200)
+      if (status !== 200 && !(status === 404 && !body.definition.where))
         return Response.json(
           { error: { code: status === 404 ? "not_found" : "invalid_request", message: "Unavailable" } },
           { status },
@@ -150,6 +155,8 @@ beforeEach(() => {
         serverTime: time,
         machines,
         projects: ["Parcel"],
+        branches: ["main"],
+        repositories,
       });
     }
     if (path === "/api/v1/tags")
@@ -353,7 +360,7 @@ test("the Reviews view posts its definition and editing the filter drops its key
   await screen.findByRole("heading", { name: "Reviews", level: 1 });
   await findRow(1);
   expect(requests.at(-1)).toEqual({ definition: BUILT_IN_VIEWS[1].definition, search: "Parcel" });
-  expect(button("(Kind is Review or Agent waiting)")).toBeTruthy();
+  expect(button("(Kind is Review or Agent waiting is yes)")).toBeTruthy();
   fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Kind" }));
   fireEvent.click(await screen.findByRole("button", { name: "Pub" }));
@@ -373,7 +380,7 @@ test("the Reviews filter in the URL shows Agent waiting and can be removed as on
     },
   });
   const { history } = mount(`/items#${hash}`);
-  const label = "(Kind is Review or Agent waiting)";
+  const label = "(Kind is Review or Agent waiting is yes)";
   const chip = await screen.findByRole("button", { name: label });
   expect(chip.textContent).toBe(label);
   fireEvent.click(chip);
@@ -383,19 +390,353 @@ test("the Reviews filter in the URL shows Agent waiting and can be removed as on
   expect(screen.queryByRole("button", { name: label })).toBeNull();
 });
 
-test("a standalone Agent not waiting chip opens a remove-only sheet on the phone", async () => {
+test("the phone edits the waiting condition in a prefilled sheet", async () => {
   width = 390;
   const hash = encodeItemFilters({ ...allItems, where: { field: "waiting", op: "isNot" } });
   mount(`/items#${hash}`);
-  const label = "Agent not waiting";
+  const label = "Agent waiting is no";
   fireEvent.click(await screen.findByRole("button", { name: label }));
   const sheet = await screen.findByRole("dialog", { name: label });
-  expect(within(sheet).queryByRole("searchbox")).toBeNull();
-  fireEvent.click(within(sheet).getByRole("button", { name: "Remove filter" }));
+  expect(within(sheet).getByRole<HTMLInputElement>("radio", { name: "No" }).checked).toBe(true);
+  fireEvent.click(within(sheet).getByRole("radio", { name: "Yes" }));
+  fireEvent.click(within(sheet).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field: "waiting", op: "is" }));
+  fireEvent.click(button("Remove Agent waiting is yes filter"));
   await waitFor(() => expect(requests.at(-1)).toEqual({ definition: allItems }));
+});
+
+test("Add filter lists the fields in picker order", async () => {
+  mount("/items");
+  await findRow(1);
   fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
-  await screen.findByRole("menuitem", { name: "Kind" });
-  expect(screen.queryByRole("menuitem", { name: "Agent waiting" })).toBeNull();
+  expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+    "Kind",
+    "Tag",
+    "Group",
+    "Machine",
+    "Project",
+    "Text matches",
+    "State",
+    "Agent waiting",
+    "Snoozed",
+    "Pinned",
+    "Branch",
+    "Repository",
+    "Updated",
+    "Created",
+  ]);
+});
+
+test.each([
+  ["Snoozed", "No", "Snoozed is no", { field: "snoozed", op: "isNot" }],
+  ["Pinned", "Yes", "Pinned is yes", { field: "pinned", op: "is" }],
+  ["State", "Approved", "State is Approved", { field: "state", op: "is", values: ["approved"] }],
+  ["Branch", "main", "Branch is main", { field: "branch", op: "is", values: ["main"] }],
+  [
+    "Repository",
+    repositoryLabel,
+    `Repository is ${repositoryLabel}`,
+    { field: "repository", op: "is", values: [repository.id] },
+  ],
+] as const)("adding %s sends its condition and reopens its selected value", async (field, choice, label, where) => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: field }));
+  fireEvent.click(await screen.findByRole("button", { name: choice }));
+  await waitFor(() => expect(requests.at(-1)?.definition).toEqual({ ...allItems, version: 2, where }));
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  const role = "values" in where ? "menuitemcheckbox" : "menuitemradio";
+  expect((await screen.findByRole(role, { name: choice })).getAttribute("aria-checked")).toBe("true");
+  if (field === "Pinned") {
+    fireEvent.click(screen.getByRole(role, { name: "No" }));
+    await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field: "pinned", op: "isNot" }));
+  }
+});
+
+test("removing the last version 2 chip queries and saves the remaining filters as version 1", async () => {
+  views.push({
+    ...evening,
+    definition: { ...definition, version: 2, where: { all: [definition.where, { field: "pinned", op: "is" }] } },
+  });
+  mount(eveningUrl);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove Pinned is yes filter" }));
+  await waitFor(() => expect(requests.at(-1)).toEqual({ definition }));
+  fireEvent.click(button("Save"));
+  await waitFor(() =>
+    expect(views.find((view) => view.key === evening.key)).toMatchObject({ definition, revision: 2 }),
+  );
+});
+
+function expectIsolatedRepoKey(control: HTMLElement, name: string, key: string) {
+  const keyElement = within(control).getByText(key, { selector: '[dir="ltr"]' });
+  expect(keyElement.parentElement?.querySelector("bdi")?.textContent).toBe(name);
+  expect(keyElement.closest("bdi")).toBeNull();
+  expect(keyElement.getAttribute("dir")).toBe("ltr");
+  expect(keyElement.getAttribute("translate")).toBe("no");
+}
+
+test("repository picker, chip menu and chip isolate each key from look-alike names and bidi overrides", async () => {
+  const choices = [
+    { name: "App", key: "abcdef1" },
+    { name: "Аpp", key: "bcdef12" },
+    { name: "App · \u202e1fedcba", key: "cdef123" },
+  ];
+  repositories = choices.map(({ name, key }) => ({ name, id: key.padEnd(64, "0") }));
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Repository" }));
+  for (const { name, key } of choices) {
+    const option = await screen.findByRole("button", { name: `${name}, key ${key}` });
+    expectIsolatedRepoKey(option, name, key);
+    expect(option.classList.contains("shrink-0")).toBe(true);
+    expect(within(option).getByText(name).closest(".wrap-anywhere.whitespace-normal")).toBeTruthy();
+  }
+  const search = screen.getByRole("searchbox", { name: "Find a repository" });
+  fireEvent.change(search, { target: { value: "key" } });
+  expect(screen.queryAllByRole("button", { name: /, key / })).toHaveLength(0);
+  fireEvent.change(search, { target: { value: "ABCDEF1" } });
+  expect(screen.queryByRole("button", { name: "Аpp, key bcdef12" })).toBeNull();
+  expect(button("App, key abcdef1")).toBeTruthy();
+  fireEvent.change(search, { target: { value: "App abcdef1" } });
+  fireEvent.click(button("App, key abcdef1"));
+  const single = await screen.findByRole("button", { name: "Repository is App, key abcdef1" });
+  expectIsolatedRepoKey(single, "App", "abcdef1");
+  fireEvent.click(single);
+  for (const { name, key } of choices) {
+    expectIsolatedRepoKey(await screen.findByRole("menuitemcheckbox", { name: `${name}, key ${key}` }), name, key);
+  }
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Аpp, key bcdef12" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Repository is App, key abcdef1 or Аpp, key bcdef12" }));
+  fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "App · \u202e1fedcba, key cdef123" }));
+  const values = choices.map(({ name, key }) => `${name}, key ${key}`).join(" or ");
+  const chip = await screen.findByRole("button", { name: `Repository is ${values}` });
+  for (const { name, key } of choices) expectIsolatedRepoKey(chip, name, key);
+  expect(chip.textContent).toBe(`Repository is ${values}`);
+  expect(button(`Remove repository filter ${values}`)).toBeTruthy();
+  expect(requests.at(-1)?.definition.where).toEqual({
+    field: "repository",
+    op: "is",
+    values: repositories.map(({ id }) => id),
+  });
+});
+
+test("a compound chip wraps both repository keys and a long unbroken branch", async () => {
+  const keys = ["b", "c"].map((digit) => "a".repeat(63) + digit);
+  repositories = keys.map((id) => ({ id, name: "App" }));
+  const branch = "x".repeat(80);
+  const hash = encodeItemFilters({
+    ...allItems,
+    version: 2,
+    where: {
+      any: [
+        { field: "repository", op: "is", values: keys },
+        { field: "branch", op: "is", values: [branch] },
+      ],
+    },
+  });
+  mount(`/items#${hash}`);
+  const names = keys.map((key) => `App, key ${key}`).join(" or ");
+  const chip = await screen.findByRole("button", { name: `(Repository is ${names} or Branch is ${branch})` });
+  for (const key of keys) expectIsolatedRepoKey(chip, "App", key);
+  expect([...chip.classList]).toEqual(expect.arrayContaining(["h-auto", "min-h-7", "py-1"]));
+  const branchName = within(chip).getByText(branch, { selector: "bdi" });
+  expect([...(branchName.parentElement?.classList ?? [])]).toEqual(
+    expect.arrayContaining(["max-w-[13rem]", "whitespace-normal", "wrap-anywhere", "text-left"]),
+  );
+  expect(chip.querySelector(".truncate, .whitespace-nowrap")).toBeNull();
+});
+
+test("a single-repository chip shows its entire 30-digit key", async () => {
+  const prefix = "a".repeat(29);
+  const key = `${prefix}b`;
+  const id = key.padEnd(64, "0");
+  repositories = [
+    { name: "App", id },
+    { name: "Other", id: `${prefix}c`.padEnd(64, "0") },
+  ];
+  const where = { field: "repository" as const, op: "is" as const, values: [id] };
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
+  const chip = await screen.findByRole("button", { name: `Repository is App, key ${key}` });
+  expectIsolatedRepoKey(chip, "App", key);
+  expect(chip.querySelector(".truncate")).toBeNull();
+});
+
+test.each([390, 1280])("colliding live and removed repository keys in chips and pickers at %i px", async (viewport) => {
+  width = viewport;
+  const name = "a removed repository";
+  const liveKey = "deadbee0";
+  const keys = [liveKey, "deadbee1", "deadbee23456a", "deadbee23456b"];
+  const values = keys.map((key) => key.padEnd(64, "0"));
+  repositories = [{ name, id: liveKey.padEnd(64, "0") }];
+  const where = { field: "repository" as const, op: "is" as const, values };
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
+  await findRow(1);
+  const names = keys.map((key) => `${name}, key ${key}`).join(" or ");
+  const title = `Repository is ${names}`;
+  const chip = button(title);
+  for (const key of keys) expectIsolatedRepoKey(chip, name, key);
+  expect(button(`Remove repository filter ${names}`)).toBeTruthy();
+  fireEvent.click(chip);
+  if (viewport === 390) {
+    const sheet = within(await screen.findByRole("dialog", { name: title }));
+    for (const key of keys) {
+      const checkbox = sheet.getByRole("checkbox", { name: `${name}, key ${key}` });
+      const label = checkbox.closest("label");
+      expect(label).toBeTruthy();
+      if (label) expectIsolatedRepoKey(label, name, key);
+    }
+    fireEvent.click(sheet.getByRole("button", { name: "Close" }));
+  } else {
+    const menu = await screen.findByRole("menu", { name: title });
+    for (const key of keys) {
+      expectIsolatedRepoKey(within(menu).getByRole("menuitemcheckbox", { name: `${name}, key ${key}` }), name, key);
+    }
+    fireEvent.keyDown(menu, { key: "Escape" });
+  }
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Repository" }));
+  const picker = within(await screen.findByRole("form", { name: "Choose a repository" }));
+  expect(picker.getAllByRole("button").map((entry) => entry.textContent)).toEqual([`${name}, key deadbee0`, "Cancel"]);
+});
+
+test("a checked repository keeps its unique key when it disappears from the open phone editor", async () => {
+  width = 390;
+  const live = { name: "App", id: "abcdef10".padEnd(64, "0") };
+  const picked = { name: "Other", id: "abcdef11".padEnd(64, "0") };
+  repositories = [live, picked];
+  const where = { field: "repository" as const, op: "is" as const, values: [live.id] };
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
+  const title = "Repository is App, key abcdef10";
+  fireEvent.click(await screen.findByRole("button", { name: title }));
+  const sheet = within(await screen.findByRole("dialog", { name: title }));
+  fireEvent.click(sheet.getByRole("checkbox", { name: "Other, key abcdef11" }));
+  repositories = [live];
+  await act(() => client.invalidateQueries({ queryKey: ["items"] }));
+  const removed = await sheet.findByRole<HTMLInputElement>("checkbox", { name: "a removed repository, key abcdef11" });
+  expect(removed.checked).toBe(true);
+  expect(sheet.getByRole<HTMLInputElement>("checkbox", { name: "App, key abcdef10" }).checked).toBe(true);
+  fireEvent.click(sheet.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ ...where, values: [live.id, picked.id] }));
+});
+
+test("a rolling window opens with seven days and edits its operator and bounds", async () => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Updated" }));
+  expect((await screen.findByRole<HTMLInputElement>("spinbutton", { name: "Days" })).value).toBe("7");
+  fireEvent.click(button("Add"));
+  await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field: "updated", op: "inLast", days: 7 }));
+  fireEvent.click(button("Updated in the last 7 days"));
+  const days = await screen.findByRole<HTMLInputElement>("spinbutton", { name: "Days" });
+  expect(days.value).toBe("7");
+  fireEvent.click(screen.getByRole("radio", { name: "Not in the last" }));
+  for (const value of ["", "0", "1.5", "3651"]) {
+    fireEvent.change(days, { target: { value } });
+    expect(button("Apply").hasAttribute("disabled")).toBe(true);
+  }
+  fireEvent.change(days, { target: { value: "1" } });
+  fireEvent.click(button("Apply"));
+  await screen.findByRole("button", { name: "Remove Updated not in the last 1 day filter" });
+});
+
+test("a date-only Created filter uses local midnight and prefills the phone editor", async () => {
+  width = 390;
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Created" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Before" }));
+  expect(button("Add").hasAttribute("disabled")).toBe(true);
+  fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-03-19" } });
+  fireEvent.click(button("Add"));
+  const midnight = new Date(2026, 2, 19);
+  await waitFor(() =>
+    expect(requests.at(-1)?.definition.where).toEqual({
+      field: "created",
+      op: "before",
+      at: midnight.toISOString(),
+    }),
+  );
+  fireEvent.click(button(`Created before ${midnight.toLocaleDateString()}`));
+  expect((await screen.findByLabelText<HTMLInputElement>("Date")).value).toBe("2026-03-19");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Before" }).checked).toBe(true);
+  expect(screen.getByLabelText<HTMLInputElement>("Time (optional)").value).toBe("");
+  fireEvent.click(screen.getByRole("radio", { name: "After" }));
+  fireEvent.change(screen.getByLabelText("Time (optional)"), { target: { value: "09:45" } });
+  fireEvent.click(button("Apply"));
+  const time = new Date(2026, 2, 19, 9, 45);
+  await waitFor(() =>
+    expect(requests.at(-1)?.definition.where).toEqual({
+      field: "created",
+      op: "after",
+      at: time.toISOString(),
+    }),
+  );
+  fireEvent.click(
+    button(`Created after ${time.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}`),
+  );
+  expect((await screen.findByLabelText<HTMLInputElement>("Time (optional)")).value).toBe("09:45");
+});
+
+test("reopening Created before on desktop focuses Date and lets Tab reach Time and Apply", async () => {
+  const midnight = new Date(2026, 2, 19);
+  const where = { field: "created", op: "before", at: midnight.toISOString() } as const;
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
+  fireEvent.click(await screen.findByRole("button", { name: `Created before ${midnight.toLocaleDateString()}` }));
+  const form = await screen.findByRole("form");
+  const date = within(form).getByLabelText("Date");
+  const time = within(form).getByLabelText("Time (optional)");
+  const apply = within(form).getByRole("button", { name: "Apply" });
+  await waitFor(() => expect(document.activeElement).toBe(date));
+  // happy-dom leaves native Tab traversal to the browser. Check the focusable controls in DOM order
+  // and dispatch Tab at each one to catch a surrounding menu consuming it.
+  const controls = [...form.querySelectorAll<HTMLElement>("input:not([disabled]), button:not([disabled])")].filter(
+    (control) => !control.hasAttribute("tabindex") || control.tabIndex >= 0,
+  );
+  const fromDate = controls.slice(controls.indexOf(date));
+  expect(fromDate[1]).toBe(time);
+  expect(fromDate.at(-1)).toBe(apply);
+  for (const control of fromDate.slice(0, -1)) expect(fireEvent.keyDown(control, { key: "Tab" })).toBe(true);
+});
+
+test("a missing date and a nonexistent local time mark their respective fields", async () => {
+  vi.stubEnv("TZ", "America/New_York");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Created" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Before" }));
+  const date = screen.getByLabelText("Date");
+  const time = screen.getByLabelText("Time (optional)");
+  fireEvent.change(time, { target: { value: "02:30" } });
+  expect(date.getAttribute("aria-describedby")).toBe(screen.getByText("Pick a date.").id);
+  fireEvent.change(date, { target: { value: "2026-03-08" } });
+  expect(date.hasAttribute("aria-invalid")).toBe(false);
+  expect(time.getAttribute("aria-describedby")).toBe(screen.getByText("This time does not exist on that date.").id);
+  expect(button("Add").hasAttribute("disabled")).toBe(true);
+  fireEvent.change(time, { target: { value: "03:30" } });
+  expect(time.hasAttribute("aria-invalid")).toBe(false);
+  expect(button("Add").hasAttribute("disabled")).toBe(false);
+
+  // Apia skipped this entire date when it moved across the date line.
+  vi.stubEnv("TZ", "Pacific/Apia");
+  fireEvent.change(time, { target: { value: "" } });
+  fireEvent.change(date, { target: { value: "2011-12-30" } });
+  expect(time.hasAttribute("aria-invalid")).toBe(false);
+});
+
+test("a tag view keeps a snoozed row's badge", async () => {
+  items = [{ ...row(1), snoozed: true, list: "snoozed" }];
+  mount();
+  const item = within(await findRow(1));
+  expect(item.getByText("Snoozed")).toBeTruthy();
+  expect(item.getByText("until it changes")).toBeTruthy();
 });
 
 test("add at the menu, change the operator and move focus after removing chips", async () => {
@@ -450,6 +791,21 @@ test("Tag picker uses names, and phone edits are applied together", async () => 
   expect(requests.at(-1)?.definition).toMatchObject({ sort: "created", limit: 20 });
 });
 
+test("Space during chip menu typeahead leaves the filter unchanged", async () => {
+  const { history } = mount();
+  await findRow(1);
+  fireEvent.click(button("Tag is evening"));
+  const menu = within(await screen.findByRole("menu", { name: "Tag is evening" }));
+  const weekend = menu.getByRole("menuitemcheckbox", { name: "weekend" });
+  fireEvent.keyDown(menu.getByRole("menuitemradio", { name: "is" }), { key: "w" });
+  await waitFor(() => expect(document.activeElement).toBe(weekend));
+  fireEvent.keyDown(weekend, { key: " ", code: "Space" });
+  fireEvent.keyUp(weekend, { key: " ", code: "Space" });
+  expect(screen.getByRole("menuitemcheckbox", { name: "weekend" }).getAttribute("aria-checked")).toBe("false");
+  expect(history.location.href).toBe(url);
+  for (const entry of menu.getAllByRole("menuitemcheckbox")) expect(entry.tagName).toBe("DIV");
+});
+
 test("the chip and its menu isolate tag names from the operator and conjunction", async () => {
   const name = "late\u202eevening";
   tags = [{ ...tag, name }, weekend];
@@ -457,6 +813,8 @@ test("the chip and its menu isolate tag names from the operator and conjunction"
   mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
   const chip = await screen.findByRole("button", { name: `Tag is not ${name} or weekend` });
   const value = within(chip).getByText(name, { selector: "bdi" });
+  expect(value.classList.contains("truncate")).toBe(true);
+  expect(value.parentElement?.classList.contains("truncate")).toBe(true);
   expect(value.previousSibling?.textContent).toBe("Tag is not ");
   expect(value.nextSibling?.textContent).toBe(" or ");
   expect(value.nextElementSibling?.tagName).toBe("BDI");
@@ -516,7 +874,12 @@ test.each([400, 404, 500])("handles query response %i", async (error) => {
         ? "No items match these filters."
         : "Could not load items.",
   );
-  expect(requests).toEqual([{ definition }]);
+  if (error === 404) {
+    await waitFor(() => expect(requests).toEqual([{ definition }, candidatesRequest]));
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+    expect(await screen.findByRole("button", { name: "main" })).toBeTruthy();
+  } else expect(requests).toEqual([{ definition }]);
   if (error === 500) {
     status = 200;
     fireEvent.click(button("Retry"));
@@ -558,6 +921,25 @@ async function mountBeforeWake(path = url) {
   await findRow(2);
   nextChangeAt = null;
 }
+
+test("returning to Items after a hidden snooze deadline refreshes its rows", async () => {
+  const where = { all: [definition.where, { field: "snoozed", op: "isNot" } as const] };
+  const awake = { ...allItems, version: 2 as const, where };
+  await mountBeforeWake(`/items#${encodeItemFilters(awake)}`);
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  try {
+    visibility.mockReturnValue("hidden");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    items = [row(3)];
+    vi.setSystemTime(Date.now() + 61_000);
+    visibility.mockReturnValue("visible");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await findRow(3);
+    expect(requests).toEqual([{ definition: awake }, { definition: awake }]);
+  } finally {
+    visibility.mockRestore();
+  }
+});
 
 function holdNextResponse() {
   const base = fetchMock.getMockImplementation();
@@ -677,12 +1059,19 @@ test("a tag deletion drops the rows of a negated filter", async () => {
   await screen.findByText("No items match these filters.");
   expect(button("Tag is not Deleted tag")).toBeTruthy();
   expect(screen.queryByRole("listitem")).toBeNull();
-  expect(requests.at(-1)?.definition.where).toEqual(where);
+  await waitFor(() => expect(requests.at(-1)).toEqual(candidatesRequest));
+  expect(requests[0]?.definition.where).toEqual(where);
 });
 
-test("a refresh after a tag deletion keeps the machine name and project choices", async () => {
-  const where = { all: [definition.where, { field: "machine" as const, op: "is" as const, values: [origin.id] }] };
-  mount(`/items#${encodeItemFilters({ ...allItems, where })}`);
+test("a refresh after a tag deletion keeps candidate names and choices", async () => {
+  const where = {
+    all: [
+      definition.where,
+      { field: "machine" as const, op: "is" as const, values: [origin.id] },
+      { field: "repository" as const, op: "is" as const, values: [repository.id] },
+    ],
+  };
+  mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
   await findRow(1);
   expect(button("Machine is Workshop")).toBeTruthy();
   expect(button("Tag is evening")).toBeTruthy();
@@ -692,9 +1081,16 @@ test("a refresh after a tag deletion keeps the machine name and project choices"
   await screen.findByText("No items match these filters.");
   expect(button("Tag is Deleted tag")).toBeTruthy();
   expect(button("Machine is Workshop")).toBeTruthy();
-  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Project" }));
-  expect(await screen.findByRole("button", { name: "Parcel" })).toBeTruthy();
+  expect(button(`Repository is ${repositoryLabel}`)).toBeTruthy();
+  for (const [field, choice] of [
+    ["Project", "Parcel"],
+    ["Branch", "main"],
+  ] as const) {
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: field }));
+    expect(await screen.findByRole("button", { name: choice })).toBeTruthy();
+    fireEvent.click(button("Cancel"));
+  }
 });
 
 test("Shift+F10 can pin a row that only the Items cache holds", async () => {
@@ -783,12 +1179,14 @@ test("UTF-8 nested filters round-trip and oversized or invalid definitions fail 
     where: { not: { any: [{ field: "text" as const, op: "matches" as const, value: "配達 📦" }] } },
   };
   expect(decodeItemFilters(encodeItemFilters(nested))).toEqual({ definition: nested });
+  const versionTwoDefaults = { ...allItems, version: 2 as const };
+  expect(decodeItemFilters(encodeItemFilters(versionTwoDefaults))).toEqual({ definition: versionTwoDefaults });
   expect(decodeItemFilters(encodeItemFilters(nested, 9))).toEqual({ definition: nested, revision: 9 });
   for (const suffix of ["&", "&revision=0", "&revision=-1", "&revision=1&x", "&revision=9007199254740992"]) {
     expect(decodeItemFilters(encodeItemFilters(nested) + suffix)).toBeNull();
   }
   expect(decodeItemFilters(`filters=${"A".repeat(12_000)}`)).toBeNull();
-  expect(decodeItemFilters(`filters=${btoa('{"version":2}')}`)).toBeNull();
+  expect(decodeItemFilters(`filters=${btoa('{"version":3}')}`)).toBeNull();
 });
 
 test.each([
@@ -1026,9 +1424,14 @@ async function backToUnavailableItems(responseStatus: 404 | 500) {
   status = responseStatus;
   requests.length = 0;
   act(() => history.back());
-  if (responseStatus === 404) await screen.findByText("No items match these filters.");
-  else await screen.findByRole("alert");
-  expect(requests).toEqual([{ definition }]);
+  if (responseStatus === 404) {
+    await screen.findByText("No items match these filters.");
+    await waitFor(() => expect(requests).toEqual([{ definition }, candidatesRequest]));
+  } else {
+    await screen.findByRole("alert");
+    expect(requests).toEqual([{ definition }]);
+  }
+  requests.length = 0;
 }
 
 test("Back waits for a successful refresh before fetching a remembered page", async () => {
@@ -1037,7 +1440,7 @@ test("Back waits for a successful refresh before fetching a remembered page", as
   fireEvent.click(button("Retry"));
   const restored = await findRow(4);
   expect(document.activeElement).toBe(restored);
-  expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+  expect(requests).toEqual([{ definition }, { definition, cursor }]);
 });
 
 test("Back restores the remembered pages, scroll and row when a missing list returns", async () => {
@@ -1046,7 +1449,7 @@ test("Back restores the remembered pages, scroll and row when a missing list ret
   status = 200;
   act(() => window.dispatchEvent(new Event("focus")));
   const restored = await findRow(4);
-  expect(requests).toEqual([{ definition }, { definition }, { definition, cursor }]);
+  expect(requests).toEqual([{ definition }, { definition, cursor }]);
   expect(screen.getByRole("main").scrollTop).toBe(320);
   expect(document.activeElement).toBe(restored);
 });
@@ -1067,7 +1470,7 @@ test.each([
   status = 200;
   act(() => window.dispatchEvent(new Event("focus")));
   await findRow(5);
-  expect(requests).toEqual([{ definition }, { definition }]);
+  expect(requests).toEqual([{ definition }]);
   expect(main.scrollTop).toBe(40);
   expect(document.activeElement).toBe(search);
 });
@@ -1328,7 +1731,7 @@ test("the inbox waits for a stored view and offers the chooser when it is unavai
 });
 
 test("a newer saved inbox view cannot run", async () => {
-  views.push({ ...evening, definition: { version: 2 } });
+  views.push({ ...evening, definition: { version: 3 } });
   localStorage.setItem("recense:inbox-view", evening.key);
   mount("/");
   await screen.findByText("This view needs a newer recense.");
@@ -1387,12 +1790,13 @@ test.each([true, false])(
   "Edit filters focuses the first editable chip or Add filter (editable=%s)",
   async (editable) => {
     const waiting = { field: "waiting", op: "is" } as const;
-    const where = editable ? { all: [waiting, definition.where] } : waiting;
+    const group = { any: [waiting, definition.where] };
+    const where = editable ? { all: [group, waiting] } : group;
     views.push({ ...evening, definition: { ...definition, where } });
     const { history } = mount("/settings#views");
     fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for view “Evening”" }), { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Edit filters…" }));
-    const target = await screen.findByRole("button", { name: editable ? "Tag is evening" : "Add filter" });
+    const target = await screen.findByRole("button", { name: editable ? "Agent waiting is yes" : "Add filter" });
     await waitFor(() => expect(document.activeElement).toBe(target));
     expect(history.location.href).toBe(`/items?items=${evening.key}`);
     expect(history.location.state.itemsFocus).toBeUndefined();
@@ -1655,7 +2059,20 @@ test("a nested deleted tag keeps its condition and can be replaced from its pick
   expect(screen.queryByRole("listitem")).toBeNull();
   act(() => window.dispatchEvent(new Event("focus")));
   await act(() => client.invalidateQueries({ queryKey: ["items"] }));
-  expect(requests).toEqual([]);
+  expect(requests.length).toBeGreaterThan(0);
+  for (const request of requests) expect(request).toEqual(candidatesRequest);
+  const add = button("Add filter");
+  for (const [field, choice] of [
+    ["Branch", "main"],
+    ["Repository", repositoryLabel],
+  ] as const) {
+    fireEvent.keyDown(add, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: field }));
+    expect(await screen.findByRole("button", { name: choice })).toBeTruthy();
+    fireEvent.click(button("Cancel"));
+    // The closing picker restores focus asynchronously. Opening the next one first dismisses it.
+    await waitFor(() => expect(document.activeElement).toBe(add));
+  }
   fireEvent.click(button("Replace tag…"));
   const picker = within(await screen.findByRole("dialog", { name: "Choose a tag" }));
   status = 200;
@@ -1668,7 +2085,7 @@ test("a nested deleted tag keeps its condition and can be replaced from its pick
 
 test.each(["absent", "newer"])("a %s view posts no query and offers visible views in owner order", async (kind) => {
   views = [
-    { ...evening, definition: { version: 2 } },
+    { ...evening, definition: { version: 3 } },
     BUILT_IN_VIEWS[1],
     { ...BUILT_IN_VIEWS[2], hidden: true },
     BUILT_IN_VIEWS[0],
@@ -1715,6 +2132,17 @@ test.each(["Reviews", "Evening"])("the %s view menu duplicates the stored defini
     name: `${name} copy`,
     definition: saved ? definition : BUILT_IN_VIEWS[1].definition,
   });
+});
+
+test("duplicating a saved view uses the repository keys for the stored filters", async () => {
+  const keys = ["deadbee0", "deadbee1"];
+  const where = { field: "repository" as const, op: "is" as const, values: keys.map((key) => key.padEnd(64, "0")) };
+  views.push({ ...evening, definition: { ...allItems, version: 2, where } });
+  mount(`${eveningUrl}#${encodeItemFilters(definition, 1)}`);
+  const menu = await headingMenu("Evening");
+  fireEvent.click(menu.getByRole("menuitem", { name: "Duplicate view…" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Duplicate view" });
+  for (const key of keys) expectIsolatedRepoKey(dialog, "a removed repository", key);
 });
 
 test("a hidden view opens by link and its menu shows, renames and deletes it", async () => {
@@ -1977,7 +2405,7 @@ test.each(["deleted", "newer", "missing on reload"])(
     if (!absentOnLoad) {
       await changeLimit(20);
       views = [...BUILT_IN_VIEWS];
-      if (kind === "newer") views.push({ ...evening, revision: 2, definition: { version: 2 } });
+      if (kind === "newer") views.push({ ...evening, revision: 2, definition: { version: 3 } });
       await act(() => client.invalidateQueries({ queryKey: ["views"] }));
     }
     await screen.findByText(kind === "newer" ? "This view needs a newer recense." : "This view is unavailable.");
@@ -2110,7 +2538,7 @@ test("a delayed create keeps a copy already renamed on another device", async ()
 
 test.each([1280, 390])("Choose another view omits the current newer inbox view at %i px", async (pixels) => {
   width = pixels;
-  views.push({ ...evening, definition: { version: 2 } });
+  views.push({ ...evening, definition: { version: 3 } });
   localStorage.setItem("recense:inbox-view", evening.key);
   mount("/");
   await screen.findByText("This view needs a newer recense.");
@@ -2149,7 +2577,7 @@ test("a missing view in the loaded inbox list stays unavailable after a failed r
 test.each(["newer", "runnable"])(
   "the first query after a %s inbox definition changes uses the current search",
   async (initial) => {
-    views.push(initial === "newer" ? { ...evening, definition: { version: 2 } } : evening);
+    views.push(initial === "newer" ? { ...evening, definition: { version: 3 } } : evening);
     localStorage.setItem("recense:inbox-view", evening.key);
     mount("/");
     if (initial === "newer") await screen.findByText("This view needs a newer recense.");

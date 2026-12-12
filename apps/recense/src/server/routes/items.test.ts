@@ -9,6 +9,7 @@ import {
   type ItemQueryRequest,
   ItemQueryResult,
   LIMITS,
+  requiredItemQueryVersion,
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -69,7 +70,7 @@ const condition = (field: "tag" | "group" | "machine" | "project", ...values: st
   op: "is",
   values,
 });
-const withFilter = (where: ItemQueryNode) => ({ ...all, where });
+const withFilter = (where: ItemQueryNode) => ({ ...all, version: requiredItemQueryVersion(where), where });
 
 async function tag(name: string, ownerId = f.ownerId) {
   const id = randomUUID();
@@ -231,6 +232,127 @@ test("a stored direct-mode waiter affects Reviews until expiry and schedules a r
   expect((await list(idle)).total).toBe(2);
 });
 
+test("waiting membership and total are evaluated before a five-item limit", async () => {
+  const rows = Array.from({ length: 10 }, (_, updatedAt) => row({ updatedAt }));
+  await seed(rows);
+  const waiting = rows.slice(0, 6);
+  await f.db.query((q) =>
+    q.insert(t.agentWaiters).values(
+      waiting.map(({ id }) => ({
+        ownerId: f.ownerId,
+        reviewId: id,
+        expiresAt: f.deps.now() + 60_000,
+      })),
+    ),
+  );
+  const definition = withFilter({ field: "waiting", op: "is" });
+  expect((await list(definition)).total).toBe(6);
+  const limited = await list({ ...definition, limit: 5 });
+  expect(ids(limited)).toEqual(
+    waiting
+      .slice(1)
+      .reverse()
+      .map(({ id }) => id),
+  );
+  expect(limited.total).toBe(5);
+  expect(limited.items.every((item) => item.agentWaiting)).toBe(true);
+});
+
+test("a hidden evening item returns at its snooze end", async () => {
+  const now = f.deps.now();
+  const wake = now + 3000;
+  const asleep = row({ snoozedAt: now, snoozedUntil: wake });
+  const indefinite = row({ snoozedAt: now });
+  await seed([asleep, indefinite]);
+  const evening = await tag("evening");
+  await f.db.query((q) =>
+    q.insert(t.itemTags).values(
+      [asleep, indefinite].map(({ id }) => ({
+        ownerId: f.ownerId,
+        itemId: id,
+        tagId: evening,
+        addedBy: "reviewer" as const,
+      })),
+    ),
+  );
+  const definition = withFilter({ all: [condition("tag", evening), { field: "snoozed", op: "isNot" }] });
+  expect(await list(definition)).toMatchObject({ items: [], nextChangeAt: new Date(wake).toISOString() });
+  expect(await list(withFilter({ not: { any: [{ field: "snoozed", op: "is" }] } }))).toMatchObject({
+    nextChangeAt: new Date(wake).toISOString(),
+  });
+  f.advance(wake - now);
+  expect(await list(definition)).toMatchObject({ items: [{ id: asleep.id, snoozed: false }], nextChangeAt: null });
+});
+
+test("a seven-day window drops the item at the exact boundary and its complement gains it", async () => {
+  const now = f.deps.now();
+  const item = row({ updatedAt: now - 7 * 86_400_000 + 1, project: "Parcel" });
+  await seed([item]);
+  const query = (op: "inLast" | "notInLast") =>
+    list(
+      withFilter({
+        all: [condition("project", "Parcel"), { any: [{ field: "updated", op, days: 7 }] }],
+      }),
+    );
+  const nextChangeAt = new Date(now + 1).toISOString();
+  expect(await query("inLast")).toMatchObject({ items: [{ id: item.id }], nextChangeAt });
+  expect(await query("notInLast")).toMatchObject({ items: [], nextChangeAt });
+  f.advance(1);
+  expect(ids(await query("inLast"))).toEqual([]);
+  expect(ids(await query("notInLast"))).toEqual([item.id]);
+});
+
+test("an approval in Done and a retired review match their distinct stored states", async () => {
+  const approved = row({ state: "approved", approvedAt: f.deps.now() - 7 * 86_400_000 });
+  const retired = row({ state: "settled" });
+  await seed([approved, retired]);
+  expect(await list(withFilter({ field: "state", op: "is", values: ["approved"] }))).toMatchObject({
+    items: [{ id: approved.id, list: "done" }],
+  });
+  expect(ids(await list(withFilter({ field: "state", op: "is", values: ["settled"] })))).toEqual([retired.id]);
+  expect(ids(await list(withFilter({ field: "state", op: "isNot", values: ["approved", "settled"] })))).toEqual([
+    f.reviewId,
+  ]);
+});
+
+test("pin, branch, repository and creation filters use the owner's candidates", async () => {
+  const now = f.deps.now();
+  const recent = now - 1000;
+  const repo = (char: string, ownerId = f.ownerId) => ({
+    id: randomUUID(),
+    ownerId,
+    key: char.repeat(64),
+    name: "Parcel",
+  });
+  const first = repo("b");
+  const second = repo("a");
+  const foreign = repo("c", f.otherOwnerId);
+  await f.db.query((q) => q.insert(t.repos).values([first, second, foreign]));
+  const pinned = row({ branch: "topic", repoId: first.id, createdAt: recent });
+  const older = row({ branch: "main", repoId: second.id, createdAt: now - 8 * 86_400_000 });
+  await seed([pinned, older, row({ branch: "other", repoId: foreign.id, ownerId: f.otherOwnerId })]);
+  await f.db.query((q) => q.insert(t.reviewPins).values({ ownerId: f.ownerId, reviewId: pinned.id }));
+  const page = await list(withFilter({ field: "pinned", op: "is" }));
+  expect(ids(page)).toEqual([pinned.id]);
+  expect(page.branches).toEqual(["main", "topic"]);
+  expect(page.repositories).toEqual([second, first].map(({ key, name }) => ({ id: key, name })));
+  for (const where of [
+    { field: "pinned", op: "is" },
+    { field: "branch", op: "is", values: ["topic", "absent"] },
+    { field: "repository", op: "is", values: [first.key, foreign.key] },
+  ] satisfies ItemQueryNode[]) {
+    expect(ids(await list(withFilter(where)))).toEqual([pinned.id]);
+    expect(ids(await list(withFilter({ ...where, op: "isNot" }))).sort()).toEqual([older.id, f.reviewId].sort());
+  }
+  const created = (node: ItemQueryNode) =>
+    list(withFilter({ all: [{ field: "repository", op: "is", values: [first.key, second.key] }, node] }));
+  const at = new Date(recent).toISOString();
+  expect(ids(await created({ field: "created", op: "before", at }))).toEqual([older.id]);
+  expect(ids(await created({ field: "created", op: "after", at }))).toEqual([pinned.id]);
+  expect(ids(await created({ field: "created", op: "inLast", days: 7 }))).toEqual([pinned.id]);
+  expect(ids(await created({ field: "created", op: "notInLast", days: 7 }))).toEqual([older.id]);
+});
+
 test("another owner's live and stored waits leave waiting membership, total and next change alone", async () => {
   const waiting = withFilter({ field: "waiting", op: "is" });
   const idle = withFilter({ field: "waiting", op: "isNot" });
@@ -377,8 +499,9 @@ test("the routes require a reviewer session before looking up ids and list both 
 test("refuses malformed cursors, unknown syntax, excessive trees and oversized bodies", async () => {
   const node = condition("project", "Demo");
   for (const definition of [
-    { ...all, version: 2 },
-    { ...all, where: { ...node, field: "branch" } },
+    { ...all, version: 3 },
+    { ...all, where: { field: "pinned", op: "is" } },
+    { ...all, where: { ...node, field: "unknown" } },
     { ...all, where: { ...node, op: "equal" } },
     withFilter({ not: { not: { not: { not: node } } } }),
     withFilter({ not: { all: Array(31).fill(node) } }),

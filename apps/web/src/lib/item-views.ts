@@ -1,14 +1,41 @@
 import { createItemFilter, type InboxItem, type ItemQueryNode } from "@recense/contract";
 
-export function matchesItemQuery(item: InboxItem, node?: ItemQueryNode): boolean {
+export function matchesItemQuery(item: InboxItem, node?: ItemQueryNode, now = Date.now()): boolean {
   if (!node) return true;
-  if ("all" in node) return node.all.every((child) => matchesItemQuery(item, child));
-  if ("any" in node) return node.any.some((child) => matchesItemQuery(item, child));
-  if ("not" in node) return !matchesItemQuery(item, node.not);
+  if ("all" in node) return node.all.every((child) => matchesItemQuery(item, child, now));
+  if ("any" in node) return node.any.some((child) => matchesItemQuery(item, child, now));
+  if ("not" in node) return !matchesItemQuery(item, node.not, now);
   if (node.field === "text") return createItemFilter(node.value)(item);
 
   let matches: boolean;
   switch (node.field) {
+    case "state":
+      matches = node.values.includes(item.state);
+      break;
+    case "snoozed":
+      matches =
+        item.state === "open" && item.snoozed && (item.snoozedUntil === null || Date.parse(item.snoozedUntil) > now);
+      break;
+    case "pinned":
+      matches = item.pinnedAt !== null;
+      break;
+    case "branch":
+      matches = item.branch !== null && node.values.includes(item.branch);
+      break;
+    case "repository":
+      matches = item.repo !== null && node.values.includes(item.repo);
+      break;
+    case "created":
+    case "updated": {
+      // Built-in views use inbox rows, which carry only the update time.
+      const time = Date.parse(item.updatedAt);
+      if ("days" in node) {
+        const cutoff = now - node.days * 86_400_000;
+        return node.op === "inLast" ? time > cutoff : time <= cutoff;
+      }
+      const at = Date.parse(node.at);
+      return node.op === "before" ? time < at : time >= at;
+    }
     case "waiting":
       matches = item.agentWaiting;
       break;

@@ -16,6 +16,7 @@ test("the built-in views have stable keys in display order and valid definitions
   expect(BUILT_IN_VIEWS.map((view) => view.key)).toEqual(["all", "reviews", "pubs"]);
   for (const view of BUILT_IN_VIEWS) {
     expect(view.key).toMatch(/^[a-z]+$/);
+    expect(view.definition.version).toBe(1);
     expect(ItemView.parse(view)).toEqual(view);
   }
 });
@@ -29,16 +30,18 @@ test("view names normalize whitespace and NFC, support printable symbols and cou
   expect(ViewName.safeParse("📦".repeat(61)).error?.issues[0]?.message).toBe("Use at most 60 characters.");
 });
 
-test("only version 1 runs and newer definitions retain unknown fields within the byte cap", () => {
+test("versions 1 and 2 run and newer definitions retain unknown fields within the byte cap", () => {
   const definition = BUILT_IN_VIEWS[1].definition;
   expect(isRunnableDefinition(ItemViewDefinition.parse(definition))).toBe(true);
-  const future = { version: 2, filter: "📦" };
+  expect(isRunnableDefinition(ItemViewDefinition.parse({ ...definition, version: 2 }))).toBe(true);
+  const future = { version: 3, filter: "📦" };
   const bytes = new TextEncoder().encode(JSON.stringify(future)).byteLength;
   future.filter += "x".repeat(LIMITS.itemQueryBytes - bytes);
   expect(ItemViewDefinition.parse(future)).toEqual(future);
   expect(isRunnableDefinition(future)).toBe(false);
   for (const invalid of [
     { version: 1 },
+    { version: 2 },
     { ...definition, filter: {} },
     { version: 1.5 },
     { ...future, filter: `${future.filter}a` },
@@ -60,7 +63,7 @@ test("updates require a change and require a revision for a definition", () => {
     { definition, name: "New" },
     { definition, revision: 0 },
     { name: "New", search: "X" },
-    { definition: { version: 2 }, revision: 1 },
+    { definition: { version: 3 }, revision: 1 },
   ]) {
     expect(UpdateItemViewRequest.safeParse(invalid).success).toBe(false);
   }

@@ -1,5 +1,6 @@
 import type { ItemQueryDefinition, TagIdentity } from "@recense/contract";
 import type { HistoryState } from "@tanstack/react-router";
+import { withConditions } from "./item-filters.ts";
 
 export const allItems: ItemQueryDefinition = { version: 1, sort: "updated", limit: null };
 
@@ -14,7 +15,7 @@ export function validateItemsSearch(input: Record<string, unknown>): ItemsSearch
 }
 
 export function encodeItemFilters({ version, where, sort, limit }: ItemQueryDefinition, revision?: number) {
-  if (revision === undefined && !where && sort === "updated" && limit === null) return "";
+  if (version === 1 && revision === undefined && !where && sort === "updated" && limit === null) return "";
   const bytes = new TextEncoder().encode(JSON.stringify({ version, where, sort, limit }));
   return `filters=${btoa(String.fromCharCode(...bytes))
     .replaceAll("+", "-")
@@ -25,7 +26,7 @@ export function encodeItemFilters({ version, where, sort, limit }: ItemQueryDefi
 function itemsTagDestination(tagId: string) {
   return {
     to: "/items" as const,
-    hash: encodeItemFilters({ ...allItems, where: { field: "tag", op: "is", values: [tagId] } }),
+    hash: encodeItemFilters(withConditions(allItems, [{ field: "tag", op: "is", values: [tagId] }])),
   };
 }
 

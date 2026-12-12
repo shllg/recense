@@ -3259,7 +3259,7 @@ stream and that review's stream.
 ### Item query
 
 `POST /api/v1/items/query` takes `{ definition, search?, cursor? }`. The definition
-is `{ version: 1, where?, sort: "updated" | "created", limit: number | null }`.
+is `{ version: 1 | 2, where?, sort: "updated" | "created", limit: number | null }`.
 Omitting `where` selects every candidate. A numeric limit is an integer from 1 through
 10,000. Use null to keep all matches.
 
@@ -3274,6 +3274,17 @@ objects reject unknown keys.
 | `tag`, `group`, `machine` | `is`, `isNot` | `values` of tag, group or origin machine UUIDs |
 | `project` | `is`, `isNot` | `values` of exact project names, 1–200 characters each |
 | `text` | `matches` | one string in `value` |
+| `state` | `is`, `isNot` | `values` of `open`, `approved` or `settled` |
+| `snoozed` | `is`, `isNot` | None |
+| `pinned` | `is`, `isNot` | None |
+| `branch` | `is`, `isNot` | `values` of exact branch names, 1–4096 characters each |
+| `repository` | `is`, `isNot` | `values` of SHA-256 repo keys |
+| `updated`, `created` | `inLast`, `notInLast` | integer `days` from 1 through 3650 |
+| `updated`, `created` | `before`, `after` | UTC instant in `at` as `YYYY-MM-DDTHH:MM:SS.sssZ`, with exactly three fractional digits and a literal `Z`. Any other form, including a missing fraction or a numeric offset, returns `400 invalid_request`. |
+
+A definition that uses `state`, `snoozed`, `pinned`, `branch`, `repository`, `updated` or
+`created` anywhere in its filter tree requires version 2. Sending it as version 1 returns
+`400 invalid_request`. Definitions using only older fields can use either version.
 
 For example, `{"field":"kind","op":"is","values":["publish"]}` selects pubs. With
 `is`, several values match any of them. With `isNot`, an item must carry none of
@@ -3286,13 +3297,31 @@ branch, machine name or project.
 grace period after a live wait. The condition applies before sorting, limiting and
 counting `total`.
 
+`state` matches the stored review state. An approved review in the inbox's Done
+section still matches `approved`. Retired reviews have state `settled`.
+
+`snoozed is` matches an open item whose snooze is in effect at the server's clock.
+
+`pinned is` matches an item with a pin row.
+
+`branch` matches the review's branch exactly. An item without a branch never matches `is`.
+
+`repository` matches the repo key in the item's `repo` field.
+
+`updated` and `created` compare the item's update or creation time. `inLast` keeps
+times strictly later than server time minus `days` × 24 hours. An item exactly that
+old drops out. `notInLast` selects the complement. `before` matches times strictly
+earlier than `at` and `after` matches times at or later than `at`. The browser
+converts a date without a time to the start of that day in its local time zone.
+
 The server applies the following steps in order.
 
 1. Select the owner's unbinned reviews and pubs, excluding moved local copies.
    Candidates include older done items, approvals, snoozes, pins and group members.
 2. Resolve every referenced tag and group against the owner, and each machine
    against candidate origins. Any missing, deleted or foreign id returns `404 not_found`,
-   including ids inside `not` or `isNot`.
+   including ids inside `not` or `isNot`. Branch names and repository keys are
+   compared directly and never cause a 404.
 3. Evaluate the tree, including every Text matches condition.
 4. Sort by last update or creation time, newest first, then by id ascending.
 5. Keep the first `limit` matches when a limit is set.
@@ -3303,7 +3332,8 @@ The server applies the following steps in order.
    its sort time and id. A malformed cursor returns `400 invalid_request`.
 
 The response is `{ items: InboxItem[], total, nextCursor, nextChangeAt, serverTime,
-machines: [{ id, name }], projects: string[] }`. Each item appears once. `total`
+machines: [{ id, name }], projects: string[], branches: string[], repositories: [{ id, name }] }`.
+Each item appears once. `total`
 counts all matches after the limit and search, before paging. The final page has
 `nextCursor: null`. `nextChangeAt` gives the earliest future snooze end or active
 approval expiry across all matching pages. If any page lists an active ungrouped
@@ -3311,9 +3341,14 @@ approval, this also includes the earliest snooze end among the owner's ungrouped
 open inbox items, even one outside the result. A waking item can take an approval's
 place. For a definition with a `waiting` condition, the earliest stored waiter expiry
 among the candidates also counts, even if the item is currently excluded.
+Every rolling window contributes the earliest future time any candidate crosses its
+boundary. With a `snoozed` condition, the earliest future snooze end among open,
+sleeping candidates also counts, including items the view currently hides.
 When none of these times is scheduled, `nextChangeAt` is null.
 Timestamps use ISO 8601 UTC. `serverTime` supplies the clock for scheduling a refresh.
 Machines and projects are distinct choices from all candidates, ordered by name.
+Branches are the sorted, distinct non-null branches from those candidates.
+Repositories are their distinct repos, ordered by name and then by repo key (`id`).
 
 The compact JSON definition can use up to 8192 UTF-8 bytes, four node levels (a root
 condition is level one), and 32 nodes including groups, conditions and every child
@@ -3389,10 +3424,10 @@ A name matching another saved view or a built-in name under Unicode case folding
 `409 invalid_state` with "A view with this name exists." Creating a 51st saved view gives
 `409 invalid_state` with "You can save at most 50 views. Delete one first."
 
-Create and update accept the version 1 definition and limits described in Item query. Request
+Create and update accept the definitions and limits described in Item query. Request
 objects reject unknown fields, including temporary search. Invalid requests give `400 invalid_request`,
 and bodies over 16 KiB give `413 too_large`. Adding filter fields raises the definition version.
-Version 1 runs. A stored higher version lists as `{ version: n }`. Clients show that the view
+Versions 1 and 2 run. A stored version of 3 or higher lists as `{ version: n }`. Clients show that the view
 needs a newer recense and never run its definition.
 
 Every successful write emits one `views` event with an empty payload on the owner's stream after commit.
@@ -3623,6 +3658,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `itemQueryDepth` | 4 node levels per definition |
 | `itemQueryNodes` | 32 nodes per definition |
 | `itemQueryValues` | 32 distinct values per condition |
+| `itemQueryDays` | 3650 days per rolling window |
 | `itemQueryPage` | 100 items per response page |
 | `itemQueryMaxItems` | 10000 items for a numeric definition limit |
 | `itemQueryRequestBytes` | 16384 bytes per item query, agent tag change, view create or update, or view preferences request |
