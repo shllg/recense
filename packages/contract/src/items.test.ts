@@ -4,7 +4,7 @@ import { LIMITS } from "./limits.ts";
 
 const definition = { version: 1, sort: "updated", limit: null } as const;
 const pub = { field: "kind", op: "is", values: ["publish"] } satisfies ItemQueryNode;
-const withNode = (where: unknown) => ({ ...definition, where });
+const withNode = (where: unknown, version: 1 | 2 = 1) => ({ ...definition, version, where });
 
 test("valid definitions and temporary searches trim their text independently", () => {
   const request = ItemQueryRequest.parse({
@@ -20,7 +20,7 @@ test("valid definitions and temporary searches trim their text independently", (
 
 test("rejects unknown syntax and invalid operands", () => {
   for (const invalid of [
-    { ...definition, version: 2 },
+    { ...definition, version: 3 },
     { ...definition, search: "x" },
     { ...definition, limit: 10001 },
     { ...definition, sort: "title" },
@@ -47,6 +47,71 @@ test("rejects unknown syntax and invalid operands", () => {
 test.each(["is", "isNot"])("waiting accepts %s with no operand", (op) => {
   const definition = withNode({ field: "waiting", op });
   expect(ItemQueryDefinition.parse(definition)).toEqual(definition);
+});
+
+test("the newest field anywhere in the tree determines its minimum version", () => {
+  const nested = (node: ItemQueryNode) => ({ all: [pub, { not: { any: [pub, node] } }] });
+  const old = nested({ field: "waiting", op: "is" });
+  const current = nested({ field: "updated", op: "inLast", days: 7 });
+  expect(ItemQueryDefinition.parse(withNode(old, 1)).version).toBe(1);
+  expect(ItemQueryDefinition.parse(withNode(old, 2)).version).toBe(2);
+  expect(ItemQueryDefinition.safeParse(withNode(current, 1)).success).toBe(false);
+  expect(ItemQueryDefinition.parse(withNode(current, 2)).version).toBe(2);
+});
+
+test.each(["is", "isNot"])("lifecycle and repository filters accept %s", (op) => {
+  for (const where of [
+    { field: "state", op, values: ["open", "approved", "settled"] },
+    { field: "snoozed", op },
+    { field: "pinned", op },
+    { field: "branch", op, values: ["main", "release"] },
+    { field: "repository", op, values: ["a".repeat(64)] },
+  ]) {
+    expect(ItemQueryDefinition.safeParse(withNode(where, 1)).success).toBe(false);
+    expect(ItemQueryDefinition.parse(withNode(where, 2)).where).toEqual(where);
+  }
+});
+
+test.each(["updated", "created"])("%s accepts only the operand for its time operator", (field) => {
+  const at = "2026-02-01T12:00:00.123Z";
+  for (const op of ["inLast", "notInLast"]) {
+    for (const days of [1, 3650]) {
+      const where = { field, op, days };
+      expect(ItemQueryDefinition.safeParse(withNode(where, 1)).success).toBe(false);
+      expect(ItemQueryDefinition.parse(withNode(where, 2)).where).toEqual(where);
+    }
+    for (const operand of [{}, { days: 0 }, { days: 3651 }, { days: 1.5 }, { days: 1, at }, { at }])
+      expect(ItemQueryDefinition.safeParse(withNode({ field, op, ...operand }, 2)).success).toBe(false);
+  }
+  for (const op of ["before", "after"]) {
+    expect(ItemQueryDefinition.parse(withNode({ field, op, at }, 2)).where).toEqual({ field, op, at });
+    for (const operand of [
+      {},
+      { at: "today" },
+      { at: "2026-02-01T12:00:00.123+01:00" },
+      { at: "2026-02-01T12:00:00.1235Z" },
+      { at: "2026-02-01T12:00:00.12Z" },
+      { at: "2026-02-01T12:00:00Z" },
+      { days: 1 },
+      { at, days: 1 },
+    ])
+      expect(ItemQueryDefinition.safeParse(withNode({ field, op, ...operand }, 2)).success).toBe(false);
+  }
+});
+
+test("new fields reject extra keys and invalid values", () => {
+  for (const where of [
+    { field: "pinned", op: "is", values: [] },
+    { field: "snoozed", op: "isNot", extra: false },
+    { field: "state", op: "is", values: [] },
+    { field: "repository", op: "is", values: ["Parcel"] },
+    { field: "branch", op: "is" },
+    { field: "branch", op: "is", values: [""] },
+    { field: "branch", op: "is", values: [null] },
+    { field: "branch", op: "is", values: ["a".repeat(LIMITS.pathChars + 1)] },
+    { field: "branch", op: "is", values: Array.from({ length: LIMITS.itemQueryValues + 1 }, (_, i) => String(i)) },
+  ])
+    expect(ItemQueryDefinition.safeParse(withNode(where, 2)).success).toBe(false);
 });
 
 test("measures the compact UTF-8 bytes before trimming text", () => {

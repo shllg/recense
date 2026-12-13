@@ -13,7 +13,10 @@ export const itemsQuery = (definition: ItemQueryDefinition, search?: string) =>
         result = await post("/api/v1/items/query", { definition, search, cursor }, ItemQueryResult, signal);
       } catch (error) {
         if (error instanceof ApiError && error.status === 404 && error.code === "not_found") {
-          const previous = client.getQueryData<InfiniteData<Pick<ItemQueryResult, "machines" | "projects">>>(queryKey);
+          const previous =
+            client.getQueryData<
+              InfiniteData<Pick<ItemQueryResult, "machines" | "projects" | "branches" | "repositories">>
+            >(queryKey);
           const first = previous?.pages[0];
           return {
             missing: true,
@@ -23,6 +26,8 @@ export const itemsQuery = (definition: ItemQueryDefinition, search?: string) =>
             wakeAt: null,
             machines: first?.machines ?? [],
             projects: first?.projects ?? [],
+            branches: first?.branches ?? [],
+            repositories: first?.repositories ?? [],
           };
         }
         throw error;

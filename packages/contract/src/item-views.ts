@@ -16,13 +16,13 @@ export type ViewName = z.infer<typeof ViewName>;
 export const NewerItemDefinition = z
   .unknown()
   .refine(fitsItemQueryByteLimit)
-  .pipe(z.looseObject({ version: z.int().min(2) }));
+  .pipe(z.looseObject({ version: z.int().min(3) }));
 export type NewerItemDefinition = z.infer<typeof NewerItemDefinition>;
 export const ItemViewDefinition = z.union([ItemQueryDefinition, NewerItemDefinition]);
 export type ItemViewDefinition = z.infer<typeof ItemViewDefinition>;
 
 export function isRunnableDefinition(definition: ItemViewDefinition): definition is ItemQueryDefinition {
-  return definition.version === 1;
+  return definition.version === 1 || definition.version === 2;
 }
 
 const revision = z.int().min(1);

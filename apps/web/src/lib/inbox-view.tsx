@@ -152,7 +152,7 @@ export function useSavedInboxItems(view: ItemView | undefined, search?: string) 
   const pages = definition && !missingTag ? query.data?.pages : undefined;
   const missing = pages?.some((page) => page.missing);
   const rows = !missing && pages ? pages.flatMap((page) => page.items) : [];
-  useWakeTimer([pages?.[0]?.wakeAt], refreshOnWake);
+  useWakeTimer([pages?.[0]?.wakeAt], refreshOnWake, "query");
   const partialTotal = !missing && pages?.at(-1)?.nextCursor ? pages[0]?.total : undefined;
   return {
     rows,

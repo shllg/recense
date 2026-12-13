@@ -3,6 +3,7 @@ import { hashKey } from "@tanstack/react-query";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { useRef, useState } from "react";
 import {
+  choiceText,
   conditions,
   type EditableField,
   editableFields,
@@ -11,6 +12,8 @@ import {
   filterLabel,
   filterValues,
   type ItemCondition,
+  isTimeField,
+  isYesNoField,
   pickerChoices,
   toggleValue,
   valueCondition,
@@ -24,7 +27,8 @@ import { AnchoredMenu, Menu, type MenuItem } from "../ui/Menu.tsx";
 import type { MenuOrigin } from "../ui/menu-origin.ts";
 import { useToast } from "../ui/Toast.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
-import { ConditionPanel, FilterPanel, operators, type PanelAnchor, SortPanel } from "./FilterPanel.tsx";
+import { ChoiceName } from "./ChoiceName.tsx";
+import { ConditionPanel, FilterPanel, operators, type PanelAnchor, SortPanel, yesNo } from "./FilterPanel.tsx";
 import { describeLabel } from "./filter-label.tsx";
 
 function anchor(opener: HTMLButtonElement, origin?: MenuOrigin): PanelAnchor {
@@ -95,13 +99,28 @@ export function ItemFilters({
     void change(next);
   };
   const editNode = panel?.kind === "edit" ? nodes[panel.index] : undefined;
-  const editCondition = editNode && "field" in editNode && editNode.field !== "waiting" ? editNode : undefined;
+  const editCondition = editNode && "field" in editNode ? editNode : undefined;
   const field = panel?.kind === "add" ? panel.field : editCondition?.field;
   const update = (node: ItemCondition) =>
     panel?.kind === "edit" ? replace(panel.index, node) : withConditions(definition, [...nodes, node]);
 
   function chipMenu(node: ItemQueryNode, index: number): MenuItem[] {
     const removeItem = { label: "Remove filter", onSelect: () => void remove(index) };
+    if ("field" in node && isYesNoField(node.field)) {
+      const { field } = node;
+      return [
+        {
+          radioGroup: {
+            label: fieldLabels[field],
+            value: node.op,
+            items: yesNo,
+            onValueChange: (value) => apply(replace(index, { field, op: value === "isNot" ? value : "is" })),
+          },
+        },
+        { separator: true },
+        removeItem,
+      ];
+    }
     if (!("values" in node)) return [removeItem];
     const select = (op: "is" | "isNot", values: string[]) => replace(index, valueCondition(node.field, op, values));
     return [
@@ -114,14 +133,16 @@ export function ItemFilters({
         },
       },
       { heading: `Choose a ${node.field}` },
-      ...pickerChoices(node.field, node.values, choices).map(({ id, name }) => {
+      ...pickerChoices(node.field, node.values, choices).map(({ id, name, key }) => {
         const toggled = toggleValue(node.values, id);
+        const label = choiceText(name, key);
         return {
-          label: name,
+          label,
           asChild: true,
           children: (
-            <div>
-              <bdi className="min-w-0 truncate">{name}</bdi>
+            // biome-ignore lint/a11y/useAriaPropsSupportedByRole: The menu supplies the menuitemcheckbox role to its slotted child.
+            <div aria-label={label}>
+              <ChoiceName name={name} repoKey={key} compact />
             </div>
           ),
           checked: node.values.some((value) => value === id),
@@ -143,26 +164,36 @@ export function ItemFilters({
           <div className="flex min-w-0 max-w-[calc(100%+0.75rem)] items-center gap-2 overflow-x-auto px-1.5 py-1 -mx-1.5 md:contents">
             {nodes.map((node, index) => {
               const parts = filterLabel(node, choices);
-              const label = describeLabel(parts);
+              const hasRepositoryKey = parts.some((part) => typeof part !== "string" && part.key);
+              const label = hasRepositoryKey ? describeLabel(parts) : describeLabel(parts, true);
               const removeLabel = describeLabel(
-                "field" in node && node.field !== "waiting"
+                "values" in node || ("field" in node && node.field === "text")
                   ? [`Remove ${node.field} filter `, ...filterValues(node, choices)]
                   : ["Remove ", ...parts, " filter"],
               );
-              const form = phone || ("field" in node && node.field === "text");
+              const form = phone || ("field" in node && (node.field === "text" || isTimeField(node.field)));
               const chip = (
                 <Button
                   size="sm"
                   variant="ghost"
                   iconRight={ChevronDown}
+                  className={hasRepositoryKey ? "h-auto min-h-7 py-1" : undefined}
                   data-item-chip={index}
-                  data-editable-condition={("field" in node && node.field !== "waiting") || undefined}
+                  data-editable-condition={"field" in node || undefined}
                   aria-label={label.text}
                   aria-haspopup={form ? "dialog" : "menu"}
                   aria-expanded={!!panel && "index" in panel && panel.index === index}
                   onClick={(event) => setPanel({ kind: form ? "edit" : "menu", index, ...anchor(event.currentTarget) })}
                 >
-                  <span className="max-w-[13rem] truncate">{label.content}</span>
+                  <span
+                    className={
+                      hasRepositoryKey
+                        ? "max-w-[13rem] whitespace-normal wrap-anywhere text-left"
+                        : "max-w-[13rem] truncate"
+                    }
+                  >
+                    {label.content}
+                  </span>
                 </Button>
               );
               return (
@@ -183,7 +214,7 @@ export function ItemFilters({
                       returnFocus={() => panel.opener}
                     />
                   )}
-                  <Tooltip content={removeLabel.content}>
+                  <Tooltip content={<span className="[&_[translate=no]]:text-fg-inverse">{removeLabel.content}</span>}>
                     <IconButton
                       size="sm"
                       label={removeLabel.text}
@@ -272,8 +303,8 @@ export function ItemFilters({
           title={
             editNode
               ? describeLabel(filterLabel(editNode, choices))
-              : field === "text"
-                ? fieldLabels.text
+              : field === "text" || isTimeField(field) || isYesNoField(field)
+                ? fieldLabels[field]
                 : `Choose a ${field}`
           }
           apply={(node) => apply(update(node))}

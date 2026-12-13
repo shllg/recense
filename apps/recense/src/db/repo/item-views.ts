@@ -21,7 +21,7 @@ function savedView(row: typeof itemViews.$inferSelect, hidden: boolean): ItemVie
     hidden,
     revision: row.revision,
     definition:
-      row.definitionVersion === 1
+      row.definitionVersion === 1 || row.definitionVersion === 2
         ? ItemQueryDefinition.parse(JSON.parse(row.definition))
         : { version: row.definitionVersion },
   };
