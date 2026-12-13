@@ -47,8 +47,8 @@ export function useItemPagination(
     if (reason === "focus" && cached && !shouldRefreshOnFocus(client, cached.queryHash)) return;
     const refetchPages = () => client.refetchQueries(activeList, { cancelRefetch: false });
     const running = cached?.promise;
-    if (running && (reason === "focus" || cached.state.fetchMeta?.fetchMore?.direction === "forward")) {
-      // Focus needs a post-focus read. A wake only has to follow an append.
+    if (running) {
+      // Page one may predate the wake or focus. Read it again once the running fetch settles.
       if (!followedByRefresh.has(running)) {
         followedByRefresh.add(running);
         void running.then(refetchPages, refetchPages);

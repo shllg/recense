@@ -275,12 +275,15 @@ function TimePanel(props: ConditionProps & { field: TimeCondition["field"] }) {
   const [time, setTime] = useState(initialTime);
   const number = Number(days);
   let node: TimeCondition | null = null;
+  let dateError: string | undefined;
   if (op === "inLast" || op === "notInLast") {
     if (Number.isInteger(number) && number >= 1 && number <= LIMITS.itemQueryDays) node = { field, op, days: number };
   } else {
     // Keep an existing instant's precision and its offset during a repeated local hour.
     const value = at && date === initialDate && time === initialTime ? at : localInstant(date, time);
     if (value) node = { field, op, at: value };
+    else if (!date && time) dateError = "Pick a date.";
+    else if (date && !time) dateError = "This date does not exist in your time zone.";
   }
   return (
     <ConditionFrame {...props} node={node}>
@@ -317,7 +320,7 @@ function TimePanel(props: ConditionProps & { field: TimeCondition["field"] }) {
             type="date"
             required
             hint={!date && !time ? "Pick a date to continue." : undefined}
-            error={!date && time ? "Pick a date." : undefined}
+            error={dateError}
             value={date}
             onChange={(event) => setDate(event.target.value)}
           />

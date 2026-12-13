@@ -728,7 +728,12 @@ test("a missing date and a nonexistent local time mark their respective fields",
   vi.stubEnv("TZ", "Pacific/Apia");
   fireEvent.change(time, { target: { value: "" } });
   fireEvent.change(date, { target: { value: "2011-12-30" } });
+  expect(date.getAttribute("aria-invalid")).toBe("true");
+  expect(date.getAttribute("aria-describedby")).toBe(
+    screen.getByText("This date does not exist in your time zone.").id,
+  );
   expect(time.hasAttribute("aria-invalid")).toBe(false);
+  expect(button("Add").hasAttribute("disabled")).toBe(true);
 });
 
 test("a tag view keeps a snoozed row's badge", async () => {
@@ -1013,16 +1018,42 @@ test.each(["wake", "focus"])("%s during Load more refreshes both pages from the 
   expect(screen.getByText("3 items")).toBeTruthy();
 });
 
-test("wake joins a first-page refresh in flight", async () => {
-  await mountBeforeWake();
-  const release = holdNextResponse();
-  items = [row(5)];
+test("the rail and sheet waking during a refetch read page one once more after it settles", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  vi.setSystemTime(time);
+  nextChangeAt = new Date(Date.parse(time) + 60_000).toISOString();
+  width = 900;
+  views.push(evening);
+  localStorage.setItem("recense:inbox-view", evening.key);
+  mount(`/r/${id(8)}`);
+  await findRow(2);
+  fireEvent.click(button("Show inbox"));
+  const sheet = within(await screen.findByRole("dialog", { name: "Inbox" }));
+  const loadMore = await sheet.findByRole<HTMLButtonElement>("button", { name: "Load more" });
+  await waitFor(() => expect(loadMore.disabled).toBe(false));
+  fireEvent.click(loadMore);
+  await sheet.findByRole("link", { name: /Parcel note 4/ });
+
+  const before = requests.length;
   const refresh = client.refetchQueries({ queryKey: itemsQuery(definition).queryKey, exact: true });
-  await act(() => vi.advanceTimersByTimeAsync(61_000));
+  // Page one has the original deadline. Hold page two so the refetch commits after both timers wake.
+  const release = holdNextResponse();
+  await waitFor(() => expect(requests.slice(before)).toEqual([{ definition }, { definition, cursor }]));
+  using followUp = vi.spyOn(client, "refetchQueries");
+  vi.setSystemTime(Date.parse(time) + 61_000);
+  items = [row(5)];
+  nextChangeAt = null;
+  act(() => window.dispatchEvent(new Event("pageshow")));
+  expect(followUp).not.toHaveBeenCalled();
   release();
   await act(() => refresh);
-  await findRow(5);
-  expect(requests).toEqual([{ definition }, { definition }]);
+  await sheet.findByRole("link", { name: /Parcel note 5/ });
+  expect(sheet.queryByRole("link", { name: /Parcel note [1-4]/ })).toBeNull();
+  expect(followUp).toHaveBeenCalledOnce();
+  expect(requests.slice(before)).toEqual([{ definition }, { definition, cursor }, { definition }]);
 });
 
 test.each([200, 500])("focus reads once after an in-flight first-page refresh settles with %i", async (code) => {
