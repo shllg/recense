@@ -249,7 +249,7 @@ function quotedPath(path: string): string {
   return `"${shortened}"`;
 }
 
-const HARNESS_PATH = /^(?:\.box\.conf$|(?:\.claude|\.codex|\.github|bin|scripts)\/)/;
+const HARNESS_PATH = /^\.box\.conf$|^(?:bin|scripts)(?:\/|$)|(?:^|\/)\.(?:claude|codex|github)\//iu;
 
 function hashOnlyRefusal(entries: ReviewSide[], binaryOrLargeSides: Set<string>): string | null {
   for (const { path, side } of entries) {

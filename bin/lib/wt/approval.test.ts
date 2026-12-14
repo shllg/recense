@@ -368,6 +368,9 @@ test("a matching hashDigest requires the list of sides approved by hash", () =>
 for (const [path, content] of [
   ["scripts/x.dat", "script\0bytes"],
   [".github/big.yml", "x".repeat(1_048_577)],
+  [".Claude/hooks/x.dat", "hook\0bytes"],
+  ["apps/x/.github/big.yml", "x".repeat(1_048_577)],
+  ["BIN/tool.dat", "tool\0bytes"],
 ] as const) {
   test(`approval refuses a hash-only new side at ${path}`, () =>
     scenario((env, repo) => {
