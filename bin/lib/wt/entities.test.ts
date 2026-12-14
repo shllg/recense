@@ -87,7 +87,7 @@ if (process.argv.includes("--generate")) {
   );
 } else {
   const table = await import("./entities.ts");
-  const { decodeClosingReferences } = await import("./github.ts");
+  const { decodeClosingReferences } = await import("./closing.ts");
   test("committed semicolon entity table equals the syntax-relevant HTML5 subset", () => {
     assert.deepEqual(table.namedEntities, named);
     assert.deepEqual([...table.htmlEntityNames].sort(), names);
