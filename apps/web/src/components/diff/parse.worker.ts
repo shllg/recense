@@ -8,6 +8,9 @@ export function parsePair({ oldFile, newFile }: ParsePair) {
   if (!extension) return parseDiffFromFile(oldFile, newFile);
 
   const lang = getFiletypeFromFileName(`x.${extension}`);
+  // The library applies an explicit language to both sides of a rename.
+  const oldLang = oldFile ? getFiletypeFromFileName(oldFile.name) : "text";
+  if (oldLang !== "text" && oldLang !== lang) return parseDiffFromFile(oldFile, newFile);
   return parseDiffFromFile(oldFile && { ...oldFile, lang }, newFile && { ...newFile, lang });
 }
 // The exported pure entry point lets tests inject synchronous parsing.

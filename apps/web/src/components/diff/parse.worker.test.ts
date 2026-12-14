@@ -19,6 +19,16 @@ it("uses the new shebang for a change and the old shebang for a deletion, preser
 });
 
 it.each([
+  ["hello.py", "print(42)\n", undefined],
+  ["hello.rb", "puts 42\n", "ruby"],
+  ["bin/hello", "puts 42\n", "ruby"],
+])("respects the old name %s when the new shebang selects Ruby", (name, contents, language) => {
+  const oldFile = { name, contents };
+  const newFile = { name: "bin/hello", contents: "#!/usr/bin/env ruby\nputs 42\n" };
+  expect(parsePair({ oldFile, newFile }).lang).toBe(language);
+});
+
+it.each([
   ["hello.rb", "#!/bin/sh\n"],
   ["hello.ts", "#!/bin/sh\n"],
   ["bin/hello", "plain text\n"],
