@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,7 +78,7 @@ test("topic importance allocates unique bytes before Other changes without retai
     for (const file of result.request.files) {
       if (file.flag) {
         expect(file.oldHash).toBeNull();
-        expect(file.newHash).toBe(createHash("sha256").update(file.path.repeat(2)).digest("hex"));
+        expect(file.newHash).toBeNull();
         expect(file.newBlob).toBeNull();
       } else {
         expect(file).not.toHaveProperty("oldHash");

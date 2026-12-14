@@ -20,6 +20,8 @@ test("hash-only git reads stop at the object and revision caps without using the
     [0, 2, "large.txt"],
     [0, 3, "over-budget.txt"],
     [4, 5, "mixed.dat"],
+    [5, 4, "to-binary.dat"],
+    [5, 4, "mixed.png"],
   ] as const;
   const raw = changes
     .map(
@@ -65,9 +67,11 @@ test("hash-only git reads stop at the object and revision caps without using the
   const full = await resolve();
   const file = (result: typeof full, path: string) => result.request.files.find((row) => row.path === path);
   expect(file(full, "over-cap.dat")).toMatchObject({ flag: "oversized", newHash: null });
-  expect(file(full, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newHash: digest(text) });
+  expect(file(full, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newHash: null });
+  for (const path of ["to-binary.dat", "mixed.png"])
+    expect(file(full, path)).toMatchObject({ flag: "binary", oldHash: null, newHash: digest(binary) });
   expect(full.blobs.size).toBe(0);
-  expect(reads).toEqual([2, 3, 4, 5]);
+  expect(reads).toEqual([2, 3, 4, 5, 5, 4, 5, 4]);
 
   const original = LIMITS.revisionBytes;
   try {
@@ -77,7 +81,7 @@ test("hash-only git reads stop at the object and revision caps without using the
     expect(file(limited, "large.txt")).toMatchObject({ flag: "oversized", newHash: digest(large) });
     expect(file(limited, "over-budget.txt")).toMatchObject({ flag: "oversized", newHash: null });
     expect(file(limited, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newHash: null });
-    expect(reads).toEqual([2, 4]);
+    expect(reads).toEqual([2, 4, 5, 4, 5, 4]);
     expect(limited.blobs.size).toBe(0);
   } finally {
     Object.assign(LIMITS, { revisionBytes: original });

@@ -298,22 +298,20 @@ async function resolveWithWorker(
         files.push(resolved);
         continue;
       }
-      const hashes: Record<"oldHash" | "newHash", string | null> = { oldHash: null, newHash: null };
       const sources: DiffBlob[] = [];
       let save: ReturnType<typeof reserve>;
       for (const side of ["old", "new"] as const) {
         const head = manifest.head;
         const value = await readSide(root, head, change, side, git, gitDirs, hashBudget, resolved.flag !== null);
         if (!value) continue;
-        const key = side === "old" ? "oldHash" : "newHash";
         if ("flag" in value) {
           resolved.flag ??= value.flag;
-          hashes[key] = value.hash ?? null;
+          resolved[side === "old" ? "oldHash" : "newHash"] = value.hash ?? null;
           continue;
         }
-        const hash = sha256(value.bytes);
-        hashes[key] = hash;
         if (resolved.flag) continue;
+        const hash = sha256(value.bytes);
+        resolved[side === "old" ? "oldBlob" : "newBlob"] = hash;
         const read = async () => {
           const next = await readSide(root, head, change, side, git, gitDirs);
           if (!next || !("bytes" in next)) throw new CliError("diff changed before upload");
@@ -323,12 +321,11 @@ async function resolveWithWorker(
         save = reserve(sources);
         if (!save) resolved.flag = "oversized";
       }
-      if (resolved.flag) Object.assign(resolved, hashes);
-      else {
-        resolved.oldBlob = hashes.oldHash;
-        resolved.newBlob = hashes.newHash;
-        save?.();
-      }
+      if (resolved.flag) {
+        resolved.oldBlob = resolved.newBlob = null;
+        resolved.oldHash ??= null;
+        resolved.newHash ??= null;
+      } else save?.();
       files.push(resolved);
       continue;
     }

@@ -34,12 +34,15 @@ export async function readWorktree(
   };
 }
 export const isBinarySide = (bytes: Buffer) => bytes.subarray(0, 8000).includes(0);
+export function diffSideFlag(bytes: Buffer): FileFlag | null {
+  return bytes.length > LIMITS.diffSideBytes ? "oversized" : isBinarySide(bytes) ? "binary" : null;
+}
+
 type HashBudget = { remaining: number };
 
 function classify(bytes: Buffer, budget: HashBudget | undefined, onlyForHash: boolean): Side {
-  const oversized = bytes.length > LIMITS.diffSideBytes;
-  if (budget && (oversized || onlyForHash)) budget.remaining -= bytes.length;
-  const flag = oversized ? "oversized" : isBinarySide(bytes) ? "binary" : null;
+  const flag = diffSideFlag(bytes);
+  if (budget && (flag === "oversized" || onlyForHash)) budget.remaining -= bytes.length;
   if (!flag) return { bytes };
   return budget ? { flag, hash: createHash("sha256").update(bytes).digest("hex") } : { flag };
 }

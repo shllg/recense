@@ -416,13 +416,17 @@ test.each(["newline", "invalid UTF-8"])("refuses a %s git path with an escaped o
     await f.cleanup();
   }
 });
-test("committed flagged files carry the hashes of both sides, including paired text", async () => {
+test("committed flagged files hash their binary and oversized sides across status changes", async () => {
   const f = await repo();
   try {
     const before = Buffer.from([0, 254, 1]);
     const after = Buffer.from([255, 0, 2]);
+    const removed = Buffer.from([0, 3]);
+    const moved = Buffer.from([0, 4]);
     for (const [path, bytes] of [
       ["edit.dat", before],
+      ["remove.dat", removed],
+      ["move.dat", moved],
       ["to-text.dat", before],
       ["to-binary.dat", "before"],
     ] as const)
@@ -430,6 +434,8 @@ test("committed flagged files carry the hashes of both sides, including paired t
     await f.run("add", ".");
     await f.run("commit", "-m", "synthetic base");
     const base = (await f.run("rev-parse", "HEAD")).stdout.trim();
+    await rm(join(f.root, "remove.dat"));
+    await rename(join(f.root, "move.dat"), join(f.root, "moved.dat"));
     const large = Buffer.alloc(LIMITS.diffSideBytes + 1, 120);
     for (const [path, bytes] of [
       ["edit.dat", after],
@@ -447,8 +453,21 @@ test("committed flagged files carry the hashes of both sides, including paired t
     expect(file("edit.dat")).toMatchObject({ flag: "binary", oldHash: digest(before), newHash: digest(after) });
     expect(file("add.dat")).toMatchObject({ flag: "binary", oldHash: null, newHash: digest(after) });
     expect(file("large.txt")).toMatchObject({ flag: "oversized", oldHash: null, newHash: digest(large) });
-    expect(file("to-text.dat")).toMatchObject({ flag: "binary", oldHash: digest(before), newHash: digest("after") });
-    expect(file("to-binary.dat")).toMatchObject({ flag: "binary", oldHash: digest("before"), newHash: digest(after) });
+    expect(file("remove.dat")).toMatchObject({
+      status: "deleted",
+      flag: "binary",
+      oldHash: digest(removed),
+      newHash: null,
+    });
+    expect(file("moved.dat")).toMatchObject({
+      status: "renamed",
+      oldPath: "move.dat",
+      flag: "binary",
+      oldHash: digest(moved),
+      newHash: digest(moved),
+    });
+    expect(file("to-text.dat")).toMatchObject({ flag: "binary", oldHash: digest(before), newHash: null });
+    expect(file("to-binary.dat")).toMatchObject({ flag: "binary", oldHash: null, newHash: digest(after) });
     expect(blobs.size).toBe(0);
   } finally {
     await f.cleanup();

@@ -130,7 +130,13 @@ export function assertRecenseEnv(roots: string[]): void {
   }
 }
 
+interface ReviewSide {
+  path: string;
+  side: "old" | "new";
+}
+
 interface ReviewDiff {
+  hashOnly?: ReviewSide[];
   files: number;
   digest: string;
 }
@@ -157,6 +163,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isReviewSide(value: unknown): value is ReviewSide {
+  return (
+    isRecord(value) &&
+    typeof value.path === "string" &&
+    value.path.length >= 1 &&
+    value.path.length <= 4096 &&
+    (value.side === "old" || value.side === "new")
+  );
+}
+
 function isReviewDiff(value: unknown): value is ReviewDiff | null {
   return (
     value === null ||
@@ -166,7 +182,9 @@ function isReviewDiff(value: unknown): value is ReviewDiff | null {
       value.files >= 0 &&
       value.files <= 10_000 &&
       typeof value.digest === "string" &&
-      /^[0-9a-f]{64}$/.test(value.digest))
+      /^[0-9a-f]{64}$/.test(value.digest) &&
+      (!("hashOnly" in value) ||
+        (Array.isArray(value.hashOnly) && value.hashOnly.length <= 20_000 && value.hashOnly.every(isReviewSide))))
   );
 }
 
@@ -343,12 +361,23 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
       ok: false,
       reason: "this commit's diff cannot match a recense revision: it has a path recense cannot show",
     };
-  const match = withFiles.find((r) => r.approved.diff?.digest === expected.digest);
-  if (match) return { ok: true, reviewId: match.id, revision: match.approved.revision };
+  let firstInvalid: ReviewSide | undefined;
+  for (const review of withFiles) {
+    const diff = review.approved.diff;
+    if (diff?.digest !== expected.digest) continue;
+    const invalid = diff.hashOnly?.find(({ path, side }) => !expected.binaryOrLargeSides.has(`${path}\t${side}`));
+    if (!invalid) return { ok: true, reviewId: review.id, revision: review.approved.revision };
+    firstInvalid ??= invalid;
+  }
+  if (firstInvalid)
+    return {
+      ok: false,
+      reason: `the approved revision shows ${quotedPath(firstInvalid.path)} without its bytes, but its ${firstInvalid.side} side in this commit is text under 1 MiB`,
+    };
   if (expected.withoutContent !== null)
     return {
       ok: false,
-      reason: `the approved revision shows a different diff than this commit has against ${onto}; recense records no hash for the binary or large ${quotedPath(expected.withoutContent)} when it is over 25 MiB or an older recense published it`,
+      reason: `the approved revision shows a different diff than this commit has against ${onto}; a binary or large file such as ${quotedPath(expected.withoutContent)} matches only when recense recorded its hash`,
     };
   return { ok: false, reason: `the approved revision shows a different diff than this commit has against ${onto}` };
 }

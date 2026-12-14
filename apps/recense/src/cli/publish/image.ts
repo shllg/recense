@@ -12,7 +12,7 @@ import {
 import type { GitRunner } from "../git.ts";
 import { CliError } from "../http.ts";
 import { readRegular } from "./read.ts";
-import { type ChangedPath, isBinarySide, readGitBlob } from "./sides.ts";
+import { type ChangedPath, diffSideFlag, readGitBlob } from "./sides.ts";
 import type { BlobSource } from "./upload.ts";
 import { statWorktree } from "./worktree.ts";
 
@@ -79,7 +79,7 @@ async function inspectObject(read: ReadObject): Promise<ImageObject> {
   // One object may appear under several extensions. Cache signatures, never the bytes.
   const types = DiffImageMediaType.options.filter((type) => recognizesImage(type, bytes));
   return {
-    textFlag: bytes.length > LIMITS.diffSideBytes ? "oversized" : isBinarySide(bytes) ? "binary" : null,
+    textFlag: diffSideFlag(bytes),
     types,
     blob: {
       hash: createHash("sha256").update(bytes).digest("hex"),
@@ -151,7 +151,8 @@ export function createImageResolver(
       const flag = side === "new" && change.newOversized ? "oversized" : object.textFlag;
       file.flag ??= flag;
       const oversizedWorktree = side === "new" && head === "worktree" && !change.newFromIndex && flag === "oversized";
-      if (!oversizedWorktree) hashes[side === "old" ? "oldHash" : "newHash"] = object.blob?.hash ?? null;
+      if (object.textFlag && !oversizedWorktree)
+        hashes[side === "old" ? "oldHash" : "newHash"] = object.blob?.hash ?? null;
       if (!file.flag && object.blob) {
         file[side === "old" ? "oldBlob" : "newBlob"] = object.blob.hash;
         text.push(object.blob);

@@ -163,7 +163,7 @@ test.each([
     const approved = await server.request(`/reviews/${reviewId}/sends`, "POST", { kind: "approve", revision });
     expect(approved.status).toBe(201);
     const listed = await server.request(`/agent/reviews?head=${head}`, "GET", undefined, "agent");
-    const diff = { files: 1, digest: await gitDiffDigest(base, head) };
+    const diff = { files: 1, digest: await gitDiffDigest(base, head), hashOnly: [{ path: name, side: "new" }] };
     expect(AgentReviewList.parse(await listed.json()).items).toMatchObject([
       { id: reviewId, approved: { head, diff }, newest: { head, diff } },
     ]);

@@ -892,14 +892,18 @@ function mergeRules(view: Record<string, unknown>, rest: FakeRule[] = []): FakeR
 let headSha = SHA;
 
 /** Makes a commit on top of HEAD without moving HEAD and publishes it as refs/pull/7/head. */
-function publishHead(ctx: Ctx, path = "pr.txt", content = "reviewed\n"): void {
+function publishHead(
+  ctx: Ctx,
+  path = "pr.txt",
+  content = "reviewed\n",
+  hashOnly: { path: string; side: "new" }[] = [],
+): void {
   gitIn(ctx.fx.main, "switch", "--quiet", "--detach");
   headSha = commitFile(ctx.fx.main, path, content, "pr head");
   gitIn(ctx.fx.main, "switch", "--quiet", "-");
   gitIn(ctx.fx.main, "push", "--quiet", "--force", "origin", `${headSha}:refs/pull/7/head`);
-  installFakeRecense(ctx.env, headSha, [
-    approvedReview(BRANCH, headSha, fixtureReviewDiff(ctx.fx.main, "origin/main", headSha)),
-  ]);
+  const diff = { ...fixtureReviewDiff(ctx.fx.main, "origin/main", headSha), hashOnly };
+  installFakeRecense(ctx.env, headSha, [approvedReview(BRANCH, headSha, diff)]);
 }
 
 /** A scenario whose HEAD already has a published PR head. */
@@ -1001,7 +1005,7 @@ for (const [path, content] of [
 ] as const) {
   test(`pr merge accepts approved bytes for ${path}`, () =>
     scenario((ctx) => {
-      publishHead(ctx, path, content);
+      publishHead(ctx, path, content, [{ path, side: "new" }]);
       installFake(ctx.env, "gh", mergeOkRules());
       assert.equal(prMerge(ctx.repo, MERGE_ARGS), `MERGED ${MERGE_SHA}`);
       assert.equal(mergeCalls(ctx.env).length, 1);
