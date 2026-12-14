@@ -1,8 +1,8 @@
-import type { FileContents } from "@pierre/diffs";
 import type { ParsedDiff } from "./FileDiff.tsx";
 import ParseWorker from "./parse.worker.ts?worker";
 
-export type ParsePair = { oldFile: FileContents | null; newFile: FileContents | null };
+export type ParseFile = { name: string; contents: string; cacheKey?: string };
+export type ParsePair = { oldFile: ParseFile | null; newFile: ParseFile | null };
 export type DiffParser = (pair: ParsePair, signal: AbortSignal) => ParsedDiff | Promise<ParsedDiff>;
 
 // A cancellable worker per active parse: leaving the viewport also stops CPU work.

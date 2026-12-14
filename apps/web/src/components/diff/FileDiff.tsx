@@ -36,13 +36,12 @@ import { AgentNoteCard } from "./AgentNoteCard.tsx";
 import { annotationExpansions } from "./annotation-expansion.ts";
 import { CommentLinesContext, createCommentLines } from "./comment-lines.ts";
 import { type DiffImageMode, DiffImages } from "./DiffImages.tsx";
-import { diffLanguage } from "./diff-language.ts";
 import { FileHeader } from "./FileHeader.tsx";
 import { fileSideQuery, useFileTexts } from "./file-texts.ts";
 import { GutterComment } from "./GutterComment.tsx";
 import { LineComposer } from "./LineComposer.tsx";
 import { linesTarget } from "./linesTarget.ts";
-import { type DiffParser, type ParsePair, parseOffThread } from "./parse-client.ts";
+import { type DiffParser, parseOffThread } from "./parse-client.ts";
 import {
   type DiffCounts,
   type DiffStyle,
@@ -505,22 +504,18 @@ function parsedFileQuery(file: FileView, old: string, next: string, parser: Diff
   return {
     queryKey: ["file-diff", scope, file.id],
     staleTime: Infinity,
-    queryFn: ({ signal }: { signal: AbortSignal }) => {
-      const pair: ParsePair = {
-        oldFile: file.hasOld
-          ? { name: file.oldPath ?? file.path, contents: old, cacheKey: JSON.stringify([scope, file.id, "old"]) }
-          : null,
-        newFile: file.hasNew
-          ? { name: file.path, contents: next, cacheKey: JSON.stringify([scope, file.id, "new"]) }
-          : null,
-      };
-      const lang = diffLanguage(pair);
-      if (lang) {
-        if (pair.oldFile) pair.oldFile.lang = lang;
-        if (pair.newFile) pair.newFile.lang = lang;
-      }
-      return (parser ?? parseOffThread)(pair, signal);
-    },
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      (parser ?? parseOffThread)(
+        {
+          oldFile: file.hasOld
+            ? { name: file.oldPath ?? file.path, contents: old, cacheKey: JSON.stringify([scope, file.id, "old"]) }
+            : null,
+          newFile: file.hasNew
+            ? { name: file.path, contents: next, cacheKey: JSON.stringify([scope, file.id, "new"]) }
+            : null,
+        },
+        signal,
+      ),
   };
 }
 function useParsedFile(

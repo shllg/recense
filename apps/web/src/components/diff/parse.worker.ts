@@ -1,8 +1,14 @@
-import { parseDiffFromFile } from "@pierre/diffs";
+import { getFiletypeFromFileName, parseDiffFromFile } from "@pierre/diffs";
+import { shebangLanguage } from "../../../../../packages/core/src/shebang.ts";
 import type { ParsePair } from "./parse-client.ts";
 
-export function parsePair(pair: ParsePair) {
-  return parseDiffFromFile(pair.oldFile, pair.newFile);
+export function parsePair({ oldFile, newFile }: ParsePair) {
+  const file = newFile ?? oldFile;
+  const extension = file && getFiletypeFromFileName(file.name) === "text" && shebangLanguage(file.contents);
+  if (!extension) return parseDiffFromFile(oldFile, newFile);
+
+  const lang = getFiletypeFromFileName(`x.${extension}`);
+  return parseDiffFromFile(oldFile && { ...oldFile, lang }, newFile && { ...newFile, lang });
 }
 // The exported pure entry point lets tests inject synchronous parsing.
 if (typeof document === "undefined") {
