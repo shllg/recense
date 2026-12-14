@@ -133,7 +133,7 @@ export function ReviewRow({
           </>
         )}
       </span>
-      <span className="col-start-2 row-start-1 inline-flex items-center whitespace-nowrap text-12 font-normal text-fg-3 tabular-nums">
+      <span className="col-start-2 row-start-1 inline-flex items-center justify-end whitespace-nowrap text-12 font-normal text-fg-3 tabular-nums">
         {pinned && (
           <span role="img" aria-label="Pinned" className="mr-1.5 inline-flex text-fg-3">
             <Icon icon={Pin} size={11} />
