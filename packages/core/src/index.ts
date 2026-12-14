@@ -98,6 +98,7 @@ export * from "./render/source.ts";
 export { normalizeMarkdownQuote, type RenderedWriteup, renderWriteup } from "./render/writeup.ts";
 export { buildSampleView } from "./sample/build.ts";
 export { SAMPLE_HTML, SAMPLE_HTML_PATH, SAMPLE_IMAGE_HASH, SAMPLE_SVG, sampleImageHash } from "./sample/content.ts";
+export { shebangLanguage } from "./shebang.ts";
 export { resolveShortcuts } from "./shortcuts.ts";
 export { htmlSourceParts, markdownSourceParts, type SourcePart, SourcePartOverflow } from "./source-parts.ts";
 export * from "./text.ts";

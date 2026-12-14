@@ -139,6 +139,21 @@ it("publishes highlighted source and both views of Markdown", async () => {
   ]);
 });
 
+it("uses the Ruby shebang of an already counted source blob for its extensionless aliases", async () => {
+  const text = "#!/usr/bin/ruby\ndef hello\nend\n";
+  const response = await publish(["script.ts", "bin/hello", "bin/greet"].map((path) => ({ path, text })));
+  expect(response.status).toBe(200);
+  const { reviewId } = PublishResponse.parse(await response.json());
+  const revision = await view(reviewId, 1);
+  expect(revision.docs.find((doc) => doc.path === "script.ts")).toMatchObject({ kind: "source", language: "ts" });
+  for (const path of ["bin/hello", "bin/greet"]) {
+    const doc = revision.docs.find((doc) => doc.path === path);
+    expect(doc).toMatchObject({ kind: "source", language: "rb" });
+    if (doc?.kind !== "source") throw new Error("Missing source");
+    expect(doc.lines[1]).toContainEqual({ text: "def", syntax: "keyword" });
+  }
+});
+
 it.each([false, true])(
   "stores one row for an edited source paragraph in publish and import (also rendered: %s)",
   async (both) => {

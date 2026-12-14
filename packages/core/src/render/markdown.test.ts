@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import { blockText, visitElements } from "./blocks.ts";
 import { hostileChartSource } from "./fixtures/chart.ts";
 import { blockHash } from "./hash.ts";
+import { sharedHighlighter } from "./highlighter.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { normalizeText } from "./normalize.ts";
 import { sanitizeSchema } from "./sanitize.ts";
@@ -216,7 +217,17 @@ test("Shiki uses syntax CSS variables and works with WebAssembly disabled", asyn
   }
 });
 
-test.each(["ts", "tsx", "js", "jsx", "json", "css", "html", "md", "yaml", "sh", "go", "py", "sql", "diff"])(
+test("Ruby fences highlight with only the Ruby grammar added", async () => {
+  const loaded = (await sharedHighlighter()).getLoadedLanguages();
+  expect(loaded).toEqual(expect.arrayContaining(["ruby", "rb"]));
+  for (const lang of ["cpp", "c", "lua", "java", "haml", "xml", "graphql"]) expect(loaded).not.toContain(lang);
+  for (const tag of ["ruby", "rb"]) {
+    const [block] = await render(`\`\`\`${tag}\ndef hello\nend\n\`\`\``);
+    expect(block?.html).toContain("color:var(--syn-keyword)");
+  }
+});
+
+test.each(["ts", "tsx", "js", "jsx", "json", "css", "html", "md", "yaml", "sh", "go", "py", "rb", "sql", "diff"])(
   "highlights the bundled %s language",
   async (language) => {
     expect((await render(`\`\`\`${language}\nconst value = 1\n\`\`\``))[0]?.html).toContain("shiki");
@@ -230,6 +241,21 @@ test("unknown and unlabelled code fences stay plain and escaped", async () => {
     expect(blocks[0]?.html).not.toMatch(/style=|<img/);
     expect(blocks[0]?.text).toBe("<img onerror=x>\n");
   }
+});
+
+test.each(["ruby", "rb"])("%s fences keep a hostile heredoc as highlighted text", async (language) => {
+  const source = `puts <<'TEXT'
+<script>alert(1)</script>
+<img src=x onerror=alert(1)>
+javascript:alert(1)
+<svg onload=alert(1)>
+<iframe src=x>
+TEXT`;
+  const [block] = await render(`\`\`\`${language}\n${source}\n\`\`\``);
+  expect(block?.text).toBe(`${source}\n`);
+  expect(block?.html).toContain("color:var(--syn-");
+  expect(block?.html).toMatch(/&(?:lt|#x3c|#60);script/i);
+  expect(block?.html).not.toMatch(/<(?:script|img|svg|iframe)\b/i);
 });
 
 test("Mermaid is a whole diagram, never HTML, and its id hashes its source", async () => {

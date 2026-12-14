@@ -323,6 +323,16 @@ test("flagged files never fetch and renamed paths and status stay visible", asyn
   expect(fetchMock).not.toHaveBeenCalled();
   expect(parser).not.toHaveBeenCalled();
 });
+test("renders an extensionless file's diff in the language of its new shebang", async () => {
+  const script = file("bin/hello");
+  fetchMock.mockImplementation(
+    async (path: string) => new Response(path.endsWith("/new") ? "#!/bin/ruby\n" : "#!/bin/sh\n"),
+  );
+  await mount(revision([script]));
+  near(script.path);
+  await screen.findByTestId("rendered-diff");
+  expect(renderer.props.at(-1)?.fileDiff.lang).toBe("ruby");
+});
 test("near sections alone load, immutable sides cache across remount and absent sides are skipped", async () => {
   const added = file("added.ts", { hasOld: false, status: "added" });
   const view = revision([added, file("far.ts")]);

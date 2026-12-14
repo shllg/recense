@@ -61,6 +61,29 @@ test("HTML code uses the same token colours and italic comments as Markdown", as
   expect(output).not.toContain('class="line"');
 });
 
+test("Ruby highlighting preserves a hostile heredoc as text and adds only spans", async () => {
+  const input = block(
+    `puts &lt;&lt;'TEXT'
+&lt;script&gt;alert(1)&lt;/script&gt;
+&lt;img src=x onerror=alert(1)&gt;
+javascript:alert(1)
+&lt;svg onload=alert(1)&gt;
+&lt;iframe src=x&gt;
+TEXT`,
+    "ruby",
+  );
+  const output = await highlightHtmlCode(input);
+  expect(output).toContain("color:var(--syn-");
+  expect(docText(output)).toBe(docText(input));
+  const nodes = elements(output);
+  expect(nodes.filter((node) => node.tagName !== "span").map((node) => node.tagName)).toEqual(
+    elements(input).map((node) => node.tagName),
+  );
+  for (const node of nodes) {
+    for (const attr of node.attrs) expect(attr.name).not.toMatch(/^on/i);
+  }
+});
+
 test.each([
   ["no language class", "<pre><code>const seed = 1;</code></pre>"],
   ["unknown language", block("const seed = 1;", "nosuchlang")],
