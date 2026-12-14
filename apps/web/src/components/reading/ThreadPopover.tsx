@@ -62,10 +62,13 @@ export function ThreadPopover({
       event.stopPropagation();
     }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each new thread starts at the top.
+  useLayoutEffect(() => {
+    if (!phone && popover.current) popover.current.scrollTop = 0;
+  }, [openId, phone, popover]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each user open returns focus to the dialog.
   useLayoutEffect(() => {
     if (phone) return;
-    if (popover.current) popover.current.scrollTop = 0;
     if (!(document.activeElement instanceof HTMLTextAreaElement && popover.current?.contains(document.activeElement)))
       focusReadingTarget(popover.current);
   }, [focusKey, phone, popover]);

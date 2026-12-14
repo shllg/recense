@@ -7,6 +7,8 @@ import {
   elementCall,
   interactiveControls,
   linkHref,
+  nodeType,
+  nodeValue,
   post,
   ResizeObserverClass,
   rangeCall,
@@ -62,6 +64,10 @@ export function threadAt(event: MouseEvent) {
   if (!(target instanceof window.Node)) return null;
   const caret = caretAtPoint(event.clientX, event.clientY);
   if (caret === null) return null;
+  if (caret) {
+    const [node] = caret;
+    if (node !== target && (nodeType(node) !== 3 || nodeValue("parentElement", node) !== target)) return null;
+  }
   let hit: string | null = null;
   let shortest = Infinity;
   for (const [id, range] of ranges) {

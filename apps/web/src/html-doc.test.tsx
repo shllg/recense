@@ -2054,28 +2054,36 @@ test("the desktop thread waits for its first rect and anchors a missing box at t
   expect(document.activeElement).toBe(view.frame.closest(".em-html-doc"));
 });
 
-test("clicking the same highlight again returns focus to its open popover", () => {
+test("clicking the same highlight again refocuses the popover and preserves scroll until stepping to another thread", () => {
   threadLayout(false);
   const view = mount();
-  view.update([thread]);
+  view.update([thread, laterThread]);
   view.message({ type: "recense:ready" });
   view.message(clickThread(id));
   const report = { type: "recense:thread-rect", threadId: id, rect: null };
   view.message(report);
   const dialog = screen.getByRole("dialog", { name: "Comment thread" });
   expect(document.activeElement).toBe(dialog);
+  dialog.scrollTop = 120;
   view.frame.focus();
   expect(document.activeElement).toBe(view.frame);
   view.message(report);
   expect(document.activeElement).toBe(view.frame);
   view.message(clickThread(id));
   expect(document.activeElement).toBe(dialog);
+  expect(dialog.scrollTop).toBe(120);
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Reply" }));
   const reply = within(dialog).getByRole("textbox", { name: "Reply" });
   reply.focus();
   view.message(clickThread(id));
   expect(document.activeElement).toBe(reply);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  view.message({ ...report, threadId: laterThread.id });
+  const next = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(within(next).getByRole("article").id).toBe(`thread-${laterThread.id}`);
+  expect(next.scrollTop).toBe(0);
 });
 
 test("closing Comments with a selection draft allows highlight clicks again", () => {
