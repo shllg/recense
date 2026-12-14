@@ -1,8 +1,10 @@
 // Select the repository checks that can observe a product change. Tooling changes always run every check.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { availableParallelism, constants, tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { availableParallelism, constants, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { pidNamespace, processAlive } from "./process-liveness.ts";
 import { parseTestWorkers } from "./test-workers.mjs";
 
 export const harnessFiles = [
@@ -120,11 +122,59 @@ export function selectHarness(env: NodeJS.ProcessEnv, changes?: Changes): Select
     .map(({ file }) => file), `product changes only since ${changes.base.slice(0, 7)}`);
 }
 
-// Each spawned hook and bin/wt process would otherwise strip and compile the same TypeScript again.
-export function withCompileCache<T>(run: (env: NodeJS.ProcessEnv) => T, parent: NodeJS.ProcessEnv = process.env): T {
-  const cache = mkdtempSync(join(tmpdir(), "recense-harness-compile-cache-"));
+export function runScope(host = hostname(), pidns?: string | null): string | undefined {
+  // An explicitly undefined namespace means the caller could not read it.
+  if (arguments.length < 2) pidns = pidNamespace();
+  if (pidns === undefined) return undefined;
+  return createHash("sha256").update(JSON.stringify([host, pidns])).digest("hex").slice(0, 12);
+}
+
+function compileCacheParent(root: string, uid: number): string {
+  const dir = join(root, `recense-harness-${uid}`);
   try {
-    return run({ ...parent, NODE_COMPILE_CACHE: cache });
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const stat = lstatSync(dir);
+  if (stat.isSymbolicLink()) throw new Error(`${dir} is a symbolic link`);
+  if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
+  if (stat.uid !== uid) throw new Error(`${dir} is owned by uid ${stat.uid}, expected uid ${uid}`);
+  if (stat.mode & 0o022) throw new Error(`${dir} is writable by its group or by others`);
+  return dir;
+}
+
+function removeLeftoverCaches(parent: string, scope: string, alive: (pid: number) => boolean): void {
+  for (const entry of readdirSync(parent, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const match = /^([0-9a-f]{12})-([1-9][0-9]{0,9})-[A-Za-z0-9]{6}$/.exec(entry.name);
+    if (!match || match[1] !== scope) continue;
+    const pid = Number(match[2]);
+    if (pid === process.pid || alive(pid)) continue;
+    const folder = join(parent, entry.name);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+      console.error(`harness: could not remove the leftover compile cache ${folder} (${code})`);
+    }
+  }
+}
+
+// The private parent lets a later run remove what an interrupted or killed run left.
+// No other user can take a freed name while a worker still has the path.
+export function withCompileCache<T>(
+  run: (env: NodeJS.ProcessEnv) => T,
+  env: NodeJS.ProcessEnv = process.env,
+  options: { root?: string; uid?: number; scope?: string | undefined; alive?: (pid: number) => boolean } = {},
+): T {
+  if (!process.getuid) throw new Error("the compile cache needs a POSIX system");
+  const parent = compileCacheParent(options.root ?? tmpdir(), options.uid ?? process.getuid());
+  const scope = "scope" in options ? options.scope : runScope();
+  if (scope !== undefined) removeLeftoverCaches(parent, scope, options.alive ?? processAlive);
+  const cache = mkdtempSync(join(parent, `${scope ?? "unknown"}-${process.pid}-`));
+  try {
+    return run({ ...env, NODE_COMPILE_CACHE: cache });
   } finally {
     rmSync(cache, { recursive: true, force: true });
   }
