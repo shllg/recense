@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
-import { ImportBundle, importRowCount, LIMITS, MachineRegistration } from "./index.ts";
+import {
+  ImportBundle,
+  importPublishInput,
+  importRowCount,
+  LIMITS,
+  MachineRegistration,
+  type PublishMeta,
+} from "./index.ts";
 
 function bundle() {
   const reviewId = randomUUID(),
@@ -339,6 +346,21 @@ test("import row counts are pure and count creation through latest", () => {
   expect(input).toEqual(before);
   thread.createdRevisionId = next;
   expect(importRowCount(input)).toBe(8);
+});
+
+test("importPublishInput copies only publish metadata from an untyped caller", () => {
+  const input = ImportBundle.parse(bundle());
+  const revisionId = input.revisions[0]?.id ?? "";
+  const writeup = { overview: "", tldr: "", decisions: null, topics: {} };
+  const fields = {
+    links: [{ url: "https://example.com/notes", label: "Notes" }],
+    repoUrl: "https://github.com/example/app",
+    issueRefs: [{ number: 7, title: "Example issue", state: "open" }],
+  } satisfies PublishMeta;
+  const meta = { ...fields, tags: ["x"] } as unknown as PublishMeta;
+  const request = importPublishInput(input, revisionId, writeup, meta);
+  expect(request).toMatchObject(fields);
+  expect(request).not.toHaveProperty("tags");
 });
 
 test("imports Markdown image associations and parents while preserving old docs without assets", async () => {
