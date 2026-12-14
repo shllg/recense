@@ -1,0 +1,1 @@
+ALTER TABLE `revisions` ADD `needs_you_known` integer DEFAULT 0 NOT NULL;

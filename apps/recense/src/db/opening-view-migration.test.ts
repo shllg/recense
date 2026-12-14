@@ -44,6 +44,7 @@ test("opening view migration preserves an existing revision's writeup default", 
       main: null,
       writeupEmpty: false,
       needsYouCount: null,
+      needsYouKnown: false,
     });
     expect(await db.read((q) => q.values(sql`PRAGMA foreign_key_check`))).toEqual([]);
   } finally {

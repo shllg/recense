@@ -825,6 +825,14 @@ test("the inbox counts the decisions in the newest imported writeup", async () =
   expect((await f.importRequest("/import", input)).status).toBe(201);
   const list = InboxList.parse(await (await f.request("/reviews", "GET")).json());
   expect(list.items.find((item) => item.id === input.review.id)).toMatchObject({ newestRevision: 2, needsYouCount: 1 });
+  expect(
+    await f.db.read((q) =>
+      q
+        .select({ known: tables.revisions.needsYouKnown })
+        .from(tables.revisions)
+        .where(and(eq(tables.revisions.ownerId, f.ownerId), eq(tables.revisions.reviewId, input.review.id))),
+    ),
+  ).toEqual([{ known: true }, { known: true }]);
 });
 
 test("a round trip recomputes a verdict-only writeup as empty", async () => {

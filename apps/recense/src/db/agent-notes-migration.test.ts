@@ -65,7 +65,9 @@ test.each([false, true])(
                   .replace(", `parts` text", "")
                   .replace(", `terms` text", "")
               : name === "revisions" && typeof ddl === "string"
-                ? ddl.replace(", `needs_you_count` integer", "")
+                ? ddl
+                    .replace(", `needs_you_count` integer", "")
+                    .replace(", `needs_you_known` integer DEFAULT 0 NOT NULL", "")
                 : ddl,
           ]),
         ).toEqual(before);

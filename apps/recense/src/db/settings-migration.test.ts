@@ -47,7 +47,9 @@ test.each([false, true])("settings migration preserves existing data (previous=%
                 .replace(", `parts` text", "")
                 .replace(", `terms` text", "")
             : name === "revisions" && typeof ddl === "string"
-              ? ddl.replace(", `needs_you_count` integer", "")
+              ? ddl
+                  .replace(", `needs_you_count` integer", "")
+                  .replace(", `needs_you_known` integer DEFAULT 0 NOT NULL", "")
               : ddl,
         ]),
       ).toEqual(before);

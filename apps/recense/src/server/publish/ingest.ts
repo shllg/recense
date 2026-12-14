@@ -531,6 +531,7 @@ async function computePublish(
           main: input.main ?? null,
           writeupEmpty,
           needsYouCount: decisionCount,
+          needsYouKnown: true,
           contentKey: randomBytes(32).toString("base64url"),
         };
         await q.insert(revisions).values(revision);

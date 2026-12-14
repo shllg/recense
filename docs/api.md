@@ -1111,6 +1111,7 @@ that lasts until the next revision (and null when not snoozed). `releasedAt` is 
 agent confirmed a `closed` answer, so recense ended a wait; it is null when that never happened. Timestamps are ISO 8601 UTC strings; sequences are positive integers.
 `unsentCount` counts user comments without a Send; `openThreads` counts all unresolved threads.
 `needsYouCount`, additive under `/api/v1`, is the length of the newest revision's writeup `needsYou` list, or null when that revision has none.
+Revisions stored before this field existed read null until the server fills in their counts in the background after startup.
 `pendingSend` means a Send is neither confirmed delivered nor set aside (an unconfirmed lease
 is still pending). `pickedUpAt` is the time an agent's CLI last confirmed a delivery that carried a
 live Send (a `go` or an approval) made on the review's newest revision, so recense saw the feedback
