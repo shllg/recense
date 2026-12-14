@@ -151,7 +151,7 @@ export function createImageResolver(
       const flag = side === "new" && change.newOversized ? "oversized" : object.textFlag;
       file.flag ??= flag;
       const oversizedWorktree = side === "new" && head === "worktree" && !change.newFromIndex && flag === "oversized";
-      if (object.textFlag && !oversizedWorktree)
+      if (side === "old" || (object.textFlag && !oversizedWorktree))
         hashes[side === "old" ? "oldHash" : "newHash"] = object.blob?.hash ?? null;
       if (!file.flag && object.blob) {
         file[side === "old" ? "oldBlob" : "newBlob"] = object.blob.hash;

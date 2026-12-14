@@ -94,7 +94,7 @@ function hashBlobLines(repo: Repo, cwd: string, head: string, sidesByOid: Map<st
     if (!Number.isSafeInteger(size) || end >= stdout.length || stdout[end] !== 10) throw failure();
     const bytes = stdout.subarray(newline + 1, end);
     const hex = sha256(bytes);
-    // Use the committed bytes to check which sides can be approved by hash alone.
+    // Hidden new sides must be binary or large. Either side can supply the mismatch hint.
     const binaryOrLarge = size > 1_048_576 || bytes.subarray(0, 8000).includes(0);
     for (const use of uses) {
       const key = `${use.path}\t${use.side}`;
@@ -111,7 +111,7 @@ function hashBlobLines(repo: Repo, cwd: string, head: string, sidesByOid: Map<st
   return { binaryOrLargeSides, withoutContent: firstFlagged };
 }
 
-/** Hash the actual sides and identify those eligible for hash-only approval. The first path is a mismatch hint. */
+/** Hash the actual sides and identify binary or large blobs from the same read. The first path is a mismatch hint. */
 export function reviewDiffDigest(
   repo: Repo,
   base: string,

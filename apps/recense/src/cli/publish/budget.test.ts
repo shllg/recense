@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,12 +33,16 @@ vi.mock("./collect.ts", () => ({
     ["low", "high", "other", "same"].map((path) => ({
       path,
       oldPath: null,
-      status: "added",
+      status: path === "low" ? "modified" : "added",
     })),
 }));
 vi.mock("./sides.ts", () => ({
   readSide: async (_root: string, _head: string, change: { path: string }, side: string) =>
-    side === "old" ? null : { bytes: Buffer.from(change.path === "same" ? "highhigh" : change.path.repeat(2)) },
+    side === "old"
+      ? change.path === "low"
+        ? { bytes: Buffer.from("lo") }
+        : null
+      : { bytes: Buffer.from(change.path === "same" ? "highhigh" : change.path.repeat(2)) },
 }));
 
 test("topic importance allocates unique bytes before Other changes without retaining content", async () => {
@@ -77,7 +82,8 @@ test("topic importance allocates unique bytes before Other changes without retai
     ]);
     for (const file of result.request.files) {
       if (file.flag) {
-        expect(file.oldHash).toBeNull();
+        expect(file.oldHash).toBe(file.path === "low" ? createHash("sha256").update("lo").digest("hex") : null);
+        expect(file.oldBlob).toBeNull();
         expect(file.newHash).toBeNull();
         expect(file.newBlob).toBeNull();
       } else {

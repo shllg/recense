@@ -227,7 +227,9 @@ function parseReviews(stdout: string): Review[] {
   return list.items;
 }
 
-type Approval = { ok: true; reviewId: string; revision: number } | { ok: false; reason: string };
+type Approval =
+  | { ok: true; reviewId: string; revision: number; hashOnlyNewPaths: string[] }
+  | { ok: false; reason: string };
 
 function unreportedReview(id: string): WtError {
   return new WtError(
@@ -240,6 +242,13 @@ function quotedPath(path: string): string {
   const ascii = path.replace(/[^\x20-\x7e]|["`]/gu, "?");
   const shortened = ascii.length > 120 ? `${ascii.slice(0, 117)}...` : ascii;
   return `"${shortened}"`;
+}
+
+export function reportHashOnlySides(paths: readonly string[]): void {
+  const limit = 20;
+  for (const path of paths.slice(0, limit))
+    process.stderr.write(`bin/wt: approved without its bytes shown in recense: ${quotedPath(path)}\n`);
+  if (paths.length > limit) process.stderr.write(`... and ${paths.length - limit} more\n`);
 }
 
 function listReviews(repo: Repo, sha: string): Review[] {
@@ -361,18 +370,32 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
       ok: false,
       reason: "this commit's diff cannot match a recense revision: it has a path recense cannot show",
     };
+  let approval: Approval | undefined;
   let firstInvalid: ReviewSide | undefined;
   for (const review of withFiles) {
     const diff = review.approved.diff;
     if (diff?.digest !== expected.digest) continue;
-    const invalid = diff.hashOnly?.find(({ path, side }) => !expected.binaryOrLargeSides.has(`${path}\t${side}`));
-    if (!invalid) return { ok: true, reviewId: review.id, revision: review.approved.revision };
-    firstInvalid ??= invalid;
+    if (diff.hashOnly === undefined) {
+      const source = process.env.RECENSE_BIN ? "in RECENSE_BIN" : "on PATH";
+      throw new WtError(69, `The recense ${source} is too old to report the sides approved by hash alone. Update it.`);
+    }
+    if (approval) continue;
+    const newSides = diff.hashOnly.filter(({ side }) => side === "new");
+    const invalid = newSides.find(({ path }) => !expected.binaryOrLargeSides.has(`${path}\tnew`));
+    if (invalid) firstInvalid ??= invalid;
+    else
+      approval = {
+        ok: true,
+        reviewId: review.id,
+        revision: review.approved.revision,
+        hashOnlyNewPaths: newSides.map(({ path }) => path),
+      };
   }
+  if (approval) return approval;
   if (firstInvalid)
     return {
       ok: false,
-      reason: `the approved revision shows ${quotedPath(firstInvalid.path)} without its bytes, but its ${firstInvalid.side} side in this commit is text under 1 MiB`,
+      reason: `the approved revision shows ${quotedPath(firstInvalid.path)} without its bytes, but its ${firstInvalid.side} side in this commit is text of at most 1 MiB`,
     };
   if (expected.withoutContent !== null)
     return {
@@ -406,6 +429,7 @@ export const commands: CommandTable = {
       process.stdout.write(`not approved: ${result.reason}\n`);
       return 1;
     }
+    reportHashOnlySides(result.hashOnlyNewPaths);
     process.stdout.write(`approved ${sha} review ${result.reviewId} revision ${result.revision}\n`);
   },
 };

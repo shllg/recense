@@ -8,7 +8,7 @@ import {
   readPushDestination,
   readPushRemote,
 } from "../../../scripts/check-public.ts";
-import { readApproval, recheckApproval } from "./approval.ts";
+import { readApproval, recheckApproval, reportHashOnlySides } from "./approval.ts";
 import { closingGuard } from "./closing.ts";
 import type { Command, CommandTable } from "./command.ts";
 import { gitLocalDiagnostic, repoDiagnostic } from "./diagnostics.ts";
@@ -418,6 +418,7 @@ export function prMerge(
   requirePublicText(repo, { title: prText(pr, "title"), body: closingBody, branch });
   closingGuard(repo, branch, `${prText(pr, "title")}\n\n${closingBody}`, false);
 
+  reportHashOnlySides(approval.hashOnlyNewPaths);
   // Leave only the time to start gh after the final approval check.
   const recheck = recheckApproval(repo, branch, approved, approval);
   if (!recheck.ok) {

@@ -111,35 +111,40 @@ const withLimits = (base: string, head: string, limits: NonNullable<Parameters<t
     limits,
   );
 
-async function gitDiffDigest(base: string, head: string) {
+async function gitDiffSides(base: string, head: string) {
   const raw = await gitBytes("diff-tree", "-r", "-z", "--raw", "--no-renames", base, head);
   const records = raw.toString("utf8").split("\0");
   expect(records.pop()).toBe("");
   const lines: Buffer[] = [];
+  const sides: { path: string; side: "old" | "new" }[] = [];
   for (let i = 0; i < records.length; i += 2) {
     const [, , oldOid, newOid] = (records[i] ?? "").split(" ");
     const file = records[i + 1];
     if (!file || !oldOid || !newOid) throw new Error("incomplete git diff-tree record");
     for (const [side, oid] of [
-      ["old", oldOid],
       ["new", newOid],
+      ["old", oldOid],
     ] as const) {
       if (/^0+$/.test(oid)) continue;
       const bytes = await gitBytes("cat-file", "blob", oid);
       const hash = createHash("sha256").update(bytes).digest("hex");
+      sides.push({ path: file, side });
       lines.push(Buffer.from(`${file}\t${side}\t${hash}\n`));
     }
   }
-  return createHash("sha256")
+  const digest = createHash("sha256")
     .update(Buffer.concat(lines.sort(Buffer.compare)))
     .digest("hex");
+  return { digest, sides };
 }
 
 test.each([
-  ["binary.dat", Buffer.from([255, 0, 7])],
-  ["large.txt", Buffer.alloc(LIMITS.diffSideBytes + 1, 120)],
-] as const)("the approved and newest server digests match git for %s", async (name, bytes) => {
+  ["binary.dat", null, Buffer.from([255, 0, 7])],
+  ["large.txt", null, Buffer.alloc(LIMITS.diffSideBytes + 1, 120)],
+  ["growing.txt", "short text", Buffer.alloc(LIMITS.diffSideBytes + 1, 120)],
+] as const)("the approved and newest server digests match git for %s", async (name, before, bytes) => {
   await git("init", "-b", "topic");
+  if (before !== null) await writeFile(join(root, name), before);
   const base = await commit();
   await writeFile(join(root, name), bytes);
   const head = await commit();
@@ -163,7 +168,8 @@ test.each([
     const approved = await server.request(`/reviews/${reviewId}/sends`, "POST", { kind: "approve", revision });
     expect(approved.status).toBe(201);
     const listed = await server.request(`/agent/reviews?head=${head}`, "GET", undefined, "agent");
-    const diff = { files: 1, digest: await gitDiffDigest(base, head), hashOnly: [{ path: name, side: "new" }] };
+    const { digest, sides } = await gitDiffSides(base, head);
+    const diff = { files: 1, digest, hashOnly: sides };
     expect(AgentReviewList.parse(await listed.json()).items).toMatchObject([
       { id: reviewId, approved: { head, diff }, newest: { head, diff } },
     ]);
@@ -203,7 +209,7 @@ test("a published change has the same listed digest as git without rename detect
   const published = await command("publish", "--manifest", path);
   expect(published.code, published.stderr).toBe(0);
 
-  const digest = await gitDiffDigest(base, head);
+  const { digest } = await gitDiffSides(base, head);
   const listed = await command("ls", "--json", "--head", head);
   expect(listed.code, listed.stderr).toBe(0);
   expect(JSON.parse(listed.stdout).items).toMatchObject([{ newest: { head, diff: { files: 5, digest } } }]);

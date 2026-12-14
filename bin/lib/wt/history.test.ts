@@ -879,18 +879,23 @@ test("sync-main when main is not checked out", () =>
     assert.equal(readFileSync(join(fx.main, "README.md"), "utf8"), "dirty\n");
   }));
 
-test("land makes one signed commit on main", () =>
+test("land makes one signed commit on main and reports its hash-only binary file", (t) =>
   scenario(({ env, fx, repo }) => {
     const wt = worktree(repo, "feat-a");
     commitFile(wt, "a.txt", "a\n");
-    commitFile(wt, "b.txt", "b\n");
+    commitFile(wt, "b.otf", `OTTO${"\0".repeat(8)}`);
     const head = commitFile(wt, "a.txt", "a2\n");
     installFakeRecense(env, head, [approvedReview("feat-a", head, fixtureReviewDiff(wt, "main", head))]);
     const wtRepo = resolveRepo(wt);
     const oldMain = gitIn(fx.main, "rev-parse", "main");
     const originMain = gitIn(fx.origin, "rev-parse", "main");
 
+    const stderr = t.mock.method(process.stderr, "write", () => true);
     const { commit, backups } = land(wtRepo, wt, "feat: add a and b", "Body line.", head);
+    assert.deepEqual(
+      stderr.mock.calls.map(({ arguments: args }) => args[0]),
+      ['bin/wt: approved without its bytes shown in recense: "b.otf"\n'],
+    );
     assert.equal(backups.length, 2);
     assert.match(backups[0] as string, /^refs\/wt-backup\/feat-a\//);
     assert.match(backups[1] as string, /^refs\/wt-backup\/main\//);

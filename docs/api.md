@@ -2038,11 +2038,14 @@ lowercase hex SHA-256 of those bytes. With zero lines the digest is
 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
 
 `hashOnly` lists each `{ path: sidePath, side }` whose value in rules 3, 4 or 6 came from the
-recorded side hash, in the UTF-8 byte order of the complete digest lines. It defaults to `[]`
-when an older server omits it. A recorded side hash is the publisher's claim. Recense cannot
-verify bytes it did not store. Before trusting a digest match, a client must check every
-`hashOnly` side against its own copy. The side must contain a NUL in its first 8000 bytes
-or be larger than `diffSideBytes` (1 MiB).
+recorded side hash, in the UTF-8 byte order of the complete digest lines. The schema defaults
+to `[]` when parsing older servers, which never value a side by its recorded hash. If the
+list printed by `recense ls --json` omits `hashOnly`, the CLI predates the field and the
+reader must refuse to trust a matching digest. A recorded side hash is the publisher's claim.
+Recense cannot verify bytes it did not store. Before trusting a digest match, a client must
+check each `new` entry in `hashOnly` against its own copy. Its bytes must contain a NUL in the
+first 8000 bytes or exceed `diffSideBytes` (1 MiB). An `old` entry names content already in
+the merge base.
 
 To compute the expected digest from a commit, use the SHA-256 of each side's bytes as its value.
 Enumerate the sides with `git diff-tree -r -z --no-renames <base> <head>`. A rename contributes
@@ -2096,7 +2099,7 @@ A caller that gates on approval must require a non-null `approved`, `approved.he
 `approved.revision === newest.revision` (an import can carry an older approval). It must also
 require a non-null `approved.diff` whose `digest` equals the digest it computes by the rule above
 from its own merge base to `sha`, and `answerWaiting === false`. It must check the bytes of each
-side in `approved.diff.hashOnly` as described above. If either field is null, the
+new side in `approved.diff.hashOnly` as described above. If either field is null, the
 server did not say and the gate refuses. A Send after an unconfirmed approval can still undo it:
 when take claims the approval together with a later Go, it sets the approval aside and reopens the
 review, and `approved` becomes null. A Send after a confirmed approval does not revoke it. Once
@@ -2478,9 +2481,9 @@ topic (importance 100, last); at most `filesPerRevision` files. Base and head ar
 `PublishFile = { path, oldPath: FilePath | null, role, status?, topic?, title?, view?: DocView, oldBlob: sha256 | null,
 newBlob: sha256 | null, oldHash?: sha256 | null, newHash?: sha256 | null, flag: FileFlag | null, parent?: FilePath, assets?: FilePath[], notes?: AgentNote[], image?: DiffImage }`.
 Only flagged diff files carry non-null `oldHash` or `newHash`. Each is the lowercase hex SHA-256
-of that side's bytes. Publish records a side hash only if that side contains a NUL in its first 8000 bytes
-or exceeds `diffSideBytes`. A text side at or under that limit has a null side hash even if
-the other side or the upload budget flags the file. A worktree side over `diffSideBytes` has no side hash.
+of that side's bytes. Within the read caps, publish records the old side's hash whenever a
+flagged file has an old side. It records the new side's hash only if that side contains a NUL
+in its first 8000 bytes or exceeds `diffSideBytes`. A worktree side over `diffSideBytes` has no side hash.
 For an oversized git side, publish can read up to `assetBytes` per object and `revisionBytes`
 per revision solely for hashing. These reads do not count toward uploads. A side beyond a cap
 has a null hash. Older clients may omit both fields.
@@ -3781,7 +3784,8 @@ recognised image sides shows pictures. The CLI allocates the revision budget in 
 importance order, with Other changes last. When text exceeds the remaining budget, the
 file is marked oversized and its text blobs are omitted. When the pictures do not fit,
 the CLI omits the file’s image sides and the reviewer sees its usual text diff or flagged summary.
-On flagged files only sides that are themselves binary or oversized can carry a side hash.
+On flagged files, publish records the old side's hash within the read caps. A new side
+can carry a side hash only when its own bytes are binary or oversized.
 Worktree sides over `diffSideBytes` have no side hash. Git reads solely for hashing are
 limited to `assetBytes` per side and `revisionBytes` per revision.
 

@@ -467,7 +467,7 @@ test("committed flagged files hash their binary and oversized sides across statu
       newHash: digest(moved),
     });
     expect(file("to-text.dat")).toMatchObject({ flag: "binary", oldHash: digest(before), newHash: null });
-    expect(file("to-binary.dat")).toMatchObject({ flag: "binary", oldHash: null, newHash: digest(after) });
+    expect(file("to-binary.dat")).toMatchObject({ flag: "binary", oldHash: digest("before"), newHash: digest(after) });
     expect(blobs.size).toBe(0);
   } finally {
     await f.cleanup();

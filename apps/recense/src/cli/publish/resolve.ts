@@ -322,8 +322,8 @@ async function resolveWithWorker(
         if (!save) resolved.flag = "oversized";
       }
       if (resolved.flag) {
+        resolved.oldHash ??= resolved.oldBlob;
         resolved.oldBlob = resolved.newBlob = null;
-        resolved.oldHash ??= null;
         resolved.newHash ??= null;
       } else save?.();
       files.push(resolved);
