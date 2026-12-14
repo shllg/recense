@@ -21,7 +21,7 @@ import {
   writeupSectionName,
 } from "../../lib/writeup-sections.ts";
 import type { ReviewSearch } from "../../router.tsx";
-import { ThreadCard } from "../threads/ThreadCard.tsx";
+import { ThreadCard, threadPlaceLink } from "../threads/ThreadCard.tsx";
 import { BlockReader, groupBlocks, type ReaderFact, type ReaderGroup, type ReaderProps } from "./BlockReader.tsx";
 import { DepthMarker } from "./DepthMarker.tsx";
 import { GlossaryTerms } from "./GlossaryTerms.tsx";
@@ -35,6 +35,7 @@ import { WriteupOutline } from "./WriteupOutline.tsx";
 const emptyTopics: RevisionView["topics"] = [];
 const emptyFiles: RevisionView["files"] = [];
 const emptyDocs: RevisionView["docs"] = [];
+const emptySearch: ReviewSearch = {};
 const openingSections: ReadonlySet<string> = new Set<WriteupSectionKey>([
   "tldr",
   "whyItMatters",
@@ -48,7 +49,7 @@ export function Writeup({
   files = emptyFiles,
   docs = emptyDocs,
   changedSince,
-  search = {},
+  search = emptySearch,
   phone = false,
   visible = true,
   depthSlot,
@@ -325,9 +326,9 @@ export function Writeup({
       const heading = kind === "why" ? "Why" : kind === "example" ? "Example" : "Details";
       group.subsections?.push({ key: section.key, heading, kind, blocks: section.blocks });
     }
-    const written = new Set(groups.flatMap((group) => (group.id ? [group.id] : [])));
+    const writtenTopics = new Set(groups.flatMap((group) => (group.topic ? [group.topic.slug] : [])));
     const topicHref = (slug: string) =>
-      written.has(`topic-${slug}`)
+      writtenTopics.has(slug)
         ? link(`topic-${slug}`)
         : fileCount(slug) > 0
           ? link(`diff-topic-${slug}`, true)
@@ -380,12 +381,28 @@ export function Writeup({
           section.blocks.filter((block) => shown.has(block.id)).map((block) => [block.id, section] as const),
         ),
       );
-      const news = newsItems.flatMap((item, index) => {
-        const blocks = item.blockIds.flatMap((id) => {
-          const block = blocksById.get(id);
-          return block ? [block] : [];
-        });
-        if (!blocks.length) return [];
+      const placeOptions = { phone, hasDiff: files.some((file) => file.role === "diff"), writtenTopics };
+      const newsJump = (item: (typeof newsItems)[number]) => {
+        if (!readOnly && item.thread !== undefined) {
+          const thread = props.threads.find((thread) => thread.id === item.thread);
+          if (thread && thread.state !== "resolved") {
+            const href = threadPlaceLink(props.reviewId, thread, search, placeOptions);
+            if (href) return { href, label: "Comment" };
+          }
+        }
+        if (!readOnly && item.blockId?.startsWith("doc-")) {
+          const doc = docs.find(
+            (doc) => doc.kind === "markdown" && doc.blocks.some((block) => block.id === item.blockId),
+          );
+          if (doc) {
+            const params = new URLSearchParams({ tab: "docs", doc: doc.path });
+            if (search.rev !== undefined) params.set("rev", String(search.rev));
+            return {
+              href: `/r/${encodeURIComponent(props.reviewId)}?${params}#block-${item.blockId}`,
+              label: <bdi>{doc.title || doc.path.split("/").at(-1)}</bdi>,
+            };
+          }
+        }
         const place = item.blockId !== undefined ? placesByBlock.get(item.blockId) : undefined;
         let href: string | undefined;
         let label: ReactNode;
@@ -413,6 +430,15 @@ export function Writeup({
             label = topic ? <bdi>{topic.title}</bdi> : writeupSectionName(place.key);
           }
         }
+        return { href, label };
+      };
+      const news = newsItems.flatMap((item, index) => {
+        const blocks = item.blockIds.flatMap((id) => {
+          const block = blocksById.get(id);
+          return block ? [block] : [];
+        });
+        if (!blocks.length) return [];
+        const { href, label } = newsJump(item);
         return [
           {
             key: String(index),
@@ -547,6 +573,9 @@ export function Writeup({
     changedSince,
     code,
     link,
+    phone,
+    readOnly,
+    search,
     props.threads,
     props.reviewId,
     props.revision,

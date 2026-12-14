@@ -179,6 +179,43 @@ test("publish reports a missed quote from revision 2 and omits the notice after 
   expect(corrected).not.toHaveProperty("unmatchedQuotes");
 });
 
+test("revision news matches only the named rendered Markdown doc and keeps misses silent", async () => {
+  await publish(input());
+  const body = input();
+  const markdown = "Water daily.\n\nSpace the seeds.";
+  const newBlob = await blobs.put(f.ownerId, Buffer.from(markdown), "text/markdown");
+  const file = { path: "first.md", role: "doc" as const, newBlob, oldBlob: null, oldPath: null, flag: null };
+  body.files = [file, { ...file, path: "second.md" }, { ...file, path: "source.md", view: "source" }];
+  body.writeup.newInRevision = [
+    { text: "<!-- dropped -->" },
+    { text: "Revised the first doc.", doc: file.path, quote: "Water daily" },
+    { text: "Revised the second doc.", doc: "second.md", quote: "**Space** the seeds" },
+    { text: "Revised another paragraph.", doc: file.path, quote: "Hello", section: "overview" },
+    { text: "Updated the source.", doc: "source.md", quote: "Space the seeds" },
+  ];
+  const response = await publish(body);
+  expect(response.revision).toBe(2);
+  expect(response).not.toHaveProperty("unmatchedQuotes");
+  const row = await f.db.read((q) =>
+    q
+      .select({ blob: writeups.renderedBlob })
+      .from(writeups)
+      .innerJoin(revisions, and(eq(revisions.ownerId, f.ownerId), eq(revisions.id, writeups.revisionId)))
+      .where(and(eq(writeups.ownerId, f.ownerId), eq(revisions.seq, response.revision)))
+      .get(),
+  );
+  if (!row) throw new Error("Missing stored writeup");
+  const bytes = await blobs.get(f.ownerId, row.blob);
+  if (!bytes) throw new Error("Missing writeup blob");
+  const news = JSON.parse(Buffer.from(bytes).toString()).newInRevision;
+  expect(news).toEqual([
+    { blockIds: [expect.any(String)], blockId: (await renderDoc(markdown, file.path))[0]?.id },
+    { blockIds: [expect.any(String)], blockId: (await renderDoc(markdown, "second.md"))[1]?.id },
+    { blockIds: [expect.any(String)], section: "overview" },
+    { blockIds: [expect.any(String)] },
+  ]);
+});
+
 test.each(["a", OTHER_TOPIC.slug, undefined])("diff topic %s gives only a ranked topic a jump", async (topic) => {
   await publish(input());
   const body = input();

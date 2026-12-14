@@ -44,7 +44,9 @@ export type RenderEffects = {
   docPathUsed?: boolean;
   /** Normalized local image paths without declared media, in first-seen order. */
   unlistedMedia?: Set<string>;
-  /** Missed quotes and their fallback jumps, in writeup.newInRevision order. */
+  /** Request index of each rendered newInRevision entry. */
+  newsIndexes?: number[];
+  /** Missed writeup quotes and their fallback jumps, in writeup.newInRevision order. */
   unmatchedQuotes?: UnmatchedQuote[];
   /** The terms of a doc's own glossary, in marking order; set only when the doc declares one. */
   terms?: GlossaryTerm[];

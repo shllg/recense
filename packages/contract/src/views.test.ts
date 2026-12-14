@@ -301,6 +301,9 @@ test("rendered newInRevision preserves valid lists and drops invalid stored valu
   const item = { topic: "routing", blockIds: ["newInRevision-0123abcd", "newInRevision-0123abcd-2"] };
   for (const newInRevision of [
     [item],
+    [{ ...item, blockId: "doc-0123abcd-0123abcd" }],
+    [{ ...item, blockId: "doc-0123abcd-0123abcd-2" }],
+    [{ ...item, thread: "11111111-1111-4111-8111-111111111111" }],
     [{ ...item, blockId: "t-routing-body-0123abcd" }],
     [{ section: "checked", blockId: "checked-0123abcd", blockIds: item.blockIds }],
     [{ blockId: "overview-0123abcd", blockIds: [] }],
@@ -318,7 +321,7 @@ test("rendered newInRevision preserves valid lists and drops invalid stored valu
     [{ ...item, blockIds: ["bad"] }],
     [{ ...item, blockId: "bad" }],
     [{ ...item, blockId: "newInRevision-0123abcd" }],
-    [{ ...item, blockId: "doc-0123abcd-0123abcd" }],
+    [{ ...item, thread: "bad" }],
     Array.from({ length: 13 }, () => item),
   ]) {
     expect(contract.RenderedWriteup.parse({ sections: [], newInRevision }).newInRevision).toBeUndefined();

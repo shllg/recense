@@ -29,7 +29,13 @@ export type RenderedWriteup = {
   sections: { key: string; label: string; topic: string | null; blocks: Block[] }[];
   terms?: GlossaryTerm[];
   area?: string;
-  newInRevision?: { topic?: string; section?: NewInRevisionSection; blockId?: string; blockIds: string[] }[];
+  newInRevision?: {
+    topic?: string;
+    section?: NewInRevisionSection;
+    thread?: string;
+    blockId?: string;
+    blockIds: string[];
+  }[];
   needsYou?: { kind: NeedsYouKind; topic?: string; blockIds: string[] }[];
   checked?: { kind: CheckedKind; blockIds: string[] }[];
 } & PublishMeta;
@@ -54,6 +60,15 @@ export function normalizeMarkdownQuote(quote: string): string {
     else if ("children" in node) pending.push(...node.children.toReversed());
   }
   return normalizeText(parts.join(""));
+}
+
+export function matchQuoteBlock(quote: string, blocks: readonly Block[]): string | undefined {
+  for (const normalize of [normalizeText, normalizeMarkdownQuote]) {
+    const needle = normalize(quote);
+    if (!needle) continue;
+    const match = blocks.find((block) => normalizeText(block.text).includes(needle));
+    if (match) return match.id;
+  }
 }
 
 /** `meta.media` maps declared media paths to their SHA-256; only those paths resolve as images. */
@@ -238,9 +253,10 @@ export async function renderWriteup(
     await append(`t-${topic.slug}-example`, `${topic.title} — Example`, content.example, topic.slug);
     await append(`t-${topic.slug}-body`, `${topic.title} — Details`, content.body, topic.slug);
   }
+  if (meta.effects) meta.effects.newsIndexes = newsItems.map(({ index }) => index);
   const newInRevision = newsItems.map(({ item, blockIds, index }) => {
     let blockId: string | undefined;
-    if (item.quote !== undefined) {
+    if (item.doc === undefined && item.quote !== undefined) {
       const scopedSections = sections.filter((section) => {
         if (excludedQuoteSections.has(section.key)) return false;
         if (item.topic !== undefined)
@@ -248,12 +264,7 @@ export async function renderWriteup(
         return item.section === undefined || section.key === item.section;
       });
       const candidates = scopedSections.flatMap((section) => section.blocks);
-      for (const normalize of [normalizeText, normalizeMarkdownQuote]) {
-        const quote = normalize(item.quote);
-        if (!quote) continue;
-        blockId = candidates.find((block) => normalizeText(block.text).includes(quote))?.id;
-        if (blockId !== undefined) break;
-      }
+      blockId = matchQuoteBlock(item.quote, candidates);
       if (blockId === undefined && meta.effects) {
         let jump: UnmatchedQuote["jump"] = "none";
         const slug = item.topic;
@@ -270,6 +281,7 @@ export async function renderWriteup(
     return {
       ...(item.topic !== undefined ? { topic: item.topic } : {}),
       ...(item.section !== undefined ? { section: item.section } : {}),
+      ...(item.thread !== undefined ? { thread: item.thread } : {}),
       ...(blockId !== undefined ? { blockId } : {}),
       blockIds,
     };

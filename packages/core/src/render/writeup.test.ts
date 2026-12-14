@@ -839,6 +839,32 @@ test("bare and Markdown code quotes preserve identifiers across the whole scope"
   ]);
 });
 
+test("doc quotes defer matching and rendered news keeps request indexes across dropped lines", async () => {
+  const effects: markdown.RenderEffects = {};
+  const thread = "22222222-2222-4222-8222-222222222222";
+  const rendered = await renderWriteup(
+    {
+      ...writeup,
+      overview: "Retry budget",
+      newInRevision: [
+        { text: "<!-- dropped -->" },
+        { text: "Updated the doc.", doc: "guide.md", quote: "Retry budget", section: "overview" },
+        { text: "Clarified a check.", doc: "guide.md", quote: "Missing words" },
+        { text: "Answered the question.", thread, topic: "search" },
+      ],
+    },
+    topics,
+    { effects },
+  );
+  expect(effects.newsIndexes).toEqual([1, 2, 3]);
+  expect(effects.unmatchedQuotes).toBeUndefined();
+  expect(rendered.newInRevision).toEqual([
+    { blockIds: [expect.any(String)], section: "overview" },
+    { blockIds: [expect.any(String)] },
+    { blockIds: [expect.any(String)], thread, topic: "search" },
+  ]);
+});
+
 test("revision quotes read Markdown emphasis only when the plain pass has no match", async () => {
   const effects: markdown.RenderEffects = {};
   const rendered = await renderWriteup(

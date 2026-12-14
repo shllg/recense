@@ -107,6 +107,11 @@ export const NewInRevisionItem = z
       .refine((text) => !/[\r\n\u2028\u2029]/u.test(text), "newInRevision text must be one line"),
     topic: TopicSlug.optional(),
     section: NewInRevisionSection.optional(),
+    doc: FilePath.refine(
+      (path) => !/[<>\u2028\u2029]/u.test(path),
+      "expected a one-line doc path without markup",
+    ).optional(),
+    thread: z.uuid().optional(),
     quote: z
       .string()
       .min(1)
@@ -120,8 +125,44 @@ export const NewInRevisionItem = z
   .refine((item) => item.topic === undefined || item.section === undefined, {
     path: ["section"],
     message: "a newInRevision item names a topic or a section, not both",
+  })
+  .refine((item) => item.thread === undefined || item.doc === undefined, {
+    path: ["thread"],
+    message: "a newInRevision item names a doc or a thread, not both",
+  })
+  .refine((item) => item.doc === undefined || item.quote !== undefined, {
+    path: ["quote"],
+    message: "a newInRevision doc line needs a quote",
+  })
+  .refine((item) => item.thread === undefined || item.quote === undefined, {
+    path: ["quote"],
+    message: "a newInRevision thread line takes no quote",
   });
 export type NewInRevisionItem = z.infer<typeof NewInRevisionItem>;
+
+export function validateNewInRevisionTargets(
+  items: NewInRevisionItem[] | undefined,
+  files: { role: string; path: string }[],
+  topics: ReadonlySet<string>,
+  ctx: z.RefinementCtx,
+) {
+  for (const [index, item] of (items ?? []).entries()) {
+    if (item.topic !== undefined && !topics.has(item.topic)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["writeup", "newInRevision", index, "topic"],
+        message: "newInRevision topic is not declared",
+      });
+    }
+    if (item.doc !== undefined && !files.some((file) => file.role === "doc" && file.path === item.doc)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["writeup", "newInRevision", index, "doc"],
+        message: "newInRevision doc is not a doc in this revision",
+      });
+    }
+  }
+}
 
 export const NeedsYouKind = z.enum(["decide", "accept", "confirm-drift", "answer"]);
 export type NeedsYouKind = z.infer<typeof NeedsYouKind>;
@@ -355,15 +396,7 @@ export const PublishManifest = z
       }
       topics.add(topic.slug);
     }
-    for (const [index, item] of (manifest.writeup.newInRevision ?? []).entries()) {
-      if (item.topic !== undefined && !topics.has(item.topic)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["writeup", "newInRevision", index, "topic"],
-          message: "newInRevision topic is not declared",
-        });
-      }
-    }
+    validateNewInRevisionTargets(manifest.writeup.newInRevision, manifest.files, topics, ctx);
     for (const [index, item] of (manifest.writeup.needsYou ?? []).entries()) {
       if (item.topic !== undefined && !topics.has(item.topic)) {
         ctx.addIssue({

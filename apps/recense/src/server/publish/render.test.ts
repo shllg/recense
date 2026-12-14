@@ -535,7 +535,7 @@ test("the writeup renders images that parentless assets declare, and only those"
   });
   body.files = [asset("media/a.png", "c".repeat(64)), asset("docs/c.png", "d".repeat(64), "docs/plan.html")];
   const stored: Buffer[] = [];
-  await renderRevision(
+  const result = await renderRevision(
     body,
     executeWork,
     async () => new ArrayBuffer(0),
@@ -545,7 +545,9 @@ test("the writeup renders images that parentless assets declare, and only those"
       return String(stored.length - 1);
     },
   );
-  const rendered = JSON.parse(stored[0]?.toString() ?? "null") as { sections: { blocks: { html: string }[] }[] };
+  const rendered = JSON.parse(stored[Number(result.renderedBlob)]?.toString() ?? "null") as {
+    sections: { blocks: { html: string }[] }[];
+  };
   const html = rendered.sections.flatMap((s) => s.blocks.map((b) => b.html)).join("");
   expect(html).toContain(`src="/api/v1/media/${"c".repeat(64)}"`);
   expect(html).not.toContain("media/b.png");

@@ -1213,6 +1213,38 @@ test("doc selection survives tabs and revision changes without moving focus on r
   expect(screen.getByRole("heading", { name: "a plain.md" })).toBe(heading);
 });
 
+test("following a revision news line opens its Markdown doc and scrolls to the quoted block", async () => {
+  currentReview.newestRevision = 2;
+  currentReview.revisions.push(secondRevision);
+  currentRevision.docs = [plainDoc, { ...gardenDoc, title: "Seedling guide" }];
+  currentRevision.writeup = RenderedWriteup.parse(
+    await renderWriteup(
+      {
+        overview: "",
+        tldr: "The watering guide changed.",
+        decisions: "",
+        topics: {},
+        newInRevision: [{ text: "Updated the watering schedule.", doc: gardenDoc.path, quote: docBlock.text }],
+      },
+      [],
+    ),
+  );
+  const entry = currentRevision.writeup.newInRevision?.[0];
+  if (!entry) throw new Error("Missing synthetic news item");
+  entry.blockId = docBlock.id;
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  const { history } = mount("?tab=writeup&rev=2");
+  fireEvent.click(await screen.findByRole("link", { name: "Seedling guide" }));
+  await screen.findByText(docBlock.text);
+  const target = document.getElementById(`block-${docBlock.id}`);
+  expect(target).toBeInstanceOf(HTMLElement);
+  await waitFor(() => expect(scroll.mock.contexts).toContain(target));
+  expect(searchParams(history).get("tab")).toBe("docs");
+  expect(searchParams(history).get("doc")).toBe(gardenDoc.path);
+  expect(searchParams(history).get("rev")).toBe("2");
+  expect(history.location.hash).toBe(`#block-${docBlock.id}`);
+});
+
 test("doc block links encode the path alongside the Docs tab", () => {
   const url = new URL(blockLink(id, 2, docBlock.id, gardenDoc.path), "http://localhost");
   expect(url.searchParams.get("doc")).toBe(gardenDoc.path);

@@ -169,6 +169,7 @@ export type WorkResult =
       kind: "writeup";
       unlistedMedia?: string[];
       unlistedMediaCount?: number;
+      newsIndexes?: number[];
       unmatchedQuotes?: UnmatchedQuote[];
     } & RenderedBytes)
   | ({ kind: "doc" } & RenderedBytes)
@@ -354,6 +355,7 @@ export const executeWork: Executor = async (work) => {
       // Bound cloned paths while retaining the exact count for the CLI diagnostic.
       unlistedMedia: unlistedMedia.slice(0, 20),
       unlistedMediaCount: unlistedMedia.length,
+      newsIndexes: (effects.newsIndexes ?? []).slice(0, LIMITS.newInRevisionItems),
       unmatchedQuotes: (effects.unmatchedQuotes ?? []).slice(0, LIMITS.newInRevisionItems),
     };
   }

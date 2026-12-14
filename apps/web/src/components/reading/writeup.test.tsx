@@ -3120,6 +3120,90 @@ test.each(["missing", "hidden"] as const)("revision block jumps fall back for a 
   ]);
 });
 
+test.each([
+  { title: "Growing & watering", visible: true, readOnly: false },
+  { title: undefined, visible: true, readOnly: false },
+  { title: "Growing & watering", visible: false, readOnly: false },
+  { title: "Growing & watering", visible: true, readOnly: true },
+])(
+  "revision news links to a known doc block or its topic ($title, visible=$visible, readOnly=$readOnly)",
+  async ({ title, visible, readOnly }) => {
+    const path = "docs/seed & water.md";
+    const docBlock = { ...block, section: "doc-aaaaaaaa", id: "doc-aaaaaaaa-bbbbbbbb" };
+    const writeup = await newsWriteup([
+      { text: "Updated watering.", doc: path, quote: "Water daily", topic: topic.slug },
+    ]);
+    const item = writeup.newInRevision?.[0];
+    if (!item) throw new Error("Missing synthetic news item");
+    item.blockId = docBlock.id;
+    const { container } = mount(
+      <ReadOnlyReview value={readOnly}>
+        <Writeup
+          {...props}
+          writeup={writeup}
+          topics={[topic]}
+          search={{ rev: 2 }}
+          docs={[{ kind: "markdown", path, title, blocks: visible ? [docBlock] : [] }]}
+        />
+      </ReadOnlyReview>,
+    );
+    const link = container.querySelector(".em-writeup-news .em-needs-topic");
+    if (visible && !readOnly) {
+      expect(link?.getAttribute("href")).toBe(
+        `/r/${reviewId}?tab=docs&doc=docs%2Fseed+%26+water.md&rev=2#block-${docBlock.id}`,
+      );
+      expect(link?.querySelector("bdi")?.textContent).toBe(title ?? "seed & water.md");
+    } else {
+      expect(link?.getAttribute("href")).toBe(readOnly ? "#topic-seed" : `/r/${reviewId}?rev=2#topic-seed`);
+      expect(link?.querySelector("bdi")?.textContent).toBe(topic.title);
+    }
+  },
+);
+
+test.each(["placed", "resolved", "unknown", "unplaced", "read-only"] as const)(
+  "revision news uses a %s thread's available destination",
+  async (state) => {
+    const target = { kind: "topic" as const, slug: topic.slug };
+    const thread: ThreadView = {
+      id: reviewId,
+      createdOn: 1,
+      state: state === "resolved" ? "resolved" : "open",
+      target,
+      placement:
+        state === "unplaced" ? { status: "unplaced", reason: "topic-gone" } : { status: "placed", location: target },
+      comments: [],
+    };
+    const writeup = await newsWriteup([
+      { text: "Answered the question.", thread: thread.id, section: "checked" },
+      { text: "Updated the seed count.", thread: thread.id },
+    ]);
+    const { container } = mount(
+      <ReadOnlyReview value={state === "read-only"}>
+        <Writeup
+          {...props}
+          writeup={writeup}
+          topics={[topic]}
+          files={[file]}
+          threads={state === "unknown" ? [] : [thread]}
+          search={{ rev: 2, tab: "writeup" }}
+        />
+      </ReadOnlyReview>,
+    );
+    const links = [...container.querySelectorAll(".em-writeup-news .em-needs-topic")];
+    if (state === "placed") {
+      expect(links.map((link) => link.getAttribute("href"))).toEqual(
+        Array(2).fill(`/r/${reviewId}?rev=2&tab=writeup#thread-${thread.id}`),
+      );
+      expect(links.map((link) => link.textContent)).toEqual(["→ Comment", "→ Comment"]);
+    } else {
+      const prefix = state === "read-only" ? "" : `/r/${reviewId}?tab=writeup&rev=2`;
+      expect(links.map((link) => link.getAttribute("href"))).toEqual([
+        `${prefix}#block-${newsSection(writeup, "checked").blocks[0]?.id}`,
+      ]);
+    }
+  },
+);
+
 test("a quote-only jump keeps a hostile topic title inside bdi", async () => {
   const writeup = await newsWriteup([{ text: "Corrected seed spacing.", quote: "Space the seeds" }]);
   const title = "<img src=x onerror=alert(1)>";
