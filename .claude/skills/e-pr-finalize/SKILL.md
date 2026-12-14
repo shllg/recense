@@ -393,9 +393,6 @@ stop the loop.
 
 ## 9. Act on the answer
 
-When `/e-pr-merge` hands back a review id and folder, also from a fresh session, start here with
-them as step 8's review id and `<folder>`, and act on the folder's saved answer as step 8.6 says.
-
 For every new fixer revision, read the claims again as in step 8.1.
 List the current ids in the local hand-off writeup as in step 8.3.
 

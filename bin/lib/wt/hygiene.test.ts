@@ -289,9 +289,11 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.ok(beforeTake.includes("Never read a record."));
   assert.match(beforeTake, /several folders may hold it: use the first of them in the sorted listing as `<folder>`\./);
   assert.doesNotMatch(beforeTake, /exactly\s+one folder/);
+  assert.match(beforeTake, /it never acts on a Go\./);
+  assert.match(beforeTake, /`pgrep -f '\[w\]ait <review-id>'` must exit 1\s+and print nothing/);
   assert.match(
     beforeTake,
-    /If it names another review, a passed folder comes with no review id known in this session, no\s+record holds the id, or a wait for it still runs, run `<main>\/bin\/wt notify blocked`, report the id\s+and stop\./,
+    /If it names another review, a passed folder comes with no review id known in this session, no\s+record holds the id, or the wait check does not exit 1, run `<main>\/bin\/wt notify blocked`, report\s+the id and stop\./,
   );
   assert.doesNotMatch(beforeTake, /recense feedback/);
   assert.match(take, /non-zero exit[^\n]*notify blocked[^\n]*stop/);
@@ -303,8 +305,9 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(take, /On `closed`, [^\n]*stop the whole flow/);
   assert.match(
     take,
-    /On `go`, [^\n]*\/e-pr-finalize` for step 9 and stop; a fresh session runs `\/e-pr-finalize` from step 9 with them\./,
+    /On `go`, hand the review id and folder back to `\/e-pr-finalize` for step 9 and stop\.\n\s+In a fresh session, run `<main>\/bin\/wt notify blocked` instead, report the review id and `<folder>`,\s+and say that the Go waits there for its hand-off session, or for `recense-feedback` resumed with\s+that id and folder; then stop\./,
   );
+  assert.doesNotMatch(take, /from step 9 with them/);
   assert.match(take, /On an `approve`[^\n]*handled.txt[^\n]*\/e-pr-finalize[^\n]*stop/);
   assert.match(
     take,
@@ -363,10 +366,7 @@ test("PR finalization waits again for a pending owner answer and the lifecycle s
     assert.doesNotMatch(skill, /Take pending feedback/i);
     if (name === "e-pr-finalize") {
       const action = skill.slice(skill.indexOf("## 9. Act on the answer"), skill.indexOf("## 10."));
-      assert.match(
-        action,
-        /When `\/e-pr-merge` hands back a review id and folder, also from a fresh session, start here with\s+them as step 8's review id and `<folder>`/,
-      );
+      assert.doesNotMatch(action, /also from a fresh session/);
       assert.match(action, /Run `<main>\/bin\/wt approval --onto origin\/main --head <headRefOid>` in its worktree/);
       assert.match(
         action,

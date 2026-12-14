@@ -166,12 +166,12 @@ printf '%s\n' '<review-id>' | find '<folder>' -maxdepth 1 -type f -user "$(id -u
 It prints the record's path only when the record is a regular file this user owns that holds
 exactly that id on one line. Every hand-off of one worktree publishes into the same review, so
 several folders may hold it: use the first of them in the sorted listing as `<folder>`.
-A fresh session is a second session on that review, which `recense-feedback` allows only after the
-first stopped, so `pgrep -f '[w]ait <review-id>'` must also print nothing: a running wait for that
-review means its hand-off session still waits and takes the answer itself.
+A fresh session cannot see whether the hand-off session still runs, so it takes nothing while a
+wait for that review runs, and it never acts on a Go. `pgrep -f '[w]ait <review-id>'` must exit 1
+and print nothing; a match means the hand-off session still waits and takes the answer itself.
 If it names another review, a passed folder comes with no review id known in this session, no
-record holds the id, or a wait for it still runs, run `<main>/bin/wt notify blocked`, report the id
-and stop.
+record holds the id, or the wait check does not exit 1, run `<main>/bin/wt notify blocked`, report
+the id and stop.
 Then run `recense feedback <review-id> --save "<folder>"` with that id.
 On a non-zero exit, run `<main>/bin/wt notify blocked`, report the error and stop.
 Check the entries again and read the newly saved file as `recense-feedback` says.
@@ -179,7 +179,10 @@ Check the entries again and read the newly saved file as `recense-feedback` says
 - On `pending`, delete that file, run `<main>/bin/wt notify blocked`, report that recense shows a
   waiting answer that the take did not return, and stop.
 - On `closed`, report and record it as `recense-feedback` says and stop the whole flow.
-- On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop; a fresh session runs `/e-pr-finalize` from step 9 with them.
+- On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop.
+  In a fresh session, run `<main>/bin/wt notify blocked` instead, report the review id and `<folder>`,
+  and say that the Go waits there for its hand-off session, or for `recense-feedback` resumed with
+  that id and folder; then stop.
 - On an `approve` whose `deliveryId` is absent from `handled.txt`: when `/e-pr-finalize` passed the folder, hand the review id and folder back to it and stop.
   In a fresh session, go on as the hand-off would: report the approved revision, append its
   `deliveryId` to that folder's `handled.txt` as `recense-feedback` says, and restart at step 1.
