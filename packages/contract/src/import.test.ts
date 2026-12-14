@@ -389,7 +389,7 @@ test("importPublishInput copies only publish metadata from an untyped caller", (
   expect(request).not.toHaveProperty("tags");
 });
 
-test("imports Markdown image associations and parents while preserving old docs without assets", async () => {
+test.each(["png", "mp4", "webm"])("imports Markdown .%s assets and preserves old docs without assets", async (ext) => {
   const { importPublishInput, PublishRequest } = await import("./index.ts");
   const input = ImportBundle.parse(bundle());
   const revisionId = input.revisions[0]?.id ?? "";
@@ -408,7 +408,14 @@ test("imports Markdown image associations and parents while preserving old docs 
     flag: null,
     parentDocId: null,
   };
-  const asset = { ...doc, id: randomUUID(), path: "docs/a.png", role: "asset" as const, ord: 1, parentDocId: doc.id };
+  const asset = {
+    ...doc,
+    id: randomUUID(),
+    path: `docs/a.${ext}`,
+    role: "asset" as const,
+    ord: 1,
+    parentDocId: doc.id,
+  };
   const association = { revisionId, docId: doc.id, assetId: asset.id };
   const writeup = { overview: "", tldr: "", decisions: null, topics: {} };
   for (const parentDocId of [doc.id, null]) {
@@ -422,7 +429,7 @@ test("imports Markdown image associations and parents while preserving old docs 
   for (const patch of [
     { files: [{ ...doc, view: "source" }, asset] },
     { files: [doc, { ...asset, path: "docs/a.svg" }] },
-    { files: [doc, { ...asset, path: "docs/a.mp4" }] },
+    { files: [doc, { ...asset, path: "docs/a.mov" }] },
     { files: [doc, { ...asset, role: "diff" }] },
     { files: [doc, { ...asset, parentDocId: randomUUID() }] },
     { docAssets: [{ ...association, revisionId: randomUUID() }] },
@@ -431,6 +438,6 @@ test("imports Markdown image associations and parents while preserving old docs 
     expect(ImportBundle.safeParse({ ...input, files: [doc, asset], docAssets: [association], ...patch }).success).toBe(
       false,
     );
-  // The parent validator also rejects a non-image without an association.
+  // The parent validator also rejects SVG without an association.
   expect(ImportBundle.safeParse({ ...input, files: [doc, { ...asset, path: "docs/a.svg" }] }).success).toBe(false);
 });

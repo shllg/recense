@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { type FileHandle, open, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { SAMPLE_IMAGE_HASH, SAMPLE_SVG } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { docAssets, files, reviews } from "../../db/schema.ts";
+import { mp4 } from "../../test/recording.ts";
 import { error, mailboxFixture } from "../mailbox/test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
@@ -50,6 +52,7 @@ test("serves a declared image with locked-down headers for GET and HEAD", async 
   }
 });
 const expected = {
+  "Accept-Ranges": "bytes",
   "X-Content-Type-Options": "nosniff",
   "Cross-Origin-Resource-Policy": "same-origin",
   "Cache-Control": "no-store",
@@ -57,6 +60,103 @@ const expected = {
   "Content-Disposition": "inline",
 };
 const headerNames = Object.keys(expected);
+
+function rangeRequest(hash: string, range: string, method = "GET", who: "reviewer" | "foreign" = "reviewer") {
+  return f.request(`/media/${hash}`, method, undefined, who, undefined, { Range: range });
+}
+
+test("a reviewer can request inclusive byte ranges of a recording", async () => {
+  const hash = await f.deps.blobs.put(f.ownerId, mp4, "video/mp4");
+  await seed({ path: "clip.MP4", mediaType: "video/mp4", newBlob: hash });
+  const last = mp4.length - 1;
+  for (const [range, start, end] of [
+    ["bytes=0-", 0, last],
+    [`bytes=0-${last}`, 0, last],
+    ["ByTeS=37-", 37, last],
+    ["bytes=-17", mp4.length - 17, last],
+    ["bytes=-999", 0, last],
+    ["bytes=33-99999999999999999999", 33, last],
+    ["bytes=62-62", 62, 62],
+  ] as const) {
+    const response = await rangeRequest(hash, range);
+    expect(response.status).toBe(206);
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "content-range": `bytes ${start}-${end}/${mp4.length}`,
+      "content-type": "video/mp4",
+      "content-length": String(end - start + 1),
+    });
+    expect(Object.fromEntries(headerNames.map((name) => [name, response.headers.get(name)]))).toEqual(expected);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(mp4.subarray(start, end + 1));
+  }
+  for (const range of ["bytes=5-3", "bytes=-", "bytes=x-5", "items=0-4", "bytes=0-1,4-5"]) {
+    const response = await rangeRequest(hash, range);
+    expect(response.status).toBe(200);
+    expect(response.headers.has("Content-Range")).toBe(false);
+    expect(response.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(mp4);
+  }
+  const head = await rangeRequest(hash, "bytes=-0", "HEAD");
+  expect(head.status).toBe(200);
+  expect(head.headers.get("Content-Length")).toBe(String(mp4.length));
+  expect(head.headers.has("Content-Range")).toBe(false);
+  expect(head.headers.get("Accept-Ranges")).toBe("bytes");
+  expect(await head.text()).toBe("");
+});
+
+test.each([mp4, Buffer.alloc(0)])("unsatisfiable ranges keep the media security headers", async (bytes) => {
+  const hash = await f.deps.blobs.put(f.ownerId, bytes, "video/mp4");
+  await seed({ path: "clip.mp4", mediaType: "video/mp4", newBlob: hash });
+  for (const range of [
+    `bytes=${bytes.length}-`,
+    "bytes=9999-10000",
+    "bytes=-0",
+    ...(bytes.length ? [] : ["bytes=-1"]),
+  ]) {
+    const response = await rangeRequest(hash, range);
+    expect(response.status).toBe(416);
+    for (const name of [
+      "X-Content-Type-Options",
+      "Cross-Origin-Resource-Policy",
+      "Cache-Control",
+      "Content-Security-Policy",
+    ] as const)
+      expect(response.headers.get(name)).toBe(expected[name]);
+    expect(response.headers.get("Content-Range")).toBe(`bytes */${bytes.length}`);
+    expect(response.headers.get("Content-Type")).toContain("application/json");
+    expect(await response.json()).toEqual({
+      error: { code: "range_not_satisfiable", message: "The requested byte range cannot be satisfied." },
+    });
+  }
+});
+
+test("range requests check ownership and the bin before disclosing the blob size", async () => {
+  const hash = await f.deps.blobs.put(f.ownerId, mp4, "video/mp4");
+  await seed({ path: "clip.mp4", mediaType: "video/mp4", newBlob: hash });
+  for (const response of [
+    await rangeRequest(hash, "bytes=-0", "GET", "foreign"),
+    await rangeRequest("d".repeat(64), "bytes=-0"),
+  ]) {
+    expect(response.headers.has("Content-Range")).toBe(false);
+    await error(response, 404, "not_found");
+  }
+  await f.db.query((q) =>
+    q
+      .update(reviews)
+      .set({ binnedAt: f.deps.now() })
+      .where(and(eq(reviews.id, f.reviewId), eq(reviews.ownerId, f.ownerId))),
+  );
+  await error(await rangeRequest(hash, "bytes=0-"), 404, "not_found");
+});
+
+test("the bundled sample SVG serves its own byte ranges", async () => {
+  const bytes = Buffer.from(SAMPLE_SVG);
+  const response = await rangeRequest(SAMPLE_IMAGE_HASH, "bytes=4-8");
+  expect(response.status).toBe(206);
+  expect(response.headers.get("Content-Type")).toBe("image/svg+xml");
+  expect(response.headers.get("Content-Range")).toBe(`bytes 4-8/${bytes.length}`);
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes.subarray(4, 9));
+  await error(await rangeRequest(SAMPLE_IMAGE_HASH, "bytes=-0"), 416, "range_not_satisfiable");
+});
 
 async function imageDescriptors(hash: string) {
   const probe = await open(join(f.dir, "state", "blobs", hash.slice(0, 2), hash), "r");

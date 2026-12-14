@@ -26,6 +26,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   invalid_state: "The review is not in a state that allows this.",
   publish_conflict: "The review changed during publish. Try again.",
   too_large: "The request is too large.",
+  range_not_satisfiable: "The requested byte range cannot be satisfied.",
   client_outdated: "The client needs an update.",
   rate_limited: "Code entry is temporarily locked.",
 };

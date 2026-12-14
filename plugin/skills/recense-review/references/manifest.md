@@ -194,13 +194,13 @@ The id is synthetic:
 }
 ```
 
-Screenshots and other images for the writeup go in `media`, a list next to `files`.
+Images and recordings for the writeup go in `media`, a list next to `files`.
 Each entry is `{ "path": "media/before.png", "source": ".shots/before.png" }`.
 
-- `path` is the published name and `source` the local file. Without `source`, publish reads `path`.
+- `path` is the published name and `source` the local file with the same extension. Without `source`, publish reads `path`.
 - Save the file in the worktree, in a folder git ignores, or in a `docRoots` folder.
-- Use PNG, JPEG, GIF, WebP or AVIF only. The source must end in the same extension as `path`.
-- Each file is at most 25 MiB. A review holds at most 50.
+- Use PNG, JPEG, GIF, WebP or AVIF images or MP4 or WebM recordings, up to 25 MiB each and 50 files per review.
+- H.264 MP4 plays on iPhones, while AV1 from Chrome's built-in recorder may not play on every Apple device.
 - `path` has no segment that starts with `.`, has no `:` and is unique.
 
 How to show them in the writeup is in [the writing reference](writing.md).

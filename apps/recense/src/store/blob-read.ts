@@ -5,10 +5,13 @@ import { type FileHandle, open } from "node:fs/promises";
 const CHUNK_SIZE = 64 * 1024;
 export const VERIFIED_LIMIT = 4096;
 
+/** Inclusive offsets in a verified blob. */
+export type ByteRange = { start: number; end: number };
+
 export interface BlobRead {
   size: number;
   readonly closed: boolean;
-  stream(): ReadableStream<Uint8Array>;
+  stream(range?: ByteRange): ReadableStream<Uint8Array>;
   close(): Promise<void>;
 }
 
@@ -116,19 +119,29 @@ function blobRead(handle: FileHandle, size: number, signal?: AbortSignal): BlobR
       return closing !== undefined;
     },
     close,
-    stream() {
+    stream(range) {
       if (taken || closing) throw new Error("Blob stream is already taken or closed");
+      if (
+        range &&
+        (!Number.isSafeInteger(range.start) ||
+          !Number.isSafeInteger(range.end) ||
+          range.start < 0 ||
+          range.end < range.start ||
+          range.end >= size)
+      )
+        throw new RangeError("Invalid blob byte range");
       taken = true;
-      let position = 0;
+      let position = range?.start ?? 0;
+      const limit = range ? range.end + 1 : size;
       let cancelled = false;
       return new ReadableStream<Uint8Array>(
         {
           async pull(controller) {
             try {
               if (closing) throw new Error("Blob read is closed");
-              if (position < size) {
+              if (position < limit) {
                 // Consumers retain chunks, so each pull must own its buffer.
-                const chunk = new Uint8Array(Math.min(CHUNK_SIZE, size - position));
+                const chunk = new Uint8Array(Math.min(CHUNK_SIZE, limit - position));
                 const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
                 if (cancelled) return;
                 if (closing) throw new Error("Blob read is closed");
@@ -136,7 +149,7 @@ function blobRead(handle: FileHandle, size: number, signal?: AbortSignal): BlobR
                 position += bytesRead;
                 controller.enqueue(chunk.subarray(0, bytesRead));
               }
-              if (position === size) {
+              if (position === limit) {
                 await close();
                 if (!cancelled) controller.close();
               }

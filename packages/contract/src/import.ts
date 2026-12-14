@@ -5,7 +5,8 @@ import { DocTitle, DocView, HtmlLookValue, isRenderedHtmlDoc, isRenderedMarkdown
 import { indexImportBundle } from "./import-index.ts";
 import { LIMITS } from "./limits.ts";
 import { filledPublishMeta, type PublishMeta } from "./links.ts";
-import { MEDIA_EXTENSIONS, PublishRequest, Sha256 } from "./publish.ts";
+import { MEDIA_EXTENSIONS, mediaExtension } from "./manifest.ts";
+import { PublishRequest, Sha256 } from "./publish.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { GoMode, SendRequest } from "./send.ts";
 import { PublishTags } from "./tags.ts";
@@ -210,7 +211,7 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
       doc?.role !== "doc" ||
       (!isRenderedHtmlDoc(doc) && !isRenderedMarkdownDoc(doc)) ||
       asset?.role !== "asset" ||
-      (isRenderedMarkdownDoc(doc) && !MEDIA_EXTENSIONS.has(asset.path.split(".").at(-1)?.toLowerCase() ?? ""))
+      (isRenderedMarkdownDoc(doc) && !MEDIA_EXTENSIONS.has(mediaExtension(asset.path)))
     )
       issue("invalid doc asset association");
   }
@@ -224,7 +225,7 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
         parent?.role !== "doc" ||
         parent.revisionId !== f.revisionId ||
         (!isRenderedHtmlDoc(parent) && !isRenderedMarkdownDoc(parent)) ||
-        (isRenderedMarkdownDoc(parent) && !MEDIA_EXTENSIONS.has(f.path.split(".").at(-1)?.toLowerCase() ?? "")))
+        (isRenderedMarkdownDoc(parent) && !MEDIA_EXTENSIONS.has(mediaExtension(f.path))))
     )
       issue("invalid parent doc");
   }

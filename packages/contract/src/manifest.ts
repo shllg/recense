@@ -302,8 +302,15 @@ const source = z
     "source must not contain control characters",
   );
 
-/** Image types a writeup may embed. No SVG: opened directly it is a scriptable document. */
-export const MEDIA_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif"]);
+/** Types a writeup or Markdown doc may embed. SVG is a scriptable document. */
+export const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif"]);
+export const VIDEO_EXTENSIONS = new Set(["mp4", "webm"]);
+export const MEDIA_EXTENSIONS = new Set([...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS]);
+
+export function mediaExtension(path: string): string {
+  const dot = path.lastIndexOf(".");
+  return dot > path.lastIndexOf("/") ? path.slice(dot + 1).toLowerCase() : "";
+}
 
 export const PublishManifest = z
   .object({
@@ -422,7 +429,8 @@ export const PublishManifest = z
     const mediaPaths = new Set<string>();
     for (const [index, item] of (manifest.media ?? []).entries()) {
       const issue = (message: string) => ctx.addIssue({ code: "custom", path: ["media", index, "path"], message });
-      if (!MEDIA_EXTENSIONS.has(item.path.split(".").at(-1)?.toLowerCase() ?? "")) issue("media must be an image file");
+      if (!MEDIA_EXTENSIONS.has(mediaExtension(item.path)))
+        issue("media must be an image or a recording (MP4 or WebM)");
       if (item.path.split("/").some((part) => part.startsWith("."))) issue("media path must not be hidden");
       if (item.path.includes(":")) issue("media path must not contain a colon");
       if (mediaPaths.has(item.path)) issue("duplicate media path");

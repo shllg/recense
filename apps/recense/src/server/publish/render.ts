@@ -2,8 +2,10 @@ import {
   docViewOf,
   filledPublishMeta,
   type GlossaryTerm,
+  IMAGE_EXTENSIONS,
   isRenderedHtmlDoc,
   LIMITS,
+  mediaExtension,
   OTHER_TOPIC,
   type PublishRequest,
 } from "@recense/contract";
@@ -36,6 +38,10 @@ export type { HtmlPartBudget } from "./source-render.ts";
 export function chargeHtmlParts(budgets: readonly HtmlPartBudget[], own: DocMetadata): string[] | undefined {
   if (own.parts && !chargeHtmlPartCount(budgets, own.parts.length)) delete own.parts;
   return own.parts;
+}
+
+function imageHashes(media: [string, string][]) {
+  return media.filter(([path]) => IMAGE_EXTENSIONS.has(mediaExtension(path))).map(([, sha]) => sha);
 }
 
 export async function renderRevision(
@@ -161,7 +167,7 @@ export async function renderRevision(
   }
   // Writeup media stays on its bounded head path (at most 50 images).
   const writeupHeads = new Map<string, ArrayBuffer>();
-  for (const sha of new Set(media.map(([, sha]) => sha))) {
+  for (const sha of new Set(imageHashes(media))) {
     checkPublishSignal(signal);
     const head = await readHead(sha);
     writeupHeads.set(sha, head.byteLength > IMAGE_HEAD_BYTES ? head.slice(0, IMAGE_HEAD_BYTES) : head);
@@ -186,7 +192,7 @@ export async function renderRevision(
       batchBytes = 0;
     }
   };
-  const docImages = new Set([...mediaByDoc.values()].flatMap((images) => images.map(([, sha]) => sha)));
+  const docImages = new Set([...mediaByDoc.values()].flatMap(imageHashes));
   for (const sha of docImages) {
     checkPublishSignal(signal);
     if (batchBytes + IMAGE_HEAD_BYTES > batchLimit) await flushSizes();

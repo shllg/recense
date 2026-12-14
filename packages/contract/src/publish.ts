@@ -4,7 +4,13 @@ import { DiffImage, diffImageType } from "./diff-image.ts";
 import { DocTitle, DocView, docViewOf, isRenderedHtmlDoc, isRenderedMarkdownDoc, validateDocView } from "./doc.ts";
 import { LIMITS } from "./limits.ts";
 import { PublishMeta } from "./links.ts";
-import { MEDIA_EXTENSIONS, PublishManifest, validateNewInRevisionTargets, WriteupInput } from "./manifest.ts";
+import {
+  MEDIA_EXTENSIONS,
+  mediaExtension,
+  PublishManifest,
+  validateNewInRevisionTargets,
+  WriteupInput,
+} from "./manifest.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 
 export const ASSET_EXTENSIONS = new Set(
@@ -134,10 +140,9 @@ export const PublishRequest = z
             issue("doc assets must be request assets inside the doc folder");
           if (
             markdown &&
-            (!MEDIA_EXTENSIONS.has(path.split(".").at(-1)?.toLowerCase() ?? "") ||
-              path.split("/").some((part) => part.startsWith(".")))
+            (!MEDIA_EXTENSIONS.has(mediaExtension(path)) || path.split("/").some((part) => part.startsWith(".")))
           )
-            issue("Markdown assets must be visible image files");
+            issue("Markdown assets must be visible images or recordings (MP4 or WebM)");
         }
       } else if (file.assets !== undefined) issue("only rendered docs list assets");
       if (file.role === "asset" && file.parent === undefined) {
@@ -146,10 +151,10 @@ export const PublishRequest = z
           issue("media path is already a doc");
         mediaCount++;
         if (
-          !MEDIA_EXTENSIONS.has(file.path.split(".").at(-1)?.toLowerCase() ?? "") ||
+          !MEDIA_EXTENSIONS.has(mediaExtension(file.path)) ||
           file.path.split("/").some((part) => part.startsWith("."))
         )
-          issue("media must be a visible image file");
+          issue("media must be a visible image or recording (MP4 or WebM)");
         if (file.path.includes(":")) issue("media path must not contain a colon");
         if (file.topic !== undefined || file.assets !== undefined || file.notes !== undefined)
           issue("media has no topic, assets or notes");
@@ -161,7 +166,7 @@ export const PublishRequest = z
         const folder = parent?.path.slice(0, parent.path.lastIndexOf("/") + 1);
         const extensions = parent && isRenderedMarkdownDoc(parent) ? MEDIA_EXTENSIONS : ASSET_EXTENSIONS;
         if (
-          !extensions.has(file.path.split(".").at(-1)?.toLowerCase() ?? "") ||
+          !extensions.has(mediaExtension(file.path)) ||
           folder === undefined ||
           !file.path.startsWith(folder) ||
           file.path.split("/").some((part) => part.startsWith("."))

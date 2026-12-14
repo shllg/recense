@@ -33,13 +33,13 @@ const html = {
 };
 
 describe("manifest media", () => {
-  test("allows image extensions only, without SVG", () => {
-    expect([...MEDIA_EXTENSIONS].sort()).toEqual(["avif", "gif", "jpeg", "jpg", "png", "webp"]);
+  test("allows raster images and MP4 and WebM recordings", () => {
+    expect([...MEDIA_EXTENSIONS].sort()).toEqual(["avif", "gif", "jpeg", "jpg", "mp4", "png", "webm", "webp"]);
     expect(LIMITS.mediaPerRevision).toBe(50);
   });
 
   test("accepts media with and without a source, in any extension case", () => {
-    const media = [{ path: "media/a.png" }, { path: "media/b.JPG", source: "/tmp/shots/b.jpg" }];
+    const media = [{ path: "media/a.png" }, { path: "media/b.MP4", source: "/tmp/shots/b.mp4" }];
     expect(PublishManifest.parse({ ...manifest, media }).media).toEqual(media);
     expect(PublishManifest.parse(manifest).media).toBeUndefined();
   });
@@ -47,6 +47,7 @@ describe("manifest media", () => {
   test.each([
     ["an svg", [{ path: "media/a.svg" }]],
     ["no extension", [{ path: "media/a" }]],
+    ["a bare extension", [{ path: "mp4" }]],
     ["a script", [{ path: "media/a.js" }]],
     ["a hidden file", [{ path: "media/.a.png" }]],
     ["a hidden folder", [{ path: ".shots/a.png" }]],
@@ -78,9 +79,9 @@ describe("manifest media", () => {
 });
 
 describe("publish request media", () => {
-  test("accepts parentless image assets", () => {
+  test("accepts parentless images and recordings", () => {
     expect(PublishRequest.safeParse({ ...request, files: [image] }).success).toBe(true);
-    expect(PublishRequest.safeParse({ ...request, files: [{ ...image, path: "shots/B.WEBP" }] }).success).toBe(true);
+    expect(PublishRequest.safeParse({ ...request, files: [{ ...image, path: "shots/B.WEBM" }] }).success).toBe(true);
   });
 
   test("keeps the parent rules for HTML assets", () => {

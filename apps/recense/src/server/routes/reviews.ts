@@ -66,7 +66,7 @@ import {
 import type { AppDeps } from "../app.ts";
 import type { AppEnv } from "../auth/principal.ts";
 import { ApiError } from "../http/errors.ts";
-import { MEDIA_TYPES } from "../media.ts";
+import { IMAGE_TYPES } from "../media.ts";
 import { noteView } from "../publish/notes.ts";
 import { divergentSourcePaths, docChangePrefix, sourceChanges, storedSourceParts } from "../publish/source-parts.ts";
 import { type FileSetting, readFileSetting, readSettings } from "../settings.ts";
@@ -300,7 +300,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
             eq(docAssets.revisionId, revisionId),
             inArray(docAssets.docId, htmlDocIds),
             eq(files.role, "asset"),
-            inArray(files.mediaType, MEDIA_TYPES),
+            inArray(files.mediaType, IMAGE_TYPES),
           ),
         )
         .all()

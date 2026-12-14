@@ -219,7 +219,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | GET | `/api/v1/files/:fileId/new` | Reviewer | Read the new file side. |
 | GET, HEAD | `/api/v1/files/:fileId/old/image` | Reviewer | Read the old image side. |
 | GET, HEAD | `/api/v1/files/:fileId/new/image` | Reviewer | Read the new image side. |
-| GET | `/api/v1/media/:sha256` | Reviewer | Read a writeup or Markdown doc image by content hash. |
+| GET, HEAD | `/api/v1/media/:sha256` | Reviewer | Read a writeup or Markdown doc image or recording by content hash. |
 | GET | `/api/v1/events` | Reviewer | Subscribe to owner-wide review events using SSE. |
 | GET | `/api/v1/reviews/:id/events` | Reviewer | Subscribe to review events using SSE. |
 | POST | `/api/v1/reviews/:id/threads` | Reviewer | Create a thread and user comment. |
@@ -308,24 +308,37 @@ Symlinks, submodules and unrecognized sides cause the CLI to omit the image for 
 
 ### Writeup and Markdown doc media
 
-`GET /api/v1/media/:sha256` serves one writeup or Markdown doc image. A parameter that is not 64
-lowercase hex characters returns `404 not_found`. The server looks up one file of the
+`GET /api/v1/media/:sha256` serves one image or recording from a writeup or Markdown doc. A hash parameter other than
+64 lowercase hex characters returns `404 not_found`. The server looks up one file of the
 authenticated owner with `role` `asset`, `newBlob` equal to the hash and a
-stored media type of `image/png`, `image/jpeg`, `image/gif`, `image/webp` or `image/avif`. No such
-row, a diff side, an SVG, an asset listed only by HTML docs, a foreign owner's row, a
+stored media type of `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `video/mp4` or `video/webm`.
+No such row, a diff side, an SVG, an asset listed only by HTML docs, a foreign owner's row, a
 missing stored blob, or one whose size or bytes do not match its hash returns `404 not_found`
 before any byte is sent.
 The asset must have no parent doc, or a `doc_assets` row must link it to a `text/markdown` doc
 of the same owner and revision. Every joined row is filtered by owner.
-An image used only by reviews in the bin also returns `404 not_found`. Media is addressed by
+Media used only by reviews in the bin also returns `404 not_found`. Media is addressed by
 hash and may be shared, so it never answers `review_in_bin`; another readable review using the
-same image keeps it available, and Restore makes it available again. A moved local copy remains
+same blob keeps it available, and Restore makes it available again. A moved local copy remains
 readable even if it was binned before the move.
-Otherwise it returns `200` with the stored bytes, `Content-Length`, `Content-Type` set to the
+A full response returns `200` with the stored bytes, `Accept-Ranges: bytes`, `Content-Length`, `Content-Type` set to the
 row's stored media type, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`,
 `Cache-Control: no-store`, `Content-Disposition: inline` and
 `Content-Security-Policy: sandbox; default-src 'none'`. That CSP replaces the app CSP on this
-route only. `HEAD` applies the same authorization and headers, with no body.
+route only. `HEAD` ignores `Range` and returns the full response headers with an empty body.
+
+A GET with one byte range (`bytes=a-b`, `bytes=a-` or `bytes=-n`, unit case-insensitive)
+returns `206` with the selected bytes and the same headers, including `Accept-Ranges: bytes`.
+`Content-Range: bytes a-b/size` names the inclusive slice and `Content-Length` gives its length.
+An end beyond the blob is clamped to its last byte. A suffix longer than the blob selects it all.
+A start at or beyond the size, a zero-length suffix, or a valid range on an empty blob returns
+`416 range_not_satisfiable` with the standard JSON error body, `Content-Range: bytes */size`
+and the same nosniff, CORP, cache and sandbox headers. Malformed ranges, including reversed
+bounds, other units and multiple ranges, receive the full `200` response.
+These rules also apply to the bundled sample SVG at its fixed hash.
+
+Local and hub uploads share the 25 MiB per-file and 256 MiB per-revision limits. A revision
+can list up to 50 writeup media files. Parented Markdown doc assets count toward the revision's file limit.
 
 An image keeps a source only when it names a declared media path of the same revision.
 Publish refuses a writeup image whose path normalizes as below but is not listed; see
@@ -2257,7 +2270,7 @@ manifest and prints a line on stderr for each entry.
   also reports `none`.
   `recense: writeup.newInRevision.3 "Updated the plan.": quote "next step" matches no block in the writeup; the line has no jump`
 
-HTML doc entries include `assets: FilePath[]`; rendered Markdown docs may include image assets.
+HTML doc entries include `assets: FilePath[]`; rendered Markdown docs may include images and recordings.
 Each listed path must be an asset in the request inside that doc's folder. The doc source plus its
 own listed assets must fit `htmlDocWithAssetsBytes`; shared assets count for every doc listing them. Asset rows retain
 their first parent, and their blob bytes count once toward the revision byte budget. Every rendered
@@ -2517,14 +2530,14 @@ unique within their namespaces (diffs; rendered docs and assets; source docs); f
 newInRevision and needsYou topics must be declared. Verdict topics are not checked against them.
 `assets` is required for rendered HTML docs (including an empty array), optional for rendered Markdown
 docs, and absent on other files, including source-view docs. Lists contain no duplicates, and each
-path names a request asset inside the doc's folder. Markdown lists allow only png, jpg, jpeg, gif,
-webp and avif (case insensitive), with no hidden segments.
+path names a request asset inside the doc's folder. Markdown lists allow png, jpg, jpeg, gif,
+webp, avif, mp4 and webm (case insensitive), with no hidden segments.
 Assets name a declared rendered HTML or Markdown doc in `parent`, stay inside its folder and have
-no hidden or dot segments. A Markdown parent's assets allow only those image extensions. HTML asset
+no hidden or dot segments. A Markdown parent's assets allow only those media extensions. HTML asset
 extensions are js, mjs, css, png, jpg, jpeg, gif, svg, webp, avif, ico, bmp,
 woff, woff2, ttf, otf, mp4, webm, ogg, mp3, wav and m4a (case insensitive). Shared assets are
 published once, with the first doc as parent. Diff rows always have media type `text/plain`.
-An asset with no `parent` is writeup media. Its extension is png, jpg, jpeg, gif, webp or avif
+An asset with no `parent` is writeup media. Its extension is png, jpg, jpeg, gif, webp, avif, mp4 or webm
 (case insensitive), no segment starts with `.`, and it has no `topic`, `assets` or `notes`. No
 HTML doc lists it in `assets`; Markdown docs may list the same row without duplicating it.
 A request holds at most `mediaPerRevision` (50) of them. Media have
@@ -2596,16 +2609,16 @@ with a worktree head, the copy changed while prepare ran.
 Only `refused` may carry `docRefusal`, a one-line reason of at most 1000 characters.
 Publish ignores `prepared` and omits it from the request.
 
-`media?: { path: FilePath, source? }[]` lists images that the writeup embeds, at most
-`mediaPerRevision` (50). A `path` ends in png, jpg, jpeg, gif, webp or avif (case insensitive;
-SVG and video are refused), has no segment starting with `.`, is unique among media, and never
-equals a doc's path. `source` follows the doc `source` rules. The CLI resolves `source ?? path`
+`media?: { path: FilePath, source? }[]` lists images and recordings that the writeup embeds, at most
+`mediaPerRevision` (50). A `path` ends in png, jpg, jpeg, gif, webp, avif, mp4 or webm (case insensitive),
+has no segment starting with `.`, is unique among media, and never equals a doc's path. `source` follows the doc `source` rules. The CLI resolves `source ?? path`
 exactly like a doc source (the worktree or a `docRoots` folder, regular files only, no symlink
 out, none in the git folder), and reads at most `assetBytes` (25 MiB) from each. The real source's
-extension must equal the path's extension, ignoring case. Each image is published as a
-parentless `asset` file and counts toward `filesPerRevision` and `revisionBytes`. A media path
+extension must equal the path's extension, ignoring case. For both writeup media and Markdown doc assets,
+the CLI checks for `ftyp` at offset 4 in MP4 and leading bytes `1A 45 DF A3` in WebM. Each writeup media file is
+published as a parentless `asset` file and counts toward `filesPerRevision` and `revisionBytes`. A media path
 that equals an HTML doc's asset path is refused; a rendered Markdown doc may list that same
-media row as an image asset. The writeup embeds an image with
+media row as an asset. The writeup references it with
 `![Alt](path)`.
 
 Only a `diff` entry accepts `notes`; docs and assets reject the field, even an empty array.
@@ -3769,8 +3782,8 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `revisionBytes` | 268435456 bytes for writeup source JSON and unique referenced blobs; checked before reading content |
 | `blocksPerRevision` | 100000 rendered blocks across every path, including the writeup |
 | `renderedBytesPerRevision` | 268435456 rendered JSON bytes across every path, including the writeup |
-| `filesPerRevision` | 10000 files, including HTML assets and Markdown doc images; parented doc images do not count toward `mediaPerRevision` |
-| `mediaPerRevision` | 50 writeup images (counted in `filesPerRevision`; each at most `assetBytes`) |
+| `filesPerRevision` | 10000 files, including HTML assets and Markdown doc media; parented doc assets do not count toward `mediaPerRevision` |
+| `mediaPerRevision` | 50 writeup media files (counted in `filesPerRevision`; each at most `assetBytes`) |
 | `agentNotesPerFile` | 8 notes |
 | `agentNotesPerRevision` | 64 notes |
 | `areaChars` | 60 characters of plain text in a writeup area |
@@ -3883,6 +3896,7 @@ prints the note message as one escaped line on stderr.
 | `invalid_state` | 409 | A lifecycle action does not fit the review's state, or a Send targets a retired review. |
 | `publish_conflict` | 409 | The revision or thread set changed during publish computation on three attempts; retry publishing. |
 | `too_large` | 413 | A JSON request body or uploaded content exceeds its byte limit; reject before parsing. |
+| `range_not_satisfiable` | 416 | The requested byte range selects no media bytes. |
 | `client_outdated` | 426 | The CLI version is below the minimum supported version. |
 | `rate_limited` | 429 | Pairing code entry is locked for 10 minutes after five wrong attempts. |
 

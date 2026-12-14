@@ -8,6 +8,7 @@ import { LIMITS, PublishRequest } from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
 import * as executor from "../../server/publish/executor.ts";
+import { mp4 } from "../../test/recording.ts";
 import * as direct from "../direct/index.ts";
 import * as http from "../http.ts";
 import { resolvePublish } from "../publish/resolve.ts";
@@ -16,7 +17,8 @@ import { commandFixture } from "../test-support.ts";
 
 // A synthetic 1x1 PNG header; the CLI hashes and uploads bytes without decoding them.
 const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489", "hex");
-const mediaError = "recense: media source must end in .png, .jpg, .jpeg, .gif, .webp or .avif, like its path.\n";
+const mediaError =
+  "recense: media source must end in .png, .jpg, .jpeg, .gif, .webp, .avif, .mp4 or .webm, like its path.\n";
 
 async function fixture() {
   const f = await commandFixture();
@@ -245,6 +247,31 @@ test("publishes media as parentless assets read from the worktree and from a sou
   expect(f.uploaded).toHaveLength(2);
 });
 
+test.each([
+  ["mp4", mp4, "an MP4"],
+  ["webm", Buffer.from("1a45dfa380", "hex"), "a WebM"],
+] as const)("checks the %s signature on publish and on the upload read", async (ext, bytes, format) => {
+  const f = await fixture();
+  const source = `clip\ufe0f.${ext}`;
+  const path = `media/clip.${ext}`;
+  const input = {
+    media: [{ path, source }],
+    writeup: { overview: `![Clip](${path})`, tldr: "", decisions: null, topics: {} },
+  };
+  const message = `media is not ${format} recording: clip\\u{fe0f}.${ext}`;
+  await writeFile(join(f.root, source), "fake");
+  await refused(f, input, `recense: ${message}\n`);
+  await writeFile(join(f.root, source), bytes);
+  expect(await f.publish(input)).toBe(0);
+  expect(f.published[0]?.files).toMatchObject([{ path, role: "asset" }]);
+  expect(f.uploaded).toHaveLength(1);
+  const result = await resolved(f, source, path);
+  const blob = [...result.blobs.values()][0];
+  if (!blob) throw new Error("Missing recording blob");
+  await writeFile(join(f.root, source), "fake");
+  await expect(blob.read()).rejects.toThrow(message);
+});
+
 test("a symlink inside the worktree that escapes it is refused", async () => {
   const f = await fixture();
   await writeFile(join(f.outside, "secret.png"), png);
@@ -369,14 +396,14 @@ test.each([".git/shot.png", "link/shot.png", "leaf.png"])(
   },
 );
 
-async function resolved(f: Awaited<ReturnType<typeof fixture>>, source: string) {
+async function resolved(f: Awaited<ReturnType<typeof fixture>>, source: string, path = "media/before.png") {
   return resolvePublish(
     {
       version: 1,
       title: "Synthetic",
       topics: [],
       files: [],
-      media: [{ path: "media/before.png", source }],
+      media: [{ path, source }],
       writeup: { overview: "", tldr: "", decisions: null, topics: {} },
     },
     { manifest: "synthetic", key: "docs" },

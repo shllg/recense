@@ -6,6 +6,7 @@ import {
   isRenderedHtmlDoc,
   LIMITS,
   MEDIA_EXTENSIONS,
+  mediaExtension,
   OTHER_TOPIC,
   type PublishFile,
   type PublishManifest,
@@ -19,7 +20,7 @@ import { readDocRoots } from "../config.ts";
 import { escapeReference } from "../escape.ts";
 import { createGitSession, GitFailed } from "../git.ts";
 import { CliError } from "../http.ts";
-import { collectAssets, docAssetSizeError, docImageWarning, type WalkedSecretPaths } from "./assets.ts";
+import { collectAssets, docAssetSizeError, docImageWarning, recordingError, type WalkedSecretPaths } from "./assets.ts";
 import { collectChanges } from "./collect.ts";
 import { codeRoot } from "./context.ts";
 import { createImageResolver, type DiffBlob } from "./image.ts";
@@ -262,7 +263,8 @@ async function resolveWithWorker(
   let files: PublishFile[] = [];
   let title = manifest.title;
   let assetCount = 0;
-  const assetPaths = new Set<string>();
+  // An HTML doc can own an asset that a later Markdown doc also lists.
+  const assetPaths = new Map<string, string | undefined>();
   const mediaPaths = new Set(manifest.media?.map((item) => item.path));
   const shortcutAssets = options.docFolders
     ? new ShortcutAssets(
@@ -463,13 +465,13 @@ async function resolveWithWorker(
     for (const asset of assets) {
       const path = posix.join(posix.dirname(file.path), asset.ref);
       if ((!html && mediaPaths.has(path)) || assetPaths.has(path)) continue;
-      assetPaths.add(path);
       if (grouped.files.length + ++assetCount > LIMITS.filesPerRevision)
         throw new CliError("too many files in the review");
       const content = await readAsset(
         asset.file,
         Math.min(LIMITS.assetBytes, LIMITS.htmlDocWithAssetsBytes - actualSize),
       );
+      assetPaths.set(path, recordingError(path, content));
       actualSize += content.length;
       const newBlob = addRequired(content, () => readAsset(asset.file, LIMITS.assetBytes));
       files.push({
@@ -507,31 +509,31 @@ async function resolveWithWorker(
     if (grouped.files.length + assetCount + 1 > LIMITS.filesPerRevision)
       throw new CliError("too many files in the review");
     assetCount++;
-    const extensionOf = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
     const original = resolve(root, item.source ?? item.path);
     // Check the written alias here; sourcePath also checks its resolved target.
     outsideGitSegments(original, root);
     const source = await sourcePath(original, roots, gitDirs, []).catch(mediaError);
-    const wanted = extensionOf(item.path);
-    if (
-      !MEDIA_EXTENSIONS.has(wanted) ||
-      extensionOf(item.source ?? item.path) !== wanted ||
-      extensionOf(source) !== wanted
-    )
-      throw new CliError("media source must end in .png, .jpg, .jpeg, .gif, .webp or .avif, like its path.");
-    const readMedia = async () => {
-      const actual = await sourcePath(original, roots, gitDirs, []).catch(mediaError);
-      if (extensionOf(actual) !== wanted)
-        throw new CliError("media source must end in .png, .jpg, .jpeg, .gif, .webp or .avif, like its path.");
-      return readRegular(actual, LIMITS.assetBytes, roots, undefined, gitDirs).catch(mediaError);
+    const wanted = mediaExtension(item.path);
+    const extensionError =
+      "media source must end in .png, .jpg, .jpeg, .gif, .webp, .avif, .mp4 or .webm, like its path.";
+    if (!MEDIA_EXTENSIONS.has(wanted) || mediaExtension(item.source ?? item.path) !== wanted)
+      throw new CliError(extensionError);
+    const readMedia = async (actual: string) => {
+      if (mediaExtension(actual) !== wanted) throw new CliError(extensionError);
+      const bytes = await readRegular(actual, LIMITS.assetBytes, roots, undefined, gitDirs).catch(mediaError);
+      const error = recordingError(item.source ?? item.path, bytes);
+      if (error) throw new CliError(error);
+      return bytes;
     };
-    const bytes = await readRegular(source, LIMITS.assetBytes, roots, undefined, gitDirs).catch(mediaError);
+    const bytes = await readMedia(source);
     files.push({
       path: item.path,
       oldPath: null,
       role: "asset",
       oldBlob: null,
-      newBlob: addRequired(bytes, readMedia),
+      newBlob: addRequired(bytes, async () =>
+        readMedia(await sourcePath(original, roots, gitDirs, []).catch(mediaError)),
+      ),
       flag: null,
     });
   }
@@ -539,6 +541,12 @@ async function resolveWithWorker(
   const resolvedAssets = new Map(files.filter((file) => file.role === "asset").map((file) => [file.path, file]));
   for (const doc of files) {
     if (!doc.assets) continue;
+    if (!isRenderedHtmlDoc(doc)) {
+      for (const path of doc.assets) {
+        const error = assetPaths.get(path);
+        if (error) throw new CliError(error);
+      }
+    }
     const size = doc.assets.reduce(
       (sum, path) => sum + (blobs.get(resolvedAssets.get(path)?.newBlob ?? "")?.size ?? 0),
       blobs.get(doc.newBlob ?? "")?.size ?? 0,

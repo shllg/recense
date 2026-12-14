@@ -7,6 +7,7 @@ import {
   assetCandidates,
   assetWarning,
   docAssetSizeError,
+  recordingError,
   type WalkedSecretPaths,
 } from "./assets.ts";
 import {
@@ -33,6 +34,7 @@ interface AssetSource {
   size?: number;
   skipped?: string;
   secretName?: boolean;
+  markdownPath?: string;
   hash?: string;
 }
 interface DocAssets {
@@ -116,6 +118,7 @@ export class ShortcutAssets {
       asset.docFolders.add(dirname(realSource));
       for (const folder of folders) asset.walkedFolders.set(folder.root, folder);
       asset.docs.add(entry);
+      if (format === "markdown") asset.markdownPath ??= path;
       entry.refs.push({ path, raw: candidate.raw, source: asset });
     }
   }
@@ -268,6 +271,10 @@ export class ShortcutAssets {
         if (error instanceof OversizedFile && limit < LIMITS.assetBytes)
           throw new CliError(docAssetSizeError(limitingDoc?.format ?? "html"));
         throw error;
+      }
+      if (asset.markdownPath && !asset.secretName) {
+        const error = recordingError(asset.markdownPath, bytes);
+        if (error) throw new CliError(error);
       }
       firstRead = false;
       for (const doc of asset.docs) {
