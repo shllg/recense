@@ -2027,7 +2027,7 @@ test("the desktop thread waits for its first rect and anchors a missing box at t
   const container = view.frame.parentElement;
   if (!container) throw new Error("Missing frame container");
   const box = new DOMRect(30, -120, 600, 700);
-  vi.spyOn(view.frame, "getBoundingClientRect").mockReturnValue(box);
+  const measure = vi.spyOn(view.frame, "getBoundingClientRect").mockReturnValue(box);
   vi.spyOn(container, "getBoundingClientRect").mockReturnValue(box);
   view.message({ type: "recense:ready" });
   view.message(clickThread(id));
@@ -2038,8 +2038,17 @@ test("the desktop thread waits for its first rect and anchors a missing box at t
   view.message(report);
   const dialog = screen.getByRole("dialog", { name: "Comment thread" });
   expect(dialog.style.top).toBe("128px");
-  view.message({ ...report, rect: { top: 180, left: 10, width: 40, height: 20 } });
+  measure.mockClear();
+  view.message(report);
+  expect(measure).not.toHaveBeenCalled();
+  const rect = { top: 180, left: 10, width: 40, height: 20 };
+  view.message({ ...report, rect });
   expect(dialog.style.top).toBe("208px");
+  measure.mockClear();
+  view.message({ ...report, rect: { ...rect } });
+  expect(measure).not.toHaveBeenCalled();
+  view.message({ ...report, rect: { ...rect, top: 200 } });
+  expect(dialog.style.top).toBe("228px");
   view.message(report);
   expect(dialog.style.top).toBe("128px");
   fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));

@@ -43,7 +43,21 @@ export function useHtmlThreads({
   );
   const reportRect = useCallback(
     (id: string, rect: FrameRect | null) => {
-      if (highlighted.current.has(id)) setShown((old) => (old?.id === id ? { ...old, rect } : old));
+      if (!highlighted.current.has(id)) return;
+      setShown((old) => {
+        if (old?.id !== id || old.rect === rect) return old;
+        const previous = old.rect;
+        if (
+          previous &&
+          rect &&
+          previous.top === rect.top &&
+          previous.left === rect.left &&
+          previous.width === rect.width &&
+          previous.height === rect.height
+        )
+          return old;
+        return { ...old, rect };
+      });
     },
     [highlighted],
   );

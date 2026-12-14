@@ -17,12 +17,11 @@ import {
 } from "./dom.ts";
 import { termMarks } from "./glossary.ts";
 import { releasePin, schedulePosition } from "./position.ts";
-import { hasSelection, lastAnchors, ranges, scrollPassage } from "./selection.ts";
+import { hasSelection, lastAnchors, paintsHighlights, ranges, scrollPassage } from "./selection.ts";
 
 let shown: string | null = null;
 let scheduled = false;
 let observer: ResizeObserver | undefined;
-const controls = `${interactiveControls},[contenteditable]`;
 
 function caretAtPoint(x: number, y: number): [Node, number] | null | undefined {
   const proto = window.Document.prototype;
@@ -47,7 +46,7 @@ function caretAtPoint(x: number, y: number): [Node, number] | null | undefined {
 }
 
 export function threadAt(event: MouseEvent) {
-  if (!ranges.size || hasSelection()) return null;
+  if (!ranges.size || !paintsHighlights() || hasSelection()) return null;
   const path = dom(window.Event.prototype, "composedPath", event);
   if (
     path.some(
@@ -55,7 +54,7 @@ export function threadAt(event: MouseEvent) {
         node instanceof window.ShadowRoot ||
         node === card?.host ||
         (node instanceof window.Element &&
-          (termMarks.has(node) || linkHref(node) !== null || elementCall("matches", node, controls))),
+          (termMarks.has(node) || linkHref(node) !== null || elementCall("matches", node, interactiveControls))),
     ) ||
     diagrams.some(({ host }) => host && path.includes(host))
   )

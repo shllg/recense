@@ -233,8 +233,11 @@ function passageRange(value: ReturnType<typeof model>, anchor: Passage) {
   const start = offset + anchor.prefix.length;
   return value.range(start, start + anchor.quote.length);
 }
+export function paintsHighlights() {
+  return typeof CSS !== "undefined" && !!CSS.highlights && typeof Highlight !== "undefined";
+}
 function paint(name: string, css: string, marks: Range[]) {
-  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
+  if (!paintsHighlights()) return;
   if (!marks.length) {
     dom(window.HighlightRegistry.prototype, "delete", CSS.highlights, name);
     return;

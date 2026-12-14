@@ -2627,6 +2627,51 @@ test("plain clicks open the shortest highlighted passage, including in a read-on
   }
 });
 
+test("a click on a contenteditable=false quote opens its thread only outside an editing host", async () => {
+  const b = bridge('<p contenteditable><span contenteditable="false">seeds</span></p>');
+  try {
+    const span = b.window.document.querySelector("span");
+    const host = span?.parentElement;
+    if (!span || !host) throw new Error("Missing quoted span");
+    vi.spyOn(b.window.Range.prototype, "getClientRects").mockReturnValue([
+      new b.window.DOMRect(0, 0, 50, 20),
+    ] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>);
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    const click = () => span.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true, clientX: 5, clientY: 5 }));
+    const threadClick = { type: "recense:thread-click", threadId: "one" };
+    click();
+    expect(b.post).not.toHaveBeenCalledWith(threadClick, "*");
+    host.removeAttribute("contenteditable");
+    click();
+    expect(b.post).toHaveBeenCalledWith(threadClick, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("an unpainted quote leaves plain clicks and paragraph taps available", async () => {
+  const b = bridge("<p>dry seeds grow</p>", false);
+  try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    vi.spyOn(b.window.Range.prototype, "getClientRects").mockReturnValue([
+      new b.window.DOMRect(0, 0, 50, 20),
+    ] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>);
+    b.message(enablePicks);
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    b.post.mockClear();
+    const point = { bubbles: true, clientX: 5, clientY: 5 };
+    paragraph.dispatchEvent(new b.window.MouseEvent("click", point));
+    expect.soft(b.post).not.toHaveBeenCalledWith({ type: "recense:thread-click", threadId: "one" }, "*");
+    paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { ...point, pointerType: "touch" }));
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:pick", quote: "dry seeds grow", prefix: "", suffix: "" }, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
 test("a named anchor opens its highlight while an overlapping element and a link keep the click", async () => {
   const b = bridge('<p><a name="x">seeds</a> <a href="https://example.com">roots</a></p><aside>overlay</aside>');
   const doc = b.window.document;
