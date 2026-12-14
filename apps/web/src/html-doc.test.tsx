@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { FilePath, type HtmlDocChanges, LIMITS, SHORTCUT_DEFAULTS, type ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterContextProvider } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { passageFingerprint } from "../../../packages/core/src/passage/passage.ts";
@@ -1002,7 +1002,9 @@ test.each(["recense:pick", "recense:anchor"])(
     message({ type: "recense:ready" });
     message({ type, ...anchor });
     post.mockClear();
-    const copy = screen.getByRole("button", { name: "Copy link" });
+    const copy = within(screen.getByRole("region", { name: "Comment actions" })).getByRole("button", {
+      name: "Copy link",
+    });
     const mouse = { button: 0, pointerType: "mouse" };
     fireEvent.pointerDown(copy, mouse);
     fireEvent.pointerUp(copy, mouse);
@@ -1077,8 +1079,9 @@ test("only a strict ambiguity message from the current ready frame replaces Comm
   expect(screen.getByText("1 paragraph picked")).toBeTruthy();
   message(ambiguous);
   expect(screen.getByText(error)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+  const bar = within(screen.getByRole("region", { name: "Comment actions" }));
+  expect(bar.queryByRole("button", { name: "Copy link" })).toBeNull();
+  expect(bar.queryByRole("button", { name: "Comment" })).toBeNull();
   message({ type: "recense:comment" });
   expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

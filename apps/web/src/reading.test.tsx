@@ -1024,8 +1024,9 @@ test("empty diagrams have no comment control and long selections explain the lim
   selection.addRange(range);
   fireEvent.mouseUp(required(node.parentElement));
   expect(screen.getByText("Select at most 2000 characters.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+  const bar = within(screen.getByRole("region", { name: "Comment actions" }));
+  expect(bar.queryByRole("button", { name: "Copy link" })).toBeNull();
+  expect(bar.queryByRole("button", { name: "Comment" })).toBeNull();
   selection.removeAllRanges();
 });
 

@@ -592,12 +592,16 @@ test("inbox collapse survives reload and unavailable localStorage", async () => 
 });
 
 function reviewWithPendingLinkSettings(threads: ThreadView[] = []) {
-  const settings = Promise.withResolvers<Response>();
   openingRevision({
     threads,
     writeupEmpty: false,
     writeup: { sections: [{ key: "overview", label: "Overview", topic: null, blocks: [draftBlock] }] },
   });
+  return pendingLinkSettings();
+}
+
+function pendingLinkSettings() {
+  const settings = Promise.withResolvers<Response>();
   const otherRequest = fetchMock.getMockImplementation();
   if (!otherRequest) throw new Error("Missing synthetic fetch");
   fetchMock.mockImplementation((path, init) =>
@@ -654,7 +658,7 @@ test.each(["loaded", "failed"])("page and spot links wait for settings (%s) and 
 
   fireEvent.keyDown(more, { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Copy link" }));
-  expect(writeText).toHaveBeenLastCalledWith(origin + href);
+  expect(writeText).toHaveBeenLastCalledWith(`${origin}/r/${id}`);
   expect(await screen.findByText("Link copied")).toBeTruthy();
   expect(screen.queryByRole("menu")).toBeNull();
 
@@ -662,6 +666,52 @@ test.each(["loaded", "failed"])("page and spot links wait for settings (%s) and 
   await waitFor(() => expect(history.location.search).toContain("rev=2"));
   expect(history.location.search).toContain("tab=writeup");
 });
+
+test.each([900, 1280])("the top bar copies the main review link from an older doc at %s px", async (size) => {
+  width = size;
+  newest = 2;
+  const settings = pendingLinkSettings();
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const { history } = mount(`/r/${id}?tab=docs&doc=plan.md&rev=1#thread-${id}`);
+  await screen.findByRole("heading", { name: "plan.md" });
+  const copy = within(screen.getByRole("banner")).getByRole("button", { name: "Copy link" });
+  expect(copy.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(copy);
+  expect(write).not.toHaveBeenCalled();
+
+  settings.resolve(settingsWithPublicOrigin("https://review.example"));
+  await waitFor(() => expect(copy.hasAttribute("disabled")).toBe(false));
+  expect(Object.fromEntries(new URLSearchParams(history.location.search))).toEqual({
+    tab: "docs",
+    doc: "plan.md",
+    rev: "1",
+  });
+  expect(history.location.hash).toBe(`#thread-${id}`);
+  fireEvent.click(copy);
+  expect(write).toHaveBeenCalledExactlyOnceWith(`https://review.example/r/${id}`);
+  expect(await screen.findByText("Link copied")).toBeTruthy();
+});
+
+test("the top bar shows the address bar hint when copying fails", async () => {
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+  mount(`/r/${id}`);
+  const copy = within(await screen.findByRole("banner")).getByRole("button", { name: "Copy link" });
+  await waitFor(() => expect(copy.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(copy);
+  expect(await screen.findByText("Could not copy the link. Copy it from the address bar.")).toBeTruthy();
+});
+
+for (const size of [900, 1280]) {
+  test.each(["/", "/items", "/devices", "/settings"])(
+    `the top bar omits Copy link on %s at ${size} px`,
+    async (path) => {
+      width = size;
+      mount(path);
+      const header = within(await screen.findByRole("banner"));
+      expect(header.queryByRole("button", { name: "Copy link" })).toBeNull();
+    },
+  );
+}
 
 test("an open block menu gains Copy link when the settings read finishes", async () => {
   const settings = reviewWithPendingLinkSettings();
@@ -3910,6 +3960,7 @@ test.each([1280, 900])(
     const topbar = within(screen.getByRole("banner"));
     const refresh = topbar.getByRole("button", { name: "Refresh" });
     const devices = topbar.getByRole("link", { name: "Devices" });
+    const copy = topbar.getByRole("button", { name: "Copy link" });
     const view = topbar.getByRole("button", { name: "View" });
     const settings = topbar.getByRole("link", { name: "Settings" });
     // A Tooltip can wrap a control in a display: contents span.
@@ -3918,7 +3969,8 @@ test.each([1280, 900])(
       return parent?.matches("span.contents") ? parent : control;
     };
     expect(layoutItem(refresh).nextElementSibling).toBe(layoutItem(devices));
-    expect(layoutItem(devices).nextElementSibling).toBe(layoutItem(view));
+    expect(layoutItem(devices).nextElementSibling).toBe(layoutItem(copy));
+    expect(layoutItem(copy).nextElementSibling).toBe(layoutItem(view));
     expect(layoutItem(view).nextElementSibling).toBe(layoutItem(settings));
     await act(async () => history.push("/"));
     await screen.findByRole("heading", { name: "Inbox", level: 1 });

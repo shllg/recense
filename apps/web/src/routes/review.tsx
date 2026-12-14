@@ -1504,7 +1504,7 @@ export function ReviewPage() {
       </main>
     );
   return (
-    <AppFrame review={{ linksReady }}>
+    <AppFrame review={{ linksReady, id: reviewId }}>
       <PaneFrame inbox={<ReviewInbox collapsed={collapsed} onCollapsedChange={setCollapsed} />}>{content}</PaneFrame>
     </AppFrame>
   );
