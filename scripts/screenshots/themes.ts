@@ -28,6 +28,7 @@ async function settleScheme(page: Page, view: string, scheme: ColorScheme): Prom
       "Number.isFinite(animation.effect?.getComputedTiming().endTime))",
     `${view} theme animations to finish`,
   );
+  await page.settleWorkers(`${view} diff workers`);
   await page.settle(`${view} in ${scheme}`);
 }
 
@@ -41,6 +42,8 @@ export async function captureLightTwin(page: Page, view: string, shots: Record<s
 }
 
 export async function captureView(page: Page, view: string, shots: Record<string, Buffer>): Promise<void> {
+  await page.settleWorkers(`${view} diff workers`);
+  await page.settle(`${view} in dark`);
   shots[`${view}.png`] = await page.screenshot();
   if (LIGHT_VIEWS.has(view)) await captureLightTwin(page, view, shots);
 }
