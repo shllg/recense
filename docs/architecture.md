@@ -27,24 +27,23 @@ Node >=24.18.0; SQLite warning behavior has been verified on Node 24.18.0 and 26
 ## The main checkout's `.wt` folder
 
 `.wt/` is gitignored. Each worktree's own `.wt` holds that worktree's state, which `bin/wt setup`
-starts: `worktree.json`, the issue snapshot and its own recense state folder, `home`. The main
-checkout's `.wt` holds what several sessions share. This map names each part and what writes it;
-it does not describe what the parts contain.
+starts: `worktree.json`, its task (the issue snapshot or the findings bundle) and its own recense
+state folder, `home`. The main checkout's `.wt` holds what several sessions share. This map names
+each part and what writes it; it does not describe what the parts contain.
 
 | Part | Written by | May be deleted |
 | --- | --- | --- |
-| `loop/journal.md` | The work loop session (`.claude/loop.md`). | Not while a work loop runs: it carries the loop's memory across passes. |
+| `loop/journal.md` | The work loop session (`.claude/loop.md`). | Not while the loop or a worker it started still runs: a restarted loop reads it to know which issues are still its own. |
 | `loop/message-<n>.md` | The work loop session, for `bin/wt agent prompt --issue <n>`, which sends the worker the file's path and hash. | Yes, once the worker has read it. |
-| `reviews/<worktree>/` | `/e-pr-finalize` and `/e-merge-local` make one `review.*` folder per hand-off; recense writes the review and its saved results into it. | Not while its worktree exists: `/e-pr-merge` and `/e-merge-local` check it before a merge and stop when it is missing. `bin/wt cleanup` removes it with the worktree. |
+| `reviews/<worktree>/` | `/e-pr-finalize` and `/e-merge-local` make one `review.*` folder per hand-off; recense writes the review and its saved results into it. | Not while its worktree exists: `/e-merge-local`, and `/e-pr-merge` run in the PR's worktree, check it before a merge and stop when it is missing. `bin/wt cleanup` removes it with the worktree. |
 | `perf/` | `pnpm perf`, which the work loop runs weekly. | Yes, but the history report then loses the earlier runs. |
 | `outside/<n>/` | `/e-outside`, for an outside contributor's pull request or issue. | Not while that pull request or issue is open: the next `/e-outside` run reads it. |
-| `issue-<slug>.md`, `issue-<slug>-title.txt` and image copies | `/e-issue`, run in the main checkout. | Yes. `/e-issue` deletes them when it ends, so a leftover is a draft from a run that stopped. |
+| `issue-<slug>.md`, `spawn-<slug>.md`, their `-title.txt` files and image copies | `/e-issue` and `/e-spawn`, run in the main checkout. | Yes, once the issue exists and no failed image upload waits for a retry. Both skills delete them then. |
 | `triage.md` | `bin/findings page`, for `/e-triage`. | Yes. The next `bin/findings page` writes it again. |
+| Files for one run, such as a merge message, a pull request body, fetched pull request comments, the gate receipt `gate.json` and the `bundle-base` cache | A skill or script run in the main checkout, which writes them to its checkout's `.wt` as it does in a worktree: for example `/e-pr-merge`, `pnpm gate` and `pnpm bundle:diff`. | Yes, between runs: the next run writes them again. Without `gate.json`, the next gate cannot skip a head it already passed. |
 
-A gate run in the main checkout leaves its receipt, `gate.json`, there as it does in a worktree;
-without the receipt, the next gate runs in full. The findings registry and the worktree registry
-are not in `.wt`: `bin/wt` and `bin/findings` keep them in `.git/recense-wt`. The tools in this
-repository write nothing else to the main checkout's `.wt`.
+The findings registry and the worktree registry are not in `.wt`: `bin/wt` and `bin/findings` keep
+them in `.git/recense-wt`.
 
 ## One machine
 
