@@ -168,11 +168,11 @@ export function ReviewRow({
       </span>
       {linkedTags ? review.branch && <span className="sr-only">{review.branch}</span> : branchAndTags}
       {!review.movedTo && (
-        <span className="col-start-2 row-start-3 flex items-center justify-end gap-2 text-11 font-medium leading-none text-fg-3 tabular-nums">
+        <span className="col-start-2 row-start-3 flex min-w-0 items-center justify-end gap-2 text-11 font-medium leading-none text-fg-3 tabular-nums">
           {review.needsYouCount !== null && (
-            <span data-needs-you-count className="inline-flex items-center gap-[3px] whitespace-nowrap">
+            <span data-needs-you-count className="inline-flex min-w-0 items-center gap-[3px]">
               <Icon icon={review.needsYouCount > 0 ? CircleAlert : CircleCheck} size={11} />
-              {decisionCountText(review.needsYouCount)}
+              <span className="min-w-0 truncate">{decisionCountText(review.needsYouCount)}</span>
             </span>
           )}
           {review.openThreads > 0 && (
@@ -231,7 +231,7 @@ export function ReviewRow({
           {...swipe.handlers}
           onClickCapture={swipe.guardClick}
           className={cn(
-            "group/row grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 touch-pan-y touch-pinch-zoom motion-reduce:transition-none",
+            "group/row grid grid-cols-[minmax(0,1fr)_fit-content(80%)] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 touch-pan-y touch-pinch-zoom motion-reduce:transition-none",
             !swipe.dragging && "transition-transform duration-(--dur-2) ease-(--ease-out)",
           )}
         >
