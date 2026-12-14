@@ -25,10 +25,17 @@ export async function backfillNeedsYouCounts(db: Db, blobs: BlobStore, signal?: 
       const updates: { id: string; count: number | null }[] = [];
       for (const { id, sourceBlob } of rows) {
         if (signal?.aborted) return;
+        lastId = id;
         let count = null;
         if (sourceBlob !== null) {
+          let bytes: Uint8Array | null;
           try {
-            const bytes = await blobs.get(ownerId, sourceBlob);
+            bytes = await blobs.get(ownerId, sourceBlob);
+          } catch {
+            // Leave this revision pending for the next server start.
+            continue;
+          }
+          try {
             const source: unknown = bytes && JSON.parse(decodeText(bytes));
             if (source && typeof source === "object" && "needsYou" in source && Array.isArray(source.needsYou))
               count = source.needsYou.length;
@@ -37,7 +44,6 @@ export async function backfillNeedsYouCounts(db: Db, blobs: BlobStore, signal?: 
           }
         }
         updates.push({ id, count });
-        lastId = id;
       }
       if (signal?.aborted) return;
       await db.transaction(

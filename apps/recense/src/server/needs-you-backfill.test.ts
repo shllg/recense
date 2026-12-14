@@ -76,6 +76,29 @@ test("the backfill reads each owner's source once and marks missing or unreadabl
   expect(await otherRows()).toEqual([{ count: 1, known: true }]);
 });
 
+test("a failed blob read leaves only that revision pending for the next run", async () => {
+  const f = await testDb();
+  onTestFinished(() => f.cleanup());
+  const store = new BlobStore(f.db, join(f.dir, "state"));
+  const put = (text: string) => store.put(f.ownerId, Buffer.from(text), "application/json");
+  const empty = await put('{"needsYou":[]}');
+  const two = await put('{"needsYou":[{"kind":"decide","text":"First"},{"kind":"answer","text":"Second"}]}');
+  const rows = await seedRevisions(f, f.ownerId, [empty, two, empty]);
+  const read = store.get.bind(store);
+  const get = vi.spyOn(store, "get").mockImplementation(async (ownerId, sha) => {
+    if (sha === two) throw new Error("Temporary read failure");
+    return read(ownerId, sha);
+  });
+  await backfillNeedsYouCounts(f.db, store);
+  const knownEmpty = { count: 0, known: true };
+  expect(await rows()).toEqual([knownEmpty, { count: null, known: false }, knownEmpty]);
+
+  get.mockReset().mockImplementation(read);
+  await backfillNeedsYouCounts(f.db, store);
+  expect(get).toHaveBeenCalledExactlyOnceWith(f.ownerId, two);
+  expect(await rows()).toEqual([knownEmpty, { count: 2, known: true }, knownEmpty]);
+});
+
 test("shutdown leaves unfinished revisions for the next run", async () => {
   const f = await testDb();
   onTestFinished(() => f.cleanup());
