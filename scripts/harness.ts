@@ -1,8 +1,10 @@
 // Select the repository checks that can observe a product change. Tooling changes always run every check.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { availableParallelism, constants, tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { availableParallelism, constants, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { pidNamespace, processAlive } from "./process-liveness.ts";
 import { parseTestWorkers } from "./test-workers.mjs";
 
 export const harnessFiles = [
@@ -120,11 +122,82 @@ export function selectHarness(env: NodeJS.ProcessEnv, changes?: Changes): Select
     .map(({ file }) => file), `product changes only since ${changes.base.slice(0, 7)}`);
 }
 
-// Each spawned hook and bin/wt process would otherwise strip and compile the same TypeScript again.
-export function withCompileCache<T>(run: (env: NodeJS.ProcessEnv) => T, parent: NodeJS.ProcessEnv = process.env): T {
-  const cache = mkdtempSync(join(tmpdir(), "recense-harness-compile-cache-"));
+export function runScope(host = hostname(), pidns?: string | null): string | undefined {
+  // An explicitly undefined namespace means the caller could not read it.
+  if (arguments.length < 2) pidns = pidNamespace();
+  if (pidns === undefined) return undefined;
+  return createHash("sha256").update(JSON.stringify([host, pidns])).digest("hex").slice(0, 12);
+}
+
+function compileCacheParent(root: string, uid: number): string {
+  const rootStat = statSync(root);
+  if (!rootStat.isDirectory()) throw new Error(`${root} is not a directory`);
+  if ((rootStat.mode & 0o022) !== 0 && (rootStat.mode & 0o1000) === 0) {
+    throw new Error(`${root} is writable by its group or by others without the sticky bit`);
+  }
+  const dir = join(root, `recense-harness-${uid}`);
   try {
-    return run({ ...parent, NODE_COMPILE_CACHE: cache });
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const stat = lstatSync(dir);
+  if (stat.isSymbolicLink()) throw new Error(`${dir} is a symbolic link`);
+  if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
+  if (stat.uid !== uid) throw new Error(`${dir} is owned by uid ${stat.uid}, expected uid ${uid}`);
+  if (stat.mode & 0o022) throw new Error(`${dir} is writable by its group or by others`);
+  return dir;
+}
+
+function removeLeftoverCaches(parent: string, scope: string, alive: (pid: number) => boolean): void {
+  let names: string[];
+  try {
+    names = readdirSync(parent);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+    console.error(`harness: could not list the compile cache folder ${parent} (${code})`);
+    return;
+  }
+  for (const name of names) {
+    const match = /^([0-9a-f]{12})-([1-9][0-9]{0,9})-[A-Za-z0-9]{6}$/.exec(name);
+    if (!match || match[1] !== scope) continue;
+    const pid = Number(match[2]);
+    if (pid === process.pid || alive(pid)) continue;
+    const folder = join(parent, name);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+      console.error(`harness: could not remove the leftover compile cache ${folder} (${code})`);
+    }
+  }
+}
+
+// The private parent lets later runs clean up after interrupted or killed runs. In a root-owned sticky temp
+// folder or one private to this user, other users cannot replace the parent or take a freed name in it.
+// We check only the temp folder's mode. If cache setup fails, the run only loses speed.
+export function withCompileCache<T>(
+  run: (env: NodeJS.ProcessEnv) => T,
+  env: NodeJS.ProcessEnv = process.env,
+  options: { root?: string; uid?: number; scope?: string | undefined; alive?: (pid: number) => boolean } = {},
+): T {
+  let cache: string | undefined;
+  try {
+    if (!process.getuid) throw new Error("the compile cache needs a POSIX system");
+    const parent = compileCacheParent(options.root ?? tmpdir(), options.uid ?? process.getuid());
+    const scope = "scope" in options ? options.scope : runScope();
+    cache = mkdtempSync(join(parent, `${scope ?? "unknown"}-${process.pid}-`));
+    if (scope !== undefined) removeLeftoverCaches(parent, scope, options.alive ?? processAlive);
+  } catch (error) {
+    if (cache !== undefined) rmSync(cache, { recursive: true, force: true });
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`harness: running without a compile cache: ${message.replace(/[\r\n]+/g, " ")}`);
+    const uncachedEnv = { ...env };
+    delete uncachedEnv.NODE_COMPILE_CACHE;
+    return run(uncachedEnv);
+  }
+  try {
+    return run({ ...env, NODE_COMPILE_CACHE: cache });
   } finally {
     rmSync(cache, { recursive: true, force: true });
   }

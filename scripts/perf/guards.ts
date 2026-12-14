@@ -1,7 +1,10 @@
-import { lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, type Stats, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, rmSync, type Stats, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { pidNamespace, processAlive } from "../process-liveness.ts";
 import { assertOutputFolder, inside } from "../screenshots/safety.ts";
+
+export { pidNamespace, processAlive };
 
 export function cacheHome(
   parent: Record<string, string | undefined> = process.env,
@@ -17,26 +20,8 @@ export function refParent(
   return join(cacheHome(parent, parentHome), "recense-perf");
 }
 
-export function pidNamespace(platform = process.platform, readlink: (path: string) => string = readlinkSync): string | null | undefined {
-  if (platform !== "linux") return null;
-  try {
-    return readlink("/proc/self/ns/pid");
-  } catch {
-    return undefined;
-  }
-}
-
 export function writeRefMarker(folder: string, keep: boolean, pid = process.pid, host = hostname(), pidns = pidNamespace()): void {
   writeFileSync(join(folder, ".recense-perf-ref"), JSON.stringify({ pid, host, pidns: pidns === undefined ? false : pidns, keep }), { flag: "wx", mode: 0o600 });
-}
-
-export function processAlive(pid: number, kill = process.kill): boolean {
-  try {
-    kill(pid, 0);
-    return true;
-  } catch (error) {
-    return !(error && typeof error === "object" && "code" in error && error.code === "ESRCH");
-  }
 }
 
 /** The caller guards the canonical parent before sweeping; uncertain entries stay. */
