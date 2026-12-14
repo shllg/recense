@@ -2043,9 +2043,9 @@ to `[]` when parsing older servers, which never value a side by its recorded has
 list printed by `recense ls --json` omits `hashOnly`, the CLI predates the field and the
 reader must refuse to trust a matching digest. A recorded side hash is the publisher's claim.
 Recense cannot verify bytes it did not store. Before trusting a digest match, a client must
-check each `new` entry in `hashOnly` against its own copy. Its bytes must contain a NUL in the
-first 8000 bytes or exceed `diffSideBytes` (1 MiB). An `old` entry names content already in
-the merge base.
+check each `hashOnly` entry against its own copy. A `new` side must contain a NUL in its
+first 8000 bytes or exceed `diffSideBytes` (1 MiB). An `old` side passes if it meets either
+condition or if the `new` side at the same path does.
 
 To compute the expected digest from a commit, use the SHA-256 of each side's bytes as its value.
 Enumerate the sides with `git diff-tree -r -z --no-renames <base> <head>`. A rename contributes
@@ -2098,8 +2098,8 @@ that predates the `diff` field ignores `diff=0` and omits `diff`, which clients 
 A caller that gates on approval must require a non-null `approved`, `approved.head === sha`, the expected `branch`, and
 `approved.revision === newest.revision` (an import can carry an older approval). It must also
 require a non-null `approved.diff` whose `digest` equals the digest it computes by the rule above
-from its own merge base to `sha`, and `answerWaiting === false`. It must check the bytes of each
-new side in `approved.diff.hashOnly` as described above. If either field is null, the
+from its own merge base to `sha`, and `answerWaiting === false`. It must check each entry in
+`approved.diff.hashOnly` as described above. If either field is null, the
 server did not say and the gate refuses. A Send after an unconfirmed approval can still undo it:
 when take claims the approval together with a later Go, it sets the approval aside and reopens the
 review, and `approved` becomes null. A Send after a confirmed approval does not revoke it. Once

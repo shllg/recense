@@ -380,15 +380,18 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
       throw new WtError(69, `The recense ${source} is too old to report the sides approved by hash alone. Update it.`);
     }
     if (approval) continue;
-    const newSides = diff.hashOnly.filter(({ side }) => side === "new");
-    const invalid = newSides.find(({ path }) => !expected.binaryOrLargeSides.has(`${path}\tnew`));
+    const invalid = diff.hashOnly.find(
+      ({ path, side }) =>
+        !expected.binaryOrLargeSides.has(`${path}\tnew`) &&
+        (side === "new" || !expected.binaryOrLargeSides.has(`${path}\told`)),
+    );
     if (invalid) firstInvalid ??= invalid;
     else
       approval = {
         ok: true,
         reviewId: review.id,
         revision: review.approved.revision,
-        hashOnlyNewPaths: newSides.map(({ path }) => path),
+        hashOnlyNewPaths: diff.hashOnly.filter(({ side }) => side === "new").map(({ path }) => path),
       };
   }
   if (approval) return approval;

@@ -312,7 +312,65 @@ test("approval refuses paths rejected by FilePath or strict UTF-8 decoding", () 
     }
   }));
 
-test("matching approvals must show text sides and may report binary and oversized sides by hash", () =>
+for (const [kind, bytes] of [
+  ["text", "deleted text\n"],
+  ["binary", "deleted\0bytes"],
+] as const) {
+  test(`approval checks a deleted ${kind} file listed by its old hash`, () =>
+    scenario((env, repo) => {
+      const cwd = repo.mainRoot;
+      const path = "deleted.dat";
+      const base = commitFile(cwd, path, bytes);
+      gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+      gitIn(cwd, "rm", "--", path);
+      gitIn(cwd, "commit", "-qm", "delete file");
+      const head = gitIn(cwd, "rev-parse", "HEAD");
+      const diff = fixtureReviewDiff(cwd, base, head);
+      const item = approvedReview(branch, head, { ...diff, hashOnly: [{ path, side: "old" }] });
+      installFakeRecense(env, head, [item]);
+      const result = readApproval(repo, branch, head, "origin/main");
+      if (kind === "binary") {
+        assert.deepEqual(result, { ok: true, reviewId: item.id, revision: 1, hashOnlyNewPaths: [] });
+      } else {
+        assert.deepEqual(result, {
+          ok: false,
+          reason:
+            'the approved revision shows "deleted.dat" without its bytes, but its old side in this commit is text of at most 1 MiB',
+        });
+      }
+    }));
+}
+
+test("a rename to a binary file cannot justify hiding the text at the old path", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    const common = "retained line\n".repeat(200);
+    const base = commitFile(cwd, "old.txt", common);
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    renameSync(join(cwd, "old.txt"), join(cwd, "new.dat"));
+    writeFileSync(join(cwd, "new.dat"), `\0\n${common}`);
+    gitIn(cwd, "add", "-A");
+    gitIn(cwd, "commit", "-qm", "rename text file and add binary bytes");
+    const head = gitIn(cwd, "rev-parse", "HEAD");
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.equal(diff.files, 2);
+    const item = approvedReview(branch, head, {
+      files: 1,
+      digest: diff.digest,
+      hashOnly: [
+        { path: "new.dat", side: "new" },
+        { path: "old.txt", side: "old" },
+      ],
+    });
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: false,
+      reason:
+        'the approved revision shows "old.txt" without its bytes, but its old side in this commit is text of at most 1 MiB',
+    });
+  }));
+
+test("approval accepts both hashes for text growing past 1 MiB at the same path and refuses hidden new text", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;
     commitFile(cwd, "data.dat", "old\0data");
