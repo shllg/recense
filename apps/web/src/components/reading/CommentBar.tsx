@@ -1,11 +1,15 @@
 import { Link, MessageSquarePlus } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { focusEndsCommentOffer, useCommentOffers } from "../../lib/comment-offer.tsx";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
+
+const rowClassName = "shrink-0 border-t border-line-1 bg-surface";
+// Allow for a double-click inside an HTML doc frame, whose pointer events stay inside the frame.
+const COMMENT_ROW_LINGER_MS = 800;
 
 export function CommentBar() {
   const hint = useShortcutHints();
@@ -14,6 +18,58 @@ export function CommentBar() {
     actions: { current, copySpot },
     meta: { bar, guardUntil, copyPress },
   } = useCommentOffers();
+  const hasOffer = !!offer;
+  const [hadOffer, setHadOffer] = useState(hasOffer);
+  const [rowHeight, setRowHeight] = useState(0);
+  const [lingering, setLingering] = useState(false);
+  const placeholder = useRef<HTMLDivElement>(null);
+  const pointerHeld = useRef(false);
+  // Keeping the row between clicks prevents the growing reading pane from clamping scrollTop and moving the text.
+  if (hadOffer !== hasOffer) {
+    setHadOffer(hasOffer);
+    setLingering(!hasOffer);
+  }
+  useLayoutEffect(() => {
+    const section = bar.current;
+    if (!hasOffer || !section) return;
+    const measure = () => {
+      setRowHeight(section.getBoundingClientRect().height);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(section, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [bar, hasOffer]);
+  useLayoutEffect(() => {
+    if (lingering && placeholder.current?.parentElement?.querySelector(":scope > [data-bottom-bar]:not([hidden])")) {
+      setLingering(false);
+    }
+  }, [lingering]);
+  useEffect(() => {
+    let timer: number;
+    const restart = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (pointerHeld.current) restart();
+        else setLingering(false);
+      }, COMMENT_ROW_LINGER_MS);
+    };
+    const onPointer = (event: PointerEvent) => {
+      pointerHeld.current = event.type === "pointerdown";
+      if (lingering) restart();
+    };
+    if (lingering) restart();
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("pointerup", onPointer, true);
+    document.addEventListener("pointercancel", onPointer, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("pointerup", onPointer, true);
+      document.removeEventListener("pointercancel", onPointer, true);
+      window.clearTimeout(timer);
+    };
+  }, [lingering]);
   const latched = useRef<typeof offer>(null);
   const latest = useRef(offer);
   useLayoutEffect(() => {
@@ -40,7 +96,6 @@ export function CommentBar() {
     { when: () => !!offer?.comment && !focusEndsCommentOffer(document.activeElement) },
   );
   // Esc clears a selection offer even when focus rests on the page body after a mouse selection.
-  const hasOffer = !!offer;
   useEffect(() => {
     if (!hasOffer) return;
     const onEscape = (event: KeyboardEvent) => {
@@ -63,7 +118,11 @@ export function CommentBar() {
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
   }, [hasOffer]);
-  if (!offer) return null;
+  if (!offer) {
+    return lingering ? (
+      <div ref={placeholder} aria-hidden="true" inert className={rowClassName} style={{ height: rowHeight }} />
+    ) : null;
+  }
   const commentHint = hint("thread.comment");
   const noun = offer.kind === "pick" && offer.heading ? "heading" : "paragraph";
   const passage = offer.kind === "pick" ? `the picked ${noun}` : "the selected text";
@@ -87,7 +146,7 @@ export function CommentBar() {
     <section
       ref={bar}
       aria-label="Comment actions"
-      className="flex shrink-0 touch-manipulation select-none items-center gap-2 border-t border-line-1 bg-surface px-3 py-1.5 [-webkit-touch-callout:none]"
+      className={`${rowClassName} flex touch-manipulation select-none items-center gap-2 px-3 py-1.5 [-webkit-touch-callout:none]`}
     >
       <div role="status" className="min-w-0 flex-1 text-13">
         {offer.error ?? (offer.kind === "pick" ? `1 ${noun} picked` : "Text selected")}

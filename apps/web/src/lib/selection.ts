@@ -11,19 +11,43 @@ export function blockAnchor(block: Pick<RenderedBlock, "id" | "text">) {
 }
 type Anchor = ReturnType<typeof makeSpan>;
 type TopicAnchor = Required<Pick<TopicTarget, "slug" | "part" | "quote" | "prefix" | "suffix">>;
+function blockAt(node: Node) {
+  return (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
+    "[data-block-id], [data-topic-slug][data-topic-part]",
+  );
+}
+function hasOtherBlockText(tail: Range, first: HTMLElement) {
+  const walker = first.ownerDocument.createTreeWalker(tail.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!tail.intersectsNode(node)) continue;
+    const block = blockAt(node);
+    if (!block || block === first) continue;
+    const start = node === tail.startContainer ? tail.startOffset : 0;
+    const end = node === tail.endContainer ? tail.endOffset : undefined;
+    if (normalizeText((node as Text).data.slice(start, end))) return true;
+  }
+  return false;
+}
 export function selectionToAnchor(
   selection: Selection,
   root: HTMLElement,
 ): Anchor | TopicAnchor | { error: "empty" | "cross-block" | "diagram" | "too-long" } {
   if (selection.isCollapsed || selection.rangeCount !== 1) return { error: "empty" };
   const range = selection.getRangeAt(0);
-  const blockAt = (node: Node) =>
-    (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
-      "[data-block-id], [data-topic-slug][data-topic-part]",
-    );
   const first = blockAt(range.startContainer);
-  const last = blockAt(range.endContainer);
-  if (!first || !last || !root.contains(first) || !root.contains(last)) return { error: "empty" };
+  if (!first || !root.contains(first)) return { error: "empty" };
+  let effective = range;
+  if (!first.contains(range.endContainer)) {
+    // Chromium's triple-click can include labels before the next paragraph.
+    const tail = range.cloneRange();
+    tail.setStart(first, first.childNodes.length);
+    if (!hasOtherBlockText(tail, first)) {
+      effective = range.cloneRange();
+      effective.setEnd(first, first.childNodes.length);
+    }
+  }
+  const last = blockAt(effective.endContainer);
+  if (!last || !root.contains(last)) return { error: "empty" };
   if (first !== last) return { error: "cross-block" };
   const id = first.dataset.blockId;
   const slug = first.dataset.topicSlug;
@@ -33,12 +57,12 @@ export function selectionToAnchor(
   if ((!id && !topicPart) || text === undefined) return { error: "empty" };
   if (id && (first.dataset.blockKind === "diagram" || first.dataset.blockKind === "chart"))
     return normalizeText(text) ? blockAnchor({ id, text }) : { error: "empty" };
-  const quote = normalizeText(range.toString());
+  const quote = normalizeText(effective.toString());
   if (quote.length > LIMITS.quoteChars) return { error: "too-long" };
   if (quote.length === 0 || !quote.isWellFormed()) return { error: "empty" };
-  const through = range.cloneRange();
+  const through = effective.cloneRange();
   through.selectNodeContents(first);
-  through.setEnd(range.endContainer, range.endOffset);
+  through.setEnd(effective.endContainer, effective.endOffset);
   const end = normalizeText(through.toString()).length;
   const start = end - quote.length;
   if (start < 0 || normalizeText(text).slice(start, end) !== quote) return { error: "empty" };

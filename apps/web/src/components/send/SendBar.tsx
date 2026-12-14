@@ -476,6 +476,7 @@ export function SendBar({
   );
   const bar = showBar && (
     <section
+      data-bottom-bar
       hidden={!!offer}
       aria-label={phone ? "Send and approve" : "Send feedback"}
       className="shrink-0 border-t border-line-1 bg-surface"

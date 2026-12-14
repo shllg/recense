@@ -7,6 +7,7 @@ import { CommentOfferProvider, useCommentOffers } from "../../lib/comment-offer.
 import { clearDraft, draftKey, instructionKey, saveDraft } from "../../lib/drafts.ts";
 import { getHandoffNotice } from "../../lib/handoff-notices.ts";
 import { ShortcutHintKeys, useShortcutKeys } from "../../lib/use-shortcut.tsx";
+import { CommentSurface } from "../../test/comment-surface.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { SendBar } from "./SendBar.tsx";
 
@@ -935,6 +936,35 @@ test("with the bar shown on an empty review, only the Instructions field carries
   expect(input().getAttribute("aria-keyshortcuts")).toBe("S");
   act(() => send.focus());
   expect((await screen.findByRole("tooltip")).textContent).toBe("Write a comment or an instruction first.");
+});
+
+test("the Send bar replaces the comment row as soon as the offer clears", () => {
+  const { result } = renderHook(useCommentOffers, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <CommentSurface>
+          <SendBar reviewId={reviewId} revision={3} newestRevision={3} unsentCount={1} />
+          {children}
+        </CommentSurface>
+      </QueryClientProvider>
+    ),
+  });
+  const sendBar = screen.getByRole("region", { name: "Send feedback" });
+  const owner = { current: document.body };
+  act(() => {
+    result.current.actions.show({
+      owner,
+      kind: "selection",
+      quote: "A passage",
+      cancel: () => result.current.actions.clear(owner),
+      comment: vi.fn(),
+      returnFocus: () => owner.current,
+    });
+  });
+  expect(sendBar.hidden).toBe(true);
+  fireEvent.click(button("Cancel"));
+  expect(screen.getByRole("region", { name: "Send feedback" })).toBe(sendBar);
+  expect(sendBar.parentElement?.querySelector(':scope > [aria-hidden="true"][inert]')).toBeNull();
 });
 
 test("header Send carries the instructions key while a comment offer hides the open bar", async () => {
