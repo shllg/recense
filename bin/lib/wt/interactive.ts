@@ -1,12 +1,10 @@
 import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
-import type { Command, CommandTable } from "./command.ts";
-import { commands as issueCommands } from "./issues.ts";
 import { run } from "./proc.ts";
 import { readRegistry } from "./registry.ts";
 import { gitTry, type Repo } from "./repo.ts";
+import { terminal } from "./terminal.ts";
 import { branchName } from "./validate.ts";
-import { terminal, commands as worktreeCommands } from "./worktree.ts";
 
 export type MenuAction = "setup" | "list" | "cleanup" | "issues" | "gc";
 
@@ -164,14 +162,3 @@ export function cleanupPicker(repo: Repo): string | null {
   const branch = res?.pick?.split("\t")[0];
   return branch && Object.hasOwn(readRegistry(repo).worktrees, branch) ? branch : null;
 }
-
-const menuCommand: Command = async ({ repo }) => {
-  const list = worktreeCommands.list as Command;
-  if (!canInteract()) return await list({ repo, args: [] });
-  const choice = menu(repo);
-  if (!choice) return 0;
-  const table: CommandTable = choice === "issues" ? issueCommands : worktreeCommands;
-  return await (table[choice] as Command)({ repo, args: [] });
-};
-
-export const commands: CommandTable = { menu: menuCommand };

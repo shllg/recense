@@ -1,7 +1,7 @@
 // Find which issues a PR body or squash message would close.
 // github.ts runs GitHub's own closing check.
 import { htmlEntityNames, legacyEntities, legacyEntityNames, namedEntities } from "./entities.ts";
-import { originRepository } from "./issues.ts";
+import { originRepository } from "./gh.ts";
 import type { Repo } from "./repo.ts";
 import { issueFromBranch, NUMERIC_BRANCH, WtError, worktreeIssue } from "./validate.ts";
 

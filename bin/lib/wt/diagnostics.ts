@@ -9,7 +9,6 @@ import {
   ScanBudget,
 } from "../../../scripts/check-public.ts";
 import { gitRuntime } from "./proc.ts";
-import type { Repo } from "./repo.ts";
 
 const EMPTY: PrivateTerms = { terms: [], allowed: [], notes: [] };
 
@@ -46,7 +45,7 @@ function maskBranches(text: string): string {
 }
 
 /** Old or unknown Git versions may fetch implicitly despite the environment pin. */
-export function gitLocalDiagnostic(repo: Repo, stderr: string, cwd = repo.mainRoot): string {
+export function gitLocalDiagnostic(repo: { mainRoot: string }, stderr: string, cwd = repo.mainRoot): string {
   return gitRuntime.supportsNoLazyFetch(cwd) ? localDiagnostic(stderr) : repoDiagnostic(repo, stderr);
 }
 
@@ -236,7 +235,7 @@ export function pushDiagnostic(stderr: string, terms: PrivateTerms = EMPTY): str
     .trimEnd();
 }
 
-export function repoDiagnostic(repo: Repo, stderr: string): string {
+export function repoDiagnostic(repo: { mainRoot: string }, stderr: string): string {
   if (!stderr) return "";
   let terms: PrivateTerms;
   try {

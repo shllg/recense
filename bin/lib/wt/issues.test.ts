@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { formatIssues, issueSlug, issueSnapshot, issueSnapshotText, pickIssue, scanIssues } from "./issues.ts";
 import { readRegistry, registryPath, setAfterLockHookForTests, withRegistry } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
 import {
   type Fixture,
   fakeCalls,
@@ -22,7 +23,6 @@ import {
   type TestEnv,
 } from "./test-support.ts";
 import { BRANCH_PREFIX, branchName, WtError } from "./validate.ts";
-import { setup } from "./worktree.ts";
 
 async function scenario(fn: (ctx: { env: TestEnv; fx: Fixture; repo: Repo }) => void | Promise<void>): Promise<void> {
   const env = makeTestEnv({ ports: false });

@@ -1,5 +1,5 @@
-import type { Finding } from "./findings.ts";
 import { findingAnchor, findingLines } from "./findings-source.ts";
+import type { Finding } from "./findings-types.ts";
 import { gitBytes, type Repo } from "./repo.ts";
 
 const INSTRUCTIONS = `# Findings triage

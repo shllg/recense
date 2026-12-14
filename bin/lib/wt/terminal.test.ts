@@ -6,12 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { markerTerminal } from "./github.ts";
-import { ttyDevice } from "./terminal.ts";
-import { terminal } from "./worktree.ts";
+import { terminal, ttyDevice } from "./terminal.ts";
 
 for (const [module, reader] of [
   ["github.ts", "markerTerminal"],
-  ["worktree.ts", "terminal"],
+  ["terminal.ts", "terminal"],
 ]) {
   // Hang guard only: a correct run takes milliseconds.
   test(`R9.1: ${reader} real reader waits for late FIFO input without touching process.stdin`, {

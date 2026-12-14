@@ -3,20 +3,12 @@ import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, 
 import { join } from "node:path";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
+import { pushDiagnostic } from "./diagnostics.ts";
 import { addFinding, approveFindings, claimFindings, findingsDir, showFinding } from "./findings.ts";
-import {
-  commands,
-  markerTerminal,
-  prCreate,
-  prEdit,
-  prMerge,
-  push,
-  pushArgs,
-  pushDiagnostic,
-  requireCheckedPush,
-} from "./github.ts";
+import { commands, markerTerminal, prCreate, prEdit, prMerge, push, pushArgs, requireCheckedPush } from "./github.ts";
 import { withRegistry } from "./registry.ts";
 import { GIT_BASE, type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
 import {
   approvedReview,
   branchPrPage,
@@ -37,7 +29,6 @@ import {
   type TestEnv,
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
-import { setup } from "./worktree.ts";
 
 const SHA = "a".repeat(40);
 const OTHER_SHA = "b".repeat(40);

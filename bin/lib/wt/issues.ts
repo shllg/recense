@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Command, CommandTable } from "./command.ts";
-import { gh } from "./github.ts";
+import { gh, originRepository } from "./gh.ts";
 import { BLANK_GLYPHS, hiddenMarkdownReason } from "./markdown.ts";
 import { type Registry, readRegistry } from "./registry.ts";
 import { gitTry, type Repo } from "./repo.ts";
@@ -119,24 +119,6 @@ function remoteJson(repo: Repo, args: string[]): unknown {
     if (e instanceof WtError) throw new WtError(69, tidy(e.message));
     return unavailable();
   }
-}
-
-/** Only github.com SSH and HTTPS origins establish a repository identity. */
-export function githubRepository(url: string): { owner: string; nameWithOwner: string } {
-  const match =
-    /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com(?::22)?\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)\/?$/i.exec(
-      url,
-    );
-  const name = match?.[2]?.replace(/\.git$/i, "");
-  if (!match?.[1] || !name) throw new WtError(2, "origin must identify a github.com repository (SSH or HTTPS).");
-  return { owner: match[1], nameWithOwner: `${match[1]}/${name}` };
-}
-
-/** The checkout origin is the only source of GitHub repository identity. */
-export function originRepository(repo: Repo): { owner: string; nameWithOwner: string } {
-  const remote = gitTry(repo, ["remote", "get-url", "origin"]);
-  if (remote.code !== 0) throw new WtError(2, "Could not read git origin's repository identity.");
-  return githubRepository(remote.stdout);
 }
 
 /** gh placeholders can resolve a different repository (for example GH_REPO). Never trust that identity. */

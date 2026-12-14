@@ -6,10 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closingGuard } from "./closing.ts";
-import { commands, prCreate, prEdit, prForBranch, prMerge } from "./github.ts";
+import { commands, prCreate, prEdit, prMerge } from "./github.ts";
 import { scanIssues } from "./issues.ts";
+import { prForBranch } from "./pr-lookup.ts";
 import { run, runBytes } from "./proc.ts";
 import { GIT_BASE, gitTry, type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
 import {
   approvedReview,
   branchPrPage,
@@ -32,7 +34,7 @@ import {
   type TestEnv,
 } from "./test-support.ts";
 import { oneLine, WtError } from "./validate.ts";
-import { cleanup, formatList, gc, safetyGuard as guard, list, setup } from "./worktree.ts";
+import { cleanup, formatList, gc, safetyGuard as guard, list } from "./worktree.ts";
 
 const BRANCH = "feat-a";
 const MERGE_SHA = "c".repeat(40);

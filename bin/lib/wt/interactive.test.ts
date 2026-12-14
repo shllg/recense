@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { branchChoices, cleanupPicker, menu, PREVIEW, setupWizard } from "./interactive.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
+import { terminal } from "./terminal.ts";
 import {
   type Fixture,
   fakeCalls,
@@ -15,7 +17,6 @@ import {
   runWt,
   type TestEnv,
 } from "./test-support.ts";
-import { setup, terminal } from "./worktree.ts";
 
 function runShell(cwd: string, command: string): number | null {
   return spawnSync("sh", ["-c", command], { cwd, encoding: "utf8" }).status;

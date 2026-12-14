@@ -29,6 +29,7 @@ import {
   requireGlobalIdentity,
   resolveRepo,
 } from "./repo.ts";
+import { setup } from "./setup.ts";
 import {
   approvedReview,
   type Fixture,
@@ -44,7 +45,7 @@ import {
   type TestEnv,
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
-import { safetyGuard, setup } from "./worktree.ts";
+import { safetyGuard } from "./worktree.ts";
 
 async function scenario(
   o: { withBin?: boolean },
