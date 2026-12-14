@@ -47,10 +47,22 @@ const badMaps = [
   { ink: "oklch(1 0.6 0)" },
   Object.fromEntries(Array.from({ length: FRAME_THEME_ENTRIES + 1 }, (_, i) => [String(i), "#abcdef"])),
 ];
+const layout = { type: "recense:layout", wide: true, width: "wide", prose: 16, code: 14 } as const;
+const jump = {
+  type: "recense:jump",
+  prefixLength: 0,
+  quoteLength: 1,
+  suffixLength: 0,
+  hash: "a".repeat(16),
+  tag: "b".repeat(32),
+} as const;
+const goto = { type: "recense:goto", heading: 0, label: "Seed", fraction: 0.5 } as const;
+const diagramFailure = { type: "recense:diagram", request: 1, index: 0, svg: null } as const;
+const diagramResult = { ...diagramFailure, svg: "<svg/>", width: 1, height: 1 };
 const toFrame: Examples<ParentToFrame>[] = [
   { message: { type: "recense:layout", wide: false } },
   {
-    message: { type: "recense:layout", wide: true, width: "wide", prose: 16, code: 14 },
+    message: layout,
     invalid: [{ width: "small" }, { prose: 19 }, { code: 16 }, { prose: 14 }, { code: 11 }],
   },
   {
@@ -76,26 +88,24 @@ const toFrame: Examples<ParentToFrame>[] = [
   },
   {
     message: { type: "recense:highlight", anchors: [anchor] },
-    valid: [{ anchors: [] }],
+    valid: [
+      { anchors: [] },
+      { anchors: [{ ...anchor, prefix: sprout.repeat(17) }] },
+      { anchors: [{ ...anchor, suffix: sprout.repeat(LIMITS.prefixSuffixChars) }] },
+      { anchors: [{ ...anchor, quote: sprout.repeat(LIMITS.quoteChars) }] },
+    ],
     invalid: [
       ...badSpan,
-      { quote: sprout.repeat(LIMITS.quoteChars / 2 + 1) },
-      { prefix: sprout.repeat(LIMITS.prefixSuffixChars / 2 + 1) },
-      { suffix: sprout.repeat(LIMITS.prefixSuffixChars / 2 + 1) },
+      { quote: sprout.repeat(LIMITS.quoteChars + 1) },
+      { prefix: sprout.repeat(LIMITS.prefixSuffixChars + 1) },
+      { suffix: sprout.repeat(LIMITS.prefixSuffixChars + 1) },
       { threadId: `${threadId}a` },
       { extra: true },
     ].map((patch) => ({ anchors: [anchor, { ...anchor, ...patch }] })),
   },
   { message: { type: "recense:scroll", threadId }, invalid: [{ threadId: `${threadId}a` }] },
   {
-    message: {
-      type: "recense:jump",
-      prefixLength: 0,
-      quoteLength: 1,
-      suffixLength: 0,
-      hash: "a".repeat(16),
-      tag: "b".repeat(32),
-    },
+    message: jump,
     invalid: [
       { prefixLength: LIMITS.prefixSuffixChars + 1 },
       { suffixLength: LIMITS.prefixSuffixChars + 1 },
@@ -108,7 +118,7 @@ const toFrame: Examples<ParentToFrame>[] = [
   },
   { message: { type: "recense:jump-clear" } },
   {
-    message: { type: "recense:goto", heading: 0, label: "Seed", fraction: 0.5 },
+    message: goto,
     optional: "fraction",
     valid: [{ fraction: undefined }, { label: sprout.repeat(LIMITS.headingTextChars) }],
     invalid: [
@@ -121,8 +131,9 @@ const toFrame: Examples<ParentToFrame>[] = [
   {
     message: { type: "recense:changed", parts: 1, marks: [mark], level: "quiet" },
     optional: "level",
-    valid: [{ level: undefined }, { level: "off" }, { level: "full" }],
+    valid: [{ level: "off" }, { level: "full" }],
     invalid: [
+      { level: undefined },
       { parts: LIMITS.htmlPartsPerDoc + 1 },
       { level: "other" },
       { marks: [mark, mark] },
@@ -135,7 +146,7 @@ const toFrame: Examples<ParentToFrame>[] = [
     ],
   },
   {
-    message: { type: "recense:diagram", request: 1, index: 0, svg: "<svg/>", width: 1, height: 1 },
+    message: diagramResult,
     invalid: [
       { request: DIAGRAM_REQUEST_MAX + 1 },
       { index: DIAGRAM_COUNT_MAX },
@@ -148,12 +159,13 @@ const toFrame: Examples<ParentToFrame>[] = [
       { svg: null },
     ],
   },
-  { message: { type: "recense:diagram", request: 1, index: 0, svg: null }, invalid: [{ width: 1 }, { svg: "<svg/>" }] },
+  { message: diagramFailure, invalid: [{ width: 1 }, { svg: "<svg/>" }] },
   {
     message: { type: "recense:commenting", enabled: true, key, hint: "Comment" },
     optional: "hint",
-    valid: [{ hint: undefined }, { key: null }, { key: { ...key, key: "?", shiftKey: null } }],
+    valid: [{ key: null }, { key: { ...key, key: "?", shiftKey: null } }],
     invalid: [
+      { hint: undefined },
       { hint: long(LIMITS.commentHintChars) },
       { hint: sprout.repeat(LIMITS.commentHintChars / 2 + 1) },
       { hint: "" },
@@ -282,6 +294,55 @@ test.each(toFrame)("bridge and schema agree for $message.type", (example) => {
     expect(parsed, label).toBe(expected);
     expect(parentMessage(data) !== null, label).toBe(parsed);
   });
+});
+
+test("bridge and schema agree at numeric boundaries for every parent message field", () => {
+  function sweep(
+    base: Fields,
+    bounds: Record<string, readonly [number, number]>,
+    message = (fields: Fields) => fields,
+  ) {
+    for (const [field, [min, max]] of Object.entries(bounds)) {
+      for (const value of [
+        -1,
+        -0,
+        0,
+        0.5,
+        1,
+        min - 1,
+        min,
+        max,
+        max + 0.5,
+        max + 1,
+        Infinity,
+        -Infinity,
+        NaN,
+        Number.MAX_SAFE_INTEGER,
+        Number.MAX_SAFE_INTEGER + 1,
+      ]) {
+        const data = message({ ...base, [field]: value });
+        const label = `${data.type} ${field}=${Object.is(value, -0) ? "-0" : value}`;
+        expect(parentMessage(data) !== null, label).toBe(ParentToFrame.safeParse(data).success);
+      }
+    }
+  }
+
+  const changed = { type: "recense:changed", parts: LIMITS.htmlPartsPerDoc, marks: [] };
+  sweep(changed, { parts: [0, LIMITS.htmlPartsPerDoc] });
+  sweep(mark, { index: [0, changed.parts - 1], revision: [1, Number.MAX_SAFE_INTEGER] }, (mark) => ({
+    ...changed,
+    marks: [mark],
+  }));
+  const address = { request: [1, DIAGRAM_REQUEST_MAX], index: [0, DIAGRAM_COUNT_MAX - 1] } as const;
+  sweep(diagramFailure, address);
+  sweep(diagramResult, { ...address, width: [1, DIAGRAM_DIMENSION_MAX], height: [1, DIAGRAM_DIMENSION_MAX] });
+  sweep(goto, { heading: [0, LIMITS.headingsPerDoc - 1], fraction: [0, 1] });
+  sweep(jump, {
+    prefixLength: [0, LIMITS.prefixSuffixChars],
+    quoteLength: [1, LIMITS.quoteChars],
+    suffixLength: [0, LIMITS.prefixSuffixChars],
+  });
+  sweep(layout, { prose: [15, 18], code: [12, 15] });
 });
 
 test.each(fromFrame)("the parent parses $message.type", (example) => {

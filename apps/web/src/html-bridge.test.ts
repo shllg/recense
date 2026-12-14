@@ -57,9 +57,12 @@ function bridge(html: string, customHighlights = true, prepare?: (window: Window
   const highlights = new Map();
   Object.defineProperty(window, "HighlightRegistry", { value: Map });
   class Highlight {
-    range: Range;
-    constructor(range: Range) {
-      this.range = range;
+    ranges: Range[];
+    constructor(...ranges: Range[]) {
+      this.ranges = ranges;
+    }
+    get range() {
+      return this.ranges[0];
     }
   }
   const replaceSync = vi.spyOn(window.CSSStyleSheet.prototype, "replaceSync");
@@ -1254,6 +1257,23 @@ test("selection and highlights span coloured tokens without changing the anchor 
   }
 });
 
+test("a highlight with a 17-emoji prefix paints both matching passages", async () => {
+  const prefix = "🌱".repeat(17);
+  const b = bridge(`<p>${prefix}seed and soil</p>`);
+  try {
+    b.message({
+      type: "recense:highlight",
+      anchors: [
+        { threadId, quote: "seed", prefix, suffix: "" },
+        { threadId: "00000000-0000-4000-8000-000000000002", quote: "soil", prefix: "", suffix: "" },
+      ],
+    });
+    expect(b.highlights.get("recense-quotes")?.ranges.map(String)).toEqual(["seed", "soil"]);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
 test("highlight registry methods are called through their prototype", async () => {
   const b = bridge("<body><p>seed</p></body>");
   const shadow = vi.fn(() => {
@@ -1411,7 +1431,7 @@ test("the paragraph hint moves with the stop and follows binding changes", async
 
     const rebound = "Press R to comment. Up and Down move between paragraphs.";
     b.message({ ...enablePicks, key: { ...commentKey, key: "r" }, hint: rebound });
-    for (const invalid of [42, "", "x".repeat(201), "Press\u0085R"]) {
+    for (const invalid of [undefined, 42, "", "x".repeat(201), "Press\u0085R"]) {
       b.message({ ...enablePicks, enabled: false, key: null, hint: invalid });
       expect(doc.querySelector('[tabindex="0"]')).toBe(next);
       expect(next.getAttribute("aria-description")).toBe(`Author. ${rebound}`);

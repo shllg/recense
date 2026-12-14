@@ -1509,8 +1509,9 @@ load or a second `recense:ready` in that generation disables the frame's bridge 
 no further messages or commands are accepted until a parent-initiated reload or navigation. Directly
 navigating to another doc under the current doc's key still returns 404 and triggers that state.
 The parent sends `{ type: "recense:highlight", anchors }`. Every anchor has exactly
-`threadId`, `quote`, `prefix` and `suffix`. The thread id is a UUID and the text has the same
-limits as a selection. One invalid anchor rejects the whole message and preserves the previous
+`threadId`, `quote`, `prefix` and `suffix`. The thread id is a UUID. The anchor text has the
+limits of a stored `html-span` target, counted in characters (code points).
+One invalid anchor rejects the whole message and preserves the previous
 highlights. The parent can scroll to a highlighted thread with `{ type: "recense:scroll", threadId }`.
 Saving a comment requires the reviewer's explicit action.
 
@@ -1668,7 +1669,7 @@ its own `repoUrl/issues/<number>` in a new tab with `noopener,noreferrer`.
 
 After ready and whenever an HTML doc's `changes` or the device's Changes level differs, the parent sends
 `{ type: "recense:changed", parts: number, marks: { index: number, revision: number }[], level?: "full" | "quiet" | "off" }`.
-An absent or undefined `level` means `"full"`. Absent `changes` sends nothing.
+An absent `level` means `"full"`. Absent `changes` sends nothing.
 The bridge accepts only its parent and these keys. `parts` must be an integer from 0 through 10000, and `marks` an array of at most `parts` plain
 objects with exactly `index` and `revision`. Indexes must be integers in `[0, parts)`, strictly
 increasing; revisions must be positive safe integers. An invalid message is ignored whole.

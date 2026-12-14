@@ -30,9 +30,16 @@ import {
 type Data = Record<string, unknown>;
 export type ParentMessage<T extends ParentToFrame["type"]> = Extract<ParentToFrame, { type: T }>;
 
-function exact(data: Data, fields: readonly string[] | { required: readonly string[]; optional: string }) {
+function exact(
+  data: Data,
+  fields: readonly string[] | { required: readonly string[]; optional: string; allowUndefined: boolean },
+) {
   const required = "required" in fields ? fields.required : fields;
-  const count = required.length + ("optional" in fields && Object.hasOwn(data, fields.optional) ? 1 : 0);
+  let count = required.length;
+  if ("optional" in fields && Object.hasOwn(data, fields.optional)) {
+    if (!fields.allowUndefined && data[fields.optional] === undefined) return false;
+    count++;
+  }
   return Reflect.ownKeys(data).length === count && required.every((key) => Object.hasOwn(data, key));
 }
 
@@ -41,6 +48,9 @@ function integer(value: unknown, min: number, max: number): value is number {
 }
 function string(value: unknown, min: number, max: number): value is string {
   return typeof value === "string" && value.length >= min && value.length <= max;
+}
+function characters(value: unknown, max: number): value is string {
+  return typeof value === "string" && withinCharacterLimit(value, max);
 }
 function oneOf(values: readonly unknown[], value: unknown) {
   return values.includes(value);
@@ -58,9 +68,10 @@ function anchor(value: unknown) {
     isFrameRecord(value) &&
     exact(value, fields.anchor) &&
     uuid(value.threadId) &&
-    string(value.quote, 1, FRAME_LIMITS.quoteChars) &&
-    string(value.prefix, 0, FRAME_LIMITS.prefixSuffixChars) &&
-    string(value.suffix, 0, FRAME_LIMITS.prefixSuffixChars)
+    characters(value.quote, FRAME_LIMITS.quoteChars) &&
+    value.quote !== "" &&
+    characters(value.prefix, FRAME_LIMITS.prefixSuffixChars) &&
+    characters(value.suffix, FRAME_LIMITS.prefixSuffixChars)
   );
 }
 function commentKey(value: unknown) {
@@ -140,8 +151,7 @@ const checks = {
   [toFrame.goto]: (data) =>
     exact(data, fields.goto) &&
     integer(data.heading, 0, FRAME_LIMITS.headingsPerDoc - 1) &&
-    typeof data.label === "string" &&
-    withinCharacterLimit(data.label, FRAME_LIMITS.headingTextChars) &&
+    characters(data.label, FRAME_LIMITS.headingTextChars) &&
     (data.fraction === undefined || (typeof data.fraction === "number" && data.fraction >= 0 && data.fraction <= 1)),
   [toFrame.changed]: changed,
   [toFrame.diagram]: diagram,

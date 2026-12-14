@@ -132,15 +132,7 @@ export type DocNavigation = Extract<FrameToParent, { type: typeof fromFrame.navi
 // Check the raw map before z.record parses its values and strips __proto__.
 const themeRecord = z.custom<Record<string, unknown>>(isFrameThemeRecord);
 const layout = z.strictObject({ type: z.literal(toFrame.layout), wide: z.boolean() });
-// Highlight ranges, relayed SVGs and paragraph hints use the bridge's UTF-16 unit budgets.
-const highlightAnchor = span
-  .extend({ threadId })
-  .refine(
-    ({ quote, prefix, suffix }) =>
-      quote.length <= FRAME_LIMITS.quoteChars &&
-      prefix.length <= FRAME_LIMITS.prefixSuffixChars &&
-      suffix.length <= FRAME_LIMITS.prefixSuffixChars,
-  );
+const highlightAnchor = span.extend({ threadId });
 const mark = HtmlDocChanges.shape.marks.element.strict();
 const frameMark = z.preprocess((value: z.input<typeof mark>) => (isFrameRecord(value) ? value : null), mark);
 export const ParentToFrame = z.union([
@@ -152,12 +144,12 @@ export const ParentToFrame = z.union([
     type: z.literal(toFrame.commenting),
     enabled: z.boolean(),
     key: commentKey.nullable(),
-    hint: z.string().refine(isFrameHint).optional(),
+    hint: z.string().refine(isFrameHint).exactOptional(),
   }),
   z.strictObject({ type: z.literal(toFrame.repo), url: RepoUrl }),
   HtmlDocChanges.safeExtend({
     type: z.literal(toFrame.changed),
-    level: ChangeLevel.optional(),
+    level: ChangeLevel.exactOptional(),
     marks: z.array(frameMark).max(FRAME_LIMITS.htmlPartsPerDoc),
   }).strict(),
   diagramResult.extend(diagramAddress).refine(({ svg }) => svg.length <= DIAGRAM_SVG_MAX),
