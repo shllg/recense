@@ -38,9 +38,10 @@ export function ownerHead(
   blobs: Pick<BlobStore, "open">,
   ownerId: string,
   signal?: AbortSignal,
+  limit = IMAGE_HEAD_BYTES,
 ): (sha: string) => Promise<ArrayBuffer> {
   return async (sha) => {
-    const head = await readBlobHead(() => blobs.open(ownerId, sha, signal));
+    const head = await readBlobHead(() => blobs.open(ownerId, sha, signal), limit);
     if (!head) throw new ApiError("blob_missing");
     return head;
   };

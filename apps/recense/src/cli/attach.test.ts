@@ -167,23 +167,18 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     return { Cookie: `recense_session=${session.secret}` };
   }
 
-  test("attach uploads a writeup recording and the hub serves seeks from its imported review", async () => {
-    const f = await fixture();
+  async function writeRecording(f: Awaited<ReturnType<typeof fixture>>) {
     const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
     manifest.writeup.overview = "![Recorded flow](clip.mp4)";
     manifest.media = [{ path: "clip.mp4" }];
     await writeFile(join(f.source, "clip.mp4"), mp4);
     await writeFile(f.manifest, JSON.stringify(manifest));
-    const { result } = await f.publish();
-    const hash = createHash("sha256").update(mp4).digest("hex");
-    const blob = `${f.hub.url}/api/v1/blobs/${hash}`;
-    const requests = vi.spyOn(globalThis, "fetch");
-    const attached = await f.command(["attach", f.pairing.url]);
-    expect(attached.code, attached.text).toBe(0);
-    expect(attached.text).toContain("copied 1 reviews, skipped 0.");
-    expect(requests.mock.calls.some(([url, init]) => String(url) === blob && init?.method === "PUT")).toBe(true);
+    return createHash("sha256").update(mp4).digest("hex");
+  }
+
+  async function expectHubRecording(f: Awaited<ReturnType<typeof fixture>>, reviewId: string, hash: string) {
     const headers = await hubReviewerHeaders(f);
-    const response = await fetch(`${f.hub.url}/api/v1/reviews/${result.reviewId}/revisions/1`, { headers });
+    const response = await fetch(`${f.hub.url}/api/v1/reviews/${reviewId}/revisions/1`, { headers });
     const view = RevisionView.parse(await response.json());
     const html = view.writeup.sections.find((s) => s.key === "overview")?.blocks[0]?.html;
     expect(html).toContain(`/api/v1/media/${hash}`);
@@ -198,6 +193,31 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       expect(slice.headers.get("Content-Range")).toBe(`bytes ${start}-${end}/${mp4.length}`);
       expect(Buffer.from(await slice.arrayBuffer())).toEqual(mp4.subarray(start, end + 1));
     }
+  }
+
+  test("attach uploads a writeup recording and the hub serves seeks from its imported review", async () => {
+    const f = await fixture();
+    const hash = await writeRecording(f);
+    const { result } = await f.publish();
+    const blob = `${f.hub.url}/api/v1/blobs/${hash}`;
+    const requests = vi.spyOn(globalThis, "fetch");
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    expect(attached.text).toContain("copied 1 reviews, skipped 0.");
+    expect(requests.mock.calls.some(([url, init]) => String(url) === blob && init?.method === "PUT")).toBe(true);
+    await expectHubRecording(f, result.reviewId, hash);
+  });
+
+  test("publishing after attach uploads the recording and serves both ranges from the hub", async () => {
+    const f = await fixture();
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    const hash = await writeRecording(f);
+    const blob = `${f.hub.url}/api/v1/blobs/${hash}`;
+    const requests = vi.spyOn(globalThis, "fetch");
+    const { result } = await f.publish();
+    expect(requests.mock.calls.some(([url, init]) => String(url) === blob && init?.method === "PUT")).toBe(true);
+    await expectHubRecording(f, result.reviewId, hash);
   });
 
   test("attach keeps sent feedback on a stored verdict block in the hub copy", async () => {

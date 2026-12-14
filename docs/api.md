@@ -339,6 +339,7 @@ These rules also apply to the bundled sample SVG at its fixed hash.
 
 Local and hub uploads share the 25 MiB per-file and 256 MiB per-revision limits. A revision
 can list up to 50 writeup media files. Parented Markdown doc assets count toward the revision's file limit.
+On publish and hub import, the server refuses a writeup or Markdown doc recording with `400 invalid_request` naming its path if an MP4 lacks `ftyp` at byte offset 4 or a WebM lacks the leading bytes `1A 45 DF A3`.
 
 Markdown image syntax can reference an image or a recording. The renderer keeps a source only
 when it names a declared media path of the same revision.

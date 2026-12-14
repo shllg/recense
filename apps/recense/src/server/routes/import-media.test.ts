@@ -1,6 +1,62 @@
-import { RevisionView } from "@recense/contract";
+import { randomUUID } from "node:crypto";
+import { ImportBundle, RevisionView } from "@recense/contract";
 import { expect, onTestFinished, test } from "vitest";
-import { bundle, importFixture } from "./import-test-support.ts";
+import { mp4, webm } from "../../test/recording.ts";
+import { bundle, importFixture, required } from "./import-test-support.ts";
+
+test("imports a historical revision with an extension-only media path", async () => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const input = ImportBundle.parse(await bundle(f));
+  const doc = required(input.files[0]);
+  doc.path = "plan.md";
+  doc.newBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("![Shot](png)"), "text/markdown");
+  const asset = {
+    ...doc,
+    role: "asset" as const,
+    id: randomUUID(),
+    ord: 1,
+    path: "png",
+    newBlob: await f.deps.blobs.put(f.ownerId, Buffer.from("89504e470d0a1a0a", "hex"), "image/png"),
+  };
+  input.files.push(asset);
+  input.docAssets.push({ revisionId: doc.revisionId, docId: doc.id, assetId: asset.id });
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  const revision = await f.request(`/reviews/${input.review.id}/revisions/1`, "GET");
+  expect(revision.status).toBe(200);
+  expect(RevisionView.parse(await revision.json()).files.map((file) => file.path)).toContain("plan.md");
+});
+
+test.each([
+  ["clip.mp4", mp4, webm],
+  ["clip.webm", webm, mp4],
+] as const)("hub import checks the signature of Markdown doc asset %s", async (path, valid, invalid) => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const input = ImportBundle.parse(await bundle(f));
+  const doc = required(input.files[0]);
+  doc.path = "plan.md";
+  doc.newBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(`![Clip](${path})`), "text/markdown");
+  const blob = (bytes: Buffer) => f.deps.blobs.put(f.ownerId, bytes, "application/octet-stream");
+  const asset = {
+    ...doc,
+    id: randomUUID(),
+    role: "asset" as const,
+    path,
+    parentDocId: doc.id,
+    ord: 1,
+    newBlob: await blob(invalid),
+  };
+  input.files.push(asset);
+  input.docAssets.push({ revisionId: doc.revisionId, docId: doc.id, assetId: asset.id });
+  const response = await f.importRequest("/import", input);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: { code: "invalid_request", message: `Invalid recording signature in ${path}.` },
+  });
+  asset.newBlob = await blob(valid);
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+});
 
 test("imports previously published writeups with unlisted images unchanged", async () => {
   const f = await importFixture();

@@ -1269,6 +1269,7 @@ test("a comment on an unplayable recording quotes its caption and anchors to its
   const wrapper = video?.closest<HTMLElement>(".em-reading-block");
   const recordingBlock = writeup.sections.find((s) => s.key === "overview")?.blocks[0];
   if (!video || !wrapper || !recordingBlock) throw new Error("Missing commentable recording");
+  Object.defineProperty(video, "error", { value: { code: 4 } });
   fireEvent(video, new Event("error"));
   expect(video.parentElement?.hasAttribute("data-recense-unplayable")).toBe(true);
   expect(video.parentElement?.textContent).toBe("Walkthrough");
@@ -1290,32 +1291,41 @@ const recordingBlock: RenderedBlock = {
   text: "Walkthrough",
   html: `<p><span class="recense-media recense-media-recording"><video controls src="/api/v1/media/${"a".repeat(64)}"></video><span class="recense-media-caption">Walkthrough</span></span></p>`,
 };
-test.each([0, 640])("metadata with videoWidth %i updates the recording's playback state", (width) => {
+test.each([
+  [1, false],
+  [2, false],
+  [3, true],
+  [4, true],
+] as const)("recording error %i sets the unplayable marker to %s", (code, unplayable) => {
   const { container } = render(<BlockView block={recordingBlock} />);
   const video = container.querySelector("video");
   if (!video) throw new Error("Missing recording");
+  Object.defineProperty(video, "error", { value: { code } });
+  fireEvent(video, new Event("error"));
+  expect(video.parentElement?.hasAttribute("data-recense-unplayable")).toBe(unplayable);
+  fireEvent(video, new Event("canplay"));
   expect(video.parentElement?.hasAttribute("data-recense-unplayable")).toBe(false);
-  Object.defineProperty(video, "videoWidth", { value: width });
-  fireEvent(video, new Event("loadedmetadata"));
-  expect(video.parentElement?.hasAttribute("data-recense-unplayable")).toBe(width === 0);
 });
 
 test("checks cached playback state on mount and when the same block gets new HTML", () => {
   vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(1);
-  // happy-dom has no videoWidth getter. Supply the width before each new player mounts.
-  const width = vi.fn(() => 0);
-  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, get: width });
+  // happy-dom has no videoWidth getter. Model metadata for an audio-only recording.
+  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, value: 0 });
   try {
     const view = render(<BlockView block={recordingBlock} />);
     const unplayable = () =>
       view.container.querySelector("video")?.parentElement?.hasAttribute("data-recense-unplayable");
-    expect(unplayable()).toBe(true);
-    width.mockReturnValue(640);
+    expect(unplayable()).toBe(false);
+    const video = view.container.querySelector("video");
+    if (!video) throw new Error("Missing recording");
+    fireEvent(video, new Event("loadedmetadata"));
+    expect(unplayable()).toBe(false);
+    const error = vi.spyOn(HTMLMediaElement.prototype, "error", "get").mockReturnValue({ code: 2 } as MediaError);
     view.rerender(
       <BlockView block={{ ...recordingBlock, html: recordingBlock.html.replace("Walkthrough", "Replay") }} />,
     );
     expect(unplayable()).toBe(false);
-    vi.spyOn(HTMLMediaElement.prototype, "error", "get").mockReturnValue({ code: 4 } as MediaError);
+    error.mockReturnValue({ code: 4 } as MediaError);
     view.rerender(<BlockView block={recordingBlock} />);
     expect(unplayable()).toBe(true);
   } finally {

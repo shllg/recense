@@ -1,7 +1,8 @@
-import { PublishResponse, RevisionView } from "@recense/contract";
+import { type PublishFile, PublishResponse, RevisionView } from "@recense/contract";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { blobs, files, reviews, revisions, writeups } from "../../db/schema.ts";
+import { mp4, webm } from "../../test/recording.ts";
 import { mailboxFixture } from "../mailbox/test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
@@ -65,9 +66,8 @@ test("listed writeup media publishes and serves its bytes to the reviewer", asyn
   expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
 });
 
-async function publish(bytes: Buffer, reviewId?: string) {
-  const newBlob = await f.deps.blobs.put(f.ownerId, bytes, "image/png");
-  const response = await f.request(
+function publishFiles(files: PublishFile[], overview: string, reviewId?: string) {
+  return f.request(
     "/publish",
     "POST",
     {
@@ -79,10 +79,63 @@ async function publish(bytes: Buffer, reviewId?: string) {
       base: null,
       head: null,
       topics: [],
-      writeup: { overview: "![Before](media/a.png)", tldr: "Unchanged summary.", decisions: null, topics: {} },
-      files: [{ path: "media/a.png", role: "asset", oldPath: null, oldBlob: null, newBlob, flag: null }],
+      writeup: { overview, tldr: "Unchanged summary.", decisions: null, topics: {} },
+      files,
     },
     "agent",
+  );
+}
+
+test.each([
+  ["clip.MP4", mp4, webm],
+  ["clip.webm", webm, mp4],
+] as const)("direct publish checks the signature of writeup recording %s", async (path, valid, invalid) => {
+  const blob = (bytes: Buffer) => f.deps.blobs.put(f.ownerId, bytes, "application/octet-stream");
+  const asset = {
+    role: "asset",
+    path,
+    newBlob: await blob(invalid),
+    flag: null,
+    oldBlob: null,
+    oldPath: null,
+  } as const;
+  const overview = `![Clip](${path})`;
+  const response = await publishFiles([asset], overview);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: { code: "invalid_request", message: `Invalid recording signature in ${path}.` },
+  });
+  expect((await publishFiles([{ ...asset, newBlob: await blob(valid) }], overview)).status).toBe(200);
+});
+
+test("HTML assets keep their own rules until a Markdown doc also lists the recording", async () => {
+  const path = "clips/demo.mp4";
+  const newBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("synthetic"), "text/plain");
+  const html: PublishFile = {
+    role: "doc",
+    path: "demo.html",
+    newBlob,
+    oldBlob: null,
+    oldPath: null,
+    flag: null,
+    assets: [path],
+  };
+  const markdown = { ...html, path: "demo.md" };
+  const asset = { role: "asset", path, newBlob, oldBlob: null, oldPath: null, flag: null, parent: html.path } as const;
+  expect((await publishFiles([html, asset], "Review the doc.")).status).toBe(200);
+  const response = await publishFiles([html, asset, markdown], "Review the docs.");
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: { code: "invalid_request", message: `Invalid recording signature in ${path}.` },
+  });
+});
+
+async function publish(bytes: Buffer, reviewId?: string) {
+  const newBlob = await f.deps.blobs.put(f.ownerId, bytes, "image/png");
+  const response = await publishFiles(
+    [{ path: "media/a.png", role: "asset", oldPath: null, oldBlob: null, newBlob, flag: null }],
+    "![Before](media/a.png)",
+    reviewId,
   );
   expect(response.status).toBe(200);
   const published = PublishResponse.parse(await response.json());

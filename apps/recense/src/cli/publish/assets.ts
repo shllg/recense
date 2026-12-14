@@ -1,6 +1,13 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
-import { ASSET_EXTENSIONS, FilePath, LIMITS, MEDIA_EXTENSIONS, mediaExtension } from "@recense/contract";
+import {
+  ASSET_EXTENSIONS,
+  FilePath,
+  LIMITS,
+  MEDIA_EXTENSIONS,
+  mediaExtension,
+  recordingSignatureError,
+} from "@recense/contract";
 import { htmlAssetReferences, localMediaPath } from "@recense/core";
 import { escapeReference } from "../escape.ts";
 import {
@@ -25,15 +32,8 @@ export const docImageWarning = (
 
 /** Only recordings have a required signature. HTML-only assets can keep their existing formats. */
 export function recordingError(path: string, bytes: Buffer): string | undefined {
-  switch (mediaExtension(path)) {
-    case "mp4":
-      if (bytes.toString("latin1", 4, 8) !== "ftyp") return `media is not an MP4 recording: ${escapeReference(path)}`;
-      break;
-    case "webm":
-      if (bytes.length < 4 || bytes.readUInt32BE(0) !== 0x1a45dfa3)
-        return `media is not a WebM recording: ${escapeReference(path)}`;
-      break;
-  }
+  const error = recordingSignatureError(mediaExtension(path), bytes);
+  if (error) return `${error}: ${escapeReference(path)}`;
 }
 
 export type AssetFormat = "html" | "markdown";

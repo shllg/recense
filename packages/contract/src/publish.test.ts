@@ -314,15 +314,15 @@ test("HTML asset lists require existing assets in the doc folder", () => {
   }
 });
 
-test.each(["PNG", "MP4", "WebM"])("rendered Markdown docs list .%s assets, including shared writeup media", (ext) => {
-  const markdown = { ...doc, path: "docs/plan.md", assets: [`docs/a.${ext}`] };
-  const image = { ...doc, path: `docs/a.${ext}`, role: "asset", assets: undefined, parent: markdown.path };
+test.each(["png", "a.PNG", "a.MP4", "a.WebM"])("Markdown docs list %s, including shared media", (path) => {
+  const markdown = { ...doc, path: "plan.md", assets: [path] };
+  const image = { ...doc, path, role: "asset", assets: undefined, parent: markdown.path };
   for (const parent of [markdown.path, undefined]) {
     expect(PublishRequest.safeParse({ ...request, files: [markdown, { ...image, parent }] }).success).toBe(true);
   }
   for (const assets of [undefined, []])
     expect(PublishRequest.safeParse({ ...request, files: [{ ...markdown, assets }] }).success).toBe(true);
-  const html = { ...doc, path: "docs/plan.html", assets: [image.path] };
+  const html = { ...doc, path: "plan.html", assets: [image.path] };
   expect(
     PublishRequest.safeParse({ ...request, files: [html, markdown, { ...image, parent: html.path }] }).success,
   ).toBe(true);

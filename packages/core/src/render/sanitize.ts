@@ -328,6 +328,11 @@ function wrapMedia(
       node.children[index] = mediaSpan(child, marked, sha, sizes?.get(sha));
     } else wrapMedia(child, media, sizes);
   }
+  if (node.type === "element" && node.tagName === "a" && containsVideo(node)) {
+    delete node.properties.href;
+    delete node.properties.rel;
+    delete node.properties.target;
+  }
   if (node.type === "element" && node.tagName === "p") {
     const spans = node.children.filter(isMediaSpan);
     const rest = node.children.filter((child) => !isMediaSpan(child));

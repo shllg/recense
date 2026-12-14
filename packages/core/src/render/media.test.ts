@@ -90,7 +90,7 @@ describe("writeup media", () => {
 
   test("resolves an image in a link and keeps the link hardened", async () => {
     const out = await html("[![Shot](media/a.png)](https://example.com/page)");
-    expect(out).toContain('rel="noopener noreferrer nofollow"');
+    expect(out).toContain('<a href="https://example.com/page" rel="noopener noreferrer nofollow" target="_blank">');
     expect(out).toContain(`src="/api/v1/media/${shaA}"`);
   });
 
@@ -182,6 +182,32 @@ describe("renderWriteup media", () => {
     expect(out).not.toMatch(
       /<source|<script|onerror|onclick|javascript:|data-recense-unplayable|autoplay|loop|muted|poster|bad\(\)|example\.com/,
     );
+  });
+
+  test.each([
+    "[![Clip](media/demo.mp4)](https://example.com/)",
+    '<a href="https://example.com/"><img src="media/demo.mp4" alt="Clip"></a>',
+  ])("keeps the player and its anchor when an author links a recording: %s", async (source) => {
+    const [block] = await render(source);
+    const [plain] = await render("![Clip](media/demo.mp4)");
+    expect(block?.html).toContain('<a><span class="recense-media recense-media-recording"><video');
+    expect(block?.html).toContain(`src="/api/v1/media/${shaB}"`);
+    expect(block).toMatchObject({ text: "Clip", id: plain?.id });
+  });
+
+  test("a glossary recording stays playable beside SVG and a Mermaid click directive", async () => {
+    const diagram = 'graph TD\nA-->B\nclick A "javascript:bad()"';
+    const definition = [
+      '<svg onload="bad()"><circle/></svg>',
+      "![Clip](media/demo.mp4)",
+      `\`\`\`mermaid\n${diagram}\n\`\`\``,
+    ].join("\n\n");
+    const rendered = await renderWriteup({ ...writeup, glossary: [{ term: "Flow", definition }] }, topics, { media });
+    const blocks = rendered.sections.find((s) => s.key === "glossary")?.blocks ?? [];
+    const out = blocks.map((block) => block.html).join("");
+    expect(out).toContain(`<video src="/api/v1/media/${shaB}" controls`);
+    expect(out).not.toMatch(/<svg|onload|javascript:|bad\(\)/i);
+    expect(blocks.find((block) => block.kind === "diagram")).toMatchObject({ html: "", source: diagram });
   });
 
   test.each(["media/missing.mp4", "https://example.com/demo.mp4"])("drops recording source %s", async (path) => {

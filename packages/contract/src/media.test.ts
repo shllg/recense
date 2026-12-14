@@ -39,7 +39,12 @@ describe("manifest media", () => {
   });
 
   test("accepts media with and without a source, in any extension case", () => {
-    const media = [{ path: "media/a.png" }, { path: "media/b.MP4", source: "/tmp/shots/b.mp4" }];
+    const media = [
+      { path: "png" },
+      { path: "mp4" },
+      { path: "media/a.png" },
+      { path: "media/b.MP4", source: "/tmp/shots/b.mp4" },
+    ];
     expect(PublishManifest.parse({ ...manifest, media }).media).toEqual(media);
     expect(PublishManifest.parse(manifest).media).toBeUndefined();
   });
@@ -47,7 +52,7 @@ describe("manifest media", () => {
   test.each([
     ["an svg", [{ path: "media/a.svg" }]],
     ["no extension", [{ path: "media/a" }]],
-    ["a bare extension", [{ path: "mp4" }]],
+    ["a dotless name in a folder", [{ path: "media/mp4" }]],
     ["a script", [{ path: "media/a.js" }]],
     ["a hidden file", [{ path: "media/.a.png" }]],
     ["a hidden folder", [{ path: ".shots/a.png" }]],

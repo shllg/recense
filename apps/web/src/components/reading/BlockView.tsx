@@ -14,6 +14,11 @@ const SIDE = /^[1-9][0-9]{0,4}$/;
 const MAX_SIDE = 65535;
 const recording = "span.recense-media-recording > video";
 
+function cannotPlayRecording(video: HTMLVideoElement): boolean {
+  const code = video.error?.code;
+  return code === 3 || code === 4; // MEDIA_ERR_DECODE or MEDIA_ERR_SRC_NOT_SUPPORTED
+}
+
 type PairMode = "before" | "after" | "side" | "diff";
 
 function pairModeForReveal(mode: PairMode, view: "before" | "after" | "diff", pairHasDiff: boolean): PairMode {
@@ -47,20 +52,19 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
       if (video instanceof HTMLVideoElement && video.matches(recording))
         video.parentElement?.toggleAttribute(
           "data-recense-unplayable",
-          event.type === "error" || video.videoWidth === 0,
+          event.type === "error" && cannotPlayRecording(video),
         );
     };
-    // Media events do not bubble. A cached recording may already have fired either event.
+    // Media events do not bubble. A cached recording may already have failed.
     prose.addEventListener("error", onMediaEvent, true);
-    prose.addEventListener("loadedmetadata", onMediaEvent, true);
+    prose.addEventListener("canplay", onMediaEvent, true);
+    prose.addEventListener("loadeddata", onMediaEvent, true);
     for (const video of players)
-      video.parentElement?.toggleAttribute(
-        "data-recense-unplayable",
-        video.error !== null || (video.readyState >= 1 && video.videoWidth === 0),
-      );
+      video.parentElement?.toggleAttribute("data-recense-unplayable", cannotPlayRecording(video));
     return () => {
       prose.removeEventListener("error", onMediaEvent, true);
-      prose.removeEventListener("loadedmetadata", onMediaEvent, true);
+      prose.removeEventListener("canplay", onMediaEvent, true);
+      prose.removeEventListener("loadeddata", onMediaEvent, true);
     };
   }, [block.html]);
   // CSS cannot read attribute numbers in every browser yet, so the app copies them into custom properties.

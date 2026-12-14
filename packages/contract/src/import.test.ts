@@ -389,14 +389,14 @@ test("importPublishInput copies only publish metadata from an untyped caller", (
   expect(request).not.toHaveProperty("tags");
 });
 
-test.each(["png", "mp4", "webm"])("imports Markdown .%s assets and preserves old docs without assets", async (ext) => {
+test.each(["png", "a.png", "a.mp4", "a.webm"])("imports Markdown asset %s", async (path) => {
   const { importPublishInput, PublishRequest } = await import("./index.ts");
   const input = ImportBundle.parse(bundle());
   const revisionId = input.revisions[0]?.id ?? "";
   const doc = {
     id: randomUUID(),
     revisionId,
-    path: "docs/plan.md",
+    path: "plan.md",
     oldPath: null,
     role: "doc" as const,
     status: null,
@@ -411,7 +411,7 @@ test.each(["png", "mp4", "webm"])("imports Markdown .%s assets and preserves old
   const asset = {
     ...doc,
     id: randomUUID(),
-    path: `docs/a.${ext}`,
+    path,
     role: "asset" as const,
     ord: 1,
     parentDocId: doc.id,
@@ -419,7 +419,11 @@ test.each(["png", "mp4", "webm"])("imports Markdown .%s assets and preserves old
   const association = { revisionId, docId: doc.id, assetId: asset.id };
   const writeup = { overview: "", tldr: "", decisions: null, topics: {} };
   for (const parentDocId of [doc.id, null]) {
-    const parsed = ImportBundle.parse({ ...input, files: [doc, { ...asset, parentDocId }], docAssets: [association] });
+    const parsed = ImportBundle.parse({
+      ...input,
+      files: [doc, { ...asset, parentDocId }],
+      docAssets: [association],
+    });
     const request = PublishRequest.parse(importPublishInput(parsed, revisionId, writeup));
     expect(request.files[0]?.assets).toEqual([asset.path]);
     expect(request.files[1]?.parent).toBe(parentDocId ? doc.path : undefined);

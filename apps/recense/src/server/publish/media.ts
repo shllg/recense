@@ -1,5 +1,36 @@
 import { extname } from "node:path";
-import { type DocView, docViewOf, isRenderedHtmlDoc } from "@recense/contract";
+import {
+  type DocView,
+  docViewOf,
+  isRenderedHtmlDoc,
+  isRenderedMarkdownDoc,
+  mediaExtension,
+  type PublishFile,
+  recordingSignatureError,
+  VIDEO_EXTENSIONS,
+} from "@recense/contract";
+import { ApiError } from "../http/errors.ts";
+
+export async function checkRecordingSignatures(files: PublishFile[], readHead: (hash: string) => Promise<ArrayBuffer>) {
+  const markdown = files.filter(isRenderedMarkdownDoc);
+  const parents = new Set(markdown.map((doc) => doc.path));
+  const listed = new Set(markdown.flatMap((doc) => doc.assets ?? []));
+  const checked = new Set<string>();
+  for (const file of files) {
+    if (file.role !== "asset" || !file.newBlob) continue;
+    // A Markdown doc can list an asset owned by an HTML doc.
+    if (file.parent !== undefined && !parents.has(file.parent) && !listed.has(file.path)) continue;
+    const extension = mediaExtension(file.path);
+    if (!VIDEO_EXTENSIONS.has(extension)) continue;
+    const key = `${extension}:${file.newBlob}`;
+    if (checked.has(key)) continue;
+    const head = await readHead(file.newBlob);
+    if (recordingSignatureError(extension, new Uint8Array(head)))
+      throw new ApiError("invalid_request", { kind: "recording_signature", path: file.path });
+    checked.add(key);
+  }
+}
+
 export function mediaType(path: string): string {
   const types: Record<string, string> = {
     md: "text/markdown",

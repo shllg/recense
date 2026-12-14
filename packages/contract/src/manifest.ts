@@ -308,8 +308,15 @@ export const VIDEO_EXTENSIONS = new Set(["mp4", "webm"]);
 export const MEDIA_EXTENSIONS = new Set([...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS]);
 
 export function mediaExtension(path: string): string {
-  const dot = path.lastIndexOf(".");
-  return dot > path.lastIndexOf("/") ? path.slice(dot + 1).toLowerCase() : "";
+  return path.split(".").at(-1)?.toLowerCase() ?? "";
+}
+
+/** Recording signatures are checked against the first eight bytes of the stored file. */
+export function recordingSignatureError(extension: string, head: Uint8Array): string | undefined {
+  if (extension === "mp4" && String.fromCharCode(...head.subarray(4, 8)) !== "ftyp")
+    return "media is not an MP4 recording";
+  if (extension === "webm" && (head[0] !== 0x1a || head[1] !== 0x45 || head[2] !== 0xdf || head[3] !== 0xa3))
+    return "media is not a WebM recording";
 }
 
 export const PublishManifest = z
