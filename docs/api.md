@@ -2013,41 +2013,43 @@ stored `state` (`open`, `approved` or `settled`). `updatedAt` is an ISO 8601 UTC
 the review's address on this server. The list carries no comment bodies,
 writeup text, doc content, tokens or other ids. A reviewer session receives `403 forbidden`.
 
-`diff` is `{ files, digest, hashOnly }` for that revision. `files` counts the owner's file rows for the
+`diff` is `{ files, digest, hashDigest, hashOnly }` for that revision. `files` counts the owner's file rows for the
 revision with role `diff` (zero for docs or a plan alone). Consider each side independently.
 `added` includes only the new side, `deleted` only the old side, and all other statuses (including
 null) include both. The side's text hash is `old_blob` or `new_blob`. Its image, if present, is
 the corresponding `diff_images` row. The old side uses `oldPath ?? path` and the new side uses `path`.
 
-The recorded side hash is `oldHash` or `newHash`. Apply these rules in order.
+For `digest`, use the stored text hash, image hash or flag. A recorded side hash (`oldHash`
+or `newHash`) never supplies a line's value in this digest. Apply these rules in order.
 
 1. For an excluded side, any text hash, image row or recorded side hash gives `unexpected`. Otherwise omit the line.
 2. A recorded side hash that differs from an image blob gives `unexpected`.
-3. If the image has a flag, use the recorded side hash if present, else the image flag.
-4. Without an image, use the text hash, then the recorded side hash, then the file's flag. Omit the line if all are absent.
+3. If the image has a flag, use the image flag.
+4. Without an image, use the text hash, then the file's flag. Omit the line if both are absent.
 5. A text hash that differs from the image hash gives `unexpected`.
-6. For an SVG side (`diffImageType(sidePath) === "image/svg+xml"`) without a text hash, use the recorded side hash,
-   then the file's flag, then `unexpected`.
+6. For an SVG side (`diffImageType(sidePath) === "image/svg+xml"`) without a text hash, use the file's flag,
+   then `unexpected`.
 7. Otherwise use the image hash.
-
-A flagged side published without a side hash still gives the flag when the rules fall back to it.
 
 Write each included line as `<sidePath>\t<side>\t<value>\n`, with literal tabs and a final newline.
 Sort the complete lines by their UTF-8 bytes and concatenate them without separators. `digest` is the
 lowercase hex SHA-256 of those bytes. With zero lines the digest is
 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
 
-`hashOnly` lists each `{ path: sidePath, side }` whose value in rules 3, 4 or 6 came from the
-recorded side hash, in the UTF-8 byte order of the complete digest lines. The schema defaults
-to `[]` when parsing older servers, which never value a side by its recorded hash. If the
-list printed by `recense ls --json` omits `hashOnly`, the CLI predates the field and the
-reader must refuse to trust a matching digest. A recorded side hash is the publisher's claim.
-Recense cannot verify bytes it did not store. Before trusting a digest match, a client must
-check each `hashOnly` entry against its own copy. A `new` side must contain a NUL in its
-first 8000 bytes or exceed `diffSideBytes` (1 MiB). An `old` side passes if it meets either
-condition or if the `new` side at the same path does.
+For `hashDigest`, use a recorded side hash when present in rule 3, in rule 4 when there is no
+text hash, or in rule 6. Sort the resulting lines by their own UTF-8 bytes before hashing.
+`hashOnly` lists each `{ path: sidePath, side }` valued by a recorded hash, in that same order.
+When the list is empty, the two digests are equal. For older servers the schema defaults an
+omitted `hashDigest` to null and an omitted `hashOnly` to `[]`.
+
+A client that does not check `hashOnly` must compare only `digest`. A recorded side hash is the
+publisher's claim. Before accepting a `hashDigest` match, the client must require the `hashOnly`
+list and check each entry against its own copy. A `new` side must contain a NUL in its first
+8000 bytes or exceed `diffSideBytes` (1 MiB). An `old` side passes if it meets either condition
+or if the `new` side at the same path does. bin/wt also refuses an unshown `new` side at
+`.box.conf` or under `.claude/`, `.codex/`, `.github/`, `bin/` or `scripts/`.
 When the old side is binary or exceeds `diffSideBytes` and the new side is text of at most
-1 MiB, the digest cannot match because publish hides the new text and records no hash for it.
+1 MiB, neither digest can match because publish hides the new text and records no hash for it.
 
 To compute the expected digest from a commit, use the SHA-256 of each side's bytes as its value.
 Enumerate the sides with `git diff-tree -r -z --no-renames <base> <head>`. A rename contributes
@@ -2099,12 +2101,13 @@ that predates the `diff` field ignores `diff=0` and omits `diff`, which clients 
 `head` and `branch` are the values the publisher sent. The server stores both unverified.
 A caller that gates on approval must require a non-null `approved`, `approved.head === sha`, the expected `branch`, and
 `approved.revision === newest.revision` (an import can carry an older approval). It must also
-require a non-null `approved.diff` whose `digest` equals the digest it computes by the rule above
-from its own merge base to `sha`, and `answerWaiting === false`. It must check each entry in
-`approved.diff.hashOnly` as described above. If either field is null, the
-server did not say and the gate refuses. A Send after an unconfirmed approval can still undo it:
-when take claims the approval together with a later Go, it sets the approval aside and reopens the
-review, and `approved` becomes null. A Send after a confirmed approval does not revoke it. Once
+require `answerWaiting === false` and a non-null `approved.diff`. Compare `digest` with the
+expected digest computed from the caller's own merge base to `sha`. If they differ, the gate
+may accept a matching `hashDigest` only after checking every `hashOnly` side as described above.
+If `answerWaiting` or `approved.diff` is null, the server did not say and the gate refuses.
+A Send after an unconfirmed approval can still undo it: when take claims the approval together
+with a later Go, it sets the approval aside and reopens the review, and `approved` becomes null.
+A Send after a confirmed approval does not revoke it. Once
 that Send is confirmed too, the item reads as approved with `answerWaiting: false`, and the list
 cannot show that the Send happened. Any agent token of the same instance can take and confirm the
 review's deliveries. The gate must rely on a record of every delivery taken for the review on that
@@ -2113,8 +2116,8 @@ taken after the approval is unhandled. Only a new revision clears the approval. 
 replies alone, such as an `explain` Go, leaves it in place.
 
 The server checks each stored blob's hash on upload. A matching digest binds the stored blobs
-and any recorded side hashes to the commit. The reviewer can inspect the content stored with the revision.
-The digest does not prove the reviewer read a side.
+to the commit. A checked `hashDigest` match also binds the recorded side hashes to the commit.
+The reviewer can inspect the content stored with the revision. The digest does not prove the reviewer read a side.
 An image side appears as a picture, lockfiles start collapsed, and a side represented by a flag
 shows no content. Recense neither stores nor shows file modes or types. A mode-only change
 contributes two lines with the same value, and a regular file and a symlink with the same path and
@@ -2141,7 +2144,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `AgentReviewItem.turn` | `reviewer`, `agent` or `null`; defaults to `null` when omitted |
 | `AgentReviewItem.answerWaiting` | `true`, `false` or `null`. Defaults to `null` when omitted |
 | `AgentReviewItem.newest`, `.approved` | `{ revision, head, diff }` with a positive integer `revision` and a full commit id, `"worktree"` or `null` for `head` (as in `RevisionView.head`). `newest` is `null` without any revision, `approved` while nothing is approved |
-| `AgentReviewItem.newest.diff`, `AgentReviewItem.approved.diff` | `{ files, digest, hashOnly }` or `null`. `files` is an integer from 0 to `filesPerRevision` (10,000), and `digest` is 64 lowercase hex characters. `hashOnly` lists sides valued by their recorded hash and defaults to `[]`. The diff defaults to `null` when omitted |
+| `AgentReviewItem.newest.diff`, `AgentReviewItem.approved.diff` | `{ files, digest, hashDigest, hashOnly }` or `null`. `files` is an integer from 0 to `filesPerRevision` (10,000), and `digest` is 64 lowercase hex characters. `hashDigest` is 64 lowercase hex characters and defaults to `null`. `hashOnly` lists sides valued by their recorded hash in `hashDigest` and defaults to `[]`. The diff defaults to `null` when omitted |
 | `AgentReviewQuery.head` | Optional; exactly 40 or 64 lowercase hex characters, else `400 invalid_request` |
 | `AgentReviewQuery.key` | Optional; exactly 64 lowercase hex characters, else `400 invalid_request` |
 | `AgentReviewQuery.diff` | Optional. Accepts a single `0`. Any other value or a repeated parameter gives `400 invalid_request` |
