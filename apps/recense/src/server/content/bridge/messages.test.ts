@@ -311,6 +311,7 @@ test("bridge and schema agree at numeric boundaries for every parent message fie
         1,
         min - 1,
         min,
+        min + 0.5,
         max,
         max + 0.5,
         max + 1,
