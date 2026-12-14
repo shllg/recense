@@ -10,12 +10,13 @@ import { get } from "node:http";
 import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { type DemoRound, startSealedDemo } from "./screenshots/demo.ts";
+import { isDeepStrictEqual } from "node:util";
+import { type DemoRound, playRound, startSealedDemo } from "./screenshots/demo.ts";
 import {
   assertSafePort, assertSealedPaths, canonicalPath, childEnvironment, currentProtectedStateDirs,
   sealedOrigin,
 } from "./screenshots/safety.ts";
-import { createSealedLifecycle } from "./screenshots/sealed.ts";
+import { api, createSealedLifecycle } from "./screenshots/sealed.ts";
 import { worktreePort } from "./ui-browser-mcp.ts";
 
 const checkout = resolve(import.meta.dirname, "..");
@@ -240,6 +241,67 @@ async function cleanStale(top: string, state: DemoState, port?: number): Promise
   console.log("Cleaned up a stale UI demo.");
 }
 
+export async function seedAgentTags(
+  context: Parameters<DemoRound>[0],
+  reviewer: (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>,
+): Promise<{ agentItem: string; sharedItem: string }> {
+  const { sealed, sealedRoot, env, server } = context;
+  const folder = join(sealedRoot, "agent-tags");
+  mkdirSync(folder, { mode: 0o700 });
+  sealed.git(folder, env, "init", "-q");
+  writeFileSync(join(folder, "agent-tagged.md"), "# Draft guide\n\nThe guide needs a setup example.\n");
+  writeFileSync(join(folder, "shared-tagged.md"), "# Review notes\n\nCheck the example in the next revision.\n");
+  sealed.git(folder, env, "add", "agent-tagged.md", "shared-tagged.md");
+  sealed.git(folder, env, "commit", "-qm", "add example documents");
+
+  async function cliJson(args: string[]) {
+    try {
+      const out = await server.cli([...args, "--json"], folder);
+      return JSON.parse(out.trim().split("\n").at(-1) as string);
+    } catch {
+      throw new Error(`The agent tag seed could not read the recense ${args[0]} result`);
+    }
+  }
+  async function publish(doc: string, title: string, ...args: string[]): Promise<string> {
+    const result = await cliJson(["publish", doc, "--title", title, ...args]);
+    if (typeof result?.reviewId !== "string" || !result.reviewId)
+      throw new Error(`Publishing ${doc} did not return a review ID`);
+    return result.reviewId;
+  }
+  const agentItem = await publish("agent-tagged.md", "Tagged by an agent", "--tag", "needs-docs");
+  const sharedItem = await publish("shared-tagged.md", "Tagged by you and an agent");
+  const { id } = await reviewer("POST", "/api/v1/tags", { name: "follow-up" });
+  if (typeof id !== "string" || !id) throw new Error("Creating follow-up did not return a tag ID");
+  await reviewer("PATCH", `/api/v1/items/${sharedItem}/tags`, { add: [id], remove: [] });
+  await cliJson(["tags", sharedItem, "--add", "follow-up"]);
+
+  async function verifyItem(item: string, name: string, addedBy: string[]) {
+    const result = await cliJson(["tags", item]);
+    const tags = result?.tags;
+    if (!Array.isArray(tags) || tags.length !== 1 || tags[0]?.name !== name ||
+        !isDeepStrictEqual(tags[0].addedBy, addedBy))
+      throw new Error(`Expected only ${name} added by ${addedBy.join(" and ")} on the seeded review`);
+  }
+  await verifyItem(agentItem, "needs-docs", ["agent"]);
+  await verifyItem(sharedItem, "follow-up", ["reviewer", "agent"]);
+  const { tags } = await reviewer("GET", "/api/v1/tags");
+  for (const [name, creator] of [["needs-docs", "agent"], ["follow-up", "reviewer"]]) {
+    if (!Array.isArray(tags) || !tags.some((tag) => tag?.name === name && tag.createdBy === creator))
+      throw new Error(`Expected ${name} to be created by ${creator}`);
+  }
+  return { agentItem, sharedItem };
+}
+
+export const agentTagRound: DemoRound = async (context) => {
+  const result = await playRound(context);
+  const agentTags = await seedAgentTags(context, (m, p, b) => api(result.desktop, m, p, b));
+  return { ...result, agentTags };
+};
+
+export function startRound(agentTags: boolean): DemoRound | undefined {
+  return agentTags ? agentTagRound : undefined;
+}
+
 export async function startDemo(top: string, round?: DemoRound, port = worktreePort(top)) {
   assertSafePort(port);
   const previousState = existingState(top);
@@ -352,7 +414,7 @@ export async function startDemo(top: string, round?: DemoRound, port = worktreeP
     }
     writeJson(stateFile(top), state);
     running = true;
-    return { root, origin, reviewId, stop };
+    return { root, origin, reviewId, stop, ...(demo.agentTags && { agentTags: demo.agentTags }) };
   } catch (error) {
     await stop();
     throw error;
@@ -563,20 +625,33 @@ async function pair(top: string): Promise<string> {
   }
 }
 
+class UsageError extends Error {}
+
+export function demoCommand(args: string[]) {
+  const [command, flag] = args;
+  if (command === "start" && args.length === 2 && flag === "--agent-tags")
+    return { command, agentTags: true };
+  if (args.length === 1 && ["start", "rebuild", "pair", "stop"].includes(command))
+    return { command, agentTags: false };
+  throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] | rebuild | pair | stop>");
+}
+
 if (import.meta.main) {
-  const [command, ...extra] = process.argv.slice(2);
   try {
-    if (extra.length || !["start", "rebuild", "pair", "stop"].includes(command)) {
-      console.error("Usage: node scripts/ui-demo.ts <start | rebuild | pair | stop>");
-      process.exitCode = 2;
-    } else if (command === "start") {
-      const demo = await startDemo(checkout);
+    const { command, agentTags } = demoCommand(process.argv.slice(2));
+    if (command === "start") {
+      const demo = await startDemo(checkout, startRound(agentTags));
       console.log(`origin: ${demo.origin}\nreview: ${demo.origin}/r/${demo.reviewId}`);
+      if (demo.agentTags) {
+        console.log(`agent tag: ${demo.origin}/r/${demo.agentTags.agentItem}`);
+        console.log(`shared tag: ${demo.origin}/r/${demo.agentTags.sharedItem}`);
+      }
     } else if (command === "rebuild") console.log(await rebuild(checkout));
     else if (command === "stop") await stop(checkout);
     else console.log(await pair(checkout));
   } catch (error) {
-    console.error(`ui-demo: ${error instanceof Error ? error.message : String(error)}`);
-    process.exitCode = 1;
+    console.error(error instanceof UsageError ? error.message :
+      `ui-demo: ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = error instanceof UsageError ? 2 : 1;
   }
 }

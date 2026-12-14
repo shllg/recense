@@ -31,7 +31,8 @@ out-of-scope edits so the orchestrator can commission Codex.
 Run `node scripts/ui-demo.ts start` in the worktree as a background Bash command. Wait for its
 `origin:` line, then run `node scripts/ui-demo.ts pair` to get a fresh single-use link, valid for
 ten minutes. Open it with your own `ui-browser` tools, then open the printed review URL. Keep the
-link out of screenshots and reports. Use this headless browser for every check.
+link out of screenshots and reports. Use this headless browser for every check. For tags an agent
+added, start with `--agent-tags`; it also prints the `agent tag:` and `shared tag:` item URLs.
 
 Run `node scripts/ui-demo.ts rebuild` after editing and reload the changed view. You may also run
 the web build, the `apps/web` tests and Biome on your own files. Never run `pnpm verify`, a git

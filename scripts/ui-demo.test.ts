@@ -12,10 +12,29 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { buildWeb, processStarted, procStartTicks, rebuild, startDemo, stop } from "./ui-demo.ts";
+import { childEnvironment } from "./screenshots/safety.ts";
+import {
+  agentTagRound, buildWeb, demoCommand, processStarted, procStartTicks, rebuild, startDemo, startRound, stop,
+} from "./ui-demo.ts";
 
 const recense = join(import.meta.dirname, "..", "apps", "recense");
 const { build } = createRequire(join(recense, "package.json"))("esbuild");
+
+test("only start accepts the optional agent tag seed", () => {
+  for (const command of ["start", "rebuild", "pair", "stop"])
+    assert.deepEqual(demoCommand([command]), { command, agentTags: false });
+  assert.deepEqual(demoCommand(["start", "--agent-tags"]), { command: "start", agentTags: true });
+  assert.equal(startRound(false), undefined);
+  assert.equal(startRound(true), agentTagRound);
+  for (const args of [
+    [], ["other"], ["start", "--agent-tags", "--agent-tags"], ["start", "--other"],
+    ["rebuild", "--agent-tags"], ["pair", "x"], ["stop", "--agent-tags"],
+  ]) {
+    assert.throws(() => demoCommand(args), {
+      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] | rebuild | pair | stop>",
+    });
+  }
+});
 
 test("the process start tick count follows the complete command name", () => {
   const stat = "123 (a ) name)) S 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 987654 23";
@@ -41,6 +60,69 @@ function writeWeb(dist: string, version: string) {
   writeFileSync(join(dist, "index.html"), `<!doctype html><title>${version}</title>`);
   writeFileSync(join(dist, "assets", "app.js"), `document.title = '${version}'`);
   writeFileSync(join(dist, "pub-frame.css"), `/* ${version} */`);
+}
+
+async function buildDemo(top: string) {
+  // CI has no checkout build. Use the CLI and worker entries from apps/recense/build.ts.
+  await build({
+    entryPoints: {
+      recense: join(recense, "src", "cli.ts"),
+      "publish-worker": join(recense, "src", "server", "publish", "worker.ts"),
+    },
+    outdir: join(top, "apps", "recense", "dist"),
+    outExtension: { ".js": ".mjs" },
+    bundle: true,
+    platform: "node",
+    target: "node24",
+    format: "esm",
+    external: ["node:*"],
+  });
+  writeWeb(join(top, "apps", "web", "dist"), "first");
+}
+
+function controllerEnv(parentEnv: NodeJS.ProcessEnv) {
+  const env = { ...parentEnv };
+  // Keep the sealed session cookie out of debug logs and proxy requests.
+  for (const key of [
+    "NODE_DEBUG", "NODE_DEBUG_NATIVE", "NODE_USE_ENV_PROXY",
+    "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy",
+  ]) delete env[key];
+  return env;
+}
+
+test("the controller drops inherited debug and proxy settings", () => {
+  const parent = { NODE_DEBUG: "http,net", HTTP_PROXY: "http://proxy.invalid", PATH: "/bin" };
+  assert.deepEqual(controllerEnv(parent), { PATH: "/bin" });
+});
+
+function forkController(top: string, port: number, ...args: string[]) {
+  const child = fork(join(import.meta.dirname, "fixtures", "ui-demo-controller.ts"), [
+    top, String(port), ...args,
+  ], { execArgv: [], env: controllerEnv(process.env) });
+  const exited = once(child, "exit");
+  const ready = Promise.race([
+    once(child, "message"),
+    exited.then(([code]) => { throw new Error(`Demo exited before publishing: ${code}`); }),
+  ]);
+  return { child, ready, exited };
+}
+
+function demoWatchdog(timeout: number, status: () => { phase: string; child?: ChildProcess }) {
+  // The runner can time out while the test body is still waiting on a live resource.
+  return setTimeout(() => {
+    const { phase, child } = status();
+    const resources = JSON.stringify(process.getActiveResourcesInfo());
+    writeSync(2, `UI demo stalled after ${phase}. Active resources: ${resources}\n`);
+    if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGINT");
+    process.exit(1);
+  }, timeout).unref();
+}
+
+function itemTags(root: string, id: string) {
+  const out = execFileSync(process.execPath, [join(root, "app", "recense.mjs"), "tags", id, "--json"], {
+    cwd: root, env: childEnvironment(root, process.platform), encoding: "utf8", timeout: 10_000,
+  });
+  return JSON.parse(out).tags;
 }
 
 async function listen() {
@@ -257,23 +339,47 @@ test("the checkout build records its group before running and kills it on timeou
   }
 });
 
+test("the sealed demo seeds agent and shared tags", { timeout: 60_000 }, async () => {
+  const top = mkdtempSync(join(realpathSync(tmpdir()), "recense-demo-test-"));
+  let run: ReturnType<typeof forkController> | undefined;
+  let phase = "setup";
+  const watchdog = demoWatchdog(75_000, () => ({ phase, child: run?.child }));
+  try {
+    mkdirSync(join(top, ".wt"));
+    await buildDemo(top);
+    const listener = await listen();
+    const { port } = listener;
+    await listener.close();
+    run = forkController(top, port, "agent-tags");
+    phase = "controller started";
+    const [demo] = await run.ready;
+    assert.deepEqual(itemTags(demo.root, demo.agentItem), [{ name: "needs-docs", addedBy: ["agent"] }]);
+    assert.deepEqual(itemTags(demo.root, demo.sharedItem), [{ name: "follow-up", addedBy: ["reviewer", "agent"] }]);
+    assert.deepEqual(Object.fromEntries(demo.tagList.tags.map((tag: { name: string; createdBy: string }) =>
+      [tag.name, tag.createdBy])), { "needs-docs": "agent", "follow-up": "reviewer" });
+    phase = "tags verified";
+    await stop(top, port);
+    assert.deepEqual(await run.exited, [130, null]);
+    assert(!existsSync(demo.root));
+    assert(!existsSync(join(top, ".wt", "ui-demo.json")));
+  } finally {
+    if (run && run.child.exitCode === null && run.child.signalCode === null) run.child.kill("SIGTERM");
+    await run?.exited;
+    clearTimeout(watchdog);
+    rmSync(top, { recursive: true, force: true });
+  }
+});
+
 test("the demo refuses unsafe ports, rebuilds and stops", { timeout: 120_000 }, async (t) => {
   const tmpDir = realpathSync(tmpdir());
   const top = mkdtempSync(join(tmpDir, "recense-demo-test-"));
   let lastPhase = "setup";
-  let controller: ChildProcess | undefined;
+  let run: ReturnType<typeof forkController> | undefined;
   function phase(name: string) {
     lastPhase = name;
     t.diagnostic(name);
   }
-  // The runner can time out while the test body is still waiting on a live resource.
-  const watchdog = setTimeout(() => {
-    const resources = JSON.stringify(process.getActiveResourcesInfo());
-    writeSync(2, `UI demo stalled after ${lastPhase}. Active resources: ${resources}\n`);
-    if (controller && controller.exitCode === null && controller.signalCode === null)
-      controller.kill("SIGINT");
-    process.exit(1);
-  }, 150_000).unref();
+  const watchdog = demoWatchdog(150_000, () => ({ phase: lastPhase, child: run?.child }));
   try {
     const wt = join(top, ".wt");
     const cliDist = join(top, "apps", "recense", "dist");
@@ -289,22 +395,8 @@ test("the demo refuses unsafe ports, rebuilds and stops", { timeout: 120_000 }, 
     try {
       await assert.rejects(startDemo(top, undefined, port), /Run pnpm build first/);
       phase("refusals done");
-      // CI has no checkout build. Use the CLI and worker entries from apps/recense/build.ts.
-      await build({
-        entryPoints: {
-          recense: join(recense, "src", "cli.ts"),
-          "publish-worker": join(recense, "src", "server", "publish", "worker.ts"),
-        },
-        outdir: cliDist,
-        outExtension: { ".js": ".mjs" },
-        bundle: true,
-        platform: "node",
-        target: "node24",
-        format: "esm",
-        external: ["node:*"],
-      });
+      await buildDemo(top);
       phase("CLI bundled");
-      writeWeb(web, "first");
       mkdirSync(join(web, ".vite"));
       writeFileSync(join(web, ".vite", "manifest.json"), "{}");
       mkdirSync(join(cliDist, "web"));
@@ -323,22 +415,11 @@ test("the demo refuses unsafe ports, rebuilds and stops", { timeout: 120_000 }, 
       await listener.close();
     }
 
-    function forkController(...args: string[]) {
-      const child = fork(join(import.meta.dirname, "fixtures", "ui-demo-controller.ts"), [
-        top, String(port), ...args,
-      ], { execArgv: [] });
-      controller = child;
-      const exited = once(child, "exit");
-      const ready = Promise.race([
-        once(child, "message"),
-        exited.then(([code]) => { throw new Error(`Demo exited before publishing: ${code}`); }),
-      ]);
-      return { child, ready, exited };
-    }
-    let run = forkController();
+    run = forkController(top, port);
     try {
       const [demo] = await run.ready;
       phase("round published");
+      assert.deepEqual(itemTags(demo.root, demo.reviewId), []);
       const indexHash = async () => {
         const response = await fetch(demo.origin, {
           redirect: "error", signal: AbortSignal.timeout(3000),
@@ -468,7 +549,7 @@ test("the demo refuses unsafe ports, rebuilds and stops", { timeout: 120_000 }, 
       assert(!existsSync(demo.root));
       assert(!existsSync(stateFile));
       phase("stopped");
-      run = forkController();
+      run = forkController(top, port);
       const [next] = await run.ready;
       const replacement = { phase: "starting", pid: run.child.pid, started: "other start", port };
       writeFileSync(stateFile, JSON.stringify(replacement));
@@ -480,7 +561,7 @@ test("the demo refuses unsafe ports, rebuilds and stops", { timeout: 120_000 }, 
       assert(!existsSync(stateFile));
       phase("disconnected");
 
-      run = forkController("hold");
+      run = forkController(top, port, "hold");
       const [starting] = await run.ready;
       assert.equal(state().phase, "starting");
       assert.equal(state().root, starting.root);
@@ -494,7 +575,7 @@ test("the demo refuses unsafe ports, rebuilds and stops", { timeout: 120_000 }, 
       assert(!existsSync(`${stateFile}.stop`));
       phase("stopped during start");
 
-      run = forkController();
+      run = forkController(top, port);
       const [orphan] = await run.ready;
       const serverFile = join(orphan.root, "recense", "server.json");
       const { pid } = JSON.parse(readFileSync(serverFile, "utf8"));
