@@ -80,7 +80,7 @@ const revision = {
   topics: [],
   files: [{ ...diffFile, topic: null }],
   writeup: { sections: [{ key: "overview", label: "Overview", topic: null, blocks: [] }] },
-  docs: [{ path: "plan.md", kind: "markdown", blocks: [] }],
+  docs: [{ path: "plan.md", kind: "markdown" as const, blocks: [] }],
   threads: [],
   changedBlocks: [],
 };
@@ -104,6 +104,7 @@ function resize(widthPx: number) {
   }
 }
 let newest = 1;
+let review: InboxItem;
 const initialUrl = window.location.href;
 const signInInstructions =
   "Run recense in a terminal on the machine that runs recense. It opens this page signed in, or prints a one-time link you can open here.";
@@ -147,6 +148,7 @@ beforeEach(() => {
   width = 1280;
   mediaQueries.clear();
   newest = 1;
+  review = item;
   localStorage.clear();
   layoutStore.update(defaultLayout);
   window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
@@ -171,11 +173,11 @@ beforeEach(() => {
         approvedActiveHours: 12,
         approvedActiveLimit: 5,
         serverTime: new Date(Date.now()).toISOString(),
-        items: [item],
+        items: [review],
       });
     if (path === `/api/v1/reviews/${id}`)
       return Response.json({
-        ...item,
+        ...review,
         newestRevision: newest,
         revisions: Array.from({ length: newest }, (_, i) => ({ seq: i + 1, createdAt: item.updatedAt })),
       });
@@ -667,9 +669,16 @@ test.each(["loaded", "failed"])("page and spot links wait for settings (%s) and 
   expect(history.location.search).toContain("tab=writeup");
 });
 
-test.each([900, 1280])("the top bar copies the main review link from an older doc at %s px", async (size) => {
+test.each([
+  { kind: "review", size: 900 },
+  { kind: "review", size: 1280 },
+  { kind: "publish", size: 900 },
+  { kind: "publish", size: 1280 },
+] as const)("the top bar copies the main $kind link from an older doc at $size px", async ({ kind, size }) => {
   width = size;
   newest = 2;
+  review = { ...item, kind };
+  if (kind === "publish") openingRevision({ docs: revision.docs, writeup: { sections: [] } });
   const settings = pendingLinkSettings();
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   const { history } = mount(`/r/${id}?tab=docs&doc=plan.md&rev=1#thread-${id}`);
