@@ -63,7 +63,7 @@ const newHash = "b".repeat(64);
 const emptyDiff = { files: 0, digest: digest("") };
 type FixtureFile = Pick<
   typeof files.$inferInsert,
-  "path" | "oldPath" | "role" | "status" | "oldBlob" | "newBlob" | "flag"
+  "path" | "oldPath" | "role" | "status" | "oldBlob" | "newBlob" | "oldHash" | "newHash" | "flag"
 >;
 
 async function seedFiles(revisionId: string, rows: FixtureFile[]) {
@@ -467,17 +467,31 @@ test("a new revision clears the approval and moves the head lookup to the new co
 
 test("an approval of an older revision keeps its own head and diff while a newer one exists", async () => {
   await f.db.query((q) => q.update(revisions).set({ head: shaA }).where(eq(revisions.id, f.revisionId)));
-  await seedFiles(f.revisionId, [{ role: "diff", path: "old", status: "deleted", oldBlob: oldHash }]);
+  await seedFiles(f.revisionId, [
+    { role: "diff", path: "old", status: "deleted", oldBlob: oldHash },
+    { role: "diff", path: "old.dat", status: "deleted", flag: "binary", oldHash },
+  ]);
   await approve(f.reviewId, 1);
   // An import can retain the approval pointer when a newer revision exists.
   const nextId = await f.revision(2);
   await f.db.query((q) => q.update(revisions).set({ head: shaB }).where(eq(revisions.id, nextId)));
-  await seedFiles(nextId, [{ role: "diff", path: "new", status: "added", newBlob: newHash }]);
+  await seedFiles(nextId, [
+    { role: "diff", path: "new", status: "added", newBlob: newHash },
+    { role: "diff", path: "new.txt", status: "added", flag: "oversized", newHash },
+  ]);
   for (const head of [shaA, shaB]) {
     expect(await items(`?head=${head}`)).toMatchObject([
       {
-        approved: { revision: 1, head: shaA, diff: { files: 1, digest: digest(`old\told\t${oldHash}\n`) } },
-        newest: { revision: 2, head: shaB, diff: { files: 1, digest: digest(`new\tnew\t${newHash}\n`) } },
+        approved: {
+          revision: 1,
+          head: shaA,
+          diff: { files: 2, digest: digest(`old\told\t${oldHash}\nold.dat\told\t${oldHash}\n`) },
+        },
+        newest: {
+          revision: 2,
+          head: shaB,
+          diff: { files: 2, digest: digest(`new\tnew\t${newHash}\nnew.txt\tnew\t${newHash}\n`) },
+        },
         // The approval is unclaimed and its revision is not the newest, so take would set it aside.
         answerWaiting: false,
       },

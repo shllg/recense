@@ -582,6 +582,8 @@ async function computePublish(
             topicSlug: file.topic,
             ord,
             mediaType: fileMediaType(file),
+            oldHash: file.oldHash,
+            newHash: file.newHash,
             oldBlob: file.oldBlob,
             newBlob: file.newBlob,
             flag: file.flag,

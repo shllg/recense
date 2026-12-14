@@ -16,7 +16,10 @@ import { deliveries, diffImages, files, itemTags, reviews, revisions, sends, tag
 
 import { listItemTags } from "./item-tags.ts";
 
-type DiffRow = Pick<typeof files.$inferSelect, "oldPath" | "status" | "oldBlob" | "newBlob" | "flag"> & {
+type DiffRow = Pick<
+  typeof files.$inferSelect,
+  "oldPath" | "status" | "oldBlob" | "newBlob" | "oldHash" | "newHash" | "flag"
+> & {
   path: string | null;
   oldImageBlob: string | null;
   newImageBlob: string | null;
@@ -30,13 +33,15 @@ function sideValue(row: DiffRow, side: "old" | "new", sidePath: string) {
   const old = side === "old";
   const inStatus = row.status !== (old ? "added" : "deleted");
   const text = old ? row.oldBlob : row.newBlob;
+  const hash = old ? row.oldHash : row.newHash;
   const image = old ? row.oldImageBlob : row.newImageBlob;
   const imageFlag = old ? row.oldImageFlag : row.newImageFlag;
-  if (!inStatus) return text !== null || image !== null || imageFlag !== null ? "unexpected" : null;
-  if (imageFlag !== null) return imageFlag;
-  if (image === null) return text ?? row.flag;
+  if (!inStatus) return text !== null || image !== null || imageFlag !== null || hash !== null ? "unexpected" : null;
+  if (hash !== null && image !== null && hash !== image) return "unexpected";
+  if (imageFlag !== null) return hash ?? imageFlag;
+  if (image === null) return text ?? hash ?? row.flag;
   if (text !== null && text !== image) return "unexpected";
-  if (text === null && diffImageType(sidePath) === "image/svg+xml") return row.flag ?? "unexpected";
+  if (text === null && diffImageType(sidePath) === "image/svg+xml") return hash ?? row.flag ?? "unexpected";
   return image;
 }
 
@@ -85,6 +90,8 @@ async function readRevisionDiff(
         status: files.status,
         oldBlob: files.oldBlob,
         newBlob: files.newBlob,
+        oldHash: files.oldHash,
+        newHash: files.newHash,
         flag: files.flag,
         oldImageBlob: oldImage.blob,
         oldImageFlag: oldImage.flag,

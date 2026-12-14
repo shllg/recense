@@ -13,6 +13,8 @@ const row = (fields: Partial<Row> & Pick<Row, "path">): Row => ({
   status: "modified",
   oldBlob: null,
   newBlob: null,
+  oldHash: null,
+  newHash: null,
   flag: null,
   oldImageBlob: null,
   newImageBlob: null,
@@ -41,6 +43,25 @@ test("a text or image blob on an excluded side contributes unexpected", async ()
   expect(await revisionDiff([deleted])).toEqual({ files: 1, digest: sha("deleted\tnew\tunexpected\n") });
   const excludedImage = row({ path: "deleted.png", status: "deleted", newImageBlob: newHash });
   expect(await revisionDiff([excludedImage])).toEqual({ files: 1, digest: sha("deleted.png\tnew\tunexpected\n") });
+});
+
+test.each([
+  { name: "binary hash", fields: { flag: "binary", newHash }, expected: newHash },
+  { name: "oversized hash", fields: { flag: "oversized", newHash }, expected: newHash },
+  { name: "text before recorded hash", fields: { newBlob: oldHash, newHash }, expected: oldHash },
+  { name: "image flag with hash", fields: { newImageFlag: "oversized", newHash }, expected: newHash },
+  { name: "matching SVG hash", fields: { newImageBlob: newHash, newHash }, expected: newHash },
+  { name: "conflicting image and recorded hash", fields: { newImageBlob: oldHash, newHash }, expected: "unexpected" },
+] as const)("$name contributes the expected side value", async ({ fields, expected }) => {
+  const file = row({ path: "file.svg", status: "added", ...fields });
+  expect(await revisionDiff([file])).toEqual({ files: 1, digest: sha(`file.svg\tnew\t${expected}\n`) });
+});
+
+test("an excluded recorded hash or image flag contributes unexpected", async () => {
+  for (const fields of [{ oldHash }, { oldImageFlag: "oversized" as const }]) {
+    const file = row({ path: "file", status: "added", ...fields });
+    expect(await revisionDiff([file])).toEqual({ files: 1, digest: sha("file\told\tunexpected\n") });
+  }
 });
 
 test("a modified file with only a new blob and no flag shows only the new line", async () => {

@@ -14,6 +14,7 @@ import {
 import * as core from "@recense/core";
 import { and, eq, sql } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { snapshot as attachSnapshot } from "../../cli/attach/bundle.ts";
 import * as tables from "../../db/schema.ts";
 import { chargePlacementMetadata } from "../import/placement-budget.ts";
 import { importPlacements } from "../import/placements.ts";
@@ -50,6 +51,40 @@ beforeEach(async () => {
   f = await importFixture();
   onTestFinished(() => f.cleanup());
 });
+test("import and attach preserve flagged side hashes across a hub copy", async () => {
+  const input = ImportBundle.parse(await bundle(f));
+  const first = required(input.files[0]);
+  const flagged = (["binary", "oversized"] as const).map((flag, index) => ({
+    ...first,
+    id: randomUUID(),
+    role: "diff" as const,
+    status: "modified" as const,
+    path: `file-${index}.dat`,
+    ord: index + 1,
+    newBlob: null,
+    flag,
+    oldHash: String(2 * index + 1).repeat(64),
+    newHash: String(2 * index + 2).repeat(64),
+  }));
+  input.files.push(...flagged);
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  const review = input.review.id;
+  const response = await f.request(`/reviews/${review}/revisions/1`, "GET");
+  expect(response.status).toBe(200);
+  const json = await response.text();
+  expect(RevisionView.parse(JSON.parse(json)).files.map((file) => file.path)).toEqual([
+    first.path,
+    ...flagged.map((file) => file.path),
+  ]);
+  expect(json).not.toContain('"oldHash"');
+  expect(json).not.toContain('"newHash"');
+  const exported = await f.db.transaction((q) =>
+    attachSnapshot(q, f.ownerId, f.origin, review, `https://hub.example/r/${review}`, f.deps.now(), true),
+  );
+  if (exported.kind !== "bundle") throw new Error("Missing bundle");
+  expect(JSON.parse(exported.json).files.slice(1)).toMatchObject(flagged);
+});
+
 test("import uses the earlier HTML look rule for bundles without stored appearance", async () => {
   const input = ImportBundle.parse(await bundle(f));
   const file = required(input.files[0]);

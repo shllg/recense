@@ -348,7 +348,7 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
   if (expected.withoutContent !== null)
     return {
       ok: false,
-      reason: `this commit's diff cannot match a recense revision: ${quotedPath(expected.withoutContent)} is binary or large, and recense may record it without its bytes`,
+      reason: `the approved revision shows a different diff than this commit has against ${onto}; recense records no hash for the binary or large ${quotedPath(expected.withoutContent)} when it is over 25 MiB or an older recense published it`,
     };
   return { ok: false, reason: `the approved revision shows a different diff than this commit has against ${onto}` };
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { type FileFlag, LIMITS } from "@recense/contract";
@@ -15,7 +16,7 @@ export type ChangedPath = PathChange & {
   newFromIndex?: boolean;
   newOversized?: boolean;
 };
-export type Side = { bytes: Buffer } | { flag: FileFlag } | null;
+export type Side = { bytes: Buffer } | { flag: FileFlag; hash?: string } | null;
 export async function readWorktree(
   root: string,
   path: string,
@@ -33,7 +34,15 @@ export async function readWorktree(
   };
 }
 export const isBinarySide = (bytes: Buffer) => bytes.subarray(0, 8000).includes(0);
-const classify = (bytes: Buffer): Side => (isBinarySide(bytes) ? { flag: "binary" } : { bytes });
+type HashBudget = { remaining: number };
+
+function classify(bytes: Buffer, budget: HashBudget | undefined, onlyForHash: boolean): Side {
+  const oversized = bytes.length > LIMITS.diffSideBytes;
+  if (budget && (oversized || onlyForHash)) budget.remaining -= bytes.length;
+  const flag = oversized ? "oversized" : isBinarySide(bytes) ? "binary" : null;
+  if (!flag) return { bytes };
+  return budget ? { flag, hash: createHash("sha256").update(bytes).digest("hex") } : { flag };
+}
 export async function readSide(
   root: string,
   head: string,
@@ -41,6 +50,8 @@ export async function readSide(
   side: "old" | "new",
   run: GitRunner,
   gitDirs = [join(root, ".git")],
+  budget?: HashBudget,
+  onlyForHash = false,
 ): Promise<Side> {
   if ((side === "old" && change.status === "added") || (side === "new" && change.status === "deleted")) return null;
   const oid = side === "old" ? change.oldOid : change.newOid;
@@ -52,15 +63,19 @@ export async function readSide(
   if (side === "new" && head === "worktree" && !change.newFromIndex) {
     if (change.newOversized) return { flag: "oversized" };
     try {
-      const value = await readWorktree(root, change.path, gitDirs);
-      return value ? classify(value.bytes) : null;
+      const limit = onlyForHash && budget ? Math.min(LIMITS.diffSideBytes, budget.remaining) : LIMITS.diffSideBytes;
+      const value = await readWorktree(root, change.path, gitDirs, limit);
+      return value ? classify(value.bytes, budget, onlyForHash) : null;
     } catch (error) {
       if (error instanceof OversizedFile) return { flag: "oversized" };
       throw error;
     }
   }
-  const value = await readGitBlob(root, run, oid, LIMITS.diffSideBytes);
-  return "flag" in value ? value : classify(value.bytes);
+  // Normal text reads use the upload-side limit even when the separate hash budget is exhausted.
+  const hashLimit = budget ? Math.min(LIMITS.assetBytes, budget.remaining) : 0;
+  const limit = onlyForHash ? hashLimit : Math.max(LIMITS.diffSideBytes, hashLimit);
+  const value = await readGitBlob(root, run, oid, limit);
+  return "flag" in value ? value : classify(value.bytes, budget, onlyForHash);
 }
 
 export async function readGitBlob(

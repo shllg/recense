@@ -66,6 +66,32 @@ function bundle() {
     ],
   };
 }
+test.each(["oldHash", "newHash"])("bundle files preserve %s only on flagged diffs", (key) => {
+  const input = bundle();
+  const hash = "d".repeat(64);
+  const file = {
+    id: randomUUID(),
+    revisionId: input.revisions[0]?.id,
+    ord: 0,
+    path: "a.dat",
+    oldPath: null,
+    role: "diff",
+    status: "modified",
+    topicSlug: null,
+    parentDocId: null,
+    oldBlob: null,
+    newBlob: null,
+    renderedBlob: null,
+    flag: null,
+  };
+  const parse = (fields: object) => ImportBundle.safeParse({ ...input, files: [{ ...file, ...fields }] });
+  for (const flag of ["binary", "oversized"])
+    expect(parse({ flag, [key]: hash }).data?.files[0]).toHaveProperty(key, hash);
+  for (const role of ["doc", "asset", "diff"]) expect(parse({ role, [key]: hash }).success).toBe(false);
+  expect(parse({ role: "asset", flag: "binary", [key]: hash }).success).toBe(false);
+  expect(parse({ [key]: null }).success).toBe(true);
+});
+
 test("machine registration uses exactly one normalized credential and a bounded UUID identity", () => {
   const instance = { id: randomUUID(), name: "Synthetic" };
   expect(MachineRegistration.parse({ instance, code: "oIl0-abcd" })).toEqual({ instance, code: "0110ABCD" });

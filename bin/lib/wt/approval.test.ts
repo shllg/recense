@@ -304,19 +304,27 @@ test("approval quotes a printable, length-limited path when a binary or large si
   scenario((env, repo) => {
     const cwd = repo.mainRoot;
     gitIn(cwd, "commit", "--allow-empty", "-qm", "base");
-    for (const [path, shown, content, flag] of [
-      ["map-海🌊.dat", "map-??.dat", "binary\0data", "binary"],
-      ['a"b`c.dat', "a?b?c.dat", "binary\0data", "binary"],
-      [`${"a".repeat(117)}.txt`, `${"a".repeat(117)}...`, "x".repeat(1_048_577), "oversized"],
+    for (const [path, shown, content] of [
+      ["map-海🌊.dat", "map-??.dat", "binary\0data"],
+      ['a"b`c.dat', "a?b?c.dat", "binary\0data"],
+      [`${"a".repeat(117)}.txt`, `${"a".repeat(117)}...`, "x".repeat(1_048_577)],
     ] as const) {
       const base = gitIn(cwd, "rev-parse", "HEAD");
       gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
-      const head = commitFile(cwd, path, content);
-      const digest = createHash("sha256").update(`${path}\tnew\t${flag}\n`).digest("hex");
-      installFakeRecense(env, head, [approvedReview(branch, head, { files: 1, digest })]);
+      const reviewed = commitFile(cwd, path, content);
+      const diff = fixtureReviewDiff(cwd, base, reviewed);
+      const item = approvedReview(branch, reviewed, diff);
+      installFakeRecense(env, reviewed, [item]);
+      assert.deepEqual(readApproval(repo, branch, reviewed, "origin/main"), {
+        ok: true,
+        reviewId: item.id,
+        revision: 1,
+      });
+      const head = commitFile(cwd, path, `${content}changed`);
+      installFakeRecense(env, head, [approvedReview(branch, head, diff)]);
       assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
         ok: false,
-        reason: `this commit's diff cannot match a recense revision: "${shown}" is binary or large, and recense may record it without its bytes`,
+        reason: `the approved revision shows a different diff than this commit has against origin/main; recense records no hash for the binary or large "${shown}" when it is over 25 MiB or an older recense published it`,
       });
       assert.deepEqual(reviewDiffDigest(repo, base, head), {
         digest: fixtureReviewDiff(cwd, base, head).digest,
@@ -344,7 +352,7 @@ test("a binary PNG passes with matching bytes and is named first on a mismatch e
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
       ok: false,
       reason:
-        'this commit\'s diff cannot match a recense revision: "a.PNG" is binary or large, and recense may record it without its bytes',
+        'the approved revision shows a different diff than this commit has against origin/main; recense records no hash for the binary or large "a.PNG" when it is over 25 MiB or an older recense published it',
     });
   }));
 
@@ -366,7 +374,7 @@ test("a binary picture that publish pairs with a renamed text path still cannot 
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
       ok: false,
       reason:
-        'this commit\'s diff cannot match a recense revision: "old.gif" is binary or large, and recense may record it without its bytes',
+        'the approved revision shows a different diff than this commit has against origin/main; recense records no hash for the binary or large "old.gif" when it is over 25 MiB or an older recense published it',
     });
     assert.deepEqual(reviewDiffDigest(repo, base, head), {
       digest: fixtureReviewDiff(cwd, base, head).digest,

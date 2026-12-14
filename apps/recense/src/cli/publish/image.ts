@@ -63,11 +63,11 @@ export function recognizesImage(type: DiffImageMediaType | undefined, bytes: Buf
   }
 }
 
-export type ImageBlob = BlobSource & { hash: string };
+export type DiffBlob = BlobSource & { hash: string };
 type ImageObject = {
   textFlag: FileFlag | null;
   types: DiffImageMediaType[];
-  blob: ImageBlob | null;
+  blob: DiffBlob | null;
 };
 const oversized: ImageObject = { textFlag: "oversized", types: [], blob: null };
 type ReadObject = (recheck?: boolean) => Promise<{ bytes: Buffer } | { flag: "oversized" }>;
@@ -103,10 +103,10 @@ export function createImageResolver(
   root: string,
   run: GitRunner,
   gitDirs: string[],
-  reserve: (sources: ImageBlob[]) => (() => void) | undefined,
+  reserve: (sources: DiffBlob[]) => (() => void) | undefined,
 ) {
   const cache = new Map<string, ImageObject>();
-  const pending: { file: PublishFile; image: DiffImage; pictures: ImageBlob[] }[] = [];
+  const pending: { file: PublishFile; image: DiffImage; pictures: DiffBlob[] }[] = [];
   async function cached(key: string | undefined, read: ReadObject) {
     if (!key) return inspectObject(read);
     const hit = cache.get(key);
@@ -141,14 +141,17 @@ export function createImageResolver(
     if (!sides.every((side) => types[side] && (side === "old" ? change.oldMode : change.newMode)?.startsWith("100")))
       return false;
 
-    const text: ImageBlob[] = [];
-    const pictures: ImageBlob[] = [];
+    const text: DiffBlob[] = [];
+    const pictures: DiffBlob[] = [];
     const image: DiffImage = { old: null, new: null };
+    const hashes: Record<"oldHash" | "newHash", string | null> = { oldHash: null, newHash: null };
     for (const side of sides) {
       const object = await objectFor(change, head, side);
       const type = types[side];
       const flag = side === "new" && change.newOversized ? "oversized" : object.textFlag;
       file.flag ??= flag;
+      const oversizedWorktree = side === "new" && head === "worktree" && !change.newFromIndex && flag === "oversized";
+      if (!oversizedWorktree) hashes[side === "old" ? "oldHash" : "newHash"] = object.blob?.hash ?? null;
       if (!file.flag && object.blob) {
         file[side === "old" ? "oldBlob" : "newBlob"] = object.blob.hash;
         text.push(object.blob);
@@ -161,8 +164,10 @@ export function createImageResolver(
     }
     const saveText = reserve(text);
     if (!saveText) file.flag = "oversized";
-    if (file.flag) file.oldBlob = file.newBlob = null;
-    else saveText?.();
+    if (file.flag) {
+      file.oldBlob = file.newBlob = null;
+      Object.assign(file, hashes);
+    } else saveText?.();
     if (sides.every((side) => image[side])) pending.push({ file, image, pictures });
     return true;
   }

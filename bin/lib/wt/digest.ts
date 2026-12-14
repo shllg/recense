@@ -99,7 +99,7 @@ function hashBlobLines(
     if (!Number.isSafeInteger(size) || end >= stdout.length || stdout[end] !== 10) throw failure();
     const bytes = stdout.subarray(newline + 1, end);
     const hex = sha256(bytes);
-    // publish/sides.ts may flag binary or large sides. This only explains a digest mismatch.
+    // A flagged side can carry its hash. Keep the path only to explain a mismatch.
     const binaryOrLarge = size > 1_048_576 || bytes.subarray(0, 8000).includes(0);
     for (const use of uses) {
       lines.push(Buffer.from(`${use.path}\t${use.side}\t${hex}\n`));
@@ -112,7 +112,7 @@ function hashBlobLines(
   return firstFlagged;
 }
 
-/** The digest of the actual sides and the first binary or large blob's path, or null for an unshowable path. */
+/** Hash the actual sides. The path only explains a mismatch. An unshowable path returns null. */
 export function reviewDiffDigest(
   repo: Repo,
   base: string,

@@ -219,6 +219,8 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
                 : { look: r.look, colorScheme: r.look === "recense" ? (r.colorScheme ?? null) : null };
             return {
               ...r,
+              oldHash: r.oldHash ?? null,
+              newHash: r.newHash ?? null,
               ownerId,
               title:
                 r.role === "doc"
