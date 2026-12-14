@@ -3885,9 +3885,12 @@ New renders carry `syntax`: `plain`, `keyword`, `type`, `function`, `string`, `n
 `punct`, `inserted` or `deleted`; absent means plain. These roles use the reader's theme colours.
 The optional `light`/`dark` colours remain accepted for revisions published earlier and strictly
 match `^#[0-9a-fA-F]{3,8}$`. Text is raw data, never HTML. `language` is a loaded Shiki language id
-(`ts`, `tsx`, `js`, `jsx`, `json`, `css`, `html`, `md`, `yaml`, `sh`, `go`, `py`, `sql`, `diff`), or
-`text` for unknown extensions, files above the 256 KiB highlighting budget, or docs past the
-1 MiB per-revision highlighting budget. Highlighting also
+(`ts`, `tsx`, `js`, `jsx`, `json`, `css`, `html`, `md`, `yaml`, `sh`, `go`, `py`, `rb`, `sql`, `diff`).
+When the extension gives no language, the server uses the language of a first-line shebang of up to
+256 characters naming `ruby`, `bash`, `sh`, `zsh`, `python`, `python2`, `python3` (including
+`python3.<digits>`), `node` or `nodejs`, directly or through `env`.
+The language is `text` for unrecognized files, files above the 256 KiB highlighting budget, or docs
+past the 1 MiB per-revision highlighting budget. Highlighting also
 caps each line at 400 characters; longer lines retain their text. Each array is bounded by
 `markdownDocBytes`; serialized source content counts against the revision rendered-byte budget.
 Lines are numbered from 1, CRLF is treated as LF, a terminal newline adds no line, and empty files

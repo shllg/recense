@@ -1,5 +1,6 @@
 import type { SourceContent, SourceToken } from "@recense/contract";
 import { splitLines } from "../place/linemap.ts";
+import { shebangLanguage } from "../shebang.ts";
 import { HIGHLIGHT_LINE_CHARS } from "./highlight.ts";
 import { sharedHighlighter } from "./highlighter.ts";
 import { syntaxRole } from "./syntax-theme.ts";
@@ -29,19 +30,23 @@ const languages: Record<string, SourceContent["language"]> = {
   zsh: "sh",
   go: "go",
   py: "py",
+  rb: "rb",
   sql: "sql",
   diff: "diff",
   patch: "diff",
 };
-export function sourceLanguage(path: string): SourceContent["language"] {
+export function sourceLanguage(path: string, text = ""): SourceContent["language"] {
   const extension = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
-  return Object.hasOwn(languages, extension) ? (languages[extension] ?? "text") : "text";
+  const language = Object.hasOwn(languages, extension) ? languages[extension] : undefined;
+  return language ?? shebangLanguage(text) ?? "text";
 }
 /** Raw tokens only. Line coordinates use precisely the same split as placement. */
 export async function renderSource(text: string, path: string, highlight = true): Promise<SourceContent> {
   const raw = splitLines(text);
   const language =
-    !highlight || new TextEncoder().encode(text).byteLength > HIGHLIGHT_SOURCE_BYTES ? "text" : sourceLanguage(path);
+    !highlight || new TextEncoder().encode(text).byteLength > HIGHLIGHT_SOURCE_BYTES
+      ? "text"
+      : sourceLanguage(path, text);
   const plain = () => raw.map((text) => [{ text }]);
   if (language === "text" || !raw.length) return { language, lines: plain() };
   const highlighter = await sharedHighlighter();

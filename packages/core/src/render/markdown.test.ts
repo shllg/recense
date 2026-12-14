@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import { blockText, visitElements } from "./blocks.ts";
 import { hostileChartSource } from "./fixtures/chart.ts";
 import { blockHash } from "./hash.ts";
+import { sharedHighlighter } from "./highlighter.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { normalizeText } from "./normalize.ts";
 import { sanitizeSchema } from "./sanitize.ts";
@@ -213,6 +214,16 @@ test("Shiki uses syntax CSS variables and works with WebAssembly disabled", asyn
     for (const block of warmBlocks) assertInert(block.html);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+test("Ruby fences highlight with only the Ruby grammar added", async () => {
+  const loaded = (await sharedHighlighter()).getLoadedLanguages();
+  expect(loaded).toEqual(expect.arrayContaining(["ruby", "rb"]));
+  for (const lang of ["cpp", "c", "lua", "java", "haml", "xml", "graphql"]) expect(loaded).not.toContain(lang);
+  for (const tag of ["ruby", "rb"]) {
+    const [block] = await render(`\`\`\`${tag}\ndef hello\nend\n\`\`\``);
+    expect(block?.html).toContain("color:var(--syn-keyword)");
   }
 });
 

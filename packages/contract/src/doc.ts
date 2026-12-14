@@ -81,6 +81,7 @@ export const SourceContent = z.object({
     "sh",
     "go",
     "py",
+    "rb",
     "sql",
     "diff",
     "text",

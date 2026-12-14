@@ -32,6 +32,35 @@ it("uses one strict UTF-8 rule and strips one leading BOM", () => {
   expect(decodeText(new Uint8Array([239, 187, 191, 97]))).toBe("a");
   for (const bytes of [new Uint8Array([255]), new Uint8Array([97, 0])]) expect(() => decodeText(bytes)).toThrow();
 });
+
+it("highlights a Ruby script like its .rb counterpart and keeps hostile markup as text tokens", async () => {
+  const text = [
+    "#!/usr/bin/env ruby",
+    "def hello",
+    "  puts '<script>alert(1)</script><img src=x onerror=alert(1)>javascript:alert(1)'",
+    "end",
+  ].join("\n");
+  const script = await renderSource(text, "bin/hello");
+  expect(script.language).toBe("rb");
+  expect(script.lines[1]).toContainEqual({ text: "def", syntax: "keyword" });
+  expect(script).toEqual(await renderSource(text, "hello.rb"));
+  expect((await renderSource("def hello\nend", "hello.rb")).language).toBe("rb");
+  expect(script.lines.map((line) => line.map((token) => token.text).join(""))).toEqual(splitLines(text));
+  for (const token of script.lines.flat()) {
+    expect(SourceToken.parse(token)).toEqual(token);
+    expect(Object.keys(token).every((key) => key === "text" || key === "syntax")).toBe(true);
+  }
+});
+
+it.each([
+  ["bin/plain", "plain", "text"],
+  ["script.ts", "#!/bin/ruby", "ts"],
+  ["bin/hello", "#!/bin/bash", "sh"],
+  ["bin/hello", "#!/usr/bin/env python3", "py"],
+  ["bin/hello", "#!/usr/bin/env node", "js"],
+])("selects the source language for %s containing %j", async (path, text, language) => {
+  expect((await renderSource(text, path)).language).toBe(language);
+});
 it("falls back above the whole-file budget and for unknown extensions", async () => {
   const text = "export const n = 1;\n".repeat(14000);
   const source = await renderSource(text, "large.ts");

@@ -14,6 +14,7 @@ import {
   HIGHLIGHT_SOURCE_BYTES,
   HIGHLIGHT_SOURCE_REVISION_BYTES,
   headingLookups,
+  shebangLanguage,
   sourceLanguage,
 } from "@recense/core";
 import { ApiError } from "../http/errors.ts";
@@ -268,7 +269,7 @@ export async function renderRevision(
       delete doc.terms;
     }
   };
-  const sourceCounts = new Map<string, { lines: number; bytes: number }>();
+  const sourceCounts = new Map<string, { lines: number; bytes: number; shebang: ReturnType<typeof shebangLanguage> }>();
   const sourceHashes = new Map<string, { hashes: ArrayBuffer; view: "joined" | "divergent" | "alone" }>();
   const sourceCache = new Map<string, { blob: string; linesBytes: number; count: number; ids: ArrayBuffer } | null>();
   const renderSource = sourceRenderer(execute, read, { docs, repoUrl: input.repoUrl, mediaByDoc, imageSizes, signal });
@@ -308,7 +309,7 @@ export async function renderRevision(
           const text = decodeText(new Uint8Array(content));
           let lines = text.length && !text.endsWith("\n") ? 1 : 0;
           for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) lines++;
-          size = { lines, bytes: Buffer.byteLength(text) };
+          size = { lines, bytes: Buffer.byteLength(text), shebang: shebangLanguage(text) };
           sourceCounts.set(file.newBlob, size);
         }
         if (
@@ -318,7 +319,8 @@ export async function renderRevision(
           skipped.add(file);
           continue;
         }
-        const language = sourceLanguage(file.path);
+        const pathLanguage = sourceLanguage(file.path);
+        const language = pathLanguage === "text" ? (size.shebang ?? "text") : pathLanguage;
         const highlight =
           language !== "text" &&
           size.bytes <= HIGHLIGHT_SOURCE_BYTES &&
