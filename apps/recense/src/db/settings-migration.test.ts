@@ -46,7 +46,9 @@ test.each([false, true])("settings migration preserves existing data (previous=%
                 .replace(", `color_scheme` text", "")
                 .replace(", `parts` text", "")
                 .replace(", `terms` text", "")
-            : ddl,
+            : name === "revisions" && typeof ddl === "string"
+              ? ddl.replace(", `needs_you_count` integer", "")
+              : ddl,
         ]),
       ).toEqual(before);
     else await db.query((q) => q.run(sql`INSERT INTO owners VALUES (${owner}), (${other})`));
