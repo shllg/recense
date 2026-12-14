@@ -11,7 +11,7 @@ import { gitIn, makeTestEnv } from "./test-support.ts";
 const root = resolve(import.meta.dirname, "..", "..", "..");
 const RECORD_WRITE = String.raw`(set -C; umask 077; printf '%s\n' '<review-id>' > '<folder>/review-id.txt')`;
 const RECORD_MATCH = String.raw`printf '%s\n' '<review-id>' | find '<folder>' -maxdepth 1 -type f -user "$(id -u)" -name review-id.txt -exec cmp -s - {} \; -print`;
-const WAIT_CHECK = String.raw`pgrep -f '[w]ait <review-id>'`;
+const WAIT_CHECK = "pgrep -f '[w]ait <review-id>'";
 
 const SKILLS = [
   "e-spawn",
@@ -305,8 +305,9 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(take, /On `closed`, [^\n]*stop the whole flow/);
   assert.match(
     take,
-    /On `go`, hand the review id and folder back to `\/e-pr-finalize` for step 9 and stop\.\n\s+In a fresh session, run `<main>\/bin\/wt notify blocked` instead, report the review id and `<folder>`,\s+and say that the Go waits there for its hand-off session, or for `recense-feedback` resumed with\s+that id and folder; then stop\./,
+    /On `go`, hand the review id and folder back to `\/e-pr-finalize` for step 9 and stop\.\n\s+In a fresh session, act on nothing: run `<main>\/bin\/wt notify blocked`, report the review id and\s+`<folder>`, say that the Go is saved there unhandled, and leave its handling to the owner; then stop\./,
   );
+  assert.doesNotMatch(take, /recense-feedback` resumed with/);
   assert.doesNotMatch(take, /from step 9 with them/);
   assert.match(take, /On an `approve`[^\n]*handled.txt[^\n]*\/e-pr-finalize[^\n]*stop/);
   assert.match(

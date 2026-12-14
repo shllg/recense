@@ -180,9 +180,8 @@ Check the entries again and read the newly saved file as `recense-feedback` says
   waiting answer that the take did not return, and stop.
 - On `closed`, report and record it as `recense-feedback` says and stop the whole flow.
 - On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop.
-  In a fresh session, run `<main>/bin/wt notify blocked` instead, report the review id and `<folder>`,
-  and say that the Go waits there for its hand-off session, or for `recense-feedback` resumed with
-  that id and folder; then stop.
+  In a fresh session, act on nothing: run `<main>/bin/wt notify blocked`, report the review id and
+  `<folder>`, say that the Go is saved there unhandled, and leave its handling to the owner; then stop.
 - On an `approve` whose `deliveryId` is absent from `handled.txt`: when `/e-pr-finalize` passed the folder, hand the review id and folder back to it and stop.
   In a fresh session, go on as the hand-off would: report the approved revision, append its
   `deliveryId` to that folder's `handled.txt` as `recense-feedback` says, and restart at step 1.
