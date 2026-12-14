@@ -1,4 +1,4 @@
-import { ImportBundle, importRowCount, LIMITS, wireHtmlLook } from "@recense/contract";
+import { ImportBundle, importRowCount, LIMITS, NEWS_TARGETS_FEATURE, wireHtmlLook } from "@recense/contract";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Queries } from "../../db/client.ts";
 import {
@@ -47,6 +47,32 @@ export function prepareBundle(input: ImportBundle): { bundle: ImportBundle; json
   });
   if (Buffer.byteLength(json, "utf8") > LIMITS.publishJsonBytes) throw new CliError("too large");
   return { bundle, json };
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function checkBundleNewsTargets(
+  bundle: ImportBundle,
+  features: readonly string[],
+  readBlob: (hash: string) => Promise<Uint8Array | null>,
+) {
+  if (features.includes(NEWS_TARGETS_FEATURE)) return;
+  for (const hash of new Set(bundle.writeups.map((row) => row.sourceBlob))) {
+    const bytes = await readBlob(hash);
+    if (!bytes) throw new CliError("A required blob is missing");
+    // Earlier revisions were validated against the writeup schema in use at publish time.
+    const source: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (!isJsonObject(source) || !Array.isArray(source.newInRevision)) continue;
+    const index = source.newInRevision.findIndex(
+      (item: unknown) =>
+        isJsonObject(item) &&
+        ((Object.hasOwn(item, "doc") && item.doc !== undefined) ||
+          (Object.hasOwn(item, "thread") && item.thread !== undefined)),
+    );
+    if (index >= 0) throw new CliError(`writeup.newInRevision.${index}: Update the hub and retry.`);
+  }
 }
 
 export async function snapshot(

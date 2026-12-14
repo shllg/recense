@@ -64,9 +64,9 @@ export type ThreadProps = {
 export function blockLink(reviewId: string, revision: number, blockId: string, doc?: string) {
   return `/r/${encodeURIComponent(reviewId)}?rev=${revision}&tab=${doc ? `docs&doc=${encodeURIComponent(doc)}` : "writeup"}#block-${encodeURIComponent(blockId)}`;
 }
-export function threadCommentsLink(reviewId: string, revision: number, threadId: string) {
+export function threadCommentsLink(reviewId: string, revision: number, threadId: string, reply = false) {
   const id = encodeURIComponent(threadId);
-  return `/r/${encodeURIComponent(reviewId)}?rev=${revision}&tab=comments&thread=${id}#thread-${id}`;
+  return `/r/${encodeURIComponent(reviewId)}?rev=${revision}&tab=comments${reply ? `&thread=${id}` : ""}#thread-${id}`;
 }
 function answeredBefore(thread: ThreadView, revision: number) {
   let newestSent = 0;
@@ -257,7 +257,7 @@ export function ThreadCard({
                   <>
                     {" "}
                     Made on{" "}
-                    <a className="underline" href={threadCommentsLink(reviewId, thread.createdOn, thread.id)}>
+                    <a className="underline" href={threadCommentsLink(reviewId, thread.createdOn, thread.id, true)}>
                       revision {thread.createdOn}
                     </a>
                     .

@@ -406,7 +406,7 @@ export function Writeup({
               href: `/r/${encodeURIComponent(props.reviewId)}?${params}#block-${item.blockId}`,
               label: (
                 <>
-                  {doc.title && doc.title !== filename && (
+                  {doc.title && doc.title !== doc.path.split("/").at(-1) && (
                     <>
                       <bdi>{doc.title}</bdi> ·{" "}
                     </>

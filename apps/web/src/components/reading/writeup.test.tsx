@@ -3121,13 +3121,19 @@ test.each(["missing", "hidden"] as const)("revision block jumps fall back for a 
 });
 
 test.each([
-  { title: "Growing & watering", visible: true, readOnly: false },
-  { title: undefined, visible: true, readOnly: false },
+  {
+    title: "Growing & watering",
+    visible: true,
+    readOnly: false,
+    labels: ["Growing & watering", "docs/seed & water.md"],
+  },
+  { title: "seed & water.md", visible: true, readOnly: false, labels: ["docs/seed & water.md"] },
+  { title: undefined, visible: true, readOnly: false, labels: ["seed & water.md"] },
   { title: "Growing & watering", visible: false, readOnly: false },
   { title: "Growing & watering", visible: true, readOnly: true },
 ])(
   "revision news links to a known doc block or its topic ($title, visible=$visible, readOnly=$readOnly)",
-  async ({ title, visible, readOnly }) => {
+  async ({ title, visible, readOnly, labels }) => {
     const path = "docs/seed & water.md";
     const docBlock = { ...block, section: "doc-aaaaaaaa", id: "doc-aaaaaaaa-bbbbbbbb" };
     const writeup = await newsWriteup([
@@ -3155,9 +3161,8 @@ test.each([
       expect(link?.getAttribute("href")).toBe(
         `/r/${reviewId}?tab=docs&doc=docs%2Fseed+%26+water.md&rev=2#block-${docBlock.id}`,
       );
-      const labels = [...(link?.querySelectorAll("bdi") ?? [])].map((element) => element.textContent);
-      expect(labels).toEqual(title ? [title, path] : ["seed & water.md"]);
-      expect(link?.textContent).toBe(title ? `→ ${title} · ${path}` : "→ seed & water.md");
+      expect([...(link?.querySelectorAll("bdi") ?? [])].map((element) => element.textContent)).toEqual(labels);
+      expect(link?.textContent).toBe(`→ ${labels?.join(" · ")}`);
     } else {
       expect(link?.getAttribute("href")).toBe(readOnly ? "#topic-seed" : `/r/${reviewId}?rev=2#topic-seed`);
       expect(link?.querySelector("bdi")?.textContent).toBe(topic.title);
@@ -3203,7 +3208,7 @@ test.each(["placed", "whole-review", "resolved", "unknown", "unplaced", "read-on
       expect(links.map((link) => link.textContent)).toEqual(["→ Comment", "→ Comment"]);
     } else if (state === "whole-review" || state === "unplaced") {
       expect(links.map((link) => link.getAttribute("href"))).toEqual(
-        Array(2).fill(`/r/${reviewId}?rev=2&tab=comments&thread=${thread.id}#thread-${thread.id}`),
+        Array(2).fill(`/r/${reviewId}?rev=2&tab=comments#thread-${thread.id}`),
       );
       expect(links.map((link) => link.textContent)).toEqual(["→ Comment", "→ Comment"]);
     } else {

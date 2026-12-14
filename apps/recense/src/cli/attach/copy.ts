@@ -6,7 +6,7 @@ import type { initializeServerState } from "../../server/state.ts";
 import { apiRequest, CliApiError, CliConnectionError, CliError } from "../http.ts";
 import { pause } from "../pause.ts";
 import type { HttpTarget } from "../target.ts";
-import { snapshot } from "./bundle.ts";
+import { checkBundleNewsTargets, snapshot } from "./bundle.ts";
 import { withAttachSignals } from "./signals.ts";
 
 export function safeMessage(message: string): string {
@@ -78,10 +78,24 @@ async function copy(
     let snapshotted = false;
     try {
       const result = await db.transaction(
-        (q) => snapshot(q, ownerId, instance.id, id, movedToUrl, Date.now(), hubHasBin, hubHasImages, hubHasAgentTags),
-        {
-          offThread: true,
+        async (q) => {
+          const snap = await snapshot(
+            q,
+            ownerId,
+            instance.id,
+            id,
+            movedToUrl,
+            Date.now(),
+            hubHasBin,
+            hubHasImages,
+            hubHasAgentTags,
+          );
+          // A refusal rolls back a new move marker and preserves one from an earlier copy.
+          if (snap.kind === "bundle")
+            await checkBundleNewsTargets(snap.bundle, features, (hash) => blobs.get(ownerId, hash, q));
+          return snap;
         },
+        { offThread: true },
       );
       if (result.kind === "skipped") {
         skipped++;

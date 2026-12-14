@@ -1276,9 +1276,10 @@ keeps only changed Markdown docs and the count of viewed files that changed, in 
 sentence, and disappears when neither docs nor viewed files changed.
 A visible, unresolved thread opens at its placement when available, or at its card in the
 current revision's Comments tab. Both links are labelled "Comment". A known Markdown
-doc block opens in the Docs tab. Its label shows the title followed by the filename, or just
-the filename when the doc has no title. In read-only
-mode or when either target is unavailable, the item uses its topic or section fallback.
+doc block opens in the Docs tab. Its label shows `title · filename` when the title differs
+from the doc's basename. A missing title or a title equal to the basename shows the filename
+alone. The filename includes enough parent folders to distinguish docs with the same basename.
+In read-only mode or when either target is unavailable, the item uses its topic or section fallback.
 A usable writeup `blockId` jumps straight to that block of a shown writeup section. The label is the
 item's topic title or section name, or, for a quote alone, the containing topic's title or
 section name. An unknown or hidden block falls back to the topic or section jump.
@@ -2379,6 +2380,10 @@ reports “Update the hub and retry.” before marking or sending that item, inc
 On first import the hub adds each name as an agent contribution and records the importing
 machine as the creator of any new name. A tag limit error rolls back the copy. A skipped
 import preserves the hub's current assignments, including any reviewer removals.
+
+Copying a review with a doc or thread target in any revision's writeup requires the hub's
+`news-targets` feature. Without it, attach reports
+`writeup.newInRevision.<index>: Update the hub and retry.` before sending the copy, including on a resend.
 
 `review.project` is optional and nullable, otherwise 1 through `titleChars` (200) characters.
 The hub keeps it when non-null; null or absent values fall back to `review.repo.name`, except `.git`, or null.
