@@ -153,15 +153,25 @@ Otherwise continue where this procedure was called.
 
 Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
 When `/e-pr-finalize` passed a folder, use it as `<folder>`. The id from the `bin/wt approval` refusal
-must be the review id `/e-pr-finalize` reported with it.
+must be the review id `/e-pr-finalize` reported with it in this session.
 In a fresh session, with no folder passed, take the id only from a hand-off's record.
 `/e-pr-finalize` step 8.3 keeps each hand-off's review id in `review-id.txt` in its folder, and
-nothing else writes that file. For each `<folder>` that "Check saved feedback" checked, run
-`find '<folder>' -maxdepth 1 -type f -user "$(id -u)" -name review-id.txt` and read the record
-only when this prints it. A record holds exactly one line. The id must equal that line in exactly
-one folder, which becomes `<folder>`.
-If the id names another review, or no record or more than one holds it, run
-`<main>/bin/wt notify blocked`, report the id and stop.
+nothing else writes that file. Never read a record. For each `<folder>` that "Check saved feedback"
+listed, compare its record with this command, the id and the folder written out literally:
+
+```sh
+printf '%s\n' '<review-id>' | find '<folder>' -maxdepth 1 -type f -user "$(id -u)" -name review-id.txt -exec cmp -s - {} \; -print
+```
+
+It prints the record's path only when the record is a regular file this user owns that holds
+exactly that id on one line. Every hand-off of one worktree publishes into the same review, so
+several folders may hold it: use the first of them in the sorted listing as `<folder>`.
+A fresh session is a second session on that review, which `recense-feedback` allows only after the
+first stopped, so `pgrep -f '[w]ait <review-id>'` must also print nothing: a running wait for that
+review means its hand-off session still waits and takes the answer itself.
+If it names another review, a passed folder comes with no review id known in this session, no
+record holds the id, or a wait for it still runs, run `<main>/bin/wt notify blocked`, report the id
+and stop.
 Then run `recense feedback <review-id> --save "<folder>"` with that id.
 On a non-zero exit, run `<main>/bin/wt notify blocked`, report the error and stop.
 Check the entries again and read the newly saved file as `recense-feedback` says.
@@ -169,7 +179,7 @@ Check the entries again and read the newly saved file as `recense-feedback` says
 - On `pending`, delete that file, run `<main>/bin/wt notify blocked`, report that recense shows a
   waiting answer that the take did not return, and stop.
 - On `closed`, report and record it as `recense-feedback` says and stop the whole flow.
-- On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop.
+- On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop; a fresh session runs `/e-pr-finalize` from step 9 with them.
 - On an `approve` whose `deliveryId` is absent from `handled.txt`: when `/e-pr-finalize` passed the folder, hand the review id and folder back to it and stop.
   In a fresh session, go on as the hand-off would: report the approved revision, append its
   `deliveryId` to that folder's `handled.txt` as `recense-feedback` says, and restart at step 1.
