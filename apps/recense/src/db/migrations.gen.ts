@@ -426,5 +426,21 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "CREATE UNIQUE INDEX `item_views_owner_id_unique` ON `item_views` (`owner_id`,`id`);",
       "CREATE UNIQUE INDEX `item_views_owner_name_key_unique` ON `item_views` (`owner_id`,`name_key`);"
     ]
+  },
+  {
+    "tag": "0035_needs_you_count",
+    "when": 1797245590650,
+    "hash": "d5effe0caabe8e2e69cbdb4be77bfbcf1bd54bc67cec523137b79c4e36573270",
+    "statements": [
+      "ALTER TABLE `revisions` ADD `needs_you_count` integer;"
+    ]
+  },
+  {
+    "tag": "0036_needs_you_known",
+    "when": 1797249859345,
+    "hash": "b9ae874a5ee25f655e335e431fb45d864f2e7a93f0d3cec6170a820eed5a9854",
+    "statements": [
+      "ALTER TABLE `revisions` ADD `needs_you_known` integer DEFAULT 0 NOT NULL;"
+    ]
   }
 ];

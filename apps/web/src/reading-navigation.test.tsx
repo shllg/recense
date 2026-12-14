@@ -87,6 +87,7 @@ const review: ReviewView = {
   branch: null,
   state: "open",
   newestRevision: 1,
+  needsYouCount: null,
   unsentCount: 2,
   openThreads: 0,
   agentWaiting: false,

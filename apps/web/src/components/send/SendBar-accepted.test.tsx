@@ -33,6 +33,7 @@ const base: ReviewView = {
   branch: null,
   state: "open",
   newestRevision: 3,
+  needsYouCount: null,
   unsentCount: 1,
   openThreads: 0,
   agentWaiting: false,

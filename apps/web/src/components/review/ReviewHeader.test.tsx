@@ -35,6 +35,7 @@ const review: ReviewView = {
   branch: "topic/synthetic",
   state: "open",
   newestRevision: 2,
+  needsYouCount: null,
   unsentCount: 0,
   openThreads: 0,
   agentWaiting: true,

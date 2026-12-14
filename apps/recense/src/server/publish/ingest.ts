@@ -6,6 +6,7 @@ import {
   isRenderedHtmlDoc,
   isRenderedMarkdownDoc,
   LIMITS,
+  needsYouCount,
   type PublishRequest,
   type PublishResponseWire,
   wireHtmlLook,
@@ -118,6 +119,7 @@ async function computePublish(
   deps: Deps,
 ): Promise<PublishResponseWire> {
   const writeupEmpty = writeupIsEmpty(input.writeup);
+  const decisionCount = needsYouCount(input.writeup);
   const worker = deps.executor ? undefined : workerExecutor();
   const run = deps.executor ?? worker;
   if (!run) throw new Error("Missing executor");
@@ -528,6 +530,8 @@ async function computePublish(
           head: input.head,
           main: input.main ?? null,
           writeupEmpty,
+          needsYouCount: decisionCount,
+          needsYouKnown: true,
           contentKey: randomBytes(32).toString("base64url"),
         };
         await q.insert(revisions).values(revision);

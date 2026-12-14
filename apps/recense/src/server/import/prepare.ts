@@ -7,6 +7,7 @@ import {
   importRowCount,
   indexImportBundle,
   LIMITS,
+  needsYouCount,
   PublishRequest,
   writeupIsEmpty,
 } from "@recense/contract";
@@ -132,6 +133,7 @@ export async function prepareImport(
     >
   >();
   const empty = new Map<string, boolean>();
+  const decisionCounts = new Map<string, number | null>();
   const counted = new Map<string, Awaited<ReturnType<typeof countDiffFiles>>>();
   try {
     const targetReserves = new Map<string, number>();
@@ -282,6 +284,7 @@ export async function prepareImport(
         sourceMetadata: result.sourceMetadata,
       });
       empty.set(revision.id, writeupIsEmpty(input.writeup));
+      decisionCounts.set(revision.id, needsYouCount(input.writeup));
     }
     // Spend the shared counting budget on the revision the reviewer opens first.
     for (const revision of revisionsToCount.reverse())
@@ -295,7 +298,7 @@ export async function prepareImport(
       if (!(await deps.blobs.hasContent(ownerId, hash, sizes.get(hash) ?? 0))) throw new ApiError("blob_missing");
     }
     checkImportSignal(signal);
-    return { staged, holds, rendered, empty, counted, placements, changedBlocks };
+    return { staged, holds, rendered, empty, decisionCounts, counted, placements, changedBlocks };
   } finally {
     signal?.removeEventListener("abort", stop);
     await worker?.close();

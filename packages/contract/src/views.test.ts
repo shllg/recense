@@ -120,6 +120,11 @@ test("review views validate their states, limits, rendered blocks and doc varian
   const { pickedUpAt: _omitted, ...withoutPickedUp } = item;
   expect(contract.InboxItem.safeParse(withoutPickedUp).success).toBe(false);
   expect(contract.InboxItem.parse(item).project).toBeNull();
+  expect(contract.InboxItem.parse(item).needsYouCount).toBeNull();
+  for (const needsYouCount of [0, contract.LIMITS.needsYouItems])
+    expect(contract.InboxItem.parse({ ...item, needsYouCount }).needsYouCount).toBe(needsYouCount);
+  for (const needsYouCount of [-1, contract.LIMITS.needsYouItems + 1])
+    expect(contract.InboxItem.parse({ ...item, needsYouCount }).needsYouCount).toBeNull();
   expect(contract.ReviewView.parse({ ...item, revisions: [] }).project).toBeNull();
   expect(contract.ReviewView.parse({ ...item, revisions: [] }).related).toEqual([]);
   // Four blocks of 200 plus up to 50 pins missing from those blocks.

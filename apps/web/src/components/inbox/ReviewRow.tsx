@@ -1,8 +1,9 @@
 import type { InboxItem, KeyBinding } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
-import { Ellipsis, GripVertical, MessageSquare, Pencil, Pin, Tag } from "lucide-react";
+import { CircleAlert, CircleCheck, Ellipsis, GripVertical, MessageSquare, Pencil, Pin, Tag } from "lucide-react";
 import { useRef } from "react";
 import { plural } from "../../lib/count.ts";
+import { decisionCountText } from "../../lib/needs-you.ts";
 import { jumpBadge, shortcutHint } from "../../lib/shortcuts.ts";
 import { relativeTime } from "../../lib/time.ts";
 import { useRowSwipe } from "../../lib/use-row-swipe.ts";
@@ -132,7 +133,7 @@ export function ReviewRow({
           </>
         )}
       </span>
-      <span className="col-start-2 row-start-1 inline-flex items-center whitespace-nowrap text-12 font-normal text-fg-3 tabular-nums">
+      <span className="col-start-2 row-start-1 inline-flex items-center justify-end whitespace-nowrap text-12 font-normal text-fg-3 tabular-nums">
         {pinned && (
           <span role="img" aria-label="Pinned" className="mr-1.5 inline-flex text-fg-3">
             <Icon icon={Pin} size={11} />
@@ -167,7 +168,13 @@ export function ReviewRow({
       </span>
       {linkedTags ? review.branch && <span className="sr-only">{review.branch}</span> : branchAndTags}
       {!review.movedTo && (
-        <span className="col-start-2 row-start-3 flex items-center justify-end gap-2 text-11 font-medium leading-none text-fg-3 tabular-nums">
+        <span className="col-start-2 row-start-3 flex min-w-0 items-center justify-end gap-2 text-11 font-medium leading-none text-fg-3 tabular-nums">
+          {review.needsYouCount !== null && (
+            <span data-needs-you-count className="inline-flex min-w-0 items-center gap-[3px]">
+              <Icon icon={review.needsYouCount > 0 ? CircleAlert : CircleCheck} size={11} />
+              <span className="min-w-0 truncate">{decisionCountText(review.needsYouCount)}</span>
+            </span>
+          )}
           {review.openThreads > 0 && (
             <span className="inline-flex items-center gap-[3px]">
               <Icon icon={MessageSquare} size={11} />
@@ -224,7 +231,7 @@ export function ReviewRow({
           {...swipe.handlers}
           onClickCapture={swipe.guardClick}
           className={cn(
-            "group/row grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 touch-pan-y touch-pinch-zoom motion-reduce:transition-none",
+            "group/row grid grid-cols-[minmax(0,1fr)_fit-content(80%)] grid-rows-[auto_auto_auto] gap-x-2 gap-y-0.75 touch-pan-y touch-pinch-zoom motion-reduce:transition-none",
             !swipe.dragging && "transition-transform duration-(--dur-2) ease-(--ease-out)",
           )}
         >

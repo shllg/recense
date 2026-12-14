@@ -39,7 +39,13 @@ test("opening view migration preserves an existing revision's writeup default", 
       migration.statements.some((s) => s.includes("writeup_empty")),
     );
     expect(await migrate(db)).toBe(MIGRATIONS.length - firstPending);
-    expect(await getRevision(owner, db, review, 1)).toMatchObject({ id: revision, main: null, writeupEmpty: false });
+    expect(await getRevision(owner, db, review, 1)).toMatchObject({
+      id: revision,
+      main: null,
+      writeupEmpty: false,
+      needsYouCount: null,
+      needsYouKnown: false,
+    });
     expect(await db.read((q) => q.values(sql`PRAGMA foreign_key_check`))).toEqual([]);
   } finally {
     await db.close();

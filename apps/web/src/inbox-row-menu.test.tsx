@@ -25,6 +25,7 @@ const item: InboxItem = {
   branch: "main",
   state: "open",
   newestRevision: 1,
+  needsYouCount: null,
   unsentCount: 0,
   openThreads: 0,
   agentWaiting: false,

@@ -30,6 +30,7 @@ function activeItems(count: number): InboxItem[] {
     branch: "main",
     state: "open",
     newestRevision: index + 1,
+    needsYouCount: null,
     unsentCount: 0,
     openThreads: 0,
     agentWaiting: false,

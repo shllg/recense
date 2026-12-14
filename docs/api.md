@@ -1078,7 +1078,7 @@ base if the tab holds N, or no theme if it does not.
 `ReviewState = "open" | "approved" | "settled"`. `settled` is the stored and wire value for a
 retired review; clients label it "Retired".
 `InboxItem = { id, title, origin: { id, name }, repo: string | null, project: string | null, branch: string | null,
-state: ReviewState, newestRevision, unsentCount, openThreads, agentWaiting, pendingSend,
+state: ReviewState, newestRevision, needsYouCount: number | null, unsentCount, openThreads, agentWaiting, pendingSend,
 updatedAt, movedTo: string | null, list: "active" | "snoozed" | "done", snoozed: boolean,
 snoozedUntil: string | null, activeUntil: string | null, releasedAt: string | null, pickedUpAt: string | null,
 kind: "review" | "publish", groupId: string | null, tags: ItemTag[], pinnedAt: string | null, pinOrder: number | null }`.
@@ -1110,6 +1110,8 @@ Active and follows the same Done rule.
 that lasts until the next revision (and null when not snoozed). `releasedAt` is the last time an
 agent confirmed a `closed` answer, so recense ended a wait; it is null when that never happened. Timestamps are ISO 8601 UTC strings; sequences are positive integers.
 `unsentCount` counts user comments without a Send; `openThreads` counts all unresolved threads.
+`needsYouCount`, additive under `/api/v1`, is the length of the newest revision's writeup `needsYou` list, or null when that revision has none.
+Revisions stored before this field existed read null until the server fills in their counts in the background after startup.
 `pendingSend` means a Send is neither confirmed delivered nor set aside (an unconfirmed lease
 is still pending). `pickedUpAt` is the time an agent's CLI last confirmed a delivery that carried a
 live Send (a `go` or an approval) made on the review's newest revision, so recense saw the feedback

@@ -1,0 +1,1 @@
+ALTER TABLE `revisions` ADD `needs_you_count` integer;

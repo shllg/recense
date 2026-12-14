@@ -276,6 +276,8 @@ export const revisions = sqliteTable(
     head: text("head"),
     main: text("main"),
     writeupEmpty: integer("writeup_empty", { mode: "boolean" }).notNull().default(sql`0`),
+    needsYouCount: integer("needs_you_count"),
+    needsYouKnown: integer("needs_you_known", { mode: "boolean" }).notNull().default(sql`0`),
     contentKey: text("content_key").notNull(),
     createdAt: createdAt(),
   },

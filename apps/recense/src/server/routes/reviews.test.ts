@@ -6,6 +6,7 @@ import * as contract from "@recense/contract";
 import { blockHash } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { getRevision } from "../../db/repo/reviews.ts";
 import {
   changedBlocks,
   comments,
@@ -21,6 +22,7 @@ import {
 import { APP_CSP } from "../http/headers.ts";
 import { publishReview } from "../mailbox/lifecycle-support.ts";
 import { error, mailboxFixture, seedComments } from "../mailbox/test-support.ts";
+import { backfillNeedsYouCounts } from "../needs-you-backfill.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
 beforeEach(async () => {
@@ -71,6 +73,7 @@ test.each([
       repo: repo?.key ?? null,
       project,
       kind,
+      needsYouCount: null,
     });
     expect(await (await get(`/${published.reviewId}`)).json()).toMatchObject({
       repo: repo?.key ?? null,
@@ -79,6 +82,56 @@ test.each([
     });
   },
 );
+
+test("the inbox reads the newest revision's decision count without opening its writeup", async () => {
+  const decisions: contract.NeedsYouItem[] = [
+    { kind: "decide", text: "Choose the default." },
+    { kind: "accept", text: "Accept the shorter timeout." },
+  ];
+  const open = vi.spyOn(f.deps.blobs, "open");
+  const getBlob = vi.spyOn(f.deps.blobs, "get");
+  for (const [index, needsYou] of [decisions, decisions.slice(0, 1), [], undefined].entries()) {
+    const published = await publishReview(f, {
+      writeup: { overview: "Synthetic change", tldr: "", decisions: null, topics: {}, needsYou },
+    });
+    expect(await getRevision(f.ownerId, f.db, published.reviewId, published.revision)).toMatchObject({
+      needsYouKnown: true,
+    });
+    open.mockClear();
+    getBlob.mockClear();
+    const list = contract.InboxList.parse(await (await get()).json());
+    expect(list.items.find((item) => item.id === published.reviewId)).toMatchObject({
+      newestRevision: index + 1,
+      needsYouCount: needsYou?.length ?? null,
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(getBlob).not.toHaveBeenCalled();
+  }
+  expect(await (await get("", "foreign")).json()).toMatchObject({ items: [] });
+});
+
+test("the inbox shows a historical revision's decisions after the backfill", async () => {
+  const source = {
+    overview: "Synthetic change",
+    tldr: "",
+    decisions: null,
+    topics: {},
+    needsYou: [
+      { kind: "decide", text: "Choose the default." },
+      { kind: "accept", text: "Accept the shorter timeout." },
+    ],
+  };
+  const sourceBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+  await f.db.query((q) =>
+    q
+      .update(writeups)
+      .set({ sourceBlob })
+      .where(and(eq(writeups.ownerId, f.ownerId), eq(writeups.revisionId, f.revisionId))),
+  );
+  expect(await (await get()).json()).toMatchObject({ items: [{ id: f.reviewId, needsYouCount: null }] });
+  await backfillNeedsYouCounts(f.db, f.deps.blobs);
+  expect(await (await get()).json()).toMatchObject({ items: [{ id: f.reviewId, needsYouCount: 2 }] });
+});
 
 test("all three GETs parse their schemas and enforce reviewer scope and owner isolation", async () => {
   const approved = await f.request(`/reviews/${f.reviewId}/sends`, "POST", { kind: "approve", revision: 1 });

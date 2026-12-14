@@ -12,6 +12,7 @@ import { closeCodeColourRenderer } from "./content/code-colours.ts";
 import { ReviewEvents } from "./events.ts";
 import { errorBody } from "./http/errors.ts";
 import { headersForPath } from "./http/headers.ts";
+import { backfillNeedsYouCounts } from "./needs-you-backfill.ts";
 import { closeCommentRenderer } from "./routes/comment-html.ts";
 import { initializeServerState } from "./state.ts";
 import { watchStoredWaits } from "./stored-wait-watcher.ts";
@@ -120,6 +121,10 @@ export async function startServer(
     const discovery = join(opts.stateDir, "server.json");
     const record = { ...bound, pid: process.pid, startedAt: new Date().toISOString(), key };
     writeSecretFile(discovery, JSON.stringify(record), opts.stateDir);
+    const backfillController = new AbortController();
+    const backfill = backfillNeedsYouCounts(state.db, state.blobs, backfillController.signal).catch(() => {
+      console.error("recense: decision count backfill failed");
+    });
     let closing: Promise<void> | undefined;
     return {
       url: bound.url,
@@ -134,11 +139,13 @@ export async function startServer(
       },
       close() {
         closing ??= (async () => {
+          backfillController.abort();
           stopThemes();
           stopStoredWaits();
           try {
             await stopServer(server);
           } finally {
+            await backfill;
             await closeCommentRenderer();
             await closeCodeColourRenderer();
             await state.db.close();
