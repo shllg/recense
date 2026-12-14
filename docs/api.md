@@ -1274,8 +1274,10 @@ lines show, with the rest under "and N more". While the card shows, the Changed 
 keeps only changed Markdown docs and the count of viewed files that changed, in the existing
 "Since revision N: ..." wording; it omits changed writeup section names and the no-new-text
 sentence, and disappears when neither docs nor viewed files changed.
-A visible, unresolved thread with a placement link opens there, labelled "Comment". A known Markdown
-doc block opens in its doc in the Docs tab, labelled with the doc title or filename. In read-only
+A visible, unresolved thread opens at its placement when available, or at its card in the
+current revision's Comments tab. Both links are labelled "Comment". A known Markdown
+doc block opens in the Docs tab. Its label shows the title followed by the filename, or just
+the filename when the doc has no title. In read-only
 mode or when either target is unavailable, the item uses its topic or section fallback.
 A usable writeup `blockId` jumps straight to that block of a shown writeup section. The label is the
 item's topic title or section name, or, for a quote alone, the containing topic's title or
@@ -2185,7 +2187,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "note-quotes", "link-read", "agent-tags"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "note-quotes", "news-targets", "link-read", "agent-tags"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2679,7 +2681,9 @@ A doc line without a quote is refused at `quote` with `a newInRevision doc line 
 A `thread` is the hand-off's `threadId` UUID. Combining it with `doc` is refused at `thread` with
 `a newInRevision item names a doc or a thread, not both`. Combining it with `quote` is refused
 at `quote` with `a newInRevision thread line takes no quote`. On either kind of line, a topic or
-section supplies the fallback jump.
+section supplies the fallback jump. Publishing either target to a server requires its
+`news-targets` feature. When it is absent, the CLI refuses the first such line with
+`writeup.newInRevision.<index>: the recense server needs an update to jump to a doc or a thread.`
 An optional `quote` names a few words from one block and may stand alone or accompany a topic
 or section. It is 1–`newInRevisionQuoteChars` (120) characters, nonblank, well-formed UTF-16 and
 one line; the refinement errors are `newInRevision quote must not be blank`,

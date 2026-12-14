@@ -1,4 +1,9 @@
-import { AGENT_NOTE_QUOTES_FEATURE, DIFF_IMAGES_FEATURE, type PublishRequest } from "@recense/contract";
+import {
+  AGENT_NOTE_QUOTES_FEATURE,
+  DIFF_IMAGES_FEATURE,
+  NEWS_TARGETS_FEATURE,
+  type PublishRequest,
+} from "@recense/contract";
 import { escapeReference } from "../escape.ts";
 import { CliError } from "../http.ts";
 import { requireAgentTags } from "../tag-options.ts";
@@ -10,6 +15,14 @@ export function publishForDestination(
   features: readonly string[],
 ): { request: PublishRequest; blobs: Map<string, BlobSource> } {
   if (request.tags?.length) requireAgentTags(features);
+  if (!features.includes(NEWS_TARGETS_FEATURE)) {
+    const index =
+      request.writeup.newInRevision?.findIndex((item) => item.doc !== undefined || item.thread !== undefined) ?? -1;
+    if (index >= 0)
+      throw new CliError(
+        `writeup.newInRevision.${index}: the recense server needs an update to jump to a doc or a thread.`,
+      );
+  }
   if (!features.includes(AGENT_NOTE_QUOTES_FEATURE)) {
     for (const file of request.files) {
       const index = file.notes?.findIndex((note) => note.quote !== undefined) ?? -1;

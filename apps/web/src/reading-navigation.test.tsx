@@ -1234,7 +1234,7 @@ test("following a revision news line opens its Markdown doc and scrolls to the q
   entry.blockId = docBlock.id;
   const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   const { history } = mount("?tab=writeup&rev=2");
-  fireEvent.click(await screen.findByRole("link", { name: "Seedling guide" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Seedling guide · z garden.md" }));
   await screen.findByText(docBlock.text);
   const target = document.getElementById(`block-${docBlock.id}`);
   expect(target).toBeInstanceOf(HTMLElement);

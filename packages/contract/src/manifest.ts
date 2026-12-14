@@ -93,6 +93,7 @@ export const WriteupArea = z
   );
 export type WriteupArea = z.infer<typeof WriteupArea>;
 
+export const NEWS_TARGETS_FEATURE = "news-targets";
 export const NewInRevisionSection = WriteupSectionKey.exclude(["newInRevision", "needsYou", "review"]);
 export type NewInRevisionSection = z.infer<typeof NewInRevisionSection>;
 

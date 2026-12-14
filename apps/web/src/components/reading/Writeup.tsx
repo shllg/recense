@@ -8,6 +8,7 @@ import { checkedLabels } from "../../lib/checked.ts";
 import { type CodeFocus, sameCodeFocus } from "../../lib/code-focus.ts";
 import { plural } from "../../lib/count.ts";
 import { diffGroups } from "../../lib/diff-groups.ts";
+import { docFilename } from "../../lib/doc-navigation.ts";
 import { HIDDEN_COMMENTS_GROUP, HIDDEN_WRITEUP_SECTIONS } from "../../lib/hidden-writeup.ts";
 import { needsYouLabels, needsYouStatus } from "../../lib/needs-you.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
@@ -21,7 +22,7 @@ import {
   writeupSectionName,
 } from "../../lib/writeup-sections.ts";
 import type { ReviewSearch } from "../../router.tsx";
-import { ThreadCard, threadPlaceLink } from "../threads/ThreadCard.tsx";
+import { ThreadCard, threadCommentsLink, threadPlaceLink } from "../threads/ThreadCard.tsx";
 import { BlockReader, groupBlocks, type ReaderFact, type ReaderGroup, type ReaderProps } from "./BlockReader.tsx";
 import { DepthMarker } from "./DepthMarker.tsx";
 import { GlossaryTerms } from "./GlossaryTerms.tsx";
@@ -387,8 +388,10 @@ export function Writeup({
         if (!readOnly && item.thread !== undefined) {
           const thread = props.threads.find((thread) => thread.id === item.thread);
           if (thread && thread.state !== "resolved") {
-            const href = threadPlaceLink(props.reviewId, thread, placeSearch, placeOptions);
-            if (href) return { href, label: "Comment" };
+            const href =
+              threadPlaceLink(props.reviewId, thread, placeSearch, placeOptions) ??
+              threadCommentsLink(props.reviewId, props.revision, thread.id);
+            return { href, label: "Comment" };
           }
         }
         if (!readOnly && item.blockId?.startsWith("doc-")) {
@@ -398,9 +401,19 @@ export function Writeup({
           if (doc) {
             const params = new URLSearchParams({ tab: "docs", doc: doc.path });
             if (search.rev !== undefined) params.set("rev", String(search.rev));
+            const filename = docFilename(doc, docs);
             return {
               href: `/r/${encodeURIComponent(props.reviewId)}?${params}#block-${item.blockId}`,
-              label: <bdi>{doc.title || doc.path.split("/").at(-1)}</bdi>,
+              label: (
+                <>
+                  {doc.title && doc.title !== filename && (
+                    <>
+                      <bdi>{doc.title}</bdi> ·{" "}
+                    </>
+                  )}
+                  <bdi>{filename}</bdi>
+                </>
+              ),
             };
           }
         }

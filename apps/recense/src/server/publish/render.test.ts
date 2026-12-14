@@ -45,6 +45,24 @@ test("writeup work reports doc-base use without inspecting serialized HTML", asy
   expect(rendered).toMatchObject({ kind: "writeup", pathDependent: true });
 });
 
+test("doc and resection work match quotes in order against their own block ids", async () => {
+  const quotes = ["**Water** daily", "missing", "Seeds"];
+  const doc = await executeWork({
+    kind: "doc",
+    path: "plan.md",
+    source: new TextEncoder().encode("Seeds\n\nWater daily.").buffer,
+    quotes,
+  });
+  if (doc.kind !== "doc") throw new Error("Missing rendered doc");
+  const alias = await executeWork({ kind: "resection", path: "copy.md", bytes: doc.bytes, quotes });
+  if (alias.kind !== "doc") throw new Error("Missing resectioned doc");
+  for (const result of [doc, alias]) {
+    const [seeds, water] = new TextDecoder().decode(result.ids).split("\n");
+    expect(result.quoteMatches).toEqual([water, null, seeds]);
+  }
+  expect(alias.quoteMatches?.[0]).not.toBe(doc.quoteMatches?.[0]);
+});
+
 test("code colour work returns token spans and source offsets for a TypeScript block", async () => {
   const prefix = '<p>🌱</p><pre><code class="language-ts">';
   const text = 'const seed: string = "fern";';

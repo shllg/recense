@@ -3143,7 +3143,10 @@ test.each([
           writeup={writeup}
           topics={[topic]}
           search={{ rev: 2 }}
-          docs={[{ kind: "markdown", path, title, blocks: visible ? [docBlock] : [] }]}
+          docs={[
+            ...(title ? [{ kind: "markdown" as const, path: "archive/seed & water.md", title, blocks: [] }] : []),
+            { kind: "markdown", path, title, blocks: visible ? [docBlock] : [] },
+          ]}
         />
       </ReadOnlyReview>,
     );
@@ -3152,7 +3155,9 @@ test.each([
       expect(link?.getAttribute("href")).toBe(
         `/r/${reviewId}?tab=docs&doc=docs%2Fseed+%26+water.md&rev=2#block-${docBlock.id}`,
       );
-      expect(link?.querySelector("bdi")?.textContent).toBe(title ?? "seed & water.md");
+      const labels = [...(link?.querySelectorAll("bdi") ?? [])].map((element) => element.textContent);
+      expect(labels).toEqual(title ? [title, path] : ["seed & water.md"]);
+      expect(link?.textContent).toBe(title ? `→ ${title} · ${path}` : "→ seed & water.md");
     } else {
       expect(link?.getAttribute("href")).toBe(readOnly ? "#topic-seed" : `/r/${reviewId}?rev=2#topic-seed`);
       expect(link?.querySelector("bdi")?.textContent).toBe(topic.title);
@@ -3160,10 +3165,11 @@ test.each([
   },
 );
 
-test.each(["placed", "resolved", "unknown", "unplaced", "read-only"] as const)(
+test.each(["placed", "whole-review", "resolved", "unknown", "unplaced", "read-only"] as const)(
   "revision news uses a %s thread's available destination",
   async (state) => {
-    const target = { kind: "topic" as const, slug: topic.slug };
+    const target =
+      state === "whole-review" ? { kind: "review" as const } : { kind: "topic" as const, slug: topic.slug };
     const thread: ThreadView = {
       id: reviewId,
       createdOn: 1,
@@ -3193,6 +3199,11 @@ test.each(["placed", "resolved", "unknown", "unplaced", "read-only"] as const)(
     if (state === "placed") {
       expect(links.map((link) => link.getAttribute("href"))).toEqual(
         Array(2).fill(`/r/${reviewId}?rev=2&tab=writeup#thread-${thread.id}`),
+      );
+      expect(links.map((link) => link.textContent)).toEqual(["→ Comment", "→ Comment"]);
+    } else if (state === "whole-review" || state === "unplaced") {
+      expect(links.map((link) => link.getAttribute("href"))).toEqual(
+        Array(2).fill(`/r/${reviewId}?rev=2&tab=comments&thread=${thread.id}#thread-${thread.id}`),
       );
       expect(links.map((link) => link.textContent)).toEqual(["→ Comment", "→ Comment"]);
     } else {

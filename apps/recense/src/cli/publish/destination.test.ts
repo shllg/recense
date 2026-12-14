@@ -1,10 +1,16 @@
+import { readFile, writeFile } from "node:fs/promises";
 import {
   AGENT_NOTE_QUOTES_FEATURE,
+  Capabilities,
   DIFF_IMAGES_FEATURE,
+  NEWS_TARGETS_FEATURE,
   type PublishFile,
+  PublishManifest,
   type PublishRequest,
+  RevisionView,
 } from "@recense/contract";
 import { expect, test } from "vitest";
+import { directFixture } from "../direct-test-support.ts";
 import { CliError } from "../http.ts";
 import { publishForDestination } from "./destination.ts";
 
@@ -93,4 +99,55 @@ test("note quotes require destination support and retain the original request wh
   const supported = publishForDestination(request, blobs, [AGENT_NOTE_QUOTES_FEATURE]);
   expect(supported.request).toBe(request);
   expect(supported.blobs).toBe(blobs);
+});
+
+const thread = "12345678-1234-4123-8123-123456789abc";
+test.each([{ doc: "plan.md", quote: "Review this plan" }, { thread }])(
+  "revision news requires destination support for %j",
+  (target) => {
+    const request: PublishRequest = {
+      reviewKey: "a".repeat(64),
+      repo: null,
+      branch: null,
+      title: "Synthetic",
+      base: null,
+      head: null,
+      topics: [],
+      files: [{ path: "plan.md", role: "doc", oldPath: null, oldBlob: null, newBlob: "b".repeat(64), flag: null }],
+      writeup: {
+        overview: "Seeds",
+        tldr: "",
+        decisions: null,
+        topics: {},
+        newInRevision: [{ text: "Overview", quote: "Seeds" }],
+      },
+    };
+    const blobs = new Map();
+    expect(publishForDestination(request, blobs, []).request).toBe(request);
+    request.writeup.newInRevision?.push({ text: "Updated target", ...target }, { text: "Answered comment", thread });
+    const legacy = () => publishForDestination(request, blobs, [AGENT_NOTE_QUOTES_FEATURE]);
+    expect(legacy).toThrow(CliError);
+    expect(legacy).toThrow("writeup.newInRevision.1: the recense server needs an update to jump to a doc or a thread.");
+    const supported = publishForDestination(request, blobs, [NEWS_TARGETS_FEATURE]);
+    expect(supported.request).toBe(request);
+    expect(supported.blobs).toBe(blobs);
+  },
+);
+
+test("direct publish renders revision news targets and the server advertises support", async () => {
+  const f = await directFixture();
+  const manifest = PublishManifest.parse(JSON.parse(await readFile(f.manifest, "utf8")));
+  manifest.writeup.newInRevision = [
+    { text: "Updated plan", doc: "plan.md", quote: "Review this plan" },
+    { text: "Answered comment", thread },
+  ];
+  await writeFile(f.manifest, JSON.stringify(manifest));
+  const { result } = await f.publish();
+  const reviewer = await f.reviewer();
+  const capabilities = Capabilities.parse(await (await reviewer.request("/capabilities")).json());
+  expect(capabilities.features).toContain(NEWS_TARGETS_FEATURE);
+  const view = RevisionView.parse(
+    await (await reviewer.request(`/reviews/${result.reviewId}/revisions/${result.revision}`)).json(),
+  );
+  expect(view.writeup.newInRevision).toMatchObject([{ blockId: expect.stringMatching(/^doc-/) }, { thread }]);
 });

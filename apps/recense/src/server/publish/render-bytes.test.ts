@@ -3,6 +3,7 @@ import { LIMITS, type PublishRequest } from "@recense/contract";
 import type { Block } from "@recense/core";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../http/errors.ts";
+import { WorkTimeout } from "./executor.ts";
 import { type HtmlPartBudget, renderRevision } from "./render.ts";
 import { type Executor, executeWork, serializeRendered } from "./work.ts";
 
@@ -65,47 +66,74 @@ test("rendered bytes count each shared path and stop later docs even with differ
   expect(result.unrendered).toEqual(["b.md", "c.md"]);
   expect(execute.mock.calls.filter(([work]) => work.kind === "doc")).toHaveLength(1);
 });
-test.each([true, false])("doc quote metadata is stored and charged only when it fits (fits=%s)", async (fits) => {
-  const writeup = { sections: [], newInRevision: [{ blockIds: ["newInRevision-12345678"] }] };
-  const doc = { ...block, text: "Water daily", html: "<p>Water daily</p>" };
-  const metadataBytes = Buffer.byteLength(JSON.stringify({ title: "a.md", headings: [] }));
-  const original = serializeRendered(writeup);
-  const patched = { ...writeup, newInRevision: [{ ...writeup.newInRevision[0], blockId: doc.id }] };
-  const patchedBytes = Buffer.byteLength(JSON.stringify(patched));
-  const available =
-    LIMITS.renderedBytesPerRevision - metadataBytes - patchedBytes - serializeRendered([doc]).bytes.byteLength;
-  doc.html += " ".repeat(available + (fits ? 0 : 1));
-  const stored = new Map<string, Buffer>();
-  let charged = 0;
-  const result = await renderRevision(
-    {
-      ...input,
-      files: input.files.slice(0, 1),
-      writeup: { ...input.writeup, newInRevision: [{ text: "Updated watering.", doc: "a.md", quote: doc.text }] },
-    },
-    async (work) => {
-      if (work.kind === "writeup") return { kind: "writeup", ...original, newsIndexes: [0] };
-      if (work.kind === "doc") return { kind: "doc", ...serializeRendered([doc]) };
+test.each(["match", "over budget", "timeout", "miss"])(
+  "doc quote patch storage and accounting on %s",
+  async (outcome) => {
+    const writeup = {
+      sections: [],
+      newInRevision: [{ blockIds: ["newInRevision-12345678"] }, { blockIds: ["newInRevision-abcdef12"] }],
+    };
+    const doc = { ...block, text: "Water daily", html: "<p>Water daily</p>" };
+    const metadataBytes = Buffer.byteLength(JSON.stringify({ title: "a.md", headings: [] }));
+    const original = serializeRendered(writeup);
+    const patched = {
+      ...writeup,
+      newInRevision: writeup.newInRevision.map((entry) => ({ ...entry, blockId: doc.id })),
+    };
+    const patchedBytes = Buffer.byteLength(JSON.stringify(patched));
+    const available =
+      LIMITS.renderedBytesPerRevision - metadataBytes - patchedBytes - serializeRendered([doc]).bytes.byteLength;
+    doc.html += " ".repeat(available + (outcome === "over budget" ? 1 : 0));
+    const stored = new Map<string, Buffer>();
+    let charged = 0;
+    const quote = outcome === "miss" ? "missing" : doc.text;
+    const execute = vi.fn<Executor>(async (work) => {
+      if (work.kind === "writeup") return { kind: "writeup", ...original, newsIndexes: [0, 1] };
+      if (work.kind === "doc")
+        return { kind: "doc", ...serializeRendered([doc]), quoteMatches: [outcome === "miss" ? null : doc.id] };
+      if (work.kind === "news-patch") {
+        const transferred = structuredClone(work, { transfer: [work.bytes] });
+        if (outcome === "timeout") throw new WorkTimeout();
+        return executeWork(transferred);
+      }
       return { kind: "doc-metadata", headings: [] };
-    },
-    async () => new ArrayBuffer(0),
-    async () => new ArrayBuffer(0),
-    async (bytes) => {
-      const key = createHash("sha256").update(bytes).digest("hex");
-      stored.set(key, bytes);
-      return key;
-    },
-    undefined,
-    (bytes) => {
-      charged += bytes;
-    },
-  );
-  expect(result.unrendered).toEqual([]);
-  expect(stored.get(result.renderedBlob)?.toString()).toBe(JSON.stringify(fits ? patched : writeup));
-  expect(charged).toBe(
-    metadataBytes + serializeRendered([doc]).bytes.byteLength + (fits ? patchedBytes : original.bytes.byteLength),
-  );
-});
+    });
+    const result = await renderRevision(
+      {
+        ...input,
+        files: input.files.slice(0, 1),
+        writeup: {
+          ...input.writeup,
+          newInRevision: [
+            { text: "Updated watering.", doc: "a.md", quote },
+            { text: "Clarified schedule.", doc: "a.md", quote },
+          ],
+        },
+      },
+      execute,
+      async () => new ArrayBuffer(0),
+      async () => new ArrayBuffer(0),
+      async (bytes) => {
+        const key = createHash("sha256").update(bytes).digest("hex");
+        stored.set(key, bytes);
+        return key;
+      },
+      undefined,
+      (bytes) => {
+        charged += bytes;
+      },
+    );
+    expect(result.unrendered).toEqual([]);
+    expect(execute.mock.calls.find(([work]) => work.kind === "doc")?.[0]).toMatchObject({ quotes: [quote] });
+    expect(execute.mock.calls.filter(([work]) => work.kind === "news-patch")).toHaveLength(outcome === "miss" ? 0 : 1);
+    expect(stored.get(result.renderedBlob)?.toString()).toBe(JSON.stringify(outcome === "match" ? patched : writeup));
+    expect(charged).toBe(
+      metadataBytes +
+        serializeRendered([doc]).bytes.byteLength +
+        (outcome === "match" ? patchedBytes : original.bytes.byteLength),
+    );
+  },
+);
 
 test("a writeup alone above the byte cap has the fixed size error", async () => {
   await expect(
