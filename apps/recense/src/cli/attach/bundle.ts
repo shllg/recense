@@ -204,8 +204,9 @@ export async function snapshot(
       blastRadius:
         t.blastScope === null || t.blastNote === null ? undefined : { scope: t.blastScope, note: t.blastNote },
     })),
-    files: fileRows.map(({ headings: _headings, terms: _terms, ...file }) => ({
+    files: fileRows.map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
       ...file,
+      ...(file.flag ? { oldHash, newHash } : {}),
       ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" } : {}),
     })),
     agentNotes: noteRows.map(({ note }) => ({ ...noteView(note), fileId: note.fileId, ord: note.ord })),

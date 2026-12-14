@@ -22,7 +22,7 @@ import { CliError } from "../http.ts";
 import { collectAssets, docAssetSizeError, docImageWarning, type WalkedSecretPaths } from "./assets.ts";
 import { collectChanges } from "./collect.ts";
 import { codeRoot } from "./context.ts";
-import { createImageResolver, type ImageBlob } from "./image.ts";
+import { createImageResolver, type DiffBlob } from "./image.ts";
 import { docsKey, normalizeRemote, projectKey, reviewKey } from "./key.ts";
 import {
   checkPublishedFolders,
@@ -232,8 +232,8 @@ async function resolveWithWorker(
     return hash;
   };
   const add = (bytes: Buffer, read: BlobSource["read"]) => addBlob(sha256(bytes), bytes.length, read);
-  const registered = new WeakSet<ImageBlob>();
-  const images = createImageResolver(root, git, gitDirs, (sources) => {
+  const registered = new WeakSet<DiffBlob>();
+  const reserve = (sources: DiffBlob[]) => {
     // Reserve the whole pair before registering either upload or any shared-blob rechecks.
     const missing = new Map(sources.filter(({ hash }) => !blobs.has(hash)).map(({ hash, size }) => [hash, size]));
     let size = totalBytes;
@@ -246,7 +246,9 @@ async function resolveWithWorker(
         registered.add(source);
       }
     };
-  });
+  };
+  const images = createImageResolver(root, git, gitDirs, reserve);
+  const hashBudget = { remaining: LIMITS.revisionBytes };
   const addRequired = (bytes: Buffer, read: BlobSource["read"]) => {
     const hash = add(bytes, read);
     if (!hash) throw new CliError("the docs pass the revision size limit");
@@ -296,33 +298,34 @@ async function resolveWithWorker(
         files.push(resolved);
         continue;
       }
-      const before = new Set(blobs.keys());
-      const beforeBytes = totalBytes;
+      const sources: DiffBlob[] = [];
+      let save: ReturnType<typeof reserve>;
       for (const side of ["old", "new"] as const) {
         const head = manifest.head;
-        const read = async () => {
-          const value = await readSide(root, head, change, side, git, gitDirs);
-          if (!value || !("bytes" in value)) throw new CliError("diff changed before upload");
-          return value.bytes;
-        };
-        const value = await readSide(root, head, change, side, git, gitDirs);
+        const value = await readSide(root, head, change, side, git, gitDirs, hashBudget, resolved.flag !== null);
         if (!value) continue;
         if ("flag" in value) {
-          resolved.flag = value.flag;
-          break;
+          resolved.flag ??= value.flag;
+          resolved[side === "old" ? "oldHash" : "newHash"] = value.hash ?? null;
+          continue;
         }
-        const hash = add(value.bytes, read);
-        if (!hash) {
-          resolved.flag = "oversized";
-          break;
-        }
+        if (resolved.flag) continue;
+        const hash = sha256(value.bytes);
         resolved[side === "old" ? "oldBlob" : "newBlob"] = hash;
+        const read = async () => {
+          const next = await readSide(root, head, change, side, git, gitDirs);
+          if (!next || !("bytes" in next)) throw new CliError("diff changed before upload");
+          return next.bytes;
+        };
+        sources.push({ hash, size: value.bytes.length, read });
+        save = reserve(sources);
+        if (!save) resolved.flag = "oversized";
       }
       if (resolved.flag) {
+        resolved.oldHash ??= resolved.oldBlob;
         resolved.oldBlob = resolved.newBlob = null;
-        for (const hash of blobs.keys()) if (!before.has(hash)) blobs.delete(hash);
-        totalBytes = beforeBytes;
-      }
+        resolved.newHash ??= null;
+      } else save?.();
       files.push(resolved);
       continue;
     }

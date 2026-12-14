@@ -2019,26 +2019,43 @@ stored `state` (`open`, `approved` or `settled`). `updatedAt` is an ISO 8601 UTC
 the review's address on this server. The list carries no comment bodies,
 writeup text, doc content, tokens or other ids. A reviewer session receives `403 forbidden`.
 
-`diff` is `{ files, digest }` for that revision. `files` counts the owner's file rows for the
+`diff` is `{ files, digest, hashDigest, hashOnly }` for that revision. `files` counts the owner's file rows for the
 revision with role `diff` (zero for docs or a plan alone). Consider each side independently.
 `added` includes only the new side, `deleted` only the old side, and all other statuses (including
 null) include both. The side's text hash is `old_blob` or `new_blob`. Its image, if present, is
 the corresponding `diff_images` row. The old side uses `oldPath ?? path` and the new side uses `path`.
 
-1. For an excluded side, omit the line unless a text hash or image exists. Either makes the value `unexpected`.
-2. For an included side with an image, use `oversized` if the image has that flag. Otherwise, a
-   text hash that differs from the image hash gives `unexpected`. If the side's path is SVG
-   (`diffImageType(sidePath) === "image/svg+xml"`) and it has no text hash, use the file's flag
-   (`binary` or `oversized`), or `unexpected` if it has none. Without the text hash the view
-   offers the SVG picture alone. The remaining cases use the image hash, including an SVG
-   whose text and image hashes agree.
-3. For an included side without an image, use the text hash if present, then the file's flag if
-   present. If neither exists, omit the line.
+For `digest`, use the stored text hash, image hash or flag. A recorded side hash (`oldHash`
+or `newHash`) never supplies a line's value in this digest. Apply these rules in order.
+
+1. For an excluded side, any text hash, image row or recorded side hash gives `unexpected`. Otherwise omit the line.
+2. A recorded side hash that differs from an image blob gives `unexpected`.
+3. If the image has a flag, use the image flag.
+4. Without an image, use the text hash, then the file's flag. Omit the line if both are absent.
+5. A text hash that differs from the image hash gives `unexpected`.
+6. For an SVG side (`diffImageType(sidePath) === "image/svg+xml"`) without a text hash, use the file's flag,
+   then `unexpected`.
+7. Otherwise use the image hash.
 
 Write each included line as `<sidePath>\t<side>\t<value>\n`, with literal tabs and a final newline.
 Sort the complete lines by their UTF-8 bytes and concatenate them without separators. `digest` is the
 lowercase hex SHA-256 of those bytes. With zero lines the digest is
 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+
+For `hashDigest`, use a recorded side hash when present in rule 3, in rule 4 when there is no
+text hash, or in rule 6. Sort the resulting lines by their own UTF-8 bytes before hashing.
+`hashOnly` lists each `{ path: sidePath, side }` valued by a recorded hash, in that same order.
+When the list is empty, the two digests are equal. For older servers the schema defaults an
+omitted `hashDigest` to null and an omitted `hashOnly` to `[]`.
+
+A client that does not check `hashOnly` must compare only `digest`. A recorded side hash is the
+publisher's claim. Before accepting a `hashDigest` match, the client must require the `hashOnly`
+list and check each entry against its own copy. A `new` side must contain a NUL in its first
+8000 bytes or exceed `diffSideBytes` (1 MiB). An `old` side passes if it meets either condition
+or if the `new` side at the same path does. bin/wt also refuses an unshown `new` side at
+`.box.conf` or under `.claude/`, `.codex/`, `.github/`, `bin/` or `scripts/`.
+When the old side is binary or exceeds `diffSideBytes` and the new side is text of at most
+1 MiB, neither digest can match because publish hides the new text and records no hash for it.
 
 To compute the expected digest from a commit, use the SHA-256 of each side's bytes as its value.
 Enumerate the sides with `git diff-tree -r -z --no-renames <base> <head>`. A rename contributes
@@ -2090,11 +2107,13 @@ that predates the `diff` field ignores `diff=0` and omits `diff`, which clients 
 `head` and `branch` are the values the publisher sent. The server stores both unverified.
 A caller that gates on approval must require a non-null `approved`, `approved.head === sha`, the expected `branch`, and
 `approved.revision === newest.revision` (an import can carry an older approval). It must also
-require a non-null `approved.diff` whose `digest` equals the digest it computes by the rule above
-from its own merge base to `sha`, and `answerWaiting === false`. If either field is null, the
-server did not say and the gate refuses. A Send after an unconfirmed approval can still undo it:
-when take claims the approval together with a later Go, it sets the approval aside and reopens the
-review, and `approved` becomes null. A Send after a confirmed approval does not revoke it. Once
+require `answerWaiting === false` and a non-null `approved.diff`. Compare `digest` with the
+expected digest computed from the caller's own merge base to `sha`. If they differ, the gate
+may accept a matching `hashDigest` only after checking every `hashOnly` side as described above.
+If `answerWaiting` or `approved.diff` is null, the server did not say and the gate refuses.
+A Send after an unconfirmed approval can still undo it: when take claims the approval together
+with a later Go, it sets the approval aside and reopens the review, and `approved` becomes null.
+A Send after a confirmed approval does not revoke it. Once
 that Send is confirmed too, the item reads as approved with `answerWaiting: false`, and the list
 cannot show that the Send happened. Any agent token of the same instance can take and confirm the
 review's deliveries. The gate must rely on a record of every delivery taken for the review on that
@@ -2102,9 +2121,9 @@ instance, for example by letting one consumer take them all. It must not merge w
 taken after the approval is unhandled. Only a new revision clears the approval. A Go handled with
 replies alone, such as an `explain` Go, leaves it in place.
 
-The server computes the digest from the blob hashes stored
-with the revision and checks each blob's hash on upload. A match means the revision stored exactly
-those sides and offered them to the reviewer. It does not prove the reviewer read each one.
+The server checks each stored blob's hash on upload. A matching digest binds the stored blobs
+to the commit. A checked `hashDigest` match also binds the recorded side hashes to the commit.
+The reviewer can inspect the content stored with the revision. The digest does not prove the reviewer read a side.
 An image side appears as a picture, lockfiles start collapsed, and a side represented by a flag
 shows no content. Recense neither stores nor shows file modes or types. A mode-only change
 contributes two lines with the same value, and a regular file and a symlink with the same path and
@@ -2131,7 +2150,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `AgentReviewItem.turn` | `reviewer`, `agent` or `null`; defaults to `null` when omitted |
 | `AgentReviewItem.answerWaiting` | `true`, `false` or `null`. Defaults to `null` when omitted |
 | `AgentReviewItem.newest`, `.approved` | `{ revision, head, diff }` with a positive integer `revision` and a full commit id, `"worktree"` or `null` for `head` (as in `RevisionView.head`). `newest` is `null` without any revision, `approved` while nothing is approved |
-| `AgentReviewItem.newest.diff`, `AgentReviewItem.approved.diff` | `{ files, digest }` or `null`. `files` is an integer from 0 to `filesPerRevision` (10,000), and `digest` is 64 lowercase hex characters. Defaults to `null` when omitted |
+| `AgentReviewItem.newest.diff`, `AgentReviewItem.approved.diff` | `{ files, digest, hashDigest, hashOnly }` or `null`. `files` is an integer from 0 to `filesPerRevision` (10,000), and `digest` is 64 lowercase hex characters. `hashDigest` is 64 lowercase hex characters and defaults to `null`. `hashOnly` lists sides valued by their recorded hash in `hashDigest` and defaults to `[]`. The diff defaults to `null` when omitted |
 | `AgentReviewQuery.head` | Optional; exactly 40 or 64 lowercase hex characters, else `400 invalid_request` |
 | `AgentReviewQuery.key` | Optional; exactly 64 lowercase hex characters, else `400 invalid_request` |
 | `AgentReviewQuery.diff` | Optional. Accepts a single `0`. Any other value or a repeated parameter gives `400 invalid_request` |
@@ -2363,7 +2382,7 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `agentTags` | `TagName[]` with at most eight names, each distinct by normalized name key |
 | `revisions` | `id, reviewId, seq, base, head, main, writeupEmpty, createdAt` |
 | `topics` | `id, revisionId` plus `TopicMeta` (optional door and blastRadius) |
-| `files` | `id, revisionId, path, oldPath, role, status, topicSlug, ord, oldBlob, newBlob, renderedBlob, flag, parentDocId, title?, view?: DocView, look?: "recense" \| "custom" \| null, colorScheme?: "light" \| null`; nullable sides, status, topic, flag, parent |
+| `files` | `id, revisionId, path, oldPath, role, status, topicSlug, ord, oldBlob, newBlob, oldHash?, newHash?, renderedBlob, flag, parentDocId, title?, view?: DocView, look?: "recense" \| "custom" \| null, colorScheme?: "light" \| null`; nullable sides, status, topic, flag, parent. Only flagged diff files carry non-null side hashes. |
 | `docAssets` | `revisionId, docId, assetId` |
 | `diffImages` | `fileId, side, blob, flag` per image side of a diff row in `files`. Each old or new side occurs once per file and carries either a SHA-256 blob or the oversized flag, with the other field null. |
 | `agentNotes` | `fileId, ord` plus `AgentNoteView`; optional array, ordered per file, at most 8 per file and 64 per revision |
@@ -2475,7 +2494,16 @@ The keys are lowercase 64-character SHA-256 hex; `reviewId` is a UUID. Repo name
 There are at most `topicsPerReview` declared topics plus the optional generated Other changes
 topic (importance 100, last); at most `filesPerRevision` files. Base and head are null together.
 `PublishFile = { path, oldPath: FilePath | null, role, status?, topic?, title?, view?: DocView, oldBlob: sha256 | null,
-newBlob: sha256 | null, flag: FileFlag | null, parent?: FilePath, assets?: FilePath[], notes?: AgentNote[], image?: DiffImage }`.
+newBlob: sha256 | null, oldHash?: sha256 | null, newHash?: sha256 | null, flag: FileFlag | null, parent?: FilePath, assets?: FilePath[], notes?: AgentNote[], image?: DiffImage }`.
+Only flagged diff files carry non-null `oldHash` or `newHash`. Each is the lowercase hex SHA-256
+of that side's bytes. Within the read caps, publish records the old side's hash whenever a
+flagged file has an old side. It records the new side's hash only if that side contains a NUL
+in its first 8000 bytes or exceeds `diffSideBytes`. A worktree side over `diffSideBytes` has no side hash.
+If the old side is binary or exceeds `diffSideBytes`, publish hides a new text side of at most
+1 MiB and records no hash for it, so the file cannot match the commit.
+For an oversized git side, publish can read up to `assetBytes` per object and `revisionBytes`
+per revision solely for hashing. These reads do not count toward uploads. A side beyond a cap
+has a null hash. Older clients may omit both fields.
 Only a diff file with a status may carry `image: { old, new }`. The old side is null exactly for
 an addition, the new side exactly for a deletion. Each present side requires a supported extension
 on its own path and contains either `{ blob: sha256 }` or `{ flag: "oversized" }`. Image blobs
@@ -3784,6 +3812,10 @@ recognised image sides shows pictures. The CLI allocates the revision budget in 
 importance order, with Other changes last. When text exceeds the remaining budget, the
 file is marked oversized and its text blobs are omitted. When the pictures do not fit,
 the CLI omits the file’s image sides and the reviewer sees its usual text diff or flagged summary.
+On flagged files, publish records the old side's hash within the read caps. A new side
+can carry a side hash only when its own bytes are binary or oversized.
+Worktree sides over `diffSideBytes` have no side hash. Git reads solely for hashing are
+limited to `assetBytes` per side and `revisionBytes` per revision.
 
 ## Identifiers and secrets
 

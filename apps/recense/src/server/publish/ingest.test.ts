@@ -62,6 +62,22 @@ const reviewRow = (id: string) =>
   );
 const repoRows = () => f.db.read((q) => q.select().from(repos).where(eq(repos.ownerId, f.ownerId)));
 
+test("publish stores both side hashes of flagged files without their blobs", async () => {
+  const values = (["binary", "oversized"] as const).map((flag, index) => ({
+    role: "diff" as const,
+    path: `file-${index}.dat`,
+    oldPath: null,
+    oldBlob: null,
+    newBlob: null,
+    flag,
+    oldHash: String(2 * index + 1).repeat(64),
+    newHash: String(2 * index + 2).repeat(64),
+  }));
+  await publish({ ...input(), files: values });
+  const rows = await f.db.read((q) => q.select().from(files).where(eq(files.ownerId, f.ownerId)).orderBy(files.ord));
+  expect(rows).toMatchObject(values);
+});
+
 test("a project is set on create and updated without renaming or changing the linked repo", async () => {
   const repo = { key: "b".repeat(64), name: "First project" };
   const first = await publish({ ...input(), repo });

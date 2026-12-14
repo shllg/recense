@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { changeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
 import { addItemTag, createTag } from "../../db/repo/tags.ts";
-import { files, repos, reviews } from "../../db/schema.ts";
+import { files, repos, reviews, revisions } from "../../db/schema.ts";
 import { directFixture } from "../direct-test-support.ts";
 import { snapshot } from "./bundle.ts";
 
@@ -102,6 +102,55 @@ test.each(["Orchard", ".git", null])(
     expect(JSON.parse(exported.json).review.project).toBe(project);
   },
 );
+
+test("attach serializes side hashes only on flagged files", async () => {
+  const fixture = await directFixture();
+  const { result } = await fixture.publish();
+  const { db, ownerId, instance } = await fixture.reviewer();
+  const oldHash = "a".repeat(64);
+  const newHash = "b".repeat(64);
+  const exported = await db.transaction(async (q) => {
+    const revision = await q
+      .select({ id: revisions.id })
+      .from(revisions)
+      .where(
+        and(
+          eq(revisions.ownerId, ownerId),
+          eq(revisions.reviewId, result.reviewId),
+          eq(revisions.seq, result.revision),
+        ),
+      )
+      .get();
+    if (!revision) throw new Error("Missing revision");
+    await q.insert(files).values({
+      ownerId,
+      revisionId: revision.id,
+      role: "diff",
+      status: "modified",
+      ord: 1,
+      mediaType: "text/plain",
+      path: "data.bin",
+      flag: "binary",
+      oldHash,
+      newHash,
+    });
+    return snapshot(
+      q,
+      ownerId,
+      instance.id,
+      result.reviewId,
+      `https://hub.example/r/${result.reviewId}`,
+      Date.now(),
+      false,
+    );
+  });
+  if (exported.kind !== "bundle") throw new Error("Missing bundle");
+  const [doc, flagged] = JSON.parse(exported.json).files;
+  expect(doc).toMatchObject({ role: "doc", flag: null });
+  expect(doc).not.toHaveProperty("oldHash");
+  expect(doc).not.toHaveProperty("newHash");
+  expect(flagged).toMatchObject({ path: "data.bin", oldHash, newHash });
+});
 
 test("export rows keep doc titles but omit recomputable headings", async () => {
   const fixture = await directFixture();

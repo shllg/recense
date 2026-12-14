@@ -30,6 +30,24 @@ test.each([{}, { tags: ["Evening"] }])("publish strips top-level tag provenance 
   ).toEqual(input);
 });
 
+test.each(["oldHash", "newHash"])("%s is accepted only on flagged diff files", (key) => {
+  const hash = "c".repeat(64);
+  const parse = (file: object) => PublishRequest.safeParse({ ...request, files: [file] });
+  const diff = { path: "a.dat", oldPath: null, role: "diff", oldBlob: null, newBlob: null };
+  for (const flag of ["binary", "oversized"]) {
+    expect(parse({ ...diff, flag, [key]: hash }).data?.files[0]).toHaveProperty(key, hash);
+    expect(parse({ ...diff, flag, [key]: hash.toUpperCase() }).success).toBe(false);
+  }
+  for (const file of [
+    { ...diff, flag: null },
+    doc,
+    { ...diff, path: "image.png", role: "asset", flag: null, newBlob: hash },
+  ]) {
+    expect(parse({ ...file, [key]: null }).success).toBe(true);
+    expect(parse({ ...file, [key]: hash }).success).toBe(false);
+  }
+});
+
 test("diff image sides follow the file status and each side's extension", () => {
   const old = { blob: "b".repeat(64) };
   const next = { flag: "oversized" };

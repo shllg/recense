@@ -16,9 +16,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { LIMITS, type PreparedFile, PublishManifest } from "@recense/contract";
+import { AgentReviewList, LIMITS, type PreparedFile, PublishManifest, PublishResponse } from "@recense/contract";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { run } from "../../main.ts";
+import { mailboxFixture } from "../../server/mailbox/test-support.ts";
 import * as executor from "../../server/publish/executor.ts";
 import * as publish from "../publish/resolve.ts";
 import * as roots from "../publish/root.ts";
@@ -63,6 +64,7 @@ async function gitBytes(...args: string[]) {
     {
       cwd: root,
       encoding: "buffer",
+      maxBuffer: LIMITS.assetBytes,
       env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C" },
     },
   );
@@ -109,6 +111,75 @@ const withLimits = (base: string, head: string, limits: NonNullable<Parameters<t
     limits,
   );
 
+async function gitDiffSides(base: string, head: string, fileFlag?: "binary" | "oversized") {
+  const raw = await gitBytes("diff-tree", "-r", "-z", "--raw", "--no-renames", base, head);
+  const records = raw.toString("utf8").split("\0");
+  expect(records.pop()).toBe("");
+  const plainLines: Buffer[] = [];
+  const hashLines: Buffer[] = [];
+  const sides: { path: string; side: "old" | "new" }[] = [];
+  for (let i = 0; i < records.length; i += 2) {
+    const [, , oldOid, newOid] = (records[i] ?? "").split(" ");
+    const file = records[i + 1];
+    if (!file || !oldOid || !newOid) throw new Error("incomplete git diff-tree record");
+    for (const [side, oid] of [
+      ["new", newOid],
+      ["old", oldOid],
+    ] as const) {
+      if (/^0+$/.test(oid)) continue;
+      const bytes = await gitBytes("cat-file", "blob", oid);
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      if (fileFlag) sides.push({ path: file, side });
+      plainLines.push(Buffer.from(`${file}\t${side}\t${fileFlag ?? hash}\n`));
+      hashLines.push(Buffer.from(`${file}\t${side}\t${hash}\n`));
+    }
+  }
+  const digest = (lines: Buffer[]) =>
+    createHash("sha256")
+      .update(Buffer.concat(lines.sort(Buffer.compare)))
+      .digest("hex");
+  return { digest: digest(plainLines), hashDigest: digest(hashLines), hashOnly: sides };
+}
+
+test.each([
+  ["binary.dat", "binary", null, Buffer.from([255, 0, 7])],
+  ["large.txt", "oversized", null, Buffer.alloc(LIMITS.diffSideBytes + 1, 120)],
+  ["growing.txt", "oversized", "short text", Buffer.alloc(LIMITS.diffSideBytes + 1, 120)],
+] as const)("the approved and newest server digests match git for %s", async (name, flag, before, bytes) => {
+  await git("init", "-b", "topic");
+  if (before !== null) await writeFile(join(root, name), before);
+  const base = await commit();
+  await writeFile(join(root, name), bytes);
+  const head = await commit();
+  const prepared = await prepare(base, head);
+  expect(prepared.code, prepared.stderr).toBe(0);
+  const server = await mailboxFixture();
+  try {
+    const { request, blobs } = await publish.resolvePublish(
+      await skeleton(),
+      { manifest: path },
+      join(dir, "state"),
+      join(dir, "config"),
+      server.instanceId,
+      root,
+      () => {},
+    );
+    expect(blobs.size).toBe(0);
+    const response = await server.request("/publish", "POST", request, "agent");
+    expect(response.status).toBe(200);
+    const { reviewId, revision } = PublishResponse.parse(await response.json());
+    const approved = await server.request(`/reviews/${reviewId}/sends`, "POST", { kind: "approve", revision });
+    expect(approved.status).toBe(201);
+    const listed = await server.request(`/agent/reviews?head=${head}`, "GET", undefined, "agent");
+    const diff = { files: 1, ...(await gitDiffSides(base, head, flag)) };
+    expect(AgentReviewList.parse(await listed.json()).items).toMatchObject([
+      { id: reviewId, approved: { head, diff }, newest: { head, diff } },
+    ]);
+  } finally {
+    await server.cleanup();
+  }
+});
+
 test("a published change has the same listed digest as git without rename detection", async () => {
   await git("init", "-b", "topic");
   await writeFile(join(root, "delete.txt"), "discarded\n");
@@ -140,30 +211,10 @@ test("a published change has the same listed digest as git without rename detect
   const published = await command("publish", "--manifest", path);
   expect(published.code, published.stderr).toBe(0);
 
-  const raw = await gitBytes("diff-tree", "-r", "-z", "--raw", "--no-renames", base, head);
-  const records = raw.toString("utf8").split("\0");
-  expect(records.pop()).toBe("");
-  const lines: Buffer[] = [];
-  for (let i = 0; i < records.length; i += 2) {
-    const [, , oldOid, newOid] = (records[i] ?? "").split(" ");
-    const file = records[i + 1];
-    if (!file || !oldOid || !newOid) throw new Error("incomplete git diff-tree record");
-    for (const [side, oid] of [
-      ["old", oldOid],
-      ["new", newOid],
-    ] as const) {
-      if (/^0+$/.test(oid)) continue;
-      const bytes = await gitBytes("cat-file", "blob", oid);
-      const hash = createHash("sha256").update(bytes).digest("hex");
-      lines.push(Buffer.from(`${file}\t${side}\t${hash}\n`));
-    }
-  }
-  const digest = createHash("sha256")
-    .update(Buffer.concat(lines.sort(Buffer.compare)))
-    .digest("hex");
+  const expected = await gitDiffSides(base, head);
   const listed = await command("ls", "--json", "--head", head);
   expect(listed.code, listed.stderr).toBe(0);
-  expect(JSON.parse(listed.stdout).items).toMatchObject([{ newest: { head, diff: { files: 5, digest } } }]);
+  expect(JSON.parse(listed.stdout).items).toMatchObject([{ newest: { head, diff: { files: 5, ...expected } } }]);
 });
 
 test("prepares a committed branch in listing order and resolves the same files as a handwritten manifest", async () => {
@@ -608,11 +659,7 @@ test("fits docs to the serialized publish request including all diffs and each s
     root,
     () => {},
   );
-  // Publish dropped the flagged diff's hashes. Prepare must reserve space for both sides.
-  const files = request.files.map((file) =>
-    file.path === "z.bin" ? { ...file, oldBlob: "0".repeat(64), newBlob: "0".repeat(64) } : file,
-  );
-  const exact = Buffer.byteLength(JSON.stringify({ ...request, files }));
+  const exact = Buffer.byteLength(JSON.stringify(request));
   const refusal = "publish request exceeds its size limit";
   for (const publishJsonBytes of [exact, exact - 1]) {
     await withLimits(base, head, { publishJsonBytes, countBudgetMs: 0 });

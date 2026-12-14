@@ -173,14 +173,17 @@ const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const blobPlaceholder = "0".repeat(64);
 
 function diffJsonBytes({ path, oldPath, status }: ChangedPath, flag: PreparedFile["flag"]) {
+  const old = status === "added" ? null : blobPlaceholder;
+  const next = status === "deleted" ? null : blobPlaceholder;
   return jsonBytes({
     path,
     oldPath,
     status,
     role: "diff",
     flag: flag ?? null,
-    oldBlob: status === "added" ? null : blobPlaceholder,
-    newBlob: status === "deleted" ? null : blobPlaceholder,
+    oldBlob: flag ? null : old,
+    newBlob: flag ? null : next,
+    ...(flag ? { oldHash: old, newHash: next } : {}),
   });
 }
 

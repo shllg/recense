@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { checkPublicChange } from "../../../scripts/check-public.ts";
-import { readApproval, recheckApproval } from "./approval.ts";
+import { readApproval, recheckApproval, reportHashOnlySides } from "./approval.ts";
 import { closingGuard } from "./closing.ts";
 import type { CommandTable } from "./command.ts";
 import { gitLocalDiagnostic, repoDiagnostic } from "./diagnostics.ts";
@@ -433,6 +433,7 @@ export function land(
   ) {
     throw new WtError(1, "HEAD changes the approved change.");
   }
+  reportHashOnlySides(approval.hashOnlyNewPaths);
   const backups = [writeBackup(repo, branch, head), writeBackup(repo, "main", main)];
   const names = backups.join(" ");
   const made = hgTry(repo, top, ["commit-tree", "-S", tree, "-p", main], message);

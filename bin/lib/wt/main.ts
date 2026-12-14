@@ -78,7 +78,8 @@ History:
 
 pr merge, land and approval ask recense for the approval: recense on PATH, or the absolute path in RECENSE_BIN.
 They require the approved revision to carry the head's diff from its merge base, refuse while an owner answer waits,
-and need recense 0.20.0 or later.
+and need recense 0.20.0 or later. A change with a binary file or a side over 1 MiB also needs a recense
+that reports hashDigest.
 
 No arguments: an action menu on a terminal with fzf, otherwise "list".
 ${EXIT_CODES}

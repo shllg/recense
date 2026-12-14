@@ -16,7 +16,10 @@ import { deliveries, diffImages, files, itemTags, reviews, revisions, sends, tag
 
 import { listItemTags } from "./item-tags.ts";
 
-type DiffRow = Pick<typeof files.$inferSelect, "oldPath" | "status" | "oldBlob" | "newBlob" | "flag"> & {
+type DiffRow = Pick<
+  typeof files.$inferSelect,
+  "oldPath" | "status" | "oldBlob" | "newBlob" | "oldHash" | "newHash" | "flag"
+> & {
   path: string | null;
   oldImageBlob: string | null;
   newImageBlob: string | null;
@@ -24,49 +27,82 @@ type DiffRow = Pick<typeof files.$inferSelect, "oldPath" | "status" | "oldBlob" 
   newImageFlag: typeof diffImages.$inferSelect.flag;
 };
 
+type HashOnlySide = AgentReviewDiff["hashOnly"][number];
+
 const LINE_END = Buffer.from("\n");
 
 function sideValue(row: DiffRow, side: "old" | "new", sidePath: string) {
   const old = side === "old";
   const inStatus = row.status !== (old ? "added" : "deleted");
   const text = old ? row.oldBlob : row.newBlob;
+  const hash = old ? row.oldHash : row.newHash;
   const image = old ? row.oldImageBlob : row.newImageBlob;
   const imageFlag = old ? row.oldImageFlag : row.newImageFlag;
-  if (!inStatus) return text !== null || image !== null || imageFlag !== null ? "unexpected" : null;
-  if (imageFlag !== null) return imageFlag;
-  if (image === null) return text ?? row.flag;
-  if (text !== null && text !== image) return "unexpected";
-  if (text === null && diffImageType(sidePath) === "image/svg+xml") return row.flag ?? "unexpected";
-  return image;
+  if (!inStatus) {
+    const unexpected = text !== null || image !== null || imageFlag !== null || hash !== null;
+    return { plain: unexpected ? "unexpected" : null, recorded: null };
+  }
+  if (hash !== null && image !== null && hash !== image) return { plain: "unexpected", recorded: null };
+  if (imageFlag !== null) return { plain: imageFlag, recorded: hash };
+  if (image === null) return { plain: text ?? row.flag, recorded: text === null ? hash : null };
+  if (text !== null && text !== image) return { plain: "unexpected", recorded: null };
+  if (text === null && diffImageType(sidePath) === "image/svg+xml")
+    return { plain: row.flag ?? "unexpected", recorded: hash };
+  return { plain: image, recorded: null };
+}
+
+function sideLine(path: string, side: HashOnlySide["side"], value: string): Buffer {
+  return Buffer.concat([Buffer.from(`${path}\t${side}\t${value}`), LINE_END]);
 }
 
 export async function revisionDiff(rows: readonly DiffRow[], signal?: AbortSignal): Promise<AgentReviewDiff | null> {
   if (signal?.aborted) return null;
-  const lines: Buffer[] = [];
+  const plainLines: Buffer[] = [];
+  const hashLines: Buffer[] = [];
+  const recordedSides = new Map<Buffer, HashOnlySide>();
   let processed = 0;
   for (const row of rows) {
     // The left join produces a single null path for a revision without diff files.
     if (row.path === null) continue;
     for (const side of ["old", "new"] as const) {
       const sidePath = side === "old" ? (row.oldPath ?? row.path) : row.path;
-      const value = sideValue(row, side, sidePath);
-      if (value !== null) lines.push(Buffer.concat([Buffer.from(`${sidePath}\t${side}\t${value}`), LINE_END]));
+      const { plain, recorded } = sideValue(row, side, sidePath);
+      const line = plain === null ? null : sideLine(sidePath, side, plain);
+      if (line) plainLines.push(line);
+      if (recorded !== null) {
+        const hashLine = sideLine(sidePath, side, recorded);
+        hashLines.push(hashLine);
+        recordedSides.set(hashLine, { path: sidePath, side });
+      } else if (line) {
+        hashLines.push(line);
+      }
     }
     if (++processed % 500 === 0) {
       await yieldToLoop("agent-review-diff");
       if (signal?.aborted) return null;
     }
   }
-  const hash = createHash("sha256");
+  const hashOnly: HashOnlySide[] = [];
   let hashed = 0;
-  for (const line of lines.sort(Buffer.compare)) {
-    hash.update(line);
-    if (++hashed % 500 === 0) {
-      await yieldToLoop("agent-review-diff");
-      if (signal?.aborted) return null;
+  async function digestLines(lines: Buffer[]) {
+    const hash = createHash("sha256");
+    for (const line of lines.sort(Buffer.compare)) {
+      hash.update(line);
+      const side = recordedSides.get(line);
+      if (side) hashOnly.push(side);
+      if (++hashed % 500 === 0) {
+        await yieldToLoop("agent-review-diff");
+        if (signal?.aborted) return null;
+      }
     }
+    return hash.digest("hex");
   }
-  return { files: processed, digest: hash.digest("hex") };
+  const digest = await digestLines(plainLines);
+  if (digest === null || signal?.aborted) return null;
+  if (!recordedSides.size) return { files: processed, digest, hashDigest: digest, hashOnly: [] };
+  const hashDigest = await digestLines(hashLines);
+  if (hashDigest === null || signal?.aborted) return null;
+  return { files: processed, digest, hashDigest, hashOnly };
 }
 
 async function readRevisionDiff(
@@ -85,6 +121,8 @@ async function readRevisionDiff(
         status: files.status,
         oldBlob: files.oldBlob,
         newBlob: files.newBlob,
+        oldHash: files.oldHash,
+        newHash: files.newHash,
         flag: files.flag,
         oldImageBlob: oldImage.blob,
         oldImageFlag: oldImage.flag,

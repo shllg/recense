@@ -115,10 +115,18 @@ export const InboxList = z.object({
   serverTime: z.iso.datetime(),
 });
 export type InboxList = z.infer<typeof InboxList>;
-/** The number of diff files and SHA-256 digest of their sorted old and new side lines. */
+/**
+ * digest hashes sorted side lines valued by text blobs, image blobs or flags. hashDigest substitutes
+ * recorded hashes for the sides in hashOnly, listed in the byte order of the resulting lines.
+ */
 export const AgentReviewDiff = z.object({
   files: z.int().nonnegative().max(LIMITS.filesPerRevision),
   digest: Sha256,
+  hashDigest: Sha256.nullable().default(null),
+  hashOnly: z
+    .array(z.object({ path: FilePath, side: z.enum(["old", "new"]) }))
+    .max(2 * LIMITS.filesPerRevision)
+    .default([]),
 });
 export type AgentReviewDiff = z.infer<typeof AgentReviewDiff>;
 /** A revision's number, published head and code diff summary. */

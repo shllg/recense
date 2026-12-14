@@ -74,20 +74,15 @@ interface BlobSide {
   side: "old" | "new";
 }
 
-function hashBlobLines(
-  repo: Repo,
-  cwd: string,
-  head: string,
-  sidesByOid: Map<string, BlobSide[]>,
-  lines: Buffer[],
-): string | null {
-  if (!sidesByOid.size) return null;
+function hashBlobLines(repo: Repo, cwd: string, head: string, sidesByOid: Map<string, BlobSide[]>, lines: Buffer[]) {
+  const binaryOrLargeSides = new Set<string>();
+  let firstFlagged: string | null = null;
+  if (!sidesByOid.size) return { binaryOrLargeSides, withoutContent: firstFlagged };
   const input = Buffer.from(`${[...sidesByOid.keys()].join("\n")}\n`);
   const { code, stdout } = gitBytes(repo, ["cat-file", "--batch"], { cwd, input, maxBuffer: REVIEW_BUFFER });
   const failure = () => new WtError(69, `Could not read the blobs for ${head}.`);
   if (code !== 0) throw failure();
   let pos = 0;
-  let firstFlagged: string | null = null;
   for (const [oid, uses] of sidesByOid) {
     const newline = stdout.indexOf(10, pos);
     if (newline < 0) throw failure();
@@ -99,25 +94,29 @@ function hashBlobLines(
     if (!Number.isSafeInteger(size) || end >= stdout.length || stdout[end] !== 10) throw failure();
     const bytes = stdout.subarray(newline + 1, end);
     const hex = sha256(bytes);
-    // publish/sides.ts may flag binary or large sides. This only explains a digest mismatch.
+    // Hidden new sides must be binary or large. Either side can supply the mismatch hint.
     const binaryOrLarge = size > 1_048_576 || bytes.subarray(0, 8000).includes(0);
     for (const use of uses) {
-      lines.push(Buffer.from(`${use.path}\t${use.side}\t${hex}\n`));
+      const key = `${use.path}\t${use.side}`;
+      lines.push(Buffer.from(`${key}\t${hex}\n`));
       // Both the blobs and their uses are in order of first appearance in diff-tree.
-      if (binaryOrLarge) firstFlagged ??= use.path;
+      if (binaryOrLarge) {
+        firstFlagged ??= use.path;
+        binaryOrLargeSides.add(key);
+      }
     }
     pos = end + 1;
   }
   if (pos !== stdout.length) throw failure();
-  return firstFlagged;
+  return { binaryOrLargeSides, withoutContent: firstFlagged };
 }
 
-/** The digest of the actual sides and the first binary or large blob's path, or null for an unshowable path. */
+/** Hash the actual sides and identify binary or large blobs from the same read. The first path is a mismatch hint. */
 export function reviewDiffDigest(
   repo: Repo,
   base: string,
   head: string,
-): { digest: string; withoutContent: string | null } | null {
+): { digest: string; withoutContent: string | null; binaryOrLargeSides: Set<string> } | null {
   const cwd = repo.callerTop ?? repo.mainRoot;
   const { code, stdout } = gitBytes(
     repo,
@@ -170,6 +169,6 @@ export function reviewDiffDigest(
     pos = pathEnd + 1;
   }
 
-  const withoutContent = hashBlobLines(repo, cwd, head, sidesByOid, lines);
-  return { digest: sha256(Buffer.concat(lines.sort(Buffer.compare))), withoutContent };
+  const flagged = hashBlobLines(repo, cwd, head, sidesByOid, lines);
+  return { digest: sha256(Buffer.concat(lines.sort(Buffer.compare))), ...flagged };
 }

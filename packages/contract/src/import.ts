@@ -64,6 +64,8 @@ const ImportRows = z.object({
           .max(LIMITS.filesPerRevision - 1),
         oldBlob: Sha256.nullable(),
         newBlob: Sha256.nullable(),
+        oldHash: Sha256.nullable().optional(),
+        newHash: Sha256.nullable().optional(),
         renderedBlob: Sha256.nullable(),
         title: DocTitle.nullable().optional(),
         view: DocView.optional(),
@@ -213,6 +215,8 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
       issue("invalid doc asset association");
   }
   for (const f of bundle.files) {
+    if ((f.oldHash || f.newHash) && (f.role !== "diff" || f.flag === null))
+      issue("only flagged diff files carry side hashes");
     const parent = f.parentDocId === null ? undefined : files.get(f.parentDocId);
     if (
       f.parentDocId !== null &&

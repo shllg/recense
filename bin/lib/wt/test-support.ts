@@ -303,7 +303,9 @@ export function installFake(env: TestEnv, name: string, rules: FakeRule[]): void
   writeFileSync(join(env.fakeBin, `.${name}.state.json`), "{}");
 }
 
-/** Hashes every changed side's bytes in a fixture using individual blob reads independently of the batch parser. */
+type FixtureSide = { path: string; side: "old" | "new" };
+
+/** Hash each side independently of the batch parser. Raster picture sides have image blobs even when the file is flagged. */
 export function fixtureReviewDiff(cwd: string, target: string, head: string) {
   const base = gitIn(cwd, "merge-base", target, head);
   const raw = gitIn(
@@ -320,11 +322,14 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string) {
   );
   const records = raw.split("\0");
   if (records.pop() !== "" || records.length % 2) throw new Error("incomplete fixture diff");
-  const lines: Buffer[] = [];
+  const plainLines: Buffer[] = [];
+  const hashLines: { bytes: Buffer; hashOnly: FixtureSide | null }[] = [];
   for (let i = 0; i < records.length; i += 2) {
     const [oldMode, newMode, oldOid, newOid] = (records[i] ?? "").slice(1).split(" ");
     const path = records[i + 1];
     if (!oldOid || !newOid || !path) throw new Error("missing fixture side");
+    const sides: { side: FixtureSide["side"]; hash: string; binaryOrLarge: boolean }[] = [];
+    let fileFlag: "binary" | "oversized" | null = null;
     for (const [side, mode, oid] of [
       ["old", oldMode, oldOid],
       ["new", newMode, newOid],
@@ -338,14 +343,32 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string) {
         bytes = blob.stdout;
       }
       const hash = createHash("sha256").update(bytes).digest("hex");
-      lines.push(Buffer.from(`${path}\t${side}\t${hash}\n`));
+      const flag = bytes.length > 1_048_576 ? "oversized" : bytes.subarray(0, 8000).includes(0) ? "binary" : null;
+      fileFlag ??= flag;
+      sides.push({ side, hash, binaryOrLarge: flag !== null });
+    }
+    const raster = /[^/]\.(png|jpe?g|gif|webp|avif)$/i.test(path);
+    for (const { side, hash, binaryOrLarge } of sides) {
+      const hashOnly = !raster && fileFlag !== null && (side === "old" || binaryOrLarge);
+      const plain = raster ? hash : (fileFlag ?? hash);
+      plainLines.push(Buffer.from(`${path}\t${side}\t${plain}\n`));
+      const value = hashOnly ? hash : plain;
+      hashLines.push({
+        bytes: Buffer.from(`${path}\t${side}\t${value}\n`),
+        hashOnly: hashOnly ? { path, side } : null,
+      });
     }
   }
+  hashLines.sort((a, b) => Buffer.compare(a.bytes, b.bytes));
   return {
     files: records.length / 2,
     digest: createHash("sha256")
-      .update(Buffer.concat(lines.sort(Buffer.compare)))
+      .update(Buffer.concat(plainLines.sort(Buffer.compare)))
       .digest("hex"),
+    hashDigest: createHash("sha256")
+      .update(Buffer.concat(hashLines.map((line) => line.bytes)))
+      .digest("hex"),
+    hashOnly: hashLines.flatMap((line) => line.hashOnly ?? []),
   };
 }
 
@@ -356,10 +379,18 @@ export const scriptedAddition = {
   input: Buffer.from(`${emptyOid}\n`),
   raw: `:000000 100644 ${"0".repeat(40)} ${emptyOid} A\0added.txt\0`,
   batch: `${emptyOid} blob 0\n\n`,
-  diff: { files: 1, digest: createHash("sha256").update(`added.txt\tnew\t${emptyHash}\n`).digest("hex") },
+  diff: { files: 1, digest: createHash("sha256").update(`added.txt\tnew\t${emptyHash}\n`).digest("hex"), hashOnly: [] },
 };
 
-export function approvedReview(branch: string, head: string, diff = { files: 0, digest: emptyHash }) {
+export function approvedReview(
+  branch: string,
+  head: string,
+  diff: { files: number; digest: string; hashDigest?: string | null; hashOnly?: FixtureSide[] } = {
+    files: 0,
+    digest: emptyHash,
+    hashOnly: [],
+  },
+) {
   const revision = { revision: 1, head, diff };
   return {
     id: "face0000-0000-4000-8000-000000000001",

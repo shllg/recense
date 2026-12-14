@@ -39,7 +39,9 @@ test("agent reviews default omitted diff and answer metadata to null and round-t
     newest: { ...revision, diff: null },
     approved: { ...revision, diff: null },
   });
-  const diff = { files: contract.LIMITS.filesPerRevision, digest: "ab".repeat(32) };
+  const legacyDiff = { files: contract.LIMITS.filesPerRevision, digest: "ab".repeat(32) };
+  expect(contract.AgentReviewDiff.parse(legacyDiff)).toEqual({ ...legacyDiff, hashDigest: null, hashOnly: [] });
+  const diff = { ...legacyDiff, hashDigest: "cd".repeat(32), hashOnly: [{ path: "data.bin", side: "old" }] };
   const full = {
     ...older,
     tags: [],
@@ -56,6 +58,10 @@ test("agent reviews default omitted diff and answer metadata to null and round-t
     { digest: "a".repeat(63) },
     { digest: "A".repeat(64) },
     { digest: "g".repeat(64) },
+    { hashDigest: "A".repeat(64) },
+    { hashOnly: [{ path: "data.bin", side: "both" }] },
+    { hashOnly: [{ path: "../data.bin", side: "new" }] },
+    { hashOnly: Array(2 * contract.LIMITS.filesPerRevision + 1).fill(diff.hashOnly[0]) },
   ]) {
     expect(
       contract.AgentReviewItem.safeParse({ ...full, approved: { ...revision, diff: { ...diff, ...patch } } }).success,

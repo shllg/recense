@@ -314,7 +314,9 @@ that head. The publisher supplies the head and branch. To rely on an approval, r
 `approved.head` equal to `<sha>`, `approved.revision` equal to `newest.revision` and the expected
 `branch`. Require `approved.diff.digest` to equal the digest of your change from its merge base
 to `<sha>`, using the rule in [docs/api.md](api.md). A match means the revision held exactly those
-file versions, without proving the reviewer opened each one or checking file modes. Also require
+file versions, without proving the reviewer opened each one or checking file modes. For a change
+with a binary file or a side over 1 MiB, you can accept a matching `approved.diff.hashDigest`
+only after checking every `hashOnly` side against your own copy as docs/api.md describes. Also require
 `answerWaiting` to be `false`. If your agent takes an approval that is not yet confirmed together
 with a later Go, the approval is set aside and the review reopens. A Send after a confirmed
 approval does not revoke it. Once that Send is confirmed too, the item still reads as approved with
