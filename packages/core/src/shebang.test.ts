@@ -3,6 +3,10 @@ import { shebangLanguage } from "./shebang.ts";
 
 it.each([
   ["#!/usr/bin/env ruby", "rb"],
+  ["#!/usr/bin/env -S -u RUBYOPT ruby", "rb"],
+  ["#!/usr/bin/env -C /tmp node", "js"],
+  ["#!/usr/bin/env --unset=X python3", "py"],
+  ["#!/usr/bin/env -i bash", "sh"],
   ["#!/usr/bin/ruby", "rb"],
   ["#! /bin/sh", "sh"],
   ["#!/bin/bash -e", "sh"],
@@ -19,6 +23,7 @@ it.each([
 
 it.each([
   "#!/bin/perl ruby",
+  "#!/usr/bin/env -S -u ruby perl",
   "#!/usr/bin/env python3x12",
   "#!/usr/bin/env -S MODE=ruby",
   "#!/usr/bin/env\nruby",

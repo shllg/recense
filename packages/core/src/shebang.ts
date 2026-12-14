@@ -1,4 +1,5 @@
 const MAX_SHEBANG_CHARS = 256;
+const envOptionsWithValue = new Set(["-u", "--unset", "-C", "--chdir", "-P", "-a", "--argv0"]);
 
 /** Source language named by a first-line shebang. Interpreter arguments are never evaluated. */
 export function shebangLanguage(text: string): "rb" | "sh" | "py" | "js" | undefined {
@@ -12,8 +13,16 @@ export function shebangLanguage(text: string): "rb" | "sh" | "py" | "js" | undef
   const [command, ...args] = line.slice(2).trim().split(/\s+/);
   let interpreter = command?.split("/").at(-1);
   if (interpreter === "env") {
-    const executable = args.find((word) => !word.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
-    interpreter = executable?.split("/").at(-1);
+    const words = args.values();
+    for (const word of words) {
+      if (envOptionsWithValue.has(word)) {
+        words.next();
+        continue;
+      }
+      if (word.startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
+      interpreter = word.split("/").at(-1);
+      break;
+    }
   }
   switch (interpreter) {
     case "ruby":
