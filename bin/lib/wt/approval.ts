@@ -136,6 +136,7 @@ interface ReviewSide {
 }
 
 interface ReviewDiff {
+  hashDigest?: string | null;
   hashOnly?: ReviewSide[];
   files: number;
   digest: string;
@@ -183,6 +184,9 @@ function isReviewDiff(value: unknown): value is ReviewDiff | null {
       value.files <= 10_000 &&
       typeof value.digest === "string" &&
       /^[0-9a-f]{64}$/.test(value.digest) &&
+      (!("hashDigest" in value) ||
+        value.hashDigest === null ||
+        (typeof value.hashDigest === "string" && /^[0-9a-f]{64}$/.test(value.hashDigest))) &&
       (!("hashOnly" in value) ||
         (Array.isArray(value.hashOnly) && value.hashOnly.length <= 20_000 && value.hashOnly.every(isReviewSide))))
   );
@@ -213,8 +217,9 @@ function isReview(value: unknown): value is Review {
   );
 }
 
+const unreadable = "recense returned a review list bin/wt cannot read.";
+
 function parseReviews(stdout: string): Review[] {
-  const unreadable = "recense returned a review list bin/wt cannot read.";
   let list: unknown;
   try {
     list = JSON.parse(stdout);
@@ -242,6 +247,18 @@ function quotedPath(path: string): string {
   const ascii = path.replace(/[^\x20-\x7e]|["`]/gu, "?");
   const shortened = ascii.length > 120 ? `${ascii.slice(0, 117)}...` : ascii;
   return `"${shortened}"`;
+}
+
+const HARNESS_PATH = /^(?:\.box\.conf$|(?:\.claude|\.codex|\.github|bin|scripts)\/)/;
+
+function hashOnlyRefusal(entries: ReviewSide[], binaryOrLargeSides: Set<string>): string | null {
+  for (const { path, side } of entries) {
+    if (side === "new" && HARNESS_PATH.test(path))
+      return `the approved revision shows ${quotedPath(path)} without its bytes, and bin/wt never merges an unshown file under the harness paths`;
+    if (!binaryOrLargeSides.has(`${path}\tnew`) && (side === "new" || !binaryOrLargeSides.has(`${path}\told`)))
+      return `the approved revision shows ${quotedPath(path)} without its bytes, but its ${side} side in this commit is text of at most 1 MiB`;
+  }
+  return null;
 }
 
 export function reportHashOnlySides(paths: readonly string[]): void {
@@ -370,41 +387,37 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
       ok: false,
       reason: "this commit's diff cannot match a recense revision: it has a path recense cannot show",
     };
+  const shown = withFiles.find((review) => review.approved.diff?.digest === expected.digest);
+  if (shown) return { ok: true, reviewId: shown.id, revision: shown.approved.revision, hashOnlyNewPaths: [] };
+
   let approval: Approval | undefined;
-  let firstInvalid: ReviewSide | undefined;
+  let firstRefusal: string | null = null;
   for (const review of withFiles) {
     const diff = review.approved.diff;
-    if (diff?.digest !== expected.digest) continue;
-    if (diff.hashOnly === undefined) {
-      const source = process.env.RECENSE_BIN ? "in RECENSE_BIN" : "on PATH";
-      throw new WtError(69, `The recense ${source} is too old to report the sides approved by hash alone. Update it.`);
-    }
+    if (diff?.hashDigest !== expected.digest) continue;
+    if (diff.hashOnly === undefined) throw new WtError(69, unreadable);
     if (approval) continue;
-    const invalid = diff.hashOnly.find(
-      ({ path, side }) =>
-        !expected.binaryOrLargeSides.has(`${path}\tnew`) &&
-        (side === "new" || !expected.binaryOrLargeSides.has(`${path}\told`)),
-    );
-    if (invalid) firstInvalid ??= invalid;
-    else
+    const reason = hashOnlyRefusal(diff.hashOnly, expected.binaryOrLargeSides);
+    if (reason === null)
       approval = {
         ok: true,
         reviewId: review.id,
         revision: review.approved.revision,
         hashOnlyNewPaths: diff.hashOnly.filter(({ side }) => side === "new").map(({ path }) => path),
       };
+    else firstRefusal ??= reason;
   }
   if (approval) return approval;
-  if (firstInvalid)
+  if (firstRefusal) return { ok: false, reason: firstRefusal };
+  if (expected.withoutContent !== null) {
+    const update = candidates.some((r) => r.approved.diff?.hashDigest != null)
+      ? ""
+      : "; update recense to one that reports hashDigest";
     return {
       ok: false,
-      reason: `the approved revision shows ${quotedPath(firstInvalid.path)} without its bytes, but its ${firstInvalid.side} side in this commit is text of at most 1 MiB`,
+      reason: `the approved revision shows a different diff than this commit has against ${onto}; a binary or large file such as ${quotedPath(expected.withoutContent)} matches only when recense recorded a hash for each of its unshown sides${update}`,
     };
-  if (expected.withoutContent !== null)
-    return {
-      ok: false,
-      reason: `the approved revision shows a different diff than this commit has against ${onto}; a binary or large file such as ${quotedPath(expected.withoutContent)} matches only when recense recorded a hash for each of its unshown sides`,
-    };
+  }
   return { ok: false, reason: `the approved revision shows a different diff than this commit has against ${onto}` };
 }
 

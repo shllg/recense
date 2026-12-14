@@ -60,7 +60,13 @@ async function machine() {
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const oldHash = "a".repeat(64);
 const newHash = "b".repeat(64);
-const emptyDiff = { hashOnly: [], files: 0, digest: digest("") };
+const shownDiff = (files: number, lines: string) => ({
+  files,
+  digest: digest(lines),
+  hashDigest: digest(lines),
+  hashOnly: [],
+});
+const emptyDiff = shownDiff(0, "");
 type FixtureFile = Pick<
   typeof files.$inferInsert,
   "path" | "oldPath" | "role" | "status" | "oldBlob" | "newBlob" | "oldHash" | "newHash" | "flag"
@@ -331,7 +337,7 @@ test("the digest hashes one sorted line for each side shown in the revision's di
     `deleted\told\t${oldHash}\nedit\tnew\t${newHash}\nedit\told\t${oldHash}\n` +
     `large\tnew\toversized\nlarge\told\t${oldHash}\nmode\tnew\t${oldHash}\nmode\told\t${oldHash}\n` +
     `partial\tnew\t${newHash}\nrenamed\tnew\t${newHash}\n`;
-  expect((await items())[0]?.newest?.diff).toEqual({ hashOnly: [], files: 8, digest: digest(expected) });
+  expect((await items())[0]?.newest?.diff).toEqual(shownDiff(8, expected));
 });
 
 test("a rename and the same deletion and addition have equal digests", async () => {
@@ -344,7 +350,12 @@ test("a rename and the same deletion and addition have equal digests", async () 
     { role: "diff", path: "b", status: "added", newBlob: newHash },
     { role: "diff", path: "a", status: "deleted", oldBlob: oldHash },
   ]);
-  expect((await items())[0]?.newest?.diff).toEqual({ hashOnly: [], files: 2, digest: renamed?.digest });
+  expect((await items())[0]?.newest?.diff).toEqual({
+    hashOnly: [],
+    files: 2,
+    digest: renamed?.digest,
+    hashDigest: renamed?.digest,
+  });
 });
 
 test.each(["go", "approve"] as const)("an answer waits from %s through any unconfirmed lease", async (kind) => {
@@ -488,7 +499,8 @@ test("an approval of an older revision keeps its own head and diff while a newer
           diff: {
             hashOnly: [{ path: "old.dat", side: "old" }],
             files: 2,
-            digest: digest(`old\told\t${oldHash}\nold.dat\told\t${oldHash}\n`),
+            digest: digest(`old\told\t${oldHash}\nold.dat\told\tbinary\n`),
+            hashDigest: digest(`old\told\t${oldHash}\nold.dat\told\t${oldHash}\n`),
           },
         },
         newest: {
@@ -497,7 +509,8 @@ test("an approval of an older revision keeps its own head and diff while a newer
           diff: {
             hashOnly: [{ path: "new.txt", side: "new" }],
             files: 2,
-            digest: digest(`new\tnew\t${newHash}\nnew.txt\tnew\t${newHash}\n`),
+            digest: digest(`new\tnew\t${newHash}\nnew.txt\tnew\toversized\n`),
+            hashDigest: digest(`new\tnew\t${newHash}\nnew.txt\tnew\t${newHash}\n`),
           },
         },
         // The approval is unclaimed and its revision is not the newest, so take would set it aside.
@@ -576,6 +589,7 @@ test.each([false, true])("a large revision yields during digest work and stops o
           role: "diff" as const,
           status: "added" as const,
           flag: "binary" as const,
+          newHash: start + i === 0 ? newHash : null,
           ord: start + i,
           mediaType: "application/octet-stream",
         })),
@@ -609,8 +623,13 @@ test.each([false, true])("a large revision yields during digest work and stops o
       expect(log.events.filter(unitsOf("hashed-line"))).toHaveLength(0);
     } else {
       const lines = Array.from({ length: total }, (_, i) => `file-${String(i).padStart(4, "0")}.bin\tnew\tbinary\n`);
-      expect(item?.newest?.diff).toEqual({ hashOnly: [], files: total, digest: digest(lines.join("")) });
-      expect(expectPaced(log.events, "agent-review-diff", unitsOf("hashed-line"), 500)).toBe(total);
+      expect(item?.newest?.diff).toEqual({
+        files: total,
+        digest: digest(lines.join("")),
+        hashDigest: digest([`file-0000.bin\tnew\t${newHash}\n`, ...lines.slice(1)].join("")),
+        hashOnly: [{ path: "file-0000.bin", side: "new" }],
+      });
+      expect(expectPaced(log.events, "agent-review-diff", unitsOf("hashed-line"), 500)).toBe(2 * total);
     }
   } finally {
     hashSpy.mockRestore();

@@ -65,9 +65,18 @@ test("ls --json prints the waiting answer and both revision diffs as reported", 
     newest: {
       revision: 2,
       head: "c".repeat(40),
-      diff: { files: 3, digest: "a".repeat(64), hashOnly: [{ path: "data.bin", side: "old" }] },
+      diff: {
+        files: 3,
+        digest: "a".repeat(64),
+        hashDigest: "c".repeat(64),
+        hashOnly: [{ path: "data.bin", side: "old" }],
+      },
     },
-    approved: { revision: 1, head: "d".repeat(40), diff: { files: 1, digest: "b".repeat(64), hashOnly: [] } },
+    approved: {
+      revision: 1,
+      head: "d".repeat(40),
+      diff: { files: 1, digest: "b".repeat(64), hashDigest: "b".repeat(64), hashOnly: [] },
+    },
   };
   f.setResponse(async (url) => {
     expect(String(url)).toBe("http://127.0.0.1:3636/api/v1/agent/reviews");

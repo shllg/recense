@@ -305,7 +305,7 @@ export function installFake(env: TestEnv, name: string, rules: FakeRule[]): void
 
 type FixtureSide = { path: string; side: "old" | "new" };
 
-/** Hash each side independently of the batch parser. Flagged fixture files have no uploaded blobs. */
+/** Hash each side independently of the batch parser. Raster picture sides have image blobs even when the file is flagged. */
 export function fixtureReviewDiff(cwd: string, target: string, head: string) {
   const base = gitIn(cwd, "merge-base", target, head);
   const raw = gitIn(
@@ -322,7 +322,8 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string) {
   );
   const records = raw.split("\0");
   if (records.pop() !== "" || records.length % 2) throw new Error("incomplete fixture diff");
-  const lines: { bytes: Buffer; hashOnly: FixtureSide | null }[] = [];
+  const plainLines: Buffer[] = [];
+  const hashLines: { bytes: Buffer; hashOnly: FixtureSide | null }[] = [];
   for (let i = 0; i < records.length; i += 2) {
     const [oldMode, newMode, oldOid, newOid] = (records[i] ?? "").slice(1).split(" ");
     const path = records[i + 1];
@@ -346,19 +347,28 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string) {
       fileFlag ??= flag;
       sides.push({ side, hash, binaryOrLarge: flag !== null });
     }
+    const raster = /[^/]\.(png|jpe?g|gif|webp|avif)$/i.test(path);
     for (const { side, hash, binaryOrLarge } of sides) {
-      const hashOnly = fileFlag !== null && (side === "old" || binaryOrLarge);
-      const value = hashOnly ? hash : (fileFlag ?? hash);
-      lines.push({ bytes: Buffer.from(`${path}\t${side}\t${value}\n`), hashOnly: hashOnly ? { path, side } : null });
+      const hashOnly = !raster && fileFlag !== null && (side === "old" || binaryOrLarge);
+      const plain = raster ? hash : (fileFlag ?? hash);
+      plainLines.push(Buffer.from(`${path}\t${side}\t${plain}\n`));
+      const value = hashOnly ? hash : plain;
+      hashLines.push({
+        bytes: Buffer.from(`${path}\t${side}\t${value}\n`),
+        hashOnly: hashOnly ? { path, side } : null,
+      });
     }
   }
-  lines.sort((a, b) => Buffer.compare(a.bytes, b.bytes));
+  hashLines.sort((a, b) => Buffer.compare(a.bytes, b.bytes));
   return {
     files: records.length / 2,
     digest: createHash("sha256")
-      .update(Buffer.concat(lines.map((line) => line.bytes)))
+      .update(Buffer.concat(plainLines.sort(Buffer.compare)))
       .digest("hex"),
-    hashOnly: lines.flatMap((line) => line.hashOnly ?? []),
+    hashDigest: createHash("sha256")
+      .update(Buffer.concat(hashLines.map((line) => line.bytes)))
+      .digest("hex"),
+    hashOnly: hashLines.flatMap((line) => line.hashOnly ?? []),
   };
 }
 
@@ -375,7 +385,11 @@ export const scriptedAddition = {
 export function approvedReview(
   branch: string,
   head: string,
-  diff: { files: number; digest: string; hashOnly?: FixtureSide[] } = { files: 0, digest: emptyHash, hashOnly: [] },
+  diff: { files: number; digest: string; hashDigest?: string | null; hashOnly?: FixtureSide[] } = {
+    files: 0,
+    digest: emptyHash,
+    hashOnly: [],
+  },
 ) {
   const revision = { revision: 1, head, diff };
   return {

@@ -1200,7 +1200,11 @@ for (const changed of [false, true]) {
         });
         assert.deepEqual(mergeCalls(ctx.env), []);
       } else {
-        const wrong = approvedReview(BRANCH, approved, { ...item.approved.diff, digest: "0".repeat(64) });
+        const wrong = approvedReview(BRANCH, approved, {
+          ...item.approved.diff,
+          digest: "0".repeat(64),
+          hashDigest: "0".repeat(64),
+        });
         installFakeRecense(ctx.env, approved, [wrong]);
         await assert.rejects(async () => invoke(), {
           code: 1,

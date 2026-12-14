@@ -66,7 +66,10 @@ test("approval matches added, deleted, edited and renamed paths, symlink, PNG an
     const diff = fixtureReviewDiff(cwd, base, head);
     assert.equal(diff.files, 8);
     const item = approvedReview(branch, head, diff);
-    const mismatch = { ...approvedReview(branch, head, { ...diff, digest: "0".repeat(64) }), id: anotherId };
+    const mismatch = {
+      ...approvedReview(branch, head, { ...diff, digest: "0".repeat(64), hashDigest: "0".repeat(64) }),
+      id: anotherId,
+    };
     installFakeRecense(env, head, [
       published,
       stale,
@@ -78,7 +81,7 @@ test("approval matches added, deleted, edited and renamed paths, symlink, PNG an
       ok: true,
       reviewId: item.id,
       revision: 1,
-      hashOnlyNewPaths: ["picture.png"],
+      hashOnlyNewPaths: [],
     });
     assert.deepEqual(fakeCalls(env, "recense"), [["ls", "--json", "--head", head]]);
   }));
@@ -104,11 +107,8 @@ test("approval hashes the literal line for a single added file", () =>
     });
 
     const older = { ...approvedReview(branch, head, { files: 1, digest }), id: anotherId };
-    installFakeRecense(env, head, [item, older]);
-    assert.throws(lookup, {
-      code: 69,
-      message: "The recense on PATH is too old to report the sides approved by hash alone. Update it.",
-    });
+    installFakeRecense(env, head, [older]);
+    assert.deepEqual(lookup(), { ok: true, reviewId: older.id, revision: 1, hashOnlyNewPaths: [] });
     for (const [diff, reason] of [
       [{ files: 0, digest }, "the approved revision shows no diff"],
       [
@@ -326,7 +326,11 @@ for (const [kind, bytes] of [
       gitIn(cwd, "commit", "-qm", "delete file");
       const head = gitIn(cwd, "rev-parse", "HEAD");
       const diff = fixtureReviewDiff(cwd, base, head);
-      const item = approvedReview(branch, head, { ...diff, hashOnly: [{ path, side: "old" }] });
+      const item = approvedReview(branch, head, {
+        ...diff,
+        digest: createHash("sha256").update(`${path}\told\tbinary\n`).digest("hex"),
+        hashOnly: [{ path, side: "old" }],
+      });
       installFakeRecense(env, head, [item]);
       const result = readApproval(repo, branch, head, "origin/main");
       if (kind === "binary") {
@@ -338,6 +342,44 @@ for (const [kind, bytes] of [
             'the approved revision shows "deleted.dat" without its bytes, but its old side in this commit is text of at most 1 MiB',
         });
       }
+    }));
+}
+
+test("a matching hashDigest requires the list of sides approved by hash", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    const base = commitFile(cwd, "base", "base");
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    const head = commitFile(cwd, "file.dat", "bytes\0");
+    const reported = fixtureReviewDiff(cwd, base, head);
+    const { files, digest, hashDigest } = reported;
+    const lookup = () => readApproval(repo, branch, head, "origin/main");
+    const incomplete = { ...approvedReview(branch, head, { files, digest, hashDigest }), id: anotherId };
+    installFakeRecense(env, head, [approvedReview(branch, head, reported), incomplete]);
+    assert.throws(lookup, { code: 69, message: "recense returned a review list bin/wt cannot read." });
+    installFakeRecense(env, head, [approvedReview(branch, head, { files, digest })]);
+    assert.deepEqual(lookup(), {
+      ok: false,
+      reason:
+        'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "file.dat" matches only when recense recorded a hash for each of its unshown sides; update recense to one that reports hashDigest',
+    });
+  }));
+
+for (const [path, content] of [
+  ["scripts/x.dat", "script\0bytes"],
+  [".github/big.yml", "x".repeat(1_048_577)],
+] as const) {
+  test(`approval refuses a hash-only new side at ${path}`, () =>
+    scenario((env, repo) => {
+      const cwd = repo.mainRoot;
+      const base = commitFile(cwd, "base", "base");
+      gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+      const head = commitFile(cwd, path, content);
+      installFakeRecense(env, head, [approvedReview(branch, head, fixtureReviewDiff(cwd, base, head))]);
+      assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+        ok: false,
+        reason: `the approved revision shows "${path}" without its bytes, and bin/wt never merges an unshown file under the harness paths`,
+      });
     }));
 }
 
@@ -356,7 +398,8 @@ test("a rename to a binary file cannot justify hiding the text at the old path",
     assert.equal(diff.files, 2);
     const item = approvedReview(branch, head, {
       files: 1,
-      digest: diff.digest,
+      digest: createHash("sha256").update("new.dat\tnew\tbinary\nold.txt\told\tbinary\n").digest("hex"),
+      hashDigest: diff.hashDigest,
       hashOnly: [
         { path: "new.dat", side: "new" },
         { path: "old.txt", side: "old" },
@@ -384,7 +427,8 @@ for (const [flag, oldBytes] of [
       const oldHash = createHash("sha256").update(oldBytes).digest("hex");
       assert.deepEqual(diff, {
         files: 1,
-        digest: createHash("sha256").update(`data.dat\tnew\t${flag}\ndata.dat\told\t${oldHash}\n`).digest("hex"),
+        digest: createHash("sha256").update(`data.dat\tnew\t${flag}\ndata.dat\told\t${flag}\n`).digest("hex"),
+        hashDigest: createHash("sha256").update(`data.dat\tnew\t${flag}\ndata.dat\told\t${oldHash}\n`).digest("hex"),
         hashOnly: [{ path: "data.dat", side: "old" }],
       });
       installFakeRecense(env, head, [approvedReview(branch, head, diff)]);
@@ -457,7 +501,7 @@ test("approval quotes a printable, length-limited path when a binary or large si
         reason: `the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "${shown}" matches only when recense recorded a hash for each of its unshown sides`,
       });
       assert.deepEqual(reviewDiffDigest(repo, base, head), {
-        digest: fixtureReviewDiff(cwd, base, head).digest,
+        digest: fixtureReviewDiff(cwd, base, head).hashDigest,
         withoutContent: path,
         binaryOrLargeSides: new Set([`${path}\tnew`]),
       });
@@ -482,9 +526,11 @@ test("a binary PNG passes with matching bytes and is named first on a mismatch e
       ok: true,
       reviewId: item.id,
       revision: 1,
-      hashOnlyNewPaths: ["a.PNG", "c.png"],
+      hashOnlyNewPaths: [],
     });
-    installFakeRecense(env, head, [approvedReview(branch, head, { ...diff, digest: "0".repeat(64) })]);
+    installFakeRecense(env, head, [
+      approvedReview(branch, head, { ...diff, digest: "0".repeat(64), hashDigest: "0".repeat(64) }),
+    ]);
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
       ok: false,
       reason:
@@ -510,7 +556,7 @@ test("a binary picture that publish pairs with a renamed text path still cannot 
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
       ok: false,
       reason:
-        'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "old.gif" matches only when recense recorded a hash for each of its unshown sides',
+        'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "old.gif" matches only when recense recorded a hash for each of its unshown sides; update recense to one that reports hashDigest',
     });
     assert.deepEqual(reviewDiffDigest(repo, base, head), {
       digest: fixtureReviewDiff(cwd, base, head).digest,
@@ -555,6 +601,11 @@ test("approval rejects malformed JSON and a malformed row even after a valid app
           { files: 1 },
           { files: 1, digest: "A".repeat(64) },
           { files: 1, digest: "a".repeat(63) },
+          ...[false, "A".repeat(64), "a".repeat(63)].map((hashDigest) => ({
+            files: 1,
+            digest: "a".repeat(64),
+            hashDigest,
+          })),
           ...[
             null,
             {},
@@ -763,13 +814,16 @@ test("approval command checks HEAD or an explicit head in a linked worktree", as
     const wt = join(resolveRepo(main).worktreesDir, branch);
     gitIn(main, "worktree", "add", "-q", "-b", branch, wt);
     const launcher = join(main, "bin/wt");
+    commitFile(wt, "large.txt", "x".repeat(1_048_577));
     const head = commitFile(wt, "one.bin", "a\0b");
     const item = approvedReview(branch, head, fixtureReviewDiff(wt, "origin/main", head));
     installFakeRecense(env, head, [item]);
     assert.deepEqual(await runWt(launcher, ["approval"], { cwd: wt }), {
       code: 0,
       stdout: `approved ${head} review ${item.id} revision 1\n`,
-      stderr: 'bin/wt: approved without its bytes shown in recense: "one.bin"\n',
+      stderr:
+        'bin/wt: approved without its bytes shown in recense: "large.txt"\n' +
+        'bin/wt: approved without its bytes shown in recense: "one.bin"\n',
     });
     installFakeRecense(env, sha, []);
     assert.deepEqual(await runWt(launcher, ["approval", "--head", sha], { cwd: wt }), {

@@ -1070,7 +1070,11 @@ for (const override of ["refs/replace", "info/grafts"]) {
           assert.equal(gitIn(wt, "count-objects", "-v"), objects);
           assert.equal(gitIn(fx.main, "rev-parse", "main"), main);
         } else {
-          const wrong = approvedReview("feat-a", approved, { ...item.approved.diff, digest: "0".repeat(64) });
+          const wrong = approvedReview("feat-a", approved, {
+            ...item.approved.diff,
+            digest: "0".repeat(64),
+            hashDigest: "0".repeat(64),
+          });
           installFakeRecense(env, approved, [wrong]);
           assert.throws(invoke, {
             code: 1,
