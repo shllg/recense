@@ -381,12 +381,13 @@ export function Writeup({
           section.blocks.filter((block) => shown.has(block.id)).map((block) => [block.id, section] as const),
         ),
       );
+      const placeSearch = { rev: search.rev, tab: search.tab, doc: search.doc, view: search.view };
       const placeOptions = { phone, hasDiff: files.some((file) => file.role === "diff"), writtenTopics };
       const newsJump = (item: (typeof newsItems)[number]) => {
         if (!readOnly && item.thread !== undefined) {
           const thread = props.threads.find((thread) => thread.id === item.thread);
           if (thread && thread.state !== "resolved") {
-            const href = threadPlaceLink(props.reviewId, thread, search, placeOptions);
+            const href = threadPlaceLink(props.reviewId, thread, placeSearch, placeOptions);
             if (href) return { href, label: "Comment" };
           }
         }
@@ -575,7 +576,10 @@ export function Writeup({
     link,
     phone,
     readOnly,
-    search,
+    search.rev,
+    search.tab,
+    search.doc,
+    search.view,
     props.threads,
     props.reviewId,
     props.revision,
