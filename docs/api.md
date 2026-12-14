@@ -1528,6 +1528,24 @@ the produced character with either Shift state. Modified digits match the digit 
 browser supplies a key code. AltGraph prevents a Mod-digit match. The bridge ignores a message
 with extra or invalid fields in full.
 
+A plain primary click or tap on a highlighted quote posts
+`{ type: "recense:thread-click", threadId }`. Overlapping quotes select the shortest passage.
+A click outside the highlights posts a null id only while a thread is shown. Reading threads also
+works in a read-only review. The parent accepts only its current ready frame and thread ids from
+the latest `recense:highlight` it sent to that frame.
+
+The parent sends `{ type: "recense:show-thread", threadId, reveal }` with the open thread's id
+or null on close. A click leaves `reveal` false. Stepping between threads sets it to true to open
+enclosing details and bring the passage into view with the least scroll. The frame reports
+`{ type: "recense:thread-rect", threadId, rect }` for the shown thread, including after highlights
+change and at most once per animation frame on scroll, resize or a layout event. The rect encloses
+the passage's non-empty line boxes intersecting the frame viewport, or all its non-empty boxes
+when off screen. It is null when no box exists. Coordinates are integer CSS pixels relative to
+the frame viewport. Top and left range from −1,000,000 to 1,000,000 and width and height from
+0 to 1,000,000. The desktop popover waits for the open thread's first rect report. A null rect
+anchors it at the top of the visible frame area. The phone sheet opens immediately.
+All three messages and the rect accept only their specified fields.
+
 A selection proposes `{ type: "recense:anchor", quote, prefix, suffix }`. A touch, pen or
 keyboard paragraph pick proposes `{ type: "recense:pick", quote, prefix, suffix }` with the same
 normalized text and limits (2000 UTF-16 units for the quote, 32 on either side). Longer

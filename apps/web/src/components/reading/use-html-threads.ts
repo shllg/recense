@@ -1,0 +1,84 @@
+import type { FrameRect, ThreadView } from "@recense/contract";
+import { type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ParentToFrame } from "../../lib/frame-messages.ts";
+import { hasOpenOverlay } from "../../lib/shortcuts.ts";
+import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
+import { ReviewBlocked, useShortcut } from "../../lib/use-shortcut.tsx";
+
+export function useHtmlThreads({
+  root,
+  placed,
+  enabled,
+  post,
+  highlighted,
+}: {
+  root: RefObject<HTMLDivElement | null>;
+  placed: ThreadView[];
+  enabled: boolean;
+  post: (message: ParentToFrame) => void;
+  highlighted: RefObject<Set<string>>;
+}) {
+  const [shown, setShown] = useState<{ id: string; rect?: FrameRect | null } | null>(null);
+  const popover = useRef<HTMLDivElement>(null);
+  const blocked = useContext(ReviewBlocked);
+  const openId = shown?.id;
+  const ordered = placed.filter((thread) => thread.state !== "resolved" || thread.id === openId);
+  const index = ordered.findIndex((thread) => thread.id === openId);
+  const thread = ordered[index];
+  const open = useCallback(
+    (id: string, reveal: boolean) => {
+      if (!enabled || !highlighted.current.has(id)) return;
+      setShown((old) => (old?.id === id ? old : { id }));
+      post({ type: "recense:show-thread", threadId: id, reveal });
+    },
+    [enabled, highlighted, post],
+  );
+  const close = useCallback(
+    (restore = false) => {
+      if (restore) root.current?.focus({ preventScroll: true });
+      setShown(null);
+      post({ type: "recense:show-thread", threadId: null, reveal: false });
+    },
+    [post, root],
+  );
+  const reportRect = useCallback(
+    (id: string, rect: FrameRect | null) => {
+      if (highlighted.current.has(id)) setShown((old) => (old?.id === id ? { id, rect } : old));
+    },
+    [highlighted],
+  );
+  useLayoutEffect(() => {
+    if (openId && (!enabled || !thread)) close();
+  }, [openId, enabled, thread, close]);
+  const step = (direction: -1 | 1) => {
+    const next = index >= 0 ? ordered[index + direction] : direction === 1 ? ordered[0] : ordered.at(-1);
+    if (next) open(next.id, true);
+    return true;
+  };
+  const when = () => !!root.current && !root.current.closest("[hidden]") && root.current.getClientRects().length > 0;
+  useShortcut("thread.next", () => step(1), { enabled: enabled && ordered.length > 0, when });
+  useShortcut("thread.previous", () => step(-1), { enabled: enabled && ordered.length > 0, when });
+  useEffect(() => {
+    if (!openId || blocked) return;
+    const outside = (event: PointerEvent) => {
+      if (
+        !(event.target instanceof Element) ||
+        event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')
+      )
+        return;
+      close();
+    };
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || keyAlreadyHandled(event) || !popover.current || hasOpenOverlay()) return;
+      consumeEscape(event);
+      close(true);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", onEscape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", onEscape);
+    };
+  }, [openId, blocked, close]);
+  return { openId, thread, rect: shown?.rect, popover, index, total: ordered.length, step, open, close, reportRect };
+}

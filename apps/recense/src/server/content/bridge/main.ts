@@ -47,6 +47,8 @@ import {
 import { clearJump, clearSelection, highlight, jump, ranges } from "./selection.ts";
 import { theme } from "./theme.ts";
 
+import { postThreadRect, scheduleThreadRect, showThread, threadClick } from "./threads.ts";
+
 addLayoutFallback();
 const docs = new Set<string>();
 listen(window, "message", (event) => {
@@ -90,6 +92,7 @@ listen(window, "message", (event) => {
   else if (data.type === "recense:theme") theme(data);
   else if (data.type === "recense:jump") jump(data);
   else if (data.type === "recense:jump-clear" && Object.keys(data).length === 1) clearJump();
+  else if (data.type === "recense:show-thread") showThread(data);
   else if (data.type === "recense:goto") goTo(data);
   else if (data.type === "recense:repo") linkIssues(data);
   else if (data.type === "recense:docs" && Array.isArray(data.paths)) {
@@ -97,6 +100,7 @@ listen(window, "message", (event) => {
     for (const path of data.paths) if (typeof path === "string") docs.add(path);
   } else if (data.type === "recense:highlight" && Array.isArray(data.anchors)) {
     highlight(data.anchors);
+    postThreadRect();
     syncStop();
   } else if (data.type === "recense:clear-selection" && Object.keys(data).length === 1) {
     hideQuietLabel();
@@ -114,6 +118,7 @@ listen(window, "message", (event) => {
   }
 });
 listenForPicks();
+listen(document, "click", threadClick);
 listen(document, "mouseup", captureSelection);
 for (const type of ["pointerdown", "pointerover", "pointerout", "pointerup"] as const)
   listen(document, type, onChangePointer, { capture: true, passive: true });
@@ -238,6 +243,8 @@ listen(
   true,
 );
 listen(window, "scroll", onScroll, { passive: true });
+listen(window, "scroll", scheduleThreadRect, { passive: true });
+listen(window, "resize", scheduleThreadRect, { passive: true });
 listen(window, "resize", schedulePosition, { passive: true });
 listen(
   document,
@@ -245,13 +252,23 @@ listen(
   (event) => {
     onScroll();
     onChangeScroll(event);
+    scheduleThreadRect();
   },
   { capture: true, passive: true },
 );
 for (const type of ["wheel", "touchmove", "keydown", "pointerdown", "touchend", "pointerup"] as const)
   listen(document, type, schedulePosition, { capture: true, passive: true });
-for (const type of ["toggle", "transitionend", "transitioncancel", "animationend", "animationcancel", "load"] as const)
+for (const type of [
+  "toggle",
+  "transitionend",
+  "transitioncancel",
+  "animationend",
+  "animationcancel",
+  "load",
+] as const) {
   listen(document, type, onChangeLayout, true);
+  listen(document, type, scheduleThreadRect, true);
+}
 listen(matchMedia.call(window, "(prefers-color-scheme: dark)"), "change", checkDiagramModes);
 const onDiagramMotionEnd = (event: Event) => {
   const target = read(window.Event.prototype, "target", event);

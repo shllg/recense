@@ -3,6 +3,7 @@ import {
   DocHeading,
   FilePath,
   FileView,
+  FrameRect,
   HtmlDocChanges,
   HtmlDocPosition,
   HtmlSpanTarget,
@@ -119,6 +120,8 @@ export const FrameToParent = span
   .or(empty.extend({ type: literal("recense:ambiguous") }))
   .or(empty.extend({ type: literal("recense:unpick") }))
   .or(empty.extend({ type: literal("recense:comment") }))
+  .or(empty.extend({ type: literal("recense:thread-click"), threadId: threadId.nullable() }))
+  .or(empty.extend({ type: literal("recense:thread-rect"), threadId, rect: FrameRect.nullable() }))
   .or(empty.extend({ type: literal("recense:ready") }))
   .or(empty.extend({ type: literal("recense:jumped"), found: modifier }))
   .or(empty.extend({ type: literal("recense:deselect") }))
@@ -171,6 +174,7 @@ export const ParentToFrame = empty
       tokens: ThemeValid.shape.tokens,
     }),
   )
+  .or(empty.extend({ type: literal("recense:show-thread"), threadId: threadId.nullable(), reveal: modifier }))
   .or(empty.extend({ type: literal("recense:scroll"), threadId }))
   .or(
     empty.extend({

@@ -987,6 +987,9 @@
     min-height: 0;
     overflow: hidden;
   }
+  .em-html-frame {
+    overflow: clip;
+  }
   .em-html-doc,
   .em-html-frame {
     display: flex;

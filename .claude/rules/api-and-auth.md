@@ -56,4 +56,8 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
   hash to every session; every other hash keeps the owner-filtered lookup.
 - Serve stored content with a server-chosen `Content-Type` and `X-Content-Type-Options: nosniff`.
 - Errors use one shape: `{"error":{"code","message"}}`. No stack traces and no other owner's ids.
+- Thread frame messages (`content-isolation.md` has no room): `recense:thread-click` carries a
+  thread id or `null`, and the app opens only an id it sent that frame in its latest
+  `recense:highlight`. `recense:show-thread` names the open thread or none; the bridge answers only
+  with `recense:thread-rect`, that passage's box in integers within `FRAME_LIMITS.rectPx`.
 - Every change here needs `recense-security-reviewer`.
