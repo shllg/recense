@@ -11,8 +11,10 @@ import { test, type TestContext } from "node:test";
 import { changedPaths, harnessFiles, isProductPath, mergeBase, runScope, selectHarness, withCompileCache, workerCount } from "./harness.ts";
 
 function cacheFixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "recense-harness-test-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const outer = mkdtempSync(join(tmpdir(), "recense-harness-test-"));
+  t.after(() => rmSync(outer, { recursive: true, force: true }));
+  const root = join(outer, "root");
+  mkdirSync(root, { mode: 0o700 });
   assert(process.getuid);
   const uid = process.getuid();
   return { root, uid, parent: join(root, `recense-harness-${uid}`) };
@@ -86,13 +88,26 @@ test("the harness warns and runs when it cannot list the compile cache parent", 
   }
 });
 
-test("the harness refuses a shared writable temp folder without the sticky bit", (t) => {
-  const { root, parent } = cacheFixture(t);
+function assertCacheFallback(t: TestContext, root: string, uid: number, reason: string) {
+  const warning = t.mock.method(console, "error", () => {});
+  const env = { PATH: "test-path", NODE_COMPILE_CACHE: "parent-cache" };
+  const run = t.mock.fn((childEnv: NodeJS.ProcessEnv) => {
+    assert.deepEqual(childEnv, { PATH: env.PATH });
+    return 17;
+  });
+  assert.equal(withCompileCache(run, env, { root, uid }), 17);
+  assert.equal(run.mock.callCount(), 1);
+  assert.equal(env.NODE_COMPILE_CACHE, "parent-cache");
+  assert.deepEqual(warning.mock.calls.map((call) => call.arguments), [
+    [`harness: running without a compile cache: ${reason}`],
+  ]);
+}
+
+test("the harness runs without a cache in a shared writable temp folder without the sticky bit", (t) => {
+  const { root, uid, parent } = cacheFixture(t);
   chmodSync(root, 0o777);
   try {
-    assert.throws(() => withCompileCache(() => assert.fail("ran with an unsafe temp folder"), undefined, { root }), {
-      message: `${root} is writable by its group or by others without the sticky bit`,
-    });
+    assertCacheFallback(t, root, uid, `${root} is writable by its group or by others without the sticky bit`);
     assert(!existsSync(parent));
   } finally {
     chmodSync(root, 0o700);
@@ -115,45 +130,48 @@ test("the harness accepts a shared writable temp folder with the sticky bit", (t
   }
 });
 
-function assertParentRefused(root: string, uid: number, reason: RegExp) {
-  assert.throws(() => withCompileCache(() => assert.fail("ran with an unsafe parent"), undefined, { root, uid }), (error) => {
-    assert(error instanceof Error);
-    assert(error.message.includes(join(root, `recense-harness-${uid}`)));
-    assert.match(error.message, reason);
-    return true;
-  });
-}
-
-test("the harness refuses a symbolic link as the compile cache parent", (t) => {
+test("the harness runs without a cache when the parent is a symbolic link", (t) => {
   const { root, uid, parent } = cacheFixture(t);
   const target = join(root, "target");
   mkdirSync(target, { mode: 0o700 });
   symlinkSync(target, parent);
-  assertParentRefused(root, uid, /symbolic link/);
+  assertCacheFallback(t, root, uid, `${parent} is a symbolic link`);
   assert(lstatSync(parent).isSymbolicLink());
   assert.deepEqual(readdirSync(target), []);
 });
 
-test("the harness refuses a regular file as the compile cache parent", (t) => {
+test("the harness runs without a cache when the parent is a regular file", (t) => {
   const { root, uid, parent } = cacheFixture(t);
   writeFileSync(parent, "contents");
-  assertParentRefused(root, uid, /not a directory/);
+  assertCacheFallback(t, root, uid, `${parent} is not a directory`);
   assert.equal(readFileSync(parent, "utf8"), "contents");
 });
 
-test("the harness refuses a writable compile cache parent and preserves its mode", (t) => {
+test("the harness runs without a cache when the parent is writable and preserves its mode", (t) => {
   const { root, uid, parent } = cacheFixture(t);
   mkdirSync(parent);
   chmodSync(parent, 0o777);
-  assertParentRefused(root, uid, /writable by its group or by others/);
+  assertCacheFallback(t, root, uid, `${parent} is writable by its group or by others`);
   assert.deepEqual(readdirSync(parent), []);
   assert.equal(lstatSync(parent).mode & 0o777, 0o777);
 });
 
-test("the harness refuses a compile cache parent owned by a different uid", (t) => {
+test("the harness runs without a cache when the parent belongs to a different uid", (t) => {
   const { root, uid } = cacheFixture(t);
-  assertParentRefused(root, uid + 1, /owned by uid/);
-  assert.deepEqual(readdirSync(join(root, `recense-harness-${uid + 1}`)), []);
+  const parent = join(root, `recense-harness-${uid + 1}`);
+  mkdirSync(parent, { mode: 0o700 });
+  assertCacheFallback(t, root, uid + 1, `${parent} is owned by uid ${uid}, expected uid ${uid + 1}`);
+  assert.deepEqual(readdirSync(parent), []);
+});
+
+test("the harness propagates a callback error once when running without a cache", (t) => {
+  const { root, parent } = cacheFixture(t);
+  writeFileSync(parent, "contents");
+  t.mock.method(console, "error", () => {});
+  const failure = new Error("spawn failed");
+  const run = t.mock.fn(() => { throw failure; });
+  assert.throws(() => withCompileCache(run, {}, { root }), (error) => error === failure);
+  assert.equal(run.mock.callCount(), 1);
 });
 
 test("a later run removes killed and interrupted caches while preserving a running cache", { timeout: 60_000 }, async (t) => {

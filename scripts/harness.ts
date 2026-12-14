@@ -173,18 +173,29 @@ function removeLeftoverCaches(parent: string, scope: string, alive: (pid: number
   }
 }
 
-// The private parent lets a later run remove what an interrupted or killed run left.
-// No other user can take a freed name while a worker still has the path.
+// The private parent lets later runs clean up after interrupted or killed runs. In a root-owned sticky temp
+// folder or one private to this user, other users cannot replace the parent or take a freed name in it.
+// We check only the temp folder's mode. If cache setup fails, the run only loses speed.
 export function withCompileCache<T>(
   run: (env: NodeJS.ProcessEnv) => T,
   env: NodeJS.ProcessEnv = process.env,
   options: { root?: string; uid?: number; scope?: string | undefined; alive?: (pid: number) => boolean } = {},
 ): T {
-  if (!process.getuid) throw new Error("the compile cache needs a POSIX system");
-  const parent = compileCacheParent(options.root ?? tmpdir(), options.uid ?? process.getuid());
-  const scope = "scope" in options ? options.scope : runScope();
-  if (scope !== undefined) removeLeftoverCaches(parent, scope, options.alive ?? processAlive);
-  const cache = mkdtempSync(join(parent, `${scope ?? "unknown"}-${process.pid}-`));
+  let cache: string | undefined;
+  try {
+    if (!process.getuid) throw new Error("the compile cache needs a POSIX system");
+    const parent = compileCacheParent(options.root ?? tmpdir(), options.uid ?? process.getuid());
+    const scope = "scope" in options ? options.scope : runScope();
+    cache = mkdtempSync(join(parent, `${scope ?? "unknown"}-${process.pid}-`));
+    if (scope !== undefined) removeLeftoverCaches(parent, scope, options.alive ?? processAlive);
+  } catch (error) {
+    if (cache !== undefined) rmSync(cache, { recursive: true, force: true });
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`harness: running without a compile cache: ${message.replace(/[\r\n]+/g, " ")}`);
+    const uncachedEnv = { ...env };
+    delete uncachedEnv.NODE_COMPILE_CACHE;
+    return run(uncachedEnv);
+  }
   try {
     return run({ ...env, NODE_COMPILE_CACHE: cache });
   } finally {
