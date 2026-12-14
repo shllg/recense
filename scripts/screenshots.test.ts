@@ -838,7 +838,7 @@ test("a diagram is ready only when its final SVG is present and the staging div 
   assert.equal(drawn(null), false);
 });
 
-test("a light twin settles between dark shots on the same page", async () => {
+test("a light twin settles between dark shots on the same page", async (t) => {
   const events: string[] = [];
   let scheme = "dark";
   let moving = false;
@@ -882,19 +882,49 @@ test("a light twin settles between dark shots on the same page", async () => {
     return evaluated(0);
   });
   const page = new Page(fake.browser, "review");
+  t.mock.method(page, "settleWorkers", async () => { events.push("wait for workers"); });
   const shots: Record<string, Buffer> = {};
   await captureView(page, "review-desktop", shots);
   await captureView(page, "send-desktop", shots);
   assert(fake.sent.every(({ sessionId }) => sessionId === "review"));
   assert.deepEqual(events, [
-    "shot 1 dark", "switch light", "match light", "motion pending", "motion settled", "page settled",
-    "shot 2 light", "switch dark", "match dark", "motion pending", "motion settled", "page settled", "shot 3 dark",
+    "wait for workers", "page settled", "shot 1 dark",
+    "switch light", "match light", "motion pending", "motion settled", "wait for workers", "page settled", "shot 2 light",
+    "switch dark", "match dark", "motion pending", "motion settled", "wait for workers", "page settled",
+    "wait for workers", "page settled", "shot 3 dark",
   ]);
   assert.deepEqual(shots, {
     "review-desktop.png": Buffer.from("shot 1 dark"),
     "review-desktop-light.png": Buffer.from("shot 2 light"),
     "send-desktop.png": Buffer.from("shot 3 dark"),
   });
+});
+
+test("the dark shot waits for an open diff worker request", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+  const dark = Buffer.from("dark");
+  const fake = fakeChromium((method, params) => {
+    if (method === "Page.captureScreenshot") return { result: { data: dark.toString("base64") } };
+    if (method === "Runtime.evaluate" && String(params.expression).includes("document.fonts.ready"))
+      return { result: { result: { value: true } } };
+  });
+  fake.emit("Target.attachedToTarget", {
+    sessionId: "worker", targetInfo: { targetId: "worker-target", type: "worker", url: `${origin}/worker.js` },
+    waitingForDebugger: true,
+  });
+  await fake.browser.idle();
+  fake.emit("Network.requestWillBeSent", {
+    requestId: "grammar", type: "Script", request: { url: `${origin}/grammar.js` },
+  }, "worker");
+
+  const shots: Record<string, Buffer> = {};
+  const capture = captureView(new Page(fake.browser, "page"), "send-desktop", shots);
+  await advanceBrowserClock(t, fake, 1_100);
+  assert(!fake.sent.some(({ method }) => method === "Page.captureScreenshot"));
+  fake.emit("Network.loadingFinished", { requestId: "grammar" }, "worker");
+  await advanceBrowserClock(t, fake, 1_000);
+  await capture;
+  assert.deepEqual(shots, { "send-desktop.png": dark });
 });
 
 test("a stored theme prevents the light twin from taking a shot", async () => {
