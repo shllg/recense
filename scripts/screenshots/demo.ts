@@ -426,5 +426,5 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
     async () => (await api(desktop, "GET", `/api/v1/reviews/${reviewId}`)).agentWaiting === true,
     { ended: () => secondWaitEnded },
   );
-  return { browser, desktop, reviewId, reviewUrl, planPath, addMachines };
+  return { browser, desktop, reviewId, reviewUrl, planPath: MAIN_PLAN_PATH, addMachines };
 }
