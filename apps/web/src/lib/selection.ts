@@ -22,8 +22,19 @@ export function selectionToAnchor(
       "[data-block-id], [data-topic-slug][data-topic-part]",
     );
   const first = blockAt(range.startContainer);
-  const last = blockAt(range.endContainer);
-  if (!first || !last || !root.contains(first) || !root.contains(last)) return { error: "empty" };
+  if (!first || !root.contains(first)) return { error: "empty" };
+  let effective = range;
+  if (!first.contains(range.endContainer)) {
+    // Chromium ends a triple-click selection at the start of the element after the paragraph.
+    const tail = range.cloneRange();
+    tail.setStart(first, first.childNodes.length);
+    if (!normalizeText(tail.toString())) {
+      effective = range.cloneRange();
+      effective.setEnd(first, first.childNodes.length);
+    }
+  }
+  const last = blockAt(effective.endContainer);
+  if (!last || !root.contains(last)) return { error: "empty" };
   if (first !== last) return { error: "cross-block" };
   const id = first.dataset.blockId;
   const slug = first.dataset.topicSlug;
@@ -33,12 +44,12 @@ export function selectionToAnchor(
   if ((!id && !topicPart) || text === undefined) return { error: "empty" };
   if (id && (first.dataset.blockKind === "diagram" || first.dataset.blockKind === "chart"))
     return normalizeText(text) ? blockAnchor({ id, text }) : { error: "empty" };
-  const quote = normalizeText(range.toString());
+  const quote = normalizeText(effective.toString());
   if (quote.length > LIMITS.quoteChars) return { error: "too-long" };
   if (quote.length === 0 || !quote.isWellFormed()) return { error: "empty" };
-  const through = range.cloneRange();
+  const through = effective.cloneRange();
   through.selectNodeContents(first);
-  through.setEnd(range.endContainer, range.endOffset);
+  through.setEnd(effective.endContainer, effective.endOffset);
   const end = normalizeText(through.toString()).length;
   const start = end - quote.length;
   if (start < 0 || normalizeText(text).slice(start, end) !== quote) return { error: "empty" };

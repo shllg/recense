@@ -68,6 +68,38 @@ test("rejects empty, outside and cross-block selections", () => {
   expect(selectionToAnchor(select(first, 2, first, 2), container)).toEqual({ error: "empty" });
   expect(selectionToAnchor(select(first, 2, first, 5), document.createElement("div"))).toEqual({ error: "empty" });
 });
+test("anchors a paragraph selection that ends at the start of the following element", () => {
+  const second = { ...block, id: "overview-87654321", text: "blue plant", html: "<p>blue plant</p>" };
+  const { container } = render(
+    <>
+      <BlockView block={block} />
+      {"\n"}
+      <BlockView block={second} />
+      <h3>Next section</h3>
+    </>,
+  );
+  const paragraphs = container.querySelectorAll("p");
+  const firstText = required(paragraphs[0]?.firstChild);
+  const next = required(paragraphs[1]);
+  const nextText = required(next.firstChild);
+  const heading = required(container.querySelector("h3"));
+  const selection = select(firstText, 0, next, 0);
+  expect(selectionToAnchor(selection, container)).toEqual({
+    blockId: block.id,
+    quote: "red seed then blue seed Café 🪴",
+    prefix: "",
+    suffix: "",
+  });
+  expect(selection.getRangeAt(0).endContainer).toBe(next);
+  expect(selectionToAnchor(select(nextText, 0, heading, 0), container)).toEqual({
+    blockId: second.id,
+    quote: second.text,
+    prefix: "",
+    suffix: "",
+  });
+  expect(selectionToAnchor(select(firstText, 0, nextText, 2), container)).toEqual({ error: "cross-block" });
+  expect(selectionToAnchor(select(firstText, 0, heading, 0), container)).toEqual({ error: "empty" });
+});
 test("diagram selections target its whole normalized block, capped at a code-point boundary", () => {
   const text = `graph TD\n A --> B\n${"x".repeat(1983)}🪴`;
   const diagram: RenderedBlock = { ...block, kind: "diagram", text, source: text, html: "" };

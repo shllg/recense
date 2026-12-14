@@ -80,15 +80,17 @@ function touchReader(groups: ReaderGroup[] = [{ key: "overview", blocks: [block,
   };
   const settle = (ms = 250) => act(() => void vi.advanceTimersByTime(ms));
   const changed = () => document.dispatchEvent(new Event("selectionchange"));
-  const mouseCollapse = (element: HTMLElement) => {
-    fireEvent.pointerDown(element, { pointerType: "mouse" });
-    fireEvent.mouseDown(element);
-    required(window.getSelection()).collapse(element, 0);
+  const mousePress = (element: HTMLElement, updateSelection: () => void, detail = 0) => {
+    fireEvent.pointerDown(element, { pointerType: "mouse", button: 0, detail });
+    fireEvent.mouseDown(element, { detail });
+    updateSelection();
     changed();
     settle(120);
     fireEvent.pointerUp(element, { pointerType: "mouse" });
-    fireEvent.mouseUp(element);
+    fireEvent.mouseUp(element, { detail });
   };
+  const mouseCollapse = (element: HTMLElement) =>
+    mousePress(element, () => required(window.getSelection()).collapse(element, 0));
   // A touch selection: no mouse events, only selectionchange, then the debounce.
   const reveal = () => {
     const selection = select(text, 1, 3);
@@ -96,7 +98,7 @@ function touchReader(groups: ReaderGroup[] = [{ key: "overview", blocks: [block,
     settle();
     return { selection, prompt: screen.getByRole("button", promptName) };
   };
-  return { ...view, paragraphs, text, select, settle, changed, reveal, mouseCollapse };
+  return { ...view, paragraphs, text, select, settle, changed, reveal, mousePress, mouseCollapse };
 }
 test("a touch selection shows the comment prompt from selectionchange alone", () => {
   const { select, text, changed, settle } = touchReader();
@@ -156,6 +158,49 @@ test.each([
   reveal();
   mouseCollapse(getByTestId("outside"));
   expect(screen.queryByRole("button", promptName)).toBeNull();
+});
+
+test.each([
+  { name: "writeup", path: undefined },
+  { name: "Markdown doc", path: "docs/plan.md" },
+])("a triple-click in the $name lets the reviewer comment on the whole paragraph", async ({ path }) => {
+  const first = { ...block, text: "red seed grows", html: "<p>red seed grows</p>" };
+  const next = { ...second, text: "blue plant", html: "<p>blue plant</p>" };
+  const { paragraphs, text, select, settle, mousePress } = touchReader([
+    { key: "overview", path, blocks: [first, next] },
+  ]);
+  const paragraph = required(paragraphs[0]);
+  const click = (detail: number, updateSelection: () => void) => {
+    mousePress(paragraph, updateSelection, detail);
+    fireEvent.click(paragraph, { detail });
+  };
+  const actions = () => within(screen.getByRole("region", { name: "Comment actions" }));
+
+  click(1, () => required(window.getSelection()).collapse(text, 5));
+  settle(60);
+  click(2, () => select(text, 4, 8));
+  fireEvent.dblClick(paragraph, { detail: 2 });
+  expect(within(actions().getByRole("status")).getByText("seed")).toBeTruthy();
+  expect(actions().getByRole("button", promptName)).toBeTruthy();
+  settle(60);
+  click(3, () => select(text, 0, 0, required(paragraphs[1])));
+  settle(250);
+  expect(within(actions().getByRole("status")).getByText(first.text)).toBeTruthy();
+  fireEvent.click(actions().getByRole("button", promptName));
+
+  vi.useRealTimers();
+  fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Review this paragraph" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  const request = fetchMock.mock.calls[0]?.[1];
+  expect(request.method).toBe("POST");
+  expect(JSON.parse(request.body).target).toEqual({
+    ...(path ? { kind: "doc-span", path } : { kind: "writeup-span" }),
+    blockId: first.id,
+    quote: first.text,
+    prefix: "",
+    suffix: "",
+  });
 });
 
 function selectOutsideClosedFold(fold: string) {
