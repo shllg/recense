@@ -370,31 +370,55 @@ test("a rename to a binary file cannot justify hiding the text at the old path",
     });
   }));
 
+for (const [flag, oldBytes] of [
+  ["binary", "old\0data"],
+  ["oversized", "x".repeat(1_048_577)],
+] as const) {
+  test(`approval refuses a ${flag} file whose new side is unshown text of exactly 1 MiB`, () =>
+    scenario((env, repo) => {
+      const cwd = repo.mainRoot;
+      const base = commitFile(cwd, "data.dat", oldBytes);
+      gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+      const head = commitFile(cwd, "data.dat", "x".repeat(1_048_576));
+      const diff = fixtureReviewDiff(cwd, base, head);
+      const oldHash = createHash("sha256").update(oldBytes).digest("hex");
+      assert.deepEqual(diff, {
+        files: 1,
+        digest: createHash("sha256").update(`data.dat\tnew\t${flag}\ndata.dat\told\t${oldHash}\n`).digest("hex"),
+        hashOnly: [{ path: "data.dat", side: "old" }],
+      });
+      installFakeRecense(env, head, [approvedReview(branch, head, diff)]);
+      assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+        ok: false,
+        reason:
+          'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "data.dat" matches only when recense recorded a hash for each of its unshown sides',
+      });
+    }));
+}
+
 test("approval accepts both hashes for text growing past 1 MiB at the same path and refuses hidden new text", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;
-    commitFile(cwd, "data.dat", "old\0data");
     const base = commitFile(cwd, "large.txt", "short text");
     gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
-    writeFileSync(join(cwd, "data.dat"), "x".repeat(1_048_576));
+    writeFileSync(join(cwd, "small.txt"), "x".repeat(1_048_576));
     writeFileSync(join(cwd, "large.txt"), "x".repeat(1_048_577));
     gitIn(cwd, "add", "-A");
     gitIn(cwd, "commit", "-qm", "change both files");
     const head = gitIn(cwd, "rev-parse", "HEAD");
     const diff = fixtureReviewDiff(cwd, base, head);
     assert.deepEqual(diff.hashOnly, [
-      { path: "data.dat", side: "old" },
       { path: "large.txt", side: "new" },
       { path: "large.txt", side: "old" },
     ]);
     const valid = approvedReview(branch, head, diff);
-    const hiddenText = { ...diff, hashOnly: [...diff.hashOnly, { path: "data.dat", side: "new" as const }] };
+    const hiddenText = { ...diff, hashOnly: [...diff.hashOnly, { path: "small.txt", side: "new" as const }] };
     const invalid = { ...approvedReview(branch, head, hiddenText), id: anotherId };
     installFakeRecense(env, head, [invalid]);
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
       ok: false,
       reason:
-        'the approved revision shows "data.dat" without its bytes, but its new side in this commit is text of at most 1 MiB',
+        'the approved revision shows "small.txt" without its bytes, but its new side in this commit is text of at most 1 MiB',
     });
     installFakeRecense(env, head, [invalid, valid]);
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
@@ -430,7 +454,7 @@ test("approval quotes a printable, length-limited path when a binary or large si
       installFakeRecense(env, head, [approvedReview(branch, head, diff)]);
       assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
         ok: false,
-        reason: `the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "${shown}" matches only when recense recorded its hash`,
+        reason: `the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "${shown}" matches only when recense recorded a hash for each of its unshown sides`,
       });
       assert.deepEqual(reviewDiffDigest(repo, base, head), {
         digest: fixtureReviewDiff(cwd, base, head).digest,
@@ -464,7 +488,7 @@ test("a binary PNG passes with matching bytes and is named first on a mismatch e
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
       ok: false,
       reason:
-        'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "a.PNG" matches only when recense recorded its hash',
+        'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "a.PNG" matches only when recense recorded a hash for each of its unshown sides',
     });
   }));
 
@@ -486,7 +510,7 @@ test("a binary picture that publish pairs with a renamed text path still cannot 
     assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
       ok: false,
       reason:
-        'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "old.gif" matches only when recense recorded its hash',
+        'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "old.gif" matches only when recense recorded a hash for each of its unshown sides',
     });
     assert.deepEqual(reviewDiffDigest(repo, base, head), {
       digest: fixtureReviewDiff(cwd, base, head).digest,

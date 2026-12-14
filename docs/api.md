@@ -2046,6 +2046,8 @@ Recense cannot verify bytes it did not store. Before trusting a digest match, a 
 check each `hashOnly` entry against its own copy. A `new` side must contain a NUL in its
 first 8000 bytes or exceed `diffSideBytes` (1 MiB). An `old` side passes if it meets either
 condition or if the `new` side at the same path does.
+When the old side is binary or exceeds `diffSideBytes` and the new side is text of at most
+1 MiB, the digest cannot match because publish hides the new text and records no hash for it.
 
 To compute the expected digest from a commit, use the SHA-256 of each side's bytes as its value.
 Enumerate the sides with `git diff-tree -r -z --no-renames <base> <head>`. A rename contributes
@@ -2484,6 +2486,8 @@ Only flagged diff files carry non-null `oldHash` or `newHash`. Each is the lower
 of that side's bytes. Within the read caps, publish records the old side's hash whenever a
 flagged file has an old side. It records the new side's hash only if that side contains a NUL
 in its first 8000 bytes or exceeds `diffSideBytes`. A worktree side over `diffSideBytes` has no side hash.
+If the old side is binary or exceeds `diffSideBytes`, publish hides a new text side of at most
+1 MiB and records no hash for it, so the file cannot match the commit.
 For an oversized git side, publish can read up to `assetBytes` per object and `revisionBytes`
 per revision solely for hashing. These reads do not count toward uploads. A side beyond a cap
 has a null hash. Older clients may omit both fields.

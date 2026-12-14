@@ -327,11 +327,11 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string) {
     const [oldMode, newMode, oldOid, newOid] = (records[i] ?? "").slice(1).split(" ");
     const path = records[i + 1];
     if (!oldOid || !newOid || !path) throw new Error("missing fixture side");
-    // A flagged new side also puts its old side in hashOnly, including old text.
-    let flagged = false;
+    const sides: { side: FixtureSide["side"]; hash: string; binaryOrLarge: boolean }[] = [];
+    let fileFlag: "binary" | "oversized" | null = null;
     for (const [side, mode, oid] of [
-      ["new", newMode, newOid],
       ["old", oldMode, oldOid],
+      ["new", newMode, newOid],
     ] as const) {
       if (mode === "000000") continue;
       let bytes: Buffer;
@@ -342,8 +342,14 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string) {
         bytes = blob.stdout;
       }
       const hash = createHash("sha256").update(bytes).digest("hex");
-      flagged ||= bytes.length > 1_048_576 || bytes.subarray(0, 8000).includes(0);
-      lines.push({ bytes: Buffer.from(`${path}\t${side}\t${hash}\n`), hashOnly: flagged ? { path, side } : null });
+      const flag = bytes.length > 1_048_576 ? "oversized" : bytes.subarray(0, 8000).includes(0) ? "binary" : null;
+      fileFlag ??= flag;
+      sides.push({ side, hash, binaryOrLarge: flag !== null });
+    }
+    for (const { side, hash, binaryOrLarge } of sides) {
+      const hashOnly = fileFlag !== null && (side === "old" || binaryOrLarge);
+      const value = hashOnly ? hash : (fileFlag ?? hash);
+      lines.push({ bytes: Buffer.from(`${path}\t${side}\t${value}\n`), hashOnly: hashOnly ? { path, side } : null });
     }
   }
   lines.sort((a, b) => Buffer.compare(a.bytes, b.bytes));

@@ -403,7 +403,7 @@ export function readApproval(repo: Repo, branch: string, sha: string, onto: Onto
   if (expected.withoutContent !== null)
     return {
       ok: false,
-      reason: `the approved revision shows a different diff than this commit has against ${onto}; a binary or large file such as ${quotedPath(expected.withoutContent)} matches only when recense recorded its hash`,
+      reason: `the approved revision shows a different diff than this commit has against ${onto}; a binary or large file such as ${quotedPath(expected.withoutContent)} matches only when recense recorded a hash for each of its unshown sides`,
     };
   return { ok: false, reason: `the approved revision shows a different diff than this commit has against ${onto}` };
 }
