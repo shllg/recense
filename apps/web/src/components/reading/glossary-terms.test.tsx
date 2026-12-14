@@ -73,6 +73,8 @@ const over = (element: Element, relatedTarget: Element | null = null, pointerTyp
 const out = (element: Element, relatedTarget: Element | null = null) =>
   fireEvent.pointerOut(element, { pointerType: "mouse", relatedTarget });
 
+const fixtureTerms = [{ term: "Budget", definition: "Attempts.", blockId: "glossary-12345678" }];
+
 function TermFixture({ terms, label = "Budget" }: { terms?: RenderedWriteup["terms"]; label?: string }) {
   const root = useRef<HTMLDivElement>(null);
   return (
@@ -513,6 +515,44 @@ test("focus can move from an open term to another term and open it after the del
   expect(screen.queryByRole("dialog")).toBeNull();
   advance(1);
   expect(screen.getByRole("dialog", { name: "Retry" })).toBeTruthy();
+});
+
+test("keeps the mark decorated without walking an unchanged root again", () => {
+  const query = vi.spyOn(Element.prototype, "querySelectorAll");
+  const termWalks = () => query.mock.calls.filter(([selector]) => selector.includes("recense-term"));
+  const view = render(<TermFixture terms={fixtureTerms} />);
+  expect(termWalks()).toHaveLength(1);
+  const mark = screen.getByText("Budget");
+  for (let i = 0; i < 3; i++) {
+    view.rerender(<TermFixture terms={fixtureTerms} />);
+    expect(mark.tabIndex).toBe(0);
+    expect(mark.getAttribute("role")).toBe("button");
+  }
+  expect(termWalks()).toHaveLength(1);
+});
+
+test("decorates a mark added between renders and opens its card on click", async () => {
+  const view = render(<TermFixture terms={fixtureTerms} />);
+  const block = view.container.querySelector('[data-block-id^="overview-"]');
+  if (!block) throw new Error("Missing overview block");
+  const mark = document.createElement("span");
+  mark.className = "recense-term";
+  mark.dataset.recenseTerm = "0";
+  mark.textContent = "Allowance";
+  block.append(mark);
+  // Let the observer receive the mutation before React starts its next commit.
+  await Promise.resolve();
+  view.rerender(<TermFixture terms={fixtureTerms} />);
+  expect(mark.tabIndex).toBe(0);
+  fireEvent.click(mark);
+  expect(mark.getAttribute("aria-controls")).toBe(screen.getByRole("dialog", { name: "Budget" }).id);
+});
+
+test("disconnects the mark observer on unmount", () => {
+  const { unmount } = render(<TermFixture terms={fixtureTerms} />);
+  const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+  unmount();
+  expect(disconnect).toHaveBeenCalled();
 });
 
 test("ignores invalid marks and decorates replacement HTML, then cleans up when terms disappear", () => {

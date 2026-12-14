@@ -30,6 +30,41 @@ const ATTRIBUTES = {
   link: ["aria-haspopup", "aria-expanded", "aria-controls"],
 } as const;
 
+type CandidateCache = {
+  root: HTMLElement;
+  selector: string;
+  elements: Element[];
+  stale: boolean;
+  observer: MutationObserver;
+};
+
+// Candidates sit in server HTML that changes only by adding or removing nodes, so child-list
+// mutations tell us when to walk again. In Chromium the walk took about 1.4 ms of 1.75 ms per
+// render for 50 marks in a 1 MiB doc (see doc-glossary-terms.bench.test.ts). takeRecords covers
+// the current commit's mutations before the observer callback runs.
+function candidateElements(cache: RefObject<CandidateCache | null>, root: HTMLElement, selector: string) {
+  if (cache.current?.root !== root || cache.current.selector !== selector) {
+    cache.current?.observer.disconnect();
+    const entry: CandidateCache = {
+      root,
+      selector,
+      elements: [],
+      stale: true,
+      observer: new MutationObserver(() => {
+        entry.stale = true;
+      }),
+    };
+    entry.observer.observe(root, { childList: true, subtree: true });
+    cache.current = entry;
+  }
+  const entry = cache.current;
+  if (entry.observer.takeRecords().length > 0 || entry.stale) {
+    entry.elements = [...root.querySelectorAll(selector)];
+    entry.stale = false;
+  }
+  return entry.elements;
+}
+
 const pointerTypeOf = (event: MouseEvent, lastDown: string) => {
   const own = (event as Partial<PointerEvent>).pointerType;
   return typeof own === "string" && own !== "" ? own : lastDown;
@@ -66,6 +101,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
   const lastDown = useRef("");
   const opening = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const candidates = useRef<CandidateCache | null>(null);
   const [open, setOpen] = useState<HoverTarget | null>(null);
 
   useLayoutEffect(() => {
@@ -74,6 +110,8 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       leaveTracker();
       clearTimeout(opening.current);
       clearTimeout(closing.current);
+      candidates.current?.observer.disconnect();
+      candidates.current = null;
     };
   }, []);
 
@@ -206,7 +244,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       panel.style.top = `${top}px`;
     };
     const decorated: HTMLElement[] = [];
-    for (const candidate of element.querySelectorAll(selector)) {
+    for (const candidate of candidateElements(candidates, element, selector)) {
       const valid = find(candidate);
       if (!valid) continue;
       const expanded = valid.element === open?.element;
