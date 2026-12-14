@@ -1,4 +1,5 @@
 export const FRAME_LIMITS = {
+  rectPx: 1_000_000,
   quoteChars: 2000,
   prefixSuffixChars: 32,
   commentHintChars: 200,

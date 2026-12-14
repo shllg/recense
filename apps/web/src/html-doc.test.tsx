@@ -2004,3 +2004,270 @@ test("passage jumps belong to the named ready frame, with one answer per post", 
   next.message(reply);
   expect(onResult).toHaveBeenCalledTimes(1);
 });
+
+const laterThread: ThreadView = {
+  ...thread,
+  id: "22222222-2222-4222-8222-222222222222",
+  placement: { status: "placed", location: { kind: "html-span", path, start: 50, end: 55 } },
+};
+const clickThread = (threadId: string | null) => ({ type: "recense:thread-click", threadId });
+const threadDialog = () => screen.queryByRole("dialog", { name: "Comment thread" });
+function threadLayout(phone: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: !phone && query.startsWith("(min-width:"),
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+}
+
+test("the desktop thread waits for its first rect and anchors a missing box at the visible frame top", () => {
+  threadLayout(false);
+  const view = mount();
+  view.update([thread, laterThread]);
+  const container = view.frame.parentElement;
+  if (!container) throw new Error("Missing frame container");
+  const box = new DOMRect(30, -120, 600, 700);
+  const measure = vi.spyOn(view.frame, "getBoundingClientRect").mockReturnValue(box);
+  vi.spyOn(container, "getBoundingClientRect").mockReturnValue(box);
+  view.message({ type: "recense:ready" });
+  view.message(clickThread(id));
+  expect(threadDialog()).toBeNull();
+  const report = { type: "recense:thread-rect", threadId: id, rect: null };
+  view.message({ ...report, threadId: laterThread.id });
+  expect(threadDialog()).toBeNull();
+  view.message(report);
+  const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(dialog.style.top).toBe("128px");
+  measure.mockClear();
+  view.message(report);
+  expect(measure).not.toHaveBeenCalled();
+  const rect = { top: 180, left: 10, width: 40, height: 20 };
+  view.message({ ...report, rect });
+  expect(dialog.style.top).toBe("208px");
+  measure.mockClear();
+  view.message({ ...report, rect: { ...rect } });
+  expect(measure).not.toHaveBeenCalled();
+  view.message({ ...report, rect: { ...rect, top: 200 } });
+  expect(dialog.style.top).toBe("228px");
+  view.message(report);
+  expect(dialog.style.top).toBe("128px");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  view.message(report);
+  expect(threadDialog()).toBeNull();
+  view.message({ ...report, threadId: laterThread.id });
+  const next = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(next.style.top).toBe("128px");
+  expect(document.activeElement).toBe(next);
+  fireEvent.keyDown(next, { key: "Escape" });
+  expect(threadDialog()).toBeNull();
+  expect(document.activeElement).toBe(view.frame.closest(".em-html-doc"));
+});
+
+test("clicking the same highlight again refocuses the popover and preserves scroll until stepping to another thread", () => {
+  threadLayout(false);
+  const view = mount();
+  view.update([thread, laterThread]);
+  view.message({ type: "recense:ready" });
+  view.message(clickThread(id));
+  const report = { type: "recense:thread-rect", threadId: id, rect: null };
+  view.message(report);
+  const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(document.activeElement).toBe(dialog);
+  dialog.scrollTop = 120;
+  view.frame.focus();
+  expect(document.activeElement).toBe(view.frame);
+  view.message(report);
+  expect(document.activeElement).toBe(view.frame);
+  view.message(clickThread(id));
+  expect(document.activeElement).toBe(dialog);
+  expect(dialog.scrollTop).toBe(120);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reply" }));
+  const reply = within(dialog).getByRole("textbox", { name: "Reply" });
+  reply.focus();
+  view.message(clickThread(id));
+  expect(document.activeElement).toBe(reply);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+  view.message({ ...report, threadId: laterThread.id });
+  const next = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(within(next).getByRole("article").id).toBe(`thread-${laterThread.id}`);
+  expect(next.scrollTop).toBe(0);
+});
+
+test("closing Comments with a selection draft allows highlight clicks again", () => {
+  threadLayout(false);
+  const view = mount();
+  view.update([thread]);
+  view.message({ type: "recense:ready" });
+  view.message({ type: "recense:anchor", ...anchor });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  const sheet = screen.getByRole("dialog", { name: "Comments" });
+  fireEvent.change(within(sheet).getByRole("textbox", { name: "Comment" }), { target: { value: "Keep this draft" } });
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "Comments" })).toBeNull();
+  view.message(clickThread(id));
+  view.message({ type: "recense:thread-rect", threadId: id, rect: null });
+  expect(threadDialog()).toBeTruthy();
+  expect(localStorage.getItem(draftKey(id, thread.target))).toBe("Keep this draft");
+});
+
+test("only clicks and boxes for the ready frame's latest highlighted threads affect its popover", () => {
+  threadLayout(false);
+  const view = mount();
+  view.update([laterThread, thread]);
+  view.message(clickThread(id));
+  view.message({ type: "recense:ready" });
+  view.message(clickThread("33333333-3333-4333-8333-333333333333"));
+  view.message(clickThread(id), window);
+  expect(view.post).not.toHaveBeenCalledWith(expect.objectContaining({ type: "recense:show-thread" }), "*");
+  expect(threadDialog()).toBeNull();
+  const box = new DOMRect(30, 50, 600, 500);
+  vi.spyOn(view.frame, "getBoundingClientRect").mockReturnValue(box);
+  const container = view.frame.parentElement;
+  if (!container) throw new Error("Missing frame container");
+  vi.spyOn(container, "getBoundingClientRect").mockReturnValue(box);
+  const outerScroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+  const rect = { top: 100, left: 10, width: 40, height: 20 };
+  const report = { type: "recense:thread-rect", threadId: id, rect };
+  view.message(clickThread(id));
+  expect(view.post).toHaveBeenCalledWith({ type: "recense:show-thread", threadId: id, reveal: false }, "*");
+  expect(threadDialog()).toBeNull();
+  view.message(report, window);
+  expect(threadDialog()).toBeNull();
+  view.message(report);
+  const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(dialog.parentElement).toBe(container);
+  expect(document.activeElement).toBe(dialog);
+  expect(within(dialog).getByText("Private synthetic comment")).toBeTruthy();
+  expect(within(dialog).getByRole("article").id).toBe(`thread-${id}`);
+  expect(outerScroll).not.toHaveBeenCalled();
+  expect(dialog.style.top).toBe("128px");
+  view.message({ ...report, threadId: laterThread.id, rect: { ...rect, top: 10 } });
+  expect(dialog.style.top).toBe("128px");
+  view.message({ ...report, rect: null });
+  expect(dialog.style.top).toBe("8px");
+  view.message(clickThread(null));
+  expect(threadDialog()).toBeNull();
+  expect(view.post).toHaveBeenCalledWith({ type: "recense:show-thread", threadId: null, reveal: false }, "*");
+  view.message(clickThread(id));
+  view.message(report);
+  expect(threadDialog()).toBeTruthy();
+  view.update([laterThread]);
+  view.post.mockClear();
+  view.message(clickThread(id));
+  view.message(report);
+  expect(view.post).not.toHaveBeenCalledWith({ type: "recense:show-thread", threadId: id, reveal: false }, "*");
+  expect(threadDialog()).toBeNull();
+  view.message(clickThread(laterThread.id));
+  view.message({ ...report, threadId: laterThread.id });
+  expect(threadDialog()).toBeTruthy();
+  fireEvent.click(screen.getByText("Open panel"));
+  expect(threadDialog()).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Comments" })).toBeTruthy();
+});
+
+test("in a read-only HTML doc the thread buttons and keys step in placement order and reveal the passage", () => {
+  threadLayout(false);
+  const router = createWebRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  const ui = (values: ThreadView[]) => (
+    <QueryClientProvider client={client}>
+      <RouterContextProvider router={router}>
+        <ShortcutProvider>
+          <ReadOnlyReview value>
+            <FrameContent values={values} />
+          </ReadOnlyReview>
+        </ShortcutProvider>
+      </RouterContextProvider>
+    </QueryClientProvider>
+  );
+  const view = render(ui([]), { wrapper: CommentSurface });
+  const resolved: ThreadView = {
+    ...thread,
+    id: "33333333-3333-4333-8333-333333333333",
+    state: "resolved",
+    placement: { status: "placed", location: { kind: "html-span", path, start: 20, end: 25 } },
+  };
+  view.rerender(ui([laterThread, resolved, thread]));
+  const frame = frameByTitle();
+  const post = vi.fn();
+  Object.defineProperty(frame, "contentWindow", { value: { postMessage: post } });
+  const message = (data: unknown) =>
+    fireEvent(window, new MessageEvent("message", { source: frame.contentWindow, data }));
+  const root = frame.closest<HTMLElement>(".em-html-doc");
+  if (!root) throw new Error("Missing doc root");
+  vi.spyOn(root, "getClientRects").mockReturnValue([new DOMRect(0, 0, 500, 300)] as unknown as DOMRectList);
+  message({ type: "recense:ready" });
+  const step = (key: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key });
+  const check = (threadId: string, count: string, reveal = true) => {
+    expect(post).toHaveBeenCalledWith({ type: "recense:show-thread", threadId, reveal }, "*");
+    expect(threadDialog()).toBeNull();
+    message({ type: "recense:thread-rect", threadId, rect: null });
+    const dialog = within(screen.getByRole("dialog", { name: "Comment thread" }));
+    expect(dialog.getByRole("article").id).toBe(`thread-${threadId}`);
+    expect(dialog.getByRole("status").textContent).toBe(count);
+    post.mockClear();
+  };
+  step(",");
+  check(laterThread.id, "2 of 2");
+  step("Escape");
+  expect(document.activeElement).toBe(root);
+  step(".");
+  check(id, "1 of 2");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  check(laterThread.id, "2 of 2");
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  check(id, "1 of 2");
+  step(".");
+  check(laterThread.id, "2 of 2");
+  step(",");
+  check(id, "1 of 2");
+  fireEvent.pointerDown(document.body);
+  expect(threadDialog()).toBeNull();
+  message(clickThread(resolved.id));
+  check(resolved.id, "2 of 3", false);
+  fireEvent.load(frame);
+  fireEvent.load(frame);
+  message(clickThread(id));
+  message({ type: "recense:thread-rect", threadId: id, rect: null });
+  expect(threadDialog()).toBeNull();
+});
+
+test("on a phone a highlighted HTML passage opens a bottom sheet with a reply field in the footer", () => {
+  threadLayout(true);
+  const view = mount();
+  view.update([thread]);
+  view.message({ type: "recense:ready" });
+  view.message(clickThread(id));
+  const sheet = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(sheet.querySelector("[data-sheet-grab]")).toBeTruthy();
+  expect(within(sheet).getByRole("textbox", { name: "Reply" }).closest("footer")).toBeTruthy();
+  expect(within(sheet).getByRole("article").id).toBe(`thread-${id}`);
+});
+
+test("thread messages accept only their exact fields, thread ids and bounded integer viewport pixels", () => {
+  const box = { top: -1_000_000, left: 1_000_000, width: 0, height: 1_000_000 };
+  const report = { type: "recense:thread-rect", threadId: id, rect: box };
+  expect(FrameToParent.parse(report)).toEqual(report);
+  for (const patch of [
+    { top: -1_000_001 },
+    { left: 1_000_001 },
+    { width: -1 },
+    { height: 1_000_001 },
+    { top: 0.5 },
+    { extra: 0 },
+  ]) {
+    expect(FrameToParent.safeParse({ ...report, rect: { ...box, ...patch } }).success).toBe(false);
+  }
+  for (const message of [
+    clickThread("invalid"),
+    { ...clickThread(id), extra: true },
+    { ...report, threadId: null },
+    { ...report, extra: true },
+  ]) {
+    expect(FrameToParent.safeParse(message).success).toBe(false);
+  }
+  const show = { type: "recense:show-thread", threadId: null, reveal: false };
+  expect(ParentToFrame.parse(show)).toEqual(show);
+  expect(ParentToFrame.safeParse({ ...show, extra: true }).success).toBe(false);
+});

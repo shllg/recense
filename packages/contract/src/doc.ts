@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FRAME_LIMITS } from "./frame-limits.ts";
 import { LIMITS } from "./limits.ts";
 export const DocTitle = z
   .string()
@@ -27,6 +28,11 @@ export const HtmlDocPosition = z
   .strict()
   .refine((position) => position.heading !== null || position.fraction === 0, "the introduction has zero fraction");
 export type HtmlDocPosition = z.infer<typeof HtmlDocPosition>;
+
+const coordinate = z.int().min(-FRAME_LIMITS.rectPx).max(FRAME_LIMITS.rectPx);
+const extent = z.int().min(0).max(FRAME_LIMITS.rectPx);
+export const FrameRect = z.strictObject({ top: coordinate, left: coordinate, width: extent, height: extent });
+export type FrameRect = z.infer<typeof FrameRect>;
 
 export const DocView = z.enum(["rendered", "source"]);
 export type DocView = z.infer<typeof DocView>;

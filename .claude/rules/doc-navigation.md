@@ -78,6 +78,7 @@ to it. Any change here needs `recense-security-reviewer`.
 - `recense:repo` carries only a checked repo URL to a ready frame. The bridge wraps `#123` text in
   its own links, never in code, pre, a or non-HTML elements; a click posts `recense:issue` with only
   the number. The parent opens only its own `repoUrl` with that number, never a URL from the frame.
+- Thread frame messages: `api-and-auth.md`.
 - At ready the bridge reads the doc's own glossary (the first `dl` after a "Glossary" heading),
   wraps each entry's first use in its own spans (never in the elements above, headings or the `dl`),
   and draws the card as text in a closed shadow root. Nothing about the glossary crosses the frame.

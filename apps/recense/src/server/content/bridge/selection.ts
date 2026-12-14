@@ -233,8 +233,11 @@ function passageRange(value: ReturnType<typeof model>, anchor: Passage) {
   const start = offset + anchor.prefix.length;
   return value.range(start, start + anchor.quote.length);
 }
+export function paintsHighlights() {
+  return typeof CSS !== "undefined" && !!CSS.highlights && typeof Highlight !== "undefined";
+}
 function paint(name: string, css: string, marks: Range[]) {
-  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
+  if (!paintsHighlights()) return;
   if (!marks.length) {
     dom(window.HighlightRegistry.prototype, "delete", CSS.highlights, name);
     return;
@@ -286,14 +289,22 @@ function isJump(data: Record<string, unknown>): data is Record<string, unknown> 
     /^[0-9a-f]{32}$/.test(data.tag)
   );
 }
-function centrePassage(range: Range) {
+// Align to the nearer edge when a passage is larger than its scrollport.
+function passageDelta(start: number, end: number, size: number, align: "center" | "nearest") {
+  if (align === "center") return (start + end - size) / 2;
+  if (start < 0 && end > size) return 0;
+  if (start < 0 || end > size) return Math.abs(start) < Math.abs(end - size) ? start : end - size;
+  return 0;
+}
+export function scrollPassage(range: Range, align: "center" | "nearest") {
   const root = scroller();
   const start = read(window.Range.prototype, "startContainer", range);
   const end = read(window.Range.prototype, "endContainer", range);
   // Open the start's details last so an exclusive accordion keeps it open.
   if (end !== start) reveal(end);
   reveal(start);
-  let rect = firstRects.call(range)[0];
+  const measure = () => (align === "center" ? firstRects.call(range)[0] : rangeCall("getBoundingClientRect", range));
+  let rect = measure();
   // scrollTo clamps each container and the root to its actual range, including negative offsets in RTL.
   for (let node: Node | null = start; rect && node && node !== root; node = renderedParent(node)) {
     if (!(node instanceof window.Element)) continue;
@@ -307,29 +318,26 @@ function centrePassage(range: Range) {
     if (!horizontal && !vertical) continue;
     const box = elementRect.call(node);
     const options: ScrollToOptions = { behavior: "instant" };
-    if (horizontal)
-      options.left =
-        elementValue("scrollLeft", node) +
-        rect.left -
-        box.left -
-        elementValue("clientLeft", node) +
-        (rect.width - width) / 2;
-    if (vertical)
-      options.top =
-        elementValue("scrollTop", node) +
-        rect.top -
-        box.top -
-        elementValue("clientTop", node) +
-        (rect.height - height) / 2;
-    jumpScroll.call(node, options);
-    rect = firstRects.call(range)[0];
+    const x = rect.left - box.left - elementValue("clientLeft", node);
+    const y = rect.top - box.top - elementValue("clientTop", node);
+    const dx = horizontal ? passageDelta(x, x + rect.width, width, align) : 0;
+    const dy = vertical ? passageDelta(y, y + rect.height, height, align) : 0;
+    if (dx) options.left = elementValue("scrollLeft", node) + dx;
+    if (dy) options.top = elementValue("scrollTop", node) + dy;
+    if (dx || dy) {
+      jumpScroll.call(node, options);
+      rect = measure();
+    }
   }
   if (!rect) return;
-  const width = elementValue("clientWidth", root);
-  const height = elementValue("clientHeight", root);
-  const left = elementValue("scrollLeft", root) + rect.left + (rect.width - width) / 2;
-  const top = elementValue("scrollTop", root) + rect.top + (rect.height - height) / 2;
-  jumpScroll.call(root, { left, top, behavior: "instant" });
+  const dx = passageDelta(rect.left, rect.right, elementValue("clientWidth", root), align);
+  const dy = passageDelta(rect.top, rect.bottom, elementValue("clientHeight", root), align);
+  if (dx || dy)
+    jumpScroll.call(root, {
+      left: elementValue("scrollLeft", root) + dx,
+      top: elementValue("scrollTop", root) + dy,
+      behavior: "instant",
+    });
 }
 export function jump(data: Record<string, unknown>) {
   if (!isJump(data)) return;
@@ -339,7 +347,7 @@ export function jump(data: Record<string, unknown>) {
   setJump(range);
   if (range) {
     releasePin();
-    centrePassage(range);
+    scrollPassage(range, "center");
     schedulePosition();
   }
   post({ type: "recense:jumped", found: range !== null });

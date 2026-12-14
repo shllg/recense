@@ -2575,3 +2575,361 @@ test("invalid passage anchors and foreign jump requests receive no answer", asyn
     await b.window.happyDOM.close();
   }
 });
+
+test("plain clicks open the shortest highlighted passage, including in a read-only frame", async () => {
+  const b = bridge("<p>dry seeds grow</p>", true, (window) => {
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(
+      () => [new window.DOMRect(10, 20, 50, 20)] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>,
+    );
+  });
+  const doc = b.window.document;
+  const paragraph = doc.querySelector("p");
+  if (!paragraph) throw new Error("Missing paragraph");
+  const point = { bubbles: true, cancelable: true, clientX: 30, clientY: 23 };
+  const click = (change = {}) => paragraph.dispatchEvent(new b.window.MouseEvent("click", { ...point, ...change }));
+  const clicks = () =>
+    b.post.mock.calls.filter(([data]) => data.type === "recense:thread-click").map(([data]) => data.threadId);
+  const show = { type: "recense:show-thread", threadId: "short", reveal: false };
+  try {
+    b.message({
+      type: "recense:highlight",
+      anchors: [
+        { threadId: "long", quote: "dry seeds grow", prefix: "", suffix: "" },
+        { threadId: "short", quote: "seeds", prefix: "", suffix: "" },
+      ],
+    });
+    click({ clientX: 2 });
+    click({ ctrlKey: true });
+    click({ button: 1 });
+    expect(clicks()).toEqual([]);
+    click();
+    expect(clicks()).toEqual(["short"]);
+    b.message(show);
+    const selection = doc.createRange();
+    selection.selectNodeContents(paragraph);
+    doc.getSelection()?.addRange(selection);
+    click();
+    expect(clicks()).toEqual(["short"]);
+    doc.getSelection()?.removeAllRanges();
+    click({ clientY: 70 });
+    expect(clicks()).toEqual(["short", null]);
+    b.message({ ...show, threadId: null });
+    click({ clientY: 70 });
+    expect(clicks()).toEqual(["short", null]);
+    b.message(enablePicks);
+    paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { ...point, pointerType: "touch" }));
+    expect(b.post.mock.calls.some(([data]) => data.type === "recense:pick")).toBe(false);
+    click();
+    expect(clicks().at(-1)).toBe("short");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a click on a contenteditable=false quote opens its thread only outside an editing host", async () => {
+  const b = bridge('<p contenteditable><span contenteditable="false">seeds</span></p>');
+  try {
+    const span = b.window.document.querySelector("span");
+    const host = span?.parentElement;
+    if (!span || !host) throw new Error("Missing quoted span");
+    vi.spyOn(b.window.Range.prototype, "getClientRects").mockReturnValue([
+      new b.window.DOMRect(0, 0, 50, 20),
+    ] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>);
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    const click = () => span.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true, clientX: 5, clientY: 5 }));
+    const threadClick = { type: "recense:thread-click", threadId: "one" };
+    click();
+    expect(b.post).not.toHaveBeenCalledWith(threadClick, "*");
+    host.removeAttribute("contenteditable");
+    click();
+    expect(b.post).toHaveBeenCalledWith(threadClick, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("an unpainted quote leaves plain clicks and paragraph taps available", async () => {
+  const b = bridge("<p>dry seeds grow</p>", false);
+  try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
+    vi.spyOn(b.window.Range.prototype, "getClientRects").mockReturnValue([
+      new b.window.DOMRect(0, 0, 50, 20),
+    ] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>);
+    b.message(enablePicks);
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    b.post.mockClear();
+    const point = { bubbles: true, clientX: 5, clientY: 5 };
+    paragraph.dispatchEvent(new b.window.MouseEvent("click", point));
+    expect.soft(b.post).not.toHaveBeenCalledWith({ type: "recense:thread-click", threadId: "one" }, "*");
+    paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { ...point, pointerType: "touch" }));
+    expect(b.post).toHaveBeenCalledWith({ type: "recense:pick", quote: "dry seeds grow", prefix: "", suffix: "" }, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("a named anchor opens its highlight while an overlapping element and a link keep the click", async () => {
+  const b = bridge('<p><a name="x">seeds</a> <a href="https://example.com">roots</a></p><aside>overlay</aside>');
+  const doc = b.window.document;
+  vi.spyOn(b.window.Range.prototype, "getClientRects").mockReturnValue([
+    new b.window.DOMRect(0, 0, 100, 30),
+  ] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>);
+  // Suppress external navigation after the bridge's document listeners have seen the click.
+  b.window.addEventListener("click", (event) => event.preventDefault());
+  try {
+    b.message({
+      type: "recense:highlight",
+      anchors: [{ threadId: "one", quote: "seeds roots", prefix: "", suffix: "" }],
+    });
+    const click = (selector: string) => {
+      const target = doc.querySelector(selector);
+      if (!target) throw new Error(`Missing ${selector}`);
+      target.dispatchEvent(
+        new b.window.MouseEvent("click", { bubbles: true, cancelable: true, clientX: 5, clientY: 10 }),
+      );
+    };
+    click("aside");
+    click("a[href]");
+    expect(b.post.mock.calls.filter(([data]) => data.type === "recense:thread-click")).toEqual([]);
+    click("a[name]");
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: "one" }, "*");
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  { method: "caretPositionFromPoint", html: "<pre><code>dry seeds grow</code></pre>" },
+  { method: "caretRangeFromPoint", html: "<p>Plant <em><code>dry seeds grow</code></em> here.</p>" },
+])("$method must put the click inside the quote in the clicked element's own text", async ({ method, html }) => {
+  const b = bridge(html);
+  const doc = b.window.document;
+  const code = doc.querySelector("code");
+  const text = code?.firstChild;
+  if (!code || !text) throw new Error("Missing passage");
+  let offset = 2;
+  class Caret {
+    get offsetNode() {
+      return text;
+    }
+    get offset() {
+      return offset;
+    }
+  }
+  Object.defineProperty(b.window, "CaretPosition", { value: Caret, configurable: true });
+  Object.defineProperty(b.window.Document.prototype, method, {
+    configurable: true,
+    value: () => {
+      if (method === "caretPositionFromPoint") return new Caret();
+      const range = doc.createRange();
+      range.setStart(text, offset);
+      range.collapse(true);
+      return range;
+    },
+  });
+  vi.spyOn(b.window.Range.prototype, "getClientRects").mockReturnValue([
+    new b.window.DOMRect(0, 0, 100, 30),
+  ] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>);
+  const click = (target: Element) =>
+    target.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true, clientX: 5, clientY: 10 }));
+  try {
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    click(code);
+    expect(b.post.mock.calls.some(([data]) => data.type === "recense:thread-click")).toBe(false);
+    offset = 6;
+    // An unclipped range box can extend into empty space where the body receives the click.
+    click(doc.body);
+    expect(b.post.mock.calls.some(([data]) => data.type === "recense:thread-click")).toBe(false);
+    click(code);
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: "one" }, "*");
+  } finally {
+    Reflect.deleteProperty(b.window.Document.prototype, method);
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("links, images and glossary terms within a highlighted passage keep their click actions", async () => {
+  const b = bridge(
+    '<body><p>dry <a href="other.html">seeds</a> <img src="plot.png"> grow.</p>' +
+      "<h2>Glossary</h2><dl><dt>dry</dt><dd>Without water.</dd></dl></body>",
+    true,
+    (window) => {
+      vi.spyOn(window.Element.prototype, "checkVisibility").mockReturnValue(true);
+      vi.spyOn(window.HTMLImageElement.prototype, "currentSrc", "get").mockReturnValue("plot.png");
+      vi.spyOn(window.HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+      vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(
+        () =>
+          [new window.DOMRect(0, 0, 100, 30)] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>,
+      );
+    },
+  );
+  try {
+    b.message({
+      type: "recense:highlight",
+      anchors: [{ threadId: "one", quote: "dry seeds grow.", prefix: "", suffix: "" }],
+    });
+    expect(b.highlights.get("recense-quotes").range.toString()).toContain("seeds");
+    for (const selector of ["p a", "p img", "p [aria-expanded]"]) {
+      const target = b.window.document.querySelector(selector);
+      if (!target) throw new Error(`Missing ${selector}`);
+      target.dispatchEvent(
+        new b.window.MouseEvent("click", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+      );
+    }
+    expect(b.post).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "recense:navigate", path: "docs/other.html" }),
+      "*",
+    );
+    expect(b.post).toHaveBeenCalledWith(expect.objectContaining({ type: "recense:image" }), "*");
+    expect(b.window.document.querySelector("p [aria-expanded]")?.getAttribute("aria-expanded")).toBe("true");
+    expect(b.post.mock.calls.some(([data]) => data.type === "recense:thread-click")).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("show-thread reveals with nearest scrolling and reports the visible line boxes once per scroll frame", async () => {
+  let top = 1200;
+  const scroll = vi.fn((options: number | ScrollToOptions) => {
+    if (typeof options !== "number") top -= options.top ?? 0;
+  });
+  const b = bridge("<details><summary>More</summary><p>seeds</p></details>", true, (window) => {
+    vi.spyOn(window.Element.prototype, "scrollTo").mockImplementation(scroll);
+    const metrics = window.Element.prototype as typeof window.HTMLElement.prototype;
+    vi.spyOn(metrics, "clientWidth", "get").mockReturnValue(320);
+    vi.spyOn(metrics, "clientHeight", "get").mockReturnValue(400);
+    vi.spyOn(window.Range.prototype, "getBoundingClientRect").mockImplementation(
+      () => new window.DOMRect(10, top, 40, 20),
+    );
+    vi.spyOn(window.Range.prototype, "getClientRects").mockImplementation(
+      () =>
+        [
+          new window.DOMRect(10.2, top, 40.3, 10),
+          new window.DOMRect(12, top + 10, 10, 10),
+          new window.DOMRect(0, -100, 20, 10),
+          new window.DOMRect(0, 0, 10, 0),
+        ] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>,
+    );
+  });
+  const show = { type: "recense:show-thread", threadId: "one", reveal: true };
+  const boxes = () =>
+    b.post.mock.calls.filter(([data]) => data.type === "recense:thread-rect").map(([data]) => data.rect);
+  try {
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    for (const patch of [{ extra: true }, { reveal: 1 }, { threadId: 1 }, { threadId: "unknown" }])
+      b.message({ ...show, ...patch });
+    expect(boxes()).toEqual([]);
+    expect(scroll).not.toHaveBeenCalled();
+    b.message(show);
+    expect(b.window.document.querySelector("details")?.open).toBe(true);
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ left: 0, top: 820, behavior: "instant" });
+    expect(boxes()).toEqual([{ top: 380, left: 10, width: 40, height: 20 }]);
+    b.message(show);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    top = 123;
+    b.window.dispatchEvent(new b.window.Event("scroll"));
+    b.window.document.dispatchEvent(new b.window.Event("scroll"));
+    expect(boxes()).toHaveLength(2);
+    await new Promise((resolve) => b.window.requestAnimationFrame(resolve));
+    expect(boxes()).toHaveLength(3);
+    expect(boxes().at(-1)).toEqual({ top: 123, left: 10, width: 40, height: 20 });
+    b.message({
+      type: "recense:highlight",
+      anchors: [{ threadId: "missing", quote: "roots", prefix: "", suffix: "" }],
+    });
+    expect(boxes().at(-1)).toBeNull();
+    b.post.mockClear();
+    b.message({ ...show, threadId: "missing" });
+    expect(b.post).toHaveBeenCalledExactlyOnceWith(
+      { type: "recense:thread-rect", threadId: "missing", rect: null },
+      "*",
+    );
+    const plainClick = () => b.window.document.body.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true }));
+    plainClick();
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: null }, "*");
+    b.post.mockClear();
+    b.message(show);
+    plainClick();
+    expect(b.post).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test.each([
+  { type: "recense:diagram", request: 1, index: 0, svg: "<svg/>", width: 300, height: 200 },
+  { type: "recense:changed", parts: 2, marks: [{ index: 1, revision: 2 }] },
+  { type: "recense:theme", mode: "dark", scales: {}, tokens: {} },
+])("$type reports the shown passage's new position", async (message) => {
+  const b = bridge('<pre class="mermaid">graph LR</pre><p>seeds</p>');
+  let top = 10;
+  vi.spyOn(b.window.Range.prototype, "getClientRects").mockImplementation(
+    () =>
+      [new b.window.DOMRect(0, top, 40, 20)] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>,
+  );
+  try {
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:show-thread", threadId: "one", reveal: false });
+    b.post.mockClear();
+    top = 60;
+    b.message(message);
+    if (message.type === "recense:diagram")
+      expect(b.window.document.querySelector("[data-recense-diagram]")).toBeTruthy();
+    await new Promise((resolve) => b.window.requestAnimationFrame(resolve));
+    expect(b.post).toHaveBeenCalledWith(
+      { type: "recense:thread-rect", threadId: "one", rect: { top, left: 0, width: 40, height: 20 } },
+      "*",
+    );
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("layout messages and root resizes report the shown passage's new position", async () => {
+  let resize: (() => void) | undefined;
+  const observe = vi.fn();
+  const b = bridge("<p>seeds</p>", true, (window) => {
+    Object.defineProperty(window, "ResizeObserver", {
+      value: class {
+        constructor(callback: () => void) {
+          resize = callback;
+        }
+        observe(element: Element) {
+          observe(element);
+        }
+      },
+    });
+  });
+  let top = 10;
+  vi.spyOn(b.window.Range.prototype, "getClientRects").mockImplementation(
+    () =>
+      [new b.window.DOMRect(0, top, 40, 20)] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>,
+  );
+  try {
+    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:show-thread", threadId: "one", reveal: false });
+    expect(observe).toHaveBeenCalledWith(b.window.document.documentElement);
+    for (const change of [() => b.message({ type: "recense:layout", wide: false }), () => resize?.()]) {
+      top += 20;
+      b.post.mockClear();
+      change();
+      await new Promise((resolve) => b.window.requestAnimationFrame(resolve));
+      expect(b.post).toHaveBeenCalledWith(
+        { type: "recense:thread-rect", threadId: "one", rect: { top, left: 0, width: 40, height: 20 } },
+        "*",
+      );
+    }
+  } finally {
+    vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});

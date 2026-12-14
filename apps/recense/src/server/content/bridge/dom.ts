@@ -138,3 +138,12 @@ export function contentPath(pathname: string) {
 }
 
 export const integer = (value: unknown): value is number => Number.isInteger(value);
+
+export const editable = "input,select,textarea,[contenteditable]:not([contenteditable=false])";
+export const interactiveControls = [
+  "button,summary,label,img,iframe,audio[controls],video[controls]",
+  editable,
+  "[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem]",
+  "[role=menuitemradio],[role=menuitemcheckbox],[role=slider],[role=spinbutton],[role=textbox],[role=combobox]",
+].join(",");
+export const interactive = `a,area,${interactiveControls}`;

@@ -8,8 +8,10 @@ import {
   descriptor,
   documentValue,
   dom,
+  editable,
   elementCall,
   htmlElement,
+  interactive,
   listen,
   nodeType,
   post,
@@ -23,15 +25,10 @@ import { termMarks } from "./glossary.ts";
 import { nodes } from "./headings.ts";
 import { capture, clearSelection, hasSelection, proposeQuote } from "./selection.ts";
 
+import { threadAt } from "./threads.ts";
+
 const paragraphs = "p,li,dd,dt,blockquote,pre,figcaption,td,th";
 const headings = "h1,h2,h3,h4,h5,h6";
-const editable = "input,select,textarea,[contenteditable]:not([contenteditable=false])";
-const interactive = [
-  "a,area,button,summary,label,img,iframe,audio[controls],video[controls]",
-  editable,
-  "[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=tab],[role=menuitem]",
-  "[role=menuitemradio],[role=menuitemcheckbox],[role=slider],[role=spinbutton],[role=textbox],[role=combobox]",
-].join(",");
 type Key = { key: string; mod: boolean; altKey: boolean; shiftKey: boolean | null };
 let enabled = false;
 let key: Key | null = null;
@@ -215,6 +212,7 @@ function choose(element: HTMLElement) {
 
 function tapTarget(event: PointerEvent) {
   const path = dom(window.Event.prototype, "composedPath", event);
+  if (threadAt(event)) return;
   const target = path[0];
   if (!(target instanceof window.Element) || diagrams.some(({ host }) => host && path.includes(host))) return;
   const candidate = elementCall("closest", target, paragraphs) as HTMLElement | null;

@@ -27,7 +27,10 @@ import { Sheet } from "../ui/Sheet.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { HtmlDiagramRenderer } from "./HtmlDiagramRenderer.tsx";
 import { Lightbox } from "./Lightbox.tsx";
+import { visibleReadingArea } from "./reader-thread-ranges.ts";
 import type { LightboxSubject } from "./screenshots.ts";
+import { ThreadPopover } from "./ThreadPopover.tsx";
+import { useHtmlThreads } from "./use-html-threads.ts";
 
 export type HtmlNavigation = { threadId: string; intent: unknown; openCard?: boolean };
 export function HtmlDocFrame({
@@ -154,20 +157,6 @@ export function HtmlDocFrame({
   useLayoutEffect(() => {
     latestDismiss.current = dismiss;
   }, [dismiss]);
-  // A parent-requested src change mounts a fresh window and starts its load baseline.
-  const mountFrame = useCallback((element: HTMLIFrameElement | null) => {
-    frame.current = element;
-    if (element) {
-      latestDismiss.current();
-      setGallery(null);
-      setDiagramJob(null);
-      loads.current = 0;
-      gone.current = false;
-      readyNow.current = false;
-      repoSent.current = false;
-      sentJump.current = awaitingJump.current = undefined;
-    }
-  }, []);
   useEffect(() => {
     if (!docNavigation) return;
     setSrc(frameSrc(docNavigation.fragment));
@@ -211,16 +200,55 @@ export function HtmlDocFrame({
         : [],
     ),
   );
+  const post = useCallback((message: ParentToFrame) => {
+    if (readyNow.current && !gone.current) frame.current?.contentWindow?.postMessage(message, "*");
+  }, []);
+  const highlighted = useRef(new Set<string>());
+  const {
+    openId,
+    openCount,
+    thread: openThread,
+    rect,
+    popover,
+    index,
+    total,
+    step,
+    open,
+    close: closeThread,
+    reportRect,
+  } = useHtmlThreads({
+    root,
+    placed,
+    enabled: !!ready && !away && !commentsOpen && !composerOpen,
+    post,
+    highlighted,
+  });
   const replyClaim = useDraftClaim(
-    placed.map((thread) => draftKey(reviewId, thread.target, thread.id)),
+    placed.filter((thread) => thread.id !== openId).map((thread) => draftKey(reviewId, thread.target, thread.id)),
     "reading",
   );
   useEffect(() => {
     if (replyClaim) onCommentsOpenChange(true);
   }, [replyClaim, onCommentsOpenChange]);
-  const post = useCallback((message: ParentToFrame) => {
-    if (readyNow.current && !gone.current) frame.current?.contentWindow?.postMessage(message, "*");
-  }, []);
+  // A parent-requested src change mounts a fresh window and starts its load baseline.
+  const mountFrame = useCallback(
+    (element: HTMLIFrameElement | null) => {
+      frame.current = element;
+      if (element) {
+        highlighted.current.clear();
+        latestDismiss.current();
+        setGallery(null);
+        setDiagramJob(null);
+        loads.current = 0;
+        gone.current = false;
+        readyNow.current = false;
+        closeThread();
+        repoSent.current = false;
+        sentJump.current = awaitingJump.current = undefined;
+      }
+    },
+    [closeThread],
+  );
   const postJump = useCallback(() => {
     if (!readyNow.current || gone.current || !frame.current?.contentWindow) return;
     if (sentJump.current === passage && (!passage || sentEntry.current === entry)) return;
@@ -273,12 +301,14 @@ export function HtmlDocFrame({
   const markAway = useCallback(() => {
     gone.current = true;
     readyNow.current = false;
+    highlighted.current.clear();
+    closeThread();
     setAway(true);
     setGallery(null);
     setDiagramJob(null);
     setReady(0);
     dismiss();
-  }, [dismiss]);
+  }, [dismiss, closeThread]);
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       if (gone.current || !frame.current?.contentWindow || event.source !== frame.current.contentWindow) return;
@@ -331,8 +361,14 @@ export function HtmlDocFrame({
           })),
           index: kept.indexOf(clicked),
         });
-      } else if (parsed.data.type === "recense:navigate") onNavigate?.(parsed.data);
-      else if (!readyNow.current) return;
+      } else if (parsed.data.type === "recense:navigate") {
+        if (openId) closeThread();
+        onNavigate?.(parsed.data);
+      } else if (!readyNow.current) return;
+      else if (parsed.data.type === "recense:thread-click") {
+        if (parsed.data.threadId === null) closeThread();
+        else open(parsed.data.threadId, false);
+      } else if (parsed.data.type === "recense:thread-rect") reportRect(parsed.data.threadId, parsed.data.rect);
       else if (parsed.data.type === "recense:deselect") dismiss("selection");
       else if (parsed.data.type === "recense:unpick") dismiss("pick");
       else if (!readOnly) {
@@ -379,6 +415,10 @@ export function HtmlDocFrame({
     path,
     contentUrl,
     checkedRepoUrl,
+    closeThread,
+    open,
+    openId,
+    reportRect,
     passage,
     postJump,
     images,
@@ -422,7 +462,10 @@ export function HtmlDocFrame({
     repoSent.current = true;
   }, [ready, checkedRepoUrl, post]);
   useEffect(() => {
-    if (ready) post({ type: "recense:highlight", anchors: JSON.parse(anchors) });
+    if (!ready || !readyNow.current || gone.current || !frame.current?.contentWindow) return;
+    const message = { type: "recense:highlight", anchors: JSON.parse(anchors) } as const;
+    post(message);
+    highlighted.current = new Set(message.anchors.map((anchor: { threadId: string }) => anchor.threadId));
   }, [ready, anchors, post]);
   const paths = JSON.stringify(docPaths);
   const changedParts = JSON.stringify(changes);
@@ -521,6 +564,38 @@ export function HtmlDocFrame({
             markAway();
           }}
         />
+        {openThread && (phone || rect !== undefined) && (
+          <ThreadPopover
+            thread={openThread}
+            focusKey={openCount}
+            reviewId={reviewId}
+            revision={revision}
+            topics={topics}
+            changedBlocks={changedBlocks}
+            root={root}
+            popover={popover}
+            index={index}
+            total={total}
+            step={step}
+            close={closeThread}
+            returnFocus={() => root.current}
+            layout={rect}
+            anchor={() => {
+              const container = frame.current?.parentElement;
+              if (!container || !frame.current || !root.current) return;
+              const box = frame.current.getBoundingClientRect();
+              const reading = visibleReadingArea(root.current);
+              const area = { top: Math.max(reading.top, box.top), bottom: Math.min(reading.bottom, box.bottom) };
+              return {
+                container,
+                area,
+                rect: rect
+                  ? new DOMRect(box.left + rect.left, box.top + rect.top, rect.width, rect.height)
+                  : new DOMRect(box.left, area.top, 0, 0),
+              };
+            }}
+          />
+        )}
       </div>
       {gallery && <Lightbox gallery={gallery} onClose={closeGallery} />}
       {diagramJob && ready && !away ? (

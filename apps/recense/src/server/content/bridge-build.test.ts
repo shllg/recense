@@ -111,6 +111,7 @@ test("the bridge bundles exactly the limits it reads, with their contract values
     pathChars: 4096,
     prefixSuffixChars: 32,
     quoteChars: 2000,
+    rectPx: 1_000_000,
     titleChars: 200,
   });
   expect(LIMITS).toMatchObject(FRAME_LIMITS);
