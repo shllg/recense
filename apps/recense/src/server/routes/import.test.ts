@@ -808,6 +808,25 @@ test.each(["review and checks", "checked only"])("a round trip keeps %s and reco
   }
 });
 
+test("the inbox counts the decisions in the newest imported writeup", async () => {
+  const input = await bundle(f);
+  const source: WriteupInput = {
+    overview: "Synthetic writeup",
+    tldr: "",
+    decisions: null,
+    topics: {},
+    needsYou: [{ kind: "answer", text: "Which label should the review use?" }],
+  };
+  required(input.writeups[1]).sourceBlob = await f.deps.blobs.put(
+    f.ownerId,
+    Buffer.from(JSON.stringify(source)),
+    "application/json",
+  );
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  const list = InboxList.parse(await (await f.request("/reviews", "GET")).json());
+  expect(list.items.find((item) => item.id === input.review.id)).toMatchObject({ newestRevision: 2, needsYouCount: 1 });
+});
+
 test("a round trip recomputes a verdict-only writeup as empty", async () => {
   const input = await bundle(f);
   const source: WriteupInput = {

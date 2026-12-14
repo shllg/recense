@@ -43,6 +43,7 @@ const items: InboxItem[] = ids.map((id, index) => ({
   branch: "main",
   state: "open",
   newestRevision: 1,
+  needsYouCount: null,
   unsentCount: 0,
   openThreads: 0,
   agentWaiting: false,

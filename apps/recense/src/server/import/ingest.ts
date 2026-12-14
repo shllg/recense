@@ -187,6 +187,7 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
           ...r,
           ownerId,
           writeupEmpty: prepared.empty.get(r.id),
+          needsYouCount: prepared.decisionCounts.get(r.id),
           contentKey: randomBytes(32).toString("base64url"),
           createdAt: at(r.createdAt),
         }));

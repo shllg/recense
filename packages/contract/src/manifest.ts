@@ -198,6 +198,10 @@ export function writeupIsEmpty(writeup: WriteupInput): boolean {
   return shownWriteupMarkdown(writeup).every((section) => !section?.trim());
 }
 
+export function needsYouCount(writeup: WriteupInput): number | null {
+  return writeup.needsYou === undefined ? null : writeup.needsYou.length;
+}
+
 function shownWriteupMarkdown(writeup: WriteupInput): (string | null | undefined)[] {
   return [
     writeup.overview,

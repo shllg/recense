@@ -1,8 +1,9 @@
 import type { InboxItem, KeyBinding } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
-import { Ellipsis, GripVertical, MessageSquare, Pencil, Pin, Tag } from "lucide-react";
+import { CircleAlert, CircleCheck, Ellipsis, GripVertical, MessageSquare, Pencil, Pin, Tag } from "lucide-react";
 import { useRef } from "react";
 import { plural } from "../../lib/count.ts";
+import { decisionCountText } from "../../lib/needs-you.ts";
 import { jumpBadge, shortcutHint } from "../../lib/shortcuts.ts";
 import { relativeTime } from "../../lib/time.ts";
 import { useRowSwipe } from "../../lib/use-row-swipe.ts";
@@ -168,6 +169,12 @@ export function ReviewRow({
       {linkedTags ? review.branch && <span className="sr-only">{review.branch}</span> : branchAndTags}
       {!review.movedTo && (
         <span className="col-start-2 row-start-3 flex items-center justify-end gap-2 text-11 font-medium leading-none text-fg-3 tabular-nums">
+          {review.needsYouCount !== null && (
+            <span data-needs-you-count className="inline-flex items-center gap-[3px] whitespace-nowrap">
+              <Icon icon={review.needsYouCount > 0 ? CircleAlert : CircleCheck} size={11} />
+              {decisionCountText(review.needsYouCount)}
+            </span>
+          )}
           {review.openThreads > 0 && (
             <span className="inline-flex items-center gap-[3px]">
               <Icon icon={MessageSquare} size={11} />

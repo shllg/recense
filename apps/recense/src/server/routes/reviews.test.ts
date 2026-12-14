@@ -71,6 +71,7 @@ test.each([
       repo: repo?.key ?? null,
       project,
       kind,
+      needsYouCount: null,
     });
     expect(await (await get(`/${published.reviewId}`)).json()).toMatchObject({
       repo: repo?.key ?? null,
@@ -79,6 +80,30 @@ test.each([
     });
   },
 );
+
+test("the inbox reads the newest revision's decision count without opening its writeup", async () => {
+  const decisions: contract.NeedsYouItem[] = [
+    { kind: "decide", text: "Choose the default." },
+    { kind: "accept", text: "Accept the shorter timeout." },
+  ];
+  const open = vi.spyOn(f.deps.blobs, "open");
+  const getBlob = vi.spyOn(f.deps.blobs, "get");
+  for (const [index, needsYou] of [decisions, decisions.slice(0, 1), [], undefined].entries()) {
+    const published = await publishReview(f, {
+      writeup: { overview: "Synthetic change", tldr: "", decisions: null, topics: {}, needsYou },
+    });
+    open.mockClear();
+    getBlob.mockClear();
+    const list = contract.InboxList.parse(await (await get()).json());
+    expect(list.items.find((item) => item.id === published.reviewId)).toMatchObject({
+      newestRevision: index + 1,
+      needsYouCount: needsYou?.length ?? null,
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(getBlob).not.toHaveBeenCalled();
+  }
+  expect(await (await get("", "foreign")).json()).toMatchObject({ items: [] });
+});
 
 test("all three GETs parse their schemas and enforce reviewer scope and owner isolation", async () => {
   const approved = await f.request(`/reviews/${f.reviewId}/sends`, "POST", { kind: "approve", revision: 1 });

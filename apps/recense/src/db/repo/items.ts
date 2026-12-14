@@ -175,6 +175,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
       project: itemProject,
       revisionId: revisions.id,
       newestRevision: revisions.seq,
+      needsYouCount: revisions.needsYouCount,
       kind: revisionKind,
     })
     .from(reviews)
@@ -281,6 +282,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
       branch: review.branch,
       state: review.state,
       newestRevision,
+      needsYouCount: row.needsYouCount,
       unsentCount: draftCounts.get(review.id) ?? 0,
       openThreads: openCounts.get(review.id) ?? 0,
       pendingSend: pendingIds.has(review.id),

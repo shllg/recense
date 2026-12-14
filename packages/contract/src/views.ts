@@ -80,6 +80,7 @@ export const InboxItem = z.object({
   branch: PublishRequest.shape.branch,
   state: ReviewState,
   newestRevision: z.int().positive(),
+  needsYouCount: z.int().nonnegative().max(LIMITS.needsYouItems).nullable().default(null),
   unsentCount: z.int().nonnegative(),
   openThreads: z.int().nonnegative(),
   agentWaiting: z.boolean(),

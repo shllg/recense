@@ -39,6 +39,7 @@ const item: InboxItem = {
   branch: "main",
   state: "open",
   newestRevision: 1,
+  needsYouCount: null,
   unsentCount: 2,
   openThreads: 1,
   agentWaiting: false,
@@ -2411,13 +2412,29 @@ test.each(["approved", "settled"] as const)(
   },
 );
 
+test("the row updates its decision count when the inbox receives a new revision", async () => {
+  review = { ...item, needsYouCount: 2 };
+  mount();
+  const row = await screen.findByRole("link", { name: /Synthetic review/ });
+  expect(row.querySelector("[data-needs-you-count]")?.textContent).toBe("2 decisions");
+  for (const [needsYouCount, label] of [
+    [1, "1 decision"],
+    [0, "Nothing needs a decision"],
+  ] as const) {
+    review = { ...review, newestRevision: review.newestRevision + 1, needsYouCount };
+    await act(() => client.refetchQueries({ queryKey: ["inbox"] }));
+    await waitFor(() => expect(row.querySelector("[data-needs-you-count]")?.textContent).toBe(label));
+  }
+});
+
 test("moved rows are disabled and omit attention, counts and agent glyphs", async () => {
-  withInbox([{ ...item, movedTo: "https://hub.example/r/new" }]);
+  withInbox([{ ...item, movedTo: "https://hub.example/r/new", needsYouCount: 2 }]);
   mount();
   const moved = await screen.findByText("Moved to hub.example");
   const row = moved.closest('[aria-disabled="true"]');
   expect(row?.tagName).toBe("DIV");
-  expect(row?.textContent).not.toMatch(/unsent|open thread|Needs you/);
+  expect(row?.textContent).not.toMatch(/unsent|open thread|Needs you|decision/);
+  expect(row?.querySelector("[data-needs-you-count]")).toBeNull();
   expect(screen.queryByRole("img", { name: "Not picked up yet" })).toBeNull();
   expect(screen.queryByRole("link", { name: /Synthetic review/ })).toBeNull();
 });
@@ -2426,7 +2443,8 @@ test("quiet rows omit zero counts, attention and absent branch", async () => {
   withInbox([{ ...item, branch: null, unsentCount: 0, openThreads: 0, pendingSend: false }]);
   mount();
   const row = await screen.findByRole("link", { name: /Synthetic review/ });
-  expect(row.textContent).not.toMatch(/unsent|open thread|Needs you|main/);
+  expect(row.textContent).not.toMatch(/unsent|open thread|Needs you|main|decision/);
+  expect(row.querySelector("[data-needs-you-count]")).toBeNull();
   expect(within(row).queryByRole("img", { name: /agent waiting/i })).toBeNull();
   expect(screen.getByText("Nothing needs you · 1 machine")).toBeTruthy();
 });
