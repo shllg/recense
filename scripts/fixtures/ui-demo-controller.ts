@@ -2,32 +2,55 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { type IncomingMessage, request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  assertSealedPaths, canonicalPath, currentProtectedStateDirs,
+  assertSealedPaths, canonicalPath, currentProtectedStateDirs, sealedOrigin,
 } from "../screenshots/safety.ts";
 import { seedAgentTags, startDemo } from "../ui-demo.ts";
 
 async function pairedReviewer({ sealed, entry, sealedRoot, env, server }: Parameters<typeof seedAgentTags>[0]) {
   const { origin } = server;
+  const port = Number(origin.slice(origin.lastIndexOf(":") + 1));
+  if (port !== server.port || origin !== sealedOrigin(port)) throw new Error("Expected the sealed server origin");
   const link = await sealed.pairingLink(entry, sealedRoot, env, origin);
   const headers = { Origin: origin, "Content-Type": "application/json" };
-  const request = async (method: string, path: string, body?: unknown, cookie?: string) => {
+  const send = async (method: string, path: string, body?: unknown, cookie?: string) => {
     if (!path.startsWith("/api/v1/")) throw new Error("Expected a sealed API path");
-    const response = await fetch(origin + path, {
-      method, headers: cookie ? { ...headers, Cookie: cookie } : headers,
-      body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(10_000),
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const req = request({
+        host: "127.0.0.1", port, method, path, agent: false, timeout: 10_000,
+        headers: cookie ? { ...headers, Cookie: cookie } : headers,
+      }, resolve);
+      req.once("timeout", () => req.destroy(new Error("The sealed reviewer request timed out")));
+      req.once("error", () => reject(new Error("The sealed reviewer request failed")));
+      req.end(JSON.stringify(body));
     });
-    if (!response.ok) throw new Error(`The sealed reviewer ${method} request returned ${response.status}`);
-    return response;
+    const status = response.statusCode ?? 0;
+    if (status < 200 || status >= 300) {
+      response.destroy();
+      throw new Error(`The sealed reviewer ${method} request returned ${status}`);
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of response) {
+      size += chunk.length;
+      if (size > 1024 * 1024) throw new Error("The sealed reviewer response exceeded 1 MiB");
+      chunks.push(chunk);
+    }
+    try {
+      const data = status === 204 ? {} : JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      return { data, cookies: response.headers["set-cookie"] };
+    } catch {
+      throw new Error("The sealed reviewer response contained invalid JSON");
+    }
   };
-  const session = await request("POST", "/api/v1/session", { secret: new URL(link).hash.slice(1) });
-  const cookie = session.headers.getSetCookie().find((line) => line.startsWith("recense_session="))?.split(";")[0];
+  const session = await send("POST", "/api/v1/session", { secret: new URL(link).hash.slice(1) });
+  const cookie = session.cookies?.find((line) => line.startsWith("recense_session="))?.split(";")[0];
   if (!cookie) throw new Error("The sealed pairing response is missing its session cookie");
   return async (method: string, path: string, body?: unknown): Promise<Record<string, unknown>> => {
-    const response = await request(method, path, body, cookie);
-    return response.status === 204 ? {} : await response.json();
+    return (await send(method, path, body, cookie)).data;
   };
 }
 

@@ -13,7 +13,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { childEnvironment } from "./screenshots/safety.ts";
-import { buildWeb, demoCommand, processStarted, procStartTicks, rebuild, startDemo, stop } from "./ui-demo.ts";
+import {
+  agentTagRound, buildWeb, demoCommand, processStarted, procStartTicks, rebuild, startDemo, startRound, stop,
+} from "./ui-demo.ts";
 
 const recense = join(import.meta.dirname, "..", "apps", "recense");
 const { build } = createRequire(join(recense, "package.json"))("esbuild");
@@ -22,6 +24,8 @@ test("only start accepts the optional agent tag seed", () => {
   for (const command of ["start", "rebuild", "pair", "stop"])
     assert.deepEqual(demoCommand([command]), { command, agentTags: false });
   assert.deepEqual(demoCommand(["start", "--agent-tags"]), { command: "start", agentTags: true });
+  assert.equal(startRound(false), undefined);
+  assert.equal(startRound(true), agentTagRound);
   for (const args of [
     [], ["other"], ["start", "--agent-tags", "--agent-tags"], ["start", "--other"],
     ["rebuild", "--agent-tags"], ["pair", "x"], ["stop", "--agent-tags"],

@@ -292,11 +292,15 @@ export async function seedAgentTags(
   return { agentItem, sharedItem };
 }
 
-const agentTagRound: DemoRound = async (context) => {
+export const agentTagRound: DemoRound = async (context) => {
   const result = await playRound(context);
   const agentTags = await seedAgentTags(context, (m, p, b) => api(result.desktop, m, p, b));
   return { ...result, agentTags };
 };
+
+export function startRound(agentTags: boolean): DemoRound | undefined {
+  return agentTags ? agentTagRound : undefined;
+}
 
 export async function startDemo(top: string, round?: DemoRound, port = worktreePort(top)) {
   assertSafePort(port);
@@ -636,7 +640,7 @@ if (import.meta.main) {
   try {
     const { command, agentTags } = demoCommand(process.argv.slice(2));
     if (command === "start") {
-      const demo = await startDemo(checkout, agentTags ? agentTagRound : undefined);
+      const demo = await startDemo(checkout, startRound(agentTags));
       console.log(`origin: ${demo.origin}\nreview: ${demo.origin}/r/${demo.reviewId}`);
       if (demo.agentTags) {
         console.log(`agent tag: ${demo.origin}/r/${demo.agentTags.agentItem}`);
