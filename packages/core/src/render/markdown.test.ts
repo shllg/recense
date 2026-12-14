@@ -227,7 +227,7 @@ test("Ruby fences highlight with only the Ruby grammar added", async () => {
   }
 });
 
-test.each(["ts", "tsx", "js", "jsx", "json", "css", "html", "md", "yaml", "sh", "go", "py", "sql", "diff"])(
+test.each(["ts", "tsx", "js", "jsx", "json", "css", "html", "md", "yaml", "sh", "go", "py", "rb", "sql", "diff"])(
   "highlights the bundled %s language",
   async (language) => {
     expect((await render(`\`\`\`${language}\nconst value = 1\n\`\`\``))[0]?.html).toContain("shiki");
@@ -241,6 +241,21 @@ test("unknown and unlabelled code fences stay plain and escaped", async () => {
     expect(blocks[0]?.html).not.toMatch(/style=|<img/);
     expect(blocks[0]?.text).toBe("<img onerror=x>\n");
   }
+});
+
+test.each(["ruby", "rb"])("%s fences keep a hostile heredoc as highlighted text", async (language) => {
+  const source = `puts <<'TEXT'
+<script>alert(1)</script>
+<img src=x onerror=alert(1)>
+javascript:alert(1)
+<svg onload=alert(1)>
+<iframe src=x>
+TEXT`;
+  const [block] = await render(`\`\`\`${language}\n${source}\n\`\`\``);
+  expect(block?.text).toBe(`${source}\n`);
+  expect(block?.html).toContain("color:var(--syn-");
+  expect(block?.html).toMatch(/&(?:lt|#x3c|#60);script/i);
+  expect(block?.html).not.toMatch(/<(?:script|img|svg|iframe)\b/i);
 });
 
 test("Mermaid is a whole diagram, never HTML, and its id hashes its source", async () => {
