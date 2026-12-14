@@ -11,24 +11,37 @@ export function blockAnchor(block: Pick<RenderedBlock, "id" | "text">) {
 }
 type Anchor = ReturnType<typeof makeSpan>;
 type TopicAnchor = Required<Pick<TopicTarget, "slug" | "part" | "quote" | "prefix" | "suffix">>;
+function blockAt(node: Node) {
+  return (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
+    "[data-block-id], [data-topic-slug][data-topic-part]",
+  );
+}
+function hasOtherBlockText(tail: Range, first: HTMLElement) {
+  const walker = first.ownerDocument.createTreeWalker(tail.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!tail.intersectsNode(node)) continue;
+    const block = blockAt(node);
+    if (!block || block === first) continue;
+    const start = node === tail.startContainer ? tail.startOffset : 0;
+    const end = node === tail.endContainer ? tail.endOffset : undefined;
+    if (normalizeText((node as Text).data.slice(start, end))) return true;
+  }
+  return false;
+}
 export function selectionToAnchor(
   selection: Selection,
   root: HTMLElement,
 ): Anchor | TopicAnchor | { error: "empty" | "cross-block" | "diagram" | "too-long" } {
   if (selection.isCollapsed || selection.rangeCount !== 1) return { error: "empty" };
   const range = selection.getRangeAt(0);
-  const blockAt = (node: Node) =>
-    (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
-      "[data-block-id], [data-topic-slug][data-topic-part]",
-    );
   const first = blockAt(range.startContainer);
   if (!first || !root.contains(first)) return { error: "empty" };
   let effective = range;
   if (!first.contains(range.endContainer)) {
-    // Chromium ends a triple-click selection at the start of the element after the paragraph.
+    // Chromium's triple-click can include labels before the next paragraph.
     const tail = range.cloneRange();
     tail.setStart(first, first.childNodes.length);
-    if (!normalizeText(tail.toString())) {
+    if (!hasOtherBlockText(tail, first)) {
       effective = range.cloneRange();
       effective.setEnd(first, first.childNodes.length);
     }

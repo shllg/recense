@@ -5,10 +5,11 @@ import { type RenderedBlock, SHORTCUT_DEFAULTS } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { BlockReader, type ReaderGroup } from "./components/reading/BlockReader.tsx";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { BlockReader, type ReaderGroup, type ReaderProps } from "./components/reading/BlockReader.tsx";
 import { ToastProvider } from "./components/ui/Toast.tsx";
 import { draftKey } from "./lib/drafts.ts";
+import { setChangeLevel } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { revealReadingTarget } from "./lib/reading-reveal.ts";
 import { ShortcutHintKeys } from "./lib/use-shortcut.tsx";
@@ -60,11 +61,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 const promptName = { name: "Comment" };
-function touchReader(groups: ReaderGroup[] = [{ key: "overview", blocks: [block, second] }]) {
+type ReaderRevision = Pick<ReaderProps, "revision" | "changedBlocks">;
+function touchReader(
+  groups: ReaderGroup[] = [{ key: "overview", blocks: [block, second] }],
+  revision: ReaderRevision = { revision: 1, changedBlocks: [] },
+) {
   const view = mount(
     <div>
       <p data-testid="outside">outside text</p>
-      <BlockReader reviewId={id} revision={1} changedBlocks={[]} threads={[]} groups={groups} />
+      <BlockReader reviewId={id} {...revision} threads={[]} groups={groups} />
     </div>,
   );
   const paragraphs = [...view.container.querySelectorAll<HTMLElement>("[data-block-id] p")];
@@ -160,15 +165,13 @@ test.each([
   expect(screen.queryByRole("button", promptName)).toBeNull();
 });
 
-test.each([
-  { name: "writeup", path: undefined },
-  { name: "Markdown doc", path: "docs/plan.md" },
-])("a triple-click in the $name lets the reviewer comment on the whole paragraph", async ({ path }) => {
+function tripleClickParagraph(path?: string, revision?: ReaderRevision) {
   const first = { ...block, text: "red seed grows", html: "<p>red seed grows</p>" };
   const next = { ...second, text: "blue plant", html: "<p>blue plant</p>" };
-  const { paragraphs, text, select, settle, mousePress } = touchReader([
-    { key: "overview", path, blocks: [first, next] },
-  ]);
+  const { paragraphs, text, select, settle, mousePress } = touchReader(
+    [{ key: "overview", path, blocks: [first, next] }],
+    revision,
+  );
   const paragraph = required(paragraphs[0]);
   const click = (detail: number, updateSelection: () => void) => {
     mousePress(paragraph, updateSelection, detail);
@@ -185,8 +188,16 @@ test.each([
   settle(60);
   click(3, () => select(text, 0, 0, required(paragraphs[1])));
   settle(250);
-  expect(within(actions().getByRole("status")).getByText(first.text)).toBeTruthy();
-  fireEvent.click(actions().getByRole("button", promptName));
+  return { first, actions: actions() };
+}
+
+test.each([
+  { name: "writeup", path: undefined },
+  { name: "Markdown doc", path: "docs/plan.md" },
+])("a triple-click in the $name lets the reviewer comment on the whole paragraph", async ({ path }) => {
+  const { first, actions } = tripleClickParagraph(path);
+  expect(within(actions.getByRole("status")).getByText(first.text)).toBeTruthy();
+  fireEvent.click(actions.getByRole("button", promptName));
 
   vi.useRealTimers();
   fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Review this paragraph" } });
@@ -201,6 +212,17 @@ test.each([
     prefix: "",
     suffix: "",
   });
+});
+
+test.each(["full", "quiet"] as const)("a triple-click before a %s change label offers the whole paragraph", (level) => {
+  act(() => setChangeLevel(level));
+  onTestFinished(() => act(() => setChangeLevel("full")));
+  const { first, actions } = tripleClickParagraph(undefined, {
+    revision: 2,
+    changedBlocks: [{ blockId: second.id, revision: 2 }],
+  });
+  expect(actions.getByRole("button", promptName)).toBeTruthy();
+  expect(within(actions.getByRole("status")).getByText(first.text)).toBeTruthy();
 });
 
 function selectOutsideClosedFold(fold: string) {
