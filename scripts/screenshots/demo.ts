@@ -55,7 +55,11 @@ interface RoundContext {
   beforeSend?: Options["beforeSend"];
 }
 
-export type DemoRound = (context: RoundContext) => Promise<{ reviewId: string; browser?: Browser }>;
+export type DemoRound = (context: RoundContext) => Promise<{
+  reviewId: string;
+  browser?: Browser;
+  agentTags?: { agentItem: string; sharedItem: string };
+}>;
 
 interface Running {
   origin: string;
@@ -148,7 +152,7 @@ export async function waitForAgentWaiting(
   }
 }
 
-async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry, server, chromium, beforeSend }: RoundContext) {
+export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env, entry, server, chromium, beforeSend }: RoundContext) {
   const { origin, cli } = server;
   const git = (cwd: string, ...args: string[]) => sealed.git(cwd, env, ...args);
 
