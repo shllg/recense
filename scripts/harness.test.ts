@@ -287,7 +287,8 @@ test("product changes run only checks that read those paths", () => {
     line: `harness: 2 of ${harnessFiles.length} files (product changes only since abcdef0; RECENSE_HARNESS=all runs every file)` });
   assert.deepEqual(select(["docs/file.md", "README.md", "sync/new"]).harness, always);
   assert.deepEqual(select(["apps/recense/cli.ts"]).harness, [...always, demo]);
-  assert.deepEqual(select(["packages/core/file.ts"]).harness, [...always, demo]);
+  assert.deepEqual(select(["packages/core/file.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts"]);
+  assert.deepEqual(select(["packages/contract/src/file.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts"]);
   assert.deepEqual(select(["apps/recense/src/state/paths.ts"]).harness, [...always, demo, "scripts/screenshots.test.ts"]);
   assert.deepEqual(select(["apps/web/src/view.tsx"]).harness, [...always, ...web]);
   assert.deepEqual(select(["packages/core/file.ts", "apps/web/src/fonts/file"]).harness,

@@ -33,6 +33,7 @@ import {
   markdownHeadings,
   markdownImageReferences,
   markdownTitle,
+  matchQuoteBlock,
   normalizeText,
   type PlaceContext,
   parseDocHtml,
@@ -91,6 +92,7 @@ export type Work =
   | { kind: "note-quotes"; bytes: ArrayBuffer; quotes: string[] }
   | { kind: "line-count"; bytes: ArrayBuffer }
   | { kind: "writeup-source"; bytes: ArrayBuffer }
+  | { kind: "news-patch"; bytes: ArrayBuffer; matches: { entryIndex: number; blockId: string }[] }
   | { kind: "placement-doc"; format: "html" | "markdown" | "writeup"; bytes: ArrayBuffer }
   | {
       kind: "writeup";
@@ -111,8 +113,9 @@ export type Work =
       docs?: DocLinks;
       media?: [string, string][];
       mediaSizes?: [string, ImageSize][];
+      quotes?: string[];
     }
-  | { kind: "resection"; path: string; bytes: ArrayBuffer; terms?: GlossaryTerm[] }
+  | { kind: "resection"; path: string; bytes: ArrayBuffer; terms?: GlossaryTerm[]; quotes?: string[] }
   | { kind: "comment-md"; bodies: string[]; repoUrl?: string }
   | { kind: "code-colours"; page: string }
   | {
@@ -169,9 +172,11 @@ export type WorkResult =
       kind: "writeup";
       unlistedMedia?: string[];
       unlistedMediaCount?: number;
+      newsIndexes?: number[];
       unmatchedQuotes?: UnmatchedQuote[];
     } & RenderedBytes)
-  | ({ kind: "doc" } & RenderedBytes)
+  | ({ kind: "doc"; quoteMatches?: (string | null)[] } & RenderedBytes)
+  | { kind: "news-patch"; bytes: ArrayBuffer }
   | SourceResult
   | { kind: "changed"; bytes: ArrayBuffer }
   | { kind: "comment-md"; html: (string | null)[] }
@@ -256,6 +261,12 @@ export function serializeRendered(value: RenderedWriteup | Block[], pathDependen
   };
 }
 export type Executor = (work: Work) => Promise<WorkResult>;
+function serializeDoc(blocks: Block[], quotes?: string[], pathDependent?: boolean) {
+  return {
+    ...serializeRendered(blocks, pathDependent),
+    ...(quotes ? { quoteMatches: quotes.map((quote) => matchQuoteBlock(quote, blocks) ?? null) } : {}),
+  };
+}
 function readImageSizes(heads: [string, ArrayBuffer][] = []) {
   const sizes = new Map<string, ImageSize>();
   for (const [sha, head] of heads) {
@@ -323,6 +334,14 @@ export const executeWork: Executor = async (work) => {
     const meta = PublishMeta.parse(json);
     return { kind: "writeup-source", source: WriteupInput.parse(json), ...(Object.keys(meta).length ? { meta } : {}) };
   }
+  if (work.kind === "news-patch") {
+    const writeup = JSON.parse(decode(work.bytes)) as RenderedWriteup;
+    for (const { entryIndex, blockId } of work.matches) {
+      const entry = writeup.newInRevision?.[entryIndex];
+      if (entry) entry.blockId = blockId;
+    }
+    return { kind: "news-patch", bytes: new TextEncoder().encode(JSON.stringify(writeup)).buffer };
+  }
   if (work.kind === "placement-doc") {
     const doc: PlacementDoc =
       work.format === "html"
@@ -354,6 +373,7 @@ export const executeWork: Executor = async (work) => {
       // Bound cloned paths while retaining the exact count for the CLI diagnostic.
       unlistedMedia: unlistedMedia.slice(0, 20),
       unlistedMediaCount: unlistedMedia.length,
+      newsIndexes: (effects.newsIndexes ?? []).slice(0, LIMITS.newInRevisionItems),
       unmatchedQuotes: (effects.unmatchedQuotes ?? []).slice(0, LIMITS.newInRevisionItems),
     };
   }
@@ -370,7 +390,7 @@ export const executeWork: Executor = async (work) => {
     );
     return {
       kind: "doc",
-      ...serializeRendered(blocks, effects.docBaseUsed),
+      ...serializeDoc(blocks, work.quotes, effects.docBaseUsed),
       selfDependent: effects.docPathUsed,
       ...(effects.terms?.length ? { terms: effects.terms } : {}),
     };
@@ -397,7 +417,7 @@ export const executeWork: Executor = async (work) => {
     });
     return {
       kind: "doc",
-      ...serializeRendered(after),
+      ...serializeDoc(after, work.quotes),
       ...(terms.length ? { terms } : {}),
     };
   }

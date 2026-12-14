@@ -1259,12 +1259,12 @@ in the window, including divergent source IDs that match no rendered block.
 all three are optional in the view, and revisions published before they existed omit them.
 `RenderedWriteup.area?: WriteupArea` is the plain-text area, with whitespace collapsed and trimmed.
 An invalid stored area is omitted.
-`RenderedWriteup.newInRevision?` holds 1–12 entries `{ topic?: TopicSlug, section?: NewInRevisionSection, blockId?: BlockId, blockIds: BlockId[] }`.
+`RenderedWriteup.newInRevision?` holds 1–12 entries `{ topic?: TopicSlug, section?: NewInRevisionSection, thread?: UUID, blockId?: BlockId, blockIds: BlockId[] }`.
 Each entry's `blockIds` lists its rendered blocks in order; every id must have the `newInRevision-` prefix.
-The optional `blockId` names the block matched by the input quote; `newInRevision-` and `doc-`
-prefixes are refused. The quote itself is never stored in the rendered writeup.
+The optional `blockId` names the matched writeup or Markdown doc block, including `doc-` ids.
+The `newInRevision-` prefix is refused. The rendered entry omits the input quote and doc path.
 A quote that matches no block leaves `blockId` unset. From revision 2, the publish response
-includes the input index and fallback jump for each such rendered item in `unmatchedQuotes`.
+includes the input index and fallback jump for each such rendered writeup quote in `unmatchedQuotes`. Doc and thread lines add no entry.
 Items whose text renders no block are dropped from both the section and metadata. With none
 left, or an empty input list, the field is the same as an absent one: no section and no metadata.
 The app also ignores stored entries with no blocks and shows no card when none remain. Invalid stored
@@ -1274,7 +1274,13 @@ lines show, with the rest under "and N more". While the card shows, the Changed 
 keeps only changed Markdown docs and the count of viewed files that changed, in the existing
 "Since revision N: ..." wording; it omits changed writeup section names and the no-new-text
 sentence, and disappears when neither docs nor viewed files changed.
-A usable `blockId` jumps straight to that block of a shown writeup section. The label is the
+A visible, unresolved thread opens at its placement when available, or at its card in the
+current revision's Comments tab. Both links are labelled "Comment". A known Markdown
+doc block opens in the Docs tab. Its label shows `title · filename` when the title differs
+from the doc's basename. A missing title or a title equal to the basename shows the filename
+alone. The filename includes enough parent folders to distinguish docs with the same basename.
+In read-only mode or when either target is unavailable, the item uses its topic or section fallback.
+A usable writeup `blockId` jumps straight to that block of a shown writeup section. The label is the
 item's topic title or section name, or, for a quote alone, the containing topic's title or
 section name. An unknown or hidden block falls back to the topic or section jump.
 A topic jump uses its first changed writeup block, or its topic group (else diff topic);
@@ -1332,7 +1338,7 @@ Both are absent without a mark. Marks follow the current path, including for ren
 `RenderedBlock = { id: BlockId, section, kind, html, text, source? }` mirrors core's `Block`.
 Kinds are `heading | paragraph | item | code | table | quote | diagram | chart`. Diagram and chart source is optional.
 A chart block has empty `html` and its fence text in `source`.
-`RenderedWriteup = { area?: WriteupArea, newInRevision?: { topic?: TopicSlug, section?: NewInRevisionSection, blockId?: BlockId, blockIds: BlockId[] }[], needsYou?: { kind: NeedsYouKind, topic?: TopicSlug, blockIds: BlockId[] }[], checked?: { kind: CheckedKind, blockIds: BlockId[] }[], terms?: GlossaryTerm[], sections: { key, label, topic: string | null, blocks: RenderedBlock[] }[] }`
+`RenderedWriteup = { area?: WriteupArea, newInRevision?: { topic?: TopicSlug, section?: NewInRevisionSection, thread?: UUID, blockId?: BlockId, blockIds: BlockId[] }[], needsYou?: { kind: NeedsYouKind, topic?: TopicSlug, blockIds: BlockId[] }[], checked?: { kind: CheckedKind, blockIds: BlockId[] }[], terms?: GlossaryTerm[], sections: { key, label, topic: string | null, blocks: RenderedBlock[] }[] }`
 mirrors core's rendered writeup. These are server-rendered blocks, never browser-rendered Markdown.
 Markdown docs are `{ path, kind: "markdown", title?, headings?, terms?: GlossaryTerm[], blocks: RenderedBlock[] }`
 (`blocks` empty if unrendered). `terms` holds at most 50 entries `{ term, definition, blockId }` and
@@ -2140,7 +2146,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `RevisionView.files`, `RevisionView.docs` | Each at most `filesPerRevision` (10000), the publish file limit |
 | `FileView.order` | Zero through `filesPerRevision - 1` (9999), the publisher's zero-based file-array index |
 | `RenderedWriteup.sections` | At most `13 + 3 * topicsPerReview` (613): thirteen fixed sections and Why/Example/Details for each writeup topic |
-| `RenderedWriteup.newInRevision` | Optional array of 1–`newInRevisionItems` (12) entries; each has optional `TopicSlug`, `NewInRevisionSection` and destination `blockId: BlockId` (neither `newInRevision-` nor `doc-`), and at most `blocksPerRevision` validated `newInRevision-` block IDs. Invalid stored values are omitted |
+| `RenderedWriteup.newInRevision` | Optional array of 1–`newInRevisionItems` (12) entries; each has optional `TopicSlug`, `NewInRevisionSection`, `thread` UUID and destination `blockId: BlockId` (writeup or Markdown doc, excluding `newInRevision-`), and at most `blocksPerRevision` validated `newInRevision-` block IDs. Invalid stored values are omitted |
 | `RenderedWriteup.needsYou` | Optional array of at most `needsYouItems` (4) entries; each has a `NeedsYouKind`, optional `TopicSlug`, and at most `blocksPerRevision` validated `needsYou-` block IDs. Invalid stored values are omitted |
 | `RenderedWriteup.checked` | Optional array of 1–`checkedItems` (12) entries, each with a `CheckedKind` and at most `blocksPerRevision` validated `checked-` block IDs. Invalid stored values are omitted |
 | `RenderedWriteup.terms` | Optional array of at most `glossaryTerms` (50) entries: `term` 1–`glossaryTermChars` (100) characters, plain-text `definition` 0–`glossaryDefinitionChars` (2000) characters, and a validated `blockId: BlockId` |
@@ -2182,7 +2188,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "note-quotes", "link-read", "agent-tags"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "note-quotes", "news-targets", "link-read", "agent-tags"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2211,7 +2217,7 @@ reason and outside-elements advice only when its look and light-mode classificat
 server's.
 
 `unmatchedQuotes` lists 1–12 entries `{ index, jump }` for items whose text rendered a block but
-whose quote matched none in its scope. Each index is a zero-based position in the request's
+whose writeup quote matched none in its scope. Doc and thread lines are omitted. Each index is a zero-based position in the request's
 `writeup.newInRevision`. Indexes strictly increase. The server omits the field on revision 1,
 when the app shows no "New in this revision" card, and whenever there are no misses. Older
 servers omit it. A client ignores an `unmatchedQuotes` value it cannot parse, so a later server
@@ -2374,6 +2380,10 @@ reports “Update the hub and retry.” before marking or sending that item, inc
 On first import the hub adds each name as an agent contribution and records the importing
 machine as the creator of any new name. A tag limit error rolls back the copy. A skipped
 import preserves the hub's current assignments, including any reviewer removals.
+
+Copying a review with a doc or thread target in any revision's writeup requires the hub's
+`news-targets` feature. Without it, attach reports
+`writeup.newInRevision.<index>: Update the hub and retry.` before sending the copy, including on a resend.
 
 `review.project` is optional and nullable, otherwise 1 through `titleChars` (200) characters.
 The hub keeps it when non-null; null or absent values fall back to `review.repo.name`, except `.git`, or null.
@@ -2662,20 +2672,31 @@ required, with `null` representing no decisions section.
 `newInRevision` is optional and additive under `/api/v1`, holding at most `newInRevisionItems` (12) items.
 `NewInRevisionSection = "overview" | "tldr" | "whyItMatters" | "checked" | "notChecked" | "outOfScope" | "whereToLook" | "context" | "deviations" | "decisions" | "glossary"`.
 It derives from `WRITEUP_SECTION_KEYS` by excluding `newInRevision`, `needsYou` and `review`.
-`NewInRevisionItem = { text: string, topic?: TopicSlug, section?: NewInRevisionSection, quote?: string }`: text is nonblank,
+`NewInRevisionItem = { text: string, topic?: TopicSlug, section?: NewInRevisionSection, quote?: string, doc?: FilePath, thread?: UUID }`: text is nonblank,
 well-formed UTF-16 Markdown of 1–`newInRevisionChars` (300) characters on one line. Blank text is
 refused with `newInRevision text must not be blank`; malformed UTF-16 with
 `newInRevision text must be well-formed UTF-16`; CR, LF, U+2028 and U+2029 with
 `newInRevision text must be one line`. Naming both topic and section is refused at `section`
 with `a newInRevision item names a topic or a section, not both`. A topic must be declared;
 both publish schemas report `newInRevision topic is not declared` at `writeup.newInRevision.<index>.topic`.
+A `doc` names a request file with role `doc`. Both publish schemas report
+`newInRevision doc is not a doc in this revision` at `writeup.newInRevision.<index>.doc` otherwise.
+The path follows `FilePath` and also excludes angle brackets and Unicode line and paragraph separators.
+A doc line without a quote is refused at `quote` with `a newInRevision doc line needs a quote`.
+A `thread` is the hand-off's `threadId` UUID. Combining it with `doc` is refused at `thread` with
+`a newInRevision item names a doc or a thread, not both`. Combining it with `quote` is refused
+at `quote` with `a newInRevision thread line takes no quote`. On either kind of line, a topic or
+section supplies the fallback jump. Publishing either target to a server requires its
+`news-targets` feature. When it is absent, the CLI refuses the first such line with
+`writeup.newInRevision.<index>: the recense server needs an update to jump to a doc or a thread.`
 An optional `quote` names a few words from one block and may stand alone or accompany a topic
 or section. It is 1–`newInRevisionQuoteChars` (120) characters, nonblank, well-formed UTF-16 and
 one line; the refinement errors are `newInRevision quote must not be blank`,
 `newInRevision quote must be well-formed UTF-16` and `newInRevision quote must be one line`
 (CR, LF, U+2028 and U+2029 are refused). A quote containing only whitespace, `*`, `_` and
 backtick characters is refused with `newInRevision quote must contain text`.
-After rendering all sections, the renderer searches only `t-<slug>-why`, `-example` and `-body`
+A doc quote searches only that doc’s rendered Markdown blocks. HTML, source and unavailable docs
+leave the destination unset. For a writeup quote the renderer searches only `t-<slug>-why`, `-example` and `-body`
 for a topic, only the named section for a section, or every writeup section except
 `newInRevision` and `needsYou` for a quote alone. Matching makes two passes over the
 same scope and section order. The first normalizes both quote and block text to NFC, collapses
@@ -2687,7 +2708,7 @@ HTML nodes, then applies the same NFC and whitespace normalization to that plain
 Each pass skips an empty normalized quote; the first block whose normalized text contains the
 normalized quote wins, case-sensitively. No match emits no `blockId`, leaving the usual topic or
 section fallback (and no jump for an unmatched quote alone). Quotes are matching hints, not
-rendered Markdown, and do not contribute to `writeupEmpty` or the Markdown byte sums.
+rendered Markdown. Quotes, doc paths and thread ids contribute nothing to `writeupEmpty` or the Markdown byte sums.
 A thirteenth item is refused with `at most 12 newInRevision items`; the CLI reports
 `invalid publish manifest: writeup.newInRevision (at most 12 items)`.
 For an invalid section the CLI reports `writeup.newInRevision.<index>.section (overview, tldr, whyItMatters, checked, notChecked, outOfScope, whereToLook, context, deviations, decisions or glossary)`.

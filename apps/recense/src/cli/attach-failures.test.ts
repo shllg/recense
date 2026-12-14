@@ -4,10 +4,10 @@ import { once } from "node:events";
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type ImportBundle, importRowCount, LIMITS } from "@recense/contract";
+import { type ImportBundle, importRowCount, LIMITS, NEWS_TARGETS_FEATURE } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { comments, reviews } from "../db/schema.ts";
+import { comments, reviews, writeups } from "../db/schema.ts";
 import { run } from "../main.ts";
 import * as executors from "../server/publish/executor.ts";
 import { initializeServerState } from "../server/state.ts";
@@ -85,6 +85,80 @@ test("hub without attach is refused before bootstrap or registration", async () 
   expect(f.calls).toHaveLength(1);
   await f.absent();
   await expect(stat(join(f.stateDir, "instance.json"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test.each(["doc", "thread", "section"])(
+  "attach checks %s news targets in earlier revisions before copying",
+  async (kind) => {
+    const f = await fixture();
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    const target =
+      kind === "doc"
+        ? { doc: "plan.md", quote: "Review this plan." }
+        : kind === "thread"
+          ? { thread: randomUUID() }
+          : { section: "overview" };
+    manifest.writeup.newInRevision = [{ text: "Updated the plan." }, { text: "See the change.", ...target }];
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    const { reviewId } = (await f.publish()).result;
+    delete manifest.writeup.newInRevision;
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    expect((await f.publish()).result).toMatchObject({ reviewId, revision: 2 });
+    const first = await f.command();
+    if (kind === "section") {
+      expect(first.code, first.text).toBe(0);
+      expect(f.calls.some(({ url }) => url.endsWith("/import"))).toBe(true);
+      return;
+    }
+    const refusal = `could not copy review ${reviewId}: writeup.newInRevision.1: Update the hub and retry.\n`;
+    expect(first.text).toContain(refusal);
+    expect(first.code).toBe(1);
+    const sentCopy = () => f.calls.some(({ url }) => url.includes("/blobs/") || url.endsWith("/import"));
+    expect(sentCopy()).toBe(false);
+    expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "pending" });
+
+    f.handler.mockResolvedValueOnce(
+      Response.json({ api: 1, version: "0.1.0", features: ["attach", NEWS_TARGETS_FEATURE] }),
+    );
+    const supported = await f.command();
+    expect(supported.code, supported.text).toBe(0);
+    expect(f.calls.some(({ url }) => url.endsWith("/import"))).toBe(true);
+
+    f.calls.length = 0;
+    const resend = await f.command();
+    expect(resend.text).toContain(refusal);
+    expect(sentCopy()).toBe(false);
+    await expect(takeDirect(f.stateDir, reviewId, 0)).rejects.toMatchObject({ code: "review_moved" });
+  },
+);
+
+const legacyNews = { text: "Updated the plan.", quote: "**" };
+test.each([
+  { name: "legacy quote", source: { newInRevision: [legacyNews] }, index: -1 },
+  {
+    name: "legacy doc target",
+    source: { newInRevision: [legacyNews, null, { ...legacyNews, doc: "plan.md" }, { thread: null }] },
+    index: 2,
+  },
+  { name: "null source", source: null, index: -1 },
+  { name: "non-array news", source: { newInRevision: { doc: "plan.md" } }, index: -1 },
+])("attach checks a stored $name on a hub without news targets", async ({ source, index }) => {
+  const f = await fixture();
+  const { reviewId } = (await f.publish()).result;
+  const { blobs, db, ownerId } = await f.reviewer();
+  const sourceBlob = await blobs.put(ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+  await db.query((q) => q.update(writeups).set({ sourceBlob }).where(eq(writeups.ownerId, ownerId)));
+
+  const result = await f.command();
+  if (index >= 0) {
+    expect(result.code).toBe(1);
+    expect(result.text).toContain(
+      `could not copy review ${reviewId}: writeup.newInRevision.${index}: Update the hub and retry.\n`,
+    );
+  } else {
+    expect(result.code, result.text).toBe(0);
+    expect(f.calls.some(({ url }) => url.endsWith("/import"))).toBe(true);
+  }
 });
 
 test.each([400, 401, 409])(
@@ -707,11 +781,12 @@ test.each(["missing", "PUT", "next import", "next connection", "signal"])(
     const normal = f.handler.getMockImplementation();
     if (!normal) throw new Error("Missing handler");
     let imports = 0;
-    if (failure === "missing") vi.spyOn(state.blobs, "get").mockResolvedValue(null);
     f.handler.mockImplementation(async (url, init) => {
       if (url.endsWith("/import")) {
-        if (++imports === 1)
+        if (++imports === 1) {
+          if (failure === "missing") vi.spyOn(state.blobs, "get").mockResolvedValue(null);
           return Response.json({ error: { code: "blob_missing", message: "Missing blob." } }, { status: 400 });
+        }
         if (failure === "next connection")
           throw new TypeError("Synthetic refused connection", { cause: { code: "ECONNREFUSED" } });
         throw new TypeError("Synthetic lost response");

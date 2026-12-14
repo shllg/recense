@@ -167,8 +167,10 @@ or `glossary`. A first publish leaves it out; recense-feedback writes it fresh f
 From revision 2, the card follows TL;DR, shows four lines and folds the rest. An empty list gives no card.
 To land on one block, add `quote` with a few words copied from its text without Markdown marks;
 an unmatched quote falls back to the line's topic or section if named, otherwise the line has no jump.
+For a Markdown doc block, pair its manifest path in `doc` with `quote`. For a comment, set
+`thread` to the hand-off's `threadId` (distinct from the comment `id`), with the same topic or section fallback.
 When publish prints `recense: writeup.newInRevision.<i> … matches no block …`, the revision is published and
-the notice says where line `<i>` jumps instead. A quote matches only blocks in the line's topic or section, or
+the notice says where line `<i>` jumps instead. A writeup quote matches only blocks in the line's topic or section, or
 anywhere in the writeup when it names neither; news lines, Needs you and the verdict never match. Leave a
 line as it is when its notice names the topic's files, or no jump although the line names a topic or section:
 no quote can add a jump there. For every other line with a notice, copy the words again from such a block,

@@ -17,6 +17,7 @@ import {
   MAIN_BRANCH,
   MAIN_FIX,
   MAIN_ISSUE,
+  MAIN_PLAN_PATH,
   MAIN_TITLE,
   MAIN_TOPICS,
   mainWriteup,
@@ -253,7 +254,6 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
   step(`publishing the main review (#${MAIN_ISSUE}), revision 1`);
   manifestRepo = repo;
   git(repo, "checkout", "-q", MAIN_BRANCH.branch);
-  const planPath = "docs/plans/review-pins.md";
   const fileTopics: Record<string, string> = {
     "apps/recense/drizzle/0012_review_pins.sql": "migration",
     "apps/recense/src/db/schema.ts": "migration",
@@ -265,10 +265,9 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
     "apps/web/src/components/inbox/ReviewRow.tsx": "inbox",
     "apps/recense/src/server/routes/pins.test.ts": "tests",
     "apps/web/src/lib/inbox-order.test.ts": "tests",
-    [planPath]: "inbox",
+    [MAIN_PLAN_PATH]: "inbox",
   };
-  const mainManifest = (revision: 1 | 2) => {
-    const head = revision === 1 ? mainHead1 : mainHead2;
+  const mainManifest = (head: string, writeup: ReturnType<typeof mainWriteup>) => {
     const files: unknown[] = Object.entries(fileTopics).map(([path, topic]) => {
       const notesFor: unknown[] = [];
       if (path.endsWith("pins.ts"))
@@ -296,9 +295,9 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
         });
       return { path, role: "diff", topic, ...(notesFor.length ? { notes: notesFor } : {}) };
     });
-    files.push({ path: planPath, role: "doc", topic: "inbox" });
+    files.push({ path: MAIN_PLAN_PATH, role: "doc", topic: "inbox" });
     files.push({ path: "docs/plans/pin-menu.html", role: "doc", topic: "inbox" });
-    files.push({ path: planPath, role: "doc", topic: "inbox", view: "source" });
+    files.push({ path: MAIN_PLAN_PATH, role: "doc", topic: "inbox", view: "source" });
     files.push({ path: "docs/plans/pin-menu.html", role: "doc", topic: "inbox", view: "source" });
     return {
       version: 1,
@@ -308,12 +307,12 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
       main: "writeup",
       topics: MAIN_TOPICS,
       files,
-      writeup: mainWriteup(revision),
+      writeup,
     };
   };
   const reviewFolder = folder("main");
   const manifestFile = join(reviewFolder, "review.json");
-  writeFileSync(manifestFile, JSON.stringify(mainManifest(1)), { mode: 0o600 });
+  writeFileSync(manifestFile, JSON.stringify(mainManifest(mainHead1, mainWriteup(1))), { mode: 0o600 });
   const published = JSON.parse((await cli(["publish", "--manifest", manifestFile], repo)).trim().split("\n").at(-1) as string) as {
     reviewId: string;
   };
@@ -331,7 +330,7 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
     docs: { path: string; kind: string; blocks?: { id: string; text: string }[] }[];
   };
   const limitsBlock = revisionView.docs
-    .find((doc) => doc.path === planPath)
+    .find((doc) => doc.path === MAIN_PLAN_PATH)
     ?.blocks?.find((block) => block.text.startsWith("Each owner can pin at most ten reviews."));
   if (!limitsBlock) throw new Error("The Limits paragraph is missing from the rendered plan");
   const limitsQuote = "Each owner can pin at most ten reviews.";
@@ -350,7 +349,7 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
   await comment("sort", lineTarget(mainHead1, "apps/web/src/lib/inbox-order.ts", sortLine, sortLine));
   await comment("limits", {
     kind: "doc-span",
-    path: planPath,
+    path: MAIN_PLAN_PATH,
     blockId: limitsBlock.id,
     quote: limitsQuote,
     prefix: "",
@@ -389,7 +388,7 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
 
   step("publishing revision 2");
   git(repo, "reset", "-q", "--hard", mainHead2);
-  writeFileSync(manifestFile, JSON.stringify(mainManifest(2)), { mode: 0o600 });
+  writeFileSync(manifestFile, JSON.stringify(mainManifest(mainHead2, mainWriteup(2, threadIds.limits))), { mode: 0o600 });
   await cli(["publish", "--manifest", manifestFile, "--review", reviewId], repo);
   await api(desktop, "POST", `/api/v1/threads/${threadIds.retire}/resolve`);
   const keepWaiting = cli(["wait", reviewId, "--timeout", "600", "--save", waitSaved], repo, 630_000);
@@ -427,5 +426,5 @@ export async function playRound({ sealed, sealedRoot, tmpDir, realStateDirs, env
     async () => (await api(desktop, "GET", `/api/v1/reviews/${reviewId}`)).agentWaiting === true,
     { ended: () => secondWaitEnded },
   );
-  return { browser, desktop, reviewId, reviewUrl, planPath, addMachines };
+  return { browser, desktop, reviewId, reviewUrl, planPath: MAIN_PLAN_PATH, addMachines };
 }

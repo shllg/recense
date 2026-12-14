@@ -45,6 +45,24 @@ test("writeup work reports doc-base use without inspecting serialized HTML", asy
   expect(rendered).toMatchObject({ kind: "writeup", pathDependent: true });
 });
 
+test("doc and resection work match quotes in order against their own block ids", async () => {
+  const quotes = ["**Water** daily", "missing", "Seeds"];
+  const doc = await executeWork({
+    kind: "doc",
+    path: "plan.md",
+    source: new TextEncoder().encode("Seeds\n\nWater daily.").buffer,
+    quotes,
+  });
+  if (doc.kind !== "doc") throw new Error("Missing rendered doc");
+  const alias = await executeWork({ kind: "resection", path: "copy.md", bytes: doc.bytes, quotes });
+  if (alias.kind !== "doc") throw new Error("Missing resectioned doc");
+  for (const result of [doc, alias]) {
+    const [seeds, water] = new TextDecoder().decode(result.ids).split("\n");
+    expect(result.quoteMatches).toEqual([water, null, seeds]);
+  }
+  expect(alias.quoteMatches?.[0]).not.toBe(doc.quoteMatches?.[0]);
+});
+
 test("code colour work returns token spans and source offsets for a TypeScript block", async () => {
   const prefix = '<p>🌱</p><pre><code class="language-ts">';
   const text = 'const seed: string = "fern";';
@@ -535,7 +553,7 @@ test("the writeup renders images that parentless assets declare, and only those"
   });
   body.files = [asset("media/a.png", "c".repeat(64)), asset("docs/c.png", "d".repeat(64), "docs/plan.html")];
   const stored: Buffer[] = [];
-  await renderRevision(
+  const result = await renderRevision(
     body,
     executeWork,
     async () => new ArrayBuffer(0),
@@ -545,7 +563,9 @@ test("the writeup renders images that parentless assets declare, and only those"
       return String(stored.length - 1);
     },
   );
-  const rendered = JSON.parse(stored[0]?.toString() ?? "null") as { sections: { blocks: { html: string }[] }[] };
+  const rendered = JSON.parse(stored[Number(result.renderedBlob)]?.toString() ?? "null") as {
+    sections: { blocks: { html: string }[] }[];
+  };
   const html = rendered.sections.flatMap((s) => s.blocks.map((b) => b.html)).join("");
   expect(html).toContain(`src="/api/v1/media/${"c".repeat(64)}"`);
   expect(html).not.toContain("media/b.png");

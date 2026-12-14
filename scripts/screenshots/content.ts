@@ -63,6 +63,7 @@ export const MACHINE_PUBLISH_ORDER = [
 
 export const MAIN_ISSUE = 212;
 export const MAIN_TITLE = "Pin a review to the top of the inbox";
+export const MAIN_PLAN_PATH = "docs/plans/review-pins.md";
 export const REMOTE_URL = "https://github.com/example/recense.git";
 
 export const IDENTITY = { name: "Ada Example", email: "ada@example.com" };
@@ -139,7 +140,7 @@ export function applyFixture(fixturesDir: string, fixture: string, repo: string)
 
 // ---- Main review: writeups -------------------------------------------------------------------
 
-export function mainWriteup(revision: 1 | 2) {
+export function mainWriteup(revision: 1 | 2, limitsThreadId?: string) {
   return {
     area: "inbox › pins",
     tldr: `Pin a review (#${MAIN_ISSUE}) and it stays at the top of the Open group.`,
@@ -157,6 +158,8 @@ export function mainWriteup(revision: 1 | 2) {
       newInRevision: [
         { text: "Retire and approve now clear the pin.", topic: "api" },
         { text: "Checked adds retire and approve tests.", section: "checked" },
+        { text: "The plan now says when a review loses its pin.", doc: MAIN_PLAN_PATH, quote: "unpinned, approved or retired", topic: "inbox" },
+        { text: "The pin-limit reply explains that ten rows fit on a phone.", thread: limitsThreadId, topic: "inbox" },
       ],
     }),
     whereToLook: [

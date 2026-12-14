@@ -6,7 +6,6 @@ import {
   LIMITS,
   OTHER_TOPIC,
   type PublishRequest,
-  type UnmatchedQuote,
 } from "@recense/contract";
 import {
   cleanDocTitle,
@@ -30,7 +29,7 @@ import {
   sourceCacheKey,
   sourceRenderer,
 } from "./source-render.ts";
-import type { DocMetadata, Executor, RenderedBytes } from "./work.ts";
+import type { DocMetadata, Executor, WorkResult } from "./work.ts";
 
 export type { HtmlPartBudget } from "./source-render.ts";
 
@@ -206,9 +205,7 @@ export async function renderRevision(
   const mediaHeads = [...writeupHeads];
   writeupHeads.clear();
   const meta = filledPublishMeta(input);
-  let rendered: RenderedBytes;
-  let unlistedMedia: string[];
-  let unmatchedQuotes: UnmatchedQuote[];
+  let rendered: Extract<WorkResult, { kind: "writeup" }>;
   try {
     const result = await execute({
       kind: "writeup",
@@ -222,13 +219,18 @@ export async function renderRevision(
     });
     if (result.kind !== "writeup") throw new Error("wrong result");
     rendered = result;
-    unlistedMedia = result.unlistedMedia ?? [];
-    unmatchedQuotes = result.unmatchedQuotes ?? [];
   } catch (error) {
     checkPublishSignal(signal);
     if (error instanceof WorkTimeout) throw new ApiError("too_large", "writeup_timeout");
     throw new ApiError("invalid_request", "writeup_failed");
   }
+  const unlistedMedia = rendered.unlistedMedia ?? [];
+  const docQuotes = (rendered.newsIndexes ?? []).flatMap((requestIndex, entryIndex) => {
+    const item = input.writeup.newInRevision?.[requestIndex];
+    return item?.doc && item.quote ? [{ path: item.doc, quote: item.quote, entryIndex }] : [];
+  });
+  const quotesByPath = Map.groupBy(docQuotes, (line) => line.path);
+  const matches: { entryIndex: number; blockId: string }[] = [];
   if (options.refuseUnlistedMedia && unlistedMedia.length) throw new ApiError("invalid_request", "media_unlisted");
   const markdownBlocks = new Map<string, { ids: ArrayBuffer; count: number }>();
   const renderedBytes = Buffer.from(rendered.bytes);
@@ -237,11 +239,7 @@ export async function renderRevision(
   let bytes = renderedBytes.length + metadataBytes;
   if (count > LIMITS.blocksPerRevision || bytes > LIMITS.renderedBytesPerRevision)
     throw new ApiError("too_large", "writeup_blocks");
-  // Give the worker reply's allocation/GC turn back before hashing and persisting
-  // its bytes; those two individually bounded stretches must not run together.
-  await yieldToLoop("publish-render");
-  checkPublishSignal(signal);
-  const renderedBlob = await put(renderedBytes);
+  // Yield after charging the writeup and before serializing its source blob.
   await yieldToLoop("publish-render");
   checkPublishSignal(signal);
   // The source blob keeps the publish-level fields beside the writeup so an export and import carry them.
@@ -383,7 +381,7 @@ export async function renderRevision(
       markUnrendered(file);
       continue;
     }
-    let result: RenderedBytes;
+    let result: Extract<WorkResult, { kind: "doc" }>;
     const folder = file.path.slice(0, file.path.lastIndexOf("/") + 1);
     const docMedia = mediaByDoc.get(file.path) ?? [];
     const cacheKey = JSON.stringify([file.newBlob, docMedia]);
@@ -394,12 +392,15 @@ export async function renderRevision(
       markUnrendered(file);
       continue;
     }
+    const lines = quotesByPath.get(file.path);
+    const quotes = lines && [...new Set(lines.map((line) => line.quote))];
     try {
       const rendered = await execute(
         shared === undefined
           ? {
               kind: "doc",
               path: file.path,
+              ...(quotes && { quotes }),
               source: await read(file.newBlob),
               repoUrl: input.repoUrl,
               docs,
@@ -409,7 +410,13 @@ export async function renderRevision(
                 return size ? [[sha, size]] : [];
               }),
             }
-          : { kind: "resection", path: file.path, bytes: await read(shared), terms: termsByBlob.get(shared) },
+          : {
+              kind: "resection",
+              path: file.path,
+              bytes: await read(shared),
+              terms: termsByBlob.get(shared),
+              ...(quotes && { quotes }),
+            },
       );
       if (rendered.kind !== "doc") throw new Error("wrong result");
       result = rendered;
@@ -437,6 +444,12 @@ export async function renderRevision(
     checkPublishSignal(signal);
     const blob = await put(json);
     docBlobs.set(file.path, blob);
+    if (lines && quotes && result.quoteMatches) {
+      for (const { entryIndex, quote } of lines) {
+        const blockId = result.quoteMatches[quotes.indexOf(quote)];
+        if (blockId) matches.push({ entryIndex, blockId });
+      }
+    }
     if (result.terms?.length) {
       termsByBlob.set(blob, result.terms);
       const own = metadata.get(file.path);
@@ -448,6 +461,29 @@ export async function renderRevision(
     }
     markdownBlocks.set(file.path, { ids: result.ids, count: result.count });
   }
+  let writeupBytes = renderedBytes;
+  if (matches.length) {
+    await yieldToLoop("publish-render");
+    checkPublishSignal(signal);
+    let patched: ArrayBuffer | undefined;
+    try {
+      // Transfer a copy so a worker timeout can still fall back to the original writeup.
+      const result = await execute({ kind: "news-patch", bytes: rendered.bytes.slice(0), matches });
+      if (result.kind === "news-patch") patched = result.bytes;
+    } catch {
+      checkPublishSignal(signal);
+    }
+    if (patched) {
+      const extra = patched.byteLength - renderedBytes.length;
+      if (bytes + extra <= LIMITS.renderedBytesPerRevision) {
+        writeupBytes = Buffer.from(patched);
+        onRendered?.(extra);
+      }
+    }
+  }
+  await yieldToLoop("publish-render");
+  checkPublishSignal(signal);
+  const renderedBlob = await put(writeupBytes);
   // Report render failures in manifest order, after the HTML metadata failures.
   for (const file of input.files) if (skipped.has(file)) unrendered.push(file.path);
   return {
@@ -461,7 +497,7 @@ export async function renderRevision(
     count,
     unrendered,
     unlistedMedia,
-    unmatchedQuotes,
+    unmatchedQuotes: rendered.unmatchedQuotes ?? [],
     metadata,
     sourceMetadata,
     sourceBlobs,

@@ -2692,6 +2692,37 @@ test.each([new Uint8Array([255]), new Uint8Array([97, 0])])("import refuses non-
   expect(await response.json()).toEqual({ error: { code: "invalid_request", message: "The request is invalid." } });
 });
 
+test("import matches a revision news quote against the imported Markdown doc", async () => {
+  const input = ImportBundle.parse(await bundle(f));
+  const revision = required(input.revisions[1]);
+  const doc = {
+    ...required(input.files[0]),
+    id: randomUUID(),
+    revisionId: revision.id,
+    path: "watering.md",
+    mediaType: "text/markdown",
+    newBlob: await f.deps.blobs.put(f.ownerId, Buffer.from("Seeds\n\nWater daily."), "text/markdown"),
+  };
+  input.files.push(doc);
+  const source: WriteupInput = {
+    overview: "",
+    tldr: "",
+    decisions: null,
+    topics: {},
+    newInRevision: [{ text: "Updated watering.", doc: doc.path, quote: "Water daily" }],
+  };
+  required(input.writeups[1]).sourceBlob = await f.deps.blobs.put(
+    f.ownerId,
+    Buffer.from(JSON.stringify(source)),
+    "application/json",
+  );
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  const view = RevisionView.parse(await (await f.request(`/reviews/${input.review.id}/revisions/2`, "GET")).json());
+  const imported = view.docs.find((item) => item.path === doc.path);
+  if (imported?.kind !== "markdown") throw new Error("Missing imported Markdown doc");
+  expect(view.writeup.newInRevision).toMatchObject([{ blockId: required(imported.blocks[1]).id }]);
+});
+
 test("import preserves area and whyItMatters when it re-renders stored writeup source", async () => {
   const input = ImportBundle.parse(await bundle(f));
   const source: WriteupInput = {

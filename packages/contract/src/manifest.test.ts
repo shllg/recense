@@ -758,6 +758,76 @@ describe("newInRevision", () => {
     );
   });
 
+  const doc = "docs/retries.md";
+  const thread = "22222222-2222-4222-8222-222222222222";
+  test("preserves doc and thread targets and counts only the line text as Markdown", () => {
+    const newInRevision = [
+      { ...items[0], doc, quote: "Retry budget" },
+      { ...items[1], thread },
+      { text: "Updated the retry limit.", thread },
+    ];
+    const writeup = { ...manifest.writeup, newInRevision };
+    expect(
+      PublishManifest.parse({ ...manifest, files: [{ role: "doc", path: doc }], writeup }).writeup.newInRevision,
+    ).toEqual(newInRevision);
+    expect(writeupMarkdown(writeup)).not.toContain(doc);
+    expect(writeupMarkdown(writeup)).not.toContain(thread);
+    expect(writeupMarkdown(writeup)).not.toContain("Retry budget");
+  });
+
+  test.each([
+    [{ doc }, "quote", "a newInRevision doc line needs a quote"],
+    [{ doc, thread, quote: "Retry budget" }, "thread", "a newInRevision item names a doc or a thread, not both"],
+    [{ thread, quote: "Retry budget" }, "quote", "a newInRevision thread line takes no quote"],
+  ])("rejects conflicting or incomplete targets %j", (target, field, message) => {
+    const result = NewInRevisionItem.safeParse({ ...items[0], ...target });
+    expect(result.error?.issues).toContainEqual(expect.objectContaining({ path: [field], message }));
+  });
+
+  test.each(["bad", "<em>id</em>", `${thread}\n`])("rejects invalid thread ids %j", (thread) => {
+    expect(NewInRevisionItem.safeParse({ ...items[0], thread }).success).toBe(false);
+  });
+
+  test.each([
+    "/x.md",
+    "../x.md",
+    "docs\\x.md",
+    "x\0.md",
+    "x\x7f.md",
+    "x\u0085.md",
+    "x\u2028.md",
+    "x\ud800.md",
+    "<img>.md",
+    "a".repeat(LIMITS.pathChars + 1),
+  ])("rejects invalid doc paths %j", (doc) => {
+    expect(NewInRevisionItem.safeParse({ ...items[0], doc, quote: "Retry budget" }).success).toBe(false);
+  });
+
+  test.each(["absent.md", "src/router.ts"])("requires an actual doc row for %s in both publish schemas", (doc) => {
+    const writeup = { ...manifest.writeup, newInRevision: [items[0], { ...items[1], doc, quote: "Retry budget" }] };
+    for (const result of [
+      PublishManifest.safeParse({ ...manifest, writeup }),
+      PublishRequest.safeParse({
+        reviewKey: "a".repeat(64),
+        repo: null,
+        branch: null,
+        title: manifest.title,
+        base: null,
+        head: null,
+        topics: manifest.topics,
+        writeup,
+        files: manifest.files.map((file) => ({ ...file, oldBlob: null, newBlob: null, oldPath: null, flag: "binary" })),
+      }),
+    ]) {
+      expect(result.error?.issues).toContainEqual(
+        expect.objectContaining({
+          path: ["writeup", "newInRevision", 1, "doc"],
+          message: "newInRevision doc is not a doc in this revision",
+        }),
+      );
+    }
+  });
+
   test("refuses undeclared topics in both publish schemas", () => {
     const writeup = { ...manifest.writeup, newInRevision: [{ ...items[0], topic: "missing" }] };
     const results = [
