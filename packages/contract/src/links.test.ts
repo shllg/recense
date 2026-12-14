@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
+  filledPublishMeta,
   ISSUE_REFS,
   IssueRefs,
   PublishLinks,
   PublishManifest,
+  PublishMeta,
   PublishRequest,
   plainIssueTitle,
   RepoUrl,
@@ -17,6 +19,28 @@ const manifest = {
   files: [],
   writeup: { overview: "", tldr: "", decisions: null, topics: {} },
 };
+
+describe("filledPublishMeta", () => {
+  test("copies only publish-level fields in schema order", () => {
+    const request = {
+      title: "Synthetic",
+      issueRefs: [{ number: 7, title: "Example issue", state: "open" as const }],
+      writeup: manifest.writeup,
+      repoUrl: "https://github.com/example/app",
+      links: [link],
+    };
+    const filled = filledPublishMeta(request);
+    expect(Object.keys(filled)).toEqual(Object.keys(PublishMeta.shape).filter((key) => Object.hasOwn(request, key)));
+    expect(filled).toStrictEqual({ links: request.links, repoUrl: request.repoUrl, issueRefs: request.issueRefs });
+  });
+
+  test("omits absent, undefined, null, empty string and empty array values", () => {
+    expect(filledPublishMeta({})).toStrictEqual({});
+    expect(filledPublishMeta({ links: [], repoUrl: "", issueRefs: undefined })).toStrictEqual({});
+    // @ts-expect-error Also exercise null from an untyped caller.
+    expect(filledPublishMeta({ links: null, issueRefs: [] })).toStrictEqual({});
+  });
+});
 
 describe("links", () => {
   test("accept https links with a label and an optional kind", () => {

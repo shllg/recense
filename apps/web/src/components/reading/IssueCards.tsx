@@ -1,4 +1,4 @@
-import { type IssueRef, type IssueState, RepoUrl } from "@recense/contract";
+import { type IssueRef, type IssueState, RepoUrl, type RevisionPublishMeta } from "@recense/contract";
 import type { RefObject } from "react";
 import { createPortal } from "react-dom";
 import { type HoverTarget, useHoverCard } from "../../lib/use-hover-card.ts";
@@ -38,16 +38,16 @@ function issueAt(
 
 type IssueCardsProps = {
   root: RefObject<HTMLElement | null>;
-  repoUrl?: string | null;
-  refs?: IssueRef[];
+  meta?: RevisionPublishMeta;
 };
 
-export function IssueCards({ repoUrl, refs, ...props }: IssueCardsProps) {
-  const parsed = RepoUrl.safeParse(repoUrl);
-  return refs?.length && parsed.success ? <Cards {...props} repoUrl={parsed.data} refs={refs} /> : null;
+export function IssueCards({ root, meta }: IssueCardsProps) {
+  const parsed = RepoUrl.safeParse(meta?.repoUrl);
+  const refs = meta?.issueRefs;
+  return refs?.length && parsed.success ? <Cards root={root} repoUrl={parsed.data} refs={refs} /> : null;
 }
 
-function Cards({ root, repoUrl, refs }: IssueCardsProps & { repoUrl: string; refs: IssueRef[] }) {
+function Cards({ root, repoUrl, refs }: { root: RefObject<HTMLElement | null>; repoUrl: string; refs: IssueRef[] }) {
   const byNumber = new Map(refs.map((ref) => [ref.number, ref]));
   const { id, card, link, open } = useHoverCard({
     root,

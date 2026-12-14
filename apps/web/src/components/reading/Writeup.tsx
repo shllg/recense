@@ -1,4 +1,4 @@
-import type { RenderedWriteup, RevisionView, WriteupSectionKey } from "@recense/contract";
+import type { RenderedWriteup, RevisionPublishMeta, RevisionView, WriteupSectionKey } from "@recense/contract";
 import { ChevronLeft, ChevronRight, CircleAlert, CircleCheck } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -56,8 +56,7 @@ export function Writeup({
   onCurrentTopic,
   onNote,
   code,
-  issueRefs,
-  repoUrl,
+  meta,
   ...props
 }: ReaderProps & {
   writeup: RenderedWriteup;
@@ -72,8 +71,7 @@ export function Writeup({
   depthSlot?: HTMLElement | null;
   onCurrentTopic?: (slug: string | undefined) => void;
   onNote?: (id: string) => void;
-  issueRefs?: RevisionView["issueRefs"];
-  repoUrl?: string | null;
+  meta?: RevisionPublishMeta;
   code?: { current?: CodeFocus; onOpen: (focus: CodeFocus, opener: HTMLElement) => void };
 }) {
   const readOnly = useReadOnlyReview();
@@ -596,7 +594,7 @@ export function Writeup({
         />
       </div>
       <GlossaryTerms root={root} terms={writeup.terms} href={(blockId) => link(`block-${blockId}`)} />
-      <IssueCards root={root} repoUrl={repoUrl} refs={issueRefs} />
+      <IssueCards root={root} meta={meta} />
     </>
   );
 }

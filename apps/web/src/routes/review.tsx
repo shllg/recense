@@ -236,8 +236,7 @@ function Reading({
       docs={revision.docs}
       changedSince={revision.changedSince}
       files={revision.files}
-      issueRefs={revision.issueRefs}
-      repoUrl={revision.repoUrl}
+      meta={revision}
       search={search}
       phone={phone}
       visible={visible}

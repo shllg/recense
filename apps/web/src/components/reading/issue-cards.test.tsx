@@ -66,8 +66,7 @@ async function mount(options: MountOptions = {}) {
           threads={[]}
           changedBlocks={[]}
           phone={phone}
-          repoUrl={url}
-          issueRefs={issueRefs}
+          meta={{ repoUrl: url, issueRefs }}
         />
       </ToastProvider>
     </QueryClientProvider>,
@@ -234,7 +233,7 @@ function Fixture({ title = "Plain title", href }: { title?: string; href?: strin
       <a data-recense-issue="5" href={good}>
         #5 outside
       </a>
-      <IssueCards root={root} repoUrl={repoUrl} refs={[{ number: 5, title, state: "closed" }]} />
+      <IssueCards root={root} meta={{ repoUrl, issueRefs: [{ number: 5, title, state: "closed" }] }} />
     </>
   );
 }

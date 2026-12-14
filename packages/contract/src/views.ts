@@ -463,3 +463,6 @@ export const RevisionView = z
     return bytes <= LIMITS.renderedBytesPerRevision;
   }, "revision exceeds the rendered JSON byte budget");
 export type RevisionView = z.infer<typeof RevisionView>;
+
+/** The publish-level fields of a revision view; see PublishMeta. */
+export type RevisionPublishMeta = Pick<RevisionView, "links" | "issueRefs" | "repoUrl">;

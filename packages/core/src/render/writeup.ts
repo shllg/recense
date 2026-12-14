@@ -1,13 +1,13 @@
 import {
   type CheckedKind,
+  filledPublishMeta,
   type GlossaryTerm,
-  type IssueRefs,
   type NeedsYouKind,
   type NewInRevisionItem,
   type NewInRevisionSection,
   normalizeGlossaryForm,
   OTHER_TOPIC,
-  type PublishLinks,
+  type PublishMeta,
   type TopicMeta,
   type UnmatchedQuote,
   type WriteupInput,
@@ -24,6 +24,7 @@ import { normalizeText } from "./normalize.ts";
 import type { MediaSize } from "./sanitize.ts";
 import { termMatcher } from "./terms.ts";
 
+/** Publish-level fields are kept beside the sections in the stored blob. */
 export type RenderedWriteup = {
   sections: { key: string; label: string; topic: string | null; blocks: Block[] }[];
   terms?: GlossaryTerm[];
@@ -31,12 +32,7 @@ export type RenderedWriteup = {
   newInRevision?: { topic?: string; section?: NewInRevisionSection; blockId?: string; blockIds: string[] }[];
   needsYou?: { kind: NeedsYouKind; topic?: string; blockIds: string[] }[];
   checked?: { kind: CheckedKind; blockIds: string[] }[];
-  /** Publish-level links and the repo base, kept beside the sections in the stored blob. */
-  links?: PublishLinks;
-  repoUrl?: string;
-  /** Title and state of each issue or PR number the writeup names; the server never asks GitHub. */
-  issueRefs?: IssueRefs;
-};
+} & PublishMeta;
 
 const unwrittenDecisions =
   "Decisions and drift: not written. Only the session where the change was asked for can tell what drifted from it.";
@@ -64,10 +60,7 @@ export function normalizeMarkdownQuote(quote: string): string {
 export async function renderWriteup(
   writeup: WriteupInput,
   topics: TopicMeta[],
-  meta: {
-    links?: PublishLinks;
-    repoUrl?: string;
-    issueRefs?: IssueRefs;
+  meta: PublishMeta & {
     diffTopics?: ReadonlySet<string>;
     media?: ReadonlyMap<string, string>;
     docs?: DocLinks;
@@ -288,8 +281,6 @@ export async function renderWriteup(
     ...(checkedItems.length ? { checked: checkedItems } : {}),
     ...(writeup.area !== undefined ? { area: writeup.area.replace(/\s+/gu, " ").trim() } : {}),
     ...(terms.length ? { terms } : {}),
-    ...(meta.links?.length ? { links: meta.links } : {}),
-    ...(meta.repoUrl ? { repoUrl: meta.repoUrl } : {}),
-    ...(meta.issueRefs?.length ? { issueRefs: meta.issueRefs } : {}),
+    ...filledPublishMeta(meta),
   };
 }

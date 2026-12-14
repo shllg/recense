@@ -9,6 +9,7 @@ import {
   PublishMeta,
   type ReviewRevision,
   ReviewView,
+  type RevisionPublishMeta,
   RevisionView,
   SourceContent,
   type ThreadView,
@@ -71,12 +72,13 @@ import { divergentSourcePaths, docChangePrefix, sourceChanges, storedSourceParts
 import { type FileSetting, readFileSetting, readSettings } from "../settings.ts";
 import { commentHtml } from "./comment-html.ts";
 
-export function publishMeta(rendered: unknown) {
+// What a revision view shows for a field its revision never stored.
+const defaultPublishMeta = { links: [], repoUrl: null, issueRefs: [] } satisfies RevisionPublishMeta;
+
+export function publishMeta(rendered: unknown): RevisionPublishMeta {
   const meta = PublishMeta.safeParse(rendered);
   // Invalid stored values are dropped, never shown.
-  return meta.success
-    ? { links: meta.data.links ?? [], repoUrl: meta.data.repoUrl ?? null, issueRefs: meta.data.issueRefs ?? [] }
-    : {};
+  return meta.success ? { ...defaultPublishMeta, ...meta.data } : {};
 }
 
 /** Counts use one grouped query per kind, independent of the number of inbox rows. */

@@ -1,5 +1,6 @@
 import {
   docViewOf,
+  filledPublishMeta,
   type GlossaryTerm,
   isRenderedHtmlDoc,
   LIMITS,
@@ -204,6 +205,7 @@ export async function renderRevision(
   await flushSizes();
   const mediaHeads = [...writeupHeads];
   writeupHeads.clear();
+  const meta = filledPublishMeta(input);
   let rendered: RenderedBytes;
   let unlistedMedia: string[];
   let unmatchedQuotes: UnmatchedQuote[];
@@ -213,9 +215,7 @@ export async function renderRevision(
       source: input.writeup,
       topics: input.topics,
       diffTopics: [...diffTopics],
-      links: input.links,
-      repoUrl: input.repoUrl,
-      issueRefs: input.issueRefs,
+      meta,
       media,
       mediaHeads,
       docs,
@@ -245,16 +245,7 @@ export async function renderRevision(
   await yieldToLoop("publish-render");
   checkPublishSignal(signal);
   // The source blob keeps the publish-level fields beside the writeup so an export and import carry them.
-  const sourceBlob = await put(
-    Buffer.from(
-      JSON.stringify({
-        ...input.writeup,
-        ...(input.links?.length ? { links: input.links } : {}),
-        ...(input.repoUrl ? { repoUrl: input.repoUrl } : {}),
-        ...(input.issueRefs?.length ? { issueRefs: input.issueRefs } : {}),
-      }),
-    ),
-  );
+  const sourceBlob = await put(Buffer.from(JSON.stringify({ ...input.writeup, ...meta })));
   const cache = new Map<string, string | null>();
   const folderCache = new Map<string, string>();
   const docBlobs = new Map<string, string>();
