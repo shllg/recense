@@ -80,10 +80,25 @@ async function buildDemo(top: string) {
   writeWeb(join(top, "apps", "web", "dist"), "first");
 }
 
+function controllerEnv(parentEnv: NodeJS.ProcessEnv) {
+  const env = { ...parentEnv };
+  // Keep the sealed session cookie out of debug logs and proxy requests.
+  for (const key of [
+    "NODE_DEBUG", "NODE_DEBUG_NATIVE", "NODE_USE_ENV_PROXY",
+    "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy",
+  ]) delete env[key];
+  return env;
+}
+
+test("the controller drops inherited debug and proxy settings", () => {
+  const parent = { NODE_DEBUG: "http,net", HTTP_PROXY: "http://proxy.invalid", PATH: "/bin" };
+  assert.deepEqual(controllerEnv(parent), { PATH: "/bin" });
+});
+
 function forkController(top: string, port: number, ...args: string[]) {
   const child = fork(join(import.meta.dirname, "fixtures", "ui-demo-controller.ts"), [
     top, String(port), ...args,
-  ], { execArgv: [] });
+  ], { execArgv: [], env: controllerEnv(process.env) });
   const exited = once(child, "exit");
   const ready = Promise.race([
     once(child, "message"),
