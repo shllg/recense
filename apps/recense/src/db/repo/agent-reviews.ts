@@ -29,6 +29,8 @@ type DiffRow = Pick<
 
 type HashOnlySide = AgentReviewDiff["hashOnly"][number];
 
+const LINE_END = Buffer.from("\n");
+
 function sideValue(row: DiffRow, side: "old" | "new", sidePath: string) {
   const old = side === "old";
   const inStatus = row.status !== (old ? "added" : "deleted");
@@ -58,7 +60,10 @@ export async function revisionDiff(rows: readonly DiffRow[], signal?: AbortSigna
       const value = sideValue(row, side, sidePath);
       if (value === null) continue;
       lines.push({
-        bytes: Buffer.from(`${sidePath}\t${side}\t${typeof value === "string" ? value : value.hash}\n`),
+        bytes: Buffer.concat([
+          Buffer.from(`${sidePath}\t${side}\t${typeof value === "string" ? value : value.hash}`),
+          LINE_END,
+        ]),
         hashOnly: typeof value === "string" ? null : { path: sidePath, side },
       });
     }
