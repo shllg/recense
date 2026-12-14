@@ -6,6 +6,7 @@ import { changeDigest, checkRebased, commands, conflictLines, land, rebase, rest
 import { run, runBytes } from "./proc.ts";
 import { readRegistry, withRegistry } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
 import {
   approvedReview,
   commitFile,
@@ -20,7 +21,6 @@ import {
   type TestEnv,
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
-import { setup } from "./worktree.ts";
 
 const SHA = "a".repeat(40);
 

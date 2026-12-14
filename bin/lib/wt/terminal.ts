@@ -1,4 +1,6 @@
 import { closeSync, openSync, readSync, writeSync } from "node:fs";
+import { isatty } from "node:tty";
+import { WtError } from "./validate.ts";
 
 /** Open a fresh blocking descriptor; accessing process.stdin would make fd 0 non-blocking. */
 export const ttyDevice = {
@@ -30,3 +32,20 @@ export function readTerminalLine(prompt: string): string {
     closeSync(fd);
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Output and terminal access. Tests may replace the terminal.
+
+// The terminal check is friction against agents, not proof that the owner is present.
+export const terminal = {
+  isTTY(): boolean {
+    return isatty(0) && isatty(1) && hasTerminal();
+  },
+  readLine(prompt: string): string {
+    try {
+      return readTerminalLine(prompt);
+    } catch {
+      throw new WtError(2, "--discard needs a terminal. Nothing was removed.");
+    }
+  },
+};

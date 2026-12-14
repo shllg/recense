@@ -19,44 +19,19 @@ import { checkText } from "../../../scripts/check-public.ts";
 import type { CommandTable } from "./command.ts";
 import { renderTriagePage } from "./findings-page.ts";
 import { findingAnchor, findingLines, sha256 } from "./findings-source.ts";
+import { type Finding, type FindingInput, KINDS, PRIORITIES, STATES } from "./findings-types.ts";
 import { run, runBytes } from "./proc.ts";
 import { isFindingId, stateDir, withStateLock } from "./registry.ts";
 import { GIT_BASE, type Repo } from "./repo.ts";
 import { branchName, commitSha, parseFlags, readFileBytes, readTextFile, WtError } from "./validate.ts";
 
-const KINDS = ["bug", "defect", "test", "docs", "ux", "react-perf", "react-style", "architecture", "security"] as const;
-const STATES = ["open", "claimed", "fixed", "dismissed", "stale"] as const;
-const PRIORITIES = ["P0", "P1", "P2"] as const;
+export type { Finding, FindingInput } from "./findings-types.ts";
+
 const INPUT_KEYS = ["title", "detail", "path", "line", "kind", "severity", "size", "source"];
 const HASH = /^[0-9a-f]{64}$/;
 const CONTROLS = /\p{Cc}/u;
 const BLOB = /^[0-9a-f]{40}$/;
 type Store = "findings" | "groom";
-
-export interface FindingInput {
-  title: string;
-  detail: string;
-  path: string;
-  line: number;
-  kind: (typeof KINDS)[number];
-  rule?: string;
-  severity: "high" | "medium" | "low";
-  size: "small" | "large";
-  source: { kind: "review"; branch: string; round: string } | { kind: "groom"; pass: string };
-}
-
-export interface Finding extends FindingInput {
-  version: 1;
-  id: string;
-  fingerprint: string;
-  commit: string;
-  anchor: string;
-  state: (typeof STATES)[number];
-  createdAt: string;
-  approval?: { priority: (typeof PRIORITIES)[number]; at: string };
-  claim?: { branch: string; worktree: string; at: string };
-  resolution?: { at: string; commit?: string; reason?: string };
-}
 
 export interface FindingFilters {
   state?: string;

@@ -3,20 +3,11 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { mock, test } from "node:test";
-import {
-  agentInventory,
-  agentName,
-  closeWorkspace,
-  commands,
-  detectedBackend,
-  hcCall,
-  locatedAgents,
-  notify,
-  spawn,
-  spawnPrompt,
-} from "./herdr.ts";
+import { agentInventory, closeWorkspace, detectedBackend, hcCall, locatedAgents, notify } from "./agents.ts";
+import { agentName, commands, spawn, spawnPrompt } from "./herdr.ts";
 import { readRegistry, registryPath, withRegistry } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
 import {
   type FakeRule,
   type Fixture,
@@ -33,7 +24,7 @@ import {
   type TestEnv,
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
-import { cleanup, list, safetyGuard, setup } from "./worktree.ts";
+import { cleanup, list, safetyGuard } from "./worktree.ts";
 
 async function toolsOnly(fn: (env: TestEnv) => void | Promise<void>): Promise<void> {
   const env = makeTestEnv({ ports: false });

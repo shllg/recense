@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { closingGuard } from "./closing.ts";
 import { commands as githubCommands, prCreate, prEdit, prMerge } from "./github.ts";
-import { writeIssueSnapshot } from "./herdr.ts";
 import { checkIssue, evaluateIssue, type PickedIssue, pickIssue, sha256 } from "./issues.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { writeIssueSnapshot } from "./setup.ts";
 import {
   branchPrPage,
   fakeCalls,

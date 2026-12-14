@@ -13,20 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closingGuard } from "./closing.ts";
+import { githubRepository } from "./gh.ts";
 import { commands as githubCommands } from "./github.ts";
-import { spawn, writeIssueSnapshot } from "./herdr.ts";
+import { spawn } from "./herdr.ts";
 import { commands as historyCommands } from "./history.ts";
-import {
-  checkIssue,
-  evaluateIssue,
-  githubRepository,
-  indexClaims,
-  issueSnapshot,
-  type PickedIssue,
-  sha256,
-  tidy,
-} from "./issues.ts";
+import { checkIssue, evaluateIssue, indexClaims, issueSnapshot, type PickedIssue, sha256, tidy } from "./issues.ts";
 import type { Repo } from "./repo.ts";
+import { writeIssueSnapshot } from "./setup.ts";
 import { issueEdits, issueEvent, READY_AT, READY_LABEL, readyIssue } from "./test-support.ts";
 import { WtError } from "./validate.ts";
 

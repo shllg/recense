@@ -9,11 +9,12 @@ import { isDeepStrictEqual } from "node:util";
 import { closingGuard } from "./closing.ts";
 import { findingsDir } from "./findings.ts";
 import { commands as githubCommands, prCreate, prEdit, prMerge } from "./github.ts";
-import { spawn, writeIssueSnapshot } from "./herdr.ts";
+import { spawn } from "./herdr.ts";
 import { commands as historyCommands } from "./history.ts";
 import { checkIssue, commands, evaluateIssue, issueSnapshotText, pickIssue, scanIssues, sha256 } from "./issues.ts";
 import { registryPath } from "./registry.ts";
 import { GIT_BASE, type Repo } from "./repo.ts";
+import { setup, writeIssueSnapshot } from "./setup.ts";
 import {
   approvedReview,
   githubPage,
@@ -25,7 +26,7 @@ import {
   scriptedAddition,
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
-import { setup, commands as worktreeCommands } from "./worktree.ts";
+import { commands as worktreeCommands } from "./worktree.ts";
 
 type Reply = { status?: number; stdout?: string; stderr?: string };
 type Call = { command: string; args: string[]; input?: string | Buffer };

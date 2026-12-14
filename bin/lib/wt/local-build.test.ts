@@ -5,6 +5,7 @@ import { type TestContext, test } from "node:test";
 import { commands } from "./history.ts";
 import { localBuildNote } from "./local-build.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
 import {
   approvedReview,
   commitFile,
@@ -17,7 +18,6 @@ import {
   makeTestEnv,
   type TestEnv,
 } from "./test-support.ts";
-import { setup } from "./worktree.ts";
 
 function fixture(t: TestContext, cloneName?: string) {
   const env = makeTestEnv({ ports: false });

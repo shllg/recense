@@ -16,6 +16,8 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { PORT_MAX, PORT_MIN, readRegistry, registryPath, withRegistry } from "./registry.ts";
 import { gitTry, type Repo, resolveRepo } from "./repo.ts";
+import { reviewRoot, setBeforeWorktreeAddHookForTests, setup, writeWtFiles } from "./setup.ts";
+import { terminal } from "./terminal.ts";
 import {
   branchPrRules,
   commitFile,
@@ -35,19 +37,7 @@ import {
   testPortRange,
 } from "./test-support.ts";
 import { WtError, worktreeIssue } from "./validate.ts";
-import {
-  cleanup,
-  formatGc,
-  formatList,
-  gc,
-  list,
-  reviewRoot,
-  safetyGuard,
-  setBeforeWorktreeAddHookForTests,
-  setup,
-  terminal,
-  writeWtFiles,
-} from "./worktree.ts";
+import { cleanup, formatGc, formatList, gc, list, safetyGuard } from "./worktree.ts";
 
 const NO_BUSY = new Set<number>();
 /** The port range every in-process test runs in (makeTestEnv moves it away from the real 3637 to 3656). */

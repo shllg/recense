@@ -13,9 +13,10 @@ import {
 } from "./findings.ts";
 import { readRegistry, registryPath, setAfterLockHookForTests, withRegistry } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { setup } from "./setup.ts";
 import { type Fixture, gitIn, makeFixture, makeTestEnv, type TestEnv } from "./test-support.ts";
 import { WtError } from "./validate.ts";
-import { cleanup, formatGc, gc, setBeforeBranchDeleteHookForTests, setup } from "./worktree.ts";
+import { cleanup, formatGc, gc, setBeforeBranchDeleteHookForTests } from "./worktree.ts";
 
 async function scenario(fn: (ctx: { env: TestEnv; fx: Fixture; repo: Repo }) => void | Promise<void>): Promise<void> {
   const env = makeTestEnv();

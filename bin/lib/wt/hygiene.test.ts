@@ -3,8 +3,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { test } from "node:test";
+import { reviewRoot } from "./setup.ts";
 import { gitIn, makeTestEnv } from "./test-support.ts";
-import { reviewRoot } from "./worktree.ts";
 
 const root = resolve(import.meta.dirname, "..", "..", "..");
 

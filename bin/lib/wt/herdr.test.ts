@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { mock, test } from "node:test";
+import { closeWorkspace, HerdrError, herdrCall, herdrLocatedAgents, notify, parseAgents } from "./agents.ts";
 import {
   addFinding,
   approveFindings,
@@ -13,22 +14,12 @@ import {
   releaseFindings,
   showFinding,
 } from "./findings.ts";
-import {
-  agentName,
-  closeWorkspace,
-  fixerAgentName,
-  HerdrError,
-  herdrCall,
-  herdrLocatedAgents,
-  notify,
-  parseAgents,
-  spawn,
-  spawnPrompt,
-  waitForShell,
-} from "./herdr.ts";
+import { agentName, fixerAgentName, spawn, spawnPrompt, waitForShell } from "./herdr.ts";
 import { issueSnapshot, pickIssue } from "./issues.ts";
 import { readRegistry } from "./registry.ts";
 import { type Repo, resolveRepo } from "./repo.ts";
+import { setBeforeWorktreeAddHookForTests, setup } from "./setup.ts";
+import { terminal } from "./terminal.ts";
 import {
   type FakeRule,
   type Fixture,
@@ -49,7 +40,7 @@ import {
   type TestEnv,
 } from "./test-support.ts";
 import { WtError } from "./validate.ts";
-import { cleanup, safetyGuard, setBeforeWorktreeAddHookForTests, setup, terminal } from "./worktree.ts";
+import { cleanup, safetyGuard } from "./worktree.ts";
 
 async function scenario(
   o: { withBin?: boolean },

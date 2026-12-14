@@ -110,7 +110,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (sub === undefined) {
     const interactive =
-      process.stdin.isTTY === true && process.stdout.isTTY === true ? await loadTable("interactive.ts") : null;
+      process.stdin.isTTY === true && process.stdout.isTTY === true ? await loadTable("menu.ts") : null;
     const table = interactive?.menu ? interactive : await loadTable("worktree.ts");
     const command = table?.[interactive?.menu ? "menu" : "list"];
     if (!command) fail(1, "bin/wt could not load its list command.");
