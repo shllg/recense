@@ -18,6 +18,8 @@ import { test, type TestContext } from "node:test";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import { renderDoc } from "../packages/core/src/render/markdown.ts";
+import { matchQuoteBlock } from "../packages/core/src/render/writeup.ts";
 import { BLOCK_SOCKETS, Browser, DESKTOP, DIAGRAM_DRAWN, Page, PHONE, SOCKET_BLOCKED_URLS } from "./screenshots/browser.ts";
 import {
   applyFixture,
@@ -26,6 +28,7 @@ import {
   IDENTITY,
   INSTANCE_ID,
   MACHINES,
+  MAIN_FIX,
   MAIN_TOPICS,
   mainWriteup,
 } from "./screenshots/content.ts";
@@ -526,6 +529,25 @@ test("the main screenshot writeup fills the review cards and links to declared t
       assert(!("topic" in item && "section" in item));
     }
   }
+});
+
+test("the second screenshot revision links to the rendered plan and the pin-limit thread", async () => {
+  const limitsThreadId = "3b18d97f-b64e-4e31-b412-0eb029b62f08";
+  const news = mainWriteup(2, limitsThreadId).newInRevision;
+  assert(news);
+  const docLines = news.filter((line) => line.doc);
+  assert.equal(docLines.length, 1);
+  const [line] = docLines;
+  assert.equal(line.doc, "docs/plans/review-pins.md");
+  assert.equal(line.topic, "inbox");
+  assert(line.quote);
+  const plan = readFileSync(new URL(`./screenshots/fixtures/${MAIN_FIX.fixture}/${line.doc}.txt`, import.meta.url), "utf8");
+  assert(matchQuoteBlock(line.quote, await renderDoc(plan, line.doc)), "the quote must match a rendered plan block");
+
+  const threadLines = news.filter((item) => item.thread);
+  assert.equal(threadLines.length, 1);
+  assert.equal(threadLines[0].thread, limitsThreadId);
+  assert.equal(threadLines[0].topic, "inbox");
 });
 
 function fixtureGitRoot(t: TestContext) {
