@@ -58,6 +58,8 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
 - Errors use one shape: `{"error":{"code","message"}}`. No stack traces and no other owner's ids.
 - Thread frame messages (`content-isolation.md` has no room): `recense:thread-click` carries a
   thread id or `null`, and the app opens only an id it sent that frame in its latest
-  `recense:highlight`. `recense:show-thread` names the open thread or none; the bridge answers only
-  with `recense:thread-rect`, that passage's box in integers within `FRAME_LIMITS.rectPx`.
+  `recense:highlight`. `recense:show-thread` names the open thread or none; with `reveal`, the
+  bridge opens its `details`, scrolls it the least distance into view and reports its position.
+  `recense:thread-rect` goes only for the shown thread: its passage box in integers within
+  `FRAME_LIMITS.rectPx`, or `null`, after a show, a highlight and each scroll or layout change.
 - Every change here needs `recense-security-reviewer`.
