@@ -12,6 +12,7 @@ export function CommentHtml({ html }: { html: string }) {
 
 const SIDE = /^[1-9][0-9]{0,4}$/;
 const MAX_SIDE = 65535;
+const recording = "span.recense-media-recording > video";
 
 type PairMode = "before" | "after" | "side" | "diff";
 
@@ -35,6 +36,33 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
   const [pair, setPair] = useState(false);
   const [pairDiff, setPairDiff] = useState(false);
   const [mode, setMode] = useState<PairMode>("side");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: replacing the block HTML creates new players.
+  useLayoutEffect(() => {
+    const prose = ref.current;
+    if (!prose) return;
+    const players = prose.querySelectorAll<HTMLVideoElement>(recording);
+    if (!players.length) return;
+    const onMediaEvent = (event: Event) => {
+      const video = event.target;
+      if (video instanceof HTMLVideoElement && video.matches(recording))
+        video.parentElement?.toggleAttribute(
+          "data-recense-unplayable",
+          event.type === "error" || video.videoWidth === 0,
+        );
+    };
+    // Media events do not bubble. A cached recording may already have fired either event.
+    prose.addEventListener("error", onMediaEvent, true);
+    prose.addEventListener("loadedmetadata", onMediaEvent, true);
+    for (const video of players)
+      video.parentElement?.toggleAttribute(
+        "data-recense-unplayable",
+        video.error !== null || (video.readyState >= 1 && video.videoWidth === 0),
+      );
+    return () => {
+      prose.removeEventListener("error", onMediaEvent, true);
+      prose.removeEventListener("loadedmetadata", onMediaEvent, true);
+    };
+  }, [block.html]);
   // CSS cannot read attribute numbers in every browser yet, so the app copies them into custom properties.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the images change only when the block's HTML does.
   useLayoutEffect(() => {

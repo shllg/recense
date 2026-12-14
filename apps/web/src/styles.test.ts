@@ -485,13 +485,15 @@ test("screenshot effect lines shrink and wrap unbroken tokens on phones", () => 
   expect(effect).toMatch(/\boverflow-wrap:\s*anywhere\s*;/);
 });
 
-test("every selector for a class the server writes into blocks also matches the name before the rename", () => {
+test("selectors for stored blocks also match their names before the rename", () => {
   for (const file of ["styles/prose.css", "styles/threads.css"]) {
     const css = readFileSync(join(webSource, file), "utf8");
-    // A current block class outside a twin would leave old stored blocks unstyled.
-    expect(css.replace(/:is\(\.recense-[a-z-]+, \.emend-[a-z-]+\)/g, ""), file).not.toMatch(
-      /\.recense-(?:media|callout|example|term)/,
-    );
+    const withoutTwins = css.replace(/:is\(\.recense-[a-z-]+, \.emend-[a-z-]+\)/g, "");
+    for (const selector of withoutTwins.split(/[{},]/)) {
+      // Only new blocks can match a selector that requires a recording.
+      if (selector.includes(".recense-media-recording")) continue;
+      expect(selector, file).not.toMatch(/\.recense-(?:media|callout|example|term)/);
+    }
   }
   const prose = readFileSync(join(webSource, "styles/prose.css"), "utf8");
   expect(prose).toContain(":is(.recense-media, .emend-media)");

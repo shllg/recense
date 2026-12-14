@@ -258,6 +258,28 @@ test("a tinted point opens the shortest overlapping passage and ignores outside,
   fireEvent.click(text, { clientX: 60, clientY: 110 });
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
 });
+test("tapping a recording leaves its caption thread and the paragraph pick alone", () => {
+  const clip = {
+    ...block,
+    html: `<p><span class="recense-media recense-media-recording"><video controls></video><span class="recense-media-caption">${block.text}</span></span></p>`,
+  };
+  const { container } = mount([thread], [{ key: "overview", blocks: [clip] }]);
+  const video = container.querySelector("video");
+  if (!video) throw new Error("Missing recording");
+  const point = { pointerType: "touch", clientX: 60, clientY: 110 };
+  const tap = () => {
+    fireEvent.pointerDown(video, point);
+    fireEvent.pointerUp(video, point);
+    fireEvent.click(video, point);
+  };
+  tap();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("1 paragraph picked")).toBeNull();
+  fireEvent.click(screen.getByText(block.text), point);
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+  tap();
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+});
 test("tapping the highlighted range opens its thread and clears a previous paragraph pick", () => {
   const passage = mount().getByText("seed");
   const tap = (x: number, y: number) => {

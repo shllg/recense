@@ -340,24 +340,27 @@ These rules also apply to the bundled sample SVG at its fixed hash.
 Local and hub uploads share the 25 MiB per-file and 256 MiB per-revision limits. A revision
 can list up to 50 writeup media files. Parented Markdown doc assets count toward the revision's file limit.
 
-An image keeps a source only when it names a declared media path of the same revision.
+Markdown image syntax can reference an image or a recording. The renderer keeps a source only
+when it names a declared media path of the same revision.
 Publish refuses a writeup image whose path normalizes as below but is not listed; see
 [Publish](#manifest-and-topics). A writeup image whose path the renderer refuses, and Markdown-doc
 and comment images with any other source, are still dropped silently.
 Remote writeup images are dropped too. A declared
 path never contains a colon. The renderer drops any query or fragment, strips a leading `./`, percent-decodes, and refuses a
 result with a `..` segment, a leading `/`, a scheme, a backslash, a control character or an
-invalid or encoded-slash escape. A match becomes
+invalid or encoded-slash escape. A matching image becomes
 `<span class="recense-media"><img src="/api/v1/media/<sha256>" alt loading="lazy" decoding="async" width height><span class="recense-media-caption">…</span></span>`;
 the caption is the alt text, or the file name when the alt text is empty. `width` and `height` are
 the image's displayed pixel size, read by the server from the stored bytes at publish (JPEG EXIF
 orientation applied); they are absent when the server cannot read the size. The wrapper span also has
 the class `recense-media-sized` exactly when the server sent `width` and `height`. On a declared media image,
-author-written width and height are always dropped. A paragraph holding only
-such images also has the class `recense-media-row`.
-A paragraph with exactly two media spans gets `recense-media-row recense-media-pair` when their trimmed
+author-written width and height are always dropped. A matching MP4 or WebM becomes
+`<span class="recense-media recense-media-recording"><video src="/api/v1/media/<sha256>" controls preload="metadata" playsinline aria-label="…"></video><span class="recense-media-caption">…</span></span>`.
+The accessible label and caption both use the alt text or, when empty, the file name.
+A paragraph holding only media spans gets `recense-media-row`. Only images form pairs.
+A paragraph with exactly two image spans gets `recense-media-row recense-media-pair` when their trimmed
 alts match `^before\b` and `^after\b`, case-insensitively, in that order.
-A paragraph with exactly three media spans whose trimmed alts match `^before\b`, `^after\b` and
+A paragraph with exactly three image spans whose trimmed alts match `^before\b`, `^after\b` and
 `^diff\b`, case-insensitively, in that order, is a pair too. It also gets `recense-media-pair-diff`,
 and its third span also gets `recense-media-diff`.
 Only whitespace may precede or separate the images.
@@ -366,9 +369,9 @@ Its content, including inline elements, goes in one `span.recense-media-effect` 
 The span starts at the first non-whitespace content; preceding whitespace and breaks stay outside it.
 Other text before the images or on the last image's line prevents a pair.
 The effect wrapper changes neither text nor block ids. Author classes keep the `user-content-`
-prefix, so they never match the generated classes. A block's id covers each image's alt text, path
-and SHA-256, so a re-shot image at the same path shows as changed. Markdown docs render their listed
-image assets with the same markup, resolved relative to the doc's folder. Remote images stay dropped.
+prefix, so they never match the generated classes. A block's id covers each image or recording's
+alt text, path and SHA-256, so replacing the file at the same path shows as a change. Markdown docs
+use the same markup for listed media resolved relative to the doc's folder. Remote media stays dropped.
 Markdown docs get the same pair and effect markup because they share the renderer.
 
 Only a writeup topic's Example turns labelled Before/After lines into aligned rows.
@@ -622,6 +625,8 @@ and unlisted resource references. Forms are unwrapped, keeping their content.
 Listed image, audio, video and font assets and `text/vtt` captions may be built in.
 CSS assets are used only as stylesheets. Other asset media types are left out.
 Writeup and Markdown images allow only PNG, JPEG, GIF, WebP and AVIF.
+For each writeup or Markdown doc recording, the download keeps the caption and replaces the player
+with “Recording not included in the download.”
 Author data URLs for images, audio, video and VTT captions may stay in resource attributes.
 CSS may retain data URLs and local fragments. Asset references keep their fragments.
 SVG presentation and animation attributes that reference anything but a fragment are removed.

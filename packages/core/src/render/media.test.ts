@@ -13,6 +13,7 @@ const media = new Map([
   ["media/a.png", shaA],
   ["media/b.png", shaB],
   ["media/x.png", "c".repeat(64)],
+  ["media/demo.mp4", shaB],
 ]);
 const render = (md: string, map: ReadonlyMap<string, string> | null = media) =>
   renderMarkdownWithBudget(md, "overview", { highlightedBytes: 0 }, undefined, map ?? undefined);
@@ -152,6 +153,60 @@ describe("renderWriteup media", () => {
     expect(byKey.tldr).not.toContain("<img");
   });
 
+  test("renders a declared MP4 with native controls and anchors its caption to the recording", async () => {
+    const input = { ...writeup, overview: "![Walkthrough](media/demo.mp4?preview#t=1)" };
+    const overview = async (map: Map<string, string>) =>
+      (await renderWriteup(input, topics, { media: map })).sections.find((s) => s.key === "overview")?.blocks[0];
+    const block = await overview(media);
+    expect(block?.html).toBe(
+      `<p class="recense-media-row"><span class="recense-media recense-media-recording"><video src="/api/v1/media/${shaB}" controls preload="metadata" playsinline aria-label="Walkthrough"></video><span class="recense-media-caption">Walkthrough</span></span></p>`,
+    );
+    expect(block?.text).toBe("Walkthrough");
+    const rerecorded = await overview(new Map(media).set("media/demo.mp4", shaA));
+    expect(rerecorded?.text).toBe(block?.text);
+    expect(rerecorded?.id).not.toBe(block?.id);
+  });
+
+  test("strips author video and source elements and hardens raw markup around a recording", async () => {
+    const out = await html(
+      [
+        '<video src="media/demo.mp4" autoplay></video>',
+        '<video><source src="https://example.com/other.mp4"></video>',
+        "<script>bad()</script>",
+        '<img src="absent.png" onerror="bad()"> [link](javascript:bad())',
+        '<span onclick="bad()" data-recense-unplayable>![Clip](media/demo.mp4)</span>',
+      ].join("\n\n"),
+    );
+    expect(out.match(/<video\b/g)).toHaveLength(1);
+    expect(out).toContain(`src="/api/v1/media/${shaB}"`);
+    expect(out).not.toMatch(
+      /<source|<script|onerror|onclick|javascript:|data-recense-unplayable|autoplay|loop|muted|poster|bad\(\)|example\.com/,
+    );
+  });
+
+  test.each(["media/missing.mp4", "https://example.com/demo.mp4"])("drops recording source %s", async (path) => {
+    expect(await html(`See ![Clip](${path})`)).toBe('<p>See <img alt="Clip"></p>');
+  });
+
+  test.each([
+    "![Before](media/a.png) ![After](media/demo.mp4)",
+    "![Before](media/a.png) ![After](media/b.png) ![Diff](media/demo.mp4)",
+  ])("keeps images and recordings in a plain media row: %s", async (source) => {
+    const out = await html(source);
+    expect(out).toContain('<p class="recense-media-row">');
+    expect(out).toContain(
+      `<span class="recense-media"><img src="/api/v1/media/${shaA}" alt="Before" loading="lazy" decoding="async">`,
+    );
+    expect(out).toContain('<span class="recense-media recense-media-recording"><video');
+    expect(out).not.toMatch(/recense-media-pair|recense-media-diff/);
+  });
+
+  test("a recording nested in the effect also keeps the paragraph out of pair mode", async () => {
+    const out = await html("![Before](media/a.png) ![After](media/b.png)\nSee **![Clip](media/demo.mp4)**.");
+    expect(out).toContain("<video ");
+    expect(out).not.toMatch(/recense-media-pair|recense-media-effect/);
+  });
+
   test("resolves nothing without a media map", async () => {
     const rendered = await renderWriteup(writeup, topics);
     expect(JSON.stringify(rendered)).not.toContain("<img");
@@ -282,8 +337,11 @@ describe("writeup media sizes", () => {
   });
 });
 
-describe("Markdown doc images", () => {
-  const docMedia = new Map([["shots/a.png", shaA]]);
+describe("Markdown doc media", () => {
+  const docMedia = new Map([
+    ["shots/a.png", shaA],
+    ["shots/tour.WEBM", shaB],
+  ]);
   const doc = async (source: string) => {
     const { renderDoc } = await import("./markdown.ts");
     return renderDoc(
@@ -303,6 +361,13 @@ describe("Markdown doc images", () => {
     );
     expect(blocks[1]?.html).toContain('width="640" height="480"');
     expect(blocks[1]?.html).not.toMatch(/onerror|bad\(\)|width="9"/);
+  });
+  test("uses the recording file name for an empty caption and accessible label", async () => {
+    const [block] = await doc("![](shots/tour.WEBM)");
+    expect(block?.html).toBe(
+      `<p class="recense-media-row"><span class="recense-media recense-media-recording"><video src="/api/v1/media/${shaB}" controls preload="metadata" playsinline aria-label="tour.WEBM"></video><span class="recense-media-caption">tour.WEBM</span></span></p>`,
+    );
+    expect(block?.text).toBe("tour.WEBM");
   });
   test.each([
     "https://example.com/a.png",

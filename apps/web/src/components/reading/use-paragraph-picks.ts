@@ -7,7 +7,7 @@ import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 export const hiddenByFold = "[hidden], details:not([open]) > :not(summary)";
 const pickable = "[data-pick-block]";
 const interactive =
-  "a, button, summary, form, input, select, textarea, label, iframe, [contenteditable], [role=button], [role=link], .recense-term, .emend-term";
+  "a, button, summary, form, input, select, textarea, label, iframe, video, [contenteditable], [role=button], [role=link], .recense-term, .emend-term";
 
 export function useParagraphPicks(
   root: RefObject<HTMLElement | null>,

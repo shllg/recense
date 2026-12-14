@@ -1,3 +1,4 @@
+import { mediaExtension, VIDEO_EXTENSIONS } from "@recense/contract";
 import { toString as hastText } from "hast-util-to-string";
 import { defaultSchema } from "rehype-sanitize";
 import { type DocLinks, resolveDocLink } from "../links.ts";
@@ -18,6 +19,7 @@ const forbiddenTags = [
   "iframe",
   "object",
   "embed",
+  "video",
   "form",
   "button",
   "svg",
@@ -213,16 +215,39 @@ export function mediaKey(src: unknown, media: ReadonlyMap<string, string>): stri
   return path !== null && media.has(path) ? path : null;
 }
 
-function mediaSpan(image: HtmlElement, path: string, sha: string, sized: boolean): HtmlElement {
+function mediaSpan(image: HtmlElement, path: string, sha: string, size?: MediaSize): HtmlElement {
   const alt = typeof image.properties.alt === "string" ? image.properties.alt : "";
   const caption = alt === "" ? (path.split("/").at(-1) ?? path) : alt;
+  const src = MEDIA_URL_PREFIX + sha;
+  const className = ["recense-media"];
+  let content = image;
+  if (VIDEO_EXTENSIONS.has(mediaExtension(path))) {
+    className.push("recense-media-recording");
+    content = {
+      type: "element",
+      tagName: "video",
+      properties: { src, controls: true, preload: "metadata", playsInline: true, ariaLabel: caption },
+      children: [],
+    };
+  } else {
+    image.properties.src = src;
+    image.properties.loading = "lazy";
+    image.properties.decoding = "async";
+    // Only the server's reading of the stored bytes may set the displayed size.
+    delete image.properties.width;
+    delete image.properties.height;
+    if (size && validSide(size.width) && validSide(size.height)) {
+      image.properties.width = size.width;
+      image.properties.height = size.height;
+      className.push("recense-media-sized");
+    }
+  }
   const span: HtmlElement = {
     type: "element",
     tagName: "span",
-    // The marker tells the client the width and height are the server's reading, not the author's.
-    properties: { className: sized ? ["recense-media", "recense-media-sized"] : ["recense-media"] },
+    properties: { className },
     children: [
-      image,
+      content,
       {
         type: "element",
         tagName: "span",
@@ -239,6 +264,10 @@ export const isMediaSpan = (node: HtmlNode) => node.type === "element" && render
 
 const isWhitespace = (node: HtmlNode) => node.type === "text" && node.value.trim() === "";
 
+function containsVideo(node: HtmlNode): boolean {
+  return node.type === "element" && (node.tagName === "video" || node.children.some(containsVideo));
+}
+
 /** Recognize ordered screenshot pairs without changing any text used by anchors. */
 function wrapMediaPair(paragraph: HtmlElement): boolean {
   const indices = paragraph.children.flatMap((child, index) => (isMediaSpan(child) ? [index] : []));
@@ -248,11 +277,17 @@ function wrapMediaPair(paragraph: HtmlElement): boolean {
   for (const [position, index] of indices.entries()) {
     const wrapper = paragraph.children[index];
     const image = wrapper?.type === "element" ? wrapper.children[0] : undefined;
-    if (image?.type !== "element" || !patterns[position]?.test(String(image.properties.alt ?? "").trim())) return false;
+    if (
+      image?.type !== "element" ||
+      image.tagName !== "img" ||
+      !patterns[position]?.test(String(image.properties.alt ?? "").trim())
+    )
+      return false;
     if (!paragraph.children.slice((indices[position - 1] ?? -1) + 1, index).every(isWhitespace)) return false;
   }
   const tail = paragraph.children.slice(last + 1);
   if (tail.every(isWhitespace)) return true;
+  if (tail.some(containsVideo)) return false;
   let lineBreak = false;
   for (const [index, child] of tail.entries()) {
     if (child.type === "element" && child.tagName === "br") {
@@ -290,19 +325,7 @@ function wrapMedia(
     const marked = renderData(child).recenseMediaPath;
     if (child.tagName === "img" && typeof marked === "string") {
       const sha = media.get(marked) ?? "";
-      child.properties.src = `${MEDIA_URL_PREFIX}${sha}`;
-      child.properties.loading = "lazy";
-      child.properties.decoding = "async";
-      // Author-written sizes are never trusted; only the server's reading of the stored bytes is.
-      delete child.properties.width;
-      delete child.properties.height;
-      const size = sizes?.get(sha);
-      const sized = size !== undefined && validSide(size.width) && validSide(size.height);
-      if (sized) {
-        child.properties.width = size.width;
-        child.properties.height = size.height;
-      }
-      node.children[index] = mediaSpan(child, marked, sha, sized);
+      node.children[index] = mediaSpan(child, marked, sha, sizes?.get(sha));
     } else wrapMedia(child, media, sizes);
   }
   if (node.type === "element" && node.tagName === "p") {
