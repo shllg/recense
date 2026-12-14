@@ -288,6 +288,7 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean;
                 <IconButton
                   label="Copy link"
                   icon={LinkIcon}
+                  className="any-pointer-coarse:size-(--touch-min)"
                   disabled={!review.linksReady}
                   onClick={() => void copyPageLink()}
                 />
