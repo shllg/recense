@@ -331,6 +331,10 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(rerun, /Any other change from READY[^\n]*stops the merge[^\n]*e-pr-finalize/);
   const mergeGate = skill.slice(skill.indexOf("## 6. The gate"), skill.indexOf("## 7. Merge"));
   assert.match(mergeGate, /In the main checkout, the owner must also choose Merge in step 3\./);
+  const merge = skill.slice(skill.indexOf("## 7. Merge"), skill.indexOf("## 8. After the merge"));
+  const recheck = merge.indexOf(`In the PR's worktree, run "Check saved feedback" once more right before the command.`);
+  assert.ok(recheck >= 0);
+  assert.ok(recheck < merge.indexOf("<main>/bin/wt pr merge --match-head"));
 });
 
 test("local landing checks saved feedback and returns to the wait step when land reports a waiting answer", () => {
@@ -392,7 +396,11 @@ test("the hand-off records its review id once and a fresh merge compares only a 
     item,
     /36 characters, lowercase hex digits and hyphens in the 8-4-4-4-12 layout; otherwise run\s+`<main>\/bin\/wt notify blocked`, report it and stop\./,
   );
-  assert.match(item, /step 9 publishes\s+later revisions of the same review from this folder and writes no record/);
+  assert.match(
+    item,
+    /written out literally\. On a non-zero exit, run `<main>\/bin\/wt notify blocked`, report it and\s+stop: something else wrote in the new folder\./,
+  );
+  assert.match(item, /step 9 publishes\s+later revisions of the same review from this folder and writes no\s+record/);
   assert.match(item, /`\/e-pr-merge` compares the record with `cmp` only\s+after its folder and entry checks pass/);
   const merge = readFileSync(join(root, ".claude/skills/e-pr-merge/SKILL.md"), "utf8");
   assert.ok(merge.includes(RECORD_MATCH));

@@ -272,6 +272,10 @@ A non-zero exit means the issue changed after the worker started: do not merge, 
 `<main>/bin/wt notify blocked`, and tell the owner the issue number. The owner decides.
 A findings bundle skips this issue check.
 
+In the PR's worktree, run "Check saved feedback" once more right before the command. A Go that a
+fresh `/e-pr-merge` took while this run went on is saved there unhandled, and recense no longer
+reports it as waiting, so the merge's own recheck cannot see it.
+
 Run the applicable command in the PR's worktree. For the approved PR head, run
 
 ```

@@ -366,8 +366,10 @@ for CI and threads; back here, the list above picks the next round.
    36 characters, lowercase hex digits and hyphens in the 8-4-4-4-12 layout; otherwise run
    `<main>/bin/wt notify blocked`, report it and stop. Then run
    `(set -C; umask 077; printf '%s\n' '<review-id>' > '<folder>/review-id.txt')` with both
-   written out literally. Only this step writes `review-id.txt`, once per folder; step 9 publishes
-   later revisions of the same review from this folder and writes no record. A publish under
+   written out literally. On a non-zero exit, run `<main>/bin/wt notify blocked`, report it and
+   stop: something else wrote in the new folder. Only this step writes `review-id.txt`, once per
+   folder; step 9 publishes later revisions of the same review from this folder and writes no
+   record. A publish under
    another review id starts again at step 8.2. `/e-pr-merge` compares the record with `cmp` only
    after its folder and entry checks pass, and only when it is a regular file this user owns
    ("Take the waiting answer").
