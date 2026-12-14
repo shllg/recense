@@ -248,23 +248,37 @@ test("the comment row keeps its height between clicks of a double-click on anoth
   expect(container.querySelector('[aria-hidden="true"][inert]')).toBeNull();
 });
 
-test.each(["a single click", "a later press and release"])("the comment row expires 500 ms after %s", (gesture) => {
+test.each(["a single click", "a later press and release"])("the comment row expires 800 ms after %s", (gesture) => {
   const { paragraphs, container, text, settle, reveal, mouseClick } = touchReader();
   const { selection } = reveal();
   mouseClick(required(paragraphs[0]), 1, () => selection.collapse(text, 0));
   const placeholder = () => container.querySelector('[aria-hidden="true"][inert]');
-  settle(499);
+  settle(799);
   expect(placeholder()).toBeTruthy();
   if (gesture === "a later press and release") {
     fireEvent.pointerDown(document.body, { pointerType: "mouse" });
-    settle(499);
+    settle(799);
     expect(placeholder()).toBeTruthy();
     fireEvent.pointerUp(document.body, { pointerType: "mouse" });
-    settle(499);
+    settle(799);
     expect(placeholder()).toBeTruthy();
   }
   settle(1);
   expect(placeholder()).toBeNull();
+});
+
+test("the comment row stays through a held press and expires 800 ms after release", () => {
+  const { paragraphs, container, text, settle, reveal, mouseClick } = touchReader();
+  const { selection } = reveal();
+  mouseClick(required(paragraphs[0]), 1, () => selection.collapse(text, 0));
+  fireEvent.pointerDown(document.body, { pointerType: "mouse" });
+  settle(1000);
+  const placeholder = required(container.querySelector('[aria-hidden="true"][inert]'));
+  fireEvent.pointerUp(document.body, { pointerType: "mouse" });
+  settle(799);
+  expect(placeholder.isConnected).toBe(true);
+  settle(1);
+  expect(placeholder.isConnected).toBe(false);
 });
 
 function selectOutsideClosedFold(fold: string) {

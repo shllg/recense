@@ -1313,6 +1313,20 @@ describe("pressing Comment", () => {
     fireEvent.click(pressSelection());
   }
 
+  test("the comment row stays between releases of a double-click inside the frame", () => {
+    const { message, container } = mount();
+    message({ type: "recense:ready" });
+    message({ type: "recense:anchor", ...anchor });
+    const bar = screen.getByRole("region", { name: "Comment actions" });
+    message({ type: "recense:deselect" });
+    advance(700);
+    expect(bar.isConnected).toBe(false);
+    expect(container.querySelector('[aria-hidden="true"][inert]')).toBeTruthy();
+    message({ type: "recense:anchor", ...anchor, quote: "roots" });
+    expect(screen.getByRole("region", { name: "Comment actions" }).querySelector("bdi")?.textContent).toBe("roots");
+    expect(container.querySelector('[aria-hidden="true"][inert]')).toBeNull();
+  });
+
   test("only a completed press outside the prompt clears the frame selection", () => {
     const { message, post } = mount();
     message({ type: "recense:ready" });
@@ -1464,12 +1478,17 @@ describe("pressing Comment", () => {
   );
 
   test("a frame deselection during a press immediately hides the button", () => {
-    const { message } = mount();
+    const { message, container } = mount();
     message({ type: "recense:ready" });
     message({ type: "recense:anchor", ...anchor });
     fireEvent.pointerDown(screen.getByRole("button", { name: "Comment" }), mouse);
     message({ type: "recense:deselect" });
     expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+    advance(1000);
+    expect(container.querySelector('[aria-hidden="true"][inert]')).toBeTruthy();
+    fireEvent.pointerCancel(document.body, mouse);
+    advance(800);
+    expect(container.querySelector('[aria-hidden="true"][inert]')).toBeNull();
   });
 });
 test("ready and changed threads post only placed anchors for this doc; Show in doc scrolls", () => {

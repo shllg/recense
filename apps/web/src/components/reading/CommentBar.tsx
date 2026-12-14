@@ -8,6 +8,8 @@ import { Button } from "../ui/Button.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
 
 const rowClassName = "shrink-0 border-t border-line-1 bg-surface";
+// Allow for a double-click inside an HTML doc frame, whose pointer events stay inside the frame.
+const COMMENT_ROW_LINGER_MS = 800;
 
 export function CommentBar() {
   const hint = useShortcutHints();
@@ -20,6 +22,8 @@ export function CommentBar() {
   const [hadOffer, setHadOffer] = useState(hasOffer);
   const [rowHeight, setRowHeight] = useState(0);
   const [lingering, setLingering] = useState(false);
+  const placeholder = useRef<HTMLDivElement>(null);
+  const pointerHeld = useRef(false);
   // Keeping the row between clicks prevents the growing reading pane from clamping scrollTop and moving the text.
   if (hadOffer !== hasOffer) {
     setHadOffer(hasOffer);
@@ -37,19 +41,32 @@ export function CommentBar() {
     observer.observe(section, { box: "border-box" });
     return () => observer.disconnect();
   }, [bar, hasOffer]);
+  useLayoutEffect(() => {
+    if (lingering && placeholder.current?.parentElement?.querySelector(":scope > [data-bottom-bar]:not([hidden])")) {
+      setLingering(false);
+    }
+  }, [lingering]);
   useEffect(() => {
-    if (!lingering) return;
     let timer: number;
     const restart = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => setLingering(false), 500);
+      timer = window.setTimeout(() => {
+        if (pointerHeld.current) restart();
+        else setLingering(false);
+      }, COMMENT_ROW_LINGER_MS);
     };
-    restart();
-    document.addEventListener("pointerdown", restart, true);
-    document.addEventListener("pointerup", restart, true);
+    const onPointer = (event: PointerEvent) => {
+      pointerHeld.current = event.type === "pointerdown";
+      if (lingering) restart();
+    };
+    if (lingering) restart();
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("pointerup", onPointer, true);
+    document.addEventListener("pointercancel", onPointer, true);
     return () => {
-      document.removeEventListener("pointerdown", restart, true);
-      document.removeEventListener("pointerup", restart, true);
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("pointerup", onPointer, true);
+      document.removeEventListener("pointercancel", onPointer, true);
       window.clearTimeout(timer);
     };
   }, [lingering]);
@@ -102,7 +119,9 @@ export function CommentBar() {
     return () => document.removeEventListener("keydown", onEscape);
   }, [hasOffer]);
   if (!offer) {
-    return lingering ? <div aria-hidden="true" inert className={rowClassName} style={{ height: rowHeight }} /> : null;
+    return lingering ? (
+      <div ref={placeholder} aria-hidden="true" inert className={rowClassName} style={{ height: rowHeight }} />
+    ) : null;
   }
   const commentHint = hint("thread.comment");
   const noun = offer.kind === "pick" && offer.heading ? "heading" : "paragraph";
