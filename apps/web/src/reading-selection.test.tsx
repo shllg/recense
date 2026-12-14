@@ -405,9 +405,10 @@ test("a mouse drag across paragraphs flashes no error until the button is releas
   fireEvent.pointerUp(required(paragraphs[1]), { pointerType: "mouse" });
   fireEvent.mouseUp(required(paragraphs[1]));
   expect(screen.getByText("Select text within one paragraph")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
-  expect(screen.queryByRole("button", promptName)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  const bar = within(screen.getByRole("region", { name: "Comment actions" }));
+  expect(bar.queryByRole("button", { name: "Copy link" })).toBeNull();
+  expect(bar.queryByRole("button", promptName)).toBeNull();
+  fireEvent.click(bar.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
   expect(window.getSelection()?.isCollapsed).toBe(true);
 });

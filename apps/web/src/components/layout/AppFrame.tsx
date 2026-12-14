@@ -47,7 +47,7 @@ export function AppFrame(props: ComponentProps<typeof AppFrameContent>) {
   );
 }
 
-function AppFrameContent({ review, children }: { review?: { linksReady: boolean }; children: ReactNode }) {
+function AppFrameContent({ review, children }: { review?: { linksReady: boolean; id: string }; children: ReactNode }) {
   const layout = useLayout();
   const runShortcut = useRunShortcut();
   const preferences = useLayoutPreferences();
@@ -92,9 +92,12 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
   // Read at click time. A failed refetch keeps the last loaded origin.
   const getPublicOrigin = useCallback(() => client.getQueryData(settingsQuery().queryKey)?.publicOrigin, [client]);
   const copyPageLink = () => {
-    const href = location.pathname + location.search + location.hash;
+    if (!review) return;
     return copyLink(
-      (origin) => absoluteReviewLink(href, origin),
+      (origin) => {
+        const { href } = router.buildLocation({ to: "/r/$reviewId", params: { reviewId: review.id } });
+        return absoluteReviewLink(href, origin);
+      },
       toast.show,
       getPublicOrigin,
       "Could not copy the link. Copy it from the address bar.",
@@ -280,7 +283,18 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean 
             <IconButton label="Devices" icon={Smartphone} asChild>
               <Link to="/devices" />
             </IconButton>
-            {review && <ViewMenu />}
+            {review && (
+              <>
+                <IconButton
+                  label="Copy link"
+                  icon={LinkIcon}
+                  className="any-pointer-coarse:size-(--touch-min)"
+                  disabled={!review.linksReady}
+                  onClick={() => void copyPageLink()}
+                />
+                <ViewMenu />
+              </>
+            )}
             <IconButton label="Settings" icon={Settings} asChild>
               <Link to="/settings" />
             </IconButton>
