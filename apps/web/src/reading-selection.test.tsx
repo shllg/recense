@@ -96,6 +96,10 @@ function touchReader(
   };
   const mouseCollapse = (element: HTMLElement) =>
     mousePress(element, () => required(window.getSelection()).collapse(element, 0));
+  const mouseClick = (element: HTMLElement, detail: number, updateSelection: () => void) => {
+    mousePress(element, updateSelection, detail);
+    fireEvent.click(element, { detail });
+  };
   // A touch selection: no mouse events, only selectionchange, then the debounce.
   const reveal = () => {
     const selection = select(text, 1, 3);
@@ -103,7 +107,7 @@ function touchReader(
     settle();
     return { selection, prompt: screen.getByRole("button", promptName) };
   };
-  return { ...view, paragraphs, text, select, settle, changed, reveal, mousePress, mouseCollapse };
+  return { ...view, paragraphs, text, select, settle, changed, reveal, mouseCollapse, mouseClick };
 }
 test("a touch selection shows the comment prompt from selectionchange alone", () => {
   const { select, text, changed, settle } = touchReader();
@@ -168,25 +172,21 @@ test.each([
 function tripleClickParagraph(path?: string, revision?: ReaderRevision) {
   const first = { ...block, text: "red seed grows", html: "<p>red seed grows</p>" };
   const next = { ...second, text: "blue plant", html: "<p>blue plant</p>" };
-  const { paragraphs, text, select, settle, mousePress } = touchReader(
+  const { paragraphs, text, select, settle, mouseClick } = touchReader(
     [{ key: "overview", path, blocks: [first, next] }],
     revision,
   );
   const paragraph = required(paragraphs[0]);
-  const click = (detail: number, updateSelection: () => void) => {
-    mousePress(paragraph, updateSelection, detail);
-    fireEvent.click(paragraph, { detail });
-  };
   const actions = () => within(screen.getByRole("region", { name: "Comment actions" }));
 
-  click(1, () => required(window.getSelection()).collapse(text, 5));
+  mouseClick(paragraph, 1, () => required(window.getSelection()).collapse(text, 5));
   settle(60);
-  click(2, () => select(text, 4, 8));
+  mouseClick(paragraph, 2, () => select(text, 4, 8));
   fireEvent.dblClick(paragraph, { detail: 2 });
   expect(within(actions().getByRole("status")).getByText("seed")).toBeTruthy();
   expect(actions().getByRole("button", promptName)).toBeTruthy();
   settle(60);
-  click(3, () => select(text, 0, 0, required(paragraphs[1])));
+  mouseClick(paragraph, 3, () => select(text, 0, 0, required(paragraphs[1])));
   settle(250);
   return { first, actions: actions() };
 }
@@ -223,6 +223,48 @@ test.each(["full", "quiet"] as const)("a triple-click before a %s change label o
   });
   expect(actions.getByRole("button", promptName)).toBeTruthy();
   expect(within(actions.getByRole("status")).getByText(first.text)).toBeTruthy();
+});
+
+test("the comment row keeps its height between clicks of a double-click on another word", () => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    return this.getAttribute("aria-label") === "Comment actions" ? new DOMRect(0, 0, 800, 57) : new DOMRect();
+  });
+  const { paragraphs, container, select, settle, reveal, mouseClick } = touchReader();
+  const { selection } = reveal();
+  const paragraph = required(paragraphs[1]);
+  const word = required(paragraph.firstChild);
+  mouseClick(paragraph, 1, () => selection.collapse(word, 2));
+  settle(60);
+  expect(container.querySelector('[aria-label="Comment actions"]')).toBeNull();
+  const placeholder = container.querySelector<HTMLElement>('[aria-hidden="true"][inert]');
+  expect(placeholder?.style.height).toBe("57px");
+  expect(placeholder?.childNodes.length).toBe(0);
+
+  mouseClick(paragraph, 2, () => select(word, 0, second.text.length));
+  fireEvent.dblClick(paragraph, { detail: 2 });
+  const actions = within(screen.getByRole("region", { name: "Comment actions" }));
+  expect(within(actions.getByRole("status")).getByText(second.text)).toBeTruthy();
+  expect(actions.getByRole("button", promptName)).toBeTruthy();
+  expect(container.querySelector('[aria-hidden="true"][inert]')).toBeNull();
+});
+
+test.each(["a single click", "a later press and release"])("the comment row expires 500 ms after %s", (gesture) => {
+  const { paragraphs, container, text, settle, reveal, mouseClick } = touchReader();
+  const { selection } = reveal();
+  mouseClick(required(paragraphs[0]), 1, () => selection.collapse(text, 0));
+  const placeholder = () => container.querySelector('[aria-hidden="true"][inert]');
+  settle(499);
+  expect(placeholder()).toBeTruthy();
+  if (gesture === "a later press and release") {
+    fireEvent.pointerDown(document.body, { pointerType: "mouse" });
+    settle(499);
+    expect(placeholder()).toBeTruthy();
+    fireEvent.pointerUp(document.body, { pointerType: "mouse" });
+    settle(499);
+    expect(placeholder()).toBeTruthy();
+  }
+  settle(1);
+  expect(placeholder()).toBeNull();
 });
 
 function selectOutsideClosedFold(fold: string) {
