@@ -1,7 +1,7 @@
 // Select the repository checks that can observe a product change. Tooling changes always run every check.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { availableParallelism, constants, hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pidNamespace, processAlive } from "./process-liveness.ts";
@@ -130,6 +130,11 @@ export function runScope(host = hostname(), pidns?: string | null): string | und
 }
 
 function compileCacheParent(root: string, uid: number): string {
+  const rootStat = statSync(root);
+  if (!rootStat.isDirectory()) throw new Error(`${root} is not a directory`);
+  if ((rootStat.mode & 0o022) !== 0 && (rootStat.mode & 0o1000) === 0) {
+    throw new Error(`${root} is writable by its group or by others without the sticky bit`);
+  }
   const dir = join(root, `recense-harness-${uid}`);
   try {
     mkdirSync(dir, { mode: 0o700 });
@@ -145,13 +150,20 @@ function compileCacheParent(root: string, uid: number): string {
 }
 
 function removeLeftoverCaches(parent: string, scope: string, alive: (pid: number) => boolean): void {
-  for (const entry of readdirSync(parent, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const match = /^([0-9a-f]{12})-([1-9][0-9]{0,9})-[A-Za-z0-9]{6}$/.exec(entry.name);
+  let names: string[];
+  try {
+    names = readdirSync(parent);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+    console.error(`harness: could not list the compile cache folder ${parent} (${code})`);
+    return;
+  }
+  for (const name of names) {
+    const match = /^([0-9a-f]{12})-([1-9][0-9]{0,9})-[A-Za-z0-9]{6}$/.exec(name);
     if (!match || match[1] !== scope) continue;
     const pid = Number(match[2]);
     if (pid === process.pid || alive(pid)) continue;
-    const folder = join(parent, entry.name);
+    const folder = join(parent, name);
     try {
       rmSync(folder, { recursive: true, force: true });
     } catch (error) {

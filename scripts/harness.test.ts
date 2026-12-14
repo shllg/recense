@@ -63,6 +63,58 @@ test("the run's compile cache is inside a private per-user parent", (t) => {
   assert(!existsSync(cache));
 });
 
+test("the harness warns and runs when it cannot list the compile cache parent", (t) => {
+  const { root, uid, parent } = cacheFixture(t);
+  if (uid === 0) return t.skip("root can list the parent regardless of its mode");
+  mkdirSync(parent, { mode: 0o700 });
+  const warning = t.mock.method(console, "error", () => {});
+  chmodSync(parent, 0o300);
+  try {
+    const cache = withCompileCache((env) => {
+      const dir = env.NODE_COMPILE_CACHE;
+      assert(dir);
+      assert(statSync(dir).isDirectory());
+      return dir;
+    }, undefined, { root, scope: "0123456789ab" });
+    assert.equal(dirname(cache), parent);
+    assert(!existsSync(cache));
+    assert.deepEqual(warning.mock.calls.map((call) => call.arguments), [
+      [`harness: could not list the compile cache folder ${parent} (EACCES)`],
+    ]);
+  } finally {
+    chmodSync(parent, 0o700);
+  }
+});
+
+test("the harness refuses a shared writable temp folder without the sticky bit", (t) => {
+  const { root, parent } = cacheFixture(t);
+  chmodSync(root, 0o777);
+  try {
+    assert.throws(() => withCompileCache(() => assert.fail("ran with an unsafe temp folder"), undefined, { root }), {
+      message: `${root} is writable by its group or by others without the sticky bit`,
+    });
+    assert(!existsSync(parent));
+  } finally {
+    chmodSync(root, 0o700);
+  }
+});
+
+test("the harness accepts a shared writable temp folder with the sticky bit", (t) => {
+  const { root, parent } = cacheFixture(t);
+  chmodSync(root, 0o1777);
+  try {
+    const cache = withCompileCache((env) => {
+      const dir = env.NODE_COMPILE_CACHE;
+      assert(dir);
+      assert(statSync(dir).isDirectory());
+      return dir;
+    }, undefined, { root });
+    assert.equal(dirname(cache), parent);
+  } finally {
+    chmodSync(root, 0o700);
+  }
+});
+
 function assertParentRefused(root: string, uid: number, reason: RegExp) {
   assert.throws(() => withCompileCache(() => assert.fail("ran with an unsafe parent"), undefined, { root, uid }), (error) => {
     assert(error instanceof Error);
