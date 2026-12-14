@@ -442,5 +442,14 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
     "statements": [
       "ALTER TABLE `revisions` ADD `needs_you_known` integer DEFAULT 0 NOT NULL;"
     ]
+  },
+  {
+    "tag": "0037_side_hashes",
+    "when": 1797268663671,
+    "hash": "d24ac242bf4d023e9408efd385198d37e6bb2d8f689db23a266d531b71613b3c",
+    "statements": [
+      "ALTER TABLE `files` ADD `old_hash` text;",
+      "ALTER TABLE `files` ADD `new_hash` text;"
+    ]
   }
 ];

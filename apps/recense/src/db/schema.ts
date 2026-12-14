@@ -362,6 +362,8 @@ export const files = sqliteTable(
     mediaType: text("media_type").notNull(),
     oldBlob: text("old_blob"),
     newBlob: text("new_blob"),
+    oldHash: text("old_hash"),
+    newHash: text("new_hash"),
     renderedBlob: text("rendered_blob"),
     additions: integer("additions"),
     deletions: integer("deletions"),

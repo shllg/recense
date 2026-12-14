@@ -46,6 +46,8 @@ test.each([false, true])("settings migration preserves existing data (previous=%
                 .replace(", `color_scheme` text", "")
                 .replace(", `parts` text", "")
                 .replace(", `terms` text", "")
+                .replace(", `old_hash` text", "")
+                .replace(", `new_hash` text", "")
             : name === "revisions" && typeof ddl === "string"
               ? ddl
                   .replace(", `needs_you_count` integer", "")
