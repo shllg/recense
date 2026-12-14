@@ -33,7 +33,7 @@ each part and what writes it; it does not describe what the parts contain.
 
 | Part | Written by | May be deleted |
 | --- | --- | --- |
-| `loop/journal.md` | The work loop session (`.claude/loop.md`). | Not while the loop or a worker it started still runs: a restarted loop reads it to know which issues are still its own. |
+| `loop/journal.md` | The work loop session (`.claude/loop.md`). | No. The loop reads it on every pass, also after a restart: without it, the loop starts again the issues it already started and those whose spawn failed. |
 | `loop/message-<n>.md` | The work loop session, for `bin/wt agent prompt --issue <n>`, which sends the worker the file's path and hash. | Yes, once the worker has read it. |
 | `reviews/<worktree>/` | `/e-pr-finalize` and `/e-merge-local` make one `review.*` folder per hand-off; recense writes the review and its saved results into it. | Not while its worktree exists: `/e-merge-local`, and `/e-pr-merge` run in the PR's worktree, check it before a merge and stop when it is missing. `bin/wt cleanup` removes it with the worktree. |
 | `perf/` | `pnpm perf`, which the work loop runs weekly. | Yes, but the history report then loses the earlier runs. |
