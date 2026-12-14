@@ -14,6 +14,7 @@ import type { ReaderProps } from "./BlockReader.tsx";
 
 export function ThreadPopover({
   thread,
+  focusKey = thread.id,
   root,
   popover,
   index,
@@ -26,6 +27,7 @@ export function ThreadPopover({
   ...props
 }: Pick<ReaderProps, "reviewId" | "revision" | "changedBlocks" | "topics"> & {
   thread: ThreadView;
+  focusKey?: string | number;
   root: RefObject<HTMLDivElement | null>;
   popover: RefObject<HTMLDivElement | null>;
   index: number;
@@ -60,13 +62,13 @@ export function ThreadPopover({
       event.stopPropagation();
     }
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Stepping resets the dialog for the new thread.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each user open returns focus to the dialog.
   useLayoutEffect(() => {
     if (phone) return;
     if (popover.current) popover.current.scrollTop = 0;
     if (!(document.activeElement instanceof HTMLTextAreaElement && popover.current?.contains(document.activeElement)))
       focusReadingTarget(popover.current);
-  }, [openId, phone, popover]);
+  }, [focusKey, phone, popover]);
   const readAnchor = useEffectEvent(anchor);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new thread or passage layout needs a fresh measurement.
   useLayoutEffect(() => {

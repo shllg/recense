@@ -2046,7 +2046,53 @@ test("the desktop thread waits for its first rect and anchors a missing box at t
   view.message(report);
   expect(threadDialog()).toBeNull();
   view.message({ ...report, threadId: laterThread.id });
+  const next = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(next.style.top).toBe("128px");
+  expect(document.activeElement).toBe(next);
+  fireEvent.keyDown(next, { key: "Escape" });
+  expect(threadDialog()).toBeNull();
+  expect(document.activeElement).toBe(view.frame.closest(".em-html-doc"));
+});
+
+test("clicking the same highlight again returns focus to its open popover", () => {
+  threadLayout(false);
+  const view = mount();
+  view.update([thread]);
+  view.message({ type: "recense:ready" });
+  view.message(clickThread(id));
+  const report = { type: "recense:thread-rect", threadId: id, rect: null };
+  view.message(report);
+  const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+  expect(document.activeElement).toBe(dialog);
+  view.frame.focus();
+  expect(document.activeElement).toBe(view.frame);
+  view.message(report);
+  expect(document.activeElement).toBe(view.frame);
+  view.message(clickThread(id));
+  expect(document.activeElement).toBe(dialog);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Reply" }));
+  const reply = within(dialog).getByRole("textbox", { name: "Reply" });
+  reply.focus();
+  view.message(clickThread(id));
+  expect(document.activeElement).toBe(reply);
+});
+
+test("closing Comments with a selection draft allows highlight clicks again", () => {
+  threadLayout(false);
+  const view = mount();
+  view.update([thread]);
+  view.message({ type: "recense:ready" });
+  view.message({ type: "recense:anchor", ...anchor });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  const sheet = screen.getByRole("dialog", { name: "Comments" });
+  fireEvent.change(within(sheet).getByRole("textbox", { name: "Comment" }), { target: { value: "Keep this draft" } });
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "Comments" })).toBeNull();
+  view.message(clickThread(id));
+  view.message({ type: "recense:thread-rect", threadId: id, rect: null });
   expect(threadDialog()).toBeTruthy();
+  expect(localStorage.getItem(draftKey(id, thread.target))).toBe("Keep this draft");
 });
 
 test("only clicks and boxes for the ready frame's latest highlighted threads affect its popover", () => {

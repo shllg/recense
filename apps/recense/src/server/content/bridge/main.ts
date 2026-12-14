@@ -84,13 +84,19 @@ listen(window, "message", (event) => {
     };
     if (changed) holdLayoutPosition(change);
     else holdPosition(change, false);
-  } else if (data.type === "recense:changed") changed(data);
-  else if (data.type === "recense:diagram") {
+    scheduleThreadRect();
+  } else if (data.type === "recense:changed") {
+    changed(data);
+    scheduleThreadRect();
+  } else if (data.type === "recense:diagram") {
     placeDiagram(data);
     syncStop();
+    scheduleThreadRect();
   } else if (data.type === "recense:commenting") commenting(data);
-  else if (data.type === "recense:theme") theme(data);
-  else if (data.type === "recense:jump") jump(data);
+  else if (data.type === "recense:theme") {
+    theme(data);
+    scheduleThreadRect();
+  } else if (data.type === "recense:jump") jump(data);
   else if (data.type === "recense:jump-clear" && Object.keys(data).length === 1) clearJump();
   else if (data.type === "recense:show-thread") showThread(data);
   else if (data.type === "recense:goto") goTo(data);

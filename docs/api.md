@@ -3695,6 +3695,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `instructionChars` | 4000 characters |
 | `quoteChars` | 2000 characters, non-empty |
 | `prefixSuffixChars` | 32 characters each |
+| `rectPx` | 1000000 integer CSS pixels for frame passage boxes |
 | `commentHintChars` | 200 UTF-16 code units per paragraph hint |
 | `diffContextLines` | 3 lines per side |
 | `titleChars` | 200 characters |

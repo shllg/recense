@@ -18,7 +18,7 @@ export function useHtmlThreads({
   post: (message: ParentToFrame) => void;
   highlighted: RefObject<Set<string>>;
 }) {
-  const [shown, setShown] = useState<{ id: string; rect?: FrameRect | null } | null>(null);
+  const [shown, setShown] = useState<{ id: string; openCount: number; rect?: FrameRect | null } | null>(null);
   const popover = useRef<HTMLDivElement>(null);
   const blocked = useContext(ReviewBlocked);
   const openId = shown?.id;
@@ -28,7 +28,7 @@ export function useHtmlThreads({
   const open = useCallback(
     (id: string, reveal: boolean) => {
       if (!enabled || !highlighted.current.has(id)) return;
-      setShown((old) => (old?.id === id ? old : { id }));
+      setShown((old) => ({ id, openCount: (old?.openCount ?? 0) + 1, rect: old?.id === id ? old.rect : undefined }));
       post({ type: "recense:show-thread", threadId: id, reveal });
     },
     [enabled, highlighted, post],
@@ -43,7 +43,7 @@ export function useHtmlThreads({
   );
   const reportRect = useCallback(
     (id: string, rect: FrameRect | null) => {
-      if (highlighted.current.has(id)) setShown((old) => (old?.id === id ? { id, rect } : old));
+      if (highlighted.current.has(id)) setShown((old) => (old?.id === id ? { ...old, rect } : old));
     },
     [highlighted],
   );
@@ -80,5 +80,17 @@ export function useHtmlThreads({
       document.removeEventListener("keydown", onEscape);
     };
   }, [openId, blocked, close]);
-  return { openId, thread, rect: shown?.rect, popover, index, total: ordered.length, step, open, close, reportRect };
+  return {
+    openId,
+    openCount: shown?.openCount,
+    thread,
+    rect: shown?.rect,
+    popover,
+    index,
+    total: ordered.length,
+    step,
+    open,
+    close,
+    reportRect,
+  };
 }

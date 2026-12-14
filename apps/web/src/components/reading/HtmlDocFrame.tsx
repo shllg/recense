@@ -206,6 +206,7 @@ export function HtmlDocFrame({
   const highlighted = useRef(new Set<string>());
   const {
     openId,
+    openCount,
     thread: openThread,
     rect,
     popover,
@@ -218,7 +219,7 @@ export function HtmlDocFrame({
   } = useHtmlThreads({
     root,
     placed,
-    enabled: !!ready && !away && !commentsOpen && !composing && !composerOpen,
+    enabled: !!ready && !away && !commentsOpen && !composerOpen,
     post,
     highlighted,
   });
@@ -566,6 +567,7 @@ export function HtmlDocFrame({
         {openThread && (phone || rect !== undefined) && (
           <ThreadPopover
             thread={openThread}
+            focusKey={openCount}
             reviewId={reviewId}
             revision={revision}
             topics={topics}

@@ -1,13 +1,48 @@
 import { FRAME_LIMITS } from "@recense/contract/rules";
 import { card } from "./card.ts";
 import { diagrams } from "./diagram-source.ts";
-import { dom, elementCall, interactive, post, rangeCall, requestAnimationFrame } from "./dom.ts";
+import {
+  documentElement,
+  dom,
+  elementCall,
+  interactiveControls,
+  linkHref,
+  post,
+  ResizeObserverClass,
+  rangeCall,
+  read,
+  requestAnimationFrame,
+} from "./dom.ts";
 import { termMarks } from "./glossary.ts";
 import { releasePin, schedulePosition } from "./position.ts";
-import { hasSelection, ranges, scrollPassage } from "./selection.ts";
+import { hasSelection, lastAnchors, ranges, scrollPassage } from "./selection.ts";
 
 let shown: string | null = null;
 let scheduled = false;
+let observer: ResizeObserver | undefined;
+const controls = `${interactiveControls},[contenteditable]`;
+
+function caretAtPoint(x: number, y: number): [Node, number] | null | undefined {
+  const proto = window.Document.prototype;
+  if (typeof proto.caretPositionFromPoint === "function") {
+    const caret = dom(proto, "caretPositionFromPoint", document, x, y);
+    return (
+      caret && [
+        read(window.CaretPosition.prototype, "offsetNode", caret),
+        read(window.CaretPosition.prototype, "offset", caret),
+      ]
+    );
+  }
+  if (typeof proto.caretRangeFromPoint === "function") {
+    const range = dom(proto, "caretRangeFromPoint", document, x, y);
+    return (
+      range && [
+        read(window.Range.prototype, "startContainer", range),
+        read(window.Range.prototype, "startOffset", range),
+      ]
+    );
+  }
+}
 
 export function threadAt(event: MouseEvent) {
   if (!ranges.size || hasSelection()) return null;
@@ -18,14 +53,20 @@ export function threadAt(event: MouseEvent) {
         node instanceof window.ShadowRoot ||
         node === card?.host ||
         (node instanceof window.Element &&
-          (termMarks.has(node) || elementCall("matches", node, `${interactive},[contenteditable]`))),
+          (termMarks.has(node) || linkHref(node) !== null || elementCall("matches", node, controls))),
     ) ||
     diagrams.some(({ host }) => host && path.includes(host))
   )
     return null;
+  const target = path[0];
+  if (!(target instanceof window.Node)) return null;
+  const caret = caretAtPoint(event.clientX, event.clientY);
+  if (caret === null) return null;
   let hit: string | null = null;
   let shortest = Infinity;
   for (const [id, range] of ranges) {
+    if (!rangeCall("intersectsNode", range, target) || (caret && !rangeCall("isPointInRange", range, ...caret)))
+      continue;
     for (const rect of rangeCall("getClientRects", range)) {
       if (
         rect.width <= 0 ||
@@ -99,7 +140,14 @@ export function showThread(data: Record<string, unknown>) {
   )
     return;
   const range = threadId === null ? undefined : ranges.get(threadId);
-  shown = range ? threadId : null;
+  shown = threadId !== null && lastAnchors?.some((anchor) => anchor?.threadId === threadId) ? threadId : null;
+  if (shown !== null && !observer && typeof ResizeObserverClass === "function") {
+    observer = new ResizeObserverClass(scheduleThreadRect);
+    dom(ResizeObserverClass.prototype, "observe", observer, documentElement());
+  } else if (shown === null && observer) {
+    dom(ResizeObserverClass.prototype, "disconnect", observer);
+    observer = undefined;
+  }
   if (reveal && range) {
     scrollPassage(range, "nearest");
     releasePin();
