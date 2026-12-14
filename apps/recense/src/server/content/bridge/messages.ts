@@ -30,9 +30,10 @@ import {
 type Data = Record<string, unknown>;
 export type ParentMessage<T extends ParentToFrame["type"]> = Extract<ParentToFrame, { type: T }>;
 
-function exact(data: Data, keys: readonly string[], optional?: string) {
-  const count = keys.length - (optional !== undefined && !Object.hasOwn(data, optional) ? 1 : 0);
-  return Reflect.ownKeys(data).length === count && keys.every((key) => key === optional || Object.hasOwn(data, key));
+function exact(data: Data, fields: readonly string[] | { required: readonly string[]; optional: string }) {
+  const required = "required" in fields ? fields.required : fields;
+  const count = required.length + ("optional" in fields && Object.hasOwn(data, fields.optional) ? 1 : 0);
+  return Reflect.ownKeys(data).length === count && required.every((key) => Object.hasOwn(data, key));
 }
 
 function integer(value: unknown, min: number, max: number): value is number {
@@ -75,7 +76,7 @@ function commentKey(value: unknown) {
 }
 function changed(data: Data) {
   if (
-    !exact(data, fields.changed, "level") ||
+    !exact(data, fields.changed) ||
     (data.level !== undefined && !oneOf(FRAME_CHANGE_LEVELS, data.level)) ||
     !integer(data.parts, 0, FRAME_LIMITS.htmlPartsPerDoc) ||
     !Array.isArray(data.marks) ||
@@ -137,7 +138,7 @@ const checks = {
   [toFrame.jumpClear]: (data) => exact(data, fields.jumpClear),
   [toFrame.clearSelection]: (data) => exact(data, fields.clearSelection),
   [toFrame.goto]: (data) =>
-    exact(data, fields.goto, "fraction") &&
+    exact(data, fields.goto) &&
     integer(data.heading, 0, FRAME_LIMITS.headingsPerDoc - 1) &&
     typeof data.label === "string" &&
     withinCharacterLimit(data.label, FRAME_LIMITS.headingTextChars) &&
@@ -148,7 +149,7 @@ const checks = {
     exact(data, fields.commenting) &&
     typeof data.enabled === "boolean" &&
     (data.key === null || commentKey(data.key)) &&
-    isFrameHint(data.hint),
+    (data.hint === undefined || isFrameHint(data.hint)),
   [toFrame.showThread]: (data) =>
     exact(data, fields.showThread) &&
     (data.threadId === null || uuid(data.threadId)) &&

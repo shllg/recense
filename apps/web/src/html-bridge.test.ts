@@ -1391,7 +1391,7 @@ test.each(["pin", "root", "nested", "top"])(
 );
 
 const commentKey = { key: "c", shiftKey: false, altKey: false, mod: false };
-const enablePicks = { type: "recense:commenting", enabled: true, key: commentKey, hint: "Press C to comment." };
+const enablePicks = { type: "recense:commenting", enabled: true, key: commentKey };
 
 test("the paragraph hint moves with the stop and follows binding changes", async () => {
   const b = bridge('<p>Seeds</p><p aria-description="Author">Roots</p>');
@@ -1425,7 +1425,7 @@ test("the paragraph hint moves with the stop and follows binding changes", async
     expect(next.getAttribute("aria-description")).toBe("Author");
     b.message(enablePicks);
     expect(doc.querySelector('[tabindex="0"]')).toBe(next);
-    expect(next.getAttribute("aria-description")).toBe(`Author. ${enablePicks.hint}`);
+    expect(next.getAttribute("aria-description")).toBe("Author");
   } finally {
     await b.window.happyDOM.close();
   }
@@ -2970,13 +2970,19 @@ test("one invalid thread id refuses the whole highlight update", async () => {
   }
 });
 
-test("commenting without a hint leaves paragraph picking disabled", async () => {
+test("commenting without a hint enables paragraph picking and clears a previous hint", async () => {
   const b = bridge("<p>Seeds</p>");
   try {
+    const paragraph = b.window.document.querySelector("p");
+    if (!paragraph) throw new Error("Missing paragraph");
     b.message({ type: "recense:commenting", enabled: true, key: null });
-    expect(b.window.document.querySelector("[tabindex]")).toBeNull();
+    expect(paragraph.getAttribute("tabindex")).toBe("0");
+    expect(paragraph.getAttribute("aria-description")).toBeNull();
+    b.message({ ...enablePicks, hint: "Press C to comment." });
+    expect(paragraph.getAttribute("aria-description")).toBe("Press C to comment.");
     b.message(enablePicks);
-    expect(b.window.document.querySelector('[tabindex="0"]')).toBe(b.window.document.querySelector("p"));
+    expect(paragraph.getAttribute("tabindex")).toBe("0");
+    expect(paragraph.getAttribute("aria-description")).toBeNull();
   } finally {
     await b.window.happyDOM.close();
   }

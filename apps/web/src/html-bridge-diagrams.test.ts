@@ -134,7 +134,7 @@ test("the paragraph stop follows a Mermaid source as its diagram hides and revea
   const stop = () => doc.querySelector('[tabindex="0"]');
   const arrow = (key: string) =>
     doc.activeElement?.dispatchEvent(new b.window.KeyboardEvent("keydown", { key, bubbles: true }));
-  b.message({ type: "recense:commenting", enabled: true, key: null, hint: "Pick a paragraph." });
+  b.message({ type: "recense:commenting", enabled: true, key: null });
   expect(stop()).toBe(pre);
   pre.focus();
   expect(pre.hasAttribute("data-recense-picked")).toBe(true);

@@ -1522,7 +1522,7 @@ trusted frame. Leaving the passage sends `{ type: "recense:jump-clear" }` to rem
 
 After layout on each ready, and whenever the setting changes, the parent sends
 `{ type: "recense:commenting", enabled: boolean, key, hint }`. The bridge starts disabled.
-The required plain-text hint is 1 to 200 UTF-16 code units and contains no control characters.
+The plain-text hint is 1 to 200 UTF-16 code units and contains no control characters.
 The bridge splits the paragraph stop's `aria-describedby` on ASCII whitespace, as browsers do.
 If at least one of its ids names an element in the doc, the bridge appends a space and the id
 of its own hidden span outside `body`. The span holds only recense's change text and hint. The
@@ -1533,6 +1533,7 @@ The doc's description here is its own `aria-description` value. A `title` that a
 read as the description, as on a table cell, gives way to this text while it is there.
 When the hint and the last quiet change are gone, it restores the original attribute exactly
 and removes its span, if present.
+The bridge also accepts the older message with no hint.
 Read-only reviews send `enabled: false`. On phones or with the shortcut off, `key` is null.
 Otherwise it describes the current comment shortcut with `key` (one printable ASCII character
 from `!` to `~`, with letters lowercase), and booleans `mod`, `altKey` and `shiftKey`.

@@ -1110,6 +1110,7 @@ test("frame comment messages enforce exact fields and span limits", () => {
   const valid = commenting(true);
   for (const message of [
     valid,
+    { ...valid, hint: undefined },
     { ...valid, key: null, hint: "x" },
     { ...valid, enabled: false, hint: "x".repeat(200) },
   ])
@@ -1117,7 +1118,6 @@ test("frame comment messages enforce exact fields and span limits", () => {
   for (const message of [
     { ...valid, extra: 1 },
     { ...valid, enabled: 1 },
-    { ...valid, hint: undefined },
     { ...valid, hint: 42 },
     { ...valid, hint: "" },
     { ...valid, hint: "x".repeat(201) },

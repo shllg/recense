@@ -17,7 +17,7 @@ import { expect, test } from "vitest";
 import { parentMessage } from "./messages.ts";
 
 type Fields = Record<string, unknown>;
-type Examples<T> = { message: T; valid?: Fields[]; invalid?: Fields[] };
+type Examples<T> = { message: T; optional?: string; valid?: Fields[]; invalid?: Fields[] };
 
 const threadId = "00000000-0000-4000-8000-000000000001";
 const span = { quote: "seed", prefix: "", suffix: "" };
@@ -109,6 +109,7 @@ const toFrame: Examples<ParentToFrame>[] = [
   { message: { type: "recense:jump-clear" } },
   {
     message: { type: "recense:goto", heading: 0, label: "Seed", fraction: 0.5 },
+    optional: "fraction",
     valid: [{ fraction: undefined }, { label: sprout.repeat(LIMITS.headingTextChars) }],
     invalid: [
       { heading: LIMITS.headingsPerDoc },
@@ -119,6 +120,7 @@ const toFrame: Examples<ParentToFrame>[] = [
   },
   {
     message: { type: "recense:changed", parts: 1, marks: [mark], level: "quiet" },
+    optional: "level",
     valid: [{ level: undefined }, { level: "off" }, { level: "full" }],
     invalid: [
       { parts: LIMITS.htmlPartsPerDoc + 1 },
@@ -149,7 +151,8 @@ const toFrame: Examples<ParentToFrame>[] = [
   { message: { type: "recense:diagram", request: 1, index: 0, svg: null }, invalid: [{ width: 1 }, { svg: "<svg/>" }] },
   {
     message: { type: "recense:commenting", enabled: true, key, hint: "Comment" },
-    valid: [{ key: null }, { key: { ...key, key: "?", shiftKey: null } }],
+    optional: "hint",
+    valid: [{ hint: undefined }, { key: null }, { key: { ...key, key: "?", shiftKey: null } }],
     invalid: [
       { hint: long(LIMITS.commentHintChars) },
       { hint: sprout.repeat(LIMITS.commentHintChars / 2 + 1) },
@@ -268,7 +271,7 @@ function checkExamples<T extends { type: string }>(
   for (const field of Object.keys(message)) {
     const missing: Fields = { ...message };
     delete missing[field];
-    check(missing, field === "level" || (field === "fraction" && message.type === "recense:goto"), `missing ${field}`);
+    check(missing, field === example.optional, `missing ${field}`);
   }
   for (const [path, wrong] of wrongTypes(message)) check(wrong, false, `wrong type at ${path}`);
 }

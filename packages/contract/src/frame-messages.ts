@@ -152,7 +152,7 @@ export const ParentToFrame = z.union([
     type: z.literal(toFrame.commenting),
     enabled: z.boolean(),
     key: commentKey.nullable(),
-    hint: z.string().refine(isFrameHint),
+    hint: z.string().refine(isFrameHint).optional(),
   }),
   z.strictObject({ type: z.literal(toFrame.repo), url: RepoUrl }),
   HtmlDocChanges.safeExtend({

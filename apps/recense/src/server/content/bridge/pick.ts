@@ -137,6 +137,7 @@ export function syncStop() {
 
 export function commenting(data: ParentMessage<"recense:commenting">) {
   key = data.key;
+  // An older parent omits the hint, clearing any previous paragraph hint.
   hint = data.hint;
   if (enabled === data.enabled) {
     if (stop) setPickHint(stop, hint);
