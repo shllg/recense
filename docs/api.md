@@ -2019,15 +2019,18 @@ revision with role `diff` (zero for docs or a plan alone). Consider each side in
 null) include both. The side's text hash is `old_blob` or `new_blob`. Its image, if present, is
 the corresponding `diff_images` row. The old side uses `oldPath ?? path` and the new side uses `path`.
 
-1. For an excluded side, omit the line unless a text hash or image exists. Either makes the value `unexpected`.
-2. For an included side with an image, use `oversized` if the image has that flag. Otherwise, a
-   text hash that differs from the image hash gives `unexpected`. If the side's path is SVG
-   (`diffImageType(sidePath) === "image/svg+xml"`) and it has no text hash, use the file's flag
-   (`binary` or `oversized`), or `unexpected` if it has none. Without the text hash the view
-   offers the SVG picture alone. The remaining cases use the image hash, including an SVG
-   whose text and image hashes agree.
-3. For an included side without an image, use the text hash if present, then the file's flag if
-   present. If neither exists, omit the line.
+The recorded side hash is `oldHash` or `newHash`. Apply these rules in order.
+
+1. For an excluded side, any text hash, image row or recorded side hash gives `unexpected`. Otherwise omit the line.
+2. A recorded side hash that differs from an image blob gives `unexpected`.
+3. If the image has a flag, use the recorded side hash if present, else the image flag.
+4. Without an image, use the text hash, then the recorded side hash, then the file's flag. Omit the line if all are absent.
+5. A text hash that differs from the image hash gives `unexpected`.
+6. For an SVG side (`diffImageType(sidePath) === "image/svg+xml"`) without a text hash, use the recorded side hash,
+   then the file's flag, then `unexpected`.
+7. Otherwise use the image hash.
+
+A flagged side published without a side hash still gives the flag when the rules fall back to it.
 
 Write each included line as `<sidePath>\t<side>\t<value>\n`, with literal tabs and a final newline.
 Sort the complete lines by their UTF-8 bytes and concatenate them without separators. `digest` is the
@@ -2357,7 +2360,7 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `agentTags` | `TagName[]` with at most eight names, each distinct by normalized name key |
 | `revisions` | `id, reviewId, seq, base, head, main, writeupEmpty, createdAt` |
 | `topics` | `id, revisionId` plus `TopicMeta` (optional door and blastRadius) |
-| `files` | `id, revisionId, path, oldPath, role, status, topicSlug, ord, oldBlob, newBlob, renderedBlob, flag, parentDocId, title?, view?: DocView, look?: "recense" \| "custom" \| null, colorScheme?: "light" \| null`; nullable sides, status, topic, flag, parent |
+| `files` | `id, revisionId, path, oldPath, role, status, topicSlug, ord, oldBlob, newBlob, oldHash?, newHash?, renderedBlob, flag, parentDocId, title?, view?: DocView, look?: "recense" \| "custom" \| null, colorScheme?: "light" \| null`; nullable sides, status, topic, flag, parent. Only flagged diff files carry non-null side hashes. |
 | `docAssets` | `revisionId, docId, assetId` |
 | `diffImages` | `fileId, side, blob, flag` per image side of a diff row in `files`. Each old or new side occurs once per file and carries either a SHA-256 blob or the oversized flag, with the other field null. |
 | `agentNotes` | `fileId, ord` plus `AgentNoteView`; optional array, ordered per file, at most 8 per file and 64 per revision |
@@ -2465,7 +2468,13 @@ The keys are lowercase 64-character SHA-256 hex; `reviewId` is a UUID. Repo name
 There are at most `topicsPerReview` declared topics plus the optional generated Other changes
 topic (importance 100, last); at most `filesPerRevision` files. Base and head are null together.
 `PublishFile = { path, oldPath: FilePath | null, role, status?, topic?, title?, view?: DocView, oldBlob: sha256 | null,
-newBlob: sha256 | null, flag: FileFlag | null, parent?: FilePath, assets?: FilePath[], notes?: AgentNote[], image?: DiffImage }`.
+newBlob: sha256 | null, oldHash?: sha256 | null, newHash?: sha256 | null, flag: FileFlag | null, parent?: FilePath, assets?: FilePath[], notes?: AgentNote[], image?: DiffImage }`.
+Only flagged diff files carry non-null `oldHash` or `newHash`. Each is the lowercase hex SHA-256
+of that side's bytes. Publish hashes the sides included by the status, even when their blobs
+do not fit the upload budget. A worktree side over `diffSideBytes` has no side hash.
+For an oversized git side, publish can read up to `assetBytes` per object and `revisionBytes`
+per revision solely for hashing. These reads do not count toward uploads. A side beyond a cap
+has a null hash. Older clients may omit both fields.
 Only a diff file with a status may carry `image: { old, new }`. The old side is null exactly for
 an addition, the new side exactly for a deletion. Each present side requires a supported extension
 on its own path and contains either `{ blob: sha256 }` or `{ flag: "oversized" }`. Image blobs
@@ -3763,6 +3772,8 @@ recognised image sides shows pictures. The CLI allocates the revision budget in 
 importance order, with Other changes last. When text exceeds the remaining budget, the
 file is marked oversized and its text blobs are omitted. When the pictures do not fit,
 the CLI omits the file’s image sides and the reviewer sees its usual text diff or flagged summary.
+Flagged files carry side hashes up to the worktree limit of `diffSideBytes` or the git hash-read
+limits of `assetBytes` per side and `revisionBytes` per revision.
 
 ## Identifiers and secrets
 

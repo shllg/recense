@@ -29,6 +29,8 @@ export const PublishFile = z
     topic: TopicSlug.optional(),
     oldBlob: Sha256.nullable(),
     newBlob: Sha256.nullable(),
+    oldHash: Sha256.nullable().optional(),
+    newHash: Sha256.nullable().optional(),
     flag: FileFlag.nullable(),
     parent: FilePath.optional(),
     assets: z.array(FilePath).max(LIMITS.filesPerRevision).optional(),
@@ -171,6 +173,8 @@ export const PublishRequest = z
         (file.oldBlob !== null || file.oldPath !== null || file.newBlob === null || file.flag !== null)
       )
         issue("docs and assets require one unflagged new blob");
+      if ((file.oldHash || file.newHash) && (file.role !== "diff" || file.flag === null))
+        issue("only flagged diff files carry side hashes");
       if (file.flag !== null && (file.oldBlob !== null || file.newBlob !== null)) issue("flagged files have no blobs");
     }
     if (mediaCount > LIMITS.mediaPerRevision) issue("too many media files");
