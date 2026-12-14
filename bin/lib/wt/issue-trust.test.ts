@@ -12,7 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { closingGuard, commands as githubCommands } from "./github.ts";
+import { closingGuard } from "./closing.ts";
+import { commands as githubCommands } from "./github.ts";
 import { spawn, writeIssueSnapshot } from "./herdr.ts";
 import { commands as historyCommands } from "./history.ts";
 import {
