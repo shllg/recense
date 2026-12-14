@@ -16,12 +16,34 @@ workspace scaffold implements the version command and a minimal browser shell.
 | `plugin` | The Claude Code plugin. `plugin/skills` holds the skills for creating reviews and handling reviewer feedback. |
 | `docs` | The versioned API contract and architecture; `docs/skills` holds skills an agent reads from a link, never shipped or installed. |
 | `sync` | Surfaces shared with hunk-review-skill and synthetic fixtures. |
+| `bin` | Tools for working on this repository, outside the published package: `bin/wt`, the worktree and pull-request lifecycle tool; `bin/findings`, the local findings registry; and `bin/box`, which runs a gate's tests, build and harness on an optional remote box. `bin/wt` and `bin/findings` are Node scripts with no dependencies; their code and tests live in `bin/lib/wt`. |
 
 Core has no Node-only or browser-only APIs; WebCrypto is allowed. Both apps can use it without
 introducing a runtime dependency on the other app. Contract and core expose their TypeScript
 sources to workspace consumers. Vite builds the browser app first; esbuild bundles the CLI
 as Node 24 ESM, then copies the browser output into `apps/recense/dist/web`. The runtime requires
 Node >=24.18.0; SQLite warning behavior has been verified on Node 24.18.0 and 26.12.0.
+
+## The main checkout's `.wt` folder
+
+`.wt/` is gitignored. Each worktree's own `.wt` holds that worktree's state, which `bin/wt setup`
+starts: `worktree.json`, its task (the issue snapshot or the findings bundle) and its own recense
+state folder, `home`. The main checkout's `.wt` holds what several sessions share. This map names
+each part and what writes it; it does not describe what the parts contain.
+
+| Part | Written by | May be deleted |
+| --- | --- | --- |
+| `loop/journal.md` | The work loop session (`.claude/loop.md`). | No. The loop reads it on every pass, also after a restart: without it, the loop could start again an issue whose spawn failed, or one it started whose branch, worktree and pull request are gone. |
+| `loop/message-<n>.md` | The work loop session, for `bin/wt agent prompt --issue <n>`, which sends the worker the file's path and hash. | Yes, once the worker has read it. |
+| `reviews/<worktree>/` | `/e-pr-finalize` and `/e-merge-local` make one `review.*` folder per hand-off; recense writes the review and its saved results into it. | No. `bin/wt cleanup` removes it when it removes the worktree. Until then, `/e-merge-local`, and `/e-pr-merge` run in the PR's worktree, check it before a merge and stop when it is missing, and a new worktree for the same branch keeps using it. |
+| `perf/` | `pnpm perf`, which the work loop runs weekly. | Yes, but the history report then loses the earlier runs. |
+| `outside/<n>/` | `/e-outside`, for an outside contributor's pull request or issue. | Not while `/e-outside` may run again for it: after a merge, it still reads the saved approval there until it records it as handled. |
+| `issue-<slug>.md`, `spawn-<slug>.md`, their `-title.txt` files and image copies | `/e-issue` and `/e-spawn`, run in the main checkout. | Yes, once the skill run that wrote them has ended. Each skill deletes them itself when it finishes. |
+| `triage.md` | `bin/findings page`, for `/e-triage`. | Yes. The next `bin/findings page` writes it again. |
+| Files for one run, such as a merge message, a pull request body, fetched pull request comments, the gate receipt `gate.json` and the `bundle-base` cache | A skill or script run in the main checkout, which writes them to its checkout's `.wt` as it does in a worktree: for example `/e-pr-merge`, `pnpm gate` and `pnpm bundle:diff`. | Yes, between runs: the next run writes them again. Without `gate.json`, the next gate cannot skip a head it already passed. |
+
+The findings registry and the worktree registry are not in `.wt`: `bin/wt` and `bin/findings` keep
+them in `.git/recense-wt`.
 
 ## One machine
 
