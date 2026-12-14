@@ -1,4 +1,4 @@
-import { FRAME_LIMITS } from "@recense/contract/rules";
+import type { FrameCommentKey } from "@recense/contract";
 import { card } from "./card.ts";
 import { setPickHint } from "./description.ts";
 import { diagrams } from "./diagram-source.ts";
@@ -23,15 +23,15 @@ import {
 } from "./dom.ts";
 import { termMarks } from "./glossary.ts";
 import { nodes } from "./headings.ts";
+import type { ParentMessage } from "./messages.ts";
 import { capture, clearSelection, hasSelection, proposeQuote } from "./selection.ts";
 
 import { threadAt } from "./threads.ts";
 
 const paragraphs = "p,li,dd,dt,blockquote,pre,figcaption,td,th";
 const headings = "h1,h2,h3,h4,h5,h6";
-type Key = { key: string; mod: boolean; altKey: boolean; shiftKey: boolean | null };
 let enabled = false;
-let key: Key | null = null;
+let key: FrameCommentKey | null = null;
 let hint: string | undefined;
 let candidates: HTMLElement[] = [];
 const authorTabIndex = new Map<HTMLElement, string>();
@@ -40,22 +40,6 @@ let lastPick: HTMLElement | undefined;
 let picked: { element: HTMLElement; ambiguous: boolean } | undefined;
 let pointerFocus = false;
 let styled = false;
-
-function validKey(value: unknown): value is Key {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const fields = value as Record<string, unknown>;
-  return (
-    Object.keys(fields).length === 4 &&
-    typeof fields.key === "string" &&
-    fields.key.length === 1 &&
-    /^[!-~]$/.test(fields.key) &&
-    fields.key === fields.key.toLowerCase() &&
-    typeof fields.mod === "boolean" &&
-    typeof fields.altKey === "boolean" &&
-    (typeof fields.shiftKey === "boolean" ||
-      (fields.shiftKey === null && !/[a-z]/.test(fields.key) && !fields.mod && !fields.altKey))
-  );
-}
 
 function collectCandidates() {
   // Reverse document order lets one descendant rule out its ancestors, even with text between them.
@@ -151,26 +135,9 @@ export function syncStop() {
   setStop(lastPick && visible(lastPick) ? lastPick : candidates.find(visible));
 }
 
-export function commenting(data: Record<string, unknown>) {
-  let nextHint: string | undefined;
-  if (Object.hasOwn(data, "hint")) {
-    if (
-      typeof data.hint !== "string" ||
-      !data.hint.length ||
-      data.hint.length > FRAME_LIMITS.commentHintChars ||
-      /\p{Cc}/u.test(data.hint)
-    )
-      return;
-    nextHint = data.hint;
-  }
-  if (
-    Reflect.ownKeys(data).length !== (nextHint === undefined ? 3 : 4) ||
-    typeof data.enabled !== "boolean" ||
-    (data.key !== null && !validKey(data.key))
-  )
-    return;
+export function commenting(data: ParentMessage<"recense:commenting">) {
   key = data.key;
-  hint = nextHint;
+  hint = data.hint;
   if (enabled === data.enabled) {
     if (stop) setPickHint(stop, hint);
     return;
@@ -239,7 +206,7 @@ function pointerUp(event: PointerEvent) {
   else clearPick(true);
 }
 
-function matchesKey(event: KeyboardEvent, key: Key) {
+function matchesKey(event: KeyboardEvent, key: FrameCommentKey) {
   if (event.altKey !== key.altKey || (key.shiftKey !== null && event.shiftKey !== key.shiftKey)) return false;
   if (key.mod ? event.ctrlKey === event.metaKey : event.ctrlKey || event.metaKey) return false;
   if ((key.altKey || key.mod) && /[0-9]/.test(key.key)) {

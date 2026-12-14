@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { HtmlRoot } from "../../../packages/core/src/render/blocks.ts";
 import { linkIssueRefs } from "../../../packages/core/src/render/issue-refs.ts";
 
+const threadId = "00000000-0000-4000-8000-000000000001";
 const windows: Window[] = [];
 afterEach(async () => {
   await Promise.all(windows.splice(0).map((window) => window.happyDOM.close()));
@@ -365,7 +366,7 @@ test.each(issueClicks)("an already prevented $name does not post an issue", ({ t
 test("linking rebuilds earlier highlights around the same quote", () => {
   const b = bridge("<body><p>See #12 and #34 today.</p></body>");
   const quote = "#12 and #34";
-  b.message({ type: "recense:highlight", anchors: [{ threadId: "t", quote, prefix: "See ", suffix: " today." }] });
+  b.message({ type: "recense:highlight", anchors: [{ threadId, quote, prefix: "See ", suffix: " today." }] });
   const before = required(b.highlights.get("recense-quotes"));
   expect(required(before.ranges[0]).toString()).toBe(quote);
   b.message({ type: "recense:repo", url: repoUrl });

@@ -2,7 +2,16 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FilePath, type HtmlDocChanges, LIMITS, SHORTCUT_DEFAULTS, type ThreadView } from "@recense/contract";
+import {
+  type DocNavigation,
+  FilePath,
+  FrameToParent,
+  type HtmlDocChanges,
+  LIMITS,
+  ParentToFrame,
+  SHORTCUT_DEFAULTS,
+  type ThreadView,
+} from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterContextProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -14,7 +23,6 @@ import { DIAGRAM_DRAW_TIMEOUT_MS } from "./components/reading/MermaidBlock.tsx";
 import * as mermaidColors from "./components/reading/mermaid-colors.ts";
 import * as commentOffers from "./lib/comment-offer.tsx";
 import { draftKey } from "./lib/drafts.ts";
-import { type DocNavigation, FrameToParent, ParentToFrame } from "./lib/frame-messages.ts";
 import { defaultLayout, type LayoutPreferences, layoutKey, layoutStore } from "./lib/layout-store.ts";
 import { ReadOnlyReview } from "./lib/read-only-review.ts";
 import { keyLabel } from "./lib/shortcuts.ts";

@@ -1,10 +1,11 @@
+import type { FrameToParent } from "@recense/contract";
 // Window is a global interface: matchMedia lives on the instance.
 export const matchMedia = window.matchMedia;
 export const getComputedStyle = window.getComputedStyle;
 export const ResizeObserverClass = window.ResizeObserver;
 export const requestAnimationFrame = window.requestAnimationFrame;
 export { omittedHtmlTags as omitted } from "../../../../../../packages/core/src/html-rules.ts";
-export const post = (message: object) => window.parent.postMessage(message, "*");
+export const post = (message: FrameToParent) => window.parent.postMessage(message, "*");
 
 type Method<P, K extends keyof P> = Extract<P[K], (...args: never[]) => unknown>;
 export function dom<P, K extends keyof P>(
@@ -136,8 +137,6 @@ export function linkHref(element: Node) {
 export function contentPath(pathname: string) {
   return /^(\/content\/[A-Za-z0-9_-]{43}[0-9a-f]{32}\/)(.*)$/.exec(pathname) as [string, string, string] | null;
 }
-
-export const integer = (value: unknown): value is number => Number.isInteger(value);
 
 export const editable = "input,select,textarea,[contenteditable]:not([contenteditable=false])";
 export const interactiveControls = [

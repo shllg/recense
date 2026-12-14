@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { LIMITS } from "./limits.ts";
 
+import { boundedPathSegments, relativeFilePath, wellFormedPath } from "./path-rules.ts";
+
 export const FileRole = z.enum(["diff", "doc", "asset"]);
 export type FileRole = z.infer<typeof FileRole>;
 
@@ -14,29 +16,9 @@ export const FilePath = z
   .string()
   .min(1)
   .max(LIMITS.pathChars)
-  .refine((path) => path.isWellFormed(), "path must be well-formed UTF-16")
-  .refine(
-    (path) => path.split("/").every((part) => part.length <= LIMITS.pathSegmentChars),
-    "path segment exceeds the character limit",
-  )
-  .refine(
-    (path) =>
-      !path.startsWith("/") &&
-      !/^[a-z]:/i.test(path) &&
-      !path.includes("\\") &&
-      !Array.from(path).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) &&
-      !/[\u0080-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u206f\ufeff]/u.test(path) &&
-      path
-        .split("/")
-        .every(
-          (part) =>
-            part !== "" &&
-            part !== "." &&
-            part !== ".." &&
-            ![".git", "git~1"].includes(part.toLowerCase().replace(/[. ]+$/, "")),
-        ),
-    "expected a relative path without traversal or control characters",
-  );
+  .refine(wellFormedPath, "path must be well-formed UTF-16")
+  .refine(boundedPathSegments, "path segment exceeds the character limit")
+  .refine(relativeFilePath, "expected a relative path without traversal or control characters");
 export type FilePath = z.infer<typeof FilePath>;
 
 export const TopicSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);

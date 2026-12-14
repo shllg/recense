@@ -11,6 +11,7 @@ export * from "./doc.ts";
 export * from "./done.ts";
 export * from "./errors.ts";
 export * from "./events.ts";
+export * from "./frame-messages.ts";
 export * from "./fuzzy-match.ts";
 export * from "./groups.ts";
 export * from "./hidden-writeup.ts";

@@ -1,4 +1,4 @@
-import { FRAME_LIMITS } from "@recense/contract/rules";
+import { FRAME_GALLERY_CHARS, FRAME_LIMITS } from "@recense/contract/rules";
 import {
   body,
   children,
@@ -264,7 +264,7 @@ export function imageGallery(clicked: Node | undefined) {
     const path = imagePath(node, urls, sources, stepBudget);
     if (!stepBudget.remaining) break;
     if (path === null) continue;
-    if (size + path.length > 1000000) break;
+    if (size + path.length > FRAME_GALLERY_CHARS) break;
     size += path.length;
     if (node === clicked) index = collected.length;
     collected.push({ node, path });
@@ -279,9 +279,9 @@ export function imageGallery(clicked: Node | undefined) {
     if (!stepBudget.remaining || !captionBudget.remaining) break;
     const caption = imageCaption(item.node, captions, captionBudget, stepBudget);
     if (caption === null || !captionBudget.remaining) break;
-    if (size + caption.length > 1000000) continue;
+    if (size + caption.length > FRAME_GALLERY_CHARS) continue;
     (images[i] as (typeof images)[number]).caption = caption;
     size += caption.length;
   }
-  return { type: "recense:image", images, index };
+  return { type: "recense:image" as const, images, index };
 }

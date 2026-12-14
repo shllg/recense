@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { FilePath, TopicSlug } from "./review.ts";
-import { FRAME_LIMITS } from "./rules.ts";
+import { FRAME_HASH, FRAME_LIMITS, FRAME_TAG } from "./rules.ts";
 import { BlockId } from "./target.ts";
 
 export const MAX_REVIEW_LINK_HREF_LENGTH = 8192;
@@ -10,14 +10,8 @@ export const PassageFingerprint = z.strictObject({
   prefixLength: contextLength,
   quoteLength: z.int().positive().max(FRAME_LIMITS.quoteChars),
   suffixLength: contextLength,
-  hash: z
-    .string()
-    .length(16)
-    .regex(/^[0-9a-f]{16}$/),
-  tag: z
-    .string()
-    .length(32)
-    .regex(/^[0-9a-f]{32}$/),
+  hash: z.string().length(16).regex(FRAME_HASH),
+  tag: z.string().length(32).regex(FRAME_TAG),
 });
 export type PassageFingerprint = z.infer<typeof PassageFingerprint>;
 

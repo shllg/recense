@@ -1,8 +1,9 @@
+import type { ThemeBase } from "@recense/contract";
 import { rangeCall, styleCall, styleOf } from "./dom.ts";
 export type Diagram = {
   pre: Node;
   source: string;
-  mode: string;
+  mode: ThemeBase;
   host?: HTMLElement;
   img?: HTMLElement;
   display?: string;

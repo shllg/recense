@@ -9,6 +9,8 @@ import { passageFingerprint } from "../../../packages/core/src/passage/passage.t
 import { docText, placeHtmlSpan } from "../../../packages/core/src/place/html.ts";
 import { highlightHtmlCode } from "../../../packages/core/src/render/html-code.ts";
 
+const threadId = "00000000-0000-4000-8000-000000000001";
+
 const corpus: { name: string; old: string; new: string }[] = JSON.parse(
   readFileSync(new URL("../../../packages/core/src/place/corpus/html.json", import.meta.url), "utf8"),
 );
@@ -1240,7 +1242,10 @@ test("selection and highlights span coloured tokens without changing the anchor 
     expect(placeHtmlSpan(docText(originalHtml), { kind: "html-span", path: "doc.html", ...anchor })).toMatchObject({
       status: "placed",
     });
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", ...anchor }] });
+    b.message({
+      type: "recense:highlight",
+      anchors: [{ threadId, quote: anchor.quote, prefix: anchor.prefix, suffix: anchor.suffix }],
+    });
     expect(b.highlights.size).toBe(1);
     expect([...b.highlights.values()][0].range.toString()).toBe(quote);
   } finally {
@@ -1257,7 +1262,7 @@ test("highlight registry methods are called through their prototype", async () =
   b.highlights.set = shadow;
   b.highlights.delete = shadow;
   try {
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seed", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seed", prefix: "", suffix: "" }] });
     expect(shadow).not.toHaveBeenCalled();
     expect(b.highlights.size).toBe(1);
   } finally {
@@ -1275,7 +1280,7 @@ test("overlong selections post deselect and highlights require unique exact cont
     expect(b.select(range)).toBeUndefined();
     expect(b.post).toHaveBeenLastCalledWith({ type: "recense:deselect" }, "*");
     const before = b.window.document.body.textContent;
-    const anchors = [{ threadId: "one", quote: "seed", prefix: "red ", suffix: " blue" }];
+    const anchors = [{ threadId, quote: "seed", prefix: "red ", suffix: " blue" }];
     b.message({ type: "recense:highlight", anchors }, null);
     expect(b.highlights.size).toBe(0);
     b.message({ type: "recense:highlight", anchors });
@@ -1283,11 +1288,11 @@ test("overlong selections post deselect and highlights require unique exact cont
     expect(b.replaceSync).toHaveBeenCalledWith(expect.stringContaining("::highlight(recense-quotes)"));
     expect(b.window.document.adoptedStyleSheets).toHaveLength(1);
     expect([...b.highlights.values()][0].range.toString()).toBe("seed");
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "aa", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "aa", prefix: "", suffix: "" }] });
     expect(b.highlights.size).toBe(0);
     b.message({
       type: "recense:highlight",
-      anchors: [{ threadId: "one", quote: "seed", prefix: "wrong", suffix: "" }],
+      anchors: [{ threadId, quote: "seed", prefix: "wrong", suffix: "" }],
     });
     expect(b.highlights.size).toBe(0);
     expect(b.window.document.body.textContent).toBe(before);
@@ -1303,11 +1308,11 @@ test("without Custom Highlights, no DOM fallback is used and matching quotes sti
     if (!paragraph) throw new Error("Missing paragraph");
     const scroll = vi.spyOn(b.window.Element.prototype, "scrollIntoView").mockImplementation(() => {});
     const children = [...b.window.document.body.childNodes];
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seed", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seed", prefix: "", suffix: "" }] });
     expect(b.highlights.size).toBe(0);
-    b.message({ type: "recense:scroll", threadId: "one" }, null);
+    b.message({ type: "recense:scroll", threadId }, null);
     expect(scroll).not.toHaveBeenCalled();
-    b.message({ type: "recense:scroll", threadId: "one" });
+    b.message({ type: "recense:scroll", threadId });
     expect(scroll).toHaveBeenCalledWith({ block: "center" });
     expect([...b.window.document.body.childNodes]).toEqual(children);
   } finally {
@@ -1386,7 +1391,7 @@ test.each(["pin", "root", "nested", "top"])(
 );
 
 const commentKey = { key: "c", shiftKey: false, altKey: false, mod: false };
-const enablePicks = { type: "recense:commenting", enabled: true, key: commentKey };
+const enablePicks = { type: "recense:commenting", enabled: true, key: commentKey, hint: "Press C to comment." };
 
 test("the paragraph hint moves with the stop and follows binding changes", async () => {
   const b = bridge('<p>Seeds</p><p aria-description="Author">Roots</p>');
@@ -1420,7 +1425,7 @@ test("the paragraph hint moves with the stop and follows binding changes", async
     expect(next.getAttribute("aria-description")).toBe("Author");
     b.message(enablePicks);
     expect(doc.querySelector('[tabindex="0"]')).toBe(next);
-    expect(next.getAttribute("aria-description")).toBe("Author");
+    expect(next.getAttribute("aria-description")).toBe(`Author. ${enablePicks.hint}`);
   } finally {
     await b.window.happyDOM.close();
   }
@@ -1455,7 +1460,7 @@ test("the paragraph stop appends its hidden hint to the doc's references until t
     expect(span.style.getPropertyPriority("display")).toBe("important");
     expect(span.textContent).toBe(hint);
     expect(first.getAttribute("aria-description")).toBe("  Author  ");
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: hint, prefix: "", suffix: "" }] });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: hint, prefix: "", suffix: "" }] });
     expect(b.highlights.size).toBe(0);
     first.focus();
     first.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
@@ -2345,7 +2350,7 @@ test("a passage jump centres the quote deep inside a tall pre and clears its own
   const anchor = { quote: "seeds", prefix: "dry ", suffix: " grow" };
   const jump = { type: "recense:jump", ...passageFingerprint(anchor.prefix, anchor.quote, anchor.suffix) };
   try {
-    b.message({ type: "recense:highlight", anchors: [{ ...anchor, threadId: "one" }] });
+    b.message({ type: "recense:highlight", anchors: [{ ...anchor, threadId }] });
     b.message(jump);
     expect(b.highlights.get("recense-jump").range.toString()).toBe("seeds");
     expect(scroll).toHaveBeenCalledWith({ left: 0, top: 3260, behavior: "instant" });
@@ -2589,13 +2594,15 @@ test("plain clicks open the shortest highlighted passage, including in a read-on
   const click = (change = {}) => paragraph.dispatchEvent(new b.window.MouseEvent("click", { ...point, ...change }));
   const clicks = () =>
     b.post.mock.calls.filter(([data]) => data.type === "recense:thread-click").map(([data]) => data.threadId);
-  const show = { type: "recense:show-thread", threadId: "short", reveal: false };
+  const shortId = "00000000-0000-4000-8000-000000000002";
+  const longId = "00000000-0000-4000-8000-000000000003";
+  const show = { type: "recense:show-thread", threadId: shortId, reveal: false };
   try {
     b.message({
       type: "recense:highlight",
       anchors: [
-        { threadId: "long", quote: "dry seeds grow", prefix: "", suffix: "" },
-        { threadId: "short", quote: "seeds", prefix: "", suffix: "" },
+        { threadId: longId, quote: "dry seeds grow", prefix: "", suffix: "" },
+        { threadId: shortId, quote: "seeds", prefix: "", suffix: "" },
       ],
     });
     click({ clientX: 2 });
@@ -2603,24 +2610,24 @@ test("plain clicks open the shortest highlighted passage, including in a read-on
     click({ button: 1 });
     expect(clicks()).toEqual([]);
     click();
-    expect(clicks()).toEqual(["short"]);
+    expect(clicks()).toEqual([shortId]);
     b.message(show);
     const selection = doc.createRange();
     selection.selectNodeContents(paragraph);
     doc.getSelection()?.addRange(selection);
     click();
-    expect(clicks()).toEqual(["short"]);
+    expect(clicks()).toEqual([shortId]);
     doc.getSelection()?.removeAllRanges();
     click({ clientY: 70 });
-    expect(clicks()).toEqual(["short", null]);
+    expect(clicks()).toEqual([shortId, null]);
     b.message({ ...show, threadId: null });
     click({ clientY: 70 });
-    expect(clicks()).toEqual(["short", null]);
+    expect(clicks()).toEqual([shortId, null]);
     b.message(enablePicks);
     paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { ...point, pointerType: "touch" }));
     expect(b.post.mock.calls.some(([data]) => data.type === "recense:pick")).toBe(false);
     click();
-    expect(clicks().at(-1)).toBe("short");
+    expect(clicks().at(-1)).toBe(shortId);
   } finally {
     vi.restoreAllMocks();
     await b.window.happyDOM.close();
@@ -2636,9 +2643,9 @@ test("a click on a contenteditable=false quote opens its thread only outside an 
     vi.spyOn(b.window.Range.prototype, "getClientRects").mockReturnValue([
       new b.window.DOMRect(0, 0, 50, 20),
     ] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>);
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seeds", prefix: "", suffix: "" }] });
     const click = () => span.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true, clientX: 5, clientY: 5 }));
-    const threadClick = { type: "recense:thread-click", threadId: "one" };
+    const threadClick = { type: "recense:thread-click", threadId };
     click();
     expect(b.post).not.toHaveBeenCalledWith(threadClick, "*");
     host.removeAttribute("contenteditable");
@@ -2659,11 +2666,11 @@ test("an unpainted quote leaves plain clicks and paragraph taps available", asyn
       new b.window.DOMRect(0, 0, 50, 20),
     ] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>);
     b.message(enablePicks);
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seeds", prefix: "", suffix: "" }] });
     b.post.mockClear();
     const point = { bubbles: true, clientX: 5, clientY: 5 };
     paragraph.dispatchEvent(new b.window.MouseEvent("click", point));
-    expect.soft(b.post).not.toHaveBeenCalledWith({ type: "recense:thread-click", threadId: "one" }, "*");
+    expect.soft(b.post).not.toHaveBeenCalledWith({ type: "recense:thread-click", threadId }, "*");
     paragraph.dispatchEvent(new b.window.PointerEvent("pointerup", { ...point, pointerType: "touch" }));
     expect(b.post).toHaveBeenCalledWith({ type: "recense:pick", quote: "dry seeds grow", prefix: "", suffix: "" }, "*");
   } finally {
@@ -2683,7 +2690,7 @@ test("a named anchor opens its highlight while an overlapping element and a link
   try {
     b.message({
       type: "recense:highlight",
-      anchors: [{ threadId: "one", quote: "seeds roots", prefix: "", suffix: "" }],
+      anchors: [{ threadId, quote: "seeds roots", prefix: "", suffix: "" }],
     });
     const click = (selector: string) => {
       const target = doc.querySelector(selector);
@@ -2696,7 +2703,7 @@ test("a named anchor opens its highlight while an overlapping element and a link
     click("a[href]");
     expect(b.post.mock.calls.filter(([data]) => data.type === "recense:thread-click")).toEqual([]);
     click("a[name]");
-    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: "one" }, "*");
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId }, "*");
   } finally {
     vi.restoreAllMocks();
     await b.window.happyDOM.close();
@@ -2738,7 +2745,7 @@ test.each([
   const click = (target: Element) =>
     target.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true, clientX: 5, clientY: 10 }));
   try {
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seeds", prefix: "", suffix: "" }] });
     click(code);
     expect(b.post.mock.calls.some(([data]) => data.type === "recense:thread-click")).toBe(false);
     offset = 6;
@@ -2746,7 +2753,7 @@ test.each([
     click(doc.body);
     expect(b.post.mock.calls.some(([data]) => data.type === "recense:thread-click")).toBe(false);
     click(code);
-    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId: "one" }, "*");
+    expect(b.post).toHaveBeenLastCalledWith({ type: "recense:thread-click", threadId }, "*");
   } finally {
     Reflect.deleteProperty(b.window.Document.prototype, method);
     vi.restoreAllMocks();
@@ -2772,7 +2779,7 @@ test("links, images and glossary terms within a highlighted passage keep their c
   try {
     b.message({
       type: "recense:highlight",
-      anchors: [{ threadId: "one", quote: "dry seeds grow.", prefix: "", suffix: "" }],
+      anchors: [{ threadId, quote: "dry seeds grow.", prefix: "", suffix: "" }],
     });
     expect(b.highlights.get("recense-quotes").range.toString()).toContain("seeds");
     for (const selector of ["p a", "p img", "p [aria-expanded]"]) {
@@ -2818,12 +2825,18 @@ test("show-thread reveals with nearest scrolling and reports the visible line bo
         ] as unknown as ReturnType<typeof window.Range.prototype.getClientRects>,
     );
   });
-  const show = { type: "recense:show-thread", threadId: "one", reveal: true };
+  const missingId = "00000000-0000-4000-8000-000000000004";
+  const show = { type: "recense:show-thread", threadId, reveal: true };
   const boxes = () =>
     b.post.mock.calls.filter(([data]) => data.type === "recense:thread-rect").map(([data]) => data.rect);
   try {
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
-    for (const patch of [{ extra: true }, { reveal: 1 }, { threadId: 1 }, { threadId: "unknown" }])
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seeds", prefix: "", suffix: "" }] });
+    for (const patch of [
+      { extra: true },
+      { reveal: 1 },
+      { threadId: 1 },
+      { threadId: "00000000-0000-4000-8000-000000000005" },
+    ])
       b.message({ ...show, ...patch });
     expect(boxes()).toEqual([]);
     expect(scroll).not.toHaveBeenCalled();
@@ -2842,13 +2855,13 @@ test("show-thread reveals with nearest scrolling and reports the visible line bo
     expect(boxes().at(-1)).toEqual({ top: 123, left: 10, width: 40, height: 20 });
     b.message({
       type: "recense:highlight",
-      anchors: [{ threadId: "missing", quote: "roots", prefix: "", suffix: "" }],
+      anchors: [{ threadId: missingId, quote: "roots", prefix: "", suffix: "" }],
     });
     expect(boxes().at(-1)).toBeNull();
     b.post.mockClear();
-    b.message({ ...show, threadId: "missing" });
+    b.message({ ...show, threadId: missingId });
     expect(b.post).toHaveBeenCalledExactlyOnceWith(
-      { type: "recense:thread-rect", threadId: "missing", rect: null },
+      { type: "recense:thread-rect", threadId: missingId, rect: null },
       "*",
     );
     const plainClick = () => b.window.document.body.dispatchEvent(new b.window.MouseEvent("click", { bubbles: true }));
@@ -2876,8 +2889,8 @@ test.each([
       [new b.window.DOMRect(0, top, 40, 20)] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>,
   );
   try {
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
-    b.message({ type: "recense:show-thread", threadId: "one", reveal: false });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seeds", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:show-thread", threadId, reveal: false });
     b.post.mockClear();
     top = 60;
     b.message(message);
@@ -2885,7 +2898,7 @@ test.each([
       expect(b.window.document.querySelector("[data-recense-diagram]")).toBeTruthy();
     await new Promise((resolve) => b.window.requestAnimationFrame(resolve));
     expect(b.post).toHaveBeenCalledWith(
-      { type: "recense:thread-rect", threadId: "one", rect: { top, left: 0, width: 40, height: 20 } },
+      { type: "recense:thread-rect", threadId, rect: { top, left: 0, width: 40, height: 20 } },
       "*",
     );
   } finally {
@@ -2915,8 +2928,8 @@ test("layout messages and root resizes report the shown passage's new position",
       [new b.window.DOMRect(0, top, 40, 20)] as unknown as ReturnType<typeof b.window.Range.prototype.getClientRects>,
   );
   try {
-    b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seeds", prefix: "", suffix: "" }] });
-    b.message({ type: "recense:show-thread", threadId: "one", reveal: false });
+    b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seeds", prefix: "", suffix: "" }] });
+    b.message({ type: "recense:show-thread", threadId, reveal: false });
     expect(observe).toHaveBeenCalledWith(b.window.document.documentElement);
     for (const change of [() => b.message({ type: "recense:layout", wide: false }), () => resize?.()]) {
       top += 20;
@@ -2924,12 +2937,47 @@ test("layout messages and root resizes report the shown passage's new position",
       change();
       await new Promise((resolve) => b.window.requestAnimationFrame(resolve));
       expect(b.post).toHaveBeenCalledWith(
-        { type: "recense:thread-rect", threadId: "one", rect: { top, left: 0, width: 40, height: 20 } },
+        { type: "recense:thread-rect", threadId, rect: { top, left: 0, width: 40, height: 20 } },
         "*",
       );
     }
   } finally {
     vi.restoreAllMocks();
+    await b.window.happyDOM.close();
+  }
+});
+
+test("layout with an extra field leaves the root attributes alone", async () => {
+  const b = bridge("<p>Seeds</p>");
+  try {
+    b.message({ type: "recense:layout", wide: true, extra: true });
+    expect(b.window.document.documentElement.hasAttribute("data-recense-layout")).toBe(false);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("one invalid thread id refuses the whole highlight update", async () => {
+  const b = bridge("<p>Seeds</p>");
+  try {
+    const anchor = { threadId, quote: "Seeds", prefix: "", suffix: "" };
+    b.message({ type: "recense:highlight", anchors: [anchor, { ...anchor, threadId: "invalid" }] });
+    expect(b.highlights.size).toBe(0);
+    b.message({ type: "recense:highlight", anchors: [anchor] });
+    expect(b.highlights.has("recense-quotes")).toBe(true);
+  } finally {
+    await b.window.happyDOM.close();
+  }
+});
+
+test("commenting without a hint leaves paragraph picking disabled", async () => {
+  const b = bridge("<p>Seeds</p>");
+  try {
+    b.message({ type: "recense:commenting", enabled: true, key: null });
+    expect(b.window.document.querySelector("[tabindex]")).toBeNull();
+    b.message(enablePicks);
+    expect(b.window.document.querySelector('[tabindex="0"]')).toBe(b.window.document.querySelector("p"));
+  } finally {
     await b.window.happyDOM.close();
   }
 });

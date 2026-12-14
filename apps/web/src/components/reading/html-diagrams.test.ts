@@ -1,5 +1,5 @@
+import { FrameToParent, ParentToFrame } from "@recense/contract";
 import { expect, test } from "vitest";
-import { FrameToParent, ParentToFrame } from "../../lib/frame-messages.ts";
 import { dedentDiagram, parseDiagramReply } from "./html-diagrams.ts";
 
 test.each([

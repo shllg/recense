@@ -16,6 +16,7 @@ import {
   requestAnimationFrame,
 } from "./dom.ts";
 import { termMarks } from "./glossary.ts";
+import type { ParentMessage } from "./messages.ts";
 import { releasePin, schedulePosition } from "./position.ts";
 import { hasSelection, lastAnchors, paintsHighlights, ranges, scrollPassage } from "./selection.ts";
 
@@ -135,15 +136,8 @@ export function scheduleThreadRect() {
   });
 }
 
-export function showThread(data: Record<string, unknown>) {
+export function showThread(data: ParentMessage<"recense:show-thread">) {
   const { threadId, reveal } = data;
-  if (
-    Reflect.ownKeys(data).length !== 3 ||
-    !["type", "threadId", "reveal"].every((key) => Object.hasOwn(data, key)) ||
-    (threadId !== null && typeof threadId !== "string") ||
-    typeof reveal !== "boolean"
-  )
-    return;
   const range = threadId === null ? undefined : ranges.get(threadId);
   shown = threadId !== null && lastAnchors?.some((anchor) => anchor?.threadId === threadId) ? threadId : null;
   if (shown !== null && !observer && typeof ResizeObserverClass === "function") {

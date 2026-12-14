@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AgentNoteView } from "./agent-note.ts";
 import { DiffImageView } from "./diff-image.ts";
 import { DocHeadings, DocTitle, HtmlLookValue } from "./doc.ts";
+import { FRAME_CHANGE_LEVELS } from "./frame-rules.ts";
 import { InboxListGroup } from "./groups.ts";
 import { SHOWN_WRITEUP_SECTION_KEYS } from "./hidden-writeup.ts";
 import { LIMITS } from "./limits.ts";
@@ -365,7 +366,7 @@ const contentUrl = z.string().refine((url) => {
   }
 }, "expected a percent-encoded content path");
 /** Per-device presentation sent to an HTML doc alongside its revision marks. */
-export const ChangeLevel = z.enum(["full", "quiet", "off"]);
+export const ChangeLevel = z.enum(FRAME_CHANGE_LEVELS);
 export type ChangeLevel = z.infer<typeof ChangeLevel>;
 
 export const HtmlDocChanges = z

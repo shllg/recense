@@ -424,12 +424,13 @@ test("new messages replace marks, empty marks and count mismatches clear them", 
 test("invalid messages and non-parent sources leave the previous marks untouched", () => {
   const b = bridge("<p>One</p><p>Two</p>");
   const good = { type: "recense:changed", parts: 2, marks: [{ index: 0, revision: 2 }] };
-  b.message(good);
+  b.message({ ...good, level: undefined });
+  expectLabelTargets(b, ["One"]);
   const label = b.labels()[0];
   const bad = [
     { ...good, extra: true },
     { ...good, level: "off", extra: true },
-    ...[undefined, null, 0, {}, ["quiet"], "FULL", "<img onerror='bad'>"].map((level) => ({ ...good, level })),
+    ...[null, 0, {}, ["quiet"], "FULL", "<img onerror='bad'>"].map((level) => ({ ...good, level })),
     { ...good, level: "quiet", marks: [{ index: 0, revision: "<svg>" }] },
     { ...good, parts: -1 },
     { ...good, parts: 2.5 },

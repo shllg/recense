@@ -1,6 +1,5 @@
-import type { FrameRect, ThreadView } from "@recense/contract";
+import type { FrameRect, ParentToFrame, ThreadView } from "@recense/contract";
 import { type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ParentToFrame } from "../../lib/frame-messages.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { ReviewBlocked, useShortcut } from "../../lib/use-shortcut.tsx";

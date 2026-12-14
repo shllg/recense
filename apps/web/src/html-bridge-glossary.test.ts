@@ -9,6 +9,7 @@ import { docTermMatcher, foldCodePoint } from "../../../packages/core/src/render
 import { DOC_TERM_MATCH_STEP_BUDGET, markTerms } from "../../../packages/core/src/render/terms.ts";
 
 const bridgeSource = readFileSync(new URL("../../recense/src/server/content/bridge.gen.ts", import.meta.url), "utf8");
+const threadId = "00000000-0000-4000-8000-000000000001";
 const windows: Window[] = [];
 afterEach(async () => {
   await Promise.all(windows.splice(0).map((window) => window.happyDOM.close()));
@@ -798,8 +799,8 @@ test("highlights anchor across marked text", () => {
   const b = bridge(page("A budget and a hub.", entries(entry("Budget", "Money."), entry("Hub", "Machine."))));
   b.message({
     type: "recense:highlight",
-    anchors: [{ threadId: "t1", quote: "budget and a hub", prefix: "A ", suffix: "." }],
+    anchors: [{ threadId, quote: "budget and a hub", prefix: "A ", suffix: "." }],
   });
-  b.message({ type: "recense:scroll", threadId: "t1" });
+  b.message({ type: "recense:scroll", threadId });
   expect(b.scrolled).toHaveLength(1);
 });

@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { FrameToParent } from "@recense/contract";
 import { type Element, type HTMLImageElement, Window } from "happy-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { FrameToParent } from "./lib/frame-messages.ts";
 
 const prefix = `/content/${"k".repeat(43)}${"a".repeat(32)}/`;
 const origin = "http://127.0.0.1:3636";

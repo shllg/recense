@@ -1,4 +1,4 @@
-import { ChangeLevel, z } from "@recense/contract";
+import { ChangeLevel, CodePx, ProseSize, ReadingWidth, z } from "@recense/contract";
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { applyAnchor, captureTextAnchor, findAnchor } from "./reading-position.ts";
@@ -11,16 +11,13 @@ export const changeLevelLabels = { full: "Full", quiet: "Quiet", off: "Off" } sa
 export const layoutKey = "recense.layout.v1";
 export const tabsDefaultKey = "recense.layout.tabs-default";
 const paneChoice = z.enum(["split", "tabs"]);
-export const readingWidthSchema = z.enum(["comfortable", "wide", "narrow"]);
-export const proseSizeSchema = z.union([z.literal(15), z.literal(16), z.literal(17), z.literal(18)]);
-export const codePxSchema = z.union([z.literal(12), z.literal(13), z.literal(14), z.literal(15)]);
 export const layoutSchema = z.object({
   inboxWidth: z.number().min(220).max(520).catch(280),
   readingShare: z.number().min(0).max(1).catch(0.42),
   pane: z
     .object({ desktop: paneChoice.catch("tabs"), tablet: paneChoice.catch("tabs") })
     .catch({ desktop: "tabs", tablet: "tabs" }),
-  readingWidth: readingWidthSchema.catch("narrow"),
+  readingWidth: ReadingWidth.catch("narrow"),
   changes: ChangeLevel.catch("full"),
   hideResolved: z.boolean().catch(false),
   diffStyle: z.enum(["split", "unified"]).catch("split"),
@@ -32,13 +29,13 @@ export const layoutSchema = z.object({
     .object({ phone: z.boolean().catch(false), tablet: z.boolean().catch(true), desktop: z.boolean().catch(true) })
     .catch({ phone: false, tablet: true, desktop: true }),
   inboxCollapsed: z.boolean().catch(false),
-  proseSize: proseSizeSchema.catch(16),
+  proseSize: ProseSize.catch(16),
   // Code in diffs inherits --type-code, currently 13px.
-  codePx: codePxSchema.catch(13),
+  codePx: CodePx.catch(13),
 });
 export type LayoutPreferences = z.infer<typeof layoutSchema>;
 export type FileOrder = LayoutPreferences["fileOrder"];
-export type ReadingWidth = LayoutPreferences["readingWidth"];
+export type { ReadingWidth };
 export const readingMeasure = { comfortable: "1024px", wide: "1248px", narrow: "56ch" } as const;
 type LayoutPatch = Partial<Omit<LayoutPreferences, "proseSize" | "codePx">> & {
   proseSize?: number;
@@ -65,8 +62,8 @@ function parse(raw: string | null): LayoutPreferences {
   try {
     const value = JSON.parse(raw);
     if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-      if (!readingWidthSchema.safeParse(value.readingWidth).success) value.readingWidth = "comfortable";
-      if (![12, 13, 14, 15].includes(value.codePx) && [11, 12, 13, 14].includes(value.codeSize)) {
+      if (!ReadingWidth.safeParse(value.readingWidth).success) value.readingWidth = "comfortable";
+      if (!CodePx.safeParse(value.codePx).success && [11, 12, 13, 14].includes(value.codeSize)) {
         // Legacy sizes use Martian Mono units; JetBrains Mono needs 1px more for the same visual size.
         value.codePx = value.codeSize + 1;
       }

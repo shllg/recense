@@ -1,5 +1,5 @@
+import type { DiagramJob, ParentToFrame } from "@recense/contract";
 import { useEffect, useRef, useState } from "react";
-import type { DiagramJob, ParentToFrame } from "../../lib/frame-messages.ts";
 import { useResolvedTheme } from "../../lib/theme.ts";
 import { useDiagramThemeKey } from "../../lib/use-diagram-theme-key.ts";
 import { dedentDiagram, parseDiagramReply } from "./html-diagrams.ts";

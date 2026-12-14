@@ -30,9 +30,17 @@ test("the content path serves exactly the current self-contained strict bridge",
   const sharedInputs = inputs.filter((input) => !input.startsWith("apps/recense/src/server/content/bridge/"));
   expect(sharedInputs.sort(), hint).toEqual(
     [
-      ...["diagrams", "frame-limits", "glossary-form", "issue-refs", "rules", "url-rules"].map(
-        (name) => `packages/contract/src/${name}.ts`,
-      ),
+      ...[
+        "diagrams",
+        "frame-limits",
+        "frame-rules",
+        "path-rules",
+        "theme-rules",
+        "glossary-form",
+        "issue-refs",
+        "rules",
+        "url-rules",
+      ].map((name) => `packages/contract/src/${name}.ts`),
       ...[
         "clean-doc-title",
         "hover-card",
