@@ -50,7 +50,7 @@ const productChecks = [
   { file: "bin/lib/wt/hygiene.test.ts", reason: "Scans tracked and untracked files." },
   { file: "scripts/polling-waits.test.ts", reason: "Scans product tests, Vitest config and package.json." },
   { file: "scripts/ui-demo.test.ts", when: /^(apps\/recense|packages)\//, reason: "Bundles the CLI sources." },
-  { file: "scripts/screenshots.test.ts", when: /^apps\/(web\/|recense\/src\/state\/)/, reason: "Reads web sources and imports CLI state paths." },
+  { file: "scripts/screenshots.test.ts", when: /^(apps\/web|apps\/recense\/src\/state|packages)\//, reason: "Reads web sources and imports CLI state paths and core render code." },
   { file: "scripts/check-bundle.test.ts", when: /^apps\/web\//, reason: "Reads the web bundle budget." },
   { file: "scripts/check-public.test.ts", when: /^apps\/web\/src\/fonts\//, reason: "Reads a bundled font." },
 ];
