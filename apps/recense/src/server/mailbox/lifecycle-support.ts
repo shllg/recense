@@ -1,4 +1,4 @@
-import type { PublishRequest, WriteupInput } from "@recense/contract";
+import type { PublishMeta, PublishRequest, WriteupInput } from "@recense/contract";
 import { isRenderedHtmlDoc, PublishResponse, WaitResult } from "@recense/contract";
 import { expect } from "vitest";
 import type { mailboxFixture } from "./test-support.ts";
@@ -17,19 +17,17 @@ export async function publishReview(
     writeup?: WriteupInput;
     /** Add one changed source file with a synthetic base and head commit. */
     diff?: boolean;
-    links?: unknown;
-    issueRefs?: unknown;
-    repoUrl?: string;
     repo?: PublishRequest["repo"];
-  } = {},
+  } & { [K in keyof PublishMeta]?: unknown } = {},
 ) {
+  const { key, title, docs, writeup, diff, repo, ...meta } = options;
   const files = [];
-  if (options.diff) {
+  if (diff) {
     const oldBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("const a = 1;\n"), "text/plain");
     const newBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("const a = 2;\n"), "text/plain");
     files.push({ path: "src/a.ts", role: "diff", oldPath: null, oldBlob, newBlob, flag: null });
   }
-  for (const [path, text] of Object.entries(options.docs ?? {})) {
+  for (const [path, text] of Object.entries(docs ?? {})) {
     const hash = await f.deps.blobs.put(f.ownerId, Buffer.from(text), "text/markdown");
     const file = { path, role: "doc", oldPath: null, oldBlob: null, newBlob: hash, flag: null };
     files.push({ ...file, ...(isRenderedHtmlDoc(file) ? { assets: [] } : {}) });
@@ -38,17 +36,15 @@ export async function publishReview(
     "/publish",
     "POST",
     {
-      reviewKey: (options.key ?? "c").repeat(64),
-      repo: options.repo ?? null,
+      reviewKey: (key ?? "c").repeat(64),
+      repo: repo ?? null,
       branch: null,
-      title: options.title ?? "Synthetic lifecycle review",
-      base: options.diff ? "a".repeat(40) : null,
-      head: options.diff ? "b".repeat(40) : null,
+      title: title ?? "Synthetic lifecycle review",
+      base: diff ? "a".repeat(40) : null,
+      head: diff ? "b".repeat(40) : null,
       topics: [],
-      writeup: options.writeup ?? blank,
-      links: options.links,
-      issueRefs: options.issueRefs,
-      repoUrl: options.repoUrl,
+      writeup: writeup ?? blank,
+      ...meta,
       files,
     },
     "agent",

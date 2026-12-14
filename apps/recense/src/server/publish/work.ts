@@ -1,11 +1,9 @@
 import {
   type DocHeading,
   type GlossaryTerm,
-  type IssueRefs,
   LIMITS,
   type Placement,
   type PlacementLocation,
-  type PublishLinks,
   PublishMeta,
   type Target,
   type TopicMeta,
@@ -99,9 +97,7 @@ export type Work =
       source: WriteupInput;
       topics: TopicMeta[];
       diffTopics?: string[];
-      links?: PublishLinks;
-      repoUrl?: string;
-      issueRefs?: IssueRefs;
+      meta?: PublishMeta;
       media: [string, string][];
       /** Each distinct media blob's SHA-256 and its first bytes, for reading image sizes in the worker. */
       mediaHeads?: [string, ArrayBuffer][];
@@ -167,7 +163,7 @@ export type WorkResult =
   | ({ kind: "doc-metadata" } & DocMetadata)
   | { kind: "note-quotes"; count: number; matches: Map<string, QuoteMatch> }
   | { kind: "line-count"; count: number }
-  | { kind: "writeup-source"; source: WriteupInput; links?: PublishLinks; repoUrl?: string; issueRefs?: IssueRefs }
+  | { kind: "writeup-source"; source: WriteupInput; meta?: PublishMeta }
   | ({ kind: "placement-doc" } & EncodedPlacementDoc)
   | ({
       kind: "writeup";
@@ -322,16 +318,10 @@ export const executeWork: Executor = async (work) => {
     return { kind: "line-count", count };
   }
   if (work.kind === "writeup-source") {
-    // The source blob is the writeup plus the publish-level links; WriteupInput ignores the extras.
+    // The source blob holds the writeup and its publish-level fields. Each schema reads its own keys.
     const json: unknown = JSON.parse(decode(work.bytes));
     const meta = PublishMeta.parse(json);
-    return {
-      kind: "writeup-source",
-      source: WriteupInput.parse(json),
-      ...(meta.links ? { links: meta.links } : {}),
-      ...(meta.repoUrl ? { repoUrl: meta.repoUrl } : {}),
-      ...(meta.issueRefs ? { issueRefs: meta.issueRefs } : {}),
-    };
+    return { kind: "writeup-source", source: WriteupInput.parse(json), ...(Object.keys(meta).length ? { meta } : {}) };
   }
   if (work.kind === "placement-doc") {
     const doc: PlacementDoc =
@@ -350,10 +340,8 @@ export const executeWork: Executor = async (work) => {
     const effects: RenderEffects = {};
     const mediaSizes = readImageSizes(work.mediaHeads);
     const rendered = await renderWriteup(work.source, work.topics, {
+      ...work.meta,
       diffTopics: new Set(work.diffTopics ?? []),
-      links: work.links,
-      repoUrl: work.repoUrl,
-      issueRefs: work.issueRefs,
       media: new Map(work.media),
       mediaSizes,
       docs: work.docs,

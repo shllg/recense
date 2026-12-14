@@ -91,3 +91,14 @@ export const PublishMeta = z.object({
   issueRefs: IssueRefs.optional(),
 });
 export type PublishMeta = z.infer<typeof PublishMeta>;
+
+/** Copy the populated publish-level fields in their stored key order. */
+export function filledPublishMeta(meta: PublishMeta): PublishMeta {
+  const filled: Record<string, unknown> = {};
+  for (const key of Object.keys(PublishMeta.shape) as (keyof PublishMeta)[]) {
+    const value = meta[key];
+    if (value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0))
+      filled[key] = value;
+  }
+  return filled;
+}

@@ -4,6 +4,7 @@ import type { DiffImage } from "./diff-image.ts";
 import { DocTitle, DocView, HtmlLookValue, isRenderedHtmlDoc, isRenderedMarkdownDoc, validateDocView } from "./doc.ts";
 import { indexImportBundle } from "./import-index.ts";
 import { LIMITS } from "./limits.ts";
+import type { PublishMeta } from "./links.ts";
 import { MEDIA_EXTENSIONS, PublishRequest, Sha256 } from "./publish.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { GoMode, SendRequest } from "./send.ts";
@@ -247,13 +248,15 @@ export function importPublishInput(
   bundle: ImportBundle,
   revisionId: string,
   writeup: unknown,
-  meta: { links?: unknown; repoUrl?: unknown; issueRefs?: unknown } = {},
+  meta: PublishMeta = {},
 ): unknown {
   const index = indexImportBundle(bundle);
   const rows = index.revisions.get(revisionId);
   const revision = rows?.row;
   const files = [...(rows?.files ?? [])].sort((a, b) => a.ord - b.ord);
   return {
+    // The fixed request fields take precedence over any extra key in meta.
+    ...meta,
     reviewKey: bundle.review.reviewKey,
     repo: bundle.review.repo,
     branch: bundle.review.branch,
@@ -263,9 +266,6 @@ export function importPublishInput(
     main: revision?.main ?? undefined,
     topics: rows?.topics ?? [],
     writeup,
-    links: meta.links,
-    repoUrl: meta.repoUrl,
-    issueRefs: meta.issueRefs,
     files: files.map((f) => ({
       ...f,
       status: f.status ?? undefined,

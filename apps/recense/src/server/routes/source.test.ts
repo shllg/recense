@@ -3,6 +3,7 @@ import {
   LIMITS,
   MachineRegistered,
   PairingCreated,
+  PublishMeta,
   PublishResponse,
   RevisionView,
   ThreadCreated,
@@ -11,8 +12,9 @@ import { blockHash } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { snapshot } from "../../cli/attach/bundle.ts";
-import { changedBlocks, files, revisions } from "../../db/schema.ts";
+import { changedBlocks, files, revisions, writeups } from "../../db/schema.ts";
 import { prepareImport } from "../import/prepare.ts";
+import { publishReview } from "../mailbox/lifecycle-support.ts";
 import { mailboxFixture } from "../mailbox/test-support.ts";
 import { WorkTimeout } from "../publish/executor.ts";
 import { executeWork } from "../publish/work.ts";
@@ -107,6 +109,50 @@ async function importedChangeIds(reviewId: string) {
   f.deps.blobs.release(imported.holds);
   return imported.changedBlocks.map(({ blockId }) => blockId);
 }
+
+it("keeps every publish-level field in both writeup blobs and the revision through export and import", async () => {
+  const everyPublishField = {
+    links: [{ url: "https://example.com/notes", label: "Notes" }],
+    repoUrl: "https://github.com/example/app",
+    issueRefs: [{ number: 7, title: "Example issue", state: "open" }],
+  } satisfies Required<PublishMeta>;
+  const keys = Object.keys(PublishMeta.shape) as (keyof PublishMeta)[];
+  const writeup = { overview: "See #7.", tldr: "", decisions: null, topics: {} };
+  const { reviewId } = await publishReview(f, { writeup, ...everyPublishField });
+  const revision = await view(reviewId, 1);
+  const exported = await exportReview(reviewId);
+  const [stored] = exported.bundle.writeups;
+  if (!stored) throw new Error("Missing exported writeup");
+  async function readBlob(hash: string) {
+    const bytes = await f.deps.blobs.get(f.ownerId, hash);
+    if (!bytes) throw new Error("Missing writeup blob");
+    return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  }
+  const source = await readBlob(stored.sourceBlob);
+  const rendered = await readBlob(stored.renderedBlob);
+  expect(Object.keys(source)).toEqual([...Object.keys(writeup), ...keys]);
+  expect(Object.keys(rendered)).toEqual(["sections", ...keys]);
+  for (const key of keys) {
+    expect(source[key]).toEqual(everyPublishField[key]);
+    expect(rendered[key]).toEqual(everyPublishField[key]);
+    expect(revision).toHaveProperty(key, everyPublishField[key]);
+  }
+
+  const hub = await mailboxFixture();
+  try {
+    await importReview(hub, exported);
+    const imported = await hub.db.read((q) =>
+      q
+        .select()
+        .from(writeups)
+        .where(and(eq(writeups.ownerId, hub.ownerId), eq(writeups.revisionId, stored.revisionId)))
+        .get(),
+    );
+    expect(imported).toMatchObject({ sourceBlob: stored.sourceBlob, renderedBlob: stored.renderedBlob });
+  } finally {
+    await hub.cleanup();
+  }
+});
 
 it("publishes highlighted source and both views of Markdown", async () => {
   const response = await publish([

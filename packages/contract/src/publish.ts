@@ -3,7 +3,7 @@ import { AgentNotes, validateAgentNotes } from "./agent-note.ts";
 import { DiffImage, diffImageType } from "./diff-image.ts";
 import { DocTitle, DocView, docViewOf, isRenderedHtmlDoc, isRenderedMarkdownDoc, validateDocView } from "./doc.ts";
 import { LIMITS } from "./limits.ts";
-import { IssueRefs, PublishLinks, RepoUrl } from "./links.ts";
+import { PublishMeta } from "./links.ts";
 import { MEDIA_EXTENSIONS, PublishManifest, WriteupInput } from "./manifest.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 
@@ -58,9 +58,7 @@ export const PublishRequest = z
     main: PublishManifest.shape.main,
     topics: z.array(TopicMeta).max(LIMITS.topicsPerReview + 1),
     writeup: WriteupInput,
-    links: PublishLinks.optional(),
-    issueRefs: IssueRefs.optional(),
-    repoUrl: RepoUrl.optional(),
+    ...PublishMeta.shape,
     intentReview: z.uuid().optional(),
     files: z.array(PublishFile).max(LIMITS.filesPerRevision),
   })
