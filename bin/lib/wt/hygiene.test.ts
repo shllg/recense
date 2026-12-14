@@ -276,11 +276,13 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(beforeTake, /only in the PR's worktree\. Run "Check saved feedback" first\./);
   assert.match(
     beforeTake,
-    /Use the folder `\/e-pr-finalize` passed as `<folder>`\. The id from the `bin\/wt approval` refusal\s+must be the review id `\/e-pr-finalize` reported with it\./,
+    /When `\/e-pr-finalize` passed a folder, use it as `<folder>`\. The id from the `bin\/wt approval` refusal\s+must be the review id `\/e-pr-finalize` reported with it\./,
   );
+  assert.ok(beforeTake.indexOf(RECORD_LIST) > beforeTake.indexOf('Run "Check saved feedback" first.'));
+  assert.match(beforeTake, /The id must equal that line in exactly\s+one folder, which becomes `<folder>`\./);
   assert.match(
     beforeTake,
-    /If it names another review, or that id is not known in this session, run `<main>\/bin\/wt notify blocked`,\s+report the id and stop/,
+    /If the id names another review, or no record or more than one holds it, run\s+`<main>\/bin\/wt notify blocked`, report the id and stop/,
   );
   assert.doesNotMatch(beforeTake, /recense feedback/);
   assert.match(take, /non-zero exit[^\n]*notify blocked[^\n]*stop/);
@@ -292,6 +294,10 @@ test("merge checks saved feedback in the worktree and asks the owner to confirm 
   assert.match(take, /On `closed`, [^\n]*stop the whole flow/);
   assert.match(take, /On `go`, [^\n]*\/e-pr-finalize[^\n]*stop/);
   assert.match(take, /On an `approve`[^\n]*handled.txt[^\n]*\/e-pr-finalize[^\n]*stop/);
+  assert.match(
+    take,
+    /In a fresh session, go on as the hand-off would: report the approved revision, append its\s+`deliveryId` to that folder's `handled\.txt` as `recense-feedback` says, and restart at step 1\./,
+  );
   const rerun = skill.slice(skill.indexOf("5. After the rebase, push and green CI"), skill.indexOf("## 5."));
   assert.match(
     rerun,
@@ -356,6 +362,54 @@ test("PR finalization waits again for a pending owner answer and the lifecycle s
 });
 
 const SCAN_CHECK = String.raw`find '<main>/.wt/reviews/<worktree>' -mindepth 1 -maxdepth 1 \( ! -type d -o ! -user "$(id -u)" -o ! -name 'review.[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]' \)`;
+const RECORD_WRITE = String.raw`(set -C; umask 077; printf '%s\n' '<review-id>' > '<folder>/review-id.txt')`;
+const RECORD_LIST = String.raw`find '<folder>' -maxdepth 1 -type f -user "$(id -u)" -name review-id.txt`;
+
+test("the hand-off records its review id once and a fresh merge reads only a regular record", () => {
+  const finalize = readFileSync(join(root, ".claude/skills/e-pr-finalize/SKILL.md"), "utf8");
+  const start = finalize.indexOf("3. Start `recense-review`");
+  const end = finalize.indexOf("4. A subagent cannot wait", start);
+  assert.ok(start >= 0 && end > start);
+  const item = finalize.slice(start, end);
+  const published = item.indexOf("It returns the review id");
+  assert.ok(published >= 0 && item.indexOf(RECORD_WRITE) > published);
+  assert.match(item, /`\/e-pr-merge` reads the record only after its folder and entry checks pass/);
+  const merge = readFileSync(join(root, ".claude/skills/e-pr-merge/SKILL.md"), "utf8");
+  assert.ok(merge.includes(RECORD_LIST));
+
+  const env = makeTestEnv({ ports: false });
+  try {
+    const run = (command: string) =>
+      spawnSync("sh", ["-c", command], {
+        cwd: env.root,
+        env: { ...process.env, PATH: env.realPath },
+        encoding: "utf8",
+      });
+    const id = "11111111-1111-4111-8111-111111111111";
+    const write = RECORD_WRITE.replace("<folder>", "a");
+    const record = join(env.root, "a", "review-id.txt");
+    mkdirSync(join(env.root, "a"));
+    const first = run(write.replace("<review-id>", id));
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(readFileSync(record, "utf8"), `${id}\n`);
+    assert.equal(statSync(record).mode & 0o777, 0o600);
+
+    const second = run(write.replace("<review-id>", "22222222-2222-4222-8222-222222222222"));
+    assert.ok(second.status !== null && second.status !== 0);
+    assert.equal(readFileSync(record, "utf8"), `${id}\n`);
+
+    mkdirSync(join(env.root, "b"));
+    symlinkSync("../a/review-id.txt", join(env.root, "b", "review-id.txt"));
+    mkdirSync(join(env.root, "c", "review-id.txt"), { recursive: true });
+    for (const [folder, expected] of Object.entries({ a: "a/review-id.txt\n", b: "", c: "" })) {
+      const listing = run(RECORD_LIST.replace("'<folder>'", `'${folder}'`));
+      assert.equal(listing.status, 0, listing.stderr);
+      assert.equal(listing.stdout, expected, folder);
+    }
+  } finally {
+    env.cleanup();
+  }
+});
 
 test("the lifecycle hand-offs give recense prepare a fresh review folder outside the worktree", () => {
   const rootTemplate = "<main>/.wt/reviews/<worktree>";

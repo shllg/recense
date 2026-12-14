@@ -152,10 +152,16 @@ Otherwise continue where this procedure was called.
 ### Take the waiting answer
 
 Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
-Use the folder `/e-pr-finalize` passed as `<folder>`. The id from the `bin/wt approval` refusal
+When `/e-pr-finalize` passed a folder, use it as `<folder>`. The id from the `bin/wt approval` refusal
 must be the review id `/e-pr-finalize` reported with it.
-If it names another review, or that id is not known in this session, run `<main>/bin/wt notify blocked`,
-report the id and stop.
+In a fresh session, with no folder passed, take the id only from a hand-off's record.
+`/e-pr-finalize` step 8.3 keeps each hand-off's review id in `review-id.txt` in its folder, and
+nothing else writes that file. For each `<folder>` that "Check saved feedback" checked, run
+`find '<folder>' -maxdepth 1 -type f -user "$(id -u)" -name review-id.txt` and read the record
+only when this prints it. A record holds exactly one line. The id must equal that line in exactly
+one folder, which becomes `<folder>`.
+If the id names another review, or no record or more than one holds it, run
+`<main>/bin/wt notify blocked`, report the id and stop.
 Then run `recense feedback <review-id> --save "<folder>"` with that id.
 On a non-zero exit, run `<main>/bin/wt notify blocked`, report the error and stop.
 Check the entries again and read the newly saved file as `recense-feedback` says.
@@ -164,7 +170,9 @@ Check the entries again and read the newly saved file as `recense-feedback` says
   waiting answer that the take did not return, and stop.
 - On `closed`, report and record it as `recense-feedback` says and stop the whole flow.
 - On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop.
-- On an `approve` whose `deliveryId` is absent from `handled.txt`, hand the review id and folder back to `/e-pr-finalize` and stop.
+- On an `approve` whose `deliveryId` is absent from `handled.txt`: when `/e-pr-finalize` passed the folder, hand the review id and folder back to it and stop.
+  In a fresh session, go on as the hand-off would: report the approved revision, append its
+  `deliveryId` to that folder's `handled.txt` as `recense-feedback` says, and restart at step 1.
 
 ## 4. Behind main
 
