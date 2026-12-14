@@ -60,8 +60,8 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
   thread id or `null`, and the app opens only an id it sent that frame in its latest
   `recense:highlight`. `recense:show-thread` names the open thread or none; with `reveal` and a
   found quote, the bridge opens its `details`, scrolls it the least distance into view and sends
-  `recense:position`. `recense:thread-rect` goes only for the shown thread: its passage box in
-  integers within `FRAME_LIMITS.rectPx`, or `null`, after a show or a highlight, and at most once
-  per animation frame after a scroll, resize, root resize, layout event, or a layout, changed,
-  diagram or theme message.
+  `recense:position` when the position changed. `recense:thread-rect` goes only for the shown
+  thread: its passage box in integers within `FRAME_LIMITS.rectPx`, or `null`, after a show or a
+  highlight, and at most once per animation frame after a scroll, resize, root resize, layout
+  event, or a layout, changed, diagram or theme message.
 - Every change here needs `recense-security-reviewer`.
