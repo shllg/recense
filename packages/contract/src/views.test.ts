@@ -125,6 +125,7 @@ test("review views validate their states, limits, rendered blocks and doc varian
   expect(contract.InboxItem.safeParse({ ...item, pickedUpAt: "yesterday" }).success).toBe(false);
   const { pickedUpAt: _omitted, ...withoutPickedUp } = item;
   expect(contract.InboxItem.safeParse(withoutPickedUp).success).toBe(false);
+  expect(contract.InboxItem.parse(item).createdAt).toBeNull();
   expect(contract.InboxItem.parse(item).project).toBeNull();
   expect(contract.InboxItem.parse(item).needsYouCount).toBeNull();
   for (const needsYouCount of [0, contract.LIMITS.needsYouItems])

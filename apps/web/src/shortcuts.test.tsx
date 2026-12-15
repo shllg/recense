@@ -1,6 +1,7 @@
 import {
   BUILT_IN_VIEWS,
   type InboxItem,
+  inboxItemMatcher,
   type KeySetting,
   KeysSetting,
   type RevisionView,
@@ -15,7 +16,6 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { adjacentInboxItem, inboxSections, inboxSequence } from "./lib/inbox-list.ts";
-import { matchesItemQuery } from "./lib/item-views.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import { shortcutGroups, shortcutLabels } from "./lib/shortcuts.ts";
 import {
@@ -49,6 +49,7 @@ const items: InboxItem[] = ids.map((id, index) => ({
   agentWaiting: false,
   pendingSend: false,
   updatedAt: "2026-01-01T00:00:00.000Z",
+  createdAt: "2026-01-01T00:00:00.000Z",
   movedTo: null,
   list: "active",
   groupId: null,
@@ -292,14 +293,8 @@ test("shared inbox sections preserve filters, expiry, Done sorting, expansion an
   const order = (options: Parameters<typeof inboxSections>[2]) =>
     inboxSequence(inboxSections(list, now, options)).map((item) => item.id);
   expect(order({})).toEqual(["active", "pub", "waiting-pub"]);
-  expect(order({ matches: (row) => matchesItemQuery(row, BUILT_IN_VIEWS[1].definition.where) })).toEqual([
-    "active",
-    "waiting-pub",
-  ]);
-  expect(order({ matches: (row) => matchesItemQuery(row, BUILT_IN_VIEWS[2].definition.where) })).toEqual([
-    "pub",
-    "waiting-pub",
-  ]);
+  expect(order({ matches: inboxItemMatcher(BUILT_IN_VIEWS[1].definition.where) })).toEqual(["active", "waiting-pub"]);
+  expect(order({ matches: inboxItemMatcher(BUILT_IN_VIEWS[2].definition.where) })).toEqual(["pub", "waiting-pub"]);
   expect(order({ filter: "One" })).toEqual(["active"]);
   expect(order({ filter: "absent" })).toEqual([]);
   expect(order({ filter: "NEEDLE" })).toEqual(["snoozed", "expired", "done-a", "done-b"]);

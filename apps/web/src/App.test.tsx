@@ -45,6 +45,7 @@ const item: InboxItem = {
   agentWaiting: false,
   pendingSend: true,
   updatedAt: "2026-01-01T00:00:00.000Z",
+  createdAt: "2026-01-01T00:00:00.000Z",
   movedTo: null,
   list: "active",
   groupId: null,

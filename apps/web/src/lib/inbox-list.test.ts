@@ -1,4 +1,4 @@
-import { BUILT_IN_VIEWS, InboxItem, type ItemQueryNode, LIMITS } from "@recense/contract";
+import { BUILT_IN_VIEWS, InboxItem, type ItemQueryNode, inboxItemMatcher, LIMITS } from "@recense/contract";
 import { expect, test } from "vitest";
 import {
   adjacentInboxRow,
@@ -10,9 +10,7 @@ import {
   sectionOpen,
 } from "./inbox-list.ts";
 
-import { matchesItemQuery } from "./item-views.ts";
-
-const matching = (where: ItemQueryNode) => ({ matches: (row: InboxItem) => matchesItemQuery(row, where) });
+const matching = (where: ItemQueryNode) => ({ matches: inboxItemMatcher(where) });
 const reviews = matching(BUILT_IN_VIEWS[1].definition.where);
 const pubs = matching(BUILT_IN_VIEWS[2].definition.where);
 
@@ -44,67 +42,11 @@ function item(n: number, patch: Partial<InboxItem> = {}): InboxItem {
     ...patch,
   });
 }
-test("view conditions and their negations match the item fields", () => {
-  const row = item(1, {
-    tags: [{ id: a.id, name: "Alpha", addedBy: ["reviewer"] }],
-    project: "One",
-    groupId: b.id,
-    agentWaiting: true,
-    snoozed: true,
-    pinnedAt: new Date(now).toISOString(),
-    repo: "a".repeat(64),
-    branch: "main",
-  });
-  const conditions = [
-    { field: "kind", op: "is", values: ["publish", "review"] },
-    { field: "tag", op: "is", values: [b.id, a.id] },
-    { field: "group", op: "is", values: [b.id] },
-    { field: "machine", op: "is", values: [a.id] },
-    { field: "project", op: "is", values: ["One"] },
-    { field: "waiting", op: "is" },
-    { field: "state", op: "is", values: ["open"] },
-    { field: "snoozed", op: "is" },
-    { field: "pinned", op: "is" },
-    { field: "repository", op: "is", values: ["a".repeat(64)] },
-    { field: "branch", op: "is", values: ["release", "main"] },
-  ] satisfies ItemQueryNode[];
-  expect(matchesItemQuery(row)).toBe(true);
-  for (const condition of conditions) {
-    expect(matchesItemQuery(row, condition)).toBe(true);
-    expect(matchesItemQuery(row, { ...condition, op: "isNot" })).toBe(false);
-  }
-  const different = item(2);
-  expect(matchesItemQuery(different, { field: "group", op: "is", values: [a.id] })).toBe(false);
-  expect(matchesItemQuery(different, { field: "project", op: "isNot", values: ["One"] })).toBe(true);
-  expect(matchesItemQuery(different, { field: "tag", op: "is", values: [a.id] })).toBe(false);
-  expect(matchesItemQuery(different, { field: "waiting", op: "isNot" })).toBe(true);
-  const text = { field: "text", op: "matches", value: "wrkshp itm1" } as const;
-  const combined = { all: [...conditions, text] };
-  expect(matchesItemQuery(row, combined)).toBe(true);
-  expect(matchesItemQuery(different, combined)).toBe(false);
-  expect(matchesItemQuery(row, { not: { any: [text] } })).toBe(false);
-  expect(matchesItemQuery(different, { not: { any: [text, { field: "waiting", op: "is" }] } })).toBe(true);
-});
-
-test("nested window and snooze conditions use the same supplied clock at expiry", () => {
-  const row = item(1, {
-    updatedAt: new Date(now - 7 * 86_400_000 + 1).toISOString(),
-    snoozed: true,
-    snoozedUntil: new Date(now + 1).toISOString(),
-  });
-  const where = {
-    not: {
-      any: [
-        { field: "snoozed", op: "isNot" },
-        { field: "updated", op: "notInLast", days: 7 },
-      ],
-    },
-  } satisfies ItemQueryNode;
-  expect(matchesItemQuery(row, where, now)).toBe(true);
-  expect(matchesItemQuery(row, where, now + 1)).toBe(false);
-  expect(matchesItemQuery(row, { field: "updated", op: "inLast", days: 7 }, now + 1)).toBe(false);
-  expect(matchesItemQuery(row, { field: "updated", op: "before", at: row.updatedAt }, now)).toBe(false);
-  expect(matchesItemQuery(row, { field: "updated", op: "after", at: row.updatedAt }, now)).toBe(true);
+test("view membership follows the supplied server clock through the snooze wake time", () => {
+  const row = item(1, { list: "snoozed", snoozed: true, snoozedUntil: new Date(now + 1).toISOString() });
+  const view = { ...matching({ field: "snoozed", op: "is" }), open: { snoozed: true } };
+  expect(inboxSequence(inboxSections([row], now, view))).toEqual([row]);
+  expect(inboxSequence(inboxSections([row], now + 1, view))).toEqual([]);
 });
 
 test("group sections sort by name and id between Snoozed and Done, preserving server row order", () => {

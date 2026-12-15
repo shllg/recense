@@ -87,6 +87,7 @@ export const InboxItem = z.object({
   agentWaiting: z.boolean(),
   pendingSend: z.boolean(),
   updatedAt: z.iso.datetime(),
+  createdAt: z.iso.datetime().nullable().default(null),
   movedTo: z.url({ protocol: /^https?$/ }).nullable(),
   list: ReviewList,
   groupId: z.uuid().nullable().default(null),

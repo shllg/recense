@@ -169,7 +169,7 @@ export function Inbox({
   );
   const highlighted = useInboxArrivals(items);
   const Heading = compact ? "h3" : "h2";
-  const viewItems = builtIn ? (matches ? items.filter(matches) : items) : saved.rows;
+  const viewItems = builtIn ? (matches ? items.filter((item) => matches(item, estimate)) : items) : saved.rows;
   const { partialTotal } = saved;
   const results = builtIn ? query : saved.query;
   const viewProblem = !view
