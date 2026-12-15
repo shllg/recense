@@ -384,10 +384,10 @@ Set up screen recordings for this project, so you can attach short recordings of
 
 1. Pick how to record this project's UI without opening a window on my screen. For a web app, use what the project or your setup already has: chrome-devtools-mcp's screencast_start and screencast_stop, or Playwright's video recording. Otherwise, propose a tool and ask me before you add anything.
 2. Record one short test flow on this machine. Check that the file plays and shows the flow.
-3. Write the setup where this project keeps its agent instructions: the tool, how to start the app, its address, how to sign in, where recordings go (a folder git ignores), which changes get a recording, and what a recording may show if this team has a rule about that. Never write a password or token into it.
+3. Write the setup where this project keeps its agent instructions: the tool, how to start the app, its address, how to sign in, where recordings go (a folder git ignores), which changes get a recording, and what a recording may show if this team already has a rule about that; do not make one up. Never write a password or token into it.
 
 Rules for every recording:
-- Real time, one to one: never trim, pause, cut or speed up a recording, also not while you think. Plan the steps before you start recording.
+- Real time, one to one: never trim, pause, cut or speed up a recording, also not while you think. Plan the steps before you start recording, and give each step time on screen so a reviewer can follow it.
 - One flow per recording. Aim for under 90 seconds. Go past 3 minutes only with the reason in the caption.
 - Save as MP4 or WebM. When ffmpeg is installed, convert to H.264 MP4 so phones can play it. Without ffmpeg, tell me once that some phones can't play the recordings.
 - Attach recordings to the recense review as the recense-review skill describes.
@@ -397,7 +397,7 @@ Show me the setup before you save it.
 
 Settings → Integrations shows the same prompt, with a Copy button.
 
-For example, take a web app that runs with `pnpm dev` at `http://localhost:5173`, in a project whose agent already has chrome-devtools-mcp running headless.
+For example, take a web app that runs with `pnpm dev` at `http://localhost:5173`, in a project whose agent already has chrome-devtools-mcp running headless and whose team allows only seeded demo data in recordings.
 The agent records the sign-in flow with `screencast_start` and `screencast_stop`, converts the file with ffmpeg, checks that it plays, and proposes this section for the project's `AGENTS.md`:
 
 ```markdown
@@ -407,7 +407,7 @@ The agent records the sign-in flow with `screencast_start` and `screencast_stop`
 - Start the app with `pnpm dev`. It serves http://localhost:5173.
 - Sign in at http://localhost:5173/dev/login, which signs in the seeded demo user without a password.
 - Save recordings in `.recordings/`, which `.gitignore` lists.
-- Convert each recording: `ffmpeg -i in.mp4 -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4`.
+- Convert each recording: `ffmpeg -i in.mp4 -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv,format=yuv420p' -c:v libx264 -movflags +faststart out.mp4`.
 - Record one flow for each change to a screen, a form or a step a user goes through.
 - Recordings show only the seeded demo data.
 ```
