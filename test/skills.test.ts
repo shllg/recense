@@ -819,6 +819,13 @@ test("the writing reference asks for a captioned recording of a changed flow, wi
     '"No recording: this project has no recording setup. recense Settings → Integrations → Screen recordings sets one up."',
     "Beyond that, the project's own rules decide what a screenshot or a recording may show; recense adds none.",
     "Show no secret, such as a password or a token.",
+    "Keep to one flow per recording",
+    "List a recording under `media` and reference it like an image, in its own paragraph.",
+    'Recordings never form a Before and After pair, so start its caption with "Before:".',
+    "Otherwise list the earlier file under `media` again. When unsure, ask the user.",
+    "adds this line to `notChecked`, once per review",
+    "This part applies to a review writeup. A document follows it loosely.",
+    "An MP4 or WebM recording beside it plays when you reference it the same way, `![Alt](shots/flow.mp4)`.",
   ]) {
     expect(pictures).toContain(rule);
   }

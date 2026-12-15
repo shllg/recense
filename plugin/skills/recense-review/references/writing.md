@@ -480,8 +480,11 @@ In a review writeup:
 In a Markdown document, put the image beside it and reference it with a relative path,
 `![Alt](shots/before.png)`. PNG, JPEG, GIF, WebP and AVIF show; remote image URLs do not.
 A Before and After pair, with or without a Diff image, shows the same way.
+An MP4 or WebM recording beside it plays when you reference it the same way, `![Alt](shots/flow.mp4)`.
 
 ### Recordings
+
+This part applies to a review writeup. A document follows it loosely.
 
 A change to a flow someone clicks through, such as a form, sign-in, navigation, a chat, a
 transition or a loading state, gets a recording when the project has a recording setup.
