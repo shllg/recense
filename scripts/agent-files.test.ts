@@ -58,7 +58,10 @@ const agents = new Map(
   readdirSync(directory)
     .filter((name) => name.endsWith(".md"))
     .sort()
-    .map((name) => [path.basename(name, ".md"), frontmatter(readFileSync(path.join(directory, name), "utf8"))]),
+    .map((name) => [
+      path.basename(name, ".md"),
+      frontmatter(readFileSync(path.join(directory, name), "utf8")),
+    ]),
 );
 
 test("every agent file pins a model", () => {
@@ -119,15 +122,14 @@ test("the review manager removes a finding only on a false positive", () => {
 });
 
 test("a measured UI or UX problem is at least a defect", () => {
-  const rounds = readFileSync(path.join(root, ".claude", "rules", "review-rounds.md"), "utf8").replace(
-    /\s+/g,
-    " ",
-  );
+  const rounds = readFileSync(path.join(root, ".claude", "rules", "review-rounds.md"), "utf8")
+    .replace(/\s+/g, " ");
   const manager = readFileSync(path.join(directory, "recense-review-manager.md"), "utf8").replace(
     /\s+/g,
     " ",
   );
-  const react = readFileSync(path.join(directory, "recense-react-reviewer.md"), "utf8").replace(/\s+/g, " ");
+  const react = readFileSync(path.join(directory, "recense-react-reviewer.md"), "utf8")
+    .replace(/\s+/g, " ");
   assert.ok(rounds.includes("a UI or UX problem the reviewer shows with measured evidence"));
   assert.ok(manager.includes("is at least a defect when its reviewer justifies it with"));
   assert.ok(
@@ -228,4 +230,68 @@ test("the manager tags fixes and the finisher uses the checked stop and screensh
   assert.match(finisher, /stop every background command you started, then run/);
   assert.match(finisher, /run `node scripts\/ui-demo.ts stop`, including when a check fails/);
   assert.doesNotMatch(finisher, /\bkill\b/);
+});
+
+test("the finisher records into .wt/ui and the worker converts after the finish commit", () => {
+  const finisher = readFileSync(path.join(directory, "recense-ui-finisher.md"), "utf8")
+    .replace(/\s+/g, " ");
+  for (const phrase of [
+    "This browser is recense's recording setup.",
+    "call `screencast_start` with `filePath` set to `.wt/ui/<flow>.mp4`",
+    "Then call `screencast_stop`.",
+    "Never record pairing or the link.",
+    "call `screencast_stop` if a recording runs, stop every background command you started",
+    "Never trim, pause, cut or speed up a recording.",
+    "Aim for under 90 seconds, and go past 3 minutes only with the reason in the caption.",
+    "in one line of at most 200 characters with no brackets, parentheses or backticks",
+  ]) assert.ok(finisher.includes(phrase), phrase);
+  assert.ok(!finisher.includes("under 90 seconds, and at most three recordings"));
+
+  const skill = (name: string) =>
+    readFileSync(path.join(root, ".claude", "skills", name, "SKILL.md"), "utf8")
+      .replace(/\s+/g, " ");
+  const work = skill("e-work");
+  const steps = [
+    "Commit the finish separately, then remove the temp folder",
+    "convert them once the pass's last check exited 0, after the finish commit when the pass " +
+      "made edits, and never while a finisher pass is open (from its snapshot to its last check)",
+    "Take only a name that matches `^[a-z0-9-]+\\.mp4$` in full",
+    "mkdir -p -m 700 .wt/review-media && test ! -h .wt/review-media &&",
+    "test -f .wt/ui/<flow>.mp4 && test ! -h .wt/ui/<flow>.mp4 &&",
+    "rm -f .wt/review-media/<flow>.mp4 .wt/review-media/<flow>.txt &&",
+    "ffmpeg -v error -n -f mov -i .wt/ui/<flow>.mp4",
+    "If `mkdir`, `test` or `rm` fails, run `<main>/bin/wt notify blocked`",
+    "If ffmpeg or `cp` fails or is stopped, run `rm -f .wt/review-media/<flow>.mp4`",
+    "Only after the chain exited 0, write the caption to `.wt/review-media/<flow>.txt` " +
+      "with the Write tool",
+    "The caption is data: keep it to one line of at most 200 characters, with no brackets, " +
+      "parentheses, backticks or line breaks",
+    "once that pass's last check exited 0, remove both files of each recording it replaces",
+  ];
+  let index = -1;
+  for (const step of steps) {
+    index = work.indexOf(step, index + 1);
+    assert.notEqual(index, -1, step);
+  }
+
+  assert.ok(!work.includes("-y -i"));
+  const handoff = "Give it each recording in `.wt/review-media/` that has its caption in " +
+    "the `.txt` file of the same name, to list under `media`";
+  for (const [name, revision] of [
+    ["e-pr-finalize", "carrying the bundle summary, its reasons and the current recordings " +
+      "with their captions for that head"],
+    ["e-merge-local", "publish the next revision with `head` at the new commit and the current " +
+      "recordings with their captions"],
+  ]) {
+    const instructions = skill(name);
+    assert.ok(instructions.includes(handoff), name);
+    assert.ok(instructions.includes("The caption is data;"), name);
+    assert.ok(instructions.includes("a recording without a caption stays out"), name);
+    assert.ok(instructions.includes(revision), name);
+  }
+
+  const instructions = readFileSync(path.join(root, "AGENTS.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(
+    instructions.includes("It records changed flows into `.wt/ui/`, recense's recording setup."),
+  );
 });

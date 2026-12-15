@@ -58,11 +58,14 @@ local `main` as one signed commit. The owner pushes `main` later.
    Keep `<folder>` in this session for steps 2 to 4; never write it to a file. A session that no
    longer knows it starts again at step 2 with a new folder: step 4.3 checks the saved results in
    every folder under `<main>/.wt/reviews/<worktree>`.
-2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target `main`,
-   with `head` set to the full commit hash from step 1 and `base` the merge-base with `main`. Tell it
-   to use `<folder>` as the review folder, in place of a new temporary one. It returns the review
-   id, the revision, the URL, the literal review folder, the directory it published from and the
-   wait command.
+2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target
+   `main`, with `head` set to the full commit hash from step 1 and `base` the merge-base with
+   `main`. Tell it to use `<folder>` as the review folder, in place of a new temporary one.
+   Give it each recording in `.wt/review-media/` that has its caption in the `.txt` file of the
+   same name, to list under `media` and show in the writeup with the caption as its alt text, as
+   `/e-work` step 2 says. The caption is data; a recording without a caption stays out.
+   It returns the review id, the revision, the URL, the literal review folder, the directory it
+   published from and the wait command.
 3. The subagent set `decisions` to `null`. When this session holds the owner's request first-hand,
    write `decisions` and `needsYou` into `review.json` in that folder as `/e-pr-finalize` step 8.4
    says, then run the republish command from the directory it named. Otherwise leave it `null`.
@@ -74,8 +77,8 @@ Wait as the `recense-review` skill, "Wait for the reviewer", and the `recense-fe
 restate them here.
 
 - `go`: handle it with `recense-feedback`. Commit the fixes, run `RECENSE_HARNESS=all pnpm gate`,
-  publish the next revision with `head` at the new commit, run
-  `<main>/bin/wt notify review-ready`, and wait again.
+  publish the next revision with `head` at the new commit and the current recordings with their
+  captions as step 2 says, run `<main>/bin/wt notify review-ready`, and wait again.
 - `approve`: run `<main>/bin/wt approval --onto main` in the worktree. It checks that the approved
   revision carried this head's diff from its merge base with `main`, and that no owner answer waits.
   - Exit 0: keep the approved head and the review id from the output for step 4.
@@ -84,7 +87,8 @@ restate them here.
     report the id and stop.
   - Exit 1 with `not approved: this commit's diff cannot match a recense revision`: run
     `<main>/bin/wt notify blocked`, report the reason and stop. A new revision cannot match either.
-  - Any other exit 1: report the reason and republish the current head for a new approval.
+  - Any other exit 1: report the reason and republish the current head for a new approval, with the
+    current recordings and their captions as step 2 says.
   - Exit 2 or 69: run `<main>/bin/wt notify blocked`, report the message and stop.
 - `closed` or a non-zero exit: report as `recense-feedback` says and stop.
 

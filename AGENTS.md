@@ -150,8 +150,9 @@ Each line prevents a real failure. "Before you touch" names the rule file with t
   else is a blocker.
 - **UI finisher** (`recense-ui-finisher`, Sonnet): takes the visible part after the Codex build
   when `apps/web/src/`, `apps/web/public/` or `apps/web/index.html` changed. It edits only its
-  allowlist and checks the result in its sealed headless browser. It never commits.
-  `scripts/check-ui-scope.ts` guards its scope.
+  allowlist and checks the result in its sealed headless browser. It records changed flows into
+  `.wt/ui/`, recense's recording setup. It never commits. `scripts/check-ui-scope.ts` guards its
+  scope.
 - **Codex unavailable** (sandbox, MCP, timeout, any error): a Sonnet sub-agent writes instead.
   Report that the fallback ran and why.
 - **Before "done":** `recense-review-manager` (Opus) runs every review. It picks the reviewers:

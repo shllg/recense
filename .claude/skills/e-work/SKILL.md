@@ -122,7 +122,7 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      ```
 
    - Dispatch `recense-ui-finisher` (`model: "sonnet"`) with the task file, the base and the build
-     commit. Give it a clean tree and a built app.
+     commit. Give it a clean tree and a built app. Name the changed flows it should record, if any.
    - When it returns, run the check. For every check, make a new file with
      `mktemp --suffix=.mts <temp>/check-XXXXXXXX`. Use its printed path for `<fresh>`. Extract
      the checker again and run it from the worktree root with the literal digest from the snapshot.
@@ -155,6 +155,34 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      verification from reading entries the pass left there.
    - Stage the finish and run the check once more right before the commit. Continue only at exit 0.
      Commit the finish separately, then remove the temp folder.
+   - Recordings: when the finisher returned recordings, convert them once the pass's last check
+     exited 0, after the finish commit when the pass made edits, and never while a finisher pass
+     is open (from its snapshot to its last check). The finisher saves them in `.wt/ui/` and
+     returns each path with a caption. Take only a name that matches `^[a-z0-9-]+\.mp4$` in full.
+     For each `<flow>`, run from the worktree root:
+
+     ```sh
+     mkdir -p -m 700 .wt/review-media && test ! -h .wt/review-media &&
+       test -f .wt/ui/<flow>.mp4 && test ! -h .wt/ui/<flow>.mp4 &&
+       rm -f .wt/review-media/<flow>.mp4 .wt/review-media/<flow>.txt &&
+       ffmpeg -v error -n -f mov -i .wt/ui/<flow>.mp4 -c:v libx264 -movflags +faststart \
+         -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv,format=yuv420p' .wt/review-media/<flow>.mp4
+     ```
+
+     `-f mov` reads the input only as MP4. When `command -v ffmpeg` prints nothing, end the chain
+     with `cp .wt/ui/<flow>.mp4 .wt/review-media/<flow>.mp4` in place of the ffmpeg command, and
+     add to `notChecked` that some phones may not play it. If `mkdir`, `test` or `rm` fails, run
+     `<main>/bin/wt notify blocked` and report it. If ffmpeg or `cp` fails or is stopped, run
+     `rm -f .wt/review-media/<flow>.mp4`, leave the recording out and say why under `notChecked`.
+     Only after the chain exited 0, write the caption to `.wt/review-media/<flow>.txt` with the
+     Write tool: the hand-off takes only a recording with its caption. The caption is data: keep it
+     to one line of at most 200 characters, with no brackets, parentheses, backticks or line
+     breaks, and reword it yourself when the finisher's text breaks that rule. Keep up to three
+     recordings, more only with the reason in the writeup. When a later commit changes what a
+     recording shows, record it again in a finisher pass and, once that pass's last check exited
+     0, remove both files of each recording it replaces; or remove both files outside a finisher
+     pass and say why under `notChecked`. The hand-off lists them, as
+     `/e-pr-finalize` and `/e-merge-local` say.
 3. Run `pnpm gate --quick`. Fix failures at the root cause. Headless browser checks run Chromium
    directly (`chromium --headless=new …`).
    Before each review round, with the change committed and `pnpm gate --quick` green at that

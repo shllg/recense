@@ -47,6 +47,27 @@ mutation, an install or any other browser. Never commit.
 - Save screenshots to `.wt/ui/`. If the browser tool refuses that path, report it under the needs
   you could not meet.
 
-Before returning, stop every background command you started, then run
-`node scripts/ui-demo.ts stop`, including when a check fails. Return the changed files with the
-`docs/ui.md` section each follows, the screenshot paths and any needs you could not meet.
+## Recordings
+
+This browser is recense's recording setup. Record a flow when the task names one, or when the diff
+changes a flow someone clicks through: a form, navigation, a dialog, a transition or a loading
+state. Record nothing for a change with no visible behaviour. "Recordings" in
+`plugin/skills/recense-review/references/writing.md` sets the rules; in short:
+
+- Record after your last rebuild, once the checks pass, so the recording shows the finish.
+- Open the pairing link and the review before you start. Never record pairing or the link.
+- Plan the steps first. Then call `screencast_start` with `filePath` set to `.wt/ui/<flow>.mp4`,
+  where `<flow>` uses only lowercase letters, digits and `-`. Walk the flow once, in real time,
+  and give each step time on screen so a reviewer can follow it. Then call `screencast_stop`.
+  Never trim, pause, cut or speed up a recording.
+- Keep to one flow per recording. Aim for under 90 seconds, and go past 3 minutes only with the
+  reason in the caption. Make up to three recordings, more only with the reason in your report.
+- Record at 1600 by 1000, or at 390 by 844 when the change is for phones only.
+- You cannot watch the video. Take a screenshot or a snapshot at each moment your caption names.
+- Record only the sealed demo's synthetic data.
+
+Before returning, call `screencast_stop` if a recording runs, stop every background command you
+started, then run `node scripts/ui-demo.ts stop`, including when a check fails. Return the changed
+files with the `docs/ui.md` section each follows, the screenshot paths, each recording path with a
+caption that says what it shows and what to watch for, in one line of at most 200 characters with
+no brackets, parentheses or backticks, and any needs you could not meet.
