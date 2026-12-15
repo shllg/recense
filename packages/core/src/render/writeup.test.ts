@@ -581,8 +581,8 @@ test("marks first glossary uses in sanitized overview and topic Why prose", asyn
   const prose = [
     `\`\`\`mermaid\n${source}\n\`\`\``,
     '<div onclick="bad()" class="raw">budget inside raw HTML</div>',
-    'budget <script>bad() /* retry */</script> and <img src=x onerror=alert(1) alt="budget"> budget.',
-    'budget <svg onload="bad()"><text>budget</text></svg> budget.',
+    'budget <script>bad() /* retry */</script> and <img src=x onerror=alert(1) alt="cache"> budget.',
+    'budget <svg onload="bad()"><text>cache</text></svg> budget.',
     'budget <span class="recense-term" data-recense-term="0">x</span> budget.',
     "budget [retry](javascript:bad()) attempt, then retry.",
   ].join("\n\n");
@@ -594,10 +594,25 @@ test("marks first glossary uses in sanitized overview and topic Why prose", asyn
       glossary: [
         { term: "budget", aliases: ["x"], definition: "The allowed cost." },
         { term: "retry", aliases: ["attempt"], definition: "Another try." },
+        { term: "cache", definition: "Kept results." },
       ],
     },
     topics,
   );
+  for (const block of rendered.sections.flatMap((section) => section.blocks)) {
+    visitElements(fromHtml(block.html, { fragment: true }), (element) => {
+      for (const [name, value] of Object.entries(element.properties)) {
+        const attribute = String(value);
+        if (
+          element.tagName === "span" &&
+          name === "className" &&
+          (attribute === "recense-term" || attribute === "user-content-recense-term")
+        )
+          continue;
+        expect(attribute).not.toMatch(/recense-term|<span/i);
+      }
+    });
+  }
   for (const key of ["overview", "t-search-why"]) {
     const blocks = rendered.sections.find((section) => section.key === key)?.blocks ?? [];
     const markIndexes: number[] = [];
@@ -621,6 +636,7 @@ test("marks first glossary uses in sanitized overview and topic Why prose", asyn
     expect(markIndexes).toEqual([0, 1]);
     expect(blocks.filter((block) => block.kind === "diagram")).toMatchObject([{ html: "", source, text: source }]);
     const html = blocks.map((block) => block.html).join("");
+    expect(html).not.toContain('data-recense-term="2"');
     expect(html).toContain(
       '<div class="user-content-raw"><span class="recense-term" data-recense-term="0">budget</span> inside raw HTML</div>',
     );
