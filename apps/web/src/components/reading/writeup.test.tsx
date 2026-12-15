@@ -2585,7 +2585,7 @@ test.each([true, false])(
 
 test("a body-only topic and its Details remember independent fold choices with files", async () => {
   const choices = new Map<string, boolean>();
-  // Match review.tsx: one stable context value backed by the reading entry's fold map.
+  // Match useReadingTarget: one stable context value backed by the reading entry's fold map.
   const readingFolds = { reviewId, revision: props.revision, choices };
   const body = { ...block, id: "t-seed-body-12345678", section: "t-seed-body" };
   const ui = (
