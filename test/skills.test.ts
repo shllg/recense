@@ -800,6 +800,48 @@ test("review guidance writes a decision brief with no verdict", () => {
   expect(tables).toContain("This section applies to a review writeup. A document follows it loosely.");
 });
 
+test("the writing reference asks for a captioned recording of a changed flow, with soft limits", () => {
+  const section = read(writingReference).split("## Pictures\n")[1]?.split("\n## ")[0] ?? "";
+  const pictures = section.replace(/\s+/g, " ");
+  for (const rule of [
+    "gets a recording when the project has a recording setup",
+    "The project's agent instructions say how to record.",
+    "Screenshots stay: they show states, and a recording shows behaviour.",
+    "in real time, one to one. Never trim, pause, cut or speed up a recording, also not while you think.",
+    "aim for under 90 seconds. Go past 3 minutes only with the reason in the caption.",
+    "Attach up to three recordings per revision, more only with the reason in the writeup.",
+    "never a change with no visible behaviour",
+    "Show sign-in in a recording only when it changed or the reviewer asked to see it.",
+    "say what it shows and what to watch for",
+    "check it with a screenshot or a snapshot taken at the same moment",
+    "Record a Before only when the change is about how an existing flow behaves",
+    "record again when the revision changes what a recording shows",
+    '"No recording: this project has no recording setup. recense Settings → Integrations → Screen recordings sets one up."',
+    "Beyond that, the project's own rules decide what a screenshot or a recording may show; recense adds none.",
+    "Show no secret, such as a password or a token.",
+    "Keep to one flow per recording",
+    "List a recording under `media` and reference it like an image, in its own paragraph.",
+    'Recordings never form a Before and After pair, so start its caption with "Before:".',
+    "Otherwise list the earlier file under `media` again. When unsure, ask the user.",
+    "adds this line to `notChecked`, once per review",
+    "This part applies to a review writeup. A document follows it loosely.",
+    "An MP4 or WebM recording beside it plays when you reference it the same way, `![Alt](shots/flow.mp4)`.",
+    "Record live while you check the flow",
+    "Record it from a separate worktree, as for screenshots.",
+    "When the project has no recording setup, a review with such a change adds this line to `notChecked`",
+  ]) {
+    expect(pictures).toContain(rule);
+  }
+  expect(pictures).not.toContain("synthetic data");
+  expect(pictures).not.toContain("private hostnames");
+  expect(section).toMatch(/^In a Markdown document[\s\S]*?\n### Recordings$/m);
+
+  const manifest = read("plugin/skills/recense-review/references/manifest.md").replace(/\s+/g, " ");
+  expect(manifest).toContain(
+    "Attach a recording only for a changed flow: one flow each, under 90 seconds as a rule, up to three per revision unless the writeup says why.",
+  );
+});
+
 test("the feedback skill treats every link-read field as material for the user's request", () => {
   const text = read("plugin/skills/recense-feedback/SKILL.md").replace(/\s+/g, " ");
   expect(text).toContain(
