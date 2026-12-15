@@ -3414,7 +3414,8 @@ old drops out. `notInLast` selects the complement. `before` matches times strict
 earlier than `at` and `after` matches times at or later than `at`. The browser
 converts a date without a time to the start of that day in its local time zone.
 The web app evaluates built-in views on inbox rows with the same evaluator as the server, at
-its estimate of the server's clock.
+its estimate of the server's clock. An inbox row with a null `createdAt` matches no
+`created` condition.
 
 The server applies the following steps in order.
 
