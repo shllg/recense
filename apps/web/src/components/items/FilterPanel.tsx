@@ -430,7 +430,9 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
               )}
           </div>
           {branchTerm && branchSearch.isError && (
-            <p className="mt-2 text-13 text-danger-fg">Could not search all branches.</p>
+            <p role="alert" className="mt-2 text-13 text-danger-fg">
+              Could not search all branches.
+            </p>
           )}
         </>
       )}
