@@ -693,7 +693,7 @@ const matcherSamples = [
   "Budgetary budget'sbudget",
 ];
 
-// The bridge's marks for one text node equal core's doc matcher (the regex matcher of the writeup agrees with it).
+// For one text node, the bridge produces the same marks as the core matcher shared by the writeup and Markdown docs.
 function expectBridgeMatchesCore(items: typeof sampleEntries, text: string) {
   const tree: HtmlRoot = { type: "root", children: [{ type: "text", value: text }] };
   const file = { data: { terms: docTermMatcher(items, DOC_TERM_MATCH_STEP_BUDGET) } } as unknown as Parameters<

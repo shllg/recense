@@ -1,4 +1,3 @@
-import { writeSync } from "node:fs";
 import { LIMITS, WriteupInput } from "@recense/contract";
 import { test, vi } from "vitest";
 import * as matching from "./doc-terms.ts";
@@ -58,7 +57,7 @@ test.each([
           .reduce((count, block) => count + (block.html.match(/data-recense-term=/g)?.length ?? 0), 0);
         const measurement = { bench: withGlossary ? name : `${name}-baseline`, ms, steps, marks };
         // Keep each measurement on one JSON line, outside the test console reporter.
-        writeSync(process.stdout.fd, `${JSON.stringify(measurement)}\n`);
+        process.stdout.write(`${JSON.stringify(measurement)}\n`);
       }
     } finally {
       capture.mockRestore();
