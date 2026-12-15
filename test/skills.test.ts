@@ -826,6 +826,9 @@ test("the writing reference asks for a captioned recording of a changed flow, wi
     "adds this line to `notChecked`, once per review",
     "This part applies to a review writeup. A document follows it loosely.",
     "An MP4 or WebM recording beside it plays when you reference it the same way, `![Alt](shots/flow.mp4)`.",
+    "Record live while you check the flow",
+    "Record it from a separate worktree, as for screenshots.",
+    "When the project has no recording setup, a review with such a change adds this line to `notChecked`",
   ]) {
     expect(pictures).toContain(rule);
   }
