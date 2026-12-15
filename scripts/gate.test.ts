@@ -139,13 +139,16 @@ if [ "$1" = "$MOVE_STEP" ]; then : > moved; fi
 if [ "$1" = "$TREE_STEP" ]; then : > changed-tree; fi
 if [ "\${RECENSE_GATE_NONCE+x}" = x ]; then exit 56; fi
 `, { mode: 0o755 });
-  const env = realGit ? {
-    PATH: [bin, process.env.PATH].join(delimiter), HOME: cwd,
-    GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: tmpdir(),
-  } : { PATH: bin };
+  const env = {
+    ...(realGit ? {
+      PATH: [bin, process.env.PATH].join(delimiter), HOME: cwd,
+      GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: tmpdir(),
+    } : { PATH: bin }),
+    ...(process.env.NODE_COMPILE_CACHE === undefined ? {} : { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }),
+  };
   const gitBytes = (...args: string[]) => execFileSync("git", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   return {
-    cwd, receiptPath: join(cwd, ".wt/gate.json"),
+    cwd, env, receiptPath: join(cwd, ".wt/gate.json"),
     gitBytes, git: (...args: string[]) => gitBytes(...args).toString("utf8"),
     steps: () => readFileSync(join(cwd, "steps"), "utf8").trimEnd().split("\n"),
     run: (args: string[], extraEnv = {}) => {
@@ -159,6 +162,14 @@ if [ "\${RECENSE_GATE_NONCE+x}" = x ]; then exit 56; fi
     },
   };
 }
+
+test("the gate environment forwards the compile cache only when present", (t) => {
+  for (const realGit of [false, true]) {
+    const { env } = fixture(t, { realGit });
+    assert.equal(Object.hasOwn(env, "NODE_COMPILE_CACHE"), Object.hasOwn(process.env, "NODE_COMPILE_CACHE"));
+    assert.equal(env.NODE_COMPILE_CACHE, process.env.NODE_COMPILE_CACHE);
+  }
+});
 
 test("quick writes a receipt, uses it on a clean tree and ignores it when forced or malformed", (t) => {
   const gate = fixture(t);

@@ -34,10 +34,12 @@ import {
 const script = fileURLToPath(new URL("./check-public.ts", import.meta.url));
 const root = mkdtempSync(path.join(tmpdir(), "public-check-"));
 writeFileSync(path.join(root, ".gitconfig"), "[user]\nname = Fixture\nemail = fixture@example.com\n[commit]\ngpgsign = false\n");
+const compileCache = process.env.NODE_COMPILE_CACHE;
 const childEnv = {
   PATH: process.env.PATH ?? "",
   HOME: root,
   LC_ALL: "C",
+  ...(process.env.NODE_COMPILE_CACHE === undefined ? {} : { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }),
 };
 const context = process.env.NODE_TEST_CONTEXT;
 for (const key of Object.keys(process.env)) delete process.env[key];
@@ -127,6 +129,12 @@ function nodeCaptured(cwd: string, args: string[], env: Record<string, string> =
 function cli(cwd: string, args: string[], env: Record<string, string> = {}) {
   return nodeCaptured(cwd, [script, ...args], env);
 }
+
+test("the public checker environment forwards the compile cache only when present", () => {
+  const result = nodeCaptured(directory(), ["-e", "process.stdout.write(JSON.stringify(process.env.NODE_COMPILE_CACHE ?? null))"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, JSON.stringify(compileCache ?? null));
+});
 
 test("home paths reject real names and accept each placeholder on both platforms", () => {
   for (const mac of [true, false]) {
