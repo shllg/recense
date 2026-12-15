@@ -3494,9 +3494,10 @@ It returns up to `itemSearchItems` (50) rows with the same fields as the inbox.
 body returns `400 invalid_request`.
 
 The search covers distinct non-null branch names on the owner's unbinned items, excluding
-moved local copies. A branch matches when its name contains `q`, ignoring case. Matches
-come newest first by the latest `updatedAt` of an item with that branch, then by name in
-ascending code-unit order. The response is `ItemBranchResult = { branches: string[] }`
+moved local copies. The search ignores case. Names equal to `q` come first, followed by
+other names that start with `q`, then names that contain `q` elsewhere. Within each tier,
+branches come newest first by the latest `updatedAt` of an item with that branch, then by
+name in ascending code-unit order. The response is `ItemBranchResult = { branches: string[] }`
 with at most `itemBranchChoices` (20) names.
 
 ### Views
@@ -3772,6 +3773,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `doneQueryChars` | 200 characters in a Done search |
 | `doneQueryWords` | 8 whitespace-separated words in a Done search |
 | `itemSearchItems` | 50 items returned by a command palette search |
+| `itemBranchChoices` | 20 branch names returned on an items page or by a branch search |
 | `itemQueryBytes` | 8192 UTF-8 bytes per compact definition |
 | `itemQueryDepth` | 4 node levels per definition |
 | `itemQueryNodes` | 32 nodes per definition |

@@ -312,9 +312,11 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
 
 export const listedItem = and(isNull(reviews.binnedAt), isNull(reviews.movedToUrl));
 
-function recentBranches(latest: ReadonlyMap<string, number>) {
+function recentBranches(latest: Iterable<[branch: string, updatedAt: number, tier?: number]>) {
   return [...latest]
-    .sort(([a, aTime], [b, bTime]) => bTime - aTime || (a < b ? -1 : a > b ? 1 : 0))
+    .sort(
+      ([a, aTime, aTier = 0], [b, bTime, bTier = 0]) => aTier - bTier || bTime - aTime || (a < b ? -1 : a > b ? 1 : 0),
+    )
     .slice(0, LIMITS.itemBranchChoices)
     .map(([branch]) => branch);
 }
@@ -326,9 +328,14 @@ export async function searchItemBranches(ownerId: string, q: Queries, term: stri
     .where(and(eq(reviews.ownerId, ownerId), listedItem, isNotNull(reviews.branch)))
     .groupBy(reviews.branch);
   const needle = term.trim().toLowerCase();
-  const matches = new Map<string, number>();
+  const matches: [string, number, number][] = [];
   for (const { branch, updatedAt } of rows) {
-    if (branch?.toLowerCase().includes(needle) && updatedAt !== null) matches.set(branch, updatedAt);
+    if (branch === null || updatedAt === null) continue;
+    const name = branch.toLowerCase();
+    const start = name.indexOf(needle);
+    if (start < 0) continue;
+    const tier = name === needle ? 0 : start === 0 ? 1 : 2;
+    matches.push([branch, updatedAt, tier]);
   }
   return { branches: recentBranches(matches) };
 }

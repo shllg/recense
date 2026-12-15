@@ -65,6 +65,13 @@ async function list(definition: ItemQueryDefinition = all, options: Omit<ItemQue
   expect(response.status).toBe(200);
   return ItemQueryResult.parse(await response.json());
 }
+
+async function searchBranches(q: string) {
+  const response = await f.request("/items/branches", "POST", { q });
+  expect(response.status).toBe(200);
+  return ItemBranchResult.parse(await response.json()).branches;
+}
+
 const ids = (page: ItemQueryResult) => page.items.map((item) => item.id);
 const condition = (field: "tag" | "group" | "machine" | "project", ...values: string[]): ItemQueryNode => ({
   field,
@@ -370,14 +377,27 @@ test("the items page carries the 20 most recent branches and branch search can f
   const page = await list(withFilter({ field: "branch", op: "is", values: ["feature/alpha-02"] }));
   expect(page.total).toBe(1);
   expect(page.branches).toEqual(recent);
-  async function search(q: string) {
-    const response = await f.request("/items/branches", "POST", { q });
-    expect(response.status).toBe(200);
-    return ItemBranchResult.parse(await response.json()).branches;
-  }
-  expect(await search("feature/")).toEqual(recent);
-  expect(await search("  PHA-02  ")).toEqual(["feature/alpha-02"]);
-  expect(await search("hidden")).toEqual([]);
+  expect(await searchBranches("feature/")).toEqual(recent);
+  expect(await searchBranches("  PHA-02  ")).toEqual(["feature/alpha-02"]);
+  expect(await searchBranches("hidden")).toEqual([]);
+});
+
+test("branch search keeps an older exact match ahead of 21 newer prefix matches", async () => {
+  const newer = Array.from({ length: 21 }, (_, i) => `release-${String(i + 1).padStart(2, "0")}`);
+  const now = f.deps.now();
+  await seed([
+    row({ branch: "release", updatedAt: now - 22 }),
+    ...newer.map((branch, i) => row({ branch, updatedAt: now - 21 + i })),
+  ]);
+  const expected = ["release", ...newer.slice(-19).reverse()];
+  expect(await searchBranches("release")).toEqual(expected);
+  expect(await searchBranches("RELEASE")).toEqual(expected);
+});
+
+test("branch search ranks a prefix before a newer match inside a name", async () => {
+  const now = f.deps.now();
+  await seed([row({ branch: "Alpha-old", updatedAt: now - 1 }), row({ branch: "feature/alpha-new", updatedAt: now })]);
+  expect(await searchBranches("alpha")).toEqual(["Alpha-old", "feature/alpha-new"]);
 });
 
 test("branch search rejects invalid and oversized requests", async () => {
