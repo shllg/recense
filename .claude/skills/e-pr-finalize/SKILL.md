@@ -90,8 +90,9 @@ is the owner's step, never this skill's.
 ## 2. Conflicts
 
 Read `mergeable` and the merge state. On `CONFLICTING` or `DIRTY`, run `/e-rebase`. A PR that is only
-`BEHIND` is left alone: `/e-pr-merge` rebases it under its own rule. During an open recense review, a
-rebase waits (see step 7).
+`BEHIND` is left alone: `/e-pr-merge` rebases it under its own rule. main has no up-to-date rule, so
+GitHub shows a PR that is behind main as `CLEAN`, not `BEHIND`, and leaves it as it stands. During an
+open recense review, a rebase waits (see step 7).
 
 ## 3. Title and body
 

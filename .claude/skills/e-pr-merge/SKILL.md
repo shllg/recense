@@ -189,7 +189,9 @@ Check the entries again and read the newly saved file as `recense-feedback` says
 ## 4. Behind main
 
 `BEHIND` is allowed only under this rule. The approval covers a replay that leaves the change itself
-unchanged.
+unchanged. GitHub reports `BEHIND` only when main requires branches to be up to date before merging.
+This repository's rules do not, so a PR behind `origin/main` reads `CLEAN` and merges as it stands,
+without this step.
 
 1. Check the local checkout before any digest: `git rev-parse HEAD` equals the approved head,
    and `git status --porcelain` prints nothing. Otherwise stop:
