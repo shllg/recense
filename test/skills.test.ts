@@ -846,15 +846,23 @@ test("the review skill looks up issue titles only on github.com or a host gh hol
   const manifest = read("plugin/skills/recense-review/references/manifest.md").replace(/\s+/g, " ");
   const bullet = manifest.split("- `issueRefs` is optional")[1]?.split("- `intentReview`")[0] ?? "";
   const prefix = "env -u GH_HOST -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN";
-  const check = bullet.indexOf("gh auth status --active --hostname <host>");
-  expect(bullet).toContain('gh api --hostname github.com "repos/<owner>/<name>/issues/<n>"');
-  expect(bullet.indexOf(prefix)).toBeGreaterThan(0);
-  expect(check).toBeGreaterThan(bullet.indexOf(prefix));
-  expect(bullet.slice(check)).toContain("send it no lookup and leave `issueRefs` out");
+  const status = bullet.indexOf(`${prefix} gh auth status --active --hostname '<host>'`);
+  const lookup = bullet.indexOf(`${prefix} gh api --hostname '<host>' 'repos/<owner>/<name>/issues/<n>'`);
+  expect(bullet).toContain(
+    "Look titles up only when the host has only lowercase letters, digits, `.` and `-`, owner and name have only letters, digits, `.`, `_` and `-` and are not `.` or `..`, and each number has only digits; otherwise leave `issueRefs` out.",
+  );
+  expect(bullet).toContain("Put each value inside its single quotes in the commands below.");
+  expect(bullet).toContain("gh api --hostname github.com 'repos/<owner>/<name>/issues/<n>'");
+  expect(bullet).not.toContain('"repos/<owner>');
+  expect(status).toBeGreaterThan(0);
+  expect(lookup).toBeGreaterThan(status);
+  expect(bullet.slice(lookup)).toContain("send it no lookup and leave `issueRefs` out");
+  expect(bullet).toContain("only the token the user gave gh for exactly that host");
   expect(bullet).not.toContain("exactly `github.com`");
+  expect(bullet).not.toContain("works only on a GitHub host");
   const skill = read("plugin/skills/recense-review/SKILL.md").replace(/\s+/g, " ");
   expect(skill).toContain("for another host only when the user signed in to it with gh");
-  expect(skill).toContain("so no token goes to a host that is not GitHub");
+  expect(skill).toContain("so a host gets no token but the one the user gave gh for exactly that host");
 });
 
 test("the feedback skill treats every link-read field as material for the user's request", () => {
