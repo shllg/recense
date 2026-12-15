@@ -86,14 +86,14 @@ async function mount(options: MountOptions = {}) {
   return { ...view, anchor };
 }
 /** Clicks, reports whether the link would be followed, and never lets happy-dom navigate. */
-function followed(element: Element) {
+function followed(element: Element, init?: MouseEventInit) {
   let prevented = true;
   const stop = (event: Event) => {
     prevented = event.defaultPrevented;
     event.preventDefault();
   };
   document.addEventListener("click", stop);
-  fireEvent.click(element);
+  fireEvent.click(element, init);
   document.removeEventListener("click", stop);
   return !prevented;
 }
@@ -123,6 +123,35 @@ test("mouse hover opens the card after 500 ms and leaving closes it", async () =
   advance(1);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(issue.getAttribute("aria-expanded")).toBe("false");
+});
+
+test.each(["click", "Ctrl+click", "Ctrl+Enter"])(
+  "a quick %s follows the link and cancels its pending card",
+  async (input) => {
+    const { anchor } = await mount();
+    const issue = anchor(412);
+    if (input === "Ctrl+Enter") {
+      act(() => issue.focus());
+      fireEvent.keyDown(issue, { key: "Enter", ctrlKey: true });
+    } else over(issue);
+    expect(followed(issue, { ctrlKey: input !== "click" })).toBe(true);
+    advance(600);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(issue.getAttribute("aria-expanded")).toBe("false");
+  },
+);
+
+test("following a focused link preserves a different link's pending hover card", async () => {
+  const { anchor } = await mount();
+  const focused = anchor(412);
+  const hovered = anchor(9);
+  act(() => focused.focus());
+  over(hovered);
+  fireEvent.keyDown(focused, { key: "Enter" });
+  expect(followed(focused)).toBe(true);
+  advance(500);
+  expect(hovered.getAttribute("aria-expanded")).toBe("true");
+  expect(focused.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("an issue link stored before the rename, with data-emend-issue, still opens its card", async () => {

@@ -99,7 +99,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
   const link = useRef<HTMLAnchorElement>(null);
   const focusLink = useRef(false);
   const lastDown = useRef("");
-  const opening = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const opening = useRef<{ element: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
   const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const candidates = useRef<CandidateCache | null>(null);
   const [open, setOpen] = useState<HoverTarget | null>(null);
@@ -108,7 +108,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
     const leaveTracker = joinTracker();
     return () => {
       leaveTracker();
-      clearTimeout(opening.current);
+      clearTimeout(opening.current?.timer);
       clearTimeout(closing.current);
       candidates.current?.observer.disconnect();
       candidates.current = null;
@@ -122,7 +122,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
     const panel = card.current;
     let restoringFocus = false;
     const clearOpen = () => {
-      clearTimeout(opening.current);
+      clearTimeout(opening.current?.timer);
       opening.current = undefined;
     };
     const clearClose = () => {
@@ -155,9 +155,11 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
     const delay = (next: HoverTarget) => {
       clearOpen();
       if (next.element === open?.element) return;
-      opening.current = setTimeout(() => {
+      const timer = setTimeout(() => {
+        opening.current = undefined;
         if (find(next.element)) show(next);
       }, CARD_OPEN_DELAY);
+      opening.current = { element: next.element, timer };
     };
     const leave = (event: PointerEvent) => {
       if (!hoverPointer(event.pointerType)) return;
@@ -210,6 +212,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
         event.preventDefault();
         show(next);
       } else if (open) close();
+      else if (opening.current?.element === next.element) clearOpen();
     };
     const down = (event: PointerEvent) => {
       lastDown.current = event.pointerType;

@@ -73,6 +73,7 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
   invalid entry refuses the whole message. The bridge wraps `#123` text in its own links, never in
   code, pre, a or non-HTML elements, and draws a ref's card only as text in a closed shadow root,
   as the glossary card. A click on its own link, or the card's button, posts `recense:issue` with
-  only the number; a touch tap on a link with a ref opens the card and posts nothing. The parent
-  opens only its own `repoUrl` with that number, never a URL from the frame.
+  only the number; a touch tap with a collapsed selection and no modifier key on a link with a ref
+  opens the card and posts nothing. The parent opens only its own `repoUrl` with that number,
+  never a URL from the frame.
 - Every change here needs `recense-security-reviewer`.

@@ -2840,6 +2840,20 @@ test.each(["docs", "comments"])("the review route shows the loaded revision's is
   );
 });
 
+test("the review route sends the loaded revision's issue refs to its ready HTML doc frame", async () => {
+  htmlReadingFixture();
+  currentRevision.repoUrl = "https://example.org/o/r";
+  currentRevision.issueRefs = [{ number: 42, title: "Fix the gate timeout", state: "open" }];
+  mount("?tab=docs&doc=seed.html&rev=1&view=original");
+  await screen.findByRole("heading", { name: "Seed guide" });
+  const { frame, post } = prepareFrame("seed.html");
+  frameMessage(frame, { type: "recense:ready" });
+  expect(post).toHaveBeenCalledWith(
+    { type: "recense:repo", url: currentRevision.repoUrl, issues: currentRevision.issueRefs },
+    "*",
+  );
+});
+
 test("the term card's Glossary link opens and scrolls to its entry through the review route", async () => {
   currentRevision.writeup = RenderedWriteup.parse(
     await renderWriteup(
