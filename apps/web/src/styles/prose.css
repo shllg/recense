@@ -362,6 +362,8 @@
     width: 100%;
     height: auto;
     aspect-ratio: auto 16 / 10;
+    /* A tall recording stays whole on screen, controls included; it letterboxes on the sunken fill. */
+    max-height: calc(100dvh - 160px);
     border-radius: var(--radius-md);
     background: var(--bg-sunken);
   }
