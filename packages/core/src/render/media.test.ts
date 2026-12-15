@@ -187,12 +187,14 @@ describe("renderWriteup media", () => {
   test.each([
     "[![Clip](media/demo.mp4)](https://example.com/)",
     '<a href="https://example.com/"><img src="media/demo.mp4" alt="Clip"></a>',
-  ])("keeps the player and its anchor when an author links a recording: %s", async (source) => {
+  ])("drops the link and keeps the recording player: %s", async (source) => {
     const [block] = await render(source);
     const [plain] = await render("![Clip](media/demo.mp4)");
-    expect(block?.html).toContain('<a><span class="recense-media recense-media-recording"><video');
+    expect(block?.html).not.toContain("<a");
+    expect(block?.html).toContain('<span class="recense-media recense-media-recording"><video');
     expect(block?.html).toContain(`src="/api/v1/media/${shaB}"`);
-    expect(block).toMatchObject({ text: "Clip", id: plain?.id });
+    expect(block?.html).toContain('<p class="recense-media-row">');
+    expect(block).toMatchObject({ text: plain?.text, id: plain?.id });
   });
 
   test("a glossary recording stays playable beside SVG and a Mermaid click directive", async () => {

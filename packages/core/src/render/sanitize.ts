@@ -328,11 +328,9 @@ function wrapMedia(
       node.children[index] = mediaSpan(child, marked, sha, sizes?.get(sha));
     } else wrapMedia(child, media, sizes);
   }
-  if (node.type === "element" && node.tagName === "a" && containsVideo(node)) {
-    delete node.properties.href;
-    delete node.properties.rel;
-    delete node.properties.target;
-  }
+  node.children = node.children.flatMap((child) =>
+    child.type === "element" && child.tagName === "a" && containsVideo(child) ? child.children : [child],
+  );
   if (node.type === "element" && node.tagName === "p") {
     const spans = node.children.filter(isMediaSpan);
     const rest = node.children.filter((child) => !isMediaSpan(child));
