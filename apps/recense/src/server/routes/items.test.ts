@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   BUILT_IN_VIEWS,
   InboxList,
+  ItemBranchResult,
   ItemKindList,
   type ItemQueryDefinition,
   type ItemQueryNode,
@@ -64,6 +65,13 @@ async function list(definition: ItemQueryDefinition = all, options: Omit<ItemQue
   expect(response.status).toBe(200);
   return ItemQueryResult.parse(await response.json());
 }
+
+async function searchBranches(q: string) {
+  const response = await f.request("/items/branches", "POST", { q });
+  expect(response.status).toBe(200);
+  return ItemBranchResult.parse(await response.json()).branches;
+}
+
 const ids = (page: ItemQueryResult) => page.items.map((item) => item.id);
 const condition = (field: "tag" | "group" | "machine" | "project", ...values: string[]): ItemQueryNode => ({
   field,
@@ -351,6 +359,81 @@ test("pin, branch, repository and creation filters use the owner's candidates", 
   expect(ids(await created({ field: "created", op: "after", at }))).toEqual([pinned.id]);
   expect(ids(await created({ field: "created", op: "inLast", days: 7 }))).toEqual([pinned.id]);
   expect(ids(await created({ field: "created", op: "notInLast", days: 7 }))).toEqual([older.id]);
+});
+
+test("the items page carries the 20 most recent branches and branch search can find older ones", async () => {
+  const names = Array.from({ length: 24 }, (_, i) => `feature/alpha-${String(i + 1).padStart(2, "0")}`);
+  const updatedAt = f.deps.now();
+  await seed([
+    ...names.map((branch, i) => row({ branch, updatedAt: updatedAt - 100 + i })),
+    row({ branch: "feature/alpha-01", updatedAt }),
+    row({ branch: "feature/Zeta", updatedAt }),
+    row({ branch: "feature/hidden-foreign", ownerId: f.otherOwnerId }),
+    row({ branch: "feature/hidden-binned", binnedAt: updatedAt }),
+    row({ branch: "feature/hidden-moved", movedToUrl: "https://example.com/r/moved" }),
+  ]);
+  // The refreshed branch ties with Zeta. Uppercase sorts first in code-unit order.
+  const recent = ["feature/Zeta", "feature/alpha-01", ...names.slice(1).reverse()].slice(0, 20);
+  const page = await list(withFilter({ field: "branch", op: "is", values: ["feature/alpha-02"] }));
+  expect(page.total).toBe(1);
+  expect(page.branches).toEqual(recent);
+  expect(await searchBranches("feature/")).toEqual(recent);
+  expect(await searchBranches("  PHA-02  ")).toEqual(["feature/alpha-02"]);
+  expect(await searchBranches("hidden")).toEqual([]);
+});
+
+test("branch search keeps an older exact match ahead of 21 newer prefix matches", async () => {
+  const newer = Array.from({ length: 21 }, (_, i) => `release-${String(i + 1).padStart(2, "0")}`);
+  const now = f.deps.now();
+  await seed([
+    row({ branch: "release", updatedAt: now - 22 }),
+    ...newer.map((branch, i) => row({ branch, updatedAt: now - 21 + i })),
+  ]);
+  const expected = ["release", ...newer.slice(-19).reverse()];
+  expect(await searchBranches("release")).toEqual(expected);
+  expect(await searchBranches("RELEASE")).toEqual(expected);
+});
+
+test("branch search ranks an exact name with trailing whitespace ahead of 20 newer prefix matches", async () => {
+  const exact = "release\u00a0";
+  const newer = Array.from({ length: 20 }, (_, i) => `release-${String(i + 1).padStart(2, "0")}`);
+  const now = f.deps.now();
+  await seed([
+    row({ branch: exact, updatedAt: now - 20 }),
+    ...newer.map((branch, i) => row({ branch, updatedAt: now - 19 + i })),
+  ]);
+  expect(await searchBranches(exact)).toEqual([exact, ...newer.slice(1).reverse()]);
+});
+
+test("branch search keeps the exact spelling ahead of 21 newer case variants", async () => {
+  const variants = Array.from({ length: 21 }, (_, i) => {
+    const mask = i + 1;
+    return Array.from("release", (letter, bit) => (mask & (1 << bit) ? letter.toUpperCase() : letter)).join("");
+  });
+  const now = f.deps.now();
+  await seed([
+    row({ branch: "release", updatedAt: now - 22 }),
+    ...variants.map((branch, i) => row({ branch, updatedAt: now - 21 + i })),
+  ]);
+  const newest = variants.slice(-19).reverse();
+  expect(await searchBranches("release")).toEqual(["release", ...newest]);
+  expect(await searchBranches("Release")).toEqual(["Release", ...newest]);
+});
+
+test("branch search ranks a prefix before a newer match inside a name", async () => {
+  const now = f.deps.now();
+  await seed([row({ branch: "Alpha-old", updatedAt: now - 1 }), row({ branch: "feature/alpha-new", updatedAt: now })]);
+  expect(await searchBranches("alpha")).toEqual(["Alpha-old", "feature/alpha-new"]);
+});
+
+test("branch search rejects invalid and oversized requests", async () => {
+  for (const body of [{ q: "" }, { q: "   " }, {}, { q: "alpha", extra: true }])
+    await error(await f.request("/items/branches", "POST", body), 400, "invalid_request");
+  await error(
+    await f.request("/items/branches", "POST", { q: "x".repeat(LIMITS.itemQueryRequestBytes) }),
+    413,
+    "too_large",
+  );
 });
 
 test("another owner's live and stored waits leave waiting membership, total and next change alone", async () => {

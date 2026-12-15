@@ -1,5 +1,7 @@
-import { DoneQuery, type ItemQueryDefinition, LIMITS } from "@recense/contract";
+import { DoneQuery, ItemBranchRequest, type ItemQueryDefinition, LIMITS } from "@recense/contract";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
+import { itemBranchesQuery } from "../../api/queries.ts";
 import {
   choiceText,
   type EditableField,
@@ -185,7 +187,7 @@ function ConditionFrame({
   return (
     <FilterPanel
       {...props}
-      placement={!condition || (form && layout !== "phone") ? "picker" : "panel"}
+      placement={!condition || (layout !== "phone" && (form || field === "branch")) ? "picker" : "panel"}
       actions={
         <>
           <Button onClick={props.close}>Cancel</Button>
@@ -359,6 +361,18 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
   const choose = `Choose a ${field}`;
   const find = `Find a ${field}`;
   const search = input.trim().toLocaleLowerCase();
+  const branchTerm = field === "branch" && ItemBranchRequest.safeParse({ q: input }).success ? input : "";
+  const branchSearch = useQuery({
+    ...itemBranchesQuery(branchTerm),
+    enabled: branchTerm.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  let available = choices;
+  if (branchTerm && branchSearch.data) {
+    const ids = new Set(branchSearch.data.branches);
+    for (const { id } of choices.branch) ids.add(id);
+    available = { ...choices, branch: Array.from(ids, (id) => ({ id, name: id })) };
+  }
   return (
     <ConditionFrame {...props} node={valid ? node : null}>
       {field === "text" ? (
@@ -390,7 +404,7 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
             onChange={(event) => setInput(event.target.value)}
           />
           <div className="mt-2 flex max-h-[35dvh] flex-col overflow-y-auto">
-            {pickerChoices(field, values, choices)
+            {pickerChoices(field, values, available)
               .filter(({ name, key }) => (key ? `${name} ${key}` : name).toLocaleLowerCase().includes(search))
               .map(({ id, name, key }) =>
                 condition ? (
@@ -415,6 +429,25 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
                 ),
               )}
           </div>
+          {branchTerm && branchSearch.isFetching && (
+            <p role="status" className="mt-2 text-13 text-fg-3">
+              Loading branches…
+            </p>
+          )}
+          {branchTerm && branchSearch.isError && (
+            <div className="mt-2 flex items-center gap-2">
+              <p role="alert" className="text-13 text-danger-fg">
+                Could not search all branches.
+              </p>
+              <Button
+                size="sm"
+                className="[@media(pointer:coarse)]:min-h-10"
+                onClick={() => void branchSearch.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
         </>
       )}
     </ConditionFrame>

@@ -5,6 +5,7 @@ import {
   type ItemQueryRequest,
   type ItemView,
   type ItemViewPreferenceChange,
+  LIMITS,
   type UpdateItemViewRequest,
 } from "@recense/contract";
 import { onlineManager, QueryClient } from "@tanstack/react-query";
@@ -446,12 +447,117 @@ test.each([
   fireEvent.click(await screen.findByRole("button", { name: choice }));
   await waitFor(() => expect(requests.at(-1)?.definition).toEqual({ ...allItems, version: 2, where }));
   fireEvent.click(await screen.findByRole("button", { name: label }));
-  const role = "values" in where ? "menuitemcheckbox" : "menuitemradio";
-  expect((await screen.findByRole(role, { name: choice })).getAttribute("aria-checked")).toBe("true");
+  const role = field === "Branch" ? "checkbox" : "values" in where ? "menuitemcheckbox" : "menuitemradio";
+  const reopened = await screen.findByRole(role, { name: choice });
+  expect(role === "checkbox" ? (reopened as HTMLInputElement).checked : reopened.getAttribute("aria-checked")).toBe(
+    role === "checkbox" ? true : "true",
+  );
   if (field === "Pinned") {
     fireEvent.click(screen.getByRole(role, { name: "No" }));
     await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field: "pinned", op: "isNot" }));
   }
+});
+
+test("typing in the Branch picker finds and applies a branch outside the page choices", async () => {
+  const branch = "feature/alpha-01";
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  expect(button("main")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: branch })).toBeNull();
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/items/branches")).toBe(false);
+  fetchMock.mockResolvedValueOnce(Response.json({ branches: [branch] }));
+  fireEvent.change(input, { target: { value: "  PhA  " } });
+  const match = await screen.findByRole("button", { name: branch });
+  expect(sent("POST", "/api/v1/items/branches")).toEqual({ q: "  PhA  " });
+  expect(screen.queryByRole("button", { name: "main" })).toBeNull();
+  fireEvent.click(match);
+  await waitFor(() =>
+    expect(requests.at(-1)?.definition.where).toEqual({ field: "branch", op: "is", values: [branch] }),
+  );
+});
+
+test("the Branch picker filters locally without a request or error for an over-length term", async () => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  fireEvent.change(input, { target: { value: "mai".padEnd(LIMITS.pathChars + 1) } });
+  expect(button("main")).toBeTruthy();
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/items/branches")).toBe(false);
+  expect(screen.queryByText("Could not search all branches.")).toBeNull();
+});
+
+test("the Branch picker shows a loading line while the search is pending", async () => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  let finish: (response: Response) => void = () => {};
+  fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (finish = resolve)));
+  fireEvent.change(input, { target: { value: "a" } });
+  expect((await screen.findByText("Loading branches…")).getAttribute("role")).toBe("status");
+  expect(button("main")).toBeTruthy();
+  finish(Response.json({ branches: ["feature/alpha-03"] }));
+  await screen.findByRole("button", { name: "feature/alpha-03" });
+  expect(screen.queryByText("Loading branches…")).toBeNull();
+});
+
+test("a Branch chip opens the search panel on desktop and adds an older branch", async () => {
+  const branch = "feature/older-07";
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  fireEvent.click(await screen.findByRole("button", { name: "main" }));
+  const chip = await screen.findByRole("button", { name: "Branch is main" });
+  expect(chip.getAttribute("aria-haspopup")).toBe("dialog");
+  fireEvent.click(chip);
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  fetchMock.mockResolvedValueOnce(Response.json({ branches: [branch] }));
+  fireEvent.change(input, { target: { value: "older" } });
+  fireEvent.click(await screen.findByRole("checkbox", { name: branch }));
+  fireEvent.click(button("Apply"));
+  await waitFor(() =>
+    expect(requests.at(-1)?.definition.where).toEqual({ field: "branch", op: "is", values: ["main", branch] }),
+  );
+});
+
+test("the Branch picker keeps local matches when search fails", async () => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  fetchMock.mockResolvedValueOnce(Response.error());
+  fireEvent.change(input, { target: { value: "ai" } });
+  await screen.findByText("Could not search all branches.");
+  expect(button("main")).toBeTruthy();
+  fetchMock.mockResolvedValueOnce(Response.json({ branches: ["feature/rain"] }));
+  fireEvent.click(button("Retry"));
+  await screen.findByRole("button", { name: "feature/rain" });
+  expect(screen.queryByText("Could not search all branches.")).toBeNull();
+  expect(fetchMock.mock.calls.filter(([path]) => path === "/api/v1/items/branches")).toHaveLength(2);
+  fetchMock.mockResolvedValueOnce(Response.error());
+  fireEvent.change(input, { target: { value: "aj" } });
+  await screen.findByText("Could not search all branches.");
+  fireEvent.change(input, { target: { value: "" } });
+  expect(screen.queryByText("Could not search all branches.")).toBeNull();
+});
+
+test("a saved view names its branch on the chip even when the page omits it", async () => {
+  const branch = "feature/alpha-02";
+  views.push({
+    ...evening,
+    definition: { ...allItems, version: 2, where: { field: "branch", op: "is", values: [branch] } },
+  });
+  mount(eveningUrl);
+  await findRow(1);
+  expect(button(`Branch is ${branch}`)).toBeTruthy();
 });
 
 test("removing the last version 2 chip queries and saves the remaining filters as version 1", async () => {
