@@ -389,14 +389,13 @@ test("importPublishInput copies only publish metadata from an untyped caller", (
   expect(request).not.toHaveProperty("tags");
 });
 
-test("imports Markdown image associations and parents while preserving old docs without assets", async () => {
-  const { importPublishInput, PublishRequest } = await import("./index.ts");
+function markdownAssetBundle(path: string) {
   const input = ImportBundle.parse(bundle());
   const revisionId = input.revisions[0]?.id ?? "";
   const doc = {
     id: randomUUID(),
     revisionId,
-    path: "docs/plan.md",
+    path: "plan.md",
     oldPath: null,
     role: "doc" as const,
     status: null,
@@ -408,11 +407,37 @@ test("imports Markdown image associations and parents while preserving old docs 
     flag: null,
     parentDocId: null,
   };
-  const asset = { ...doc, id: randomUUID(), path: "docs/a.png", role: "asset" as const, ord: 1, parentDocId: doc.id };
+  const asset = {
+    ...doc,
+    id: randomUUID(),
+    path,
+    role: "asset" as const,
+    ord: 1,
+    parentDocId: doc.id,
+  };
   const association = { revisionId, docId: doc.id, assetId: asset.id };
+  return { input, revisionId, doc, asset, association };
+}
+
+test.each(["mp4", "WEBM", "dir/mp4"])("refuses a bare recording extension on import at %s", (path) => {
+  const { input, doc, asset, association } = markdownAssetBundle(path);
+  expect(ImportBundle.safeParse({ ...input, files: [{ ...asset, parentDocId: null }] }).success).toBe(false);
+  expect(ImportBundle.safeParse({ ...input, files: [doc, asset] }).success).toBe(false);
+  const htmlDoc = { ...doc, path: "plan.html", id: randomUUID(), ord: 2 };
+  const files = [doc, htmlDoc, { ...asset, parentDocId: htmlDoc.id }];
+  expect(ImportBundle.safeParse({ ...input, files, docAssets: [association] }).success).toBe(false);
+});
+
+test.each(["png", "a.png", "a.mp4", "a.webm"])("imports Markdown asset %s", async (path) => {
+  const { importPublishInput, PublishRequest } = await import("./index.ts");
+  const { input, revisionId, doc, asset, association } = markdownAssetBundle(path);
   const writeup = { overview: "", tldr: "", decisions: null, topics: {} };
   for (const parentDocId of [doc.id, null]) {
-    const parsed = ImportBundle.parse({ ...input, files: [doc, { ...asset, parentDocId }], docAssets: [association] });
+    const parsed = ImportBundle.parse({
+      ...input,
+      files: [doc, { ...asset, parentDocId }],
+      docAssets: [association],
+    });
     const request = PublishRequest.parse(importPublishInput(parsed, revisionId, writeup));
     expect(request.files[0]?.assets).toEqual([asset.path]);
     expect(request.files[1]?.parent).toBe(parentDocId ? doc.path : undefined);
@@ -422,7 +447,7 @@ test("imports Markdown image associations and parents while preserving old docs 
   for (const patch of [
     { files: [{ ...doc, view: "source" }, asset] },
     { files: [doc, { ...asset, path: "docs/a.svg" }] },
-    { files: [doc, { ...asset, path: "docs/a.mp4" }] },
+    { files: [doc, { ...asset, path: "docs/a.mov" }] },
     { files: [doc, { ...asset, role: "diff" }] },
     { files: [doc, { ...asset, parentDocId: randomUUID() }] },
     { docAssets: [{ ...association, revisionId: randomUUID() }] },
@@ -431,6 +456,6 @@ test("imports Markdown image associations and parents while preserving old docs 
     expect(ImportBundle.safeParse({ ...input, files: [doc, asset], docAssets: [association], ...patch }).success).toBe(
       false,
     );
-  // The parent validator also rejects a non-image without an association.
+  // The parent validator also rejects SVG without an association.
   expect(ImportBundle.safeParse({ ...input, files: [doc, { ...asset, path: "docs/a.svg" }] }).success).toBe(false);
 });

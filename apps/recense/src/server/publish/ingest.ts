@@ -38,7 +38,7 @@ import { changeWork, insertChangedBlocks } from "./changed.ts";
 import { countDiffFiles } from "./counts.ts";
 import { WorkTimeout, workerExecutor } from "./executor.ts";
 import { abortable, checkPublishSignal, PublishAborted, publishSlots } from "./lifecycle.ts";
-import { fileMediaType } from "./media.ts";
+import { checkRecordingSignatures, fileMediaType } from "./media.ts";
 import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
 import { renderRevision } from "./render.ts";
@@ -314,7 +314,8 @@ async function computePublish(
       checkPublishSignal(deps.signal);
       if (!(await deps.blobs.hasContent(ownerId, hash, sizes.get(hash) ?? 0))) throw new ApiError("blob_missing");
     }
-    if (!prepared)
+    if (!prepared) {
+      await checkRecordingSignatures(input.files, ownerHead(deps.blobs, ownerId, deps.signal, 8));
       for (const file of input.files) {
         if (file.role !== "doc" || docViewOf(file) !== "source" || !file.newBlob || checkedSources.has(file.newBlob))
           continue;
@@ -326,6 +327,7 @@ async function computePublish(
           throw new ApiError("invalid_request");
         }
       }
+    }
     resolvedNotes ??= await resolveNoteRanges(input.files, read, execute);
     const notesByFile = resolvedNotes;
     prepared ??= await renderRevision(

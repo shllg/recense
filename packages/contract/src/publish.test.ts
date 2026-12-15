@@ -314,15 +314,15 @@ test("HTML asset lists require existing assets in the doc folder", () => {
   }
 });
 
-test("rendered Markdown docs list image assets, including shared writeup media", () => {
-  const markdown = { ...doc, path: "docs/plan.md", assets: ["docs/a.PNG"] };
-  const image = { ...doc, path: "docs/a.PNG", role: "asset", assets: undefined, parent: markdown.path };
+test.each(["png", "a.PNG", "a.MP4", "a.WebM"])("Markdown docs list %s, including shared media", (path) => {
+  const markdown = { ...doc, path: "plan.md", assets: [path] };
+  const image = { ...doc, path, role: "asset", assets: undefined, parent: markdown.path };
   for (const parent of [markdown.path, undefined]) {
     expect(PublishRequest.safeParse({ ...request, files: [markdown, { ...image, parent }] }).success).toBe(true);
   }
   for (const assets of [undefined, []])
     expect(PublishRequest.safeParse({ ...request, files: [{ ...markdown, assets }] }).success).toBe(true);
-  const html = { ...doc, path: "docs/plan.html", assets: [image.path] };
+  const html = { ...doc, path: "plan.html", assets: [image.path] };
   expect(
     PublishRequest.safeParse({ ...request, files: [html, markdown, { ...image, parent: html.path }] }).success,
   ).toBe(true);
@@ -331,7 +331,7 @@ test("rendered Markdown docs list image assets, including shared writeup media",
   ).toBe(false);
 });
 
-test("Markdown asset lists reject duplicates, non-images, hidden paths and missing or out-of-folder rows", () => {
+test("Markdown asset lists reject duplicates, unsupported media, hidden paths and missing or out-of-folder rows", () => {
   const markdown = { ...doc, path: "docs/plan.md", assets: ["docs/a.png"] };
   const image = { ...doc, path: "docs/a.png", role: "asset", assets: undefined, parent: markdown.path };
   for (const files of [
@@ -351,7 +351,7 @@ test("Markdown asset lists reject duplicates, non-images, hidden paths and missi
     "docs/a.svg",
     "docs/a.ico",
     "docs/a.bmp",
-    "docs/a.mp4",
+    "docs/a.mov",
     "docs/a.css",
   ]) {
     const files = [
@@ -359,7 +359,7 @@ test("Markdown asset lists reject duplicates, non-images, hidden paths and missi
       { ...image, path },
     ];
     expect(PublishRequest.safeParse({ ...request, files }).success, path).toBe(false);
-    // Even when unlisted, a Markdown parent's assets must be visible images.
+    // Even when unlisted, a Markdown parent's assets must be visible images or recordings.
     expect(
       PublishRequest.safeParse({
         ...request,
@@ -371,7 +371,7 @@ test("Markdown asset lists reject duplicates, non-images, hidden paths and missi
       path,
     ).toBe(false);
   }
-  // An HTML parent does not allow a non-image into a Markdown doc's list.
+  // An HTML parent does not allow SVG into a Markdown doc's list.
   const html = { ...doc, path: "docs/plan.html" };
   expect(
     PublishRequest.safeParse({

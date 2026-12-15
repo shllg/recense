@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,6 +44,7 @@ import { initializeServerState, serverConfig, startServer } from "../server/serv
 import { writeSecretFile } from "../state/files.ts";
 import { BlobStore } from "../store/blobs.ts";
 import { workInThread } from "../test/in-thread-worker.ts";
+import { mp4 } from "../test/recording.ts";
 import { lockAttach } from "./attach/lock.ts";
 import { publishCommand } from "./commands/publish.ts";
 import { confirmDirect, takeDirect } from "./direct/index.ts";
@@ -165,6 +166,59 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     });
     return { Cookie: `recense_session=${session.secret}` };
   }
+
+  async function writeRecording(f: Awaited<ReturnType<typeof fixture>>) {
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    manifest.writeup.overview = "![Recorded flow](clip.mp4)";
+    manifest.media = [{ path: "clip.mp4" }];
+    await writeFile(join(f.source, "clip.mp4"), mp4);
+    await writeFile(f.manifest, JSON.stringify(manifest));
+    return createHash("sha256").update(mp4).digest("hex");
+  }
+
+  async function expectHubRecording(f: Awaited<ReturnType<typeof fixture>>, reviewId: string, hash: string) {
+    const headers = await hubReviewerHeaders(f);
+    const response = await fetch(`${f.hub.url}/api/v1/reviews/${reviewId}/revisions/1`, { headers });
+    const view = RevisionView.parse(await response.json());
+    const html = view.writeup.sections.find((s) => s.key === "overview")?.blocks[0]?.html;
+    expect(html).toContain(`/api/v1/media/${hash}`);
+    expect(html).not.toMatch(/width=|height=|recense-media-sized/);
+    for (const [range, start, end] of [
+      ["bytes=0-", 0, mp4.length - 1],
+      ["bytes=65-98", 65, 98],
+    ] as const) {
+      const slice = await fetch(`${f.hub.url}/api/v1/media/${hash}`, { headers: { ...headers, Range: range } });
+      expect(slice.status).toBe(206);
+      expect(slice.headers.get("Content-Type")).toBe("video/mp4");
+      expect(slice.headers.get("Content-Range")).toBe(`bytes ${start}-${end}/${mp4.length}`);
+      expect(Buffer.from(await slice.arrayBuffer())).toEqual(mp4.subarray(start, end + 1));
+    }
+  }
+
+  test("attach uploads a writeup recording and the hub serves seeks from its imported review", async () => {
+    const f = await fixture();
+    const hash = await writeRecording(f);
+    const { result } = await f.publish();
+    const blob = `${f.hub.url}/api/v1/blobs/${hash}`;
+    const requests = vi.spyOn(globalThis, "fetch");
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    expect(attached.text).toContain("copied 1 reviews, skipped 0.");
+    expect(requests.mock.calls.some(([url, init]) => String(url) === blob && init?.method === "PUT")).toBe(true);
+    await expectHubRecording(f, result.reviewId, hash);
+  });
+
+  test("publishing after attach uploads the recording and serves both ranges from the hub", async () => {
+    const f = await fixture();
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    const hash = await writeRecording(f);
+    const blob = `${f.hub.url}/api/v1/blobs/${hash}`;
+    const requests = vi.spyOn(globalThis, "fetch");
+    const { result } = await f.publish();
+    expect(requests.mock.calls.some(([url, init]) => String(url) === blob && init?.method === "PUT")).toBe(true);
+    await expectHubRecording(f, result.reviewId, hash);
+  });
 
   test("attach keeps sent feedback on a stored verdict block in the hub copy", async () => {
     const f = await fixture();

@@ -369,6 +369,51 @@ test("open streams bounded, independent chunks and closes the descriptor at EOF"
   }
 });
 
+test("range streams read only the requested bytes and close at the inclusive end", async () => {
+  const f = await streamFixture();
+  const chunk = 64 * 1024;
+  try {
+    for (const [start, end] of [
+      [11, 11 + chunk],
+      [f.bytes.length - 1, f.bytes.length - 1],
+      [51, 79],
+    ] as const) {
+      const read = await f.store.open(f.ownerId, f.sha);
+      if (!read) throw new Error("Missing blob");
+      f.reads.mockClear();
+      let position = start;
+      for await (const bytes of read.stream({ start, end })) {
+        const length = Math.min(chunk, end + 1 - position);
+        expect(f.reads).toHaveBeenLastCalledWith(expect.any(Uint8Array), 0, length, position);
+        expectBytesEqual(bytes, f.bytes.subarray(position, position + length));
+        position += length;
+      }
+      expect(position).toBe(end + 1);
+      expect(f.reads).toHaveBeenCalledTimes(Math.ceil((end + 1 - start) / chunk));
+      expect(read.closed).toBe(true);
+    }
+    f.expectClosed(3);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("cancelling a partial range releases its descriptor after the first chunk", async () => {
+  const f = await streamFixture();
+  try {
+    const read = await f.store.open(f.ownerId, f.sha);
+    if (!read) throw new Error("Missing blob");
+    f.reads.mockClear();
+    const reader = read.stream({ start: 17, end: 100000 }).getReader();
+    expect((await reader.read()).value?.length).toBe(64 * 1024);
+    await reader.cancel();
+    expect(f.reads).toHaveBeenCalledTimes(1);
+    f.expectClosed(1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("open refuses foreign or missing rows and invalid hashes without reading disk", async () => {
   const f = await streamFixture();
   try {

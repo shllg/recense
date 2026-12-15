@@ -302,8 +302,32 @@ const source = z
     "source must not contain control characters",
   );
 
-/** Image types a writeup may embed. No SVG: opened directly it is a scriptable document. */
-export const MEDIA_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif"]);
+/** Types a writeup or Markdown doc may embed. SVG is a scriptable document. */
+export const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif"]);
+export const VIDEO_EXTENSIONS = new Set(["mp4", "webm"]);
+export const MEDIA_EXTENSIONS = new Set([...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS]);
+
+export function mediaExtension(path: string): string {
+  return path.split(".").at(-1)?.toLowerCase() ?? "";
+}
+
+export function isBareRecordingPath(path: string): boolean {
+  const filename = path.slice(path.lastIndexOf("/") + 1);
+  return VIDEO_EXTENSIONS.has(filename.toLowerCase());
+}
+
+export function hasMediaExtension(path: string): boolean {
+  // Historical reviews can use a bare image extension as the whole path.
+  return MEDIA_EXTENSIONS.has(mediaExtension(path)) && !isBareRecordingPath(path);
+}
+
+/** Recording signatures are checked against the first eight bytes of the stored file. */
+export function recordingSignatureError(extension: string, head: Uint8Array): string | undefined {
+  if (extension === "mp4" && String.fromCharCode(...head.subarray(4, 8)) !== "ftyp")
+    return "media is not an MP4 recording";
+  if (extension === "webm" && (head[0] !== 0x1a || head[1] !== 0x45 || head[2] !== 0xdf || head[3] !== 0xa3))
+    return "media is not a WebM recording";
+}
 
 export const PublishManifest = z
   .object({
@@ -422,7 +446,7 @@ export const PublishManifest = z
     const mediaPaths = new Set<string>();
     for (const [index, item] of (manifest.media ?? []).entries()) {
       const issue = (message: string) => ctx.addIssue({ code: "custom", path: ["media", index, "path"], message });
-      if (!MEDIA_EXTENSIONS.has(item.path.split(".").at(-1)?.toLowerCase() ?? "")) issue("media must be an image file");
+      if (!hasMediaExtension(item.path)) issue("media must be an image or a recording (MP4 or WebM)");
       if (item.path.split("/").some((part) => part.startsWith("."))) issue("media path must not be hidden");
       if (item.path.includes(":")) issue("media path must not contain a colon");
       if (mediaPaths.has(item.path)) issue("duplicate media path");

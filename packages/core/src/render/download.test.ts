@@ -131,6 +131,29 @@ test("removes unresolved images but keeps captions without a size note", async (
   expect(parsed(html).filter((el) => el.properties.className?.toString() === "em-download-note")).toHaveLength(0);
 });
 
+test.each(["writeup", "Markdown doc"])("replaces a %s recording with one note and its caption", async (kind) => {
+  const blocks = [
+    block(
+      `<p><span class="recense-media recense-media-recording"><video src="/api/v1/media/${sha}" controls preload="metadata" playsinline aria-label="Walkthrough"></video><span class="recense-media-caption">Walkthrough</span></span></p>`,
+    ),
+  ];
+  const resolveMedia = vi.fn(async () => null);
+  const html =
+    kind === "writeup"
+      ? await render(blocks, resolveMedia)
+      : await buildDocDownload({
+          title: "Doc",
+          details,
+          content: { kind: "markdown", blocks },
+          resolveMedia,
+        });
+  expect(html).toContain(
+    '<span class="recense-media-note">Recording not included in the download.</span><span class="recense-media-caption">Walkthrough</span>',
+  );
+  expect(html).not.toMatch(/<video|\/api\/v1\/media\//);
+  expect(resolveMedia).not.toHaveBeenCalled();
+});
+
 test("leaves oversized images out with one visible note at the top", async () => {
   const html = await render([imageBlock, imageBlock], async () => "too-large");
   expect(parsed(html).some((el) => el.tagName === "img")).toBe(false);
@@ -2992,7 +3015,7 @@ const threadPage = (kind: (typeof threadPageKinds)[number], threads: FileThreads
 
 // Reading CSS includes syntax base tokens; thread and diff CSS retain their original bytes.
 const systemStyleHashes = [
-  "c15f3e4c22c2c8ed2222242f2b2ec72ceaf49313e26ae05fda106c3a13fe9250",
+  "6ed73845292c67a92b574ccf80a06434da059064a95274b1b924735c29b6b3d9",
   "4ccb0e73df0d25d3c35164825b62358d1f4475da66df85dff6e897350fce5e72",
   "b498db6a7c457faef4b17a4b2343cc19b0c9eeaf59ae33752fb9aa18ba983f97",
 ];
@@ -3248,16 +3271,16 @@ async function commentsOffOutputs(builders: CompatibilityBuilders) {
   };
 }
 
-// Baseline without comments, updated for the syntax base CSS; HTML docs retain their original bytes.
+// Baseline without comments, updated for the recording note in the shared CSS; HTML docs retain their original bytes.
 const commentsOffHashes = {
-  writeup: "acec6680b7bc6199e0b6407035cd6d1f793a3ef1ec689d85250bfa76e4849557",
-  markdown: "5f2e84a9adc2f7d4e616d611644e66cf411689917d2d503a15a18b8bcc3edae2",
-  source: "9860715147ebe3076a4044373541621f0823c452f0c03873d1e670838cd6e28e",
-  emptySource: "8df93cbc77310ef5501d436e7a157cf41598ea5f0c89a1dfbe6235fb3306dff8",
-  unrenderedSource: "50106d844e945d94924f43b21aa81314682f55caf656f165ae02971ecfcff7e8",
+  writeup: "4df55645330d384b52bc8218c6151b579a2193e921470b985c35c2663bbbca5b",
+  markdown: "460af4dd3b7027be7a801ee68e60e884fc510aee0e327ded90945c18faec6cbe",
+  source: "bbfa67692010155450d5e5a8b9745f0564630b69f6ab3ded0b4f9dc980bb752b",
+  emptySource: "debbb1b7812bdfc67e0d2b2d28fc9d8420bd3b8f8000ef3575b3af6d69d037dd",
+  unrenderedSource: "6fa4ee64206446fe42a32bc19d756d7d5f449c426053b7025ff16faa44bc550b",
   html: "ebd1d21e1b7d438fa77910ed4a617b0850bbc687dc44b06aab36d42194f329e7",
-  overLimitHtml: "9de9dc4d7f4ed167e65cd59c78912e60a700a105ecb889e6920dd51a3bab4a1f",
-  omitted: "9de9dc4d7f4ed167e65cd59c78912e60a700a105ecb889e6920dd51a3bab4a1f",
+  overLimitHtml: "304b2d1f990da80beed68ed39d50fc5f7baf797e439482f794d6153c74782f95",
+  omitted: "304b2d1f990da80beed68ed39d50fc5f7baf797e439482f794d6153c74782f95",
 };
 test("comments-off output matches the pinned builder hashes", async () => {
   const outputs = await commentsOffOutputs({

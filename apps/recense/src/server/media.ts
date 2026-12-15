@@ -3,10 +3,11 @@ import { alias } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../db/client.ts";
 import { docAssets, files } from "../db/schema.ts";
 
-export const MEDIA_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
+export const MEDIA_TYPES = [...IMAGE_TYPES, "video/mp4", "video/webm"];
 const doc = alias(files, "media_doc");
 
-/** App-origin images: writeup media or an image listed by a Markdown doc of the same revision. */
+/** App-origin media: writeup media or an asset listed by a Markdown doc of the same revision. */
 export function mediaAsset(q: Queries, ownerId: string) {
   return and(
     eq(files.ownerId, ownerId),

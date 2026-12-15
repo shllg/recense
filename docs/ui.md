@@ -364,6 +364,10 @@ States. A part that can be in one of these states shows it:
   comes from `::before`, never text, so block ids stay.
 - A Before and After image pair offers Before, After and Side by side; a third image with alt
   text "Diff" adds a Diff mode.
+- At every width the reading column shows a recording's caption and first frame or a quiet `--bg-sunken` placeholder.
+  Playback starts on tap, without autoplay, muted autoplay or looping. Native controls offer play, seek, full screen
+  and speed where supported. An unsupported format or decoding error shows “This device can't play this recording. Open it on a computer.”
+  The media lightbox stays image-only. Comments anchor to the recording block and caption.
 - A changed image in the diff offers Before, After and Side by side. An added image shows After, and a deleted image shows Before.
   Each picture opens in the lightbox. A side over 25 MiB shows a Not shown line. An SVG offers Pictures and Text.
 - Hover cards (`.em-term-card`, 20 rem, `--bg-raised`, `--shadow-3`, `--z-tooltip`): a glossary

@@ -695,6 +695,23 @@ test("image errors retain the caption and navigation; a single image has no navi
   expect(screen.queryByText("1 of 1")).toBeNull();
 });
 
+test("native recording controls have no lightbox affordance and stay out of the gallery", () => {
+  const clip = {
+    ...paragraph,
+    text: "Walkthrough",
+    html: `<p><span class="recense-media recense-media-recording"><video src="${media("d")}" controls preload="metadata" playsinline aria-label="Walkthrough"></video><span class="recense-media-caption">Walkthrough</span></span></p>`,
+  };
+  const { container } = mount([{ key: "overview", blocks: [row, clip] }]);
+  const video = container.querySelector("video");
+  if (!video) throw new Error("Missing recording");
+  for (const attr of ["role", "tabindex", "aria-haspopup"]) expect(video.hasAttribute(attr)).toBe(false);
+  expect(fireEvent.keyDown(video, { key: "Enter" })).toBe(true);
+  expect(fireEvent.click(video)).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  open();
+  expect(within(dialog()).getByText("1 of 2")).toBeTruthy();
+});
+
 test.each(["click", "Enter", " "])(
   "%s opens a screenshot after text selection and clears the selection prompt",
   (activation) => {

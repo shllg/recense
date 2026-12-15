@@ -1981,7 +1981,7 @@ test("Markdown image discovery retains fixed skip reasons and folder boundaries"
     ["escape.png", "target leaves the visible doc folder"],
     [".hidden/a.png", "not a local visible path"],
     ["node_modules/a.png", "target is in node_modules"],
-    ["vector.svg", "not a supported image"],
+    ["vector.svg", "not a supported image or recording (MP4 or WebM)"],
     ["https://example.com/a.png", "not a local visible path"],
   ])
     expect(warnings).toContain(`${path}: ${reason}`);

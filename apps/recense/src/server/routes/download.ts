@@ -204,7 +204,11 @@ async function revisionDownload(
     .where(and(ownedFiles, mediaAsset(q, ownerId)))
     .orderBy(files.mediaType)
     .all();
-  const media = new Map(mediaRows.map((file) => [file.newBlob, file]));
+  // Match the media route by keeping the first media type for each blob.
+  const media = new Map<string, typeof files.$inferSelect>();
+  for (const file of mediaRows) {
+    if (file.newBlob && !media.has(file.newBlob)) media.set(file.newBlob, file);
+  }
   const resolveMedia = (sha: string) => resolveFile(media.get(sha));
   const docs = fileRows.filter((file) => file.role === "doc");
   const doc = baseDoc(docs);

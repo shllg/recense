@@ -26,6 +26,7 @@ export const ERROR_STATUS = {
   instance_attached: 409,
   publish_conflict: 409,
   too_large: 413,
+  range_not_satisfiable: 416,
   client_outdated: 426,
   rate_limited: 429,
 } as const;

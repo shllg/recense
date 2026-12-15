@@ -26,6 +26,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   invalid_state: "The review is not in a state that allows this.",
   publish_conflict: "The review changed during publish. Try again.",
   too_large: "The request is too large.",
+  range_not_satisfiable: "The requested byte range cannot be satisfied.",
   client_outdated: "The client needs an update.",
   rate_limited: "Code entry is temporarily locked.",
 };
@@ -85,23 +86,25 @@ const NOTE_REASONS = {
   timeout: "matching the note's quote or range took too long.",
 } as const;
 type NoteDetail = { kind: "agent_note"; path: string; index: number; reason: keyof typeof NOTE_REASONS };
-type Detail = keyof typeof DETAILS | NoteDetail;
+type Detail = keyof typeof DETAILS | NoteDetail | { kind: "recording_signature"; path: string };
 export function agentNoteDetail(path: string, index: number, reason: NoteDetail["reason"] = "range"): NoteDetail {
   return { kind: "agent_note", path, index, reason };
 }
+function pathMessage(prefix: string, path: string, suffix: string): string {
+  const budget = LIMITS.errorMessageChars - prefix.length - suffix.length;
+  const half = Math.floor((budget - 1) / 2);
+  const shown = path.length > budget ? `${path.slice(0, half)}…${path.slice(-half)}` : path;
+  return `${prefix}${shown}${suffix}`.slice(0, LIMITS.errorMessageChars);
+}
 function detailMessage(code: ErrorCode, detail?: Detail): string {
+  if (typeof detail === "object" && detail.kind === "recording_signature" && code === "invalid_request")
+    return pathMessage("Invalid recording signature in ", detail.path, ".");
   if (
     typeof detail === "object" &&
     detail.kind === "agent_note" &&
     (code === "invalid_request" || code === "too_large")
   ) {
-    const prefix = `Agent note ${detail.index} in `;
-    const suffix = `: ${NOTE_REASONS[detail.reason]}`;
-    const budget = LIMITS.errorMessageChars - prefix.length - suffix.length;
-    const half = Math.floor((budget - 1) / 2);
-    const path =
-      detail.path.length > budget ? `${detail.path.slice(0, half)}…${detail.path.slice(-half)}` : detail.path;
-    return `${prefix}${path}${suffix}`.slice(0, LIMITS.errorMessageChars);
+    return pathMessage(`Agent note ${detail.index} in `, detail.path, `: ${NOTE_REASONS[detail.reason]}`);
   }
   return typeof detail === "string" && DETAILS[detail]?.code === code ? DETAILS[detail].message : MESSAGES[code];
 }

@@ -1258,6 +1258,87 @@ test("a writeup image renders inline with its caption and takes a block comment"
   expect(target.quote ?? target.text ?? JSON.stringify(target)).toContain("Before");
 });
 
+test("a comment on an unplayable recording quotes its caption and anchors to its block", async () => {
+  const writeup = RenderedWriteup.parse(
+    await renderWriteup({ overview: "![Walkthrough](demo.mp4)", tldr: "", decisions: null, topics: {} }, [], {
+      media: new Map([["demo.mp4", "a".repeat(64)]]),
+    }),
+  );
+  const { container } = mount(<Writeup {...props} writeup={writeup} />);
+  const video = container.querySelector("video");
+  const wrapper = video?.closest<HTMLElement>(".em-reading-block");
+  const recordingBlock = writeup.sections.find((s) => s.key === "overview")?.blocks[0];
+  if (!video || !wrapper || !recordingBlock) throw new Error("Missing commentable recording");
+  Object.defineProperty(video, "error", { value: { code: 4 } });
+  fireEvent(video, new Event("error"));
+  expect(video.parentElement?.hasAttribute("data-recense-unplayable")).toBe(true);
+  expect(video.parentElement?.textContent).toBe("Walkthrough");
+  fireEvent.click(within(wrapper).getByRole("button", { name: "Comment on block" }));
+  fireEvent.change(screen.getByLabelText("Comment"), { target: { value: "Show this step again." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save comment" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body).target).toEqual({
+    kind: "writeup-span",
+    blockId: recordingBlock.id,
+    quote: "Walkthrough",
+    prefix: "",
+    suffix: "",
+  });
+});
+
+const recordingBlock: RenderedBlock = {
+  ...block,
+  text: "Walkthrough",
+  html: `<p><span class="recense-media recense-media-recording"><video controls src="/api/v1/media/${"a".repeat(64)}"></video><span class="recense-media-caption">Walkthrough</span></span></p>`,
+};
+test.each([
+  [1, false],
+  [2, false],
+  [3, true],
+  [4, true],
+] as const)("recording error %i sets the unplayable marker to %s", (code, unplayable) => {
+  const { container } = render(<BlockView block={recordingBlock} />);
+  const video = container.querySelector("video");
+  if (!video) throw new Error("Missing recording");
+  Object.defineProperty(video, "error", { value: { code } });
+  fireEvent(video, new Event("error"));
+  expect(video.parentElement?.hasAttribute("data-recense-unplayable")).toBe(unplayable);
+});
+
+test.each(["canplay", "loadeddata"])("%s clears the unplayable marker after a recording error", (event) => {
+  const { container } = render(<BlockView block={recordingBlock} />);
+  const video = container.querySelector("video");
+  if (!video) throw new Error("Missing recording");
+  Object.defineProperty(video, "error", { value: { code: 4 } });
+  fireEvent(video, new Event("error"));
+  const wrapper = video.parentElement;
+  expect(wrapper?.hasAttribute("data-recense-unplayable")).toBe(true);
+  fireEvent(video, new Event(event));
+  expect(wrapper?.hasAttribute("data-recense-unplayable")).toBe(false);
+});
+
+test("checks cached playback state on mount and when the same block gets new HTML", () => {
+  vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(1);
+  // happy-dom has no videoWidth getter. Model metadata for an audio-only recording.
+  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, value: 0 });
+  try {
+    const view = render(<BlockView block={recordingBlock} />);
+    const unplayable = () =>
+      view.container.querySelector("video")?.parentElement?.hasAttribute("data-recense-unplayable");
+    expect(unplayable()).toBe(false);
+    const error = vi.spyOn(HTMLMediaElement.prototype, "error", "get").mockReturnValue({ code: 2 } as MediaError);
+    view.rerender(
+      <BlockView block={{ ...recordingBlock, html: recordingBlock.html.replace("Walkthrough", "Replay") }} />,
+    );
+    expect(unplayable()).toBe(false);
+    error.mockReturnValue({ code: 4 } as MediaError);
+    view.rerender(<BlockView block={recordingBlock} />);
+    expect(unplayable()).toBe(true);
+  } finally {
+    Reflect.deleteProperty(HTMLVideoElement.prototype, "videoWidth");
+  }
+});
+
 test("each writeup image's wrapper gets its size as custom properties, and nothing invalid does", async () => {
   const hash = "a".repeat(64);
   const writeup = RenderedWriteup.parse(

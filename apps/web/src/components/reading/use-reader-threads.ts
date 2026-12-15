@@ -165,7 +165,7 @@ export function useReaderThreads({
         return;
       if (
         root.current?.contains(event.target) &&
-        (event.target.closest("[data-thread-chip]") || threadAtPoint(entries, event))
+        (event.target.closest("video, [data-thread-chip]") || threadAtPoint(entries, event))
       )
         return;
       setOpenId(undefined);

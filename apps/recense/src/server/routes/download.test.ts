@@ -713,6 +713,25 @@ test("embeds writeup images without server paths host instance or credentials", 
     expect(html).not.toContain(forbidden);
 });
 
+test("embeds a writeup image when a recording shares its blob", async () => {
+  const avif = Buffer.from("\0\0\0\x14ftypavif\0\0\0\0mif1");
+  const hash = await f.deps.blobs.put(f.ownerId, avif, "image/avif");
+  const { reviewId } = await publish({
+    writeup: { ...blank, overview: "![Still](media/still.avif)\n\n![Clip](media/demo.mp4)" },
+    files: ["media/still.avif", "media/demo.mp4"].map((path) => ({
+      path,
+      role: "asset",
+      oldPath: null,
+      oldBlob: null,
+      newBlob: hash,
+      flag: null,
+    })),
+  });
+  const html = await (await get(reviewId)).text();
+  expect(html).toContain(`src="data:image/avif;base64,${avif.toString("base64")}"`);
+  expect(html).toContain("Recording not included in the download.");
+});
+
 test("downloads the requested revision rather than the newest one", async () => {
   const first = await publish();
   await publish({ reviewId: first.reviewId, writeup: { ...blank, overview: "Second revision text" } });

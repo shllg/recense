@@ -122,7 +122,7 @@ export function threadAtPoint(
   if (
     !(event.target instanceof Element) ||
     event.target.closest(
-      'a, button, input, textarea, select, summary, span:is(.recense-term, .emend-term), img, [role="button"], [contenteditable], [data-reading-thread-popover]',
+      'a, button, input, textarea, select, summary, span:is(.recense-term, .emend-term), img, video, [role="button"], [contenteditable], [data-reading-thread-popover]',
     )
   )
     return;

@@ -4,6 +4,7 @@ import type { PublishManifest } from "@recense/contract";
 import { expect, test, vi } from "vitest";
 import * as executors from "../../server/publish/executor.ts";
 import { executeWork } from "../../server/publish/work.ts";
+import { mp4 } from "../../test/recording.ts";
 import { directFixture } from "../direct-test-support.ts";
 import { publishContext, resolvePublish } from "./resolve.ts";
 import { shortcutManifest } from "./shortcut.ts";
@@ -12,7 +13,7 @@ vi.mock("../../server/publish/executor.ts", async (original) => ({
   ...(await original<typeof import("../../server/publish/executor.ts")>()),
 }));
 
-async function fixture(mode: "shortcut" | "manifest", sources: Record<string, string>, paths = ["."]) {
+async function fixture(mode: "shortcut" | "manifest", sources: Record<string, string | Buffer>, paths = ["."]) {
   const f = await directFixture();
   for (const [path, text] of Object.entries(sources)) {
     await mkdir(join(f.source, path, ".."), { recursive: true });
@@ -46,6 +47,22 @@ async function fixture(mode: "shortcut" | "manifest", sources: Record<string, st
     );
   return { ...f, publish, warnings };
 }
+
+test.each(["shortcut", "manifest"] as const)(
+  "%s publishes a Markdown doc recording and refuses a fake",
+  async (mode) => {
+    const f = await fixture(mode, { "plan.md": "![clip](clip.mp4)", "clip.mp4": mp4 }, ["plan.md"]);
+    const result = await f.publish();
+    expect(result.request.files).toMatchObject([
+      { path: "plan.md", assets: ["clip.mp4"] },
+      { path: "clip.mp4", role: "asset", parent: "plan.md" },
+    ]);
+    const blob = result.blobs.get(result.request.files[1]?.newBlob ?? "");
+    expect(await blob?.read()).toEqual(mp4);
+    await writeFile(join(f.source, "clip.mp4"), "fake");
+    await expect(f.publish()).rejects.toThrow("media is not an MP4 recording: clip.mp4");
+  },
+);
 
 test.each(["shortcut", "manifest"] as const)(
   "%s does not create a worker executor for Markdown docs without image syntax",

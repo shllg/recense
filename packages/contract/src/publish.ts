@@ -4,7 +4,14 @@ import { DiffImage, diffImageType } from "./diff-image.ts";
 import { DocTitle, DocView, docViewOf, isRenderedHtmlDoc, isRenderedMarkdownDoc, validateDocView } from "./doc.ts";
 import { LIMITS } from "./limits.ts";
 import { PublishMeta } from "./links.ts";
-import { MEDIA_EXTENSIONS, PublishManifest, validateNewInRevisionTargets, WriteupInput } from "./manifest.ts";
+import {
+  hasMediaExtension,
+  MEDIA_EXTENSIONS,
+  mediaExtension,
+  PublishManifest,
+  validateNewInRevisionTargets,
+  WriteupInput,
+} from "./manifest.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 
 export const ASSET_EXTENSIONS = new Set(
@@ -132,12 +139,8 @@ export const PublishRequest = z
         for (const path of file.assets ?? []) {
           if (paths.get(path)?.role !== "asset" || !path.startsWith(folder))
             issue("doc assets must be request assets inside the doc folder");
-          if (
-            markdown &&
-            (!MEDIA_EXTENSIONS.has(path.split(".").at(-1)?.toLowerCase() ?? "") ||
-              path.split("/").some((part) => part.startsWith(".")))
-          )
-            issue("Markdown assets must be visible image files");
+          if (markdown && (!hasMediaExtension(path) || path.split("/").some((part) => part.startsWith("."))))
+            issue("Markdown assets must be visible images or recordings (MP4 or WebM)");
         }
       } else if (file.assets !== undefined) issue("only rendered docs list assets");
       if (file.role === "asset" && file.parent === undefined) {
@@ -145,11 +148,8 @@ export const PublishRequest = z
         if (request.files.some((doc) => doc.role === "doc" && doc.path === file.path))
           issue("media path is already a doc");
         mediaCount++;
-        if (
-          !MEDIA_EXTENSIONS.has(file.path.split(".").at(-1)?.toLowerCase() ?? "") ||
-          file.path.split("/").some((part) => part.startsWith("."))
-        )
-          issue("media must be a visible image file");
+        if (!hasMediaExtension(file.path) || file.path.split("/").some((part) => part.startsWith(".")))
+          issue("media must be a visible image or recording (MP4 or WebM)");
         if (file.path.includes(":")) issue("media path must not contain a colon");
         if (file.topic !== undefined || file.assets !== undefined || file.notes !== undefined)
           issue("media has no topic, assets or notes");
@@ -159,9 +159,12 @@ export const PublishRequest = z
         if (!parent || (!isRenderedHtmlDoc(parent) && !isRenderedMarkdownDoc(parent)))
           issue("asset parent must be a rendered HTML or Markdown doc");
         const folder = parent?.path.slice(0, parent.path.lastIndexOf("/") + 1);
-        const extensions = parent && isRenderedMarkdownDoc(parent) ? MEDIA_EXTENSIONS : ASSET_EXTENSIONS;
+        const allowed =
+          parent && isRenderedMarkdownDoc(parent)
+            ? hasMediaExtension(file.path)
+            : ASSET_EXTENSIONS.has(mediaExtension(file.path));
         if (
-          !extensions.has(file.path.split(".").at(-1)?.toLowerCase() ?? "") ||
+          !allowed ||
           folder === undefined ||
           !file.path.startsWith(folder) ||
           file.path.split("/").some((part) => part.startsWith("."))

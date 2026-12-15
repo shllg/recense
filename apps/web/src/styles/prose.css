@@ -348,6 +348,40 @@
     flex: 1 1 min(var(--recense-media-fit), 18rem);
     max-width: min(100%, max(var(--recense-media-fit), 10rem));
   }
+  .em-prose .recense-media-recording {
+    display: inline-flex;
+    flex-direction: column;
+    width: 100%;
+  }
+  .em-prose p.recense-media-row > .recense-media-recording {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
+  .em-prose .recense-media-recording > video {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: auto 16 / 10;
+    /* A tall recording stays whole on screen, controls included; it letterboxes on the sunken fill. */
+    max-height: calc(100dvh - 160px);
+    border-radius: var(--radius-md);
+    background: var(--bg-sunken);
+  }
+  .em-prose .recense-media-recording[data-recense-unplayable]::after {
+    content: "This device can't play this recording. Open it on a computer.";
+    padding: 12px 16px;
+    border-radius: var(--radius-md);
+    background: var(--bg-sunken);
+    font: 400 14px / 1.5 var(--font-sans);
+    color: var(--fg-2);
+  }
+  /* A recording the device cannot play shows the line in its place, with the caption below. */
+  .em-prose .recense-media-recording[data-recense-unplayable] > video {
+    display: none;
+  }
+  .em-prose .recense-media-recording > .recense-media-caption {
+    order: 1;
+  }
   /* legacy twin: remove with the emend alias */
   .em-prose[data-pair-mode="before"]
     p:is(.recense-media-pair, .emend-media-pair)

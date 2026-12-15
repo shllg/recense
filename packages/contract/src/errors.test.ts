@@ -27,6 +27,7 @@ test("maps every error code to its specified HTTP status", () => {
     instance_attached: 409,
     publish_conflict: 409,
     too_large: 413,
+    range_not_satisfiable: 416,
     client_outdated: 426,
     rate_limited: 429,
   };
