@@ -48,7 +48,11 @@ test("content validation, frames and their tests are outside the finisher scope"
       "glossary-terms.test.tsx", "highlights.test.tsx", "html-diagrams.test.ts", "html-diagrams.ts",
       "issue-cards.test.tsx", "lightbox.test.tsx", "screenshots.ts", "thread-marks.test.tsx",
       "writeup.test.tsx"].map((file) => `components/reading/${file}`),
+    "components/review/ReviewCodeSheet.tsx", "components/review/ReviewDialogs.tsx",
+    "components/review/ReviewDiffPane.tsx",
     "components/review/ReviewHeader.test.tsx", "components/review/ReviewHeader.tsx",
+    "components/review/ReviewPageHeader.tsx", "components/review/ReviewReading.tsx",
+    "components/review/ReviewReadingPane.tsx", "components/review/ReviewSendBar.tsx",
     "components/threads/threads.test.tsx",
   ].map((file) => `apps/web/src/${file}`);
   assert.deepEqual(outsideScope(paths), paths.sort());

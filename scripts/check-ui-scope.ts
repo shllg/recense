@@ -46,8 +46,15 @@ const contentBoundaries = new Set([
   "components/reading/screenshots.ts",
   "components/reading/thread-marks.test.tsx",
   "components/reading/writeup.test.tsx",
+  "components/review/ReviewCodeSheet.tsx",
+  "components/review/ReviewDialogs.tsx",
+  "components/review/ReviewDiffPane.tsx",
   "components/review/ReviewHeader.test.tsx",
   "components/review/ReviewHeader.tsx",
+  "components/review/ReviewPageHeader.tsx",
+  "components/review/ReviewReading.tsx",
+  "components/review/ReviewReadingPane.tsx",
+  "components/review/ReviewSendBar.tsx",
   "components/threads/threads.test.tsx",
 ].map((path) => `apps/web/src/${path}`));
 
