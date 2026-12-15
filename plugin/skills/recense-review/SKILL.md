@@ -276,10 +276,10 @@ When the work has a pull request, fixes an issue or opened one, add each URL to 
 short label such as `PR #42`. Use only URLs you have seen; never guess one. The review header
 shows them. When recense knows the repository's web address (see `repoUrl` in the manifest
 reference), `#123` in the writeup and in comments links to that issue.
-For github.com, and for another host only when gh holds a credential for it, also write
-`issueRefs` so the reviewer sees each title on hover; for any other host leave them out. Check
-the host before any lookup, as `issueRefs` in the manifest reference says, so a host other than
-github.com gets no credential but the one gh stores for it.
+For github.com, and for another host only when gh stores a credential for it (a token in the
+environment does not count), also write `issueRefs` so the reviewer sees each title on hover; for
+any other host leave them out. Check the host before any lookup, as `issueRefs` in the manifest
+reference says, so a host other than github.com gets no credential but the one gh stores for it.
 A doc's `source` must be inside the repository's worktree or inside a folder the user listed in
 `docRoots` in recense's global configuration.
 When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never run `recense config` or edit recense's configuration yourself.

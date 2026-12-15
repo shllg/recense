@@ -842,7 +842,7 @@ test("the writing reference asks for a captioned recording of a changed flow, wi
   );
 });
 
-test("the review skill looks up issue titles only on github.com or a host gh holds a credential for", () => {
+test("the review skill looks up issue titles only on github.com or a host gh stores a credential for", () => {
   const manifest = read("plugin/skills/recense-review/references/manifest.md").replace(/\s+/g, " ");
   const bullet = manifest.split("- `issueRefs` is optional")[1]?.split("- `intentReview`")[0] ?? "";
   const prefix = "env -u GH_HOST -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN";
@@ -865,7 +865,10 @@ test("the review skill looks up issue titles only on github.com or a host gh hol
   expect(bullet).not.toContain("works only on a GitHub host");
   expect(bullet).not.toContain("signed in to exactly that host");
   const skill = read("plugin/skills/recense-review/SKILL.md").replace(/\s+/g, " ");
-  expect(skill).toContain("for another host only when gh holds a credential for it");
+  expect(skill).toContain(
+    "for another host only when gh stores a credential for it (a token in the environment does not count)",
+  );
+  expect(skill).not.toContain("gh holds a credential");
   expect(skill).toContain("so a host other than github.com gets no credential but the one gh stores for it");
   expect(skill).not.toContain("the one the user gave gh for exactly that host");
 });
