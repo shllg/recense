@@ -2,7 +2,6 @@ import {
   type DiagramJob,
   type DocHeading,
   type DocNavigation,
-  FrameToParent,
   type HtmlDocChanges,
   type HtmlPosition,
   type HtmlSpanTarget,
@@ -33,6 +32,7 @@ import { Lightbox } from "./Lightbox.tsx";
 import { visibleReadingArea } from "./reader-thread-ranges.ts";
 import type { LightboxSubject } from "./screenshots.ts";
 import { ThreadPopover } from "./ThreadPopover.tsx";
+import { useFrameMessages } from "./use-frame-messages.ts";
 import { useHtmlThreads } from "./use-html-threads.ts";
 
 export type HtmlNavigation = { threadId: string; intent: unknown; openCard?: boolean };
@@ -312,34 +312,41 @@ export function HtmlDocFrame({
     setReady(0);
     dismiss();
   }, [dismiss, closeThread]);
-  useEffect(() => {
-    const receive = (event: MessageEvent) => {
-      if (gone.current || !frame.current?.contentWindow || event.source !== frame.current.contentWindow) return;
-      const parsed = FrameToParent.safeParse(event.data);
-      if (!parsed.success) return;
-      if (parsed.data.type === "recense:ready") {
-        if (readyNow.current) {
-          markAway();
-          return;
-        }
+  function canOffer(action: "propose" | "comment") {
+    if (readOnly) return false;
+    if (action === "propose" && focusEndsCommentOffer(document.activeElement)) {
+      retireSelection();
+      return false;
+    }
+    return !(composerOpen || (composing && commentsOpen));
+  }
+  useFrameMessages(
+    frame,
+    { gone, readyNow },
+    {
+      ready() {
         readyNow.current = true;
         setReady((value) => value + 1);
-      } else if (parsed.data.type === "recense:jumped") {
+      },
+      away: markAway,
+      navigate(message) {
+        if (openId) closeThread();
+        onNavigate?.(message);
+      },
+      jumped(found) {
         const pending = awaitingJump.current;
-        if (!readyNow.current || !pending) return;
+        if (!pending) return;
         awaitingJump.current = undefined;
-        if (pending === passage && sentJump.current === passage) pending.onResult(parsed.data.found);
+        if (pending === passage && sentJump.current === passage) pending.onResult(found);
         postJump();
-      } else if (parsed.data.type === "recense:issue") {
-        if (readyNow.current && checkedRepoUrl)
-          window.open(
-            String(new URL(`${checkedRepoUrl}/issues/${parsed.data.number}`)),
-            "_blank",
-            "noopener,noreferrer",
-          );
-      } else if (parsed.data.type === "recense:position") {
-        if (!readyNow.current || (parsed.data.heading !== null && !headings[parsed.data.heading])) return;
-        const position = { heading: parsed.data.heading, fraction: parsed.data.fraction };
+      },
+      issue(number) {
+        if (checkedRepoUrl)
+          window.open(String(new URL(`${checkedRepoUrl}/issues/${number}`)), "_blank", "noopener,noreferrer");
+      },
+      position(message) {
+        if (message.heading !== null && !headings[message.heading]) return;
+        const position = { heading: message.heading, fraction: message.fraction };
         onPosition?.(position);
         if (reading && !readOnly) {
           const anchor =
@@ -347,15 +354,14 @@ export function HtmlDocFrame({
           reading.entry.positions.set(reading.key, anchor);
           saveReadingPosition(reading.key, anchor);
         }
-      } else if (parsed.data.type === "recense:diagrams") {
-        if (readyNow.current) setDiagramJob(parsed.data);
-      } else if (parsed.data.type === "recense:image") {
-        if (!readyNow.current) return;
+      },
+      diagrams: setDiagramJob,
+      image(message) {
         const allowed = new Set(images);
-        const clicked = parsed.data.images[parsed.data.index];
+        const clicked = message.images[message.index];
         const prefix = /^\/content\/[A-Za-z0-9_-]+\//.exec(contentUrl)?.[0];
         if (!clicked || !allowed.has(clicked.path) || !prefix) return;
-        const kept = parsed.data.images.filter((image) => allowed.has(image.path));
+        const kept = message.images.filter((image) => allowed.has(image.path));
         setGallery({
           items: kept.map(({ path, caption }) => ({
             kind: "image",
@@ -364,40 +370,32 @@ export function HtmlDocFrame({
           })),
           index: kept.indexOf(clicked),
         });
-      } else if (parsed.data.type === "recense:navigate") {
-        if (openId) closeThread();
-        onNavigate?.(parsed.data);
-      } else if (!readyNow.current) return;
-      else if (parsed.data.type === "recense:thread-click") {
-        if (parsed.data.threadId === null) closeThread();
-        else open(parsed.data.threadId, false);
-      } else if (parsed.data.type === "recense:thread-rect") reportRect(parsed.data.threadId, parsed.data.rect);
-      else if (parsed.data.type === "recense:deselect") dismiss("selection");
-      else if (parsed.data.type === "recense:unpick") dismiss("pick");
-      else if (!readOnly) {
-        if (parsed.data.type !== "recense:comment" && focusEndsCommentOffer(document.activeElement)) {
-          retireSelection();
-          return;
-        }
-        if (composerOpen || (composing && commentsOpen)) return;
-        if (parsed.data.type === "recense:comment") {
-          currentOffer()?.comment?.();
-          return;
-        }
-        if (parsed.data.type === "recense:ambiguous") {
-          propose({
-            kind: "selection",
-            quote: "",
-            error: "This text appears more than once. Select a longer passage.",
-            cancel: retireSelection,
-            returnFocus: () => root.current,
-          });
-          return;
-        }
-        const { quote, prefix, suffix } = parsed.data;
+      },
+      threadClick(threadId) {
+        if (threadId === null) closeThread();
+        else open(threadId, false);
+      },
+      threadRect: reportRect,
+      deselect: () => dismiss("selection"),
+      unpick: () => dismiss("pick"),
+      comment() {
+        if (canOffer("comment")) currentOffer()?.comment?.();
+      },
+      ambiguous() {
+        if (!canOffer("propose")) return;
+        propose({
+          kind: "selection",
+          quote: "",
+          error: "This text appears more than once. Select a longer passage.",
+          cancel: retireSelection,
+          returnFocus: () => root.current,
+        });
+      },
+      span(kind, { quote, prefix, suffix }) {
+        if (!canOffer("propose")) return;
         const target: HtmlSpanTarget = { kind: "html-span", path, quote, prefix, suffix };
         propose({
-          kind: parsed.data.type === "recense:pick" ? "pick" : "selection",
+          kind,
           quote,
           link: { reviewId, revision, spot: target },
           cancel: retireSelection,
@@ -409,38 +407,9 @@ export function HtmlDocFrame({
           },
           returnFocus: () => root.current,
         });
-      }
-    };
-    window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
-  }, [
-    readOnly,
-    path,
-    contentUrl,
-    checkedRepoUrl,
-    closeThread,
-    open,
-    openId,
-    reportRect,
-    passage,
-    postJump,
-    images,
-    composing,
-    commentsOpen,
-    composerOpen,
-    onNavigate,
-    headings,
-    reading,
-    onPosition,
-    markAway,
-    currentOffer,
-    propose,
-    dismiss,
-    retireSelection,
-    reviewId,
-    revision,
-    onCommentsOpenChange,
-  ]);
+      },
+    },
+  );
   useEffect(() => {
     if (!ready) return;
     if (width !== undefined && prose !== undefined && code !== undefined)
