@@ -576,6 +576,59 @@ test("hostile glossary forms stay text and definitions use sanitized blocks", as
   expect(prose).not.toContain("<script");
 });
 
+test("marks first glossary uses in sanitized overview and topic Why prose", async () => {
+  const source = 'graph TD\nA[budget] --> B\nclick A callback "retry"';
+  const prose = [
+    `\`\`\`mermaid\n${source}\n\`\`\``,
+    '<div onclick="bad()" class="raw">budget inside raw HTML</div>',
+    'budget <script>bad() /* retry */</script> and <img src=x onerror=alert(1) alt="budget"> budget.',
+    'budget <svg onload="bad()"><text>budget</text></svg> budget.',
+    'budget <span class="recense-term" data-recense-term="0">x</span> budget.',
+    "budget [retry](javascript:bad()) attempt, then retry.",
+  ].join("\n\n");
+  const rendered = await renderWriteup(
+    {
+      ...writeup,
+      overview: prose,
+      topics: { search: { why: prose } },
+      glossary: [
+        { term: "budget", aliases: ["x"], definition: "The allowed cost." },
+        { term: "retry", aliases: ["attempt"], definition: "Another try." },
+      ],
+    },
+    topics,
+  );
+  for (const key of ["overview", "t-search-why"]) {
+    const blocks = rendered.sections.find((section) => section.key === key)?.blocks ?? [];
+    const markIndexes: number[] = [];
+    for (const block of blocks) {
+      expect(block.html).not.toMatch(
+        /<(script|style|iframe|object|embed|form|svg)|\s(on\w+|style)=|javascript:|data:|vbscript:/i,
+      );
+      visitElements(fromHtml(block.html, { fragment: true }), (element) => {
+        expect(["script", "svg"]).not.toContain(element.tagName);
+        expect(Object.keys(element.properties)).not.toEqual(
+          expect.arrayContaining([expect.stringMatching(/^(on|style$)/i)]),
+        );
+        expect(element.properties.href ?? "").not.toMatch(/^javascript:/i);
+        if (element.properties.dataRecenseTerm === undefined) return;
+        expect(element.tagName).toBe("span");
+        expect(element.properties.className).toEqual(["recense-term"]);
+        expect(element.children).toMatchObject([{ type: "text" }]);
+        markIndexes.push(Number(element.properties.dataRecenseTerm));
+      });
+    }
+    expect(markIndexes).toEqual([0, 1]);
+    expect(blocks.filter((block) => block.kind === "diagram")).toMatchObject([{ html: "", source, text: source }]);
+    const html = blocks.map((block) => block.html).join("");
+    expect(html).toContain(
+      '<div class="user-content-raw"><span class="recense-term" data-recense-term="0">budget</span> inside raw HTML</div>',
+    );
+    expect(html).toContain('<span class="user-content-recense-term">x</span>');
+    expect(html).toContain('<a>retry</a> <span class="recense-term" data-recense-term="1">attempt</span>');
+  }
+});
+
 test("plain glossary definitions truncate within the character limit", async () => {
   const rendered = await renderWriteup(
     { overview: "", tldr: "", decisions: "", topics: {}, glossary: [{ term: "Budget", definition: "x".repeat(2100) }] },
