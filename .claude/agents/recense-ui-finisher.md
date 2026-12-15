@@ -60,7 +60,8 @@ state. Record nothing for a change with no visible behaviour. "Recordings" in
   where `<flow>` uses only lowercase letters, digits and `-`. Walk the flow once, in real time,
   and give each step time on screen so a reviewer can follow it. Then call `screencast_stop`.
   Never trim, pause, cut or speed up a recording.
-- Keep to one flow per recording, under 90 seconds, and at most three recordings.
+- Keep to one flow per recording. Aim for under 90 seconds, and go past 3 minutes only with the
+  reason in the caption. Make up to three recordings, more only with the reason in your report.
 - Record at 1600 by 1000, or at 390 by 844 when the change is for phones only.
 - You cannot watch the video. Take a screenshot or a snapshot at each moment your caption names.
 - Record only the sealed demo's synthetic data.

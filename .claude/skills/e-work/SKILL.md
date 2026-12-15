@@ -155,15 +155,29 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      verification from reading entries the pass left there.
    - Stage the finish and run the check once more right before the commit. Continue only at exit 0.
      Commit the finish separately, then remove the temp folder.
-   - Recordings: the finisher saves them in `.wt/ui/` and returns each path with a caption. Take
-     only names that match `[a-z0-9-]+.mp4`. After the finish commit, and never while a finisher
-     pass is open (from its snapshot to its last check), convert each into `.wt/review-media/`:
-     `ffmpeg -v error -y -i .wt/ui/<flow>.mp4 -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv,format=yuv420p' -c:v libx264 -movflags +faststart .wt/review-media/<flow>.mp4`.
-     Without ffmpeg, copy the file and add to `notChecked` that some phones may not play it. At the
-     hand-off, give the `recense-review` subagent each file and its caption to list under `media`,
-     up to three per revision, as "Recordings" in its writing reference says. When a later commit
-     changes what a recording shows, record again in a finisher pass, or leave the recording out
-     and say why under `notChecked`.
+   - Recordings: when the finisher returned recordings, convert them once the pass's last check
+     exited 0, after the finish commit when the pass made edits, and never while a finisher pass
+     is open (from its snapshot to its last check). The finisher saves them in `.wt/ui/` and
+     returns each path with a caption. Take only a name that matches `^[a-z0-9-]+\.mp4$` in full.
+     For each `<flow>`, run from the worktree root:
+
+     ```sh
+     mkdir -p -m 700 .wt/review-media && test ! -h .wt/review-media &&
+       test -f .wt/ui/<flow>.mp4 && test ! -h .wt/ui/<flow>.mp4 &&
+       rm -f .wt/review-media/<flow>.mp4 .wt/review-media/<flow>.txt &&
+       ffmpeg -v error -n -f mov -i .wt/ui/<flow>.mp4 -c:v libx264 -movflags +faststart \
+         -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv,format=yuv420p' .wt/review-media/<flow>.mp4
+     ```
+
+     `-f mov` reads the input only as MP4. When `command -v ffmpeg` prints nothing, end the chain
+     with `cp .wt/ui/<flow>.mp4 .wt/review-media/<flow>.mp4` in place of the ffmpeg command, and
+     add to `notChecked` that some phones may not play it. If a `test` fails, run
+     `<main>/bin/wt notify blocked` and report it. If ffmpeg fails, leave the recording out and say
+     why under `notChecked`. Then write the caption to `.wt/review-media/<flow>.txt` with the Write
+     tool. Keep up to three recordings, more only with the reason in the writeup. When a later
+     commit changes what a recording shows, record again in a finisher pass, or remove both files
+     and say why under `notChecked`. The hand-off lists them, as `/e-pr-finalize` and
+     `/e-merge-local` say.
 3. Run `pnpm gate --quick`. Fix failures at the root cause. Headless browser checks run Chromium
    directly (`chromium --headless=new …`).
    Before each review round, with the change committed and `pnpm gate --quick` green at that

@@ -58,11 +58,13 @@ local `main` as one signed commit. The owner pushes `main` later.
    Keep `<folder>` in this session for steps 2 to 4; never write it to a file. A session that no
    longer knows it starts again at step 2 with a new folder: step 4.3 checks the saved results in
    every folder under `<main>/.wt/reviews/<worktree>`.
-2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target `main`,
-   with `head` set to the full commit hash from step 1 and `base` the merge-base with `main`. Tell it
-   to use `<folder>` as the review folder, in place of a new temporary one. It returns the review
-   id, the revision, the URL, the literal review folder, the directory it published from and the
-   wait command.
+2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target
+   `main`, with `head` set to the full commit hash from step 1 and `base` the merge-base with
+   `main`. Tell it to use `<folder>` as the review folder, in place of a new temporary one.
+   Give it each recording in `.wt/review-media/` with the caption in the `.txt` file of the same
+   name, to list under `media` and show in the writeup, as `/e-work` step 2 says.
+   It returns the review id, the revision, the URL, the literal review folder, the directory it
+   published from and the wait command.
 3. The subagent set `decisions` to `null`. When this session holds the owner's request first-hand,
    write `decisions` and `needsYou` into `review.json` in that folder as `/e-pr-finalize` step 8.4
    says, then run the republish command from the directory it named. Otherwise leave it `null`.

@@ -58,7 +58,10 @@ const agents = new Map(
   readdirSync(directory)
     .filter((name) => name.endsWith(".md"))
     .sort()
-    .map((name) => [path.basename(name, ".md"), frontmatter(readFileSync(path.join(directory, name), "utf8"))]),
+    .map((name) => [
+      path.basename(name, ".md"),
+      frontmatter(readFileSync(path.join(directory, name), "utf8")),
+    ]),
 );
 
 test("every agent file pins a model", () => {
@@ -119,15 +122,14 @@ test("the review manager removes a finding only on a false positive", () => {
 });
 
 test("a measured UI or UX problem is at least a defect", () => {
-  const rounds = readFileSync(path.join(root, ".claude", "rules", "review-rounds.md"), "utf8").replace(
-    /\s+/g,
-    " ",
-  );
+  const rounds = readFileSync(path.join(root, ".claude", "rules", "review-rounds.md"), "utf8")
+    .replace(/\s+/g, " ");
   const manager = readFileSync(path.join(directory, "recense-review-manager.md"), "utf8").replace(
     /\s+/g,
     " ",
   );
-  const react = readFileSync(path.join(directory, "recense-react-reviewer.md"), "utf8").replace(/\s+/g, " ");
+  const react = readFileSync(path.join(directory, "recense-react-reviewer.md"), "utf8")
+    .replace(/\s+/g, " ");
   assert.ok(rounds.includes("a UI or UX problem the reviewer shows with measured evidence"));
   assert.ok(manager.includes("is at least a defect when its reviewer justifies it with"));
   assert.ok(
@@ -240,18 +242,25 @@ test("the finisher records into .wt/ui and the worker converts after the finish 
     "Never record pairing or the link.",
     "call `screencast_stop` if a recording runs, stop every background command you started",
     "Never trim, pause, cut or speed up a recording.",
+    "Aim for under 90 seconds, and go past 3 minutes only with the reason in the caption.",
   ]) assert.ok(finisher.includes(phrase), phrase);
+  assert.ok(!finisher.includes("under 90 seconds, and at most three recordings"));
 
-  const work = readFileSync(path.join(root, ".claude", "skills", "e-work", "SKILL.md"), "utf8")
-    .replace(/\s+/g, " ");
+  const skill = (name: string) =>
+    readFileSync(path.join(root, ".claude", "skills", name, "SKILL.md"), "utf8")
+      .replace(/\s+/g, " ");
+  const work = skill("e-work");
   const steps = [
     "Commit the finish separately, then remove the temp folder",
-    "Take only names that match `[a-z0-9-]+.mp4`",
-    "After the finish commit, and never while a finisher pass is open (from its snapshot " +
-      "to its last check), convert each into `.wt/review-media/`",
-    "ffmpeg -v error -y -i .wt/ui/<flow>.mp4",
-    "-c:v libx264 -movflags +faststart .wt/review-media/<flow>.mp4",
-    "give the `recense-review` subagent each file and its caption to list under `media`",
+    "convert them once the pass's last check exited 0, after the finish commit when the pass " +
+      "made edits, and never while a finisher pass is open (from its snapshot to its last check)",
+    "Take only a name that matches `^[a-z0-9-]+\\.mp4$` in full",
+    "mkdir -p -m 700 .wt/review-media && test ! -h .wt/review-media &&",
+    "test -f .wt/ui/<flow>.mp4 && test ! -h .wt/ui/<flow>.mp4 &&",
+    "rm -f .wt/review-media/<flow>.mp4 .wt/review-media/<flow>.txt &&",
+    "ffmpeg -v error -n -f mov -i .wt/ui/<flow>.mp4",
+    "If a `test` fails, run `<main>/bin/wt notify blocked`",
+    "write the caption to `.wt/review-media/<flow>.txt` with the Write tool",
   ];
   let index = -1;
   for (const step of steps) {
@@ -259,6 +268,15 @@ test("the finisher records into .wt/ui and the worker converts after the finish 
     assert.notEqual(index, -1, step);
   }
 
+  assert.ok(!work.includes("-y -i"));
+  const handoff = "Give it each recording in `.wt/review-media/` with the caption in " +
+    "the `.txt` file of the same name, to list under `media`";
+  for (const name of ["e-pr-finalize", "e-merge-local"]) {
+    assert.ok(skill(name).includes(handoff), name);
+  }
+
   const instructions = readFileSync(path.join(root, "AGENTS.md"), "utf8").replace(/\s+/g, " ");
-  assert.ok(instructions.includes("It records changed flows into `.wt/ui/`, recense's recording setup."));
+  assert.ok(
+    instructions.includes("It records changed flows into `.wt/ui/`, recense's recording setup."),
+  );
 });
