@@ -91,8 +91,8 @@ is the owner's step, never this skill's.
 
 Read `mergeable` and the merge state. On `CONFLICTING` or `DIRTY`, run `/e-rebase`. A PR that is only
 `BEHIND` is left alone: `/e-pr-merge` rebases it under its own rule. main does not require branches
-to be up to date before merging, so GitHub never reports `BEHIND` here, and a PR that is behind main
-is not rebased. During an open recense review, a rebase waits (see step 8).
+to be up to date before merging, so GitHub never reports `BEHIND` here: being behind main alone is
+no reason to rebase. During an open recense review, a rebase waits (see step 8).
 
 ## 3. Title and body
 
