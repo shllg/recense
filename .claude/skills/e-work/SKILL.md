@@ -122,7 +122,7 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      ```
 
    - Dispatch `recense-ui-finisher` (`model: "sonnet"`) with the task file, the base and the build
-     commit. Give it a clean tree and a built app.
+     commit. Give it a clean tree and a built app. Name the changed flows it should record, if any.
    - When it returns, run the check. For every check, make a new file with
      `mktemp --suffix=.mts <temp>/check-XXXXXXXX`. Use its printed path for `<fresh>`. Extract
      the checker again and run it from the worktree root with the literal digest from the snapshot.
@@ -155,6 +155,15 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      verification from reading entries the pass left there.
    - Stage the finish and run the check once more right before the commit. Continue only at exit 0.
      Commit the finish separately, then remove the temp folder.
+   - Recordings: the finisher saves them in `.wt/ui/` and returns each path with a caption. Take
+     only names that match `[a-z0-9-]+.mp4`. After the finish commit, and never while a finisher
+     pass is open (from its snapshot to its last check), convert each into `.wt/review-media/`:
+     `ffmpeg -v error -y -i .wt/ui/<flow>.mp4 -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv,format=yuv420p' -c:v libx264 -movflags +faststart .wt/review-media/<flow>.mp4`.
+     Without ffmpeg, copy the file and add to `notChecked` that some phones may not play it. At the
+     hand-off, give the `recense-review` subagent each file and its caption to list under `media`,
+     up to three per revision, as "Recordings" in its writing reference says. When a later commit
+     changes what a recording shows, record again in a finisher pass, or leave the recording out
+     and say why under `notChecked`.
 3. Run `pnpm gate --quick`. Fix failures at the root cause. Headless browser checks run Chromium
    directly (`chromium --headless=new …`).
    Before each review round, with the change committed and `pnpm gate --quick` green at that

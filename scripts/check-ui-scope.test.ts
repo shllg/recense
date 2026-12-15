@@ -195,6 +195,8 @@ test("the snapshot detects ignored edits, additions and removals without followi
   write("apps/web/src/.tsbuild/new", "new");
   write("node_modules/.vitest-cache/new", "new");
   write("node_modules/.vitest-cache-extra/new", "new");
+  write(".wt/ui/flow.mp4", "new");
+  write(".wt/review-media/flow.mp4", "new");
   const nested = "apps/web/src/components/node_modules/new";
   for (const path of [...skipped, ...installed, ...hashed, ".wt/changed", ".wt/new", "link-target",
     nested]) write(path, "changed");
@@ -208,7 +210,8 @@ test("the snapshot detects ignored edits, additions and removals without followi
   assert.deepEqual(checked.stdout.trimEnd().split("\n").sort(), [
     ...[...installed, ...hashed, ".wt/changed", "changed-link", "link-target"]
       .map((path) => "ignored changed: " + path),
-    "ignored new: .wt/new", "ignored new: apps/web/src/.tsbuild/new", "ignored new: " + nested,
+    "ignored new: .wt/new", "ignored new: .wt/review-media/flow.mp4",
+    "ignored new: apps/web/src/.tsbuild/new", "ignored new: " + nested,
     "ignored new: node_modules/.vitest-cache-extra/new", "ignored removed: removed",
   ].sort());
   writeFileSync(snapshot, original + "\n");

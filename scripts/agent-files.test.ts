@@ -229,3 +229,36 @@ test("the manager tags fixes and the finisher uses the checked stop and screensh
   assert.match(finisher, /run `node scripts\/ui-demo.ts stop`, including when a check fails/);
   assert.doesNotMatch(finisher, /\bkill\b/);
 });
+
+test("the finisher records into .wt/ui and the worker converts after the finish commit", () => {
+  const finisher = readFileSync(path.join(directory, "recense-ui-finisher.md"), "utf8")
+    .replace(/\s+/g, " ");
+  for (const phrase of [
+    "This browser is recense's recording setup.",
+    "call `screencast_start` with `filePath` set to `.wt/ui/<flow>.mp4`",
+    "Then call `screencast_stop`.",
+    "Never record pairing or the link.",
+    "call `screencast_stop` if a recording runs, stop every background command you started",
+    "Never trim, pause, cut or speed up a recording.",
+  ]) assert.ok(finisher.includes(phrase), phrase);
+
+  const work = readFileSync(path.join(root, ".claude", "skills", "e-work", "SKILL.md"), "utf8")
+    .replace(/\s+/g, " ");
+  const steps = [
+    "Commit the finish separately, then remove the temp folder",
+    "Take only names that match `[a-z0-9-]+.mp4`",
+    "After the finish commit, and never while a finisher pass is open (from its snapshot " +
+      "to its last check), convert each into `.wt/review-media/`",
+    "ffmpeg -v error -y -i .wt/ui/<flow>.mp4",
+    "-c:v libx264 -movflags +faststart .wt/review-media/<flow>.mp4",
+    "give the `recense-review` subagent each file and its caption to list under `media`",
+  ];
+  let index = -1;
+  for (const step of steps) {
+    index = work.indexOf(step, index + 1);
+    assert.notEqual(index, -1, step);
+  }
+
+  const instructions = readFileSync(path.join(root, "AGENTS.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(instructions.includes("It records changed flows into `.wt/ui/`, recense's recording setup."));
+});
