@@ -12,12 +12,15 @@ import {
   FRAME_THEME_MODES,
   FRAME_UUID,
   FRAME_FIELDS as fields,
+  ISSUE_REFS,
+  ISSUE_STATES,
   isDiagramSvg,
   isFilePath,
   isFrameHint,
   isFrameRecord,
   isFrameShortcut,
   isFrameThemeRecord,
+  isPlainIssueTitle,
   isRepoUrl,
   isThemeColor,
   PROSE_SIZES,
@@ -85,6 +88,24 @@ function commentKey(value: unknown) {
     isFrameShortcut(value.key, value.mod, value.altKey, value.shiftKey)
   );
 }
+function validIssues(value: unknown) {
+  if (!Array.isArray(value) || value.length > ISSUE_REFS.perRevision) return false;
+  const seen = new Set<number>();
+  for (const entry of value) {
+    if (
+      !isFrameRecord(entry) ||
+      !exact(entry, fields.issueRef) ||
+      !integer(entry.number, 1, ISSUE_REFS.maxNumber) ||
+      seen.has(entry.number) ||
+      !characters(entry.title, ISSUE_REFS.titleChars) ||
+      !isPlainIssueTitle(entry.title) ||
+      !oneOf(ISSUE_STATES, entry.state)
+    )
+      return false;
+    seen.add(entry.number);
+  }
+  return true;
+}
 function changed(data: Data) {
   if (
     !exact(data, fields.changed) ||
@@ -133,7 +154,11 @@ const checks = {
     Object.values(data.scales).every(isThemeColor) &&
     isFrameThemeRecord(data.tokens) &&
     Object.values(data.tokens).every((value) => isThemeColor(value) || oneOf(THEME_SCALE_STEPS, value)),
-  [toFrame.repo]: (data, Url) => exact(data, fields.repo) && typeof data.url === "string" && isRepoUrl(data.url, Url),
+  [toFrame.repo]: (data, Url) =>
+    exact(data, fields.repo) &&
+    typeof data.url === "string" &&
+    isRepoUrl(data.url, Url) &&
+    (data.issues === undefined || validIssues(data.issues)),
   [toFrame.docs]: (data) => exact(data, fields.docs) && array(data.paths, isFilePath),
   [toFrame.highlight]: (data) => exact(data, fields.highlight) && array(data.anchors, anchor),
   [toFrame.scroll]: (data) => exact(data, fields.scroll) && uuid(data.threadId),

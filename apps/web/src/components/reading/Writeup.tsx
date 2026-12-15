@@ -640,7 +640,7 @@ export function Writeup({
         />
       </div>
       <GlossaryTerms root={root} terms={writeup.terms} href={(blockId) => link(`block-${blockId}`)} />
-      <IssueCards root={root} meta={meta} />
+      <IssueCards root={root} repoUrl={meta?.repoUrl} refs={meta?.issueRefs} scope="blocks" />
     </>
   );
 }

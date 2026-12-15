@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { RepoUrl } from "@recense/contract";
-import { type Range, Window } from "happy-dom";
+import { type Element, type Range, Window } from "happy-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { HtmlRoot } from "../../../packages/core/src/render/blocks.ts";
 import { linkIssueRefs } from "../../../packages/core/src/render/issue-refs.ts";
@@ -11,6 +11,7 @@ const threadId = "00000000-0000-4000-8000-000000000001";
 const windows: Window[] = [];
 afterEach(async () => {
   await Promise.all(windows.splice(0).map((window) => window.happyDOM.close()));
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -64,6 +65,138 @@ function bridge(html: string) {
 }
 
 const repoUrl = "https://github.com/o/r";
+
+const issue = { number: 42, title: "Fix the gate timeout", state: "merged" };
+function issueCard(title = issue.title) {
+  const b = bridge("<body><p>See #42 and #43.</p></body>");
+  const { window } = b;
+  vi.useFakeTimers();
+  Object.assign(window, { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
+  const attach = vi.spyOn(window.Element.prototype, "attachShadow");
+  b.message({ type: "recense:repo", url: repoUrl, issues: [{ ...issue, title }] });
+  const known = required(window.document.querySelector("a"));
+  const unknown = required(window.document.querySelectorAll("a")[1]);
+  const dialog = () => required(attach.mock.results[0]?.value?.querySelector('[role="dialog"]'));
+  const click = (element: Element) => {
+    const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    element.dispatchEvent(event);
+    return event;
+  };
+  return { ...b, known, unknown, dialog, attach, click };
+}
+
+test.each(["<img src=x onerror=alert(1)>", "<script>alert(1)</script>", "javascript:alert(1)"])(
+  "hover draws the issue title as text in the closed card: %s",
+  (title) => {
+    const b = issueCard(title);
+    expect(b.known.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(b.known.getAttribute("aria-expanded")).toBe("false");
+    b.known.dispatchEvent(new b.window.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+    vi.advanceTimersByTime(499);
+    expect(b.attach).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(b.attach).toHaveBeenCalledWith({ mode: "closed" });
+    expect(b.known.getAttribute("aria-expanded")).toBe("true");
+    const dialog = b.dialog();
+    expect(dialog.querySelector("strong")?.textContent).toBe("#42");
+    expect(dialog.textContent).toContain("Merged");
+    expect(dialog.querySelector("p")?.getAttribute("dir")).toBe("auto");
+    expect(dialog.querySelector("p")?.textContent).toBe(title);
+    expect(dialog.querySelector("img, script, a")).toBeNull();
+    const button = required(dialog.querySelector("button"));
+    expect(button.textContent).toBe("View on github.com");
+    b.post.mockClear();
+    b.click(button);
+    expect(b.post.mock.calls).toEqual([[{ type: "recense:issue", number: 42 }, "*"]]);
+    expect(b.known.getAttribute("aria-expanded")).toBe("false");
+  },
+);
+
+test("focus opens the issue card and Escape dismisses it", () => {
+  const b = issueCard();
+  b.known.focus();
+  vi.advanceTimersByTime(500);
+  expect(b.dialog().querySelector("p")?.textContent).toBe(issue.title);
+  b.known.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(b.known.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a number without an entry has no card and a touch click still posts the number", () => {
+  const b = issueCard();
+  expect(b.unknown.hasAttribute("aria-haspopup")).toBe(false);
+  b.unknown.dispatchEvent(new b.window.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+  vi.advanceTimersByTime(500);
+  expect(b.attach).not.toHaveBeenCalled();
+  b.unknown.dispatchEvent(new b.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+  b.post.mockClear();
+  expect(b.click(b.unknown).defaultPrevented).toBe(true);
+  expect(b.attach).not.toHaveBeenCalled();
+  expect(b.post.mock.calls).toEqual([[{ type: "recense:issue", number: 43 }, "*"]]);
+});
+
+test("a touch tap on a titled link opens the card, while mouse and keyboard clicks post", () => {
+  const b = issueCard();
+  b.known.dispatchEvent(new b.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+  b.post.mockClear();
+  expect(b.click(b.known).defaultPrevented).toBe(true);
+  expect(b.known.getAttribute("aria-expanded")).toBe("true");
+  expect(b.post).not.toHaveBeenCalled();
+  b.known.dispatchEvent(new b.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+  expect(b.click(b.known).defaultPrevented).toBe(true);
+  expect(b.post.mock.calls).toEqual([[{ type: "recense:issue", number: 42 }, "*"]]);
+  b.known.dispatchEvent(new b.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+  b.known.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  b.post.mockClear();
+  b.click(b.known);
+  expect(b.post.mock.calls).toEqual([[{ type: "recense:issue", number: 42 }, "*"]]);
+});
+
+test("a click with an empty pointer type opens the card after a touch pointerdown", () => {
+  const b = issueCard();
+  b.known.dispatchEvent(new b.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+  const click = new b.window.PointerEvent("click", { bubbles: true, cancelable: true, pointerType: "" });
+  b.post.mockClear();
+  b.known.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(true);
+  expect(b.known.getAttribute("aria-expanded")).toBe("true");
+  expect(b.post).not.toHaveBeenCalled();
+});
+
+test.each(["mouse", "middle", "keyboard"])("a %s click on an open issue card's link posts and closes it", (input) => {
+  const b = issueCard();
+  b.known.focus();
+  vi.advanceTimersByTime(500);
+  expect(b.known.getAttribute("aria-expanded")).toBe("true");
+  if (input === "keyboard")
+    b.known.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  else b.known.dispatchEvent(new b.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+  b.post.mockClear();
+  if (input === "middle")
+    b.known.dispatchEvent(new b.window.MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  else b.click(b.known);
+  expect(b.post.mock.calls).toEqual([[{ type: "recense:issue", number: 42 }, "*"]]);
+  expect(b.known.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a touch click with selected issue text still posts the number", () => {
+  const b = issueCard();
+  const range = b.window.document.createRange();
+  range.selectNodeContents(b.known);
+  b.window.document.getSelection().addRange(range);
+  b.known.dispatchEvent(new b.window.PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+  b.post.mockClear();
+  expect(b.click(b.known).defaultPrevented).toBe(true);
+  expect(b.post.mock.calls).toEqual([[{ type: "recense:issue", number: 42 }, "*"]]);
+  expect(b.known.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("one invalid issue refuses the whole repo message and a later valid message can link", () => {
+  const b = bridge("<body><p>See #42.</p></body>");
+  b.message({ type: "recense:repo", url: repoUrl, issues: [issue, { ...issue, number: 43, extra: true }] });
+  expect(b.window.document.querySelector("a")).toBeNull();
+  b.message({ type: "recense:repo", url: repoUrl, issues: [issue] });
+  expect(b.window.document.querySelector("a")?.getAttribute("aria-haspopup")).toBe("dialog");
+});
 
 test.each([
   repoUrl,

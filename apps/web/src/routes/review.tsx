@@ -1,4 +1,4 @@
-import { itemKind, type ReviewView, reviewDownloadPath } from "@recense/contract";
+import { itemKind, RepoUrl, type ReviewView, reviewDownloadPath } from "@recense/contract";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
@@ -44,6 +44,7 @@ import { getHandoffNotice, useHasHandoffNotice } from "../lib/handoff-notices.ts
 import { keepItemsOrigin } from "../lib/item-query-url.ts";
 import { useInboxCollapsed, useLayout, usePaneMode } from "../lib/layout.ts";
 import { followReadingLink } from "../lib/reading-links.ts";
+import { ReviewIssues } from "../lib/review-issues.ts";
 import { leaveReviewSpot } from "../lib/review-link.ts";
 import { useDownloadTheme } from "../lib/theme.ts";
 import { TopicProgress, useTopicFoldDefaults } from "../lib/topic-folds.ts";
@@ -98,6 +99,12 @@ function LoadedReview({
   }, []);
   const [currentTopic, setCurrentTopic] = useState<string>();
   const revision = useViewedRevision(review.id, query.data);
+  const repoUrl = revision?.repoUrl;
+  const refs = revision?.issueRefs;
+  const issues = useMemo(() => {
+    const parsed = RepoUrl.safeParse(repoUrl);
+    return parsed.success && refs?.length ? { repoUrl: parsed.data, refs } : null;
+  }, [repoUrl, refs]);
   const viewedTopics = revision?.viewedTopics;
   const marks = useMemo(() => viewedTopics && new Map(viewedTopics.map((mark) => [mark.slug, mark])), [viewedTopics]);
   const topicProgress = useMemo(
@@ -314,7 +321,11 @@ function LoadedReview({
       </div>
     </DiffWorkersHold>
   );
-  return <TopicProgress value={topicProgress}>{page}</TopicProgress>;
+  return (
+    <TopicProgress value={topicProgress}>
+      <ReviewIssues value={issues}>{page}</ReviewIssues>
+    </TopicProgress>
+  );
 }
 
 function BackToInbox() {

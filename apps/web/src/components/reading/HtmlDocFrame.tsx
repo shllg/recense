@@ -5,6 +5,7 @@ import {
   type HtmlDocChanges,
   type HtmlPosition,
   type HtmlSpanTarget,
+  type IssueRef,
   type ParentToFrame,
   RepoUrl,
 } from "@recense/contract";
@@ -40,6 +41,7 @@ export function HtmlDocFrame({
   path,
   contentUrl,
   repoUrl,
+  issueRefs,
   images = [],
   look,
   colorScheme,
@@ -65,6 +67,7 @@ export function HtmlDocFrame({
   path: string;
   contentUrl: string;
   repoUrl?: string | null;
+  issueRefs?: IssueRef[];
   changes?: HtmlDocChanges;
   images?: readonly string[];
   look?: "recense" | "custom";
@@ -430,9 +433,9 @@ export function HtmlDocFrame({
   }, [ready, readOnly, commentBinding, post]);
   useEffect(() => {
     if (!ready || !readyNow.current || gone.current || repoSent.current || !checkedRepoUrl) return;
-    post({ type: "recense:repo", url: checkedRepoUrl });
+    post({ type: "recense:repo", url: checkedRepoUrl, ...(issueRefs?.length ? { issues: issueRefs } : {}) });
     repoSent.current = true;
-  }, [ready, checkedRepoUrl, post]);
+  }, [ready, checkedRepoUrl, issueRefs, post]);
   useEffect(() => {
     if (!ready || !readyNow.current || gone.current || !frame.current?.contentWindow) return;
     const message = { type: "recense:highlight", anchors: JSON.parse(anchors) } as const;

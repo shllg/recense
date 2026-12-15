@@ -1,10 +1,15 @@
-import { type IssueRef, RenderedWriteup } from "@recense/contract";
+import { type IssueRef, RenderedWriteup, type ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { renderCommentHtml, renderDoc } from "../../../../../packages/core/src/render/markdown.ts";
 import { renderWriteup } from "../../../../../packages/core/src/render/writeup.ts";
+import { ReviewIssues } from "../../lib/review-issues.ts";
+import { ThreadCard } from "../threads/ThreadCard.tsx";
+import { ThreadList } from "../threads/ThreadList.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
+import { DocView } from "./DocView.tsx";
 import { IssueCards } from "./IssueCards.tsx";
 import { Writeup } from "./Writeup.tsx";
 
@@ -233,7 +238,7 @@ function Fixture({ title = "Plain title", href }: { title?: string; href?: strin
       <a data-recense-issue="5" href={good}>
         #5 outside
       </a>
-      <IssueCards root={root} meta={{ repoUrl, issueRefs: [{ number: 5, title, state: "closed" }] }} />
+      <IssueCards root={root} repoUrl={repoUrl} refs={[{ number: 5, title, state: "closed" }]} scope="blocks" />
     </>
   );
 }
@@ -281,3 +286,99 @@ test("a writeup with glossary terms and issue refs shares one pair of document p
   expect(count(removed, "pointerover")).toBe(1);
   expect(count(removed, "pointerout")).toBe(1);
 });
+
+const markedIssue: IssueRef = {
+  number: 42,
+  title: "<img src=x onerror=alert(1)> <script>alert(1)</script> javascript:alert(1)",
+  state: "closed",
+};
+const body = "See #42 and #43.";
+const reader = { reviewId, revision: 2, changedBlocks: [] };
+
+function expectIssueCard() {
+  const unknown = screen.getByRole("link", { name: "#43" });
+  over(unknown);
+  advance(500);
+  expect(unknown.hasAttribute("aria-haspopup")).toBe(false);
+  expect(screen.queryByRole("dialog", { name: /^#42/ })).toBeNull();
+
+  const known = screen.getByRole("link", { name: "#42" });
+  over(known);
+  advance(500);
+  const card = screen.getByRole("dialog", { name: /^#42/ });
+  expect(known.getAttribute("aria-expanded")).toBe("true");
+  expect(card.textContent).toContain("#42 Closed");
+  expect(card.querySelector("p")?.getAttribute("dir")).toBe("auto");
+  expect(card.querySelector("p")?.textContent).toBe(markedIssue.title);
+  expect(card.querySelector("img, script")).toBeNull();
+  expect(within(card).getByRole("link", { name: "View on github.com" }).getAttribute("href")).toBe(
+    `${repoUrl}/issues/42`,
+  );
+}
+
+test("a Markdown doc shows the checked issue title as text", async () => {
+  const path = "guide.md";
+  const doc = { kind: "markdown" as const, path, blocks: await renderDoc(body, path, repoUrl) };
+  vi.useFakeTimers();
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <DocView
+          {...reader}
+          threads={[]}
+          docs={[doc]}
+          openDoc={doc}
+          repoUrl={repoUrl}
+          issueRefs={[markedIssue]}
+          search={{ tab: "docs", doc: path }}
+          targeted={false}
+          onOpenDoc={() => {}}
+        />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  expectIssueCard();
+});
+
+test.each(["reading", "Comments tab"] as const)(
+  "%s shows comment issue cards from the review context",
+  async (surface) => {
+    const target = { kind: "review" } as const;
+    const html = await renderCommentHtml(body, repoUrl);
+    const thread: ThreadView = {
+      id: reviewId,
+      target,
+      state: "open",
+      createdOn: 2,
+      placement: { status: "placed", location: target },
+      comments: [{ id: reviewId, author: "user", body, html, sent: true, sentOn: 2 }],
+    };
+    vi.useFakeTimers();
+    const content =
+      surface === "reading" ? (
+        <div role="dialog" aria-label="Comment thread">
+          <ThreadCard {...reader} thread={thread} />
+        </div>
+      ) : (
+        <ThreadList {...reader} threads={[thread]} onResume={() => {}} />
+      );
+    const wrap = (issues: { repoUrl: string; refs: IssueRef[] } | null) => (
+      <QueryClientProvider client={client}>
+        <ReviewIssues value={issues}>{content}</ReviewIssues>
+      </QueryClientProvider>
+    );
+    const view = render(wrap(null));
+    const known = screen.getByRole("link", { name: "#42" });
+    over(known);
+    advance(500);
+    expect(known.hasAttribute("aria-haspopup")).toBe(false);
+    expect(screen.queryByRole("dialog", { name: /^#42/ })).toBeNull();
+
+    view.rerender(wrap({ repoUrl, refs: [markedIssue] }));
+    expectIssueCard();
+    if (surface === "reading") {
+      const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+      expect(within(dialog).getByRole("link", { name: "View on github.com" })).toBeTruthy();
+    }
+  },
+);

@@ -32,12 +32,14 @@ import { DashOutline } from "./DashOutline.tsx";
 import { DocContents, useCurrentHeading } from "./DocContents.tsx";
 import { GlossaryTerms } from "./GlossaryTerms.tsx";
 import { HtmlDocFrame, type HtmlNavigation } from "./HtmlDocFrame.tsx";
+import { IssueCards } from "./IssueCards.tsx";
 import { ReadingMenu } from "./ReadingMenu.tsx";
 import { SourceView } from "./SourceView.tsx";
 
 export function DocView({
   docs,
   repoUrl,
+  issueRefs,
   openDoc,
   search,
   targeted,
@@ -59,6 +61,7 @@ export function DocView({
   visit?: unknown;
   docs: RevisionView["docs"];
   repoUrl?: string | null;
+  issueRefs?: RevisionView["issueRefs"];
   openDoc?: RevisionView["docs"][number];
   search: ReviewSearch;
   targeted: boolean;
@@ -184,6 +187,7 @@ export function DocView({
         path={openDoc.path}
         contentUrl={openDoc.contentUrl}
         repoUrl={repoUrl}
+        issueRefs={issueRefs}
         changes={openDoc.changes}
         look={openDoc.look}
         colorScheme={openDoc.colorScheme}
@@ -412,7 +416,10 @@ export function DocView({
       </div>
       {/* After the body, so its ref is set when the card's layout effect reads it. */}
       {openDoc.kind === "markdown" && (
-        <GlossaryTerms root={body} terms={openDoc.terms} href={(blockId) => blockHref(openDoc.path, blockId)} />
+        <>
+          <GlossaryTerms root={body} terms={openDoc.terms} href={(blockId) => blockHref(openDoc.path, blockId)} />
+          <IssueCards root={body} repoUrl={repoUrl} refs={issueRefs} scope="blocks" />
+        </>
       )}
     </div>
   );

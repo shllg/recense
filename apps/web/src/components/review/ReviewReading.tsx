@@ -129,6 +129,7 @@ export function ReviewReading({
         docs={revision.docs}
         openDoc={openDoc}
         repoUrl={revision.repoUrl}
+        issueRefs={revision.issueRefs}
         search={search}
         targeted={targeted}
         onHeading={onHeading}

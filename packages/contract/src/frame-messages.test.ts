@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
+import { ParentToFrame } from "./frame-messages.ts";
 import { LIMITS } from "./limits.ts";
 import { FilePath } from "./review.ts";
 import { FRAME_THEME_MODES, FRAME_UUID, isFilePath, isThemeColor } from "./rules.ts";
@@ -32,4 +33,37 @@ test("ThemeColor preserves its format and length errors", () => {
 
 test("the frame accepts every theme base", () => {
   expect(FRAME_THEME_MODES).toEqual(ThemeBase.options);
+});
+
+const repo = { type: "recense:repo", url: "https://example.org/o/r" };
+const issue = { number: 42, title: "Fix the gate timeout", state: "open" };
+
+test("a repo message accepts a URL alone or with a list of issue refs", () => {
+  for (const message of [repo, { ...repo, issues: [] }, { ...repo, issues: [issue] }])
+    expect(ParentToFrame.parse(message)).toEqual(message);
+});
+
+test.each([
+  [256, true],
+  [257, false],
+] as const)("a repo issue title with %i astral code points has validity %s", (length, accepted) => {
+  const issues = [{ ...issue, title: "🌱".repeat(length) }];
+  expect(ParentToFrame.safeParse({ ...repo, issues }).success).toBe(accepted);
+});
+
+test.each([
+  ["extra message key", { issues: [issue], extra: true }],
+  ["extra entry key", { issues: [{ ...issue, extra: true }] }],
+  ["unknown state", { issues: [{ ...issue, state: "draft" }] }],
+  ["number zero", { issues: [{ ...issue, number: 0 }] }],
+  ["eight-digit number", { issues: [{ ...issue, number: 10_000_000 }] }],
+  ["repeated number", { issues: [issue, issue] }],
+  ["65 entries", { issues: Array.from({ length: 65 }, (_, i) => ({ ...issue, number: i + 1 })) }],
+  ["non-array", { issues: issue }],
+  ["undefined", { issues: undefined }],
+  ...[" ", "x\ny", "x\u202ey", "x\u200by", "x\u3164y", "x\u2800y"].map(
+    (title, i) => [`invalid title ${i + 1}`, { issues: [{ ...issue, title }] }] as const,
+  ),
+] as const)("a repo message refuses %s", (_, fields) => {
+  expect(ParentToFrame.safeParse({ ...repo, ...fields }).success).toBe(false);
 });

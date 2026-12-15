@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DocHeading, FrameRect, HtmlDocPosition } from "./doc.ts";
-import { RepoUrl } from "./links.ts";
+import { IssueRef, issueRefsOf, RepoUrl } from "./links.ts";
 import { FilePath } from "./review.ts";
 import { PassageFingerprint } from "./review-link.ts";
 import {
@@ -135,6 +135,7 @@ const layout = z.strictObject({ type: z.literal(toFrame.layout), wide: z.boolean
 const highlightAnchor = span.extend({ threadId });
 const mark = HtmlDocChanges.shape.marks.element.strict();
 const frameMark = z.preprocess((value: z.input<typeof mark>) => (isFrameRecord(value) ? value : null), mark);
+const frameIssue = z.preprocess((value: IssueRef) => (isFrameRecord(value) ? value : null), IssueRef.strict());
 export const ParentToFrame = z.union([
   z.strictObject({ type: z.literal(toFrame.highlight), anchors: z.array(highlightAnchor) }),
   PassageFingerprint.extend({ type: z.literal(toFrame.jump) }),
@@ -146,7 +147,11 @@ export const ParentToFrame = z.union([
     key: commentKey.nullable(),
     hint: z.string().refine(isFrameHint).exactOptional(),
   }),
-  z.strictObject({ type: z.literal(toFrame.repo), url: RepoUrl }),
+  z.strictObject({
+    type: z.literal(toFrame.repo),
+    url: RepoUrl,
+    issues: issueRefsOf(frameIssue).exactOptional(),
+  }),
   HtmlDocChanges.safeExtend({
     type: z.literal(toFrame.changed),
     level: ChangeLevel.exactOptional(),

@@ -7,6 +7,7 @@ import {
   FilePath,
   FrameToParent,
   type HtmlDocChanges,
+  type IssueRef,
   LIMITS,
   ParentToFrame,
   SHORTCUT_DEFAULTS,
@@ -76,7 +77,7 @@ function frameByTitle() {
   return frame;
 }
 
-function mountRepo(repoUrl?: string | null) {
+function mountRepo(repoUrl?: string | null, issueRefs?: IssueRef[]) {
   const content = (threads: ThreadView[] = []) => (
     <QueryClientProvider client={client}>
       <HtmlDocFrame
@@ -86,6 +87,7 @@ function mountRepo(repoUrl?: string | null) {
         path={path}
         contentUrl={doc.contentUrl}
         repoUrl={repoUrl}
+        issueRefs={issueRefs}
         threads={threads}
         changes={{ parts: 1, marks: [] }}
       />
@@ -100,6 +102,18 @@ function mountRepo(repoUrl?: string | null) {
     fireEvent(window, new MessageEvent("message", { source, data }));
   return { frame, post, message, update: (threads: ThreadView[]) => view.rerender(content(threads)) };
 }
+
+test.each([
+  { issues: [] },
+  { issues: [{ number: 42, title: "<b>Fix the gate timeout</b>", state: "closed" }] },
+] satisfies { issues: IssueRef[] }[])("a ready frame receives only populated issue refs (%j)", ({ issues }) => {
+  const url = "https://example.org/o/r";
+  const view = mountRepo(url, issues);
+  view.message({ type: "recense:ready" });
+  view.update([thread]);
+  const messages = view.post.mock.calls.filter(([data]) => data.type === "recense:repo");
+  expect(messages).toEqual([[{ type: "recense:repo", url, ...(issues.length ? { issues } : {}) }, "*"]]);
+});
 
 test.each(["https://github.com/o/r", undefined, null, "javascript:alert(1)"])(
   "repository URL %s is sent once after ready, before highlights and changed parts",
