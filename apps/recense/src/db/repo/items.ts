@@ -2,6 +2,7 @@ import {
   compileItemQuery,
   createItemFilter,
   type InboxItem,
+  type ItemBranchResult,
   type ItemKindKey,
   type ItemQueryNode,
   type ItemQueryRequest,
@@ -311,6 +312,27 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
 
 export const listedItem = and(isNull(reviews.binnedAt), isNull(reviews.movedToUrl));
 
+function recentBranches(latest: ReadonlyMap<string, number>) {
+  return [...latest]
+    .sort(([a, aTime], [b, bTime]) => bTime - aTime || (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, LIMITS.itemBranchChoices)
+    .map(([branch]) => branch);
+}
+
+export async function searchItemBranches(ownerId: string, q: Queries, term: string): Promise<ItemBranchResult> {
+  const rows = await q
+    .select({ branch: reviews.branch, updatedAt: max(reviews.updatedAt) })
+    .from(reviews)
+    .where(and(eq(reviews.ownerId, ownerId), listedItem, isNotNull(reviews.branch)))
+    .groupBy(reviews.branch);
+  const needle = term.trim().toLowerCase();
+  const matches = new Map<string, number>();
+  for (const { branch, updatedAt } of rows) {
+    if (branch?.toLowerCase().includes(needle) && updatedAt !== null) matches.set(branch, updatedAt);
+  }
+  return { branches: recentBranches(matches) };
+}
+
 function candidates(ownerId: string, q: Queries) {
   return q
     .select({
@@ -395,13 +417,13 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
   const rows = await candidates(ownerId, q);
   const machines = new Map<string, Candidate["origin"]>();
   const projects = new Set<string>();
-  const branches = new Set<string>();
+  const branches = new Map<string, number>();
   const repositories = new Map<string, { id: string; name: string }>();
   let nextChange = Infinity;
   for (const row of rows) {
     machines.set(row.origin.id, row.origin);
     if (row.project !== null) projects.add(row.project);
-    if (row.branch !== null) branches.add(row.branch);
+    if (row.branch !== null) branches.set(row.branch, Math.max(branches.get(row.branch) ?? -Infinity, row.updatedAt));
     if (row.repo !== null && row.repoName !== null) repositories.set(row.repo, { id: row.repo, name: row.repoName });
     for (const { time, duration } of windows) {
       const end = row[time] + duration;
@@ -479,7 +501,7 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
     nextChange,
     machines: [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
     projects: [...projects].sort((a, b) => a.localeCompare(b)),
-    branches: [...branches].sort((a, b) => a.localeCompare(b)),
+    branches: recentBranches(branches),
     repositories: [...repositories.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
   };
 }

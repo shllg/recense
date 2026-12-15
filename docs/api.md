@@ -117,7 +117,7 @@ ignore the origin in the copied link.
   limit with `413 too_large` before parsing, then validate with the contract schemas.
   `POST /api/v1/publish` and `POST /api/v1/import` permit at most `publishJsonBytes` (8388608 bytes).
   `POST /session` and `POST /machines` permit `publicJsonBytes` (4096 bytes).
-  `POST /items/query`, `POST /items/search`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
+  `POST /items/query`, `POST /items/search`, `POST /items/branches`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
   `PATCH /view-preferences/:key` permit `itemQueryRequestBytes` (16 KiB).
   Other JSON routes permit at most `requestJsonBytes` (1048576 bytes).
 - Every request checks `Host` against `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, and
@@ -195,6 +195,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | PUT | `/api/v1/reviews/:id/pin/place` | Reviewer | Move a pin directly before or after another pin (204). |
 | POST | `/api/v1/items/query` | Reviewer | Query reviews and pubs (200 `ItemQueryResult`). Requires `read`. |
 | POST | `/api/v1/items/search` | Reviewer | Rank reviews and pubs for the command palette with `{ q }` (200 `ItemSearchResult`). Requires `read`. |
+| POST | `/api/v1/items/branches` | Reviewer | Find branch names for the Branch picker with `{ q }` (200 `ItemBranchResult`). Requires `read`. |
 | GET | `/api/v1/item-kinds` | Reviewer | List item kinds and capabilities (200 `ItemKindList`). Requires `read`. |
 | GET | `/api/v1/views` | Reviewer | List item views (200 `ItemViewList`). Requires `read`. |
 | POST | `/api/v1/views` | Reviewer | Save a view (201 `ItemView`). Requires `send`. |
@@ -3450,7 +3451,9 @@ sleeping candidates also counts, including items the view currently hides.
 When none of these times is scheduled, `nextChangeAt` is null.
 Timestamps use ISO 8601 UTC. `serverTime` supplies the clock for scheduling a refresh.
 Machines and projects are distinct choices from all candidates, ordered by name.
-Branches are the sorted, distinct non-null branches from those candidates.
+`branches` holds at most 20 distinct non-null branch names from all candidates. Branches
+come newest first by the latest `updatedAt` of a candidate with that branch, then by name
+in ascending code-unit order. `POST /api/v1/items/branches` finds the others.
 Repositories are their distinct repos, ordered by name and then by repo key (`id`).
 
 The compact JSON definition can use up to 8192 UTF-8 bytes, four node levels (a root
@@ -3483,6 +3486,18 @@ Within each set, higher match scores come first, then newer `updatedAt`, then id
 ascending. The response is `ItemSearchResult = { items: InboxItem[], total }`.
 It returns up to `itemSearchItems` (50) rows with the same fields as the inbox.
 `total` counts every match.
+
+### Item branch search
+
+`POST /api/v1/items/branches` requires `read` and takes `{ q }` as a JSON body. The required
+`q` takes 1 to 4096 characters after trimming. The server refuses unknown keys. An invalid
+body returns `400 invalid_request`.
+
+The search covers distinct non-null branch names on the owner's unbinned items, excluding
+moved local copies. A branch matches when its name contains `q`, ignoring case. Matches
+come newest first by the latest `updatedAt` of an item with that branch, then by name in
+ascending code-unit order. The response is `ItemBranchResult = { branches: string[] }`
+with at most `itemBranchChoices` (20) names.
 
 ### Views
 

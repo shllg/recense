@@ -5,6 +5,7 @@ import {
   type DoneQuery,
   DoneView,
   InboxList,
+  ItemBranchResult,
   ItemSearchResult,
   ItemViewList,
   ReviewView,
@@ -50,6 +51,11 @@ export const itemSearchQuery = (q: string) =>
   queryOptions({
     queryKey: ["items", "search", q],
     queryFn: ({ signal }) => post("/api/v1/items/search", { q }, ItemSearchResult, signal),
+  });
+export const itemBranchesQuery = (q: string) =>
+  queryOptions({
+    queryKey: ["items", "branches", q],
+    queryFn: ({ signal }) => post("/api/v1/items/branches", { q }, ItemBranchResult, signal),
   });
 export const reviewQuery = (id: string) =>
   queryOptions({

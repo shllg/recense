@@ -1,10 +1,36 @@
 import { expect, test } from "vitest";
-import { ItemQueryDefinition, type ItemQueryNode, ItemQueryRequest, withinItemQueryLimits } from "./items.ts";
+import {
+  ItemBranchRequest,
+  ItemBranchResult,
+  ItemQueryDefinition,
+  type ItemQueryNode,
+  ItemQueryRequest,
+  ItemQueryResult,
+  withinItemQueryLimits,
+} from "./items.ts";
 import { LIMITS } from "./limits.ts";
 
 const definition = { version: 1, sort: "updated", limit: null } as const;
 const pub = { field: "kind", op: "is", values: ["publish"] } satisfies ItemQueryNode;
 const withNode = (where: unknown, version: 1 | 2 = 1) => ({ ...definition, version, where });
+
+test("branch search accepts a nonempty branch term up to the branch length after trimming", () => {
+  const q = "x".repeat(LIMITS.pathChars);
+  expect(ItemBranchRequest.parse({ q: `  ${q}  ` })).toEqual({ q });
+  for (const body of [{}, { q: "" }, { q: "  " }, { q: `${q}x` }, { q, extra: true }])
+    expect(ItemBranchRequest.safeParse(body).success).toBe(false);
+});
+
+test("the items page and branch search bound their branch choices", () => {
+  const branches = Array.from({ length: LIMITS.itemBranchChoices }, (_, i) => `feature/alpha-${i}`);
+  expect(ItemQueryResult.shape.branches.parse(undefined)).toEqual([]);
+  expect(ItemBranchResult.safeParse({}).success).toBe(false);
+  for (const schema of [ItemQueryResult.shape.branches, ItemBranchResult.shape.branches]) {
+    expect(schema.parse(branches)).toEqual(branches);
+    expect(schema.safeParse([...branches, "feature/beta"]).success).toBe(false);
+    expect(schema.safeParse([""]).success).toBe(false);
+  }
+});
 
 test("valid definitions and temporary searches trim their text independently", () => {
   const request = ItemQueryRequest.parse({

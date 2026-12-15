@@ -1,5 +1,7 @@
 import { DoneQuery, type ItemQueryDefinition, LIMITS } from "@recense/contract";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
+import { itemBranchesQuery } from "../../api/queries.ts";
 import {
   choiceText,
   type EditableField,
@@ -359,6 +361,18 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
   const choose = `Choose a ${field}`;
   const find = `Find a ${field}`;
   const search = input.trim().toLocaleLowerCase();
+  const branchTerm = field === "branch" ? input.trim() : "";
+  const branchSearch = useQuery({
+    ...itemBranchesQuery(branchTerm),
+    enabled: branchTerm.length > 0,
+    placeholderData: keepPreviousData,
+  });
+  let available = choices;
+  if (branchTerm && branchSearch.data) {
+    const ids = new Set(branchSearch.data.branches);
+    for (const { id } of choices.branch) ids.add(id);
+    available = { ...choices, branch: Array.from(ids, (id) => ({ id, name: id })) };
+  }
   return (
     <ConditionFrame {...props} node={valid ? node : null}>
       {field === "text" ? (
@@ -390,7 +404,7 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
             onChange={(event) => setInput(event.target.value)}
           />
           <div className="mt-2 flex max-h-[35dvh] flex-col overflow-y-auto">
-            {pickerChoices(field, values, choices)
+            {pickerChoices(field, values, available)
               .filter(({ name, key }) => (key ? `${name} ${key}` : name).toLocaleLowerCase().includes(search))
               .map(({ id, name, key }) =>
                 condition ? (
@@ -415,6 +429,9 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
                 ),
               )}
           </div>
+          {branchTerm && branchSearch.isError && (
+            <p className="mt-2 text-13 text-danger-fg">Could not search all branches.</p>
+          )}
         </>
       )}
     </ConditionFrame>

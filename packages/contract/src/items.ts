@@ -195,7 +195,13 @@ export const ItemQueryResult = z.object({
   serverTime: z.iso.datetime(),
   machines: z.array(InboxItem.shape.origin),
   projects: z.array(z.string()),
-  branches: z.array(branch).default([]),
+  branches: z.array(branch).max(LIMITS.itemBranchChoices).default([]),
   repositories: z.array(z.object({ id: repo, name: z.string() })).default([]),
 });
 export type ItemQueryResult = z.infer<typeof ItemQueryResult>;
+
+export const ItemBranchRequest = z.strictObject({ q: z.string().trim().pipe(branch) });
+export type ItemBranchRequest = z.infer<typeof ItemBranchRequest>;
+
+export const ItemBranchResult = z.object({ branches: z.array(branch).max(LIMITS.itemBranchChoices) });
+export type ItemBranchResult = z.infer<typeof ItemBranchResult>;

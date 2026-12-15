@@ -454,6 +454,52 @@ test.each([
   }
 });
 
+test("typing in the Branch picker finds and applies a branch outside the page choices", async () => {
+  const branch = "feature/alpha-01";
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  expect(button("main")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: branch })).toBeNull();
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/items/branches")).toBe(false);
+  fetchMock.mockResolvedValueOnce(Response.json({ branches: [branch] }));
+  fireEvent.change(input, { target: { value: "  PhA  " } });
+  const match = await screen.findByRole("button", { name: branch });
+  expect(sent("POST", "/api/v1/items/branches")).toEqual({ q: "PhA" });
+  expect(screen.queryByRole("button", { name: "main" })).toBeNull();
+  fireEvent.click(match);
+  await waitFor(() =>
+    expect(requests.at(-1)?.definition.where).toEqual({ field: "branch", op: "is", values: [branch] }),
+  );
+});
+
+test("the Branch picker keeps local matches when search fails", async () => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  fetchMock.mockResolvedValueOnce(Response.error());
+  fireEvent.change(input, { target: { value: "ai" } });
+  await screen.findByText("Could not search all branches.");
+  expect(button("main")).toBeTruthy();
+  fireEvent.change(input, { target: { value: "" } });
+  expect(screen.queryByText("Could not search all branches.")).toBeNull();
+});
+
+test("a saved view names its branch on the chip even when the page omits it", async () => {
+  const branch = "feature/alpha-02";
+  views.push({
+    ...evening,
+    definition: { ...allItems, version: 2, where: { field: "branch", op: "is", values: [branch] } },
+  });
+  mount(eveningUrl);
+  await findRow(1);
+  expect(button(`Branch is ${branch}`)).toBeTruthy();
+});
+
 test("removing the last version 2 chip queries and saves the remaining filters as version 1", async () => {
   views.push({
     ...evening,

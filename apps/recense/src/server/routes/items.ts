@@ -1,5 +1,7 @@
 import {
   ITEM_KINDS,
+  ItemBranchRequest,
+  ItemBranchResult,
   ItemKindList,
   ItemQueryRequest,
   ItemQueryResult,
@@ -9,7 +11,7 @@ import {
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
 import { searchItems } from "../../db/repo/item-search.ts";
-import { createItemQuery } from "../../db/repo/items.ts";
+import { createItemQuery, searchItemBranches } from "../../db/repo/items.ts";
 import type { AppDeps } from "../app.ts";
 import type { AppEnv } from "../auth/principal.ts";
 import { parseBody } from "../http/body.ts";
@@ -41,5 +43,11 @@ export function itemRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     const settings = await deps.db.read((q) => options(ownerId, q, file));
     const result = await searchItems(ownerId, deps.db, request, settings);
     return c.json(ItemSearchResult.parse(result));
+  });
+  app.post("/api/v1/items/branches", async (c) => {
+    const { q } = parseBody(c, ItemBranchRequest);
+    const ownerId = c.get("principal").ownerId;
+    const result = await deps.db.read((queries) => searchItemBranches(ownerId, queries, q));
+    return c.json(ItemBranchResult.parse(result));
   });
 }
