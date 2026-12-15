@@ -152,10 +152,26 @@ Otherwise continue where this procedure was called.
 ### Take the waiting answer
 
 Run this procedure only in the PR's worktree. Run "Check saved feedback" first.
-Use the folder `/e-pr-finalize` passed as `<folder>`. The id from the `bin/wt approval` refusal
-must be the review id `/e-pr-finalize` reported with it.
-If it names another review, or that id is not known in this session, run `<main>/bin/wt notify blocked`,
-report the id and stop.
+When `/e-pr-finalize` passed a folder, use it as `<folder>`. The id from the `bin/wt approval` refusal
+must be the review id `/e-pr-finalize` reported with it in this session.
+In a fresh session, with no folder passed, take the id only from a hand-off's record.
+`/e-pr-finalize` step 8.3 keeps each hand-off's review id in `review-id.txt` in its folder, and
+nothing else writes that file. Never read a record. For each `<folder>` that "Check saved feedback"
+listed, compare its record with this command, the id and the folder written out literally:
+
+```sh
+printf '%s\n' '<review-id>' | find '<folder>' -maxdepth 1 -type f -user "$(id -u)" -name review-id.txt -exec cmp -s - {} \; -print
+```
+
+It prints the record's path only when the record is a regular file this user owns that holds
+exactly that id on one line. Every hand-off of one worktree publishes into the same review, so
+several folders may hold it: use the first of them in the sorted listing as `<folder>`.
+A fresh session cannot see whether the hand-off session still runs, so it takes nothing while a
+wait for that review runs, and it never acts on a Go. `pgrep -f '[w]ait <review-id>'` must exit 1
+and print nothing; a match means the hand-off session still waits and takes the answer itself.
+If it names another review, a passed folder comes with no review id known in this session, no
+record holds the id, or the wait check does not exit 1, run `<main>/bin/wt notify blocked`, report
+the id and stop.
 Then run `recense feedback <review-id> --save "<folder>"` with that id.
 On a non-zero exit, run `<main>/bin/wt notify blocked`, report the error and stop.
 Check the entries again and read the newly saved file as `recense-feedback` says.
@@ -164,7 +180,11 @@ Check the entries again and read the newly saved file as `recense-feedback` says
   waiting answer that the take did not return, and stop.
 - On `closed`, report and record it as `recense-feedback` says and stop the whole flow.
 - On `go`, hand the review id and folder back to `/e-pr-finalize` for step 9 and stop.
-- On an `approve` whose `deliveryId` is absent from `handled.txt`, hand the review id and folder back to `/e-pr-finalize` and stop.
+  In a fresh session, act on nothing: run `<main>/bin/wt notify blocked`, report the review id and
+  `<folder>`, say that the Go is saved there unhandled, and leave its handling to the owner; then stop.
+- On an `approve` whose `deliveryId` is absent from `handled.txt`: when `/e-pr-finalize` passed the folder, hand the review id and folder back to it and stop.
+  In a fresh session, go on as the hand-off would: report the approved revision, append its
+  `deliveryId` to that folder's `handled.txt` as `recense-feedback` says, and restart at step 1.
 
 ## 4. Behind main
 
@@ -251,6 +271,10 @@ When `.wt/worktree.json` names an issue, run `<main>/bin/wt issue check` in the 
 A non-zero exit means the issue changed after the worker started: do not merge, run
 `<main>/bin/wt notify blocked`, and tell the owner the issue number. The owner decides.
 A findings bundle skips this issue check.
+
+In the PR's worktree, run "Check saved feedback" once more right before the command. A Go that a
+fresh `/e-pr-merge` took while this run went on is saved there unhandled, and recense no longer
+reports it as waiting, so the merge's own recheck cannot see it.
 
 Run the applicable command in the PR's worktree. For the approved PR head, run
 

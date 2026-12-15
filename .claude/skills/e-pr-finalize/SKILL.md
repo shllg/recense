@@ -362,6 +362,17 @@ for CI and threads; back here, the list above picks the next round.
    Include private findings in that local writeup as `/e-work` directs.
    It returns the review id, the revision, the URL, the literal review folder, the directory it
    published from and the wait command.
+   Record the review id in `<folder>` for a later `/e-pr-merge` in a fresh session. The id must be
+   36 characters, lowercase hex digits and hyphens in the 8-4-4-4-12 layout; otherwise run
+   `<main>/bin/wt notify blocked`, report it and stop. Then run
+   `(set -C; umask 077; printf '%s\n' '<review-id>' > '<folder>/review-id.txt')` with both
+   written out literally. On a non-zero exit, run `<main>/bin/wt notify blocked`, report it and
+   stop: something else wrote in the new folder. Only this step writes `review-id.txt`, once per
+   folder; step 9 publishes later revisions of the same review from this folder and writes no
+   record. A publish under
+   another review id starts again at step 8.2. `/e-pr-merge` compares the record with `cmp` only
+   after its folder and entry checks pass, and only when it is a regular file this user owns
+   ("Take the waiting answer").
 4. A subagent cannot wait, so this session waits. The subagent set `decisions` to `null`. This
    session holds the owner's request first-hand when it holds the conversation in which the owner
    asked, or when it read `.wt/issue.md` or a fixer's `.wt/bundle.json`, the text the owner
