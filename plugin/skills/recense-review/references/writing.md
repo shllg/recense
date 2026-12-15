@@ -439,7 +439,7 @@ recense marks each term's first use in the document and shows the same card.
 
 ## Pictures
 
-Show what you claim. A review writeup or a document can show images.
+Show what you claim. A review writeup or a document can show images and recordings.
 A review writeup follows the two rules below; a document follows them loosely.
 
 - A change the user can see needs a screenshot. Show Before and After at the same viewport.
@@ -452,9 +452,10 @@ Each project picks its own capture tool: use one the project or the user already
 Never add a dependency or download a browser to capture.
 Capture Before from the base commit in a separate worktree or from an existing build.
 Never stash, reset or check out over the working tree to reach it.
-Capture with synthetic data, and crop to the change.
-Never show secrets, personal data, private hostnames, URLs or paths, or real customer or client content.
-If you cannot capture a shot, or a screen cannot avoid such data, skip it and say why under Not checked (`notChecked`).
+Crop to the change.
+Show no secret, such as a password or a token.
+Beyond that, the project's own rules decide what a screenshot or a recording may show; recense adds none.
+If you cannot capture a shot, or the project's rules keep a screen out, skip it and say why under Not checked (`notChecked`).
 
 In a review writeup:
 
@@ -479,6 +480,34 @@ In a review writeup:
 In a Markdown document, put the image beside it and reference it with a relative path,
 `![Alt](shots/before.png)`. PNG, JPEG, GIF, WebP and AVIF show; remote image URLs do not.
 A Before and After pair, with or without a Diff image, shows the same way.
+
+### Recordings
+
+A change to a flow someone clicks through, such as a form, sign-in, navigation, a chat, a
+transition or a loading state, gets a recording when the project has a recording setup.
+The project's agent instructions say how to record.
+Screenshots stay: they show states, and a recording shows behaviour.
+
+- Record live while you check the flow, in real time, one to one. Never trim, pause, cut or speed
+  up a recording, also not while you think.
+- Keep to one flow per recording, and aim for under 90 seconds. Go past 3 minutes only with the
+  reason in the caption.
+- Attach up to three recordings per revision, more only with the reason in the writeup.
+- Record only a changed flow, never a change with no visible behaviour. Show sign-in in a
+  recording only when it changed or the reviewer asked to see it.
+- List a recording under `media` and reference it like an image, in its own paragraph. Its alt
+  text is the caption: say what it shows and what to watch for, such as
+  `![Recording: send a chat message; the answer starts after about 6 s](media/chat.mp4)`.
+- You cannot watch a video. Before a caption claims something, check it with a screenshot or a
+  snapshot taken at the same moment.
+- Record a Before only when the change is about how an existing flow behaves, such as its speed or
+  a transition. Record it from a separate worktree, as for screenshots. Recordings never form a
+  Before and After pair, so start its caption with "Before:".
+- On a new revision, record again when the revision changes what a recording shows. Otherwise list
+  the earlier file under `media` again. When unsure, ask the user.
+- When the project has no recording setup, a review with such a change adds this line to
+  `notChecked`, once per review:
+  "No recording: this project has no recording setup. recense Settings → Integrations → Screen recordings sets one up."
 
 ## Tables
 

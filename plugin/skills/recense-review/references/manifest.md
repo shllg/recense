@@ -202,6 +202,9 @@ Each entry is `{ "path": "media/before.png", "source": ".shots/before.png" }`.
 - Use PNG, JPEG, GIF, WebP or AVIF images or MP4 or WebM recordings, up to 25 MiB each and 50 per revision.
 - H.264 MP4 plays on iPhones, while AV1 from Chrome's built-in recorder may not play on every Apple device.
 - `path` has no segment that starts with `.`, has no `:` and is unique.
+- Attach a recording only for a changed flow: one flow each, under 90 seconds as a rule, up to
+  three per revision unless the writeup says why. "Recordings" under "Pictures" in the writing
+  reference says when and how.
 
 How to show them in the writeup is in [the writing reference](writing.md).
 
