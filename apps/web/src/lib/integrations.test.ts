@@ -7,7 +7,11 @@ test.each(integrations)("$name prompt matches its usage guide section exactly", 
   const heading = lines.indexOf(`## ${integration.docsHeading}`);
   expect(heading).toBeGreaterThanOrEqual(0);
   const following = lines.slice(heading + 1);
-  const nextHeading = following.findIndex((line) => line.startsWith("## "));
+  let inFence = false;
+  const nextHeading = following.findIndex((line) => {
+    if (line.startsWith("```")) inFence = !inFence;
+    return !inFence && line.startsWith("## ");
+  });
   const section = (nextHeading === -1 ? following : following.slice(0, nextHeading)).join("\n");
   const blocks = [...section.matchAll(/^```text prompt\n([\s\S]*?)^```$/gm)];
   expect(blocks).toHaveLength(1);

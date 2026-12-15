@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../App.tsx";
-import { integrations } from "../lib/integrations.ts";
+import { agentsLabel, integrations } from "../lib/integrations.ts";
 import { setThemePick } from "../lib/theme.ts";
 
 const clients: QueryClient[] = [];
@@ -70,21 +70,19 @@ function setup(path = "/settings/integrations") {
   return history;
 }
 
-test("Integrations shows the status line's details and copies its exact prompt", async () => {
-  const integration = integrations[0];
-  if (!integration) throw new Error("Missing status line integration");
+test.each(integrations)("Integrations shows $name's details and copies its exact prompt", async (integration) => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.spyOn(navigator, "clipboard", "get").mockReturnValue({ writeText } as unknown as Clipboard);
   setup();
   expect(await screen.findByRole("heading", { name: "Integrations", level: 1 })).toBeTruthy();
-  const statusLine = within(screen.getByRole("region", { name: "Status line" }));
-  expect(statusLine.getByText(integration.summary)).toBeTruthy();
-  expect(statusLine.getByText("Works with Claude Code.")).toBeTruthy();
-  expect(statusLine.getByText(/Add recense to my Claude Code status line\./).textContent).toBe(integration.prompt);
-  fireEvent.click(statusLine.getByRole("button", { name: "Copy" }));
+  const section = within(screen.getByRole("region", { name: integration.name }));
+  expect(section.getByText(integration.summary)).toBeTruthy();
+  expect(section.getByText(agentsLabel(integration.agents))).toBeTruthy();
+  expect(section.getByRole("code").textContent).toBe(integration.prompt);
+  fireEvent.click(section.getByRole("button", { name: "Copy" }));
   expect(writeText).toHaveBeenCalledExactlyOnceWith(integration.prompt);
-  expect(await statusLine.findByRole("button", { name: "Copied" })).toBeTruthy();
-  expect(statusLine.getByRole("status").textContent).toBe("Text copied");
+  expect(await section.findByRole("button", { name: "Copied" })).toBeTruthy();
+  expect(section.getByRole("status").textContent).toBe("Text copied");
 });
 
 test("Settings links to Integrations", async () => {
