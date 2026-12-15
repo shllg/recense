@@ -36,7 +36,7 @@ export function inboxSections(
     open = {},
     groups = [],
   }: {
-    matches?: (item: InboxItem) => boolean;
+    matches?: (item: InboxItem, now: number) => boolean;
     /** The valid, trimmed Items search term. */
     filter?: string;
     open?: Record<string, boolean>;
@@ -66,7 +66,9 @@ export function inboxSections(
     { key: "done", list: "done", title: "Done" },
   ];
   const matchesSearch = filter ? createItemFilter(filter) : undefined;
-  const filtered = items.filter((review) => (!matches || matches(review)) && (!matchesSearch || matchesSearch(review)));
+  const filtered = items.filter(
+    (review) => (!matches || matches(review, now)) && (!matchesSearch || matchesSearch(review)),
+  );
   return lists.map(({ key, list, title, group }) => {
     const rows = filtered.filter((review) =>
       list === "pinned"

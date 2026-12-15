@@ -1,4 +1,5 @@
 import {
+  compileItemQuery,
   createItemFilter,
   type InboxItem,
   type ItemKindKey,
@@ -288,6 +289,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
       pendingSend: pendingIds.has(review.id),
       agentWaiting: waiting.has(review.id),
       updatedAt: new Date(review.updatedAt).toISOString(),
+      createdAt: new Date(review.createdAt).toISOString(),
       movedTo: review.movedToUrl,
       importedAt: review.importedAt === null ? null : new Date(review.importedAt).toISOString(),
       list:
@@ -345,74 +347,23 @@ function candidates(ownerId: string, q: Queries) {
 type Candidate = Awaited<ReturnType<typeof candidates>>[number];
 
 function prepareFilter(now: number, where?: ItemQueryNode) {
-  const refs = { tag: new Set<string>(), group: new Set<string>(), machine: new Set<string>() };
+  const query = compileItemQuery(where);
   const tagsByItem = new Map<string, Set<string>>();
-  let waitingIds: Set<string> | undefined;
-  const windows: { time: "createdAt" | "updatedAt"; duration: number }[] = [];
-  let usesSnooze = false;
-  function compile(node: ItemQueryNode): (row: Candidate) => boolean {
-    if ("all" in node) {
-      const children = node.all.map(compile);
-      return (row) => children.every((matches) => matches(row));
-    }
-    if ("any" in node) {
-      const children = node.any.map(compile);
-      return (row) => children.some((matches) => matches(row));
-    }
-    if ("not" in node) {
-      const child = compile(node.not);
-      return (row) => !child(row);
-    }
-    if (node.field === "text") return createItemFilter(node.value);
-    if (node.field === "updated" || node.field === "created") {
-      const time = node.field === "created" ? "createdAt" : "updatedAt";
-      if ("days" in node) {
-        const duration = node.days * 86_400_000;
-        const cutoff = now - duration;
-        windows.push({ time, duration });
-        return node.op === "inLast" ? (row) => row[time] > cutoff : (row) => row[time] <= cutoff;
-      }
-      const at = Date.parse(node.at);
-      return (row) => (node.op === "before" ? row[time] < at : row[time] >= at);
-    }
-    if (node.field === "snoozed") {
-      usesSnooze = true;
-      return (row) => (row.state === "open" && snoozeInEffect(row, now)) === (node.op === "is");
-    }
-    if (node.field === "pinned") return (row) => (row.pinnedAt !== null) === (node.op === "is");
-    if (node.field === "waiting") {
-      waitingIds ??= new Set<string>();
-      const ids = waitingIds;
-      return (row) => ids.has(row.id) === (node.op === "is");
-    }
-    const field = node.field;
-    if (field === "tag" || field === "group" || field === "machine") for (const id of node.values) refs[field].add(id);
-    const values = new Set<string | null>(node.values);
-    return (row) => {
-      let match: boolean;
-      switch (field) {
-        case "tag": {
-          const assigned = tagsByItem.get(row.id);
-          match = assigned !== undefined && node.values.some((id) => assigned.has(id));
-          break;
-        }
-        case "machine":
-          match = values.has(row.origin.id);
-          break;
-        case "group":
-          match = values.has(row.groupId);
-          break;
-        case "repository":
-          match = values.has(row.repo);
-          break;
-        default:
-          match = values.has(row[field]);
-      }
-      return node.op === "is" ? match : !match;
-    };
+  const emptyTags = new Set<string>();
+  const waitingIds = query.usesWaiting ? new Set<string>() : undefined;
+  function matches(row: Candidate) {
+    return query.matches(
+      {
+        ...row,
+        pinned: row.pinnedAt !== null,
+        snoozed: row.snoozedAt !== null,
+        tags: tagsByItem.get(row.id) ?? emptyTags,
+        waiting: waitingIds?.has(row.id) ?? false,
+      },
+      now,
+    );
   }
-  const matches = where && compile(where);
-  return { refs, tagsByItem, waitingIds, matches, windows, usesSnooze };
+  return { ...query, matches: where && matches, tagsByItem, waitingIds };
 }
 
 export type ItemOptions = Pick<ItemRowContext, "now" | "approvedActiveHours" | "agentWaiting"> & {

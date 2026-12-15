@@ -1098,9 +1098,11 @@ base if the tab holds N, or no theme if it does not.
 retired review; clients label it "Retired".
 `InboxItem = { id, title, origin: { id, name }, repo: string | null, project: string | null, branch: string | null,
 state: ReviewState, newestRevision, needsYouCount: number | null, unsentCount, openThreads, agentWaiting, pendingSend,
-updatedAt, movedTo: string | null, list: "active" | "snoozed" | "done", snoozed: boolean,
+updatedAt, createdAt: string | null, movedTo: string | null, list: "active" | "snoozed" | "done", snoozed: boolean,
 snoozedUntil: string | null, activeUntil: string | null, releasedAt: string | null, pickedUpAt: string | null,
 kind: "review" | "publish", groupId: string | null, tags: ItemTag[], pinnedAt: string | null, pinOrder: number | null }`.
+`createdAt`, additive under `/api/v1`, gives the review's creation time as an ISO 8601 UTC string and
+defaults to null only when an older server omits the field.
 `groupId` is the inbox group UUID, null when ungrouped (the default when omitted).
 `tags` lists the item's distinct tags as `{ id, name, addedBy }` in name-key order and defaults to `[]` when omitted.
 `pinnedAt` is when the reviewer pinned it, as an ISO 8601 UTC string, null when unpinned or moved
@@ -3411,6 +3413,8 @@ times strictly later than server time minus `days` × 24 hours. An item exactly 
 old drops out. `notInLast` selects the complement. `before` matches times strictly
 earlier than `at` and `after` matches times at or later than `at`. The browser
 converts a date without a time to the start of that day in its local time zone.
+The web app evaluates built-in views on inbox rows with the same evaluator as the server, at
+its estimate of the server's clock.
 
 The server applies the following steps in order.
 

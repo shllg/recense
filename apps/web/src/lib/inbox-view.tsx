@@ -1,8 +1,8 @@
 import {
   BUILT_IN_VIEWS,
-  type InboxItem,
   ItemQueryRequest,
   type ItemView,
+  inboxItemMatcher,
   isRunnableDefinition,
 } from "@recense/contract";
 import { hashKey, skipToken, useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -18,7 +18,7 @@ import {
 } from "react";
 import { itemsQuery } from "../api/items.ts";
 import { knownViews, tagsQuery, viewsQuery } from "../api/queries.ts";
-import { matchesItemQuery, referencesTag } from "./item-views.ts";
+import { referencesTag } from "./item-views.ts";
 import { useItemPagination } from "./use-item-pagination.ts";
 import { useWakeTimer } from "./wake-timer.ts";
 
@@ -106,7 +106,7 @@ export function useInboxView() {
   const definition = view?.definition;
   const matches =
     view?.builtIn && view.key !== "all" && definition && isRunnableDefinition(definition)
-      ? (item: InboxItem) => matchesItemQuery(item, definition.where)
+      ? inboxItemMatcher(definition.where)
       : undefined;
   const search = ItemQueryRequest.shape.search.safeParse(state.filter.trim() || undefined);
   return { ...state, views, view, matches, search, viewsQuery: query, updateView: store.update };

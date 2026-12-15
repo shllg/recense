@@ -11,7 +11,7 @@ workspace scaffold implements the version command and a minimal browser shell.
 | --- | --- |
 | `apps/recense` | The CLI, local server, MCP endpoint and headless service. Serves the web build. |
 | `apps/web` | The React and Vite browser app. |
-| `packages/contract` | Shared schemas for the API, review manifest, file roles and capabilities. |
+| `packages/contract` | Shared schemas for the API, review manifest, file roles and capabilities, and the pure rules both apps apply to them, such as item search and view matching. |
 | `packages/core` | Pure logic for safe Markdown blocks, block ids, comment placement and topics. |
 | `plugin` | The Claude Code plugin. `plugin/skills` holds the skills for creating reviews and handling reviewer feedback. |
 | `docs` | The versioned API contract and architecture; `docs/skills` holds skills an agent reads from a link, never shipped or installed. |
