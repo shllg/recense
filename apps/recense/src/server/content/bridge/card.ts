@@ -8,30 +8,41 @@ import {
   body,
   bounds,
   createElement,
+  createText,
   documentValue,
   dom,
   elementCall,
   listen,
   nodeValue,
+  post,
   read,
   styleCall,
   styleOf,
   write,
 } from "./dom.ts";
 import { glossary, termMarks } from "./glossary.ts";
+import { issueFor, repoHost } from "./issues.ts";
 import { schedulePosition, scroll } from "./position.ts";
 
 // The card: text only, in a closed shadow root on a host the doc's markup cannot reach.
 export let card:
-  | { host: HTMLElement; dialog: HTMLElement; term: HTMLElement; definition: HTMLElement; control: HTMLElement }
+  | {
+      host: HTMLElement;
+      dialog: HTMLElement;
+      term: HTMLElement;
+      state: Text;
+      definition: HTMLElement;
+      control: HTMLElement;
+    }
   | undefined;
-let openTerm: { mark: Node; index: number } | undefined;
-let hoverTimer: number | undefined, leaveTimer: number | undefined;
+let openMark: Node | undefined;
+let pendingOpen: { mark: Node; timer: number } | undefined;
+let leaveTimer: number | undefined;
 let pointerTarget: EventTarget | null = null,
   restoringFocus = false;
 const markFor = (node: EventTarget | null) => {
   for (let current = node as Node | null; current; current = nodeValue("parentNode", current))
-    if (termMarks.has(current)) return current;
+    if (termMarks.has(current) || issueFor(current)) return current;
   return null;
 };
 const isNode = (value: unknown): value is Node => value instanceof window.Node;
@@ -42,15 +53,16 @@ const insideCard = (target: EventTarget | null) =>
     dom(window.Node.prototype, "contains", card.host, target) ||
     dom(window.Node.prototype, "contains", card.dialog, target));
 const insideOpen = (target: EventTarget | null) =>
-  !!openTerm && isNode(target) && (dom(window.Node.prototype, "contains", openTerm.mark, target) || insideCard(target));
+  !!openMark && isNode(target) && (dom(window.Node.prototype, "contains", openMark, target) || insideCard(target));
 const activeElement = () => documentValue("activeElement");
 const focusedOpen = (target: EventTarget | null = activeElement()) => insideOpen(target);
 const cardFocused = () => !!card && activeElement() === card.host;
 const hoveredOpen = () =>
   !!pointerTarget && nodeValue("isConnected", pointerTarget as Node) && insideOpen(pointerTarget);
-const clearOpenTimer = () => {
-  window.clearTimeout(hoverTimer);
-  hoverTimer = undefined;
+const clearOpenTimer = (mark?: Node | null) => {
+  if (!pendingOpen || (mark !== undefined && pendingOpen.mark !== mark)) return;
+  window.clearTimeout(pendingOpen.timer);
+  pendingOpen = undefined;
 };
 const clearCloseTimer = () => {
   window.clearTimeout(leaveTimer);
@@ -98,67 +110,89 @@ function ensureCard() {
   const dialog = createElement("div");
   elementCall("setAttribute", dialog, "class", "card");
   elementCall("setAttribute", dialog, "role", "dialog");
-  elementCall("setAttribute", dialog, "aria-labelledby", "term");
   const term = createElement("strong");
   elementCall("setAttribute", term, "id", "term");
+  const state = createText("");
   const definition = createElement("p");
+  elementCall("setAttribute", definition, "id", "title");
   const control = createElement("button");
   elementCall("setAttribute", control, "type", "button");
-  write(window.Element.prototype, "textContent", control, "Glossary");
   for (const element of [term, definition, control]) elementCall("setAttribute", element, "dir", "auto");
-  for (const element of [term, definition, control]) dom(window.Node.prototype, "appendChild", dialog, element);
+  for (const element of [term, state, definition, control]) dom(window.Node.prototype, "appendChild", dialog, element);
   dom(window.Node.prototype, "appendChild", shadow, dialog);
   dom(window.Node.prototype, "appendChild", body(), host);
   listen(control, "click", () => {
-    const entry = openTerm && glossary[openTerm.index];
-    if (!entry) return;
-    if (nodeValue("isConnected", entry.dt)) {
-      scroll(entry.dt);
-      schedulePosition();
+    if (!openMark) return;
+    const issue = issueFor(openMark);
+    if (issue) post({ type: "recense:issue", number: issue.number });
+    else {
+      const term = glossaryFor(openMark);
+      if (term && nodeValue("isConnected", term.dt)) {
+        scroll(term.dt);
+        schedulePosition();
+      }
     }
     closeCard();
   });
-  card = { host, dialog, term, definition, control };
+  card = { host, dialog, term, state, definition, control };
   return card;
 }
 function positionCard() {
-  if (!openTerm || !card) return;
-  const anchor = bounds(openTerm.mark);
+  if (!openMark || !card) return;
+  const anchor = bounds(openMark);
   const size = bounds(card.dialog);
   const { left, top } = cardPosition(anchor, size, window.innerWidth, window.innerHeight);
   const style = styleOf(card.dialog);
   styleCall("setProperty", style, "left", `${left}px`);
   styleCall("setProperty", style, "top", `${top}px`);
 }
-function showCard(mark: Node, focus = false) {
+function glossaryFor(mark: Node) {
   const index = termMarks.get(mark);
-  if (index === undefined) return;
-  const entry = glossary[index];
-  if (!entry || !nodeValue("isConnected", mark)) return;
+  return index === undefined ? undefined : glossary[index];
+}
+const stateWords = { open: "Open", closed: "Closed", merged: "Merged" };
+export function showCard(mark: Node, focus = false) {
+  const issue = issueFor(mark);
+  const term = glossaryFor(mark);
+  if ((!issue && !term) || !nodeValue("isConnected", mark)) return;
   clearOpenTimer();
   clearCloseTimer();
-  if (openTerm && openTerm.mark !== mark) elementCall("setAttribute", openTerm.mark, "aria-expanded", "false");
+  if (openMark && openMark !== mark) elementCall("setAttribute", openMark, "aria-expanded", "false");
   const view = ensureCard();
-  write(window.Element.prototype, "textContent", view.term, entry.term);
-  write(window.Element.prototype, "textContent", view.definition, entry.definition);
-  openTerm = { mark, index };
+  elementCall("setAttribute", view.dialog, "aria-labelledby", issue ? "term title" : "term");
+  if (issue) {
+    write(window.Element.prototype, "textContent", view.term, `#${issue.number}`);
+    write(window.CharacterData.prototype, "textContent", view.state, ` ${stateWords[issue.state]}`);
+    write(window.Element.prototype, "textContent", view.definition, issue.title);
+    write(window.Element.prototype, "textContent", view.control, `View on ${repoHost}`);
+  } else if (term) {
+    write(window.Element.prototype, "textContent", view.term, term.term);
+    write(window.CharacterData.prototype, "textContent", view.state, "");
+    write(window.Element.prototype, "textContent", view.definition, term.definition);
+    write(window.Element.prototype, "textContent", view.control, "Glossary");
+  }
+  openMark = mark;
   elementCall("setAttribute", mark, "aria-expanded", "true");
   styleCall("setProperty", styleOf(view.host), "display", "block", "important");
   positionCard();
   if (focus) focusElement(view.control);
 }
+export function closeCardFor(mark: Node) {
+  clearOpenTimer(mark);
+  if (openMark === mark) closeCard();
+}
 function closeCard(restore = false) {
-  clearOpenTimer();
+  // delayOpen can be waiting on a different mark while this one closes.
   clearCloseTimer();
-  const current = openTerm;
-  openTerm = undefined;
+  const current = openMark;
+  openMark = undefined;
   if (!current || !card) return;
-  elementCall("setAttribute", current.mark, "aria-expanded", "false");
+  elementCall("setAttribute", current, "aria-expanded", "false");
   styleCall("setProperty", styleOf(card.host), "display", "none", "important");
-  if (restore && nodeValue("isConnected", current.mark)) {
+  if (restore && nodeValue("isConnected", current)) {
     restoringFocus = true;
     try {
-      focusElement(current.mark);
+      focusElement(current);
     } finally {
       restoringFocus = false;
     }
@@ -166,14 +200,18 @@ function closeCard(restore = false) {
 }
 function delayOpen(mark: Node) {
   clearOpenTimer();
-  if (openTerm && openTerm.mark === mark) return;
-  hoverTimer = window.setTimeout(() => {
-    hoverTimer = undefined;
+  if (openMark === mark) return;
+  const timer = window.setTimeout(() => {
+    pendingOpen = undefined;
     showCard(mark);
   }, CARD_OPEN_DELAY);
+  pendingOpen = { mark, timer };
 }
 // Behaviour matches apps/web/src/components/reading/GlossaryTerms.tsx.
-export function startGlossary() {
+let listening = false;
+export function startCards() {
+  if (listening) return;
+  listening = true;
   listen(
     document,
     "pointerover",
@@ -187,7 +225,7 @@ export function startGlossary() {
       }
       const mark = markFor(target);
       if (!mark) return;
-      if (openTerm && openTerm.mark === mark) clearCloseTimer();
+      if (openMark === mark) clearCloseTimer();
       if (!(isNode(event.relatedTarget) && dom(window.Node.prototype, "contains", mark, event.relatedTarget)))
         delayOpen(mark);
     },
@@ -200,8 +238,9 @@ export function startGlossary() {
       if (!pointerKind(event)) return;
       const target = eventTarget(event);
       if (event.relatedTarget === null) pointerTarget = null;
-      if (!markFor(target) && !insideCard(target)) return;
-      clearOpenTimer();
+      const mark = markFor(target);
+      if (!mark && !insideCard(target)) return;
+      clearOpenTimer(mark);
       if (insideOpen(event.relatedTarget)) {
         clearCloseTimer();
         return;
@@ -232,15 +271,16 @@ export function startGlossary() {
     document,
     "focusout",
     (event) => {
-      clearOpenTimer();
-      if (insideOpen(eventTarget(event)) && !focusedOpen(event.relatedTarget) && !hoveredOpen()) closeCard();
+      const target = eventTarget(event);
+      clearOpenTimer(markFor(target));
+      if (insideOpen(target) && !focusedOpen(event.relatedTarget) && !hoveredOpen()) closeCard();
     },
     true,
   );
   listen(document, "click", (event) => {
     if (event.defaultPrevented) return;
     const mark = markFor(eventTarget(event));
-    if (!mark) return;
+    if (!mark || !termMarks.has(mark)) return;
     const selection = dom(window.Document.prototype, "getSelection", document);
     if (!selection || read(window.Selection.prototype, "isCollapsed", selection)) showCard(mark);
   });
@@ -255,7 +295,7 @@ export function startGlossary() {
     document,
     "keydown",
     (event) => {
-      if (event.key !== "Escape" || !openTerm) return;
+      if (event.key !== "Escape" || !openMark) return;
       const inCard = cardFocused();
       if (focusedOpen()) {
         dom(window.Event.prototype, "preventDefault", event);
@@ -269,7 +309,7 @@ export function startGlossary() {
     document,
     "pointerdown",
     (event) => {
-      if (openTerm && !insideOpen(eventTarget(event))) closeCard();
+      if (openMark && !insideOpen(eventTarget(event))) closeCard();
     },
     true,
   );

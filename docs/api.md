@@ -1681,12 +1681,19 @@ paths. Bridge links resolve against the existing document base, decode each segm
 destination again before navigating.
 
 After ready, before highlights, the parent sends `{ type: "recense:repo", url: RepoUrl }` when a
-repository URL is available. The bridge validates it and accepts only the first valid message;
-it links `#123` text, skipping existing links, code and preformatted text, form controls,
+repository URL is available. It adds `issues` containing the revision's `issueRefs` only when there
+is at least one entry; each entry follows the `IssueRef` rules below. The bridge
+accepts the first valid message. An invalid URL, an invalid
+`issues` list or entry, or an extra key on the message or an entry rejects the whole message.
+The bridge links `#123` text, skipping existing links, code and preformatted text, form controls,
 script/style/template/noscript, non-HTML elements and shadow roots. A click on a bridge link,
 including a modified click or a middle click, sends
 `{ type: "recense:issue", number }` with only an integer from 1 through 9999999. The parent opens
-its own `repoUrl/issues/<number>` in a new tab with `noopener,noreferrer`.
+its own `repoUrl/issues/<number>` in a new tab with `noopener,noreferrer`. Hovering or focusing a
+link with an entry opens a card drawn by the bridge as text in a closed shadow root. It shows the
+number, state and title. Its `View on <host>` button sends the same `recense:issue`. A touch tap
+on that link with a collapsed selection and no modifier key opens the card instead of sending. A number without an
+entry keeps its ordinary link behavior.
 
 After ready and whenever an HTML doc's `changes` or the device's Changes level differs, the parent sends
 `{ type: "recense:changed", parts: number, marks: { index: number, revision: number }[], level?: "full" | "quiet" | "off" }`.
@@ -2978,7 +2985,8 @@ through 7 digits and must follow a non-word character. In HTML docs, the bridge 
 after the parent's `recense:repo`; clicks follow the `recense:issue` flow in the HTML frame section.
 
 `issueRefs?: IssueRef[]` holds at most 64 entries `{ number, title, state: "open" | "closed" | "merged" }`,
-one for each issue or pull request number the writeup names as `#123`. `number` is an integer from 1
+one for each issue or pull request number the writeup or a Markdown or HTML doc names as `#123`;
+a comment body shows a card only for a number that has an entry. `number` is an integer from 1
 through 9999999, and each number appears at most once. `title` is 1 through 256 characters of visible
 text, not blank and without control characters (`Cc`), format characters (`Cf`), default-ignorable
 code points (Unicode `Default_Ignorable_Code_Point`: fillers such as U+3164, variation selectors, tag
@@ -2991,8 +2999,9 @@ blank title, a bad number or state, a repeated number) fails the manifest, like 
 Markup in a title stays literal text. The server never calls GitHub: the agent reads titles and
 states and sends them. A revision view returns `issueRefs`, empty when none were sent. The server's
 `#123` anchors carry `data-recense-issue="<number>"`; sanitize drops author `data-*` first, so only
-server-made anchors have it. The CLI sends `issueRefs` only with a `repoUrl`. A number without an entry stays a plain link. Clients show a title as
-plain text, never as HTML. Downloads show no title.
+server-made anchors have it. The CLI sends `issueRefs` only with a `repoUrl`. Markdown docs and comment bodies show the same
+issue card as the writeup on hover, focus and touch tap. The title is plain text. A number without
+an entry stays a plain link. Downloads show no title.
 
 `links`, `repoUrl` and `issueRefs` ride in the writeup's source and rendered blobs, so an import or export keeps them; no table
 changes. Every absolute `http:` or `https:` link in rendered Markdown carries `target="_blank"` and

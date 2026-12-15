@@ -605,6 +605,27 @@ test("the Glossary control scrolls to the entry's first dt and closes the card",
   expect(b.open()).toBe(false);
 });
 
+test("the shared dialog names an issue by number and title, and a glossary entry by term", () => {
+  const b = bridge(page("A budget for #42.", entries(entry("Budget", "Money."))));
+  b.message({
+    type: "recense:repo",
+    url: "https://example.org/o/r",
+    issues: [{ number: 42, title: "Fix the gate timeout", state: "open" }],
+  });
+  b.fire(required(b.window.document.querySelector("a")), "focusin");
+  vi.advanceTimersByTime(500);
+  const dialog = required(b.dialog());
+  const labels = () => required(dialog.getAttribute("aria-labelledby")).split(" ");
+  const number = required(dialog.querySelector("strong"));
+  const title = required(dialog.querySelector("p"));
+  expect(labels()).toEqual([number.id, title.id]);
+  expect(number.textContent).toBe("#42");
+  expect(title.textContent).toBe("Fix the gate timeout");
+  b.click(required(b.marks()[0]));
+  expect(labels()).toEqual(["term"]);
+  expect(number.textContent).toBe("Budget");
+});
+
 test("the card host is not a part tag, has no light children and sends no frame message", () => {
   const b = bridge(page("A budget.", entries(entry("Budget", "Money."))));
   const before = b.post.mock.calls.length;

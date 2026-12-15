@@ -1,3 +1,4 @@
+import type { IssueRef } from "@recense/contract";
 import { issueReference } from "../../../../../../packages/core/src/render/issue-reference.ts";
 import { createElement, dom, elementCall, nodeValue, textData } from "./dom.ts";
 import { collectTextNodes } from "./headings.ts";
@@ -5,10 +6,15 @@ import type { ParentMessage } from "./messages.ts";
 import { highlight, lastAnchors } from "./selection.ts";
 
 export const issueLinks = new WeakMap<EventTarget, number>();
-let repoLinked = false;
+const entries = new Map<number, IssueRef>();
+export let repoHost: string | undefined;
+export function issueFor(link: Node) {
+  const number = issueLinks.get(link);
+  return number === undefined ? undefined : entries.get(number);
+}
 export function linkIssues(data: ParentMessage<"recense:repo">) {
-  if (repoLinked) return;
-  repoLinked = true;
+  repoHost = new window.URL(data.url).host;
+  for (const entry of data.issues ?? []) entries.set(entry.number, entry);
   const textNodes = collectTextNodes();
   let links = 0;
   for (const node of textNodes) {
@@ -36,7 +42,12 @@ export function linkIssues(data: ParentMessage<"recense:repo">) {
         dom(window.Document.prototype, "createTextNode", document, match[0]),
       );
       dom(window.Node.prototype, "appendChild", fragment, link);
-      issueLinks.set(link, Number(match[1]));
+      const number = Number(match[1]);
+      issueLinks.set(link, number);
+      if (entries.has(number)) {
+        elementCall("setAttribute", link, "aria-haspopup", "dialog");
+        elementCall("setAttribute", link, "aria-expanded", "false");
+      }
       offset = match.index + match[0].length;
       if (++links === 10000) break;
     }

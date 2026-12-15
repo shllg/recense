@@ -1,10 +1,15 @@
-import { type IssueRef, RenderedWriteup } from "@recense/contract";
+import { type IssueRef, RenderedWriteup, type ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { renderCommentHtml, renderDoc } from "../../../../../packages/core/src/render/markdown.ts";
 import { renderWriteup } from "../../../../../packages/core/src/render/writeup.ts";
+import { ReviewIssues } from "../../lib/review-issues.ts";
+import { ThreadCard } from "../threads/ThreadCard.tsx";
+import { ThreadList } from "../threads/ThreadList.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
+import { DocView } from "./DocView.tsx";
 import { IssueCards } from "./IssueCards.tsx";
 import { Writeup } from "./Writeup.tsx";
 
@@ -81,14 +86,14 @@ async function mount(options: MountOptions = {}) {
   return { ...view, anchor };
 }
 /** Clicks, reports whether the link would be followed, and never lets happy-dom navigate. */
-function followed(element: Element) {
+function followed(element: Element, init?: MouseEventInit) {
   let prevented = true;
   const stop = (event: Event) => {
     prevented = event.defaultPrevented;
     event.preventDefault();
   };
   document.addEventListener("click", stop);
-  fireEvent.click(element);
+  fireEvent.click(element, init);
   document.removeEventListener("click", stop);
   return !prevented;
 }
@@ -118,6 +123,64 @@ test("mouse hover opens the card after 500 ms and leaving closes it", async () =
   advance(1);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(issue.getAttribute("aria-expanded")).toBe("false");
+});
+
+test.each(["click", "Ctrl+click", "Ctrl+Enter"])(
+  "a quick %s follows the link and cancels its pending card",
+  async (input) => {
+    const { anchor } = await mount();
+    const issue = anchor(412);
+    if (input === "Ctrl+Enter") {
+      act(() => issue.focus());
+      fireEvent.keyDown(issue, { key: "Enter", ctrlKey: true });
+    } else over(issue);
+    expect(followed(issue, { ctrlKey: input !== "click" })).toBe(true);
+    advance(600);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(issue.getAttribute("aria-expanded")).toBe("false");
+  },
+);
+
+test.each(["pending", "open"])("a middle-click follows the link and dismisses its %s card", async (state) => {
+  const { anchor } = await mount();
+  const issue = anchor(412);
+  over(issue);
+  if (state === "open") {
+    advance(500);
+    expect(issue.getAttribute("aria-expanded")).toBe("true");
+  }
+  const click = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+  expect(fireEvent(issue, click)).toBe(true);
+  advance(600);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(issue.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("following a focused link preserves a different link's pending hover card", async () => {
+  const { anchor } = await mount();
+  const focused = anchor(412);
+  const hovered = anchor(9);
+  act(() => focused.focus());
+  over(hovered);
+  fireEvent.keyDown(focused, { key: "Enter" });
+  expect(followed(focused)).toBe(true);
+  advance(500);
+  expect(hovered.getAttribute("aria-expanded")).toBe("true");
+  expect(focused.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("middle-clicking an open issue link preserves the next link's pending card", async () => {
+  const { anchor } = await mount();
+  const first = anchor(412);
+  const next = anchor(9);
+  act(() => first.focus());
+  advance(500);
+  expect(first.getAttribute("aria-expanded")).toBe("true");
+  over(next);
+  fireEvent(first, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  advance(500);
+  expect(next.getAttribute("aria-expanded")).toBe("true");
 });
 
 test("an issue link stored before the rename, with data-emend-issue, still opens its card", async () => {
@@ -233,7 +296,7 @@ function Fixture({ title = "Plain title", href }: { title?: string; href?: strin
       <a data-recense-issue="5" href={good}>
         #5 outside
       </a>
-      <IssueCards root={root} meta={{ repoUrl, issueRefs: [{ number: 5, title, state: "closed" }] }} />
+      <IssueCards root={root} repoUrl={repoUrl} refs={[{ number: 5, title, state: "closed" }]} scope="blocks" />
     </>
   );
 }
@@ -281,3 +344,102 @@ test("a writeup with glossary terms and issue refs shares one pair of document p
   expect(count(removed, "pointerover")).toBe(1);
   expect(count(removed, "pointerout")).toBe(1);
 });
+
+const markedIssue: IssueRef = {
+  number: 42,
+  title: "<img src=x onerror=alert(1)> \u202E<script>alert(1)</script> \u200Bjavascript:alert(1)",
+  state: "closed",
+};
+const body = "See #42 and #43.";
+const reader = { reviewId, revision: 2, changedBlocks: [] };
+
+function expectIssueCard() {
+  const unknown = screen.getByRole("link", { name: "#43" });
+  over(unknown);
+  advance(500);
+  expect(unknown.hasAttribute("aria-haspopup")).toBe(false);
+  expect(screen.queryByRole("dialog", { name: /^#42/ })).toBeNull();
+
+  const known = screen.getByRole("link", { name: "#42" });
+  over(known);
+  advance(500);
+  const card = screen.getByRole("dialog", { name: /^#42/ });
+  expect(known.getAttribute("aria-expanded")).toBe("true");
+  expect(card.textContent).toContain("#42 Closed");
+  const title = within(card).getByRole("paragraph");
+  expect(title.getAttribute("dir")).toBe("auto");
+  expect(title.childNodes).toHaveLength(1);
+  expect(title.firstChild?.nodeType).toBe(Node.TEXT_NODE);
+  expect(title.textContent).toBe(markedIssue.title);
+  expect(card.querySelector("img, script")).toBeNull();
+  expect(within(card).getByRole("link", { name: "View on github.com" }).getAttribute("href")).toBe(
+    `${repoUrl}/issues/42`,
+  );
+}
+
+test("a Markdown doc shows the checked issue title as text", async () => {
+  const path = "guide.md";
+  const doc = { kind: "markdown" as const, path, blocks: await renderDoc(body, path, repoUrl) };
+  vi.useFakeTimers();
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <DocView
+          {...reader}
+          threads={[]}
+          docs={[doc]}
+          openDoc={doc}
+          repoUrl={repoUrl}
+          issueRefs={[markedIssue]}
+          search={{ tab: "docs", doc: path }}
+          targeted={false}
+          onOpenDoc={() => {}}
+        />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  expectIssueCard();
+});
+
+test.each(["reading", "Comments tab"] as const)(
+  "%s shows comment issue cards from the review context",
+  async (surface) => {
+    const target = { kind: "review" } as const;
+    const html = await renderCommentHtml(body, repoUrl);
+    const thread: ThreadView = {
+      id: reviewId,
+      target,
+      state: "open",
+      createdOn: 2,
+      placement: { status: "placed", location: target },
+      comments: [{ id: reviewId, author: "user", body, html, sent: true, sentOn: 2 }],
+    };
+    vi.useFakeTimers();
+    const content =
+      surface === "reading" ? (
+        <div role="dialog" aria-label="Comment thread">
+          <ThreadCard {...reader} thread={thread} />
+        </div>
+      ) : (
+        <ThreadList {...reader} threads={[thread]} onResume={() => {}} />
+      );
+    const wrap = (issues: { repoUrl: string; refs: IssueRef[] } | null) => (
+      <QueryClientProvider client={client}>
+        <ReviewIssues value={issues}>{content}</ReviewIssues>
+      </QueryClientProvider>
+    );
+    const view = render(wrap(null));
+    const known = screen.getByRole("link", { name: "#42" });
+    over(known);
+    advance(500);
+    expect(known.hasAttribute("aria-haspopup")).toBe(false);
+    expect(screen.queryByRole("dialog", { name: /^#42/ })).toBeNull();
+
+    view.rerender(wrap({ repoUrl, refs: [markedIssue] }));
+    expectIssueCard();
+    if (surface === "reading") {
+      const dialog = screen.getByRole("dialog", { name: "Comment thread" });
+      expect(within(dialog).getByRole("link", { name: "View on github.com" })).toBeTruthy();
+    }
+  },
+);

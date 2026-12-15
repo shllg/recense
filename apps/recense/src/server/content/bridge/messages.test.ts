@@ -22,6 +22,7 @@ type Examples<T> = { message: T; optional?: string; valid?: Fields[]; invalid?: 
 const threadId = "00000000-0000-4000-8000-000000000001";
 const span = { quote: "seed", prefix: "", suffix: "" };
 const anchor = { threadId, ...span };
+const issue = { number: 42, title: "Fix the gate timeout", state: "merged" } as const;
 const mark = { index: 0, revision: 1 };
 const key = { key: "c", mod: false, altKey: false, shiftKey: false };
 const image = { path: "seed.png", caption: "Seed" };
@@ -76,8 +77,27 @@ const toFrame: Examples<ParentToFrame>[] = [
     ],
   },
   {
-    message: { type: "recense:repo", url: "https://example.org/o/r" },
-    invalid: [{ url: "https://example.org/o/r/" }, { url: `https://example.org/o/${long(LINKS.urlChars)}` }],
+    message: { type: "recense:repo", url: "https://example.org/o/r", issues: [issue] },
+    optional: "issues",
+    valid: [{ issues: [] }, { issues: [{ ...issue, title: sprout.repeat(256) }] }],
+    invalid: [
+      { url: "https://example.org/o/r/" },
+      { url: `https://example.org/o/${long(LINKS.urlChars)}` },
+      { issues: undefined },
+      { issues: issue },
+      { issues: [issue, issue] },
+      { issues: Array.from({ length: ISSUE_REFS.perRevision + 1 }, (_, i) => ({ ...issue, number: i + 1 })) },
+      { issues: [Object.assign(new Date(), issue)] },
+      ...[
+        { extra: true },
+        { state: "draft" },
+        { number: 0 },
+        { number: ISSUE_REFS.maxNumber + 1 },
+        ...[" ", "x\u0007", "x\u202e", "x\u200b", "x\u3164", "x\u2800", sprout.repeat(257)].map((title) => ({
+          title,
+        })),
+      ].map((patch) => ({ issues: [{ ...issue, ...patch }] })),
+    ],
   },
   {
     message: { type: "recense:docs", paths: ["docs/seed.md"] },
@@ -328,6 +348,11 @@ test("bridge and schema agree at numeric boundaries for every parent message fie
     }
   }
 
+  sweep(issue, { number: [1, ISSUE_REFS.maxNumber] }, (entry) => ({
+    type: "recense:repo",
+    url: "https://example.org/o/r",
+    issues: [entry],
+  }));
   const changed = { type: "recense:changed", parts: LIMITS.htmlPartsPerDoc, marks: [] };
   sweep(changed, { parts: [0, LIMITS.htmlPartsPerDoc] });
   sweep(mark, { index: [0, changed.parts - 1], revision: [1, Number.MAX_SAFE_INTEGER] }, (mark) => ({

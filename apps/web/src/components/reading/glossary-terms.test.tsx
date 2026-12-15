@@ -401,7 +401,7 @@ test("mouse glossary follow preserves focus outside the card", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("Esc closes the hovered card and reaches document when focus is elsewhere", async () => {
+test("Esc dismisses only the hovered glossary card when focus is elsewhere", async () => {
   const { first } = await mount();
   over(first);
   advance(500);
@@ -414,10 +414,12 @@ test("Esc closes the hovered card and reaches document when focus is elsewhere",
   try {
     act(() => outside.focus());
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(fireEvent.keyDown(outside, { key: "Escape" })).toBe(true);
-    expect(otherEscape).toHaveBeenCalledOnce();
+    expect(fireEvent.keyDown(outside, { key: "Escape" })).toBe(false);
+    expect(otherEscape).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(outside);
+    expect(fireEvent.keyDown(outside, { key: "Escape" })).toBe(true);
+    expect(otherEscape).toHaveBeenCalledOnce();
   } finally {
     document.removeEventListener("keydown", otherEscape);
     outside.remove();

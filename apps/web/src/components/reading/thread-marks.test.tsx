@@ -5,14 +5,16 @@ import { type RenderedBlock, SHORTCUT_DEFAULTS, type ThreadView, WriteupSpanTarg
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type Element as HappyElement, PropertySymbol } from "happy-dom";
-import { type ReactNode, StrictMode } from "react";
+import { type ContextType, type ReactNode, StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { placeSpan } from "../../../../../packages/core/src/place/span.ts";
+import { renderCommentHtml } from "../../../../../packages/core/src/render/markdown.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { docHeading, findDocHeadings } from "../../lib/doc-navigation.ts";
 import { draftKey, editDraftKey, saveDraft } from "../../lib/drafts.ts";
 import { applyAnchor, findAnchor } from "../../lib/reading-position.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
+import { ReviewIssues } from "../../lib/review-issues.ts";
 import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { ShortcutHintKeys } from "../../lib/use-shortcut.tsx";
@@ -123,7 +125,7 @@ function mount(
   threads = [thread],
   groups: ReaderGroup[] = [{ key: "overview", blocks: [block] }],
   jump?: string,
-  options: { resumedBlockId?: string; entry?: ReadingEntry } = {},
+  options: { resumedBlockId?: string; entry?: ReadingEntry; issues?: ContextType<typeof ReviewIssues> } = {},
 ) {
   const ui = (items: ThreadView[], jumpId?: string) => (
     <BlockReader
@@ -143,7 +145,9 @@ function mount(
           <div data-reading-scroll>
             {options.entry && <ReadingMemory entry={options.entry} />}
             <ShortcutHintKeys value={SHORTCUT_DEFAULTS}>
-              <CommentSurface>{children}</CommentSurface>
+              <ReviewIssues value={options.issues ?? null}>
+                <CommentSurface>{children}</CommentSurface>
+              </ReviewIssues>
             </ShortcutHintKeys>
           </div>
         </ToastProvider>
@@ -419,6 +423,34 @@ test("the Delete dialog takes Escape before the comment popover", async () => {
   fireEvent.keyDown(within(confirm).getByRole("button", { name: "Cancel" }), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${thread.id}`);
+});
+
+test("Escape dismisses a hovered issue card before its focused comment popover", async () => {
+  const repoUrl = "https://github.com/example/app";
+  const body = "See #42.";
+  const html = await renderCommentHtml(body, repoUrl);
+  mount(
+    [{ ...thread, comments: thread.comments.map((comment) => ({ ...comment, body, html })) }],
+    undefined,
+    undefined,
+    {
+      issues: { repoUrl, refs: [{ number: 42, title: "Retry the build", state: "open" }] },
+    },
+  );
+  fireEvent.click(chip());
+  const popover = dialog();
+  fireEvent.pointerOver(within(popover).getByRole("link", { name: "#42" }), { pointerType: "mouse" });
+  const issueCard = { name: "#42 Retry the build" };
+  expect(await within(popover).findByRole("dialog", issueCard)).toBeTruthy();
+  expect(document.activeElement).toBe(popover);
+
+  fireEvent.keyDown(popover, { key: "Escape" });
+  expect(screen.queryByRole("dialog", issueCard)).toBeNull();
+  expect(dialog()).toBe(popover);
+  expect(document.activeElement).toBe(popover);
+  fireEvent.keyDown(popover, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "Comment thread" })).toBeNull();
+  expect(document.activeElement).toBe(chip());
 });
 
 test("a jump opens even a resolved thread and removing its data closes the dialog", () => {

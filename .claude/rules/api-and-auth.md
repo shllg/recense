@@ -68,4 +68,12 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
   thread: its passage box in integers within `FRAME_LIMITS.rectPx`, or `null`, after a show or a
   highlight, and at most once per animation frame after a scroll, resize, root resize, layout
   event, or a layout, changed, diagram or theme message.
+- Issue frame messages (`doc-navigation.md` has no room): `recense:repo` carries only a checked
+  repo URL and optional issue refs that pass the contract's `IssueRef` rules to a ready frame; one
+  invalid entry refuses the whole message. The bridge wraps `#123` text in its own links, never in
+  code, pre, a or non-HTML elements, and draws a ref's card only as text in a closed shadow root,
+  as the glossary card. A click on its own link, or the card's button, posts `recense:issue` with
+  only the number; a touch tap with a collapsed selection and no modifier key on a link with a ref
+  opens the card and posts nothing. The parent opens only its own `repoUrl` with that number,
+  never a URL from the frame.
 - Every change here needs `recense-security-reviewer`.

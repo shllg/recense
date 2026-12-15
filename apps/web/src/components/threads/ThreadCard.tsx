@@ -14,7 +14,7 @@ import {
   Unlink,
   User,
 } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim, useEditComposer, useReplyComposer } from "../../lib/composer-owner.ts";
@@ -31,6 +31,7 @@ import {
 import { hidesThreadQuote, hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
 import { useChangeLevel } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { ReviewIssues } from "../../lib/review-issues.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { useThreadJump } from "../../lib/thread-jump.ts";
 import { type ThreadPlaceOptions, threadPlaceDestination } from "../../lib/thread-places.ts";
@@ -38,6 +39,7 @@ import type { ReviewSearch } from "../../router.tsx";
 import { useCommentCard } from "../diff/comment-lines.ts";
 import { targetLabel } from "../diff/targets.ts";
 import { CommentHtml } from "../reading/BlockView.tsx";
+import { IssueCards } from "../reading/IssueCards.tsx";
 import { useThreadComposer } from "../reading/ThreadComposerContext.ts";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { OutcomeBadge } from "../status/OutcomeBadge.tsx";
@@ -141,6 +143,8 @@ export function ThreadCard({
   replyInFooter = false,
 }: ThreadProps) {
   const readOnly = useReadOnlyReview();
+  const issues = use(ReviewIssues);
+  const commentsRoot = useRef<HTMLOListElement>(null);
   const location = thread.placement.status === "placed" ? thread.placement.location : null;
   const highlightCard = useCommentCard(thread.id, surface === "diff" ? location : null);
   const cardId = `${surface === "diff" ? "diff-thread" : "thread"}-${thread.id}`;
@@ -268,7 +272,7 @@ export function ThreadCard({
           )}
           <div className="em-card__body">
             {quote}
-            <ol className="em-thread__comments">
+            <ol ref={commentsRoot} className="em-thread__comments">
               {thread.comments.map((comment) => (
                 <Comment
                   key={comment.id}
@@ -282,6 +286,7 @@ export function ThreadCard({
                 />
               ))}
             </ol>
+            {issues && <IssueCards root={commentsRoot} scope="comments" {...issues} />}
             {mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
           </div>
           {!readOnly && (canReply || resolved || replyOpen) && (

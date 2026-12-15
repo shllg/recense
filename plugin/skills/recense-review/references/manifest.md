@@ -241,9 +241,9 @@ Use these constraints when writing the manifest:
   `kind` is `pr`, `issue` or `other`. Leave `links` out when there are none. An invalid link
   fails the publish; fix it and publish again.
 - `issueRefs` is optional: one `{ "number", "title", "state" }` entry per issue or PR number the
-  writeup names as `#123`, at most 64, each number once. Take host, owner and name from the
-  manifest's `repoUrl` when it is valid, else from the `origin` remote, and lowercase the host as
-  publish does. When the manifest sets `"repoUrl": null`, leave `issueRefs` out. Look titles up
+  writeup or a published doc names as `#123`, at most 64, each number once. Take host, owner and
+  name from the manifest's `repoUrl` when it is valid, else from the `origin` remote, and
+  lowercase the host as publish does. When the manifest sets `"repoUrl": null`, leave `issueRefs` out. Look titles up
   only when the lowercased host has only letters, digits, `.` and `-`, owner and name have only
   letters, digits, `.`, `_` and `-` and are not `.` or `..`, and each number has only digits;
   otherwise leave `issueRefs` out. Put each value inside its single quotes in the commands below.

@@ -1,6 +1,6 @@
 import { PARENT_TO_FRAME as toFrame } from "@recense/contract/rules";
 import { resolveDocLink } from "../../../../../../packages/core/src/links.ts";
-import { startGlossary } from "./card.ts";
+import { closeCardFor, showCard, startCards } from "./card.ts";
 import {
   changed,
   hideQuietLabel,
@@ -32,7 +32,7 @@ import {
 import { glossary, markTerms, readGlossary } from "./glossary.ts";
 import { collectStructure } from "./headings.ts";
 import { imageGallery } from "./images.ts";
-import { issueLinks, linkIssues } from "./issues.ts";
+import { issueFor, issueLinks, linkIssues, repoHost } from "./issues.ts";
 import { parentMessage } from "./messages.ts";
 import { captureSelection, clearPick, commenting, listenForPicks, syncStop } from "./pick.ts";
 import {
@@ -90,8 +90,10 @@ listen(window, "message", (event) => {
   else if (data.type === toFrame.jumpClear) clearJump();
   else if (data.type === toFrame.showThread) showThread(data);
   else if (data.type === toFrame.goto) goTo(data);
-  else if (data.type === toFrame.repo) linkIssues(data);
-  else if (data.type === toFrame.docs) {
+  else if (data.type === toFrame.repo && !repoHost) {
+    linkIssues(data);
+    if (data.issues?.length) startCards();
+  } else if (data.type === toFrame.docs) {
     docs.clear();
     for (const path of data.paths) docs.add(path);
   } else if (data.type === toFrame.highlight) {
@@ -148,17 +150,44 @@ function fragmentTarget(fragment: string, link: Element) {
   }
   return null;
 }
+let pointerType = "";
+listen(
+  document,
+  "pointerdown",
+  (event) => {
+    pointerType = event.pointerType;
+  },
+  true,
+);
+listen(
+  document,
+  "keydown",
+  () => {
+    pointerType = "";
+  },
+  true,
+);
 listen(
   document,
   "click",
   (event) => {
+    const touch = ((event as PointerEvent).pointerType || pointerType) === "touch";
+    pointerType = "";
     if (event.defaultPrevented || event.button !== 0) return;
     const path = dom(window.Event.prototype, "composedPath", event);
     const link = path.find((node): node is Element => node instanceof window.Element && linkHref(node) !== null);
     const issue = link && issueLinks.get(link);
-    if (issue !== undefined) {
+    if (link && issue !== undefined) {
       dom(window.Event.prototype, "preventDefault", event);
+      if (touch && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && issueFor(link)) {
+        const selection = dom(window.Document.prototype, "getSelection", document);
+        if (!selection || read(window.Selection.prototype, "isCollapsed", selection)) {
+          showCard(link);
+          return;
+        }
+      }
       post({ type: "recense:issue", number: issue });
+      closeCardFor(link);
       return;
     }
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -232,9 +261,10 @@ listen(
     const path = dom(window.Event.prototype, "composedPath", event);
     const link = path.find((node): node is Element => node instanceof window.Element && linkHref(node) !== null);
     const issue = link && issueLinks.get(link);
-    if (issue === undefined) return;
+    if (!link || issue === undefined) return;
     dom(window.Event.prototype, "preventDefault", event);
     post({ type: "recense:issue", number: issue });
+    closeCardFor(link);
   },
   true,
 );
@@ -276,7 +306,7 @@ for (const type of ["transitionend", "transitioncancel", "animationend", "animat
 const ready = () => {
   readGlossary();
   markTerms();
-  if (glossary.length) startGlossary();
+  if (glossary.length) startCards();
   collectStructure();
   post({ type: "recense:ready" });
   scanDiagrams();
