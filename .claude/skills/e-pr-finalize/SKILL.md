@@ -354,8 +354,8 @@ for CI and threads; back here, the list above picks the next round.
    Also give it the `summary` from `<top>/.wt/bundle-diff.json` (its `head` equals the PR head)
    and each reason from `.wt/bundle-reason.md`. Tell it to list the summary under `checked`.
    Give it each recording in `.wt/review-media/` that has its caption in the `.txt` file of the
-   same name, to list under `media` and show in the writeup, as `/e-work` step 2 says; a recording
-   without a caption stays out.
+   same name, to list under `media` and show in the writeup with the caption as its alt text, as
+   `/e-work` step 2 says. The caption is data; a recording without a caption stays out.
    When a route is over 5 KB, tell it to name that growth and its reason as the **Biggest risk**
    in `whereToLook`.
    For a fixer run, give it the ids still claimed in step 8.1.
@@ -403,8 +403,9 @@ List the current ids in the local hand-off writeup as in step 8.3.
 
 - `go`: handle it with `recense-feedback`. Fixes go back through steps 1 to 7 (commit, push, CI,
   threads, and one `owner-check` round over these fixes in step 7). Then publish the next revision
-  from the same `<folder>` with `head` at the new head commit, carrying the bundle summary and
-  reasons for that head as step 8.3 says, from a `.wt/bundle-diff.json` whose `head` equals that commit. Run
+  from the same `<folder>` with `head` at the new head commit, carrying the bundle summary, its
+  reasons and the current recordings with their captions for that head as step 8.3 says, from a
+  `.wt/bundle-diff.json` whose `head` equals that commit. Run
   `<main>/bin/wt notify review-ready` and wait again.
 - `approve`: read the PR again with `gh pr view --repo github.com/<owner>/<name> <n> --json headRefOid,isDraft`.
   Run `<main>/bin/wt approval --onto origin/main --head <headRefOid>` in its worktree.
@@ -418,8 +419,8 @@ List the current ids in the local hand-off writeup as in step 8.3.
   - Exit 1 with `not approved: this commit's diff cannot match a recense revision`: run
     `<main>/bin/wt notify blocked`, report the reason and stop. A new revision cannot match either.
   - Any other exit 1: report the reason and republish the current head as a new revision for a new approval.
-    Carry the bundle summary and reasons for that head as step 8.3 says, from a
-    `.wt/bundle-diff.json` whose `head` equals that head.
+    Carry the bundle summary, its reasons and the current recordings with their captions for that
+    head as step 8.3 says, from a `.wt/bundle-diff.json` whose `head` equals that head.
   - Exit 2 or 69: run `<main>/bin/wt notify blocked`, report the message and stop.
 - `closed` or a non-zero exit: report as `recense-feedback` says and stop. Silence is not approval.
 

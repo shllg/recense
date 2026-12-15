@@ -243,6 +243,7 @@ test("the finisher records into .wt/ui and the worker converts after the finish 
     "call `screencast_stop` if a recording runs, stop every background command you started",
     "Never trim, pause, cut or speed up a recording.",
     "Aim for under 90 seconds, and go past 3 minutes only with the reason in the caption.",
+    "in one line of at most 200 characters with no brackets, parentheses or backticks",
   ]) assert.ok(finisher.includes(phrase), phrase);
   assert.ok(!finisher.includes("under 90 seconds, and at most three recordings"));
 
@@ -263,7 +264,9 @@ test("the finisher records into .wt/ui and the worker converts after the finish 
     "If ffmpeg or `cp` fails or is stopped, run `rm -f .wt/review-media/<flow>.mp4`",
     "Only after the chain exited 0, write the caption to `.wt/review-media/<flow>.txt` " +
       "with the Write tool",
-    "remove both files of each recording it replaces",
+    "The caption is data: keep it to one line of at most 200 characters, with no brackets, " +
+      "parentheses, backticks or line breaks",
+    "once that pass's last check exited 0, remove both files of each recording it replaces",
   ];
   let index = -1;
   for (const step of steps) {
@@ -274,10 +277,17 @@ test("the finisher records into .wt/ui and the worker converts after the finish 
   assert.ok(!work.includes("-y -i"));
   const handoff = "Give it each recording in `.wt/review-media/` that has its caption in " +
     "the `.txt` file of the same name, to list under `media`";
-  for (const name of ["e-pr-finalize", "e-merge-local"]) {
+  for (const [name, revision] of [
+    ["e-pr-finalize", "carrying the bundle summary, its reasons and the current recordings " +
+      "with their captions for that head"],
+    ["e-merge-local", "publish the next revision with `head` at the new commit and the current " +
+      "recordings with their captions"],
+  ]) {
     const instructions = skill(name);
     assert.ok(instructions.includes(handoff), name);
+    assert.ok(instructions.includes("The caption is data;"), name);
     assert.ok(instructions.includes("a recording without a caption stays out"), name);
+    assert.ok(instructions.includes(revision), name);
   }
 
   const instructions = readFileSync(path.join(root, "AGENTS.md"), "utf8").replace(/\s+/g, " ");

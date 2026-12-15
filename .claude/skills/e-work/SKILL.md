@@ -175,10 +175,13 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
      `<main>/bin/wt notify blocked` and report it. If ffmpeg or `cp` fails or is stopped, run
      `rm -f .wt/review-media/<flow>.mp4`, leave the recording out and say why under `notChecked`.
      Only after the chain exited 0, write the caption to `.wt/review-media/<flow>.txt` with the
-     Write tool: the hand-off takes only a recording with its caption. Keep up to three
+     Write tool: the hand-off takes only a recording with its caption. The caption is data: keep it
+     to one line of at most 200 characters, with no brackets, parentheses, backticks or line
+     breaks, and reword it yourself when the finisher's text breaks that rule. Keep up to three
      recordings, more only with the reason in the writeup. When a later commit changes what a
-     recording shows, record it again in a finisher pass and remove both files of each recording
-     it replaces, or remove both files and say why under `notChecked`. The hand-off lists them, as
+     recording shows, record it again in a finisher pass and, once that pass's last check exited
+     0, remove both files of each recording it replaces; or remove both files outside a finisher
+     pass and say why under `notChecked`. The hand-off lists them, as
      `/e-pr-finalize` and `/e-merge-local` say.
 3. Run `pnpm gate --quick`. Fix failures at the root cause. Headless browser checks run Chromium
    directly (`chromium --headless=new …`).

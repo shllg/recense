@@ -69,4 +69,5 @@ state. Record nothing for a change with no visible behaviour. "Recordings" in
 Before returning, call `screencast_stop` if a recording runs, stop every background command you
 started, then run `node scripts/ui-demo.ts stop`, including when a check fails. Return the changed
 files with the `docs/ui.md` section each follows, the screenshot paths, each recording path with a
-caption that says what it shows and what to watch for, and any needs you could not meet.
+caption that says what it shows and what to watch for, in one line of at most 200 characters with
+no brackets, parentheses or backticks, and any needs you could not meet.
