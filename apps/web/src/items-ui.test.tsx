@@ -5,6 +5,7 @@ import {
   type ItemQueryRequest,
   type ItemView,
   type ItemViewPreferenceChange,
+  LIMITS,
   type UpdateItemViewRequest,
 } from "@recense/contract";
 import { onlineManager, QueryClient } from "@tanstack/react-query";
@@ -470,12 +471,24 @@ test("typing in the Branch picker finds and applies a branch outside the page ch
   fetchMock.mockResolvedValueOnce(Response.json({ branches: [branch] }));
   fireEvent.change(input, { target: { value: "  PhA  " } });
   const match = await screen.findByRole("button", { name: branch });
-  expect(sent("POST", "/api/v1/items/branches")).toEqual({ q: "PhA" });
+  expect(sent("POST", "/api/v1/items/branches")).toEqual({ q: "  PhA  " });
   expect(screen.queryByRole("button", { name: "main" })).toBeNull();
   fireEvent.click(match);
   await waitFor(() =>
     expect(requests.at(-1)?.definition.where).toEqual({ field: "branch", op: "is", values: [branch] }),
   );
+});
+
+test("the Branch picker filters locally without a request or error for an over-length term", async () => {
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  fireEvent.change(input, { target: { value: "mai".padEnd(LIMITS.pathChars + 1) } });
+  expect(button("main")).toBeTruthy();
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/items/branches")).toBe(false);
+  expect(screen.queryByText("Could not search all branches.")).toBeNull();
 });
 
 test("the Branch picker shows a loading line while the search is pending", async () => {

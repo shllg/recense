@@ -14,10 +14,10 @@ const definition = { version: 1, sort: "updated", limit: null } as const;
 const pub = { field: "kind", op: "is", values: ["publish"] } satisfies ItemQueryNode;
 const withNode = (where: unknown, version: 1 | 2 = 1) => ({ ...definition, version, where });
 
-test("branch search accepts a nonempty branch term up to the branch length after trimming", () => {
-  const q = "x".repeat(LIMITS.pathChars);
-  expect(ItemBranchRequest.parse({ q: `  ${q}  ` })).toEqual({ q });
-  for (const body of [{}, { q: "" }, { q: "  " }, { q: `${q}x` }, { q, extra: true }])
+test("branch search preserves whitespace and bounds the raw term by the branch length", () => {
+  const q = ` ${"x".repeat(LIMITS.pathChars - 2)} `;
+  expect(ItemBranchRequest.parse({ q })).toEqual({ q });
+  for (const body of [{}, { q: "" }, { q: " \t\u00a0" }, { q: `${q} ` }, { q, extra: true }])
     expect(ItemBranchRequest.safeParse(body).success).toBe(false);
 });
 

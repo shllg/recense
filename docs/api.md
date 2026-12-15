@@ -3490,13 +3490,14 @@ It returns up to `itemSearchItems` (50) rows with the same fields as the inbox.
 ### Item branch search
 
 `POST /api/v1/items/branches` requires `read` and takes `{ q }` as a JSON body. The required
-`q` takes 1 to 4096 characters after trimming. The server refuses unknown keys. An invalid
-body returns `400 invalid_request`.
+`q` takes 1 to 4096 characters and must contain a non-whitespace character. The server
+refuses unknown keys. An invalid body returns `400 invalid_request`.
 
 The search covers distinct non-null branch names on the owner's unbinned items, excluding
-moved local copies. The name equal to `q` exactly comes first. The next three tiers ignore
-case and rank names equal to `q` first, then names that start with `q`, then names that
-contain `q` elsewhere. Within each tier, branches come newest first by the latest `updatedAt`
+moved local copies. The name matching `q` exactly as sent comes first. The next three tiers
+remove leading and trailing whitespace from `q` and ignore case. They rank names equal to
+that term first, then names that start with it, then names that contain it elsewhere.
+Within each tier, branches come newest first by the latest `updatedAt`
 of an item with that branch, then by name in ascending code-unit order. The response is
 `ItemBranchResult = { branches: string[] }` with at most `itemBranchChoices` (20) names.
 

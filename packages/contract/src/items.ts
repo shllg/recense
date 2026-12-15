@@ -200,7 +200,7 @@ export const ItemQueryResult = z.object({
 });
 export type ItemQueryResult = z.infer<typeof ItemQueryResult>;
 
-export const ItemBranchRequest = z.strictObject({ q: z.string().trim().pipe(branch) });
+export const ItemBranchRequest = z.strictObject({ q: branch.refine((q) => q.trim() !== "") });
 export type ItemBranchRequest = z.infer<typeof ItemBranchRequest>;
 
 export const ItemBranchResult = z.object({ branches: z.array(branch).max(LIMITS.itemBranchChoices) });

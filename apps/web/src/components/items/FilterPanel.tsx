@@ -1,4 +1,4 @@
-import { DoneQuery, type ItemQueryDefinition, LIMITS } from "@recense/contract";
+import { DoneQuery, ItemBranchRequest, type ItemQueryDefinition, LIMITS } from "@recense/contract";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { itemBranchesQuery } from "../../api/queries.ts";
@@ -361,7 +361,7 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
   const choose = `Choose a ${field}`;
   const find = `Find a ${field}`;
   const search = input.trim().toLocaleLowerCase();
-  const branchTerm = field === "branch" ? input.trim() : "";
+  const branchTerm = field === "branch" && ItemBranchRequest.safeParse({ q: input }).success ? input : "";
   const branchSearch = useQuery({
     ...itemBranchesQuery(branchTerm),
     enabled: branchTerm.length > 0,

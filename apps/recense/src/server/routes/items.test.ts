@@ -394,6 +394,17 @@ test("branch search keeps an older exact match ahead of 21 newer prefix matches"
   expect(await searchBranches("RELEASE")).toEqual(expected);
 });
 
+test("branch search ranks an exact name with trailing whitespace ahead of 20 newer prefix matches", async () => {
+  const exact = "release\u00a0";
+  const newer = Array.from({ length: 20 }, (_, i) => `release-${String(i + 1).padStart(2, "0")}`);
+  const now = f.deps.now();
+  await seed([
+    row({ branch: exact, updatedAt: now - 20 }),
+    ...newer.map((branch, i) => row({ branch, updatedAt: now - 19 + i })),
+  ]);
+  expect(await searchBranches(exact)).toEqual([exact, ...newer.slice(1).reverse()]);
+});
+
 test("branch search keeps the exact spelling ahead of 21 newer case variants", async () => {
   const variants = Array.from({ length: 21 }, (_, i) => {
     const mask = i + 1;
