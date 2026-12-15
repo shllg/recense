@@ -311,6 +311,16 @@ export function mediaExtension(path: string): string {
   return path.split(".").at(-1)?.toLowerCase() ?? "";
 }
 
+export function isBareRecordingPath(path: string): boolean {
+  const filename = path.slice(path.lastIndexOf("/") + 1);
+  return VIDEO_EXTENSIONS.has(filename.toLowerCase());
+}
+
+export function hasMediaExtension(path: string): boolean {
+  // Historical reviews can use a bare image extension as the whole path.
+  return MEDIA_EXTENSIONS.has(mediaExtension(path)) && !isBareRecordingPath(path);
+}
+
 /** Recording signatures are checked against the first eight bytes of the stored file. */
 export function recordingSignatureError(extension: string, head: Uint8Array): string | undefined {
   if (extension === "mp4" && String.fromCharCode(...head.subarray(4, 8)) !== "ftyp")
@@ -436,8 +446,7 @@ export const PublishManifest = z
     const mediaPaths = new Set<string>();
     for (const [index, item] of (manifest.media ?? []).entries()) {
       const issue = (message: string) => ctx.addIssue({ code: "custom", path: ["media", index, "path"], message });
-      if (!MEDIA_EXTENSIONS.has(mediaExtension(item.path)))
-        issue("media must be an image or a recording (MP4 or WebM)");
+      if (!hasMediaExtension(item.path)) issue("media must be an image or a recording (MP4 or WebM)");
       if (item.path.split("/").some((part) => part.startsWith("."))) issue("media path must not be hidden");
       if (item.path.includes(":")) issue("media path must not contain a colon");
       if (mediaPaths.has(item.path)) issue("duplicate media path");

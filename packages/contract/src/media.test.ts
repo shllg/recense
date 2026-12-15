@@ -41,7 +41,7 @@ describe("manifest media", () => {
   test("accepts media with and without a source, in any extension case", () => {
     const media = [
       { path: "png" },
-      { path: "mp4" },
+      { path: "demo.mp4" },
       { path: "media/a.png" },
       { path: "media/b.MP4", source: "/tmp/shots/b.mp4" },
     ];
@@ -52,7 +52,9 @@ describe("manifest media", () => {
   test.each([
     ["an svg", [{ path: "media/a.svg" }]],
     ["no extension", [{ path: "media/a" }]],
-    ["a dotless name in a folder", [{ path: "media/mp4" }]],
+    ["a bare MP4 extension", [{ path: "mp4" }]],
+    ["a bare uppercase WebM extension", [{ path: "WEBM" }]],
+    ["a dotless name in a folder", [{ path: "dir/mp4" }]],
     ["a script", [{ path: "media/a.js" }]],
     ["a hidden file", [{ path: "media/.a.png" }]],
     ["a hidden folder", [{ path: ".shots/a.png" }]],
@@ -87,6 +89,22 @@ describe("publish request media", () => {
   test("accepts parentless images and recordings", () => {
     expect(PublishRequest.safeParse({ ...request, files: [image] }).success).toBe(true);
     expect(PublishRequest.safeParse({ ...request, files: [{ ...image, path: "shots/B.WEBM" }] }).success).toBe(true);
+  });
+
+  test.each(["mp4", "WEBM", "dir/mp4"])("refuses recording path %s in writeups and Markdown docs", (path) => {
+    const asset = { ...image, path };
+    const markdown = { ...html, path: "plan.md", assets: [] };
+    expect(PublishRequest.safeParse({ ...request, files: [asset] }).success).toBe(false);
+    expect(
+      PublishRequest.safeParse({ ...request, files: [markdown, { ...asset, parent: markdown.path }] }).success,
+    ).toBe(false);
+
+    // The Markdown asset list also checks files owned by an HTML doc.
+    const htmlDoc = { ...html, path: "plan.html", assets: [path] };
+    const files = [htmlDoc, { ...asset, parent: htmlDoc.path }, { ...markdown, assets: [path] }];
+    expect(PublishRequest.safeParse({ ...request, files }).error?.issues.map((issue) => issue.message)).toContain(
+      "Markdown assets must be visible images or recordings (MP4 or WebM)",
+    );
   });
 
   test("keeps the parent rules for HTML assets", () => {

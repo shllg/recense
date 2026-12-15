@@ -5,7 +5,7 @@ import { DocTitle, DocView, HtmlLookValue, isRenderedHtmlDoc, isRenderedMarkdown
 import { indexImportBundle } from "./import-index.ts";
 import { LIMITS } from "./limits.ts";
 import { filledPublishMeta, type PublishMeta } from "./links.ts";
-import { MEDIA_EXTENSIONS, mediaExtension } from "./manifest.ts";
+import { hasMediaExtension, isBareRecordingPath } from "./manifest.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { GoMode, SendRequest } from "./send.ts";
@@ -211,7 +211,7 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
       doc?.role !== "doc" ||
       (!isRenderedHtmlDoc(doc) && !isRenderedMarkdownDoc(doc)) ||
       asset?.role !== "asset" ||
-      (isRenderedMarkdownDoc(doc) && !MEDIA_EXTENSIONS.has(mediaExtension(asset.path)))
+      (isRenderedMarkdownDoc(doc) && !hasMediaExtension(asset.path))
     )
       issue("invalid doc asset association");
   }
@@ -219,13 +219,15 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
     if ((f.oldHash || f.newHash) && (f.role !== "diff" || f.flag === null))
       issue("only flagged diff files carry side hashes");
     const parent = f.parentDocId === null ? undefined : files.get(f.parentDocId);
+    if (f.role === "asset" && f.parentDocId === null && isBareRecordingPath(f.path))
+      issue("media must be a visible image or recording (MP4 or WebM)");
     if (
       f.parentDocId !== null &&
       (f.role !== "asset" ||
         parent?.role !== "doc" ||
         parent.revisionId !== f.revisionId ||
         (!isRenderedHtmlDoc(parent) && !isRenderedMarkdownDoc(parent)) ||
-        (isRenderedMarkdownDoc(parent) && !MEDIA_EXTENSIONS.has(mediaExtension(f.path))))
+        (isRenderedMarkdownDoc(parent) && !hasMediaExtension(f.path)))
     )
       issue("invalid parent doc");
   }

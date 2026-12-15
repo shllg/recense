@@ -1,6 +1,6 @@
-import { type PublishFile, PublishResponse, RevisionView } from "@recense/contract";
+import { ErrorBody, LIMITS, type PublishFile, PublishResponse, RevisionView } from "@recense/contract";
 import { eq } from "drizzle-orm";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { blobs, files, reviews, revisions, writeups } from "../../db/schema.ts";
 import { mp4, webm } from "../../test/recording.ts";
 import { mailboxFixture } from "../mailbox/test-support.ts";
@@ -86,26 +86,73 @@ function publishFiles(files: PublishFile[], overview: string, reviewId?: string)
   );
 }
 
+async function recordingAsset(path: string, bytes: Buffer): Promise<PublishFile> {
+  return {
+    role: "asset",
+    path,
+    newBlob: await f.deps.blobs.put(f.ownerId, bytes, "application/octet-stream"),
+    flag: null,
+    oldBlob: null,
+    oldPath: null,
+  };
+}
+
 test.each([
   ["clip.MP4", mp4, webm],
   ["clip.webm", webm, mp4],
 ] as const)("direct publish checks the signature of writeup recording %s", async (path, valid, invalid) => {
-  const blob = (bytes: Buffer) => f.deps.blobs.put(f.ownerId, bytes, "application/octet-stream");
-  const asset = {
-    role: "asset",
-    path,
-    newBlob: await blob(invalid),
-    flag: null,
-    oldBlob: null,
-    oldPath: null,
-  } as const;
   const overview = `![Clip](${path})`;
-  const response = await publishFiles([asset], overview);
+  const response = await publishFiles([await recordingAsset(path, invalid)], overview);
   expect(response.status).toBe(400);
   expect(await response.json()).toEqual({
     error: { code: "invalid_request", message: `Invalid recording signature in ${path}.` },
   });
-  expect((await publishFiles([{ ...asset, newBlob: await blob(valid) }], overview)).status).toBe(200);
+  expect((await publishFiles([await recordingAsset(path, valid)], overview)).status).toBe(200);
+});
+
+test("direct publish checks recordings owned by a Markdown doc even without an asset list", async () => {
+  const doc: PublishFile = {
+    role: "doc",
+    path: "docs/demo.md",
+    newBlob: await f.deps.blobs.put(f.ownerId, Buffer.from("# Demo"), "text/markdown"),
+    oldBlob: null,
+    oldPath: null,
+    flag: null,
+  };
+  const path = "docs/clip.mp4";
+  const publishClip = async (bytes: Buffer) =>
+    publishFiles([doc, { ...(await recordingAsset(path, bytes)), parent: doc.path }], "Review the doc.");
+  const response = await publishClip(webm);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: { code: "invalid_request", message: `Invalid recording signature in ${path}.` },
+  });
+  expect((await publishClip(mp4)).status).toBe(200);
+});
+
+test("direct publish checks a shared recording blob once per extension", async () => {
+  const asset = await recordingAsset("first.mp4", mp4);
+  const open = vi.spyOn(f.deps.blobs, "open");
+  const response = await publishFiles(
+    [asset, { ...asset, path: "second.MP4" }, { ...asset, path: "third.webm" }],
+    "Review the recordings.",
+  );
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: { code: "invalid_request", message: "Invalid recording signature in third.webm." },
+  });
+  expect(open.mock.calls.filter(([, hash]) => hash === asset.newBlob)).toHaveLength(2);
+});
+
+test("a signature refusal keeps both ends of a long recording path within the message budget", async () => {
+  const folder = "a".repeat(200);
+  const path = `recordings/${Array(10).fill(folder).join("/")}/demo.mp4`;
+  const response = await publishFiles([await recordingAsset(path, webm)], "Review the recording.");
+  expect(response.status).toBe(400);
+  const { error } = ErrorBody.parse(await response.json());
+  expect(error.code).toBe("invalid_request");
+  expect(error.message).toMatch(/^Invalid recording signature in recordings\/[^…]+…[^…]+\/demo\.mp4\.$/);
+  expect(error.message.length).toBeLessThanOrEqual(LIMITS.errorMessageChars);
 });
 
 test("HTML assets keep their own rules until a Markdown doc also lists the recording", async () => {

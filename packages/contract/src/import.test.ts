@@ -389,8 +389,7 @@ test("importPublishInput copies only publish metadata from an untyped caller", (
   expect(request).not.toHaveProperty("tags");
 });
 
-test.each(["png", "a.png", "a.mp4", "a.webm"])("imports Markdown asset %s", async (path) => {
-  const { importPublishInput, PublishRequest } = await import("./index.ts");
+function markdownAssetBundle(path: string) {
   const input = ImportBundle.parse(bundle());
   const revisionId = input.revisions[0]?.id ?? "";
   const doc = {
@@ -417,6 +416,21 @@ test.each(["png", "a.png", "a.mp4", "a.webm"])("imports Markdown asset %s", asyn
     parentDocId: doc.id,
   };
   const association = { revisionId, docId: doc.id, assetId: asset.id };
+  return { input, revisionId, doc, asset, association };
+}
+
+test.each(["mp4", "WEBM", "dir/mp4"])("refuses a bare recording extension on import at %s", (path) => {
+  const { input, doc, asset, association } = markdownAssetBundle(path);
+  expect(ImportBundle.safeParse({ ...input, files: [{ ...asset, parentDocId: null }] }).success).toBe(false);
+  expect(ImportBundle.safeParse({ ...input, files: [doc, asset] }).success).toBe(false);
+  const htmlDoc = { ...doc, path: "plan.html", id: randomUUID(), ord: 2 };
+  const files = [doc, htmlDoc, { ...asset, parentDocId: htmlDoc.id }];
+  expect(ImportBundle.safeParse({ ...input, files, docAssets: [association] }).success).toBe(false);
+});
+
+test.each(["png", "a.png", "a.mp4", "a.webm"])("imports Markdown asset %s", async (path) => {
+  const { importPublishInput, PublishRequest } = await import("./index.ts");
+  const { input, revisionId, doc, asset, association } = markdownAssetBundle(path);
   const writeup = { overview: "", tldr: "", decisions: null, topics: {} };
   for (const parentDocId of [doc.id, null]) {
     const parsed = ImportBundle.parse({

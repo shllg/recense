@@ -2538,6 +2538,8 @@ newInRevision and needsYou topics must be declared. Verdict topics are not check
 docs, and absent on other files, including source-view docs. Lists contain no duplicates, and each
 path names a request asset inside the doc's folder. Markdown lists allow png, jpg, jpeg, gif,
 webp, avif, mp4 and webm (case insensitive), with no hidden segments.
+A recording's file name needs a name before `.mp4` or `.webm`: a Markdown asset or writeup media
+path whose last segment is only `mp4` or `webm` (any case) is refused. Image paths keep their rule.
 Assets name a declared rendered HTML or Markdown doc in `parent`, stay inside its folder and have
 no hidden or dot segments. A Markdown parent's assets allow only those media extensions. HTML asset
 extensions are js, mjs, css, png, jpg, jpeg, gif, svg, webp, avif, ico, bmp,

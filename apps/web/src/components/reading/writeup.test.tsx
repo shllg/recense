@@ -1303,8 +1303,18 @@ test.each([
   Object.defineProperty(video, "error", { value: { code } });
   fireEvent(video, new Event("error"));
   expect(video.parentElement?.hasAttribute("data-recense-unplayable")).toBe(unplayable);
-  fireEvent(video, new Event("canplay"));
-  expect(video.parentElement?.hasAttribute("data-recense-unplayable")).toBe(false);
+});
+
+test.each(["canplay", "loadeddata"])("%s clears the unplayable marker after a recording error", (event) => {
+  const { container } = render(<BlockView block={recordingBlock} />);
+  const video = container.querySelector("video");
+  if (!video) throw new Error("Missing recording");
+  Object.defineProperty(video, "error", { value: { code: 4 } });
+  fireEvent(video, new Event("error"));
+  const wrapper = video.parentElement;
+  expect(wrapper?.hasAttribute("data-recense-unplayable")).toBe(true);
+  fireEvent(video, new Event(event));
+  expect(wrapper?.hasAttribute("data-recense-unplayable")).toBe(false);
 });
 
 test("checks cached playback state on mount and when the same block gets new HTML", () => {
@@ -1315,10 +1325,6 @@ test("checks cached playback state on mount and when the same block gets new HTM
     const view = render(<BlockView block={recordingBlock} />);
     const unplayable = () =>
       view.container.querySelector("video")?.parentElement?.hasAttribute("data-recense-unplayable");
-    expect(unplayable()).toBe(false);
-    const video = view.container.querySelector("video");
-    if (!video) throw new Error("Missing recording");
-    fireEvent(video, new Event("loadedmetadata"));
     expect(unplayable()).toBe(false);
     const error = vi.spyOn(HTMLMediaElement.prototype, "error", "get").mockReturnValue({ code: 2 } as MediaError);
     view.rerender(

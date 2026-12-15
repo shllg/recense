@@ -5,6 +5,7 @@ import { DocTitle, DocView, docViewOf, isRenderedHtmlDoc, isRenderedMarkdownDoc,
 import { LIMITS } from "./limits.ts";
 import { PublishMeta } from "./links.ts";
 import {
+  hasMediaExtension,
   MEDIA_EXTENSIONS,
   mediaExtension,
   PublishManifest,
@@ -138,10 +139,7 @@ export const PublishRequest = z
         for (const path of file.assets ?? []) {
           if (paths.get(path)?.role !== "asset" || !path.startsWith(folder))
             issue("doc assets must be request assets inside the doc folder");
-          if (
-            markdown &&
-            (!MEDIA_EXTENSIONS.has(mediaExtension(path)) || path.split("/").some((part) => part.startsWith(".")))
-          )
+          if (markdown && (!hasMediaExtension(path) || path.split("/").some((part) => part.startsWith("."))))
             issue("Markdown assets must be visible images or recordings (MP4 or WebM)");
         }
       } else if (file.assets !== undefined) issue("only rendered docs list assets");
@@ -150,10 +148,7 @@ export const PublishRequest = z
         if (request.files.some((doc) => doc.role === "doc" && doc.path === file.path))
           issue("media path is already a doc");
         mediaCount++;
-        if (
-          !MEDIA_EXTENSIONS.has(mediaExtension(file.path)) ||
-          file.path.split("/").some((part) => part.startsWith("."))
-        )
+        if (!hasMediaExtension(file.path) || file.path.split("/").some((part) => part.startsWith(".")))
           issue("media must be a visible image or recording (MP4 or WebM)");
         if (file.path.includes(":")) issue("media path must not contain a colon");
         if (file.topic !== undefined || file.assets !== undefined || file.notes !== undefined)
@@ -164,9 +159,12 @@ export const PublishRequest = z
         if (!parent || (!isRenderedHtmlDoc(parent) && !isRenderedMarkdownDoc(parent)))
           issue("asset parent must be a rendered HTML or Markdown doc");
         const folder = parent?.path.slice(0, parent.path.lastIndexOf("/") + 1);
-        const extensions = parent && isRenderedMarkdownDoc(parent) ? MEDIA_EXTENSIONS : ASSET_EXTENSIONS;
+        const allowed =
+          parent && isRenderedMarkdownDoc(parent)
+            ? hasMediaExtension(file.path)
+            : ASSET_EXTENSIONS.has(mediaExtension(file.path));
         if (
-          !extensions.has(mediaExtension(file.path)) ||
+          !allowed ||
           folder === undefined ||
           !file.path.startsWith(folder) ||
           file.path.split("/").some((part) => part.startsWith("."))
