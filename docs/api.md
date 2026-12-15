@@ -2835,13 +2835,17 @@ nonblank Markdown of 1–`glossaryDefinitionChars` (2000) characters. All terms 
 be distinct after NFC normalization, collapsing whitespace runs to one space, trimming and
 `toLowerCase()`; duplicates produce `duplicate glossary term` at the entry's term or alias index.
 
-Only the review writeup marks terms: the first use of each entry in each section, including
+The review writeup marks terms: the first use of each entry in each section, including
 separate topic Why, Example and Details sections. Matches stay within a text node, skip headings,
 links (including issue links), code, pre, kbd, samp, images and their captions, diagrams and existing
 marks, and require whole-word boundaries (no adjacent Unicode letter, mark, digit or underscore).
 Forms match without regard to case, except forms with no lowercase and at least two uppercase
 letters, which require exact case. A trailing `s` or `es` also matches; aliases supply other forms.
-Spaces match whitespace runs; the longest form wins at the same position. Marks have a dotted
+Spaces match whitespace runs; the longest form wins at the same position. Marking walks the same prefix tree
+with the same charges and the same 10,000,000-step budget as a Markdown doc (see "Glossary in a
+Markdown doc"). All sections of the writeup share one budget. When it runs out, the text node being
+read gets no marks and marking stops for the rest of the writeup. Earlier text nodes keep their
+marks. A text node with more than 30 combining marks in a row gets no marks. Marks have a dotted
 underline and show a definition card on hover, focus or tap, with a link to the glossary entry.
 The glossary starts folded even when changed; navigation to an entry opens it. Old Markdown
 glossaries render as before and get no marks. HTML docs declare their own glossary; see "Glossary in an

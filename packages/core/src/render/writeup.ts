@@ -18,11 +18,11 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type { DocLinks } from "../links.ts";
 import type { Block } from "./blocks.ts";
+import { DOC_TERM_MATCH_STEP_BUDGET, docTermMatcher } from "./doc-terms.ts";
 import { limitDefinition } from "./glossary-definition.ts";
 import { type RenderEffects, renderMarkdownWithBudget } from "./markdown.ts";
 import { normalizeText } from "./normalize.ts";
 import type { MediaSize } from "./sanitize.ts";
-import { termMatcher } from "./terms.ts";
 
 /** Publish-level fields are kept beside the sections in the stored blob. */
 export type RenderedWriteup = {
@@ -88,7 +88,7 @@ export async function renderWriteup(
   const highlightBudget = { highlightedBytes: 0 };
   const entries = Array.isArray(writeup.glossary) ? writeup.glossary : undefined;
   const terms: GlossaryTerm[] = [];
-  const matcher = entries ? termMatcher(entries) : undefined;
+  const matcher = entries ? docTermMatcher(entries, DOC_TERM_MATCH_STEP_BUDGET) : undefined;
   let newsItems: { item: NewInRevisionItem; blockIds: string[]; index: number }[] = [];
   let needsYou: NonNullable<RenderedWriteup["needsYou"]> = [];
   let checkedItems: NonNullable<RenderedWriteup["checked"]> = [];

@@ -1,14 +1,12 @@
-import { normalizeGlossaryForm } from "@recense/contract";
 import { type HtmlElement, type HtmlRoot, renderData } from "./blocks.ts";
 import { type DocTermMatcher, longMarkRun, scanDocTerms } from "./doc-terms.ts";
 import { phrasing } from "./phrasing.ts";
 
-// Matches stay in one text node; word boundaries include neighbours across inline elements.
+// Writeup and Markdown doc matches stay in one text node; word boundaries include neighbours across inline elements.
 // Letters, marks, digits and _ are word characters. Match edges must also be grapheme boundaries.
 // Forms and the matching view use NFC; marks keep the source text. Spaces match whitespace runs.
 // Case is ignored except for acronyms (no lowercase and at least two uppercase letters). Allow trailing s/es, and
 // prefer the longest form at a position. Other inflections belong in aliases.
-const escapePattern = (text: string) => text.replace(/[\^$\\.*+?()[\]{}|/]/g, "\\$&");
 const boundary = "[\\p{L}\\p{M}\\p{N}_]";
 const startsWord = new RegExp(`^${boundary}`, "u");
 const endsWord = new RegExp(`${boundary}$`, "u");
@@ -52,44 +50,7 @@ export const runBreaks = new Set([
 ]);
 let segmenter: Intl.Segmenter | undefined;
 
-export const TERM_MATCH_WORK_BUDGET = 400_000_000;
 export { DOC_TERM_MATCH_STEP_BUDGET } from "./doc-terms.ts";
-
-export function termMatcher(entries: { term: string; aliases?: string[] }[], budget = TERM_MATCH_WORK_BUDGET) {
-  let weight = 0;
-  const forms = entries
-    .flatMap((entry, index) =>
-      [entry.term, ...(entry.aliases ?? [])].map((form) => ({
-        form: normalizeGlossaryForm(form),
-        entry: index,
-      })),
-    )
-    .filter(({ form }) => form.length > 0)
-    .sort((a, b) => b.form.length - a.form.length)
-    .map(({ form, entry }) => {
-      weight += form.length;
-      const source = `${form.split(" ").map(escapePattern).join("\\s+")}(?:es|s)?(?!${boundary})`;
-      const acronym = !/\p{Ll}/u.test(form) && (form.match(/\p{Lu}/gu)?.length ?? 0) >= 2;
-      return { entry, source, acronym, at: new RegExp(source, acronym ? "uy" : "iuy") };
-    });
-  return {
-    count: entries.length,
-    weight,
-    remaining: budget,
-    forms,
-    pattern: new RegExp(`(?<!${boundary})(?:${forms.map(({ source }) => `(${source})`).join("|")})`, "giu"),
-  };
-}
-export type TermMatcher = ReturnType<typeof termMatcher>;
-
-function charge(matcher: TermMatcher, units: number) {
-  if (units > matcher.remaining) {
-    matcher.remaining = 0;
-    return false;
-  }
-  matcher.remaining -= units;
-  return true;
-}
 
 type HtmlText = Extract<HtmlElement["children"][number], { type: "text" }>;
 
@@ -126,7 +87,7 @@ function inlineNeighbours(tree: HtmlRoot) {
 
 export function markTerms() {
   return (tree: HtmlRoot, file: { data: Record<string, unknown> }) => {
-    const matcher = file.data.terms as TermMatcher | DocTermMatcher | undefined;
+    const matcher = file.data.terms as DocTermMatcher | undefined;
     if (!matcher?.forms.length || matcher.remaining <= 0) return;
     const neighbours = inlineNeighbours(tree);
     const seen = new Set<number>();
@@ -152,9 +113,9 @@ export function markTerms() {
           continue;
         stack.push({ parent: node, index: 0 });
       } else if (node.type === "text") {
-        // A doc: text with a run of more than 30 combining marks can take quadratic time to normalize (when its
-        // marks are out of order), so it gets no marks and is not normalized. The writeup's regex path does not check.
-        if ("trie" in matcher && longMarkRun(node.value)) continue;
+        // A run of more than 30 combining marks can take quadratic time to normalize when out of order.
+        // Skip the whole text node before normalization.
+        if (longMarkRun(node.value)) continue;
         let view = node.value.normalize("NFC");
         let offsets: Map<number, number> | undefined;
         if (view !== node.value) {
@@ -173,8 +134,7 @@ export function markTerms() {
         }
         const edges = neighbours.get(node);
         const rangeAt = (index: number, length: number) => {
-          // Without offsets the node is NFC and not yet segmented: only the doc matcher asks then, for a
-          // range whose edges are certain boundaries, so the index is its own offset.
+          // Without offsets the node is NFC and the scan has already checked both grapheme boundaries.
           const start = offsets ? offsets.get(index) : index;
           const finish = offsets ? offsets.get(index + length) : index + length;
           if (
@@ -194,16 +154,8 @@ export function markTerms() {
           for (const { index } of segmenter.segment(node.value)) offsets.set(index, index);
           offsets.set(view.length, node.value.length);
         };
-        const advance = (index: number) => index + ((view.codePointAt(index) ?? 0) > 0xffff ? 2 : 1);
         const replacements: HtmlElement["children"] = [];
         let end = 0;
-        const replace = () => {
-          if (end < node.value.length) replacements.push({ type: "text", value: node.value.slice(end) });
-          // All pieces stay in this inline run. Its wrapper may have no source position of its own.
-          for (const part of replacements) part.position = node.position;
-          frame.parent.children.splice(frame.index - 1, 1, ...replacements);
-          frame.index += replacements.length - 1;
-        };
         const place = (entry: number, start: number, finish: number) => {
           if (start > end) replacements.push({ type: "text", value: node.value.slice(end, start) });
           replacements.push({
@@ -215,63 +167,28 @@ export function markTerms() {
           end = finish;
           seen.add(entry);
         };
-        if ("trie" in matcher) {
-          // A doc: the prefix tree counts its own steps, and marks nothing once the budget is spent. A node
-          // that is not NFC was segmented above, so the scan charges that work first.
-          const scanned = scanDocTerms(
-            matcher,
-            view,
-            rangeAt,
-            seen,
-            (entry, { start, finish }) => {
-              place(entry, start, finish);
-              return seen.size === matcher.count;
-            },
-            segmentOnDemand,
-            offsets !== undefined,
-          );
-          if (!scanned) return;
-          if (!replacements.length) continue;
-          replace();
-          continue;
-        }
         // The same matcher carries the remaining work across every writeup section.
-        if (!charge(matcher, view.length * matcher.weight)) return;
-        matcher.pattern.lastIndex = 0;
-        for (let match = matcher.pattern.exec(view); match; match = matcher.pattern.exec(view)) {
-          if (!charge(matcher, matcher.forms.length)) return;
-          let form = matcher.forms[match.findIndex((value, index) => index > 0 && value !== undefined) - 1];
-          let length = match[0].length;
-          if (!form) continue;
-          segmentOnDemand();
-          let range = rangeAt(match.index, length);
-          if (form.acronym || !range) {
-            // Recheck case and boundaries together so a refused form cannot hide a shorter one.
-            if (!charge(matcher, matcher.weight)) return;
-            range = undefined;
-            for (const candidate of matcher.forms) {
-              candidate.at.lastIndex = match.index;
-              const exact = candidate.at.exec(view);
-              if (!exact) continue;
-              const accepted = rangeAt(match.index, exact[0].length);
-              if (!accepted) continue;
-              form = candidate;
-              length = exact[0].length;
-              range = accepted;
-              break;
-            }
-          }
-          if (!range) {
-            matcher.pattern.lastIndex = advance(match.index);
-            continue;
-          }
-          matcher.pattern.lastIndex = match.index + length;
-          if (seen.has(form.entry)) continue;
-          place(form.entry, range.start, range.finish);
-          if (seen.size === matcher.count) break;
-        }
+        // The prefix tree counts its own steps and marks nothing once the budget is spent. A node
+        // that is not NFC was segmented above, so the scan charges that work first.
+        const scanned = scanDocTerms(
+          matcher,
+          view,
+          rangeAt,
+          seen,
+          (entry, { start, finish }) => {
+            place(entry, start, finish);
+            return seen.size === matcher.count;
+          },
+          segmentOnDemand,
+          offsets !== undefined,
+        );
+        if (!scanned) return;
         if (!replacements.length) continue;
-        replace();
+        if (end < node.value.length) replacements.push({ type: "text", value: node.value.slice(end) });
+        // All pieces stay in this inline run. Its wrapper may have no source position of its own.
+        for (const part of replacements) part.position = node.position;
+        frame.parent.children.splice(frame.index - 1, 1, ...replacements);
+        frame.index += replacements.length - 1;
       }
     }
   };
