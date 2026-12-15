@@ -171,7 +171,9 @@ export function ItemFilters({
                   ? [`Remove ${node.field} filter `, ...filterValues(node, choices)]
                   : ["Remove ", ...parts, " filter"],
               );
-              const form = phone || ("field" in node && (node.field === "text" || isTimeField(node.field)));
+              const form =
+                phone ||
+                ("field" in node && (node.field === "text" || node.field === "branch" || isTimeField(node.field)));
               const chip = (
                 <Button
                   size="sm"

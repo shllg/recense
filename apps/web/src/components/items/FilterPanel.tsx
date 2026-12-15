@@ -429,10 +429,20 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
                 ),
               )}
           </div>
-          {branchTerm && branchSearch.isError && (
-            <p role="alert" className="mt-2 text-13 text-danger-fg">
-              Could not search all branches.
+          {branchTerm && branchSearch.isFetching && (
+            <p role="status" className="mt-2 text-13 text-fg-3">
+              Loading branches…
             </p>
+          )}
+          {branchTerm && branchSearch.isError && (
+            <div className="mt-2 flex items-center gap-2">
+              <p role="alert" className="text-13 text-danger-fg">
+                Could not search all branches.
+              </p>
+              <Button size="sm" onClick={() => void branchSearch.refetch()}>
+                Retry
+              </Button>
+            </div>
           )}
         </>
       )}
