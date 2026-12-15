@@ -71,7 +71,10 @@ function repository(t: TestContext, format = "sha1") {
   const checkAt = (tree: string, ...args: string[]) =>
     spawnSync(process.execPath, [checker, ...args], {
       cwd: tree, encoding: "utf8",
-      env: { ...env, GIT_TRACE2_EVENT: trace, GIT_TRACE2_ENV_VARS: "GIT_OPTIONAL_LOCKS" },
+      env: {
+        ...env, GIT_TRACE2_EVENT: trace, GIT_TRACE2_ENV_VARS: "GIT_OPTIONAL_LOCKS",
+        ...(process.env.NODE_COMPILE_CACHE === undefined ? {} : { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE }),
+      },
     });
   const check = (...args: string[]) => checkAt(cwd, ...args);
   const snapshot = join(temp, "ignored.json");
@@ -83,8 +86,16 @@ function repository(t: TestContext, format = "sha1") {
     return () => checkAt(tree, "--since", base, "--snapshot", snapshot,
       "--snapshot-sha256", digest);
   }
-  return { cwd, git, env, check, trace, snapshot, takeSnapshot };
+  return { cwd, git, env, checker, check, trace, snapshot, takeSnapshot };
 }
+
+test("the checker environment forwards the compile cache only when present", (t) => {
+  const { checker, check } = repository(t);
+  writeFileSync(checker, "process.stdout.write(JSON.stringify(process.env.NODE_COMPILE_CACHE ?? null))");
+  const result = check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, JSON.stringify(process.env.NODE_COMPILE_CACHE ?? null));
+});
 
 test("the CLI prints tracked, index-only and untracked violations once each", (t) => {
   const { cwd, git, check, trace } = repository(t);
