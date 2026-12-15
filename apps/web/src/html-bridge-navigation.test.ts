@@ -15,6 +15,7 @@ function rects(...values: DOMRect[]) {
   return Object.assign(values, { item: (index: number) => required(values[index]) });
 }
 
+const threadId = "00000000-0000-4000-8000-000000000001";
 const prefix = `/content/${"k".repeat(43)}${"a".repeat(32)}/`;
 function bridge(html: string, base = "docs/a.html", shadow = false, prepare?: (window: Window) => () => void) {
   const window = new Window({
@@ -422,10 +423,10 @@ test.each([true, false])(
       await resumeMeasurement(b);
       await b.window.happyDOM.waitUntilComplete();
       expect(b.post).toHaveBeenLastCalledWith({ type: "recense:position", heading: 0, fraction: 0.5 }, "*");
-      b.message({ type: "recense:highlight", anchors: [{ threadId: "one", quote: "seed", prefix: "", suffix: "" }] });
+      b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "seed", prefix: "", suffix: "" }] });
       expect(b.highlights.size).toBe(1);
       b.scroll.mockClear();
-      b.message({ type: "recense:scroll", threadId: "one" });
+      b.message({ type: "recense:scroll", threadId });
       expect(b.scroll).toHaveBeenCalledOnce();
       // Prepare a native selection without asking the DOM emulator to interpret the shadowed properties.
       restore();
@@ -1421,13 +1422,13 @@ test.each(["recense:scroll", "programmatic scroll"])(
     const b = shortSections();
     try {
       b.message({ type: "recense:goto", heading: 0, label: "First" });
-      b.message({ type: "recense:highlight", anchors: [{ threadId: "t", quote: "Last", prefix: "", suffix: "" }] });
+      b.message({ type: "recense:highlight", anchors: [{ threadId, quote: "Last", prefix: "", suffix: "" }] });
       vi.advanceTimersByTime(400);
       expect(b.post).toHaveBeenLastCalledWith({ type: "recense:position", heading: 0, fraction: 0 }, "*");
       b.scroll.mockImplementation(function (this: Element) {
         b.root.scrollTop = 700;
       });
-      if (how === "recense:scroll") b.message({ type: "recense:scroll", threadId: "t" });
+      if (how === "recense:scroll") b.message({ type: "recense:scroll", threadId });
       else {
         b.root.scrollTop = 700;
         b.window.dispatchEvent(new b.window.Event("scroll"));

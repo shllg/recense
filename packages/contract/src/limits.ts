@@ -1,4 +1,5 @@
 import { FRAME_LIMITS } from "./frame-limits.ts";
+import { PATH_SEGMENT_CHARS } from "./path-rules.ts";
 
 export const LIMITS = {
   ...FRAME_LIMITS,
@@ -84,7 +85,7 @@ export const LIMITS = {
   mediaPerRevision: 50,
   agentNotesPerFile: 8,
   agentNotesPerRevision: 64,
-  pathSegmentChars: 255,
+  pathSegmentChars: PATH_SEGMENT_CHARS,
   topicsPerReview: 200,
   summaryChars: 2000,
   blastScopeChars: 32,

@@ -1,4 +1,4 @@
-import { DiagramReply } from "../../lib/frame-messages.ts";
+import { DiagramReply } from "@recense/contract";
 
 export function parseDiagramReply(data: unknown): DiagramReply | undefined {
   const parsed = DiagramReply.safeParse(data);

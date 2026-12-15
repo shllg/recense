@@ -8,7 +8,6 @@ import {
   elementValue,
   getComputedStyle,
   htmlElement,
-  integer,
   laidOut,
   localName,
   namespace,
@@ -22,6 +21,7 @@ import {
   styleCall,
 } from "./dom.ts";
 import { headings } from "./headings.ts";
+import type { ParentMessage } from "./messages.ts";
 
 type Section = { top: number; bottom: number };
 type View = { sections: (Section | null)[]; heading: number | null; line: number; end: number; changed: boolean };
@@ -176,18 +176,10 @@ function offsetHeading(element: Node, top: number, distance: number, path: Step[
   return start - top;
 }
 
-export function goTo(data: Record<string, unknown>) {
-  if (
-    !integer(data.heading) ||
-    data.heading < 0 ||
-    data.heading >= headings.length ||
-    typeof data.label !== "string" ||
-    data.label !== headings[data.heading]?.label ||
-    (data.fraction !== undefined &&
-      (typeof data.fraction !== "number" || !Number.isFinite(data.fraction) || data.fraction < 0 || data.fraction > 1))
-  )
-    return;
-  const { element } = headings[data.heading] as (typeof headings)[number];
+export function goTo(data: Omit<ParentMessage<"recense:goto">, "type">) {
+  const heading = headings[data.heading];
+  if (!heading || heading.label !== data.label) return;
+  const { element } = heading;
   reveal(element);
   if (!laidOut(documentElement()) || !laidOut(element)) return;
   elementCall("scrollIntoView", element, { block: "start", behavior: "instant" });
@@ -245,7 +237,12 @@ function scrolledHeading(current: Position, root: Element) {
 }
 
 function restoreHeading(held: Position) {
-  if (held.heading !== null) goTo({ ...held, label: (headings[held.heading] as (typeof headings)[number]).label });
+  if (held.heading !== null)
+    goTo({
+      heading: held.heading,
+      fraction: held.fraction,
+      label: (headings[held.heading] as (typeof headings)[number]).label,
+    });
 }
 
 function changeAtPosition(change: () => void, held?: Position) {

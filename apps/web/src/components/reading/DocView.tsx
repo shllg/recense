@@ -1,4 +1,4 @@
-import type { RevisionView } from "@recense/contract";
+import type { DocNavigation, HtmlPosition, RevisionView } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -16,7 +16,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { docFilename, docTitle } from "../../lib/doc-navigation.ts";
 import { docTldrRange } from "../../lib/doc-tldr.ts";
 import { docKey, docView, threadOnDoc } from "../../lib/doc-view.ts";
-import type { DocNavigation, HtmlPosition } from "../../lib/frame-messages.ts";
 import { keepItemsOrigin } from "../../lib/item-query-url.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";

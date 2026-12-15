@@ -1,3 +1,4 @@
+import { PARENT_TO_FRAME as toFrame } from "@recense/contract/rules";
 import { resolveDocLink } from "../../../../../../packages/core/src/links.ts";
 import { startGlossary } from "./card.ts";
 import {
@@ -19,7 +20,6 @@ import {
   documentValue,
   dom,
   elementCall,
-  integer,
   linkHref,
   listen,
   matchMedia,
@@ -33,6 +33,7 @@ import { glossary, markTerms, readGlossary } from "./glossary.ts";
 import { collectStructure } from "./headings.ts";
 import { imageGallery } from "./images.ts";
 import { issueLinks, linkIssues } from "./issues.ts";
+import { parentMessage } from "./messages.ts";
 import { captureSelection, clearPick, commenting, listenForPicks, syncStop } from "./pick.ts";
 import {
   goTo,
@@ -53,26 +54,15 @@ addLayoutFallback();
 const docs = new Set<string>();
 listen(window, "message", (event) => {
   if (event.source !== window.parent || !event.data || typeof event.data !== "object") return;
-  const data = event.data as Record<string, unknown>;
-  if (data.type === "recense:layout" && typeof data.wide === "boolean") {
-    const preferences = "width" in data || "prose" in data || "code" in data;
-    if (
-      preferences &&
-      ((data.width !== "comfortable" && data.width !== "wide" && data.width !== "narrow") ||
-        !integer(data.prose) ||
-        data.prose < 15 ||
-        data.prose > 18 ||
-        !integer(data.code) ||
-        data.code < 12 ||
-        data.code > 15)
-    )
-      return;
+  const data = parentMessage(event.data, window.URL);
+  if (!data) return;
+  if (data.type === toFrame.layout) {
     const root = documentElement();
     if (!root) return;
     const attributes: [string, string][] = [["data-recense-layout", data.wide ? "wide" : "narrow"]];
-    if (preferences)
+    if ("width" in data)
       attributes.push(
-        ["data-recense-width", data.width as string],
+        ["data-recense-width", data.width],
         ["data-recense-prose", String(data.prose)],
         ["data-recense-code", String(data.code)],
       );
@@ -85,34 +75,34 @@ listen(window, "message", (event) => {
     if (changed) holdLayoutPosition(change);
     else holdPosition(change, false);
     scheduleThreadRect();
-  } else if (data.type === "recense:changed") {
+  } else if (data.type === toFrame.changed) {
     changed(data);
     scheduleThreadRect();
-  } else if (data.type === "recense:diagram") {
+  } else if (data.type === toFrame.diagram) {
     placeDiagram(data);
     syncStop();
     scheduleThreadRect();
-  } else if (data.type === "recense:commenting") commenting(data);
-  else if (data.type === "recense:theme") {
+  } else if (data.type === toFrame.commenting) commenting(data);
+  else if (data.type === toFrame.theme) {
     theme(data);
     scheduleThreadRect();
-  } else if (data.type === "recense:jump") jump(data);
-  else if (data.type === "recense:jump-clear" && Object.keys(data).length === 1) clearJump();
-  else if (data.type === "recense:show-thread") showThread(data);
-  else if (data.type === "recense:goto") goTo(data);
-  else if (data.type === "recense:repo") linkIssues(data);
-  else if (data.type === "recense:docs" && Array.isArray(data.paths)) {
+  } else if (data.type === toFrame.jump) jump(data);
+  else if (data.type === toFrame.jumpClear) clearJump();
+  else if (data.type === toFrame.showThread) showThread(data);
+  else if (data.type === toFrame.goto) goTo(data);
+  else if (data.type === toFrame.repo) linkIssues(data);
+  else if (data.type === toFrame.docs) {
     docs.clear();
-    for (const path of data.paths) if (typeof path === "string") docs.add(path);
-  } else if (data.type === "recense:highlight" && Array.isArray(data.anchors)) {
+    for (const path of data.paths) docs.add(path);
+  } else if (data.type === toFrame.highlight) {
     highlight(data.anchors);
     postThreadRect();
     syncStop();
-  } else if (data.type === "recense:clear-selection" && Object.keys(data).length === 1) {
+  } else if (data.type === toFrame.clearSelection) {
     hideQuietLabel();
     clearPick();
     clearSelection();
-  } else if (data.type === "recense:scroll" && typeof data.threadId === "string") {
+  } else if (data.type === toFrame.scroll) {
     const range = ranges.get(data.threadId);
     if (range) {
       const node = read(window.Range.prototype, "startContainer", range);

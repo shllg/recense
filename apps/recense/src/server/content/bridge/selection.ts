@@ -1,4 +1,3 @@
-import type { PassageFingerprint } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
 import { findPassage } from "../../../../../../packages/core/src/passage/passage.ts";
 import { card } from "./card.ts";
@@ -24,9 +23,10 @@ import {
   textData,
   write,
 } from "./dom.ts";
+import type { ParentMessage } from "./messages.ts";
 import { holdPosition, releasePin, reveal, schedulePosition } from "./position.ts";
 
-type Anchor = Partial<Record<"threadId" | "quote" | "prefix" | "suffix", unknown>>;
+type Anchor = ParentMessage<"recense:highlight">["anchors"][number];
 export const ranges = new Map<string, Range>();
 const installedStyles = new Set<string>();
 const jumpScroll = window.Element.prototype.scrollTo as (options: ScrollToOptions) => void;
@@ -214,20 +214,7 @@ export function proposeQuote(range: Range, type: "recense:pick" | "recense:ancho
   post({ type, quote, prefix, suffix });
   return type;
 }
-type Passage = { quote: string; prefix: string; suffix: string };
-function validPassage(anchor: Anchor): anchor is Anchor & Passage {
-  return (
-    !!anchor &&
-    typeof anchor.quote === "string" &&
-    anchor.quote.length > 0 &&
-    anchor.quote.length <= FRAME_LIMITS.quoteChars &&
-    typeof anchor.prefix === "string" &&
-    anchor.prefix.length <= FRAME_LIMITS.prefixSuffixChars &&
-    typeof anchor.suffix === "string" &&
-    anchor.suffix.length <= FRAME_LIMITS.prefixSuffixChars
-  );
-}
-function passageRange(value: ReturnType<typeof model>, anchor: Passage) {
+function passageRange(value: ReturnType<typeof model>, anchor: Anchor) {
   const offset = uniqueOffset(value.text, anchor.prefix + anchor.quote + anchor.suffix);
   if (offset < 0) return null;
   const start = offset + anchor.prefix.length;
@@ -270,24 +257,6 @@ function setJump(range: Range | null) {
 }
 export function clearJump() {
   setJump(null);
-}
-function lengthIn(value: unknown, min: number, max: number): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
-}
-function isJump(data: Record<string, unknown>): data is Record<string, unknown> & PassageFingerprint {
-  return (
-    Object.keys(data).length === 6 &&
-    ["type", "prefixLength", "quoteLength", "suffixLength", "hash", "tag"].every((key) => Object.hasOwn(data, key)) &&
-    lengthIn(data.prefixLength, 0, FRAME_LIMITS.prefixSuffixChars) &&
-    lengthIn(data.suffixLength, 0, FRAME_LIMITS.prefixSuffixChars) &&
-    lengthIn(data.quoteLength, 1, FRAME_LIMITS.quoteChars) &&
-    typeof data.hash === "string" &&
-    data.hash.length === 16 &&
-    /^[0-9a-f]{16}$/.test(data.hash) &&
-    typeof data.tag === "string" &&
-    data.tag.length === 32 &&
-    /^[0-9a-f]{32}$/.test(data.tag)
-  );
 }
 // Align to the nearer edge when a passage is larger than its scrollport.
 function passageDelta(start: number, end: number, size: number, align: "center" | "nearest") {
@@ -339,8 +308,7 @@ export function scrollPassage(range: Range, align: "center" | "nearest") {
       behavior: "instant",
     });
 }
-export function jump(data: Record<string, unknown>) {
-  if (!isJump(data)) return;
+export function jump(data: ParentMessage<"recense:jump">) {
   const value = model();
   const start = findPassage(value.text, data);
   const range = start < 0 ? null : value.range(start, start + data.quoteLength);
@@ -359,7 +327,6 @@ export function highlight(anchors: Anchor[]) {
   ranges.clear();
   const value = model();
   for (const anchor of anchors) {
-    if (!validPassage(anchor) || typeof anchor.threadId !== "string") continue;
     const range = passageRange(value, anchor);
     if (range) ranges.set(anchor.threadId, range);
   }

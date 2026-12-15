@@ -1,15 +1,18 @@
-import { type DocHeading, type HtmlDocChanges, type HtmlSpanTarget, RepoUrl } from "@recense/contract";
+import {
+  type DiagramJob,
+  type DocHeading,
+  type DocNavigation,
+  FrameToParent,
+  type HtmlDocChanges,
+  type HtmlPosition,
+  type HtmlSpanTarget,
+  type ParentToFrame,
+  RepoUrl,
+} from "@recense/contract";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { focusEndsCommentOffer, useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
 import { draftKey, listDrafts, subscribeDrafts } from "../../lib/drafts.ts";
-import {
-  type DiagramJob,
-  type DocNavigation,
-  FrameToParent,
-  type HtmlPosition,
-  type ParentToFrame,
-} from "../../lib/frame-messages.ts";
 import { useLayout, useMedia } from "../../lib/layout.ts";
 import { useLayoutPreferences } from "../../lib/layout-store.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";

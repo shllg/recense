@@ -1475,6 +1475,10 @@ assets so the opaque-origin frame can load them. Asset responses also send
 docs and error responses do not send that header. Data fonts also work. No content response sends
 X-Frame-Options. App-page headers are unchanged.
 
+Every message between the app and an HTML doc frame is defined in
+`packages/contract/src/frame-messages.ts`. The bridge checks the same rules using the constants
+in `packages/contract/src/frame-rules.ts`. Messages accept only their specified fields.
+
 The app displays HTML in an iframe with `sandbox="allow-scripts"` and `referrerPolicy="no-referrer"`.
 Relative asset URLs resolve within the doc key. Primary clicks without modifiers on links to
 another HTML or Markdown doc under this doc key send
@@ -1504,8 +1508,12 @@ load or a second `recense:ready` in that generation disables the frame's bridge 
 `This doc navigated away.` with Reload. The second ready locks it immediately, before load;
 no further messages or commands are accepted until a parent-initiated reload or navigation. Directly
 navigating to another doc under the current doc's key still returns 404 and triggers that state.
-Other frame messages carry ready notifications, proposed quotes, quote highlights and thread
-scroll requests; saving a comment requires the reviewer's explicit action.
+The parent sends `{ type: "recense:highlight", anchors }`. Every anchor has exactly
+`threadId`, `quote`, `prefix` and `suffix`. The thread id is a UUID. The anchor text has the
+limits of a stored `html-span` target, counted in characters (code points).
+One invalid anchor rejects the whole message and preserves the previous
+highlights. The parent can scroll to a highlighted thread with `{ type: "recense:scroll", threadId }`.
+Saving a comment requires the reviewer's explicit action.
 
 A passage link sends `{ type: "recense:jump", prefixLength, quoteLength, suffixLength, hash, tag }` only to the linked doc's
 ready frame, with the same span limits as a selection. The bridge replaces the previous jump mark,
@@ -1542,7 +1550,7 @@ A click outside the highlights posts a null id only while a thread is shown. Rea
 works in a read-only review. The parent accepts only its current ready frame and thread ids from
 the latest `recense:highlight` it sent to that frame.
 
-The parent sends `{ type: "recense:show-thread", threadId, reveal }` with the open thread's id
+The parent sends `{ type: "recense:show-thread", threadId, reveal }` with the open thread's UUID
 or null on close. A click leaves `reveal` false. Stepping between threads sets it to true to open
 enclosing details and bring the passage into view with the least scroll. The frame reports
 `{ type: "recense:thread-rect", threadId, rect }` for the shown thread, including after highlights
@@ -1591,7 +1599,7 @@ The bridge clears both the selection and the paragraph pick on receipt, without 
 A touch scroll sends nothing.
 
 After each `recense:ready`, the parent sends `recense:layout` first, before highlights, doc paths or
-position restore. The message schema accepts exactly two strict shapes, with no extra fields:
+position restore. The bridge accepts exactly two strict shapes, with no extra fields:
 
 - `{ type: "recense:layout", wide: boolean }`
 - `{ type: "recense:layout", wide: boolean, width: "comfortable" | "wide" | "narrow", prose: 15 | 16 | 17 | 18, code: 12 | 13 | 14 | 15 }`
@@ -1630,14 +1638,10 @@ sent; fonts are excluded. A light-only doc always receives `light`, with colours
 light-based custom theme. Otherwise the resolved mode and the selected custom theme's colours are
 sent, or empty maps when no custom theme is selected.
 
-The bridge accepts theme messages only from its parent and validates the whole message before
-changing anything: mode must be exactly `dark` or `light`; both maps must be non-null, non-array
-objects with at most 256 own entries each. Keys in both maps and token step values are names of
-lowercase letters and digits in dash-separated parts, at most 40 characters, matching
-`^[a-z0-9]+(?:-[a-z0-9]+)*$`. The bridge accepts any such name; the parent sends only recense's own
-scale-step and token names. Scale values must be colours; token values may also be step names.
-Colours match `^#[0-9a-f]{6}(?:[0-9a-f]{2})?$` or `^oklch\(N N N(?: / N)?\)$`, where each `N` is
-`(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{0,5}[1-9])?`. Range checks stay with the contract.
+The bridge accepts theme messages only from its parent. The mode must be `dark` or `light`.
+Each map has at most 256 entries. Keys in both maps must match `^[a-z0-9]+(?:-[a-z0-9]+)*$`
+and fit in 40 characters. Scale values must be normalized `ThemeColor` values. Token values
+can also name a defined `ThemeScaleStep`.
 Any invalid entry rejects the whole message. The bridge sets only the root's `data-theme` and
 replaces the text of one constructed stylesheet, created and adopted once, with
 `@layer recense{:root:root:root{--<key>:<value>;...}}`; token steps become `var(--<step>)`.
@@ -1651,8 +1655,8 @@ which current Chromium and Firefox pass to the frame's `prefers-color-scheme`, s
 with its own dark rules follows the pick in those browsers.
 
 After `recense:ready`, the parent sends `{ type: "recense:docs", paths: FilePath[] }`, the exact doc
-paths in this revision. Bridge links resolve against the existing document base, decode each
-segment once, and use the same rejection rules as the core resolver. The parent validates the
+paths in this revision. One invalid path rejects the whole message and preserves the previous
+paths. Bridge links resolve against the existing document base, decode each segment once, and use the same rejection rules as the core resolver. The parent validates the
 destination again before navigating.
 
 After ready, before highlights, the parent sends `{ type: "recense:repo", url: RepoUrl }` when a
@@ -1665,8 +1669,8 @@ its own `repoUrl/issues/<number>` in a new tab with `noopener,noreferrer`.
 
 After ready and whenever an HTML doc's `changes` or the device's Changes level differs, the parent sends
 `{ type: "recense:changed", parts: number, marks: { index: number, revision: number }[], level?: "full" | "quiet" | "off" }`.
-An absent `level` means `"full"`. Absent `changes` sends nothing. The bridge accepts only its parent and these keys;
-`parts` must be an integer from 0 through 10000, and `marks` an array of at most `parts` plain
+An absent `level` means `"full"`. Absent `changes` sends nothing.
+The bridge accepts only its parent and these keys. `parts` must be an integer from 0 through 10000, and `marks` an array of at most `parts` plain
 objects with exactly `index` and `revision`. Indexes must be integers in `[0, parts)`, strictly
 increasing; revisions must be positive safe integers. An invalid message is ignored whole.
 A count different from the bridge's own part count clears all marks. Otherwise marks replace
@@ -1893,8 +1897,8 @@ HTML Contents addresses the server's h2/h3 list by zero-based index. The parent 
 `{ type: "recense:goto", heading: number, label: string }` for a pick; a restore also includes
 `fraction: number`, including when it is zero. Messages go only to the current ready frame. The
 bridge checks an integer index in its matching heading list, the server-cleaned label, and, when
-present, a finite fraction in [0, 1]. It scrolls without changing location. Position is measured
-against a reading line at one quarter of the frame's viewport height, rounded to a whole pixel
+supplied, a finite fraction in [0, 1]. An undefined fraction acts like an absent fraction.
+It scrolls without changing location. Position is measured against a reading line at one quarter of the frame's viewport height, rounded to a whole pixel
 and read once per measurement. The current heading is the last laid-out heading whose viewport top
 is at or above that line. Its fraction is `(line - heading top) / span`, where the span runs to the
 next laid-out heading or to the document's end as seen from the viewport. The section distance has a

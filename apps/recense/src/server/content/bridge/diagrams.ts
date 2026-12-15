@@ -3,7 +3,6 @@ import {
   DIAGRAM_DIMENSION_MAX,
   DIAGRAM_REQUEST_MAX,
   DIAGRAM_SOURCE_MAX,
-  DIAGRAM_SVG_MAX,
   DIAGRAM_TOTAL_MAX,
 } from "@recense/contract/rules";
 import { diagramChanged } from "./changes.ts";
@@ -17,7 +16,6 @@ import {
   dom,
   elementCall,
   getComputedStyle,
-  integer,
   localName,
   namespace,
   nodeType,
@@ -30,6 +28,7 @@ import {
   write,
 } from "./dom.ts";
 import { nodes } from "./headings.ts";
+import type { ParentMessage } from "./messages.ts";
 import { holdPosition } from "./position.ts";
 import { markedRanges } from "./selection.ts";
 
@@ -123,23 +122,8 @@ export function checkDiagramModes() {
   }
   if (changed) postDiagrams();
 }
-export function placeDiagram(data: Record<string, unknown>) {
-  if (data.request !== diagramRequest || !integer(data.index) || data.index < 0 || data.index >= diagrams.length)
-    return;
-  const dimension = (value: unknown) => integer(value) && value >= 1 && value <= DIAGRAM_DIMENSION_MAX;
-  const keys =
-    data.svg === null ? ["type", "request", "index", "svg"] : ["type", "request", "index", "svg", "width", "height"];
-  if (Object.keys(data).length !== keys.length || Object.keys(data).some((key) => !keys.includes(key))) return;
-  if (
-    data.svg !== null &&
-    (typeof data.svg !== "string" ||
-      data.svg.length > DIAGRAM_SVG_MAX ||
-      !data.svg.startsWith("<svg") ||
-      !data.svg.isWellFormed() ||
-      !dimension(data.width) ||
-      !dimension(data.height))
-  )
-    return;
+export function placeDiagram(data: ParentMessage<"recense:diagram">) {
+  if (data.request !== diagramRequest || data.index >= diagrams.length) return;
   const diagram = diagrams[data.index] as Diagram;
   if (data.svg === null && !diagram.host) return;
   holdPosition(() => {
@@ -183,7 +167,7 @@ export function placeDiagram(data: Record<string, unknown>) {
       "setAttribute",
       diagram.img as Node,
       "src",
-      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.svg as string)}`,
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(data.svg)}`,
     );
     updateDiagramSource(diagram, markedRanges());
     diagramChanged(diagram);

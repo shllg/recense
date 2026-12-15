@@ -1,6 +1,4 @@
-import { type KeyBinding, SHORTCUT_DEFAULTS, type ShortcutCommand } from "@recense/contract";
-
-import type { FrameCommentKey } from "./frame-messages.ts";
+import { type FrameCommentKey, type KeyBinding, SHORTCUT_DEFAULTS, type ShortcutCommand } from "@recense/contract";
 import { keyAlreadyHandled } from "./tooltip-escape.ts";
 
 export const shortcutCommands = Object.keys(SHORTCUT_DEFAULTS) as ShortcutCommand[];

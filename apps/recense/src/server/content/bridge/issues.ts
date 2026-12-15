@@ -1,14 +1,13 @@
-import { isRepoUrl } from "@recense/contract/rules";
 import { issueReference } from "../../../../../../packages/core/src/render/issue-reference.ts";
 import { createElement, dom, elementCall, nodeValue, textData } from "./dom.ts";
 import { collectTextNodes } from "./headings.ts";
+import type { ParentMessage } from "./messages.ts";
 import { highlight, lastAnchors } from "./selection.ts";
 
 export const issueLinks = new WeakMap<EventTarget, number>();
 let repoLinked = false;
-export function linkIssues(data: { url?: unknown }) {
-  if (repoLinked || Object.keys(data).length !== 2 || typeof data.url !== "string") return;
-  if (!isRepoUrl(data.url, window.URL)) return;
+export function linkIssues(data: ParentMessage<"recense:repo">) {
+  if (repoLinked) return;
   repoLinked = true;
   const textNodes = collectTextNodes();
   let links = 0;

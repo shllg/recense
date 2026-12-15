@@ -1,8 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { type Element, type Node, type ShadowRoot, Window } from "happy-dom";
-import { afterEach, expect, test, vi } from "vitest";
+import { FrameToParent } from "@recense/contract";
 import {
   DIAGRAM_COUNT_MAX,
   DIAGRAM_DIMENSION_MAX,
@@ -10,10 +9,13 @@ import {
   DIAGRAM_SOURCE_MAX,
   DIAGRAM_SVG_MAX,
   DIAGRAM_TOTAL_MAX,
-  FrameToParent,
-} from "./lib/frame-messages.ts";
+} from "@recense/contract/rules";
+import { type Element, type Node, type ShadowRoot, Window } from "happy-dom";
+import { afterEach, expect, test, vi } from "vitest";
 
 const bridgeSource = readFileSync(new URL("../../recense/src/server/content/bridge.gen.ts", import.meta.url), "utf8");
+const sourceId = "00000000-0000-4000-8000-000000000001";
+const outsideId = "00000000-0000-4000-8000-000000000002";
 const diagramMarkups = [
   { markup: "pre.mermaid", preClass: "mermaid", codeClass: "" },
   { markup: "pre > code.language-mermaid", preClass: "", codeClass: "language-mermaid" },
@@ -142,7 +144,7 @@ test("the paragraph stop follows a Mermaid source as its diagram hides and revea
   expect(b.post).toHaveBeenCalledWith({ type: "recense:unpick" }, "*");
   b.message({
     type: "recense:highlight",
-    anchors: [{ threadId: "source", quote: "graph LR", prefix: "", suffix: "" }],
+    anchors: [{ threadId: sourceId, quote: "graph LR", prefix: "", suffix: "" }],
   });
   expect(stop()).toBe(pre);
   b.message({ type: "recense:highlight", anchors: [] });
@@ -382,7 +384,7 @@ test.each(diagramDisplays)(
     const text = b.window.document.body.textContent;
     b.message({
       type: "recense:highlight",
-      anchors: [{ threadId: "t", quote: "graph LR", prefix: "Heading", suffix: "After" }],
+      anchors: [{ threadId: sourceId, quote: "graph LR", prefix: "Heading", suffix: "After" }],
     });
     const range = b.highlights.get("recense-quotes").range;
     b.message(b.result);
@@ -432,10 +434,10 @@ test.each(diagramDisplays)(
     expect(host?.getAttribute("data-recense-diagram")).toBe("");
     expect(pre.style.getPropertyValue("display")).toBe("none");
     expect(pre.style.getPropertyPriority("display")).toBe("important");
-    const outside = { threadId: "outside", quote: "After", prefix: "", suffix: "" };
+    const outside = { threadId: outsideId, quote: "After", prefix: "", suffix: "" };
     b.message({
       type: "recense:highlight",
-      anchors: [outside, { threadId: "source", quote: "graph LR", prefix: "", suffix: "" }],
+      anchors: [outside, { threadId: sourceId, quote: "graph LR", prefix: "", suffix: "" }],
     });
     expect(pre.previousElementSibling).toBe(host);
     expect([pre.style.getPropertyValue("display"), pre.style.getPropertyPriority("display")]).toEqual(original);
@@ -443,7 +445,7 @@ test.each(diagramDisplays)(
       expect(this).toBe(pre.querySelector("code"));
       expect([pre.style.getPropertyValue("display"), pre.style.getPropertyPriority("display")]).toEqual(original);
     });
-    b.message({ type: "recense:scroll", threadId: "source" });
+    b.message({ type: "recense:scroll", threadId: sourceId });
     expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "center" });
     b.message({ type: "recense:highlight", anchors: [outside] });
     expect(pre.previousElementSibling).toBe(host);
@@ -493,7 +495,9 @@ test.each(["no diagrams", "unplaced diagrams", "hidden sources", "shown sources"
         b.message({ ...b.result, index: 1 });
       }
       const shown = state === "shown sources" ? 2 : state === "mixed sources" ? 1 : 0;
-      const anchors = sources.slice(0, shown).map((quote) => ({ threadId: quote, quote, prefix: "", suffix: "" }));
+      const anchors = sources
+        .slice(0, shown)
+        .map((quote) => ({ threadId: crypto.randomUUID(), quote, prefix: "", suffix: "" }));
       b.message({ type: "recense:highlight", anchors });
       b.message({ type: "recense:goto", heading: 0, label: "First", fraction: 0.25 });
       expect(root.scrollTop).toBe(213); // Rounded landing is 0.26; the pin must keep 0.25.
@@ -503,7 +507,7 @@ test.each(["no diagrams", "unplaced diagrams", "hidden sources", "shown sources"
 
       b.message({
         type: "recense:highlight",
-        anchors: [...anchors, { threadId: "outside", quote: "Last", prefix: "", suffix: "" }],
+        anchors: [...anchors, { threadId: outsideId, quote: "Last", prefix: "", suffix: "" }],
       });
       expect(timer).not.toHaveBeenCalled();
       vi.runAllTimers();

@@ -1,5 +1,4 @@
 import type { ChangeLevel } from "@recense/contract";
-import { FRAME_LIMITS } from "@recense/contract/rules";
 import { type DescriptionPart, setDescriptions } from "./description.ts";
 import { type Diagram, diagrams } from "./diagram-source.ts";
 import {
@@ -12,7 +11,6 @@ import {
   getComputedStyle,
   htmlElement,
   important,
-  integer,
   laidOut,
   localName,
   matchMedia,
@@ -26,9 +24,10 @@ import {
   write,
 } from "./dom.ts";
 import { parts } from "./headings.ts";
+import type { ParentMessage } from "./messages.ts";
 import { holdPosition, holdTextPosition } from "./position.ts";
 
-type Mark = { index: number; revision: number };
+type Mark = ParentMessage<"recense:changed">["marks"][number];
 type Target = {
   element: Element;
   changedParts: Element[];
@@ -587,41 +586,9 @@ export function diagramChanged(diagram: Diagram) {
   }
   redraw();
 }
-export function changed(data: Record<string, unknown>) {
-  const keys = Reflect.ownKeys(data);
-  const hasLevel = Object.hasOwn(data, "level");
-  const next = hasLevel ? data.level : "full";
-  if (
-    keys.length !== (hasLevel ? 4 : 3) ||
-    keys.some((key) => !(["type", "parts", "marks", "level"] as PropertyKey[]).includes(key)) ||
-    (next !== "full" && next !== "quiet" && next !== "off") ||
-    !integer(data.parts) ||
-    data.parts < 0 ||
-    data.parts > FRAME_LIMITS.htmlPartsPerDoc ||
-    !Array.isArray(data.marks) ||
-    data.marks.length > data.parts
-  )
-    return;
-  let previous = -1;
-  for (const mark of data.marks as Partial<Mark>[]) {
-    if (!mark || typeof mark !== "object" || Array.isArray(mark)) return;
-    const prototype = Object.getPrototypeOf(mark);
-    if (prototype !== null && prototype !== Object.prototype) return;
-    const keys = Reflect.ownKeys(mark);
-    if (
-      keys.length !== 2 ||
-      keys.some((key) => key !== "index" && key !== "revision") ||
-      !integer(mark.index) ||
-      mark.index < 0 ||
-      mark.index >= data.parts ||
-      mark.index <= previous ||
-      !Number.isSafeInteger(mark.revision) ||
-      (mark.revision as number) < 1
-    )
-      return;
-    previous = mark.index;
-  }
-  keptMarks = data.parts === parts.length ? (data.marks as Mark[]) : [];
+export function changed(data: ParentMessage<"recense:changed">) {
+  const next = data.level ?? "full";
+  keptMarks = data.parts === parts.length ? data.marks : [];
   const switching = level !== next;
   level = next;
   if (switching) holdTextPosition(applyChanged, (element) => runs.some((run) => run.label === element));
