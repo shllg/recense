@@ -141,6 +141,21 @@ test.each(["click", "Ctrl+click", "Ctrl+Enter"])(
   },
 );
 
+test.each(["pending", "open"])("a middle-click follows the link and dismisses its %s card", async (state) => {
+  const { anchor } = await mount();
+  const issue = anchor(412);
+  over(issue);
+  if (state === "open") {
+    advance(500);
+    expect(issue.getAttribute("aria-expanded")).toBe("true");
+  }
+  const click = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+  expect(fireEvent(issue, click)).toBe(true);
+  advance(600);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(issue.getAttribute("aria-expanded")).toBe("false");
+});
+
 test("following a focused link preserves a different link's pending hover card", async () => {
   const { anchor } = await mount();
   const focused = anchor(412);
@@ -152,6 +167,20 @@ test("following a focused link preserves a different link's pending hover card",
   advance(500);
   expect(hovered.getAttribute("aria-expanded")).toBe("true");
   expect(focused.getAttribute("aria-expanded")).toBe("false");
+});
+
+test("middle-clicking an open issue link preserves the next link's pending card", async () => {
+  const { anchor } = await mount();
+  const first = anchor(412);
+  const next = anchor(9);
+  act(() => first.focus());
+  advance(500);
+  expect(first.getAttribute("aria-expanded")).toBe("true");
+  over(next);
+  fireEvent(first, new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  advance(500);
+  expect(next.getAttribute("aria-expanded")).toBe("true");
 });
 
 test("an issue link stored before the rename, with data-emend-issue, still opens its card", async () => {

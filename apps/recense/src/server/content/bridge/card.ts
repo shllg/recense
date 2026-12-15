@@ -59,8 +59,9 @@ const focusedOpen = (target: EventTarget | null = activeElement()) => insideOpen
 const cardFocused = () => !!card && activeElement() === card.host;
 const hoveredOpen = () =>
   !!pointerTarget && nodeValue("isConnected", pointerTarget as Node) && insideOpen(pointerTarget);
-const clearOpenTimer = () => {
-  window.clearTimeout(pendingOpen?.timer);
+const clearOpenTimer = (mark?: Node | null) => {
+  if (!pendingOpen || (mark !== undefined && pendingOpen.mark !== mark)) return;
+  window.clearTimeout(pendingOpen.timer);
   pendingOpen = undefined;
 };
 const clearCloseTimer = () => {
@@ -177,11 +178,11 @@ export function showCard(mark: Node, focus = false) {
   if (focus) focusElement(view.control);
 }
 export function closeCardFor(mark: Node) {
+  clearOpenTimer(mark);
   if (openMark === mark) closeCard();
-  else if (pendingOpen?.mark === mark) clearOpenTimer();
 }
 function closeCard(restore = false) {
-  clearOpenTimer();
+  // delayOpen can be waiting on a different mark while this one closes.
   clearCloseTimer();
   const current = openMark;
   openMark = undefined;
@@ -237,8 +238,9 @@ export function startCards() {
       if (!pointerKind(event)) return;
       const target = eventTarget(event);
       if (event.relatedTarget === null) pointerTarget = null;
-      if (!markFor(target) && !insideCard(target)) return;
-      clearOpenTimer();
+      const mark = markFor(target);
+      if (!mark && !insideCard(target)) return;
+      clearOpenTimer(mark);
       if (insideOpen(event.relatedTarget)) {
         clearCloseTimer();
         return;
@@ -269,8 +271,9 @@ export function startCards() {
     document,
     "focusout",
     (event) => {
-      clearOpenTimer();
-      if (insideOpen(eventTarget(event)) && !focusedOpen(event.relatedTarget) && !hoveredOpen()) closeCard();
+      const target = eventTarget(event);
+      clearOpenTimer(markFor(target));
+      if (insideOpen(target) && !focusedOpen(event.relatedTarget) && !hoveredOpen()) closeCard();
     },
     true,
   );

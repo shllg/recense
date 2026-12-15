@@ -121,7 +121,8 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
     if (!element || !enabled) return;
     const panel = card.current;
     let restoringFocus = false;
-    const clearOpen = () => {
+    const clearOpen = (onlyFor?: HTMLElement) => {
+      if (onlyFor && opening.current?.element !== onlyFor) return;
       clearTimeout(opening.current?.timer);
       opening.current = undefined;
     };
@@ -129,16 +130,13 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       clearTimeout(closing.current);
       closing.current = undefined;
     };
-    const clear = () => {
-      clearOpen();
-      clearClose();
-    };
     const inside = (target: EventTarget | null) =>
       !!open && target instanceof Node && (open.element.contains(target) || panel?.contains(target));
     const hovered = () => tracker.element?.isConnected && inside(tracker.element);
     const focused = (target: EventTarget | null = document.activeElement) => inside(target);
-    const close = (restore = false) => {
-      clear();
+    const close = (restore = false, cancelOpenFor?: HTMLElement) => {
+      clearOpen(cancelOpenFor);
+      clearClose();
       focusLink.current = false;
       if (restore && open?.element.isConnected) {
         restoringFocus = true;
@@ -148,7 +146,8 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       setOpen(null);
     };
     const show = (next: HoverTarget, focus = false) => {
-      clear();
+      clearOpen();
+      clearClose();
       focusLink.current = focus;
       setOpen(next);
     };
@@ -201,18 +200,19 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       if (inside(event.target) && !focused(event.relatedTarget) && !hovered()) close();
     };
     const click = (event: MouseEvent) => {
+      const auxiliary = event.type === "auxclick";
+      if (auxiliary && event.button !== 1) return;
       const next = find(event.target);
       if (!next) return;
       if (mode === "button") {
         if (window.getSelection()?.isCollapsed !== false) show(next);
         return;
       }
-      if (pointerTypeOf(event, lastDown.current) === "touch") {
+      if (!auxiliary && pointerTypeOf(event, lastDown.current) === "touch") {
         if (window.getSelection()?.isCollapsed === false) return;
         event.preventDefault();
         show(next);
-      } else if (open) close();
-      else if (opening.current?.element === next.element) clearOpen();
+      } else close(false, next.element);
     };
     const down = (event: PointerEvent) => {
       lastDown.current = event.pointerType;
@@ -228,10 +228,8 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
     };
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (focused()) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
+      event.preventDefault();
+      event.stopPropagation();
       close(!!panel?.contains(document.activeElement));
     };
     const outside = (event: PointerEvent) => {
@@ -267,6 +265,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
     element.addEventListener("focusin", focus);
     element.addEventListener("focusout", blur);
     element.addEventListener("click", click);
+    if (mode === "link") element.addEventListener("auxclick", click);
     element.addEventListener("keydown", key);
     element.addEventListener("pointerdown", down, true);
     if (open) {
@@ -295,6 +294,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       element.removeEventListener("focusin", focus);
       element.removeEventListener("focusout", blur);
       element.removeEventListener("click", click);
+      if (mode === "link") element.removeEventListener("auxclick", click);
       element.removeEventListener("keydown", key);
       element.removeEventListener("pointerdown", down, true);
       panel?.removeEventListener("pointerover", enter);

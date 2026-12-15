@@ -67,22 +67,25 @@ function bridge(html: string) {
 const repoUrl = "https://github.com/o/r";
 
 const issue = { number: 42, title: "Fix the gate timeout", state: "merged" };
+const nextIssue = { number: 44, title: "Retry the build", state: "open" };
 function issueCard(title = issue.title) {
-  const b = bridge("<body><p>See #42 and #43.</p></body>");
+  const b = bridge("<body><p>See #42, #43 and #44.</p></body>");
   const { window } = b;
   vi.useFakeTimers();
   Object.assign(window, { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
   const attach = vi.spyOn(window.Element.prototype, "attachShadow");
-  b.message({ type: "recense:repo", url: repoUrl, issues: [{ ...issue, title }] });
-  const known = required(window.document.querySelector("a"));
-  const unknown = required(window.document.querySelectorAll("a")[1]);
+  b.message({ type: "recense:repo", url: repoUrl, issues: [{ ...issue, title }, nextIssue] });
+  const links = window.document.querySelectorAll("a");
+  const known = required(links[0]);
+  const unknown = required(links[1]);
+  const next = required(links[2]);
   const dialog = () => required(attach.mock.results[0]?.value?.querySelector('[role="dialog"]'));
   const click = (element: Element) => {
     const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
     element.dispatchEvent(event);
     return event;
   };
-  return { ...b, known, unknown, dialog, attach, click };
+  return { ...b, known, unknown, next, dialog, attach, click };
 }
 
 test.each(["<img src=x onerror=alert(1)>", "<script>alert(1)</script>", "javascript:alert(1)"])(
@@ -120,6 +123,34 @@ test("focus opens the issue card and Escape dismisses it", () => {
   b.known.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   expect(b.known.getAttribute("aria-expanded")).toBe("false");
 });
+
+test.each(["leaving", "following", "blurring"])(
+  "%s an open issue link preserves the next link's pending card",
+  (action) => {
+    const b = issueCard();
+    const mouse = { bubbles: true, pointerType: "mouse" };
+    if (action === "blurring") b.known.focus();
+    b.known.dispatchEvent(new b.window.PointerEvent("pointerover", mouse));
+    vi.advanceTimersByTime(500);
+    expect(b.known.getAttribute("aria-expanded")).toBe("true");
+
+    b.known.dispatchEvent(new b.window.PointerEvent("pointerout", { ...mouse, relatedTarget: b.next }));
+    b.next.dispatchEvent(new b.window.PointerEvent("pointerover", { ...mouse, relatedTarget: b.known }));
+    if (action === "following") {
+      b.post.mockClear();
+      b.click(b.known);
+      expect(b.post.mock.calls).toEqual([[{ type: "recense:issue", number: issue.number }, "*"]]);
+      expect(b.known.getAttribute("aria-expanded")).toBe("false");
+    }
+    if (action === "blurring") b.known.blur();
+    vi.advanceTimersByTime(300);
+    expect(b.known.getAttribute("aria-expanded")).toBe("false");
+    expect(b.next.getAttribute("aria-expanded")).toBe("false");
+    vi.advanceTimersByTime(200);
+    expect(b.next.getAttribute("aria-expanded")).toBe("true");
+    expect(b.dialog().querySelector("p")?.textContent).toBe(nextIssue.title);
+  },
+);
 
 test("a number without an entry has no card and a touch click still posts the number", () => {
   const b = issueCard();

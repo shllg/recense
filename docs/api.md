@@ -1692,7 +1692,7 @@ including a modified click or a middle click, sends
 its own `repoUrl/issues/<number>` in a new tab with `noopener,noreferrer`. Hovering or focusing a
 link with an entry opens a card drawn by the bridge as text in a closed shadow root. It shows the
 number, state and title. Its `View on <host>` button sends the same `recense:issue`. A touch tap
-on that link with a collapsed selection opens the card instead of sending. A number without an
+on that link with a collapsed selection and no modifier key opens the card instead of sending. A number without an
 entry keeps its ordinary link behavior.
 
 After ready and whenever an HTML doc's `changes` or the device's Changes level differs, the parent sends
