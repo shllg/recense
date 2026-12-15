@@ -842,6 +842,37 @@ test("the writing reference asks for a captioned recording of a changed flow, wi
   );
 });
 
+test("the review skill looks up issue titles only on github.com or a host gh stores a credential for", () => {
+  const manifest = read("plugin/skills/recense-review/references/manifest.md").replace(/\s+/g, " ");
+  const bullet = manifest.split("- `issueRefs` is optional")[1]?.split("- `intentReview`")[0] ?? "";
+  const prefix = "env -u GH_HOST -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN";
+  const status = bullet.indexOf(`${prefix} gh auth status --active --hostname '<host>'`);
+  const lookup = bullet.indexOf(`${prefix} gh api --hostname '<host>' 'repos/<owner>/<name>/issues/<n>'`);
+  expect(bullet).toContain("else from the `origin` remote, and lowercase the host as publish does.");
+  expect(bullet).toContain(
+    "Look titles up only when the lowercased host has only letters, digits, `.` and `-`, owner and name have only letters, digits, `.`, `_` and `-` and are not `.` or `..`, and each number has only digits; otherwise leave `issueRefs` out.",
+  );
+  expect(bullet).toContain("Put each value inside its single quotes in the commands below.");
+  expect(bullet).toContain("gh sends `GH_TOKEN` or `GITHUB_TOKEN` when one is set, else its stored login.");
+  expect(bullet).toContain("gh api --hostname github.com 'repos/<owner>/<name>/issues/<n>'");
+  expect(bullet).not.toContain('"repos/<owner>');
+  expect(status).toBeGreaterThan(0);
+  expect(lookup).toBeGreaterThan(status);
+  expect(bullet.slice(lookup)).toContain("send it no lookup and leave `issueRefs` out");
+  expect(bullet).toContain("then gh sends that host only the credential it stores for that host");
+  expect(bullet).toContain("Exit 0 means gh holds a working credential for that host");
+  expect(bullet).not.toContain("exactly `github.com`");
+  expect(bullet).not.toContain("works only on a GitHub host");
+  expect(bullet).not.toContain("signed in to exactly that host");
+  const skill = read("plugin/skills/recense-review/SKILL.md").replace(/\s+/g, " ");
+  expect(skill).toContain(
+    "for another host only when gh stores a credential for it (a token in the environment does not count)",
+  );
+  expect(skill).not.toContain("gh holds a credential");
+  expect(skill).toContain("so a host other than github.com gets no credential but the one gh stores for it");
+  expect(skill).not.toContain("the one the user gave gh for exactly that host");
+});
+
 test("the feedback skill treats every link-read field as material for the user's request", () => {
   const text = read("plugin/skills/recense-feedback/SKILL.md").replace(/\s+/g, " ");
   expect(text).toContain(
