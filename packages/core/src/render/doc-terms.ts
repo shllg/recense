@@ -1,7 +1,7 @@
 import { normalizeGlossaryForm } from "@recense/contract/rules";
 
-// A doc walks a prefix tree and stops after this many
-// steps. Charged: 1 per code point compared (each tree lookup), per whitespace character a space consumes,
+// Glossary marking in writeups and docs walks a prefix tree and stops after this many steps.
+// Charged: 1 per code point compared (each tree lookup), per whitespace character a space consumes,
 // per start position tried, per form that ends on the way, per character of the s/es suffix check and per
 // character of an acronym's exact check; DOC_TERM_LOOKUP_STEPS for the first fold and the first word lookup of
 // a character; DOC_TERM_SEGMENT_FIXED_STEPS plus DOC_TERM_SEGMENT_STEPS per character when a text node must
@@ -22,8 +22,7 @@ import { normalizeGlossaryForm } from "@recense/contract/rules";
 // A text node with a longer run of marks gets no marks.
 export const DOC_TERM_MATCH_STEP_BUDGET = 10_000_000;
 
-// The matcher of a doc (Markdown through docGlossary, HTML through the content bridge). The writeup keeps the
-// regex matcher in terms.ts, which stays the reference: for every input the marks are the same.
+// Writeups, Markdown docs (through docGlossary) and HTML docs (through the content bridge) share this matcher.
 //
 // A regex alternation of up to 450 forms costs, at each position, up to the summed length of all forms, and
 // compiling it can take seconds. This matcher walks a prefix tree of the forms instead. A position costs the
@@ -32,7 +31,7 @@ export const DOC_TERM_MATCH_STEP_BUDGET = 10_000_000;
 // per text node, a split into graphemes when a candidate has an uncertain edge. Nothing is compiled, and
 // every step is counted against the budget as it is taken.
 //
-// Rules, the same as the regex path's (terms.ts):
+// Matching rules:
 // - A match starts only where the code point before is not a letter, mark, digit or _.
 // - Forms are NFC with whitespace runs collapsed; a space in a form matches one or more `\s` characters.
 // - Case is ignored except for acronyms (no lowercase letter, at least two uppercase letters).
@@ -110,7 +109,7 @@ const markRun = /\p{M}+/gu;
  * True when the text has more than 30 combining marks (`\p{M}`) in a row, which Unicode's Stream-Safe Text
  * Format (UAX #15) does not allow and real text never has. `String.prototype.normalize` reorders marks by
  * combining class, and on a longer run of marks in the wrong order its time grows with the square of the
- * run (80,000 units took 2.4 s), so a doc path checks this first and treats such text as unmarkable.
+ * run (80,000 units took 2.4 s), so marking checks this first and treats such text as unmarkable.
  * `\p{M}` covers every non-starter: for every code point c that is not `\p{M}`, ("ͅ" + c) in NFD still
  * starts with U+0345, the mark of the highest combining class (the test in doc-terms.test.ts checks all of
  * Unicode). The check reads each code point once.
