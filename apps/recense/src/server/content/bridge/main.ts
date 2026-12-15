@@ -187,7 +187,7 @@ listen(
         }
       }
       post({ type: "recense:issue", number: issue });
-      if (!touch) closeCardFor(link);
+      closeCardFor(link);
       return;
     }
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

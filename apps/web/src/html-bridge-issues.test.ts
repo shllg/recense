@@ -178,6 +178,20 @@ test.each(["mouse", "middle", "keyboard"])("a %s click on an open issue card's l
   expect(b.known.getAttribute("aria-expanded")).toBe("false");
 });
 
+test.each(["click", "auxclick"])("following a focused issue with %s cancels its pending card", (type) => {
+  const b = issueCard();
+  b.known.focus();
+  if (type === "click") b.known.dispatchEvent(new b.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  b.post.mockClear();
+  b.known.dispatchEvent(
+    new b.window.MouseEvent(type, { bubbles: true, cancelable: true, button: type === "click" ? 0 : 1 }),
+  );
+  expect(b.post.mock.calls).toEqual([[{ type: "recense:issue", number: 42 }, "*"]]);
+  vi.advanceTimersByTime(600);
+  expect(b.attach).not.toHaveBeenCalled();
+  expect(b.known.getAttribute("aria-expanded")).toBe("false");
+});
+
 test("a touch click with selected issue text still posts the number", () => {
   const b = issueCard();
   const range = b.window.document.createRange();
@@ -196,6 +210,13 @@ test("one invalid issue refuses the whole repo message and a later valid message
   expect(b.window.document.querySelector("a")).toBeNull();
   b.message({ type: "recense:repo", url: repoUrl, issues: [issue] });
   expect(b.window.document.querySelector("a")?.getAttribute("aria-haspopup")).toBe("dialog");
+});
+
+test("a repo message with a right-to-left override in its only title creates no issue link or card", () => {
+  const b = bridge("<body><p>See #42.</p></body>");
+  b.message({ type: "recense:repo", url: repoUrl, issues: [{ ...issue, title: "Fix \u202Ethe gate" }] });
+  expect(b.window.document.querySelector("a")).toBeNull();
+  expect(b.window.document.querySelector("recense-term-card")).toBeNull();
 });
 
 test.each([

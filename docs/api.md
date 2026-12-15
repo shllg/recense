@@ -2985,7 +2985,8 @@ through 7 digits and must follow a non-word character. In HTML docs, the bridge 
 after the parent's `recense:repo`; clicks follow the `recense:issue` flow in the HTML frame section.
 
 `issueRefs?: IssueRef[]` holds at most 64 entries `{ number, title, state: "open" | "closed" | "merged" }`,
-one for each issue or pull request number the writeup names as `#123`. `number` is an integer from 1
+one for each issue or pull request number the writeup or a Markdown or HTML doc names as `#123`;
+a comment body shows a card only for a number that has an entry. `number` is an integer from 1
 through 9999999, and each number appears at most once. `title` is 1 through 256 characters of visible
 text, not blank and without control characters (`Cc`), format characters (`Cf`), default-ignorable
 code points (Unicode `Default_Ignorable_Code_Point`: fillers such as U+3164, variation selectors, tag

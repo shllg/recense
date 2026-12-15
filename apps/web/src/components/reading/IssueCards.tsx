@@ -29,7 +29,9 @@ function issueAt(
   const number = Number(value);
   if (!refs.has(number)) return;
   if (element.getAttribute("href") !== issueUrl(repoUrl, number)) return;
-  return { element, key: number };
+  // Keep a thread's issue card inside the enclosing sheet's focus and pointer boundary.
+  const portalContainer = scope === "comments" ? root.closest('[role="dialog"]') : null;
+  return { element, key: number, portalContainer };
 }
 
 type IssueCardsProps = {
@@ -55,8 +57,6 @@ function Cards({ root, repoUrl, refs, scope }: IssueCardsProps & { repoUrl: stri
   });
   const issue = open && byNumber.get(open.key);
   if (!issue) return null;
-  // A thread in a modal sheet keeps its card and link inside the sheet's focus and pointer boundary.
-  const dialog = scope === "comments" ? root.current?.closest('[role="dialog"]') : null;
   return createPortal(
     <div ref={card} id={id} className="em-term-card" role="dialog" aria-labelledby={`${id}-number ${id}-title`}>
       <div>
@@ -76,6 +76,6 @@ function Cards({ root, repoUrl, refs, scope }: IssueCardsProps & { repoUrl: stri
         View on {new URL(repoUrl).host}
       </a>
     </div>,
-    dialog ?? document.body,
+    open.portalContainer ?? document.body,
   );
 }

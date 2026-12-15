@@ -7,7 +7,7 @@ import {
 } from "../../../../packages/core/src/hover-card.ts";
 import { focusReadingTarget } from "./reading-focus.ts";
 
-export type HoverTarget = { element: HTMLElement; key: number };
+export type HoverTarget = { element: HTMLElement; key: number; portalContainer?: Element | null };
 
 /**
  * `button`: the element is a plain span; it becomes a button and Enter or Space opens the card.

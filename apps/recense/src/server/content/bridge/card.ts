@@ -36,7 +36,8 @@ export let card:
     }
   | undefined;
 let openMark: Node | undefined;
-let hoverTimer: number | undefined, leaveTimer: number | undefined;
+let pendingOpen: { mark: Node; timer: number } | undefined;
+let leaveTimer: number | undefined;
 let pointerTarget: EventTarget | null = null,
   restoringFocus = false;
 const markFor = (node: EventTarget | null) => {
@@ -59,8 +60,8 @@ const cardFocused = () => !!card && activeElement() === card.host;
 const hoveredOpen = () =>
   !!pointerTarget && nodeValue("isConnected", pointerTarget as Node) && insideOpen(pointerTarget);
 const clearOpenTimer = () => {
-  window.clearTimeout(hoverTimer);
-  hoverTimer = undefined;
+  window.clearTimeout(pendingOpen?.timer);
+  pendingOpen = undefined;
 };
 const clearCloseTimer = () => {
   window.clearTimeout(leaveTimer);
@@ -177,6 +178,7 @@ export function showCard(mark: Node, focus = false) {
 }
 export function closeCardFor(mark: Node) {
   if (openMark === mark) closeCard();
+  else if (pendingOpen?.mark === mark) clearOpenTimer();
 }
 function closeCard(restore = false) {
   clearOpenTimer();
@@ -198,10 +200,11 @@ function closeCard(restore = false) {
 function delayOpen(mark: Node) {
   clearOpenTimer();
   if (openMark === mark) return;
-  hoverTimer = window.setTimeout(() => {
-    hoverTimer = undefined;
+  const timer = window.setTimeout(() => {
+    pendingOpen = undefined;
     showCard(mark);
   }, CARD_OPEN_DELAY);
+  pendingOpen = { mark, timer };
 }
 // Behaviour matches apps/web/src/components/reading/GlossaryTerms.tsx.
 let listening = false;

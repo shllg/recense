@@ -20,6 +20,7 @@ import { type Element as BridgeElement, Window as BridgeWindow } from "happy-dom
 import { type ComponentProps, Profiler, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { passageFingerprint } from "../../../packages/core/src/passage/passage.ts";
+import { renderCommentHtml, renderDoc } from "../../../packages/core/src/render/markdown.ts";
 import { renderWriteup } from "../../../packages/core/src/render/writeup.ts";
 import { App } from "./App.tsx";
 import type { InboxData } from "./api/queries.ts";
@@ -2813,6 +2814,30 @@ test.each(["hash", "browser search"])("%s opens the glossary before navigating t
   }
   expect(glossary?.open).toBe(true);
   expect(glossary && within(glossary).getByRole("button", { name: "Comment on block" })).toBeTruthy();
+});
+
+test.each(["docs", "comments"])("the review route shows the loaded revision's issue card on %s", async (tab) => {
+  const repoUrl = "https://example.org/o/r";
+  const body = "See #42.";
+  currentRevision.repoUrl = repoUrl;
+  currentRevision.issueRefs = [{ number: 42, title: "Fix the gate timeout", state: "open" }];
+  if (tab === "docs") {
+    currentRevision.docs = [{ kind: "markdown", path: "seed.md", blocks: await renderDoc(body, "seed.md", repoUrl) }];
+    mount("?tab=docs&doc=seed.md");
+  } else {
+    const thread = placedWriteupThread();
+    thread.comments = [
+      { id, author: "user", body, html: await renderCommentHtml(body, repoUrl), sent: true, sentOn: 1 },
+    ];
+    currentRevision.threads = [thread];
+    mount("?tab=comments");
+  }
+  const link = await screen.findByRole("link", { name: "#42" });
+  fireEvent.pointerOver(link, { pointerType: "mouse" });
+  const card = await screen.findByRole("dialog", { name: "#42 Fix the gate timeout" });
+  expect(within(card).getByRole("link", { name: "View on example.org" }).getAttribute("href")).toBe(
+    `${repoUrl}/issues/42`,
+  );
 });
 
 test("the term card's Glossary link opens and scrolls to its entry through the review route", async () => {

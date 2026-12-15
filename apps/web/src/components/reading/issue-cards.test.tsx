@@ -289,7 +289,7 @@ test("a writeup with glossary terms and issue refs shares one pair of document p
 
 const markedIssue: IssueRef = {
   number: 42,
-  title: "<img src=x onerror=alert(1)> <script>alert(1)</script> javascript:alert(1)",
+  title: "<img src=x onerror=alert(1)> \u202E<script>alert(1)</script> \u200Bjavascript:alert(1)",
   state: "closed",
 };
 const body = "See #42 and #43.";
@@ -308,8 +308,11 @@ function expectIssueCard() {
   const card = screen.getByRole("dialog", { name: /^#42/ });
   expect(known.getAttribute("aria-expanded")).toBe("true");
   expect(card.textContent).toContain("#42 Closed");
-  expect(card.querySelector("p")?.getAttribute("dir")).toBe("auto");
-  expect(card.querySelector("p")?.textContent).toBe(markedIssue.title);
+  const title = within(card).getByRole("paragraph");
+  expect(title.getAttribute("dir")).toBe("auto");
+  expect(title.childNodes).toHaveLength(1);
+  expect(title.firstChild?.nodeType).toBe(Node.TEXT_NODE);
+  expect(title.textContent).toBe(markedIssue.title);
   expect(card.querySelector("img, script")).toBeNull();
   expect(within(card).getByRole("link", { name: "View on github.com" }).getAttribute("href")).toBe(
     `${repoUrl}/issues/42`,

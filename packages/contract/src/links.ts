@@ -42,7 +42,7 @@ export function issueRefsOf<T extends z.ZodType<{ number: number }>>(entry: T) {
     .refine((refs) => new Set(refs.map((ref) => ref.number)).size === refs.length, "each issue number at most once");
 }
 
-/** The title and state of one issue or pull request the writeup names as `#123`. */
+/** The title and state of one issue or pull request the writeup or a Markdown or HTML doc names as `#123`. */
 export const IssueRef = z.object({ number: issueNumber, title: issueTitle, state: IssueState });
 export type IssueRef = z.infer<typeof IssueRef>;
 
