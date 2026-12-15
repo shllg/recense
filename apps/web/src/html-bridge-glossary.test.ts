@@ -693,7 +693,8 @@ const matcherSamples = [
   "Budgetary budget'sbudget",
 ];
 
-// For one text node, the bridge produces the same marks as the core matcher shared by the writeup and Markdown docs.
+// For one NFC text node, the bridge produces the same marks as the core matcher shared by the writeup
+// and Markdown docs. The bridge skips non-NFC text nodes.
 function expectBridgeMatchesCore(items: typeof sampleEntries, text: string) {
   const tree: HtmlRoot = { type: "root", children: [{ type: "text", value: text }] };
   const file = { data: { terms: docTermMatcher(items, DOC_TERM_MATCH_STEP_BUDGET) } } as unknown as Parameters<
