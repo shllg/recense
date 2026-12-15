@@ -327,14 +327,15 @@ export async function searchItemBranches(ownerId: string, q: Queries, term: stri
     .from(reviews)
     .where(and(eq(reviews.ownerId, ownerId), listedItem, isNotNull(reviews.branch)))
     .groupBy(reviews.branch);
-  const needle = term.trim().toLowerCase();
+  const trimmed = term.trim();
+  const needle = trimmed.toLowerCase();
   const matches: [string, number, number][] = [];
   for (const { branch, updatedAt } of rows) {
     if (branch === null || updatedAt === null) continue;
     const name = branch.toLowerCase();
     const start = name.indexOf(needle);
     if (start < 0) continue;
-    const tier = name === needle ? 0 : start === 0 ? 1 : 2;
+    const tier = branch === trimmed ? 0 : name === needle ? 1 : start === 0 ? 2 : 3;
     matches.push([branch, updatedAt, tier]);
   }
   return { branches: recentBranches(matches) };

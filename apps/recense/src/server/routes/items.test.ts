@@ -394,6 +394,21 @@ test("branch search keeps an older exact match ahead of 21 newer prefix matches"
   expect(await searchBranches("RELEASE")).toEqual(expected);
 });
 
+test("branch search keeps the exact spelling ahead of 21 newer case variants", async () => {
+  const variants = Array.from({ length: 21 }, (_, i) => {
+    const mask = i + 1;
+    return Array.from("release", (letter, bit) => (mask & (1 << bit) ? letter.toUpperCase() : letter)).join("");
+  });
+  const now = f.deps.now();
+  await seed([
+    row({ branch: "release", updatedAt: now - 22 }),
+    ...variants.map((branch, i) => row({ branch, updatedAt: now - 21 + i })),
+  ]);
+  const newest = variants.slice(-19).reverse();
+  expect(await searchBranches("release")).toEqual(["release", ...newest]);
+  expect(await searchBranches("Release")).toEqual(["Release", ...newest]);
+});
+
 test("branch search ranks a prefix before a newer match inside a name", async () => {
   const now = f.deps.now();
   await seed([row({ branch: "Alpha-old", updatedAt: now - 1 }), row({ branch: "feature/alpha-new", updatedAt: now })]);

@@ -3494,11 +3494,11 @@ It returns up to `itemSearchItems` (50) rows with the same fields as the inbox.
 body returns `400 invalid_request`.
 
 The search covers distinct non-null branch names on the owner's unbinned items, excluding
-moved local copies. The search ignores case. Names equal to `q` come first, followed by
-other names that start with `q`, then names that contain `q` elsewhere. Within each tier,
-branches come newest first by the latest `updatedAt` of an item with that branch, then by
-name in ascending code-unit order. The response is `ItemBranchResult = { branches: string[] }`
-with at most `itemBranchChoices` (20) names.
+moved local copies. The name equal to `q` exactly comes first. The next three tiers ignore
+case and rank names equal to `q` first, then names that start with `q`, then names that
+contain `q` elsewhere. Within each tier, branches come newest first by the latest `updatedAt`
+of an item with that branch, then by name in ascending code-unit order. The response is
+`ItemBranchResult = { branches: string[] }` with at most `itemBranchChoices` (20) names.
 
 ### Views
 
