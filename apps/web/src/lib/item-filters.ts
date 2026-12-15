@@ -7,6 +7,8 @@ import {
   requiredItemQueryVersion,
 } from "@recense/contract";
 import { plural } from "./count.ts";
+import { lookAlikeKeys } from "./look-alike.ts";
+import { shortestUniquePrefixes } from "./shortest-unique-prefixes.ts";
 
 export function decodeItemFilters(hash: string): { definition: ItemQueryDefinition; revision?: number } | null {
   // Bound both the encoded definition and the optional safe-integer revision before decoding.
@@ -50,40 +52,47 @@ export const editableFields = [
 export type EditableField = (typeof editableFields)[number];
 export type Choice = { id: string; name: string; key?: string };
 
-const minRepoKeyLength = 7;
+type NameField = "branch" | "project";
 
-function sharedPrefixLength(id: string, neighbor = "") {
-  let length = 0;
-  while (length < id.length && id[length] === neighbor[length]) length++;
-  return length;
-}
-
-function namedRepositories(node?: ItemQueryNode): string[] {
+function namedValues(field: NameField | "repository", node?: ItemQueryNode): string[] {
   if (!node) return [];
-  if ("field" in node) return node.field === "repository" ? node.values : [];
-  if ("not" in node) return namedRepositories(node.not);
-  return ("all" in node ? node.all : node.any).flatMap(namedRepositories);
+  if ("field" in node) return node.field === field ? node.values : [];
+  if ("not" in node) return namedValues(field, node.not);
+  return ("all" in node ? node.all : node.any).flatMap((child) => namedValues(field, child));
 }
 
 function shortestRepositoryKeys(repositories: readonly Choice[], referencedIds: Iterable<string>) {
   const missing = new Set(referencedIds);
   for (const { id } of repositories) missing.delete(id);
-  const ids = [...repositories.map(({ id }) => id), ...missing].sort();
-  // In sorted order, one of the two neighbors shares the longest prefix.
-  return new Map(
-    ids.map((id, i) => {
-      const shared = Math.max(sharedPrefixLength(id, ids[i - 1]), sharedPrefixLength(id, ids[i + 1]));
-      return [id, id.slice(0, Math.max(minRepoKeyLength, shared + 1))];
-    }),
-  );
+  return shortestUniquePrefixes([...repositories.map(({ id }) => id), ...missing], 7);
 }
 
 export function repositoryChoices(repositories: readonly Choice[] | undefined, where?: ItemQueryNode) {
-  const repositoryKeys = shortestRepositoryKeys(repositories ?? [], namedRepositories(where));
+  const repositoryKeys = shortestRepositoryKeys(repositories ?? [], namedValues("repository", where));
   return {
     repository: repositories?.map(({ id, name }) => ({ id, name, key: repositoryKeys.get(id) })),
     repositoryKeys,
   };
+}
+
+export function nameChoices(
+  field: "branch",
+  names: readonly string[] | undefined,
+  where?: ItemQueryNode,
+): Pick<FilterChoices, "branch" | "branchKeys">;
+export function nameChoices(
+  field: "project",
+  names: readonly string[] | undefined,
+  where?: ItemQueryNode,
+): Pick<FilterChoices, "project" | "projectKeys">;
+export function nameChoices(
+  field: NameField,
+  names: readonly string[] = [],
+  where?: ItemQueryNode,
+): Pick<FilterChoices, "branch" | "branchKeys"> | Pick<FilterChoices, "project" | "projectKeys"> {
+  const keys = lookAlikeKeys([...names, ...namedValues(field, where)]);
+  const choices = names.map((name) => ({ id: name, name, key: keys.get(name) }));
+  return field === "branch" ? { branch: choices, branchKeys: keys } : { project: choices, projectKeys: keys };
 }
 
 export function choiceText(name: string, key?: string) {
@@ -97,6 +106,8 @@ export type FilterChoices = Record<Exclude<ValueField, "tag" | "repository">, re
   tag: readonly Choice[] | undefined;
   repository: readonly Choice[] | undefined;
   repositoryKeys: ReadonlyMap<string, string>;
+  branchKeys: ReadonlyMap<string, string>;
+  projectKeys: ReadonlyMap<string, string>;
 };
 
 export const fieldLabels = {
@@ -146,7 +157,8 @@ function missingChoice(field: ValueField, id: string, choices: FilterChoices): C
   if (field === "repository")
     return { id, name: choices.repository ? "a removed repository" : "…", key: choices.repositoryKeys.get(id) };
   if (field === "tag") return { id, name: choices.tag ? "Deleted tag" : "…" };
-  return { id, name: field === "project" || field === "kind" || field === "branch" ? id : `a removed ${field}` };
+  if (field === "branch" || field === "project") return { id, name: id, key: choices[`${field}Keys`].get(id) };
+  return { id, name: field === "kind" ? id : `a removed ${field}` };
 }
 
 export type LabelPart = string | { value: string; key?: string };
@@ -200,6 +212,10 @@ export function pickerChoices(field: ValueField, values: readonly string[], choi
   const options = choices[field] ?? [];
   const missing = values.filter((id) => !options.some((option) => option.id === id));
   const entries = [...options, ...missing.map((id) => missingChoice(field, id, choices))];
+  if (field === "branch" || field === "project") {
+    const keys = lookAlikeKeys([...entries.map(({ id }) => id), ...choices[`${field}Keys`].keys()]);
+    return entries.map((entry) => ({ ...entry, key: keys.get(entry.id) }));
+  }
   if (field === "repository" && values.some((id) => !choices.repositoryKeys.has(id))) {
     const keys = shortestRepositoryKeys(options, [...choices.repositoryKeys.keys(), ...values]);
     return entries.map((entry) => ({ ...entry, key: keys.get(entry.id) }));

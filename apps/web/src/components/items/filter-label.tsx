@@ -7,7 +7,7 @@ export function describeLabel(parts: LabelPart[], compact = false) {
     content: parts.map((part, index) => {
       if (typeof part === "string") return part;
       // biome-ignore lint/suspicious/noArrayIndexKey: Names may repeat in a composed label.
-      return <ChoiceName key={index} name={part.value} repoKey={part.key} compact={compact} />;
+      return <ChoiceName key={index} name={part.value} choiceKey={part.key} compact={compact} />;
     }),
   };
 }

@@ -1,5 +1,7 @@
+import type { ItemQueryNode } from "@recense/contract";
 import { expect, test } from "vitest";
-import { repositoryChoices } from "./item-filters.ts";
+import { filterValues, nameChoices, pickerChoices, repositoryChoices } from "./item-filters.ts";
+import { sha256Hex } from "./sha256.ts";
 
 test.each([0, 7, 12, 63])("repository IDs sharing %i digits use the shortest unique keys", (length) => {
   const prefix = "a".repeat(length);
@@ -42,5 +44,69 @@ test("keys account for live and removed repositories across the entire definitio
       [removed, "abcdef123456b"],
       [other, "abcdef123456c"],
     ]),
+  );
+});
+
+const emptyChoices = {
+  kind: [],
+  tag: [],
+  group: [],
+  machine: [],
+  state: [],
+  ...repositoryChoices([]),
+  ...nameChoices("branch", []),
+  ...nameChoices("project", []),
+};
+
+test("branches and projects compare page names with nested filter values for their own field", () => {
+  const branch = "m\u0430in";
+  const project = "Par\u200bcel";
+  const condition: ItemQueryNode = { field: "branch", op: "is", values: [branch] };
+  const where: ItemQueryNode = {
+    all: [{ not: { any: [condition, { field: "project", op: "is", values: [project] }] } }],
+  };
+  const choices = {
+    ...emptyChoices,
+    ...nameChoices("branch", ["main", "Parcel"], where),
+    ...nameChoices("project", ["Parcel", "main"], where),
+  };
+  const key = (name: string) => sha256Hex(name).slice(0, 7);
+  expect(choices.branchKeys).toEqual(
+    new Map([
+      ["main", key("main")],
+      [branch, key(branch)],
+    ]),
+  );
+  expect(choices.projectKeys).toEqual(
+    new Map([
+      ["Parcel", key("Parcel")],
+      [project, key(project)],
+    ]),
+  );
+  expect(choices.branch).toEqual([
+    { id: "main", name: "main", key: key("main") },
+    { id: "Parcel", name: "Parcel" },
+  ]);
+  expect(choices.project).toEqual([
+    { id: "Parcel", name: "Parcel", key: key("Parcel") },
+    { id: "main", name: "main" },
+  ]);
+  expect(filterValues(condition, choices)).toEqual([{ value: branch, key: key(branch) }]);
+});
+
+test("the branch picker keys search results together with page choices and missing selections", () => {
+  const found = "m\u0430in";
+  const missing = "mai\u200bn";
+  const choices = {
+    ...emptyChoices,
+    ...nameChoices("branch", ["main", "release"]),
+    branch: ["main", "release", found].map((id) => ({ id, name: id })),
+  };
+  expect(pickerChoices("branch", [missing], choices)).toEqual(
+    ["main", "release", found, missing].map((id) => ({
+      id,
+      name: id,
+      key: id === "release" ? undefined : sha256Hex(id).slice(0, 7),
+    })),
   );
 });

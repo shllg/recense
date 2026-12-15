@@ -16,6 +16,7 @@ import { App } from "./App.tsx";
 import { itemsQuery } from "./api/items.ts";
 import { decodeItemFilters } from "./lib/item-filters.ts";
 import { allItems, encodeItemFilters, itemsTagUrl } from "./lib/item-query-url.ts";
+import { sha256Hex } from "./lib/sha256.ts";
 import { Events } from "./test/events.ts";
 
 const id = (n: number) => `77777777-7777-4777-8777-${String(n).padStart(12, "0")}`;
@@ -61,6 +62,8 @@ let client: QueryClient;
 let requests: ItemQueryRequest[];
 let items: InboxItem[];
 let machines: InboxItem["origin"][];
+let branches: string[];
+let projects: string[];
 let repositories: (typeof repository)[];
 let tags: InboxItem["tags"];
 let width: number;
@@ -87,6 +90,8 @@ beforeEach(() => {
   requests = [];
   items = [1, 2, 3, 4].map(row);
   machines = [origin];
+  branches = ["main"];
+  projects = ["Parcel"];
   repositories = [repository];
   tags = [tag, weekend];
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -155,8 +160,8 @@ beforeEach(() => {
         nextChangeAt,
         serverTime: time,
         machines,
-        projects: ["Parcel"],
-        branches: ["main"],
+        projects,
+        branches,
         repositories,
       });
     }
@@ -574,13 +579,68 @@ test("removing the last version 2 chip queries and saves the remaining filters a
   );
 });
 
-function expectIsolatedRepoKey(control: HTMLElement, name: string, key: string) {
+function expectIsolatedKey(control: HTMLElement, name: string, key: string) {
   const keyElement = within(control).getByText(key, { selector: '[dir="ltr"]' });
   expect(keyElement.parentElement?.querySelector("bdi")?.textContent).toBe(name);
   expect(keyElement.closest("bdi")).toBeNull();
   expect(keyElement.getAttribute("dir")).toBe("ltr");
   expect(keyElement.getAttribute("translate")).toBe("no");
 }
+
+test.each([
+  ["Branch", "main", "m\u0430in"],
+  ["Project", "Parcel", "Par\u200bcel"],
+])("the %s picker, chip and chip options announce and show look-alike keys", async (field, name, other) => {
+  const names = [name, other];
+  if (field === "Branch") branches = names;
+  else projects = names;
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: field }));
+
+  const choices = names.map((value) => ({ value, key: sha256Hex(value).slice(0, 7) }));
+  for (const { value, key } of choices) {
+    expectIsolatedKey(await screen.findByRole("button", { name: `${value}, key ${key}` }), value, key);
+  }
+  const key = sha256Hex(name).slice(0, 7);
+  fireEvent.click(button(`${name}, key ${key}`));
+  const chip = await screen.findByRole("button", { name: `${field} is ${name}, key ${key}` });
+  expectIsolatedKey(chip, name, key);
+  fireEvent.click(chip);
+  const role = field === "Branch" ? "checkbox" : "menuitemcheckbox";
+  for (const { value, key } of choices) {
+    const option = await screen.findByRole(role, { name: `${value}, key ${key}` });
+    expectIsolatedKey(option.closest("label") ?? option, value, key);
+  }
+});
+
+test("visually distinct branch names appear on their own in the picker and chip", async () => {
+  branches = ["main", "release"];
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  for (const name of branches) expect((await screen.findByRole("button", { name })).textContent).toBe(name);
+  fireEvent.click(button("release"));
+  expect((await screen.findByRole("button", { name: "Branch is release" })).textContent).toBe("Branch is release");
+});
+
+test("a server search adds keys to a found branch and its look-alike on the page", async () => {
+  const found = "m\u0430in";
+  mount("/items");
+  await findRow(1);
+  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
+  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  expect(button("main").textContent).toBe("main");
+  fetchMock.mockResolvedValueOnce(Response.json({ branches: [found] }));
+  fireEvent.change(input, { target: { value: "in" } });
+  for (const value of [found, "main"]) {
+    const key = sha256Hex(value).slice(0, 7);
+    expectIsolatedKey(await screen.findByRole("button", { name: `${value}, key ${key}` }), value, key);
+  }
+});
 
 test("repository picker, chip menu and chip isolate each key from look-alike names and bidi overrides", async () => {
   const choices = [
@@ -595,7 +655,7 @@ test("repository picker, chip menu and chip isolate each key from look-alike nam
   fireEvent.click(await screen.findByRole("menuitem", { name: "Repository" }));
   for (const { name, key } of choices) {
     const option = await screen.findByRole("button", { name: `${name}, key ${key}` });
-    expectIsolatedRepoKey(option, name, key);
+    expectIsolatedKey(option, name, key);
     expect(option.classList.contains("shrink-0")).toBe(true);
     expect(within(option).getByText(name).closest(".wrap-anywhere.whitespace-normal")).toBeTruthy();
   }
@@ -608,17 +668,17 @@ test("repository picker, chip menu and chip isolate each key from look-alike nam
   fireEvent.change(search, { target: { value: "App abcdef1" } });
   fireEvent.click(button("App, key abcdef1"));
   const single = await screen.findByRole("button", { name: "Repository is App, key abcdef1" });
-  expectIsolatedRepoKey(single, "App", "abcdef1");
+  expectIsolatedKey(single, "App", "abcdef1");
   fireEvent.click(single);
   for (const { name, key } of choices) {
-    expectIsolatedRepoKey(await screen.findByRole("menuitemcheckbox", { name: `${name}, key ${key}` }), name, key);
+    expectIsolatedKey(await screen.findByRole("menuitemcheckbox", { name: `${name}, key ${key}` }), name, key);
   }
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Аpp, key bcdef12" }));
   fireEvent.click(await screen.findByRole("button", { name: "Repository is App, key abcdef1 or Аpp, key bcdef12" }));
   fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "App · \u202e1fedcba, key cdef123" }));
   const values = choices.map(({ name, key }) => `${name}, key ${key}`).join(" or ");
   const chip = await screen.findByRole("button", { name: `Repository is ${values}` });
-  for (const { name, key } of choices) expectIsolatedRepoKey(chip, name, key);
+  for (const { name, key } of choices) expectIsolatedKey(chip, name, key);
   expect(chip.textContent).toBe(`Repository is ${values}`);
   expect(button(`Remove repository filter ${values}`)).toBeTruthy();
   expect(requests.at(-1)?.definition.where).toEqual({
@@ -645,7 +705,7 @@ test("a compound chip wraps both repository keys and a long unbroken branch", as
   mount(`/items#${hash}`);
   const names = keys.map((key) => `App, key ${key}`).join(" or ");
   const chip = await screen.findByRole("button", { name: `(Repository is ${names} or Branch is ${branch})` });
-  for (const key of keys) expectIsolatedRepoKey(chip, "App", key);
+  for (const key of keys) expectIsolatedKey(chip, "App", key);
   expect([...chip.classList]).toEqual(expect.arrayContaining(["h-auto", "min-h-7", "py-1"]));
   const branchName = within(chip).getByText(branch, { selector: "bdi" });
   expect([...(branchName.parentElement?.classList ?? [])]).toEqual(
@@ -665,7 +725,7 @@ test("a single-repository chip shows its entire 30-digit key", async () => {
   const where = { field: "repository" as const, op: "is" as const, values: [id] };
   mount(`/items#${encodeItemFilters({ ...allItems, version: 2, where })}`);
   const chip = await screen.findByRole("button", { name: `Repository is App, key ${key}` });
-  expectIsolatedRepoKey(chip, "App", key);
+  expectIsolatedKey(chip, "App", key);
   expect(chip.querySelector(".truncate")).toBeNull();
 });
 
@@ -682,7 +742,7 @@ test.each([390, 1280])("colliding live and removed repository keys in chips and 
   const names = keys.map((key) => `${name}, key ${key}`).join(" or ");
   const title = `Repository is ${names}`;
   const chip = button(title);
-  for (const key of keys) expectIsolatedRepoKey(chip, name, key);
+  for (const key of keys) expectIsolatedKey(chip, name, key);
   expect(button(`Remove repository filter ${names}`)).toBeTruthy();
   fireEvent.click(chip);
   if (viewport === 390) {
@@ -691,13 +751,13 @@ test.each([390, 1280])("colliding live and removed repository keys in chips and 
       const checkbox = sheet.getByRole("checkbox", { name: `${name}, key ${key}` });
       const label = checkbox.closest("label");
       expect(label).toBeTruthy();
-      if (label) expectIsolatedRepoKey(label, name, key);
+      if (label) expectIsolatedKey(label, name, key);
     }
     fireEvent.click(sheet.getByRole("button", { name: "Close" }));
   } else {
     const menu = await screen.findByRole("menu", { name: title });
     for (const key of keys) {
-      expectIsolatedRepoKey(within(menu).getByRole("menuitemcheckbox", { name: `${name}, key ${key}` }), name, key);
+      expectIsolatedKey(within(menu).getByRole("menuitemcheckbox", { name: `${name}, key ${key}` }), name, key);
     }
     fireEvent.keyDown(menu, { key: "Escape" });
   }
@@ -2279,7 +2339,7 @@ test("duplicating a saved view uses the repository keys for the stored filters",
   const menu = await headingMenu("Evening");
   fireEvent.click(menu.getByRole("menuitem", { name: "Duplicate view…" }));
   const dialog = await screen.findByRole("alertdialog", { name: "Duplicate view" });
-  for (const key of keys) expectIsolatedRepoKey(dialog, "a removed repository", key);
+  for (const key of keys) expectIsolatedKey(dialog, "a removed repository", key);
 });
 
 test("a hidden view opens by link and its menu shows, renames and deletes it", async () => {
