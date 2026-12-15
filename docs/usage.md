@@ -370,6 +370,54 @@ Claude Code runs the command after each assistant message and shows its output b
 it passes session data on standard input, which `recense status --line` ignores: it uses the folder
 it runs in.
 
+## Add screen recordings to reviews
+
+A review writeup or a Markdown doc can show short MP4 or WebM recordings of UI flows.
+recense plays them on tap at every width, with the alt text as the caption.
+It does not record them: each project records its UI with its own tool, such as chrome-devtools-mcp or Playwright for a web app.
+
+Paste this prompt into a project's coding agent, such as Claude Code or Codex.
+The agent picks a recording tool, records one test flow and, once you agree, writes the setup into the project's agent instructions, so later sessions record the same way:
+
+```text prompt
+Set up screen recordings for this project, so you can attach short recordings of UI flows to recense reviews.
+
+1. Pick how to record this project's UI without opening a window on my screen. For a web app, use what the project or your setup already has: chrome-devtools-mcp's screencast_start and screencast_stop, or Playwright's video recording. Otherwise, propose a tool and ask me before you add anything.
+2. Record one short test flow on this machine. Check that the file plays and shows the flow.
+3. Write the setup where this project keeps its agent instructions: the tool, how to start the app, its address, how to sign in, where recordings go (a folder git ignores), which changes get a recording, and what a recording may show if this team has a rule about that. Never write a password or token into it.
+
+Rules for every recording:
+- Real time, one to one: never trim, pause, cut or speed up a recording, also not while you think. Plan the steps before you start recording.
+- One flow per recording. Aim for under 90 seconds. Go past 3 minutes only with the reason in the caption.
+- Save as MP4 or WebM. When ffmpeg is installed, convert to H.264 MP4 so phones can play it. Without ffmpeg, tell me once that some phones can't play the recordings.
+- Attach recordings to the recense review as the recense-review skill describes.
+
+Show me the setup before you save it.
+```
+
+Settings → Integrations shows the same prompt, with a Copy button.
+
+For example, take a web app that runs with `pnpm dev` at `http://localhost:5173`, in a project whose agent already has chrome-devtools-mcp running headless.
+The agent records the sign-in flow with `screencast_start` and `screencast_stop`, converts the file with ffmpeg, checks that it plays, and proposes this section for the project's `AGENTS.md`:
+
+```markdown
+## Screen recordings
+
+- Record with chrome-devtools-mcp: `screencast_start` with a file path in `.recordings/`, then `screencast_stop`.
+- Start the app with `pnpm dev`. It serves http://localhost:5173.
+- Sign in at http://localhost:5173/dev/login, which signs in the seeded demo user without a password.
+- Save recordings in `.recordings/`, which `.gitignore` lists.
+- Convert each recording: `ffmpeg -i in.mp4 -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4`.
+- Record one flow for each change to a screen, a form or a step a user goes through.
+- Recordings show only the seeded demo data.
+```
+
+In a later review, the agent lists the converted file under `media`, as the recense-review skill describes, and shows it in the writeup:
+
+```markdown
+![Sign in and change the display name (38 s)](media/display-name.mp4)
+```
+
 ## Stop the server
 
 `recense stop` stops the server that `recense` started on this machine, for example after an update so
