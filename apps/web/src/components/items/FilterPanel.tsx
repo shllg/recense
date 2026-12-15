@@ -187,7 +187,7 @@ function ConditionFrame({
   return (
     <FilterPanel
       {...props}
-      placement={!condition || (form && layout !== "phone") ? "picker" : "panel"}
+      placement={!condition || (layout !== "phone" && (form || field === "branch")) ? "picker" : "panel"}
       actions={
         <>
           <Button onClick={props.close}>Cancel</Button>
@@ -439,7 +439,11 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
               <p role="alert" className="text-13 text-danger-fg">
                 Could not search all branches.
               </p>
-              <Button size="sm" onClick={() => void branchSearch.refetch()}>
+              <Button
+                size="sm"
+                className="[@media(pointer:coarse)]:min-h-10"
+                onClick={() => void branchSearch.refetch()}
+              >
                 Retry
               </Button>
             </div>
