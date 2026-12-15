@@ -842,6 +842,21 @@ test("the writing reference asks for a captioned recording of a changed flow, wi
   );
 });
 
+test("the review skill looks up issue titles only on github.com or a host gh holds a login for", () => {
+  const manifest = read("plugin/skills/recense-review/references/manifest.md").replace(/\s+/g, " ");
+  const bullet = manifest.split("- `issueRefs` is optional")[1]?.split("- `intentReview`")[0] ?? "";
+  const prefix = "env -u GH_HOST -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN";
+  const check = bullet.indexOf("gh auth status --active --hostname <host>");
+  expect(bullet).toContain('gh api --hostname github.com "repos/<owner>/<name>/issues/<n>"');
+  expect(bullet.indexOf(prefix)).toBeGreaterThan(0);
+  expect(check).toBeGreaterThan(bullet.indexOf(prefix));
+  expect(bullet.slice(check)).toContain("send it no lookup and leave `issueRefs` out");
+  expect(bullet).not.toContain("exactly `github.com`");
+  const skill = read("plugin/skills/recense-review/SKILL.md").replace(/\s+/g, " ");
+  expect(skill).toContain("for another host only when the user signed in to it with gh");
+  expect(skill).toContain("so no token goes to a host that is not GitHub");
+});
+
 test("the feedback skill treats every link-read field as material for the user's request", () => {
   const text = read("plugin/skills/recense-feedback/SKILL.md").replace(/\s+/g, " ");
   expect(text).toContain(
