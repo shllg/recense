@@ -353,8 +353,9 @@ for CI and threads; back here, the list above picks the next round.
    to use `<folder>` as the review folder, in place of a new temporary one.
    Also give it the `summary` from `<top>/.wt/bundle-diff.json` (its `head` equals the PR head)
    and each reason from `.wt/bundle-reason.md`. Tell it to list the summary under `checked`.
-   Give it each recording in `.wt/review-media/` with the caption in the `.txt` file of the same
-   name, to list under `media` and show in the writeup, as `/e-work` step 2 says.
+   Give it each recording in `.wt/review-media/` that has its caption in the `.txt` file of the
+   same name, to list under `media` and show in the writeup, as `/e-work` step 2 says; a recording
+   without a caption stays out.
    When a route is over 5 KB, tell it to name that growth and its reason as the **Biggest risk**
    in `whereToLook`.
    For a fixer run, give it the ids still claimed in step 8.1.

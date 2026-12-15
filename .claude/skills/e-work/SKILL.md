@@ -171,13 +171,15 @@ Follow `AGENTS.md`, "Who does what", and name that route in your plan; do not re
 
      `-f mov` reads the input only as MP4. When `command -v ffmpeg` prints nothing, end the chain
      with `cp .wt/ui/<flow>.mp4 .wt/review-media/<flow>.mp4` in place of the ffmpeg command, and
-     add to `notChecked` that some phones may not play it. If a `test` fails, run
-     `<main>/bin/wt notify blocked` and report it. If ffmpeg fails, leave the recording out and say
-     why under `notChecked`. Then write the caption to `.wt/review-media/<flow>.txt` with the Write
-     tool. Keep up to three recordings, more only with the reason in the writeup. When a later
-     commit changes what a recording shows, record again in a finisher pass, or remove both files
-     and say why under `notChecked`. The hand-off lists them, as `/e-pr-finalize` and
-     `/e-merge-local` say.
+     add to `notChecked` that some phones may not play it. If `mkdir`, `test` or `rm` fails, run
+     `<main>/bin/wt notify blocked` and report it. If ffmpeg or `cp` fails or is stopped, run
+     `rm -f .wt/review-media/<flow>.mp4`, leave the recording out and say why under `notChecked`.
+     Only after the chain exited 0, write the caption to `.wt/review-media/<flow>.txt` with the
+     Write tool: the hand-off takes only a recording with its caption. Keep up to three
+     recordings, more only with the reason in the writeup. When a later commit changes what a
+     recording shows, record it again in a finisher pass and remove both files of each recording
+     it replaces, or remove both files and say why under `notChecked`. The hand-off lists them, as
+     `/e-pr-finalize` and `/e-merge-local` say.
 3. Run `pnpm gate --quick`. Fix failures at the root cause. Headless browser checks run Chromium
    directly (`chromium --headless=new …`).
    Before each review round, with the change committed and `pnpm gate --quick` green at that

@@ -61,8 +61,9 @@ local `main` as one signed commit. The owner pushes `main` later.
 2. Start `recense-review` in a fresh subagent and tell it "publish only". Give it the target
    `main`, with `head` set to the full commit hash from step 1 and `base` the merge-base with
    `main`. Tell it to use `<folder>` as the review folder, in place of a new temporary one.
-   Give it each recording in `.wt/review-media/` with the caption in the `.txt` file of the same
-   name, to list under `media` and show in the writeup, as `/e-work` step 2 says.
+   Give it each recording in `.wt/review-media/` that has its caption in the `.txt` file of the
+   same name, to list under `media` and show in the writeup, as `/e-work` step 2 says; a recording
+   without a caption stays out.
    It returns the review id, the revision, the URL, the literal review folder, the directory it
    published from and the wait command.
 3. The subagent set `decisions` to `null`. When this session holds the owner's request first-hand,
