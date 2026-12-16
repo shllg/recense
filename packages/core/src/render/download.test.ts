@@ -1,6 +1,13 @@
 /// <reference types="node" />
 import { createHash } from "node:crypto";
-import { type RenderedBlock, RenderedWriteup, type Target, type ThemeBase, type TopicMeta } from "@recense/contract";
+import {
+  type RenderedBlock,
+  RenderedWriteup,
+  type Target,
+  type ThemeBase,
+  type TopicMeta,
+  WriteupInput,
+} from "@recense/contract";
 import { fromHtml } from "hast-util-from-html";
 import { toString as hastText } from "hast-util-to-string";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -4085,6 +4092,61 @@ test("labelled Checked downloads keep hostile Markdown inert", async () => {
   );
   expect(html).not.toMatch(/<(?:script|iframe|svg)\b|onerror|onload|javascript:|https?:\/\//i);
   expect(resolveMedia).not.toHaveBeenCalled();
+});
+
+test("a synthetic review of a UI change downloads its browser check as a Ran item under Checked", async () => {
+  const title = "Save sits below the settings fields";
+  const topics = [{ slug: "save-button", title, summary: "Save follows the last field.", importance: 10 }];
+  const browserCheck = "Headless browser at desktop and phone width: no console errors, no failed requests.";
+  const input = WriteupInput.parse({
+    tldr: title,
+    overview: "",
+    decisions: "",
+    topics: {
+      "save-button": {
+        why: "![Before](media/before.png) ![After](media/after.png)\nYou can save without scrolling back up.",
+      },
+    },
+    checked: [
+      { kind: "ran", text: browserCheck },
+      { kind: "read", text: "`SettingsForm.tsx` renders Save after the last field." },
+    ],
+    notChecked: "Keyboard navigation was not tested, so the tab order may still lead to Save first.",
+  });
+  const media = new Map([
+    ["media/before.png", sha],
+    ["media/after.png", "b".repeat(64)],
+  ]);
+  const rendered = await renderWriteup(input, topics, { media });
+  const html = await buildWriteupDownload({
+    title,
+    details,
+    topics,
+    writeup: RenderedWriteup.parse(rendered),
+    resolveMedia: async () => png,
+  });
+
+  const nodes = parsed(html);
+  const checked = nodes.find(
+    (node) =>
+      node.tagName === "section" &&
+      node.children.some(
+        (child) => child.type === "element" && child.tagName === "h2" && hastText(child) === "Checked",
+      ),
+  );
+  const list =
+    checked &&
+    elements(checked).find((node) => node.tagName === "ul" && node.properties.className?.toString() === "em-proofs");
+  const items = list?.children.filter((child) => child.type === "element");
+  expect(items).toMatchObject([
+    { tagName: "li", properties: { dataProofKind: "ran" } },
+    { tagName: "li", properties: { dataProofKind: "read" } },
+  ]);
+  expect(items?.[0]?.children.filter((child) => child.type === "element").map(hastText)).toEqual(["Ran", browserCheck]);
+
+  const topic = nodes.find((node) => node.properties.id === "topic-save-button");
+  const images = topic && elements(topic).filter((node) => node.tagName === "img");
+  expect(images?.map((img) => img.properties.alt)).toEqual(["Before", "After"]);
 });
 
 test("downloads Needs you with each kind before its blocks and supports missing metadata", async () => {
