@@ -5,6 +5,7 @@ import { useRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { renderWriteup } from "../../../../../packages/core/src/render/writeup.ts";
 import { isReadingFocusMove } from "../../lib/reading-focus.ts";
+import { useHoverCard } from "../../lib/use-hover-card.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { GlossaryTerms } from "./GlossaryTerms.tsx";
 import { Writeup } from "./Writeup.tsx";
@@ -75,6 +76,18 @@ const out = (element: Element, relatedTarget: Element | null = null) =>
 
 const fixtureTerms = [{ term: "Budget", definition: "Attempts.", blockId: "glossary-12345678" }];
 
+function observeAttributes(mark: HTMLElement, attributeFilter?: string[]) {
+  const observer = new MutationObserver(() => {});
+  observer.observe(mark, { attributes: true, attributeOldValue: true, attributeFilter });
+  return observer;
+}
+
+function expectUndecorated(mark: HTMLElement) {
+  for (const name of ["tabindex", "role", "aria-haspopup", "aria-expanded", "aria-controls"]) {
+    expect(mark.hasAttribute(name), name).toBe(false);
+  }
+}
+
 function TermFixture({ terms, label = "Budget" }: { terms?: RenderedWriteup["terms"]; label?: string }) {
   const root = useRef<HTMLDivElement>(null);
   return (
@@ -83,6 +96,9 @@ function TermFixture({ terms, label = "Budget" }: { terms?: RenderedWriteup["ter
         <div data-block-id="overview-12345678">
           <span key={label} className="recense-term" data-recense-term="0">
             {label}
+          </span>
+          <span className="recense-term" data-recense-term="1">
+            Retry
           </span>
           {["-1", "1.5", "1e0", " 0", "2", "NaN"].map((value) => (
             <span key={value} className="recense-term" data-recense-term={value}>
@@ -323,6 +339,36 @@ test("pointer departure keeps the card open while its link has keyboard focus", 
   expect(document.activeElement).toBe(link);
 });
 
+test("a focused term keeps its tab stop and role as the card opens and the view rerenders", () => {
+  vi.useFakeTimers();
+  const view = render(<TermFixture terms={fixtureTerms} />);
+  const first = screen.getByRole("button", { name: "Budget" });
+  const changes = observeAttributes(first, ["tabindex", "role"]);
+  act(() => first.focus());
+  advance(500);
+  expect(screen.getByRole("dialog", { name: "Budget" })).toBeTruthy();
+  expect(document.activeElement).toBe(first);
+  expect(changes.takeRecords()).toHaveLength(0);
+  view.rerender(<TermFixture terms={fixtureTerms} />);
+  expect(document.activeElement).toBe(first);
+  expect(changes.takeRecords()).toHaveLength(0);
+  changes.disconnect();
+});
+
+test("Escape from the glossary link restores focus without changing the term's tabindex", async () => {
+  const { first } = await mount();
+  act(() => first.focus());
+  fireEvent.keyDown(first, { key: "Enter" });
+  const link = within(screen.getByRole("dialog")).getByRole("link");
+  expect(document.activeElement).toBe(link);
+  const changes = observeAttributes(first, ["tabindex"]);
+  fireEvent.keyDown(link, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(first);
+  expect(changes.takeRecords()).toHaveLength(0);
+  changes.disconnect();
+});
+
 test("focus departure keeps the hovered card open until the pointer leaves for 300 ms", async () => {
   const { first } = await mount();
   act(() => first.focus());
@@ -548,6 +594,57 @@ test("decorates a mark added between renders and opens its card on click", async
   expect(mark.tabIndex).toBe(0);
   fireEvent.click(mark);
   expect(mark.getAttribute("aria-controls")).toBe(screen.getByRole("dialog", { name: "Budget" }).id);
+});
+
+test("shrinking the terms list strips only the mark whose index is now out of range", () => {
+  const terms = [...fixtureTerms, { term: "Retry", definition: "Try again.", blockId: "glossary-87654321" }];
+  const view = render(<TermFixture terms={terms} />);
+  const budget = screen.getByRole("button", { name: "Budget" });
+  const retry = screen.getByRole("button", { name: "Retry" });
+  fireEvent.click(retry);
+  expect(retry.getAttribute("aria-controls")).toBe(screen.getByRole("dialog", { name: "Retry" }).id);
+  const changes = observeAttributes(budget);
+  view.rerender(<TermFixture terms={fixtureTerms} />);
+  expect(screen.getByText("Retry")).toBe(retry);
+  expectUndecorated(retry);
+  expect(screen.getByRole("button", { name: "Budget" })).toBe(budget);
+  expect(budget.tabIndex).toBe(0);
+  expect(changes.takeRecords()).toHaveLength(0);
+  changes.disconnect();
+});
+
+function EnabledFixture({ enabled }: { enabled: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  useHoverCard({
+    root,
+    selector: "span",
+    find: (target) => (target instanceof HTMLSpanElement ? { element: target, key: 0 } : undefined),
+    mode: "button",
+    enabled,
+  });
+  return (
+    <div ref={root}>
+      <span>Budget</span>
+    </div>
+  );
+}
+
+test("disabling and unmounting strip a mark's attributes and enabling restores them", () => {
+  const view = render(<EnabledFixture enabled />, { reactStrictMode: true });
+  const mark = screen.getByText("Budget");
+  const expectDecorated = () => {
+    expect(mark.getAttribute("tabindex")).toBe("0");
+    expect(mark.getAttribute("role")).toBe("button");
+    expect(mark.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(mark.getAttribute("aria-expanded")).toBe("false");
+  };
+  expectDecorated();
+  view.rerender(<EnabledFixture enabled={false} />);
+  expectUndecorated(mark);
+  view.rerender(<EnabledFixture enabled />);
+  expectDecorated();
+  view.unmount();
+  expectUndecorated(mark);
 });
 
 test("disconnects the mark observer on unmount", () => {

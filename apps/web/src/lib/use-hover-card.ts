@@ -30,6 +30,19 @@ const ATTRIBUTES = {
   link: ["aria-haspopup", "aria-expanded", "aria-controls"],
 } as const;
 
+type DecoratedMarks = { mode: HoverMode; elements: Set<HTMLElement> };
+
+function clearMarks({ mode, elements }: DecoratedMarks) {
+  for (const mark of elements) {
+    for (const attribute of ATTRIBUTES[mode]) mark.removeAttribute(attribute);
+  }
+  elements.clear();
+}
+
+function setMarkAttribute(mark: HTMLElement, name: string, value: string) {
+  if (mark.getAttribute(name) !== value) mark.setAttribute(name, value);
+}
+
 type CandidateCache = {
   root: HTMLElement;
   selector: string;
@@ -102,6 +115,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
   const opening = useRef<{ element: HTMLElement; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
   const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const candidates = useRef<CandidateCache | null>(null);
+  const decorated = useRef<DecoratedMarks>({ mode, elements: new Set() });
   const [open, setOpen] = useState<HoverTarget | null>(null);
 
   useLayoutEffect(() => {
@@ -112,13 +126,19 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       clearTimeout(closing.current);
       candidates.current?.observer.disconnect();
       candidates.current = null;
+      clearMarks(decorated.current);
     };
   }, []);
 
   // Block HTML can change while the groups keep their identity.
   useLayoutEffect(() => {
     const element = root.current;
-    if (!element || !enabled) return;
+    const previous = decorated.current;
+    if (!element || !enabled) {
+      clearMarks(previous);
+      return;
+    }
+    if (previous.mode !== mode) clearMarks(previous);
     const panel = card.current;
     let restoringFocus = false;
     const clearOpen = (onlyFor?: HTMLElement) => {
@@ -244,21 +264,26 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       panel.style.left = `${left}px`;
       panel.style.top = `${top}px`;
     };
-    const decorated: HTMLElement[] = [];
+    const elements = new Set<HTMLElement>();
     for (const candidate of candidateElements(candidates, element, selector)) {
       const valid = find(candidate);
       if (!valid) continue;
-      const expanded = valid.element === open?.element;
-      decorated.push(valid.element);
+      const mark = valid.element;
+      const expanded = mark === open?.element;
+      elements.add(mark);
+      // Removing tabindex from a still-valid mark would blur it.
+      previous.elements.delete(mark);
       if (mode === "button") {
-        valid.element.tabIndex = 0;
-        valid.element.setAttribute("role", "button");
+        setMarkAttribute(mark, "tabindex", "0");
+        setMarkAttribute(mark, "role", "button");
       }
-      valid.element.setAttribute("aria-haspopup", "dialog");
-      valid.element.setAttribute("aria-expanded", String(expanded));
-      if (expanded) valid.element.setAttribute("aria-controls", id);
-      else valid.element.removeAttribute("aria-controls");
+      setMarkAttribute(mark, "aria-haspopup", "dialog");
+      setMarkAttribute(mark, "aria-expanded", String(expanded));
+      if (expanded) setMarkAttribute(mark, "aria-controls", id);
+      else if (mark.hasAttribute("aria-controls")) mark.removeAttribute("aria-controls");
     }
+    clearMarks(previous);
+    decorated.current = { mode, elements };
     if (open && !find(open.element)) close();
     element.addEventListener("pointerover", enter);
     element.addEventListener("pointerout", leave);
@@ -286,9 +311,6 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
     }
     const anchorLink = link.current;
     return () => {
-      for (const mark of decorated) {
-        for (const attribute of ATTRIBUTES[mode]) mark.removeAttribute(attribute);
-      }
       element.removeEventListener("pointerover", enter);
       element.removeEventListener("pointerout", leave);
       element.removeEventListener("focusin", focus);
