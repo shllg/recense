@@ -10,7 +10,7 @@ export interface Ctx {
 /** A subcommand returns an exit code, or nothing for 0. A WtError thrown from it sets the exit code. */
 export type Command = (ctx: Ctx) => number | undefined | Promise<number | undefined>;
 
-/** The shape a module exports as `commands` for dispatch from main.ts or findings-main.ts. */
+/** A subcommand table: bin/wt's modules export one as `commands` for main.ts; findings-main.ts holds bin/findings' own. */
 export type CommandTable = Record<string, Command>;
 
 export const EXIT_CODES = `Exit codes: 0 done, 1 failed or unconfirmed, 2 invalid input, 3 already exists,
