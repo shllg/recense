@@ -1,5 +1,6 @@
-import { execFile } from "node:child_process";
+import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import type { Readable } from "node:stream";
 import { LIMITS } from "@recense/contract";
 import { findExecutable } from "./executable.ts";
 import { CliError } from "./http.ts";
@@ -15,7 +16,10 @@ export type GitCall =
   | ["ls-files", "--others", "--exclude-standard", "-z"]
   | ["config", "--bool", "--get", "core.filemode"]
   | ["config", "--get", "remote.origin.url"];
-export type GitRunner = (cwd: string, call: GitCall) => Promise<Buffer>;
+export type GitRunner = {
+  (cwd: string, call: GitCall): Promise<Buffer>;
+  hashBlob?: (cwd: string, oid: string, size: number) => Promise<string>;
+};
 export class GitNotAllowed extends CliError {
   constructor() {
     super("git command is not allowed");
@@ -74,9 +78,25 @@ const fences = [
   "core.untrackedCache=false",
 ];
 let executable: Promise<{ file: string; path: string }> | undefined;
-function gitExecutable() {
+async function gitProcess(cwd: string, signal?: AbortSignal) {
   executable ??= findExecutable("git");
-  return executable;
+  const { file, path } = await executable;
+  return {
+    file,
+    options: {
+      cwd,
+      signal,
+      env: {
+        PATH: path,
+        HOME: process.env.HOME,
+        GIT_OPTIONAL_LOCKS: "0",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_PAGER: "cat",
+        GIT_NO_LAZY_FETCH: "1",
+        LC_ALL: "C",
+      },
+    },
+  };
 }
 async function execute(
   cwd: string,
@@ -85,26 +105,16 @@ async function execute(
   signal?: AbortSignal,
   maxBuffer: number = LIMITS.publishJsonBytes,
 ): Promise<Buffer> {
-  const binary = await gitExecutable();
+  const { file, options } = await gitProcess(cwd, signal);
   return new Promise((resolve, reject) =>
     execFile(
-      binary.file,
+      file,
       args,
       {
-        cwd,
+        ...options,
         encoding: "buffer",
         timeout: 10000,
-        signal,
         maxBuffer: listing ? 64 * 1024 * 1024 : maxBuffer,
-        env: {
-          PATH: binary.path,
-          HOME: process.env.HOME,
-          GIT_OPTIONAL_LOCKS: "0",
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_PAGER: "cat",
-          GIT_NO_LAZY_FETCH: "1",
-          LC_ALL: "C",
-        },
       },
       (error, stdout) => {
         if (error) {
@@ -118,11 +128,56 @@ async function execute(
     ),
   );
 }
+async function streamHash(cwd: string, args: string[], size: number, signal?: AbortSignal): Promise<string> {
+  const { file, options } = await gitProcess(cwd, signal);
+  if (signal?.aborted) throw new GitFailed("ABORT_ERR");
+  const hash = createHash("sha256");
+  let child: ChildProcessByStdio<null, Readable, null>;
+  try {
+    child = spawn(file, args, {
+      ...options,
+      stdio: ["ignore", "pipe", "ignore"],
+      killSignal: "SIGKILL",
+      timeout: 10_000 + 1_000 * Math.ceil(size / (8 * 1024 * 1024)),
+    });
+  } catch (error) {
+    throw new GitFailed((error as NodeJS.ErrnoException).code);
+  }
+  return new Promise((resolve, reject) => {
+    let count = 0;
+    let failure: CliError | undefined;
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (failure) return;
+      count += chunk.length;
+      if (count > size) {
+        failure = new CliError("git object size changed");
+        child.kill("SIGKILL");
+      } else hash.update(chunk);
+    });
+    child.stdout.once("error", (error: NodeJS.ErrnoException) => {
+      failure ??= new GitFailed(error.code);
+      child.kill("SIGKILL");
+    });
+    child.once("error", (error: NodeJS.ErrnoException) => {
+      failure ??= new GitFailed(error.code);
+    });
+    // Both the child and its stdout are finished at close, including after a kill.
+    child.once("close", (code, exitSignal) => {
+      if (signal?.aborted) reject(new GitFailed("ABORT_ERR"));
+      else if (failure) reject(failure);
+      else if (code !== 0 || exitSignal) reject(new GitFailed(exitSignal ?? code ?? undefined));
+      else if (count !== size) reject(new CliError("git object size changed"));
+      else resolve(hash.digest("hex"));
+    });
+  });
+}
 /** Cache only within one publish, never across later invocations on a changed repository. */
 export function createGitSession({ signal }: { signal?: AbortSignal } = {}): GitRunner {
   const versions = new Map<string, Promise<Buffer>>();
   const formats = new Map<string, Promise<string>>();
-  return async (cwd, call) => {
+  function lookup(cwd: string, call: GitCall): Promise<Buffer>;
+  function lookup(cwd: string, call: ["cat-file", "blob", string], size: number): Promise<string>;
+  async function lookup(cwd: string, call: GitCall, size?: number): Promise<Buffer | string> {
     if (!allowed(call)) throw new GitNotAllowed();
     let version = versions.get(cwd);
     if (!version) {
@@ -154,6 +209,7 @@ export function createGitSession({ signal }: { signal?: AbortSignal } = {}): Git
     const args = [`--attr-source=${emptyTree}`, ...fences, call[0], ...call.slice(1)];
     if (call[0] === "diff-tree")
       args.push("--no-abbrev", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--");
+    if (size !== undefined) return streamHash(cwd, args, size, signal);
     const result = await execute(
       cwd,
       args,
@@ -168,6 +224,9 @@ export function createGitSession({ signal }: { signal?: AbortSignal } = {}): Git
       versions.set(root, version);
     }
     return result;
-  };
+  }
+  const run: GitRunner = (cwd, call) => lookup(cwd, call);
+  run.hashBlob = (cwd, oid, size) => lookup(cwd, ["cat-file", "blob", oid], size);
+  return run;
 }
 export const git: GitRunner = (cwd, call) => createGitSession()(cwd, call);

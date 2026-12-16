@@ -476,6 +476,28 @@ test("approval accepts both hashes for text growing past 1 MiB at the same path 
     });
   }));
 
+test("approval accepts both hashes for an edit with both sides over 25 MiB", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    const path = "large.dat";
+    const base = commitFile(cwd, path, "x".repeat(26_214_401));
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    const head = commitFile(cwd, path, "y".repeat(26_214_401));
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.deepEqual(diff.hashOnly, [
+      { path, side: "new" },
+      { path, side: "old" },
+    ]);
+    const item = approvedReview(branch, head, diff);
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: true,
+      reviewId: item.id,
+      revision: 1,
+      hashOnlyNewPaths: [path],
+    });
+  }));
+
 test("approval quotes a printable, length-limited path when a binary or large side may explain a mismatch", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;

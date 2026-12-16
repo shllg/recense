@@ -38,7 +38,7 @@ export function diffSideFlag(bytes: Buffer): FileFlag | null {
   return bytes.length > LIMITS.diffSideBytes ? "oversized" : isBinarySide(bytes) ? "binary" : null;
 }
 
-type HashBudget = { remaining: number };
+export type HashBudget = { remaining: number };
 
 function classify(bytes: Buffer, budget: HashBudget | undefined, onlyForHash: boolean): Side {
   const flag = diffSideFlag(bytes);
@@ -75,9 +75,8 @@ export async function readSide(
     }
   }
   // Normal text reads use the upload-side limit even when the separate hash budget is exhausted.
-  const hashLimit = budget ? Math.min(LIMITS.assetBytes, budget.remaining) : 0;
-  const limit = onlyForHash ? hashLimit : Math.max(LIMITS.diffSideBytes, hashLimit);
-  const value = await readGitBlob(root, run, oid, limit);
+  const limit = onlyForHash ? Math.min(LIMITS.diffSideBytes, budget?.remaining ?? 0) : LIMITS.diffSideBytes;
+  const value = await readGitBlob(root, run, oid, limit, budget);
   return "flag" in value ? value : classify(value.bytes, budget, onlyForHash);
 }
 
@@ -85,12 +84,18 @@ export async function readGitBlob(
   root: string,
   run: GitRunner,
   oid: string | undefined,
-  limit: number,
-): Promise<{ bytes: Buffer } | { flag: "oversized" }> {
+  wholeReadLimit: number,
+  budget?: HashBudget,
+): Promise<{ bytes: Buffer } | { flag: "oversized"; hash?: string }> {
   if (!oid) throw new CliError("missing git object id");
   const size = Number((await run(root, ["cat-file", "-s", oid])).toString().trim());
   if (!Number.isSafeInteger(size) || size < 0) throw new CliError("invalid git object size");
-  if (size > limit) return { flag: "oversized" };
+  if (size > wholeReadLimit) {
+    if (!budget || size > budget.remaining || !run.hashBlob) return { flag: "oversized" };
+    const hash = await run.hashBlob(root, oid, size);
+    budget.remaining -= size;
+    return { flag: "oversized", hash };
+  }
   const bytes = await run(root, ["cat-file", "blob", oid]);
   if (bytes.length !== size) throw new CliError("git object size changed");
   return { bytes };

@@ -5,15 +5,34 @@ import { LIMITS } from "@recense/contract";
 import { expect, test } from "vitest";
 import type { GitRunner } from "../git.ts";
 import { resolvePublish } from "./resolve.ts";
+import { readSide } from "./sides.ts";
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
-test("hash-only git reads stop at the object and revision caps without using the upload budget", async () => {
+test("an oversized side needs both a hash budget and a streaming reader", async () => {
+  const size = LIMITS.diffSideBytes + 1;
+  const change = { path: "large.txt", oldPath: null, status: "added" as const, newOid: "a".repeat(40) };
+  const root = join(tmpdir(), "synthetic-side-hashes");
+  const git: GitRunner = async (_root, call) => {
+    expect(call).toEqual(["cat-file", "-s", change.newOid]);
+    return Buffer.from(String(size));
+  };
+  const budget = { remaining: size };
+  expect(await readSide(root, "b".repeat(40), change, "new", git, [], budget)).toEqual({ flag: "oversized" });
+  expect(budget.remaining).toBe(size);
+  git.hashBlob = async () => {
+    throw new Error("streamed without a budget");
+  };
+  expect(await readSide(root, "b".repeat(40), change, "new", git)).toEqual({ flag: "oversized" });
+});
+
+test("oversized git sides stream within the hash budget without using the upload budget", async () => {
   const size = LIMITS.diffSideBytes + 1;
   const large = Buffer.alloc(size, 120);
+  const overCap = Buffer.alloc(LIMITS.assetBytes + 1, 42);
   const binary = Buffer.from([255, 0, 7]);
   const text = Buffer.from("after");
-  const objects = [LIMITS.assetBytes + 1, large, large, binary, text];
+  const objects = [overCap, large, large, binary, text];
   const oid = (index: number) => index.toString(16).padStart(40, "0");
   const changes = [
     [0, 1, "over-cap.dat"],
@@ -22,6 +41,8 @@ test("hash-only git reads stop at the object and revision caps without using the
     [4, 5, "mixed.dat"],
     [5, 4, "to-binary.dat"],
     [5, 4, "mixed.png"],
+    [0, 1, "large.png"],
+    [0, 1, "copy.png"],
   ] as const;
   const raw = changes
     .map(
@@ -30,6 +51,7 @@ test("hash-only git reads stop at the object and revision caps without using the
     )
     .join("");
   const reads: number[] = [];
+  const streams: number[] = [];
   const git: GitRunner = async (_root, call) => {
     if (call[0] === "diff-tree") return Buffer.from(raw);
     if (call[0] === "rev-parse") return Buffer.from("topic");
@@ -38,10 +60,17 @@ test("hash-only git reads stop at the object and revision caps without using the
     const id = Number.parseInt(call[2], 16);
     const value = objects[id - 1];
     if (value === undefined) throw new Error("unexpected object");
-    if (call[1] === "-s") return Buffer.from(String(typeof value === "number" ? value : value.length));
-    if (typeof value === "number") throw new Error("read past the object cap");
+    if (call[1] === "-s") return Buffer.from(String(value.length));
+    if (value.length > LIMITS.diffSideBytes) throw new Error("buffered an oversized side");
     reads.push(id);
     return value;
+  };
+  git.hashBlob = async (_root, oid, size) => {
+    const id = Number.parseInt(oid, 16);
+    const value = objects[id - 1];
+    if (value?.length !== size) throw new Error("wrong stream size");
+    streams.push(id);
+    return digest(value);
   };
   const root = join(tmpdir(), "synthetic-side-hashes");
   const resolve = () =>
@@ -66,26 +95,33 @@ test("hash-only git reads stop at the object and revision caps without using the
     );
   const full = await resolve();
   const file = (result: typeof full, path: string) => result.request.files.find((row) => row.path === path);
-  expect(file(full, "over-cap.dat")).toMatchObject({ flag: "oversized", newHash: null });
+  const overCapHash = digest(overCap);
+  for (const path of ["over-cap.dat", "large.png", "copy.png"])
+    expect(file(full, path)).toMatchObject({ flag: "oversized", newHash: overCapHash });
+  expect(file(full, "large.txt")).toMatchObject({ flag: "oversized", newHash: digest(large) });
   expect(file(full, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newHash: null });
   for (const path of ["to-binary.dat", "mixed.png"])
     expect(file(full, path)).toMatchObject({ flag: "binary", oldHash: digest(text), newHash: digest(binary) });
   expect(full.blobs.size).toBe(0);
-  expect(reads).toEqual([5, 2, 3, 4, 5, 5, 4, 5, 4]);
+  expect(reads).toEqual([5, 4, 5, 5, 4, 5, 4]);
+  expect(streams).toEqual([1, 2, 3, 1]);
 
   const original = LIMITS.revisionBytes;
   try {
     Object.assign(LIMITS, { revisionBytes: size });
     reads.length = 0;
+    streams.length = 0;
     const limited = await resolve();
     expect(file(limited, "large.txt")).toMatchObject({
       flag: "oversized",
       oldHash: digest(text),
       newHash: digest(large),
     });
-    expect(file(limited, "over-budget.txt")).toMatchObject({ flag: "oversized", newHash: null });
+    for (const path of ["over-cap.dat", "over-budget.txt", "large.png", "copy.png"])
+      expect(file(limited, path)).toMatchObject({ flag: "oversized", newHash: null });
     expect(file(limited, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newHash: null });
-    expect(reads).toEqual([5, 2, 4, 5, 4, 5, 4]);
+    expect(reads).toEqual([5, 4, 5, 4, 5, 4]);
+    expect(streams).toEqual([2]);
     expect(limited.blobs.size).toBe(0);
   } finally {
     Object.assign(LIMITS, { revisionBytes: original });
