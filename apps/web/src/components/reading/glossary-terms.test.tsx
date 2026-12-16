@@ -5,7 +5,7 @@ import { useRef } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { renderWriteup } from "../../../../../packages/core/src/render/writeup.ts";
 import { isReadingFocusMove } from "../../lib/reading-focus.ts";
-import { useHoverCard } from "../../lib/use-hover-card.ts";
+import { type HoverMode, useHoverCard } from "../../lib/use-hover-card.ts";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { GlossaryTerms } from "./GlossaryTerms.tsx";
 import { Writeup } from "./Writeup.tsx";
@@ -626,13 +626,13 @@ test("stripping a focused term cancels its pending card even if the term returns
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-function EnabledFixture({ enabled }: { enabled: boolean }) {
+function EnabledFixture({ enabled, mode = "button" }: { enabled: boolean; mode?: HoverMode }) {
   const root = useRef<HTMLDivElement>(null);
   useHoverCard({
     root,
     selector: "span",
     find: (target) => (target instanceof HTMLSpanElement ? { element: target, key: 0 } : undefined),
-    mode: "button",
+    mode,
     enabled,
   });
   return (
@@ -658,6 +658,25 @@ test("disabling and unmounting strip a mark's attributes and enabling restores t
   expectDecorated();
   view.unmount();
   expectUndecorated(mark);
+});
+
+test("switching to link mode removes the mark's tab stop and button role until button mode returns", () => {
+  const view = render(<EnabledFixture enabled mode="button" />);
+  const mark = screen.getByText("Budget");
+  expect(mark.getAttribute("tabindex")).toBe("0");
+  expect(mark.getAttribute("role")).toBe("button");
+  expect(mark.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(mark.getAttribute("aria-expanded")).toBe("false");
+
+  view.rerender(<EnabledFixture enabled mode="link" />);
+  expect(mark.hasAttribute("tabindex")).toBe(false);
+  expect(mark.hasAttribute("role")).toBe(false);
+  expect(mark.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(mark.getAttribute("aria-expanded")).toBe("false");
+
+  view.rerender(<EnabledFixture enabled mode="button" />);
+  expect(mark.getAttribute("tabindex")).toBe("0");
+  expect(mark.getAttribute("role")).toBe("button");
 });
 
 test("disconnects the mark observer on unmount", () => {
