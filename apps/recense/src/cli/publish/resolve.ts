@@ -559,7 +559,6 @@ async function resolveWithWorker(
     });
   }
   await resources.append(files, addRequired);
-  if (options.docFolders && !files.some((f) => f.role === "doc")) throw new CliError("no text docs to publish");
   // Shared assets and writeup-media overlaps count at their final stored size for every doc.
   const resolvedAssets = new Map(files.filter((file) => file.role === "asset").map((file) => [file.path, file]));
   for (const doc of files) {
