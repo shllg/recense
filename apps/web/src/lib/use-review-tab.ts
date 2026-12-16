@@ -1,6 +1,7 @@
 import type { RevisionView } from "@recense/contract";
 import { useState } from "react";
 import type { ReviewSearch } from "../router.tsx";
+import { docsCount } from "./doc-view.ts";
 import type { useLayout, usePaneMode } from "./layout.ts";
 import { openingView } from "./opening-view.ts";
 import type { ResumedDraft } from "./use-resumed-draft.ts";
@@ -14,7 +15,7 @@ export function useReviewTab(
   paneMode: ReturnType<typeof usePaneMode>,
 ) {
   // A resumed editor needs its destination even when the revision has no content there.
-  const hasDocs = (revision?.docs.length ?? 0) > 0 || resumed?.tab === "docs";
+  const hasDocs = docsCount(revision) > 0 || resumed?.tab === "docs";
   const hasDiff = (revision?.files.some((file) => file.role === "diff") ?? false) || resumed?.tab === "diff";
   const hasWriteup =
     (!!revision && (!revision.writeupEmpty || revision.main === "writeup")) || resumed?.tab === "writeup";

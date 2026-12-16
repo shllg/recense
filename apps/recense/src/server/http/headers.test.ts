@@ -36,3 +36,15 @@ test("only the exact Mermaid frame path gets the frame CSP and SAMEORIGIN", () =
     "Cache-Control": "no-store",
   });
 });
+
+test("only the PDF page permits the classic viewer script in a same-origin frame", () => {
+  const policy = headersForPath("/pdf-frame.html");
+  expect(policy["X-Frame-Options"]).toBe("SAMEORIGIN");
+  expect(policy["Content-Security-Policy"]).toBe(
+    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'",
+  );
+  for (const path of ["/assets/pdf-frame.js", "/pdf-frame.html/", "/r/synthetic"]) {
+    expect(headersForPath(path)["X-Frame-Options"]).toBe("DENY");
+    expect(headersForPath(path)["Content-Security-Policy"]).toBe(APP_CSP);
+  }
+});

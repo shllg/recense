@@ -1,5 +1,5 @@
 import "./lib/legacy-storage-boot.ts";
-import { configureBrowserValidation } from "@recense/contract/browser";
+import "./lib/browser-validation-boot.ts";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { appUpdate } from "./lib/app-update.ts";
@@ -8,7 +8,6 @@ import { initializeTheme } from "./lib/theme.ts";
 import "./styles.css";
 
 initializeTheme();
-configureBrowserValidation();
 function capturePairingSecret() {
   if (!/^\/pair\/?$/i.test(location.pathname) || !location.hash) return;
   const secret = location.hash.slice(1);

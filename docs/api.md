@@ -1503,16 +1503,43 @@ assets so the opaque-origin frame can load them. Asset responses also send
 docs and error responses do not send that header. Data fonts also work. No content response sends
 X-Frame-Options. App-page headers are unchanged.
 
+#### PDF viewer frame
+
+The app embeds `/pdf-frame.html` with `sandbox="allow-scripts"` and fetches the resource's
+media URL with the reviewer's session. The frame receives PDF bytes and draws static page
+appearances on canvases. The frame response includes these headers.
+
+```text
+X-Frame-Options: SAMEORIGIN
+Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'
+```
+
+The strict messages in `packages/contract/src/frame-pdf.ts` accept only the fields listed here.
+The frame listens only to its parent. The parent listens only to its own frame window and
+stops accepting messages on an unexpected load or a second ready.
+
+- The frame sends `{ type: "recense:pdf-ready" }` once listening.
+- After ready, the parent transfers `{ type: "recense:pdf-open", data, theme }`. The data is
+  an ArrayBuffer of at most 25 MiB. The theme is `light` or `dark`. Later changes use
+  `{ type: "recense:pdf-theme", theme }`.
+- The frame reports `{ type: "recense:pdf-loaded", pages }` with an integer from 1 through
+  100000, or `{ type: "recense:pdf-error", reason }` with `invalid` or `render`.
+- Activating a link sends `{ type: "recense:pdf-link", url }`. Both ends check that the URL
+  parses as an absolute HTTP, HTTPS or mailto URL of at most 2048 characters. The parent opens
+  it in a new tab with `noopener,noreferrer`.
+
+#### HTML doc frame messages
+
 Every message between the app and an HTML doc frame is defined in
 `packages/contract/src/frame-messages.ts`. The bridge checks the same rules using the constants
 in `packages/contract/src/frame-rules.ts`. Messages accept only their specified fields.
 
 The app displays HTML in an iframe with `sandbox="allow-scripts"` and `referrerPolicy="no-referrer"`.
 Relative asset URLs resolve within the doc key. Primary clicks without modifiers on links to
-another HTML or Markdown doc under this doc key send
+another HTML or Markdown doc or PDF resource of this revision send
 `{ type: "recense:navigate", path: FilePath, fragment: string }` to the parent. The path and fragment
 are decoded; the fragment excludes `#` and is at most 1024 characters. The parent accepts this
-strict message only from the current trusted frame and only for another doc in the same revision.
+strict message only from the current trusted frame and only for another doc or PDF resource in the same revision.
 It opens that doc as a new history entry. Every frame src is the doc's own content URL; for a doc in
 recense's look that is not light-only, it adds `?theme=` and the mode the app shows at that moment. For
 an HTML target with a fragment, the newly mounted frame's src then adds `#` and the percent-encoded
@@ -1682,7 +1709,7 @@ Custom and legacy pubs receive no theme message. Their frames inherit the app's 
 which current Chromium and Firefox pass to the frame's `prefers-color-scheme`, so a custom pub
 with its own dark rules follows the pick in those browsers.
 
-After `recense:ready`, the parent sends `{ type: "recense:docs", paths: FilePath[] }`, the exact doc
+After `recense:ready`, the parent sends `{ type: "recense:docs", paths: FilePath[] }`, the exact doc and PDF resource
 paths in this revision. One invalid path rejects the whole message and preserves the previous
 paths. Bridge links resolve against the existing document base, decode each segment once, and use the same rejection rules as the core resolver. The parent validates the
 destination again before navigating.

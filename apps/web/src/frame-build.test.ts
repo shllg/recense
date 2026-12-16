@@ -197,6 +197,18 @@ test("built frame rejects diagram theme overrides without dynamic code generatio
       ),
     ).toEqual([]);
   }
+  const pdfFrame = result.output.find((file) => file.fileName === "pdf-frame.html");
+  if (pdfFrame?.type !== "asset") throw new Error("Missing PDF frame HTML");
+  const pdfHtml = String(pdfFrame.source);
+  expect(pdfHtml.match(/<script\b/g)).toHaveLength(1);
+  expect(pdfHtml).not.toMatch(/type="module"|(?:https?:)?\/\//);
+  const pdfScript = /<script src="\/(assets\/pdf-frame-[\w-]+\.js)"><\/script>/.exec(pdfHtml)?.[1];
+  const pdfAsset = result.output.find((file) => file.fileName === pdfScript);
+  if (pdfAsset?.type !== "asset") throw new Error("Missing classic PDF frame script");
+  expect(String(pdfAsset.source)).toMatch(/@licstart[\s\S]*Mozilla Foundation[\s\S]*@licend/);
+  for (const file of result.output) {
+    if (file.type === "chunk") expect(Object.keys(file.modules).some((id) => id.includes("/pdfjs-dist/"))).toBe(false);
+  }
   const frame = result.output.find((file) => file.fileName === "mermaid-frame.html");
   if (frame?.type !== "asset") throw new Error("Missing frame HTML");
   const html = String(frame.source);

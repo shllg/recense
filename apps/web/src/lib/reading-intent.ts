@@ -4,7 +4,7 @@ import type { RefObject } from "react";
 import type { ReviewSearch } from "../router.tsx";
 import type { NavigateDiff } from "./diff-navigation.ts";
 import { appElementId } from "./doc-navigation.ts";
-import { findDoc } from "./doc-view.ts";
+import { findDoc, readingDocs } from "./doc-view.ts";
 import type { useLayout, usePaneMode } from "./layout.ts";
 import type { ReadingTarget } from "./use-reading-target.ts";
 import type { ReviewAddress } from "./use-review-address.ts";
@@ -47,12 +47,13 @@ export function resolveOpenDoc(
   spotDoc: RevisionView["docs"][number] | undefined,
 ) {
   if (search.tab === "docs" && search.doc && (search.span !== undefined || blockLink)) return spotDoc;
-  const selected = findDoc(revision.docs, search.doc, search.view);
+  const docs = readingDocs(revision);
+  const selected = findDoc(docs, search.doc, search.view);
   if (selected) return selected;
   if (search.doc !== undefined) return undefined;
   const thread = revision.threads.find((thread) => thread.id === intent.threadId);
   const placement = thread?.placement.status === "placed" ? thread.placement.location : undefined;
-  const target = revision.docs.find(
+  const target = docs.find(
     (doc) =>
       (doc.kind !== "source" && intent.elementId === `doc-${doc.path}`) ||
       (doc.kind === "html" && intent.elementId === `html-doc-${doc.path}`) ||
@@ -62,11 +63,7 @@ export function resolveOpenDoc(
         doc.kind ===
           (placement.kind === "source-lines" ? "source" : placement.kind === "html-span" ? "html" : "markdown")),
   );
-  return (
-    target ??
-    findDoc(revision.docs, openingDoc) ??
-    (docsVisible && revision.docs.length === 1 ? revision.docs[0] : undefined)
-  );
+  return target ?? findDoc(docs, openingDoc) ?? (docsVisible && docs.length === 1 ? docs[0] : undefined);
 }
 
 export interface ReadingIntentContext {

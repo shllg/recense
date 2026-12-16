@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PDF viewer</title>
+    <style>
+      :root { color-scheme: light; --gutter: #e7e8eb; --bar: #fafafa; --ink: #242529; --edge: #c6c7cb; }
+      :root[data-theme="dark"] { color-scheme: dark; --gutter: #202124; --bar: #2b2c30; --ink: #eee; --edge: #55565a; }
+      * { box-sizing: border-box; }
+      body { height: 100dvh; margin: 0; display: flex; flex-direction: column; background: var(--gutter); color: var(--ink); font: 14px system-ui, sans-serif; }
+      [role="toolbar"] { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 3px 8px; background: var(--bar); border-bottom: 1px solid var(--edge); }
+      button { min-width: 34px; min-height: 34px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+      @media (pointer: coarse) { button { min-width: 44px; min-height: 44px; } }
+      button:hover { background: var(--gutter); }
+      output { margin-inline-start: 10px; font-variant-numeric: tabular-nums; }
+      #viewport { overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; flex: 1; min-height: 0; }
+      #bounds { margin: 0 auto; position: relative; overflow: clip; }
+      #pages { position: absolute; transform-origin: top left; display: grid; justify-items: center; gap: 8px; }
+      .page { position: relative; background: white; overflow: hidden; }
+      canvas { display: block; width: 100%; height: 100%; }
+      [role="link"] { position: absolute; cursor: pointer; }
+      [role="link"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+      #error { margin: 0; padding: 12px; }
+    </style>
+  </head>
+  <body>
+    <div role="toolbar" aria-label="PDF controls">
+      <button id="minus" type="button" aria-label="Zoom out">−</button>
+      <button id="fit" type="button" aria-label="Fit to width" title="Fit to width">Fit</button>
+      <button id="plus" type="button" aria-label="Zoom in">+</button>
+      <output id="indicator" aria-label="Current page"></output>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <main id="viewport" aria-label="PDF pages">
+      <div id="bounds"><div id="pages"></div></div>
+    </main>
+    <!--frame-script-->
+  </body>
+</html>

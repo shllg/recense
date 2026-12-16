@@ -78,7 +78,9 @@ export function ReviewReadingPane({
   return (
     <div className="contents">
       <div
-        className={docsVisible && openDoc?.kind === "html" ? "em-original-panel" : undefined}
+        className={
+          docsVisible && (openDoc?.kind === "html" || openDoc?.kind === "pdf") ? "em-original-panel" : undefined
+        }
         {...(layout !== "phone"
           ? {
               role: "tabpanel" as const,

@@ -5396,3 +5396,87 @@ test("reloading a passage fallback shows its note and mounts only the origin fra
   expect(frames[0]?.getAttribute("src")).toBe(htmlDoc.contentUrl);
   expect(fetch).not.toHaveBeenCalledWith(`/api/v1/reviews/${id}/revisions/2`, expect.anything());
 });
+
+const pdfResource = {
+  path: "docs/spec.pdf",
+  title: "Garden specification",
+  pages: 20,
+  bytes: 2_400_000,
+  url: `/api/v1/media/${"a".repeat(64)}`,
+};
+
+test("Resources rows open the PDF viewer and All docs returns to the list", async () => {
+  currentRevision.resources = [
+    pdfResource,
+    { ...pdfResource, path: "one.pdf", title: null, pages: 1 },
+    { ...pdfResource, path: "unknown.pdf", title: null, pages: null },
+  ];
+  const { history } = mount("?tab=docs");
+  const resources = within(await screen.findByRole("region", { name: "Resources" }));
+  const link = resources.getByRole("link", { name: /Garden specification.*docs\/spec.pdf.*2.4 MB · 20 pages/ });
+  expect(resources.getByRole("link", { name: /one.pdf.*1 page$/ })).toBeTruthy();
+  expect(resources.getByRole("link", { name: /unknown.pdf.*2.4 MB$/ })).toBeTruthy();
+  fireEvent.click(link);
+  const frame = await screen.findByTitle("Garden specification");
+  expect(frame.getAttribute("src")).toBe("/pdf-frame.html");
+  expect(searchParams(history).get("doc")).toBe(pdfResource.path);
+  expect(screen.getByTestId("reading-pane").dataset.readingLayout).toBe("original");
+  fireEvent.click(screen.getByRole("button", { name: "Docs" }));
+  const menu = within(await screen.findByRole("dialog", { name: "Docs" }));
+  const options = menu.getAllByRole("listitem").map((row) => row.textContent);
+  expect(options).toEqual(
+    ["seed.md", "water.md", "Garden specification", "one.pdf", "unknown.pdf"].map((label) =>
+      expect.stringContaining(label),
+    ),
+  );
+  fireEvent.click(menu.getByRole("button", { name: /one.pdf/ }));
+  await screen.findByRole("heading", { name: "one.pdf" });
+  fireEvent.click(screen.getByRole("link", { name: "All docs" }));
+  await screen.findByRole("region", { name: "Resources" });
+});
+
+test("a same-revision PDF path advertised to an HTML doc opens from its navigate message", async () => {
+  currentRevision.docs = [htmlDoc];
+  currentRevision.resources = [pdfResource];
+  const { history } = mount(`?tab=docs&doc=${encodeURIComponent(htmlDoc.path)}`);
+  await screen.findByRole("heading", { name: "seed.html" });
+  const { frame, post } = prepareFrame(htmlDoc.path);
+  frameMessage(frame, { type: "recense:ready" });
+  expect(post).toHaveBeenCalledWith({ type: "recense:docs", paths: [htmlDoc.path, pdfResource.path] }, "*");
+  frameMessage(frame, { type: "recense:navigate", path: "absent.pdf", fragment: "" });
+  expect(searchParams(history).get("doc")).toBe(htmlDoc.path);
+  frameMessage(frame, { type: "recense:navigate", path: pdfResource.path, fragment: "ignored" });
+  await screen.findByTitle("Garden specification");
+  expect(searchParams(history).get("doc")).toBe(pdfResource.path);
+  expect(history.location.hash).toBe("");
+});
+
+test("a PDF alone opens directly in the Docs tab", async () => {
+  currentRevision.docs = [];
+  currentRevision.files = [];
+  currentRevision.resources = [pdfResource];
+  currentRevision.main = null;
+  currentRevision.writeupEmpty = true;
+  const { history } = mount("");
+  await screen.findByTitle("Garden specification");
+  expect(screen.getByRole("tab", { name: /Docs/ }).getAttribute("aria-selected")).toBe("true");
+  expect(searchParams(history).get("doc")).toBe(pdfResource.path);
+});
+
+test("a writeup resource link opens the PDF in the revision being read", async () => {
+  currentReview.newestRevision = 2;
+  currentReview.revisions.push(secondRevision);
+  currentRevision.resources = [pdfResource];
+  const block = currentRevision.writeup.sections[0]?.blocks[0];
+  if (!block) throw new Error("Missing synthetic writeup");
+  block.html = '<p><a href="?tab=docs&amp;doc=docs%2Fspec.pdf">Read the specification</a></p>';
+  window.history.replaceState(null, "", `/r/${id}?tab=writeup&rev=1`);
+  try {
+    const { history } = mount();
+    fireEvent.click(await screen.findByRole("link", { name: "Read the specification" }));
+    expect((await screen.findByTitle("Garden specification")).getAttribute("src")).toBe("/pdf-frame.html");
+    expect(searchParams(history).get("rev")).toBe("1");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});

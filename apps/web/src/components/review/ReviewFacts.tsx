@@ -14,6 +14,7 @@ import {
 import { Fragment, type ReactNode } from "react";
 import { plural } from "../../lib/count.ts";
 import { reviewLineTotals } from "../../lib/diff-totals.ts";
+import { docsCount } from "../../lib/doc-view.ts";
 import { itemsTagLinkProps } from "../../lib/item-query-url.ts";
 import { sharedDiffFolder } from "../../lib/writeup-area.ts";
 import { usesOpeningCard } from "../../lib/writeup-facts.ts";
@@ -163,7 +164,7 @@ export function ReviewFacts({
       .join(" → ");
   const total = revision ? reviewLineTotals(revision, counts) : null;
   const files = revision?.files.filter((file) => file.role === "diff").length;
-  const docCount = revision?.docs.length;
+  const docCount = revision && docsCount(revision);
   const rows: Record<string, ReactNode> = {
     Machine: (
       <span dir="auto" className="wrap-anywhere">

@@ -207,7 +207,10 @@ A review can carry up to 50 PDFs of up to 25 MiB each. List a PDF in the manifes
 `"resources": [{ "path": "spec.pdf" }]`, or link to it with `[Read the spec](spec.pdf)`.
 Links resolve from the repository root in the writeup and from the document's folder in Markdown
 and HTML docs. Publishing a folder also includes its PDFs. In the Docs tab, open a PDF under
-**Resources** to read it in the built-in viewer.
+**Resources** to read it in the built-in viewer. Pages fit the pane width when you open the PDF.
+Use the − and + buttons to zoom, or select the percentage between them to fit the width again.
+You can also pinch with two fingers or zoom with Ctrl and the scroll wheel. On the keyboard,
+use Ctrl (Command on Mac) with + or − to zoom and with 0 to fit the width.
 
 You can name several files or a folder. A folder bundles its visible text files and PDFs with the
 images and assets its documents reference; dotfiles, `.git/` and `node_modules/` are skipped. Symlinks

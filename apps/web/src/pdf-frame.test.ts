@@ -1,0 +1,106 @@
+import { LIMITS } from "@recense/contract";
+import { expect, onTestFinished, test, vi } from "vitest";
+import html from "../pdf-frame.html?raw";
+import { clampZoom, fitZoom, focusScroll, startPdfFrame } from "../pdf-frame.ts";
+
+const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
+vi.mock("pdfjs-dist/build/pdf.mjs", () => ({ getDocument, AnnotationMode: { ENABLE: 1 } }));
+vi.mock("pdfjs-dist/build/pdf.worker.mjs", () => ({ WorkerMessageHandler: {} }));
+
+test("fits, clamps and preserves the page coordinate under a moving pinch", () => {
+  expect(fitZoom(600, 800)).toBe(0.75);
+  expect(clampZoom(0.1)).toBe(0.25);
+  expect(clampZoom(6)).toBe(5);
+  // A point 300 units across the page, under a finger now at x=240 in the pane.
+  expect(focusScroll(300, 2, 0, 240)).toBe(360);
+  expect(focusScroll(300, 0.5, 120, 240)).toBe(30);
+});
+
+test("only parent bytes reach the static renderer and only nearby pages keep canvases and link overlays", async () => {
+  const root = new DOMParser().parseFromString(html, "text/html").body;
+  const post = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
+  onTestFinished(() => post.mockRestore());
+  const observe = vi.fn();
+  let intersect!: (entries: { isIntersecting: boolean; target: Element }[]) => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof intersect) {
+        intersect = callback;
+      }
+      observe = observe;
+      disconnect = vi.fn();
+    },
+  );
+  const appearance = { promise: Promise.resolve(), cancel: vi.fn() };
+  const page = {
+    getViewport: () => ({ width: 800, height: 1000, convertToViewportPoint: (x: number, y: number) => [x, y] }),
+    render: vi.fn(() => appearance),
+    getAnnotations: vi.fn(async () => [
+      { subtype: "Link", url: "https://example.com/", rect: [1, 2, 10, 20] },
+      { subtype: "Link", url: "javascript:alert(1)", rect: [1, 2, 10, 20] },
+      { subtype: "Widget", url: "https://example.com/", rect: [1, 2, 10, 20] },
+    ]),
+    cleanup: vi.fn(),
+  };
+  const pdf = {
+    numPages: 12,
+    getPage: vi.fn(async () => page),
+    getAttachments: vi.fn(),
+    getJSActions: vi.fn(),
+    getFieldObjects: vi.fn(),
+    saveDocument: vi.fn(),
+  };
+  getDocument.mockReturnValue({ promise: Promise.resolve(pdf), destroy: vi.fn() });
+  const stop = startPdfFrame(root);
+  onTestFinished(stop);
+  expect(post).toHaveBeenCalledWith({ type: "recense:pdf-ready" }, "*");
+  const data = new ArrayBuffer(16);
+  const send = (buffer: unknown, source: Window | null = window.parent) =>
+    window.dispatchEvent(
+      new MessageEvent("message", { source, data: { type: "recense:pdf-open", data: buffer, theme: "dark" } }),
+    );
+  send(data, null);
+  send(new Uint8Array(2));
+  send(new ArrayBuffer(LIMITS.assetBytes + 1));
+  expect(getDocument).not.toHaveBeenCalled();
+  send(data);
+  await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(12));
+  expect(getDocument).toHaveBeenCalledExactlyOnceWith({
+    data,
+    enableXfa: false,
+    useWasm: false,
+    useSystemFonts: true,
+    stopAtErrors: false,
+    disableAutoFetch: true,
+    disableStream: true,
+    disableRange: true,
+    useWorkerFetch: false,
+    cMapUrl: null,
+    standardFontDataUrl: null,
+    wasmUrl: null,
+    iccUrl: null,
+    maxImageSize: 16_777_216,
+  });
+  expect(post).toHaveBeenCalledWith({ type: "recense:pdf-loaded", pages: 12 }, "*");
+  expect(root.querySelector("canvas")).toBeNull();
+  const target = root.querySelector(".page");
+  if (!target) throw new Error("Missing first page");
+  intersect([{ target, isIntersecting: true }]);
+  await vi.waitFor(() => expect(root.querySelectorAll('[role="link"]')).toHaveLength(1));
+  expect(page.render).toHaveBeenCalledWith(expect.objectContaining({ annotationMode: 1 }));
+  expect(page.getAnnotations).toHaveBeenCalledWith({ intent: "display" });
+  expect(root.querySelector("a[href], input, form")).toBeNull();
+  const link = root.querySelector<HTMLElement>('[role="link"]');
+  if (!link) throw new Error("Missing page link");
+  expect(link.title).toBe("https://example.com/");
+  expect(link.tabIndex).toBe(0);
+  link.click();
+  link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+  expect(post.mock.calls.filter(([m]) => m.type === "recense:pdf-link")).toHaveLength(2);
+  intersect([{ target, isIntersecting: false }]);
+  expect(target.children).toHaveLength(0);
+  expect(page.cleanup).toHaveBeenCalledOnce();
+  for (const method of [pdf.getAttachments, pdf.getJSActions, pdf.getFieldObjects, pdf.saveDocument])
+    expect(method).not.toHaveBeenCalled();
+});

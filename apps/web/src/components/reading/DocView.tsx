@@ -15,7 +15,7 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { docFilename, docTitle } from "../../lib/doc-navigation.ts";
 import { docTldrRange } from "../../lib/doc-tldr.ts";
-import { docKey, docView, threadOnDoc } from "../../lib/doc-view.ts";
+import { docKey, docView, type ReadingDoc, threadOnDoc } from "../../lib/doc-view.ts";
 import { keepItemsOrigin } from "../../lib/item-query-url.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
@@ -33,8 +33,15 @@ import { DocContents, useCurrentHeading } from "./DocContents.tsx";
 import { GlossaryTerms } from "./GlossaryTerms.tsx";
 import { HtmlDocFrame, type HtmlNavigation } from "./HtmlDocFrame.tsx";
 import { IssueCards } from "./IssueCards.tsx";
+import { PdfFrame } from "./PdfFrame.tsx";
 import { ReadingMenu } from "./ReadingMenu.tsx";
 import { SourceView } from "./SourceView.tsx";
+
+function resourceSize(bytes: number) {
+  if (bytes < 1000) return `${bytes} B`;
+  const [unit, divisor] = bytes < 1_000_000 ? (["KB", 1000] as const) : (["MB", 1_000_000] as const);
+  return `${Number((bytes / divisor).toFixed(1))} ${unit}`;
+}
 
 export function DocView({
   docs,
@@ -59,13 +66,13 @@ export function DocView({
   returning?: boolean;
   headingTarget?: string;
   visit?: unknown;
-  docs: RevisionView["docs"];
+  docs: ReadingDoc[];
   repoUrl?: string | null;
   issueRefs?: RevisionView["issueRefs"];
-  openDoc?: RevisionView["docs"][number];
+  openDoc?: ReadingDoc;
   search: ReviewSearch;
   targeted: boolean;
-  onOpenDoc: (doc: RevisionView["docs"][number]) => void;
+  onOpenDoc: (doc: ReadingDoc) => void;
   navigation?: HtmlNavigation;
   composingPath?: string;
   jump?: PassageJump;
@@ -98,7 +105,7 @@ export function DocView({
     return () => resize.disconnect();
   }, [openDoc?.path]);
   const [filter, setFilter] = useState("");
-  const markdownHeading = useCurrentHeading(root, openDoc);
+  const markdownHeading = useCurrentHeading(root, openDoc?.kind === "markdown" ? openDoc : undefined);
   const [htmlHeading, setHtmlHeading] = useState<{ path: string; heading: number | null }>();
   const [commentsOpen, setCommentsOpen] = useState(false);
   const commentsButton = useRef<HTMLButtonElement>(null);
@@ -116,7 +123,7 @@ export function DocView({
       : markdownHeading;
   const headings = useMemo(
     () =>
-      openDoc?.kind === "source"
+      openDoc?.kind === "source" || openDoc?.kind === "pdf"
         ? []
         : openDoc?.kind === "html"
           ? (openDoc.headings ?? []).map((heading, index) => ({ ...heading, id: String(index) }))
@@ -223,59 +230,70 @@ export function DocView({
         : [],
     [openDoc, headingId, content],
   );
-  if (!openDoc)
+  if (!openDoc) {
+    const docRow = (doc: ReadingDoc) => {
+      const title = docTitle(doc);
+      return (
+        <li key={docKey(doc)}>
+          <Link
+            ref={(node) => {
+              if (node) rows.current.set(docKey(doc), node);
+              else rows.current.delete(docKey(doc));
+            }}
+            state={keepItemsOrigin}
+            to="/r/$reviewId"
+            params={{ reviewId: props.reviewId }}
+            search={{
+              ...leaveReviewSpot(search),
+              tab: "docs",
+              doc: doc.path,
+              view: docView(doc, search.view),
+              thread: undefined,
+            }}
+            hash=""
+            className="em-doc-row grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-line-1 bg-surface px-3.5 py-3 text-fg-2 no-underline hover:border-line-2 hover:bg-sunken"
+          >
+            <Icon icon={doc.kind === "source" ? FileTerminal : doc.kind === "html" ? FileCode : FileText} size={18} />
+            <span className="flex min-w-0 flex-col gap-[3px]">
+              <span dir="auto" className="truncate font-sans text-14 leading-[1.3] font-semibold text-fg-1">
+                {title}
+              </span>
+              <span dir="auto" className="em-doc-path truncate text-fg-3">
+                {doc.path}
+              </span>
+              {doc.kind === "pdf" && (
+                <span className="text-fg-3 [font:var(--type-meta)]">
+                  {resourceSize(doc.bytes)}
+                  {doc.pages !== null && ` · ${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`}
+                </span>
+              )}
+              {doc.kind === "source" && <span className="text-fg-3 [font:var(--type-meta)]">Source</span>}
+            </span>
+            <Icon icon={ChevronRight} size={16} />
+          </Link>
+        </li>
+      );
+    };
+    const documents = docs.filter((doc) => doc.kind !== "pdf");
+    const resources = docs.filter((doc) => doc.kind === "pdf");
     return (
-      <>
+      <div className="p-4">
         <h2 className="sr-only">Docs</h2>
-        <ul className="flex flex-col gap-2 p-4">
-          {docs.map((doc) => {
-            const title = docTitle(doc);
-            return (
-              <li key={docKey(doc)}>
-                <Link
-                  ref={(node) => {
-                    if (node) rows.current.set(docKey(doc), node);
-                    else rows.current.delete(docKey(doc));
-                  }}
-                  state={keepItemsOrigin}
-                  to="/r/$reviewId"
-                  params={{ reviewId: props.reviewId }}
-                  search={{
-                    ...leaveReviewSpot(search),
-                    tab: "docs",
-                    doc: doc.path,
-                    view: docView(doc, search.view),
-                    thread: undefined,
-                  }}
-                  hash=""
-                  className="em-doc-row grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-line-1 bg-surface px-3.5 py-3 text-fg-2 no-underline hover:border-line-2 hover:bg-sunken"
-                >
-                  <Icon
-                    icon={doc.kind === "source" ? FileTerminal : doc.kind === "html" ? FileCode : FileText}
-                    size={18}
-                  />
-                  <span className="flex min-w-0 flex-col gap-[3px]">
-                    <span dir="auto" className="truncate font-sans text-14 leading-[1.3] font-semibold text-fg-1">
-                      {title}
-                    </span>
-                    <span dir="auto" className="em-doc-path truncate text-fg-3">
-                      {doc.path}
-                    </span>
-                    {doc.kind === "source" && <span className="text-fg-3 [font:var(--type-meta)]">Source</span>}
-                  </span>
-                  <Icon icon={ChevronRight} size={16} />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </>
+        {documents.length > 0 && <ul className="flex flex-col gap-2">{documents.map(docRow)}</ul>}
+        {resources.length > 0 && (
+          <section aria-label="Resources">
+            <h2 className="my-3 text-14 font-semibold text-fg-1">Resources</h2>
+            <ul className="flex flex-col gap-2">{resources.map(docRow)}</ul>
+          </section>
+        )}
+      </div>
     );
+  }
   return (
     <div
       ref={root}
       className="em-doc-view"
-      data-layout={openDoc.kind === "html" ? "original" : undefined}
+      data-layout={openDoc.kind === "html" || openDoc.kind === "pdf" ? "original" : undefined}
       data-contents={hasContents ? "" : undefined}
     >
       <div ref={bar} className="em-doc-bar sticky z-(--z-sticky) border-b border-line-1 bg-surface">
@@ -284,7 +302,7 @@ export function DocView({
             {docTitle(openDoc)}
           </h2>
           <div className="em-doc-path" dir="auto">
-            {docFilename(openDoc, docs)}
+            {openDoc.kind === "pdf" ? openDoc.path : docFilename(openDoc, docs)}
           </div>
         </div>
         <div className="em-doc-controls">
@@ -333,9 +351,11 @@ export function DocView({
                                 <small dir="auto">{docFilename(doc, docs)}</small>
                                 {doc.kind === "source" && <small>Source</small>}
                               </span>
-                              <span>
-                                {count} open {count === 1 ? "comment" : "comments"}
-                              </span>
+                              {doc.kind !== "pdf" && (
+                                <span>
+                                  {count} open {count === 1 ? "comment" : "comments"}
+                                </span>
+                              )}
                             </button>
                           </li>
                         );
@@ -388,7 +408,7 @@ export function DocView({
             </Button>
           )}
         </div>
-        {openDoc.kind === "html" && !phone && (
+        {(openDoc.kind === "html" || openDoc.kind === "pdf") && !phone && (
           <p className="flex items-center gap-1.5 text-fg-3 [font:var(--type-meta)]">
             <Icon icon={ShieldCheck} size={13} />
             Sandboxed, scripts off
@@ -396,7 +416,9 @@ export function DocView({
         )}
       </div>
       <div ref={body} className="em-doc-body" data-reading-doc={openDoc.path}>
-        {openDoc.kind === "source" ? (
+        {openDoc.kind === "pdf" ? (
+          <PdfFrame key={openDoc.path} url={openDoc.url} title={docTitle(openDoc)} />
+        ) : openDoc.kind === "source" ? (
           <SourceView key={docKey(openDoc)} {...props} doc={openDoc} />
         ) : openDoc.kind === "html" ? (
           content

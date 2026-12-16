@@ -7,41 +7,75 @@ import { checkPubStylesheet, pickPubStylesheet } from "./build/pub-frame.ts";
 import { serviceWorker } from "./build/service-worker.ts";
 import { diffBuildPruning } from "./diff-build.ts";
 
+// With useWasm disabled, pdf.js imports its JS decoders for CCITT, JBIG2 and JPEG 2000
+// scans from a runtime URL. Resolve the pinned worker's import to the local modules so
+// the IIFE contains them and the opaque frame can decode without making a request.
+function bundlePdfDecoders(): Plugin {
+  return {
+    name: "pdf-frame-image-decoders",
+    transform(source, id) {
+      if (!id.endsWith("/pdfjs-dist/build/pdf.worker.mjs")) return;
+      const loader =
+        /import\(\s*\/\*webpackIgnore: true\*\/\s*\/\*@vite-ignore\*\/\s*`\$\{WasmImage\.#wasmUrl\}\$\{this\._noWasmFilename\}`\)/;
+      if (!loader.test(source)) throw new Error("Check the PDF worker's JavaScript image decoders.");
+      return source.replace(
+        loader,
+        `(this._noWasmFilename === "jbig2_nowasm_fallback.js"
+        ? import("pdfjs-dist/wasm/jbig2_nowasm_fallback.js")
+        : import("pdfjs-dist/wasm/openjpeg_nowasm_fallback.js"))`,
+      );
+    },
+  };
+}
+
 // A sandbox with an opaque origin cannot fetch ESM without CORS permission.
 // Bundle this HTML entry's script as one classic asset so the exact frame CSP
 // works without widening any response headers or sharing app-origin modules.
-function mermaidFrame(): Plugin {
+function classicFrame(name: "mermaid" | "pdf", globalName: string): Plugin {
+  const entry = `${name}-frame`;
   let asset: string;
   return {
-    name: "mermaid-frame",
+    name: entry,
     apply: "build",
     async buildStart() {
       const result = await build({
         configFile: false,
         root: fileURLToPath(new URL(".", import.meta.url)),
         logLevel: "silent",
+        plugins: name === "pdf" ? [bundlePdfDecoders()] : [],
         build: {
           write: false,
           minify: true,
           lib: {
-            entry: fileURLToPath(new URL("./mermaid-frame.ts", import.meta.url)),
-            name: "RecenseMermaidFrame",
+            entry: fileURLToPath(new URL(`./${entry}.ts`, import.meta.url)),
+            name: globalName,
             formats: ["iife"],
           },
           rolldownOptions: { output: { codeSplitting: false } },
         },
       });
       const output = Array.isArray(result) ? result[0] : result;
-      if (!output || !("output" in output)) throw new Error("The diagram bundle was not generated.");
+      if (!output || !("output" in output)) throw new Error(`The ${entry} bundle was not generated.`);
       const chunk = output.output.find((file) => file.type === "chunk" && file.isEntry);
-      if (chunk?.type !== "chunk") throw new Error("The diagram entry was not generated.");
-      asset = this.emitFile({ type: "asset", name: "mermaid-frame.js", source: chunk.code });
+      if (chunk?.type !== "chunk") throw new Error(`The ${entry} entry was not generated.`);
+      let code = chunk.code;
+      if (name === "pdf") {
+        const source = readFileSync(new URL("./node_modules/pdfjs-dist/build/pdf.mjs", import.meta.url), "utf8");
+        const notice = source.match(/^\/\*\*[\s\S]+?@licend[\s\S]+?\*\//)?.[0];
+        if (!notice) throw new Error("Missing pdf.js licence notice.");
+        const decoderNotices = ["LICENSE_PDFJS_JBIG2", "LICENSE_JBIG2", "LICENSE_PDFJS_OPENJPEG", "LICENSE_OPENJPEG"]
+          .map((file) => readFileSync(new URL(`./node_modules/pdfjs-dist/wasm/${file}`, import.meta.url), "utf8"))
+          .join("\n")
+          .replace(/^/gm, "// ");
+        code = `${notice}\n${decoderNotices}\n${code}`;
+      }
+      asset = this.emitFile({ type: "asset", name: `${entry}.js`, source: code });
     },
     generateBundle: {
       order: "post",
       handler(_options, bundle) {
-        const html = bundle["mermaid-frame.html"];
-        if (html?.type !== "asset") throw new Error("The diagram page was not generated.");
+        const html = bundle[`${entry}.html`];
+        if (html?.type !== "asset") throw new Error(`The ${entry} page was not generated.`);
         html.source = String(html.source).replace(
           "<!--frame-script-->",
           `<script src="/${this.getFileName(asset)}"></script>`,
@@ -84,13 +118,22 @@ const recensePackage: { version: string } = JSON.parse(
 
 export default defineConfig({
   define: { __RECENSE_VERSION__: JSON.stringify(recensePackage.version) },
-  plugins: [react(), tailwindcss(), mermaidFrame(), pubFrame(), diffBuildPruning(), serviceWorker()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    classicFrame("mermaid", "RecenseMermaidFrame"),
+    classicFrame("pdf", "RecensePdfFrame"),
+    pubFrame(),
+    diffBuildPruning(),
+    serviceWorker(),
+  ],
   worker: { format: "es", plugins: () => [diffBuildPruning(true)] },
   build: {
     manifest: true,
     rolldownOptions: {
       input: {
         app: fileURLToPath(new URL("./index.html", import.meta.url)),
+        pdf: fileURLToPath(new URL("./pdf-frame.html", import.meta.url)),
         mermaid: fileURLToPath(new URL("./mermaid-frame.html", import.meta.url)),
       },
     },
