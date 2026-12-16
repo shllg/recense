@@ -112,7 +112,7 @@ export const NewInRevisionItem = z
       (path) => !/[<>\u2028\u2029]/u.test(path),
       "expected a one-line doc path without markup",
     ).optional(),
-    thread: z.uuid().toLowerCase().optional(),
+    thread: z.uuid().optional(),
     quote: z
       .string()
       .min(1)

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { LIMITS, OTHER_TOPIC, PublishRequest } from "@recense/contract";
+import { LIMITS, OTHER_TOPIC, type PublishRequest } from "@recense/contract";
 import { blockHash, htmlPartHashes, parseDocHtml, renderDoc, renderWriteup } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -230,7 +230,18 @@ test("publish reports doc and thread misses in manifest order from revision 2", 
     { index: 6, target: "doc", jump: "none" },
   ]);
   expect(response.unmatchedQuotes).toEqual([{ index: 7, jump: "none" }]);
-  const news = await storedRevisionNews(response.reviewId, response.revision);
+  const row = await f.db.read((q) =>
+    q
+      .select({ blob: writeups.renderedBlob })
+      .from(writeups)
+      .innerJoin(revisions, and(eq(revisions.ownerId, f.ownerId), eq(revisions.id, writeups.revisionId)))
+      .where(and(eq(writeups.ownerId, f.ownerId), eq(revisions.seq, response.revision)))
+      .get(),
+  );
+  if (!row) throw new Error("Missing stored writeup");
+  const bytes = await blobs.get(f.ownerId, row.blob);
+  if (!bytes) throw new Error("Missing writeup blob");
+  const news = JSON.parse(Buffer.from(bytes).toString()).newInRevision;
   expect(news).toEqual([
     { blockIds: [expect.any(String)], blockId: (await renderDoc(markdown, file.path))[0]?.id },
     { blockIds: [expect.any(String)], blockId: (await renderDoc(markdown, "second.md"))[1]?.id },
@@ -241,21 +252,6 @@ test("publish reports doc and thread misses in manifest order from revision 2", 
     { blockIds: [expect.any(String)] },
   ]);
 });
-
-async function storedRevisionNews(reviewId: string, seq: number) {
-  const row = await f.db.read((q) =>
-    q
-      .select({ blob: writeups.renderedBlob })
-      .from(writeups)
-      .innerJoin(revisions, and(eq(revisions.ownerId, f.ownerId), eq(revisions.id, writeups.revisionId)))
-      .where(and(eq(writeups.ownerId, f.ownerId), eq(revisions.reviewId, reviewId), eq(revisions.seq, seq)))
-      .get(),
-  );
-  if (!row) throw new Error("Missing stored writeup");
-  const bytes = await blobs.get(f.ownerId, row.blob);
-  if (!bytes) throw new Error("Missing writeup blob");
-  return JSON.parse(Buffer.from(bytes).toString()).newInRevision;
-}
 
 test.each(["doc timeout", "doc over budget", "patch timeout"])(
   "doc misses follow rendered matches on %s",
@@ -308,29 +304,6 @@ test("a thread created during rendering matches on retry and still matches after
       .where(and(eq(threads.ownerId, f.ownerId), eq(threads.id, thread))),
   );
   expect(await publish(body)).not.toHaveProperty("missedTargets");
-});
-
-test("revision 2 matches an upper-case thread id and stores it in lower case", async () => {
-  const body = input();
-  const first = await publish(body);
-  const revision = await f.db.read((q) => q.select().from(revisions).where(eq(revisions.ownerId, f.ownerId)).get());
-  if (!revision) throw new Error("Missing revision");
-  const thread = "abcdef01-2345-4678-9abc-def012345678";
-  await f.db.query((q) =>
-    q.insert(threads).values({
-      id: thread,
-      ownerId: f.ownerId,
-      reviewId: first.reviewId,
-      createdRevisionId: revision.id,
-      target: { kind: "review" },
-    }),
-  );
-
-  body.writeup.newInRevision = [{ text: "Answered the question.", thread: thread.toUpperCase() }];
-  const second = await publish(PublishRequest.parse(body));
-  expect(second.revision).toBe(2);
-  expect(second).not.toHaveProperty("missedTargets");
-  expect(await storedRevisionNews(first.reviewId, second.revision)).toMatchObject([{ thread }]);
 });
 
 test.each(["a", OTHER_TOPIC.slug, undefined])("diff topic %s gives only a ranked topic a jump", async (topic) => {
