@@ -2584,8 +2584,10 @@ in its first 8000 bytes or exceeds `diffSideBytes`. A worktree side over `diffSi
 If the old side is binary or exceeds `diffSideBytes`, publish hides a new text side of at most
 1 MiB and records no hash for it, so the file cannot match the commit.
 Publish streams git sides over `diffSideBytes` and git image sides over `assetBytes` into their
-hashes. Reads solely for hashing have a separate `revisionBytes` budget per revision. A side
-larger than the remaining budget has a null hash. Older clients may omit both fields.
+hashes. Reads solely for hashing share a separate `revisionBytes` budget per revision. A side
+whose read would pass the remaining budget, or whose read fails, has a null hash. A git object
+already hashed for an image side keeps its hash on every path that shares it. Older clients
+may omit both fields.
 Only a diff file with a status may carry `image: { old, new }`. The old side is null exactly for
 an addition, the new side exactly for a deletion. Each present side requires a supported extension
 on its own path and contains either `{ blob: sha256 }` or `{ flag: "oversized" }`. Image blobs
@@ -3940,9 +3942,9 @@ file is marked oversized and its text blobs are omitted. When the pictures do no
 the CLI omits the file’s image sides and the reviewer sees its usual text diff or flagged summary.
 On flagged files, publish records the old side's hash within the read caps. A new side
 can carry a side hash only when its own bytes are binary or oversized.
-Worktree sides over `diffSideBytes` have no side hash. Publish streams git image sides over
-`assetBytes` into their hashes within the revision’s `revisionBytes` hash budget. A side
-larger than the remaining budget has a null hash.
+Worktree sides over `diffSideBytes` have no side hash.
+Publish streams git image sides over `assetBytes` into their hashes within the revision’s
+`revisionBytes` hash budget, as `PublishFile` describes.
 
 ## Identifiers and secrets
 

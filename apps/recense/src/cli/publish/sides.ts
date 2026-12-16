@@ -3,7 +3,7 @@ import { readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { type FileFlag, LIMITS } from "@recense/contract";
 import type { ChangedPath as PathChange } from "@recense/core";
-import { createGitSession, type GitRunner } from "../git.ts";
+import { createGitSession, GitFailed, type GitRunner } from "../git.ts";
 import { CliError } from "../http.ts";
 import { OversizedFile, readRegular } from "./read.ts";
 import { statWorktree } from "./worktree.ts";
@@ -92,9 +92,13 @@ export async function readGitBlob(
   if (!Number.isSafeInteger(size) || size < 0) throw new CliError("invalid git object size");
   if (size > wholeReadLimit) {
     if (!budget || size > budget.remaining || !run.hashBlob) return { flag: "oversized" };
-    const hash = await run.hashBlob(root, oid, size);
     budget.remaining -= size;
-    return { flag: "oversized", hash };
+    try {
+      return { flag: "oversized", hash: await run.hashBlob(root, oid, size) };
+    } catch (error) {
+      if (error instanceof GitFailed && error.exitCode !== "ABORT_ERR") return { flag: "oversized" };
+      throw error;
+    }
   }
   const bytes = await run(root, ["cat-file", "blob", oid]);
   if (bytes.length !== size) throw new CliError("git object size changed");

@@ -128,6 +128,8 @@ async function execute(
     ),
   );
 }
+// Streaming bounds recense's memory. Git may rebuild a whole delta-packed blob in its own process.
+// The hash budget limits how much git is asked to read.
 async function streamHash(cwd: string, args: string[], size: number, signal?: AbortSignal): Promise<string> {
   const { file, options } = await gitProcess(cwd, signal);
   if (signal?.aborted) throw new GitFailed("ABORT_ERR");
