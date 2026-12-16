@@ -2578,7 +2578,7 @@ topic (importance 100, last); at most `filesPerRevision` files. Base and head ar
 `PublishFile = { path, oldPath: FilePath | null, role, status?, topic?, title?, view?: DocView, oldBlob: sha256 | null,
 newBlob: sha256 | null, oldHash?: sha256 | null, newHash?: sha256 | null, flag: FileFlag | null, parent?: FilePath, assets?: FilePath[], notes?: AgentNote[], image?: DiffImage }`.
 Only flagged diff files carry non-null `oldHash` or `newHash`. Each is the lowercase hex SHA-256
-of that side's bytes. Within the read caps, publish records the old side's hash whenever a
+of that side's bytes. Within the hash budget below, publish records the old side's hash whenever a
 flagged file has an old side. It records the new side's hash only if that side contains a NUL
 in its first 8000 bytes or exceeds `diffSideBytes`. A worktree side over `diffSideBytes` has no side hash.
 If the old side is binary or exceeds `diffSideBytes`, publish hides a new text side of at most
@@ -3941,7 +3941,7 @@ recognised image sides shows pictures. The CLI allocates the revision budget in 
 importance order, with Other changes last. When text exceeds the remaining budget, the
 file is marked oversized and its text blobs are omitted. When the pictures do not fit,
 the CLI omits the file’s image sides and the reviewer sees its usual text diff or flagged summary.
-On flagged files, publish records the old side's hash within the read caps. A new side
+On flagged files, publish records the old side's hash within the hash budget. A new side
 can carry a side hash only when its own bytes are binary or oversized.
 Worktree sides over `diffSideBytes` have no side hash.
 Publish streams git image sides over `assetBytes` into their hashes within the revision’s
