@@ -27,34 +27,163 @@ function modules(dir: string): string[] {
 
 type EdgeKind = "static" | "dynamic" | "computed";
 
-function importsOf(dir: string, file: string, known = new Set(modules(dir))): Map<string, EdgeKind> {
-  const source = readFileSync(join(dir, file), "utf8");
-  const edges = new Map<string, EdgeKind>();
-  function collect(text: string, pattern: RegExp, kind: EdgeKind) {
-    for (const match of text.matchAll(pattern)) {
-      const specifier = match[1]?.slice(1, -1);
-      if (!specifier || posix.isAbsolute(specifier) || specifier.includes(":")) continue;
-      if (kind !== "computed" && !specifier.startsWith("./") && !specifier.startsWith("../")) continue;
-      const target = posix.join(posix.dirname(file), specifier);
-      if (known.has(target) && !edges.has(target)) edges.set(target, kind);
+type Token =
+  | { kind: "name" | "string" | "punct"; value: string }
+  | { kind: "template"; value: string | null }
+  | { kind: "regex"; value: null };
+
+function punct(token: Token | undefined, ...values: string[]): boolean {
+  return token?.kind === "punct" && values.includes(token.value);
+}
+
+function literalValue(token: Token | undefined): string | null {
+  return token?.kind === "string" || token?.kind === "template" ? token.value : null;
+}
+
+function startsRegex(previous: Token | undefined): boolean {
+  if (!previous) return true;
+  if (previous.kind === "punct") return !punct(previous, ")", "]", "}");
+  return (
+    previous.kind === "name" &&
+    /^(return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/.test(previous.value)
+  );
+}
+
+function tokens(source: string): Token[] {
+  const result: Token[] = [];
+  const trivia = /\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?(?:\*\/|$)/y;
+  const word = /[\p{L}\p{N}_$]+/uy;
+  let offset = 0;
+
+  function readString(quote: string) {
+    const start = ++offset;
+    while (offset < source.length && source[offset] !== quote) {
+      offset += source[offset] === "\\" ? 2 : 1;
+    }
+    result.push({ kind: "string", value: source.slice(start, offset) });
+    offset++;
+  }
+
+  function readRegex() {
+    offset++;
+    let inClass = false;
+    while (offset < source.length) {
+      const char = source[offset++];
+      if (char === "\\") offset++;
+      else if (char === "[") inClass = true;
+      else if (char === "]") inClass = false;
+      else if (char === "/" && !inClass) break;
+    }
+    while (/[a-z]/i.test(source.charAt(offset))) offset++;
+    result.push({ kind: "regex", value: null });
+  }
+
+  function readTemplate() {
+    const start = ++offset;
+    const template: Token = { kind: "template", value: null };
+    result.push(template);
+    let interpolated = false;
+    while (offset < source.length) {
+      const char = source[offset++];
+      if (char === "\\") offset++;
+      else if (char === "`") {
+        if (!interpolated) template.value = source.slice(start, offset - 1);
+        return;
+      } else if (char === "$" && source[offset] === "{") {
+        interpolated = true;
+        offset++;
+        result.push({ kind: "punct", value: "{" });
+        readCode(true);
+      }
     }
   }
-  const quoted = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/;
-  const trivia = /\s|\/\/.*$|\/\*(?:[^*]|\*(?!\/))*\*\//;
-  const bindingPart = String.raw`[\w$,*]|${trivia.source}`;
-  const namedBindings = String.raw`\{(?:${bindingPart}|${quoted.source})*\}`;
-  const quotedAlias = String.raw`\bas(?:${trivia.source})*(?:${quoted.source})`;
-  const clause = `(?:${bindingPart}|${namedBindings}|${quotedAlias})+?`;
-  const staticImport = new RegExp(String.raw`^(?:import|export)\s+(?:${clause}\bfrom\s*)?(${quoted.source})`, "gm");
-  const plainTemplate = /`(?:\\[\s\S]|[^`\\$]|\$(?!\{))*`/;
-  const literal = `(${quoted.source}|${plainTemplate.source})`;
-  const literalImport = new RegExp(String.raw`\bimport\(\s*${literal}\s*[,)]`, "g");
-  collect(source, staticImport, "static");
-  collect(source, literalImport, "dynamic");
-  const remaining = source.replace(staticImport, "\n").replace(literalImport, "\n");
-  if (/\bimport\(/.test(remaining)) {
-    // Path-based loaders can use any remaining literal ending in a module extension and its closing quote.
-    collect(remaining, new RegExp(String.raw`${literal}(?<=\.[cm]?[jt]s.)`, "g"), "computed");
+
+  function readCode(substitution: boolean) {
+    let braceDepth = 0;
+    while (offset < source.length) {
+      trivia.lastIndex = offset;
+      if (trivia.test(source)) {
+        offset = trivia.lastIndex;
+        continue;
+      }
+      const char = String.fromCodePoint(source.codePointAt(offset) ?? 0);
+      word.lastIndex = offset;
+      const name = word.exec(source);
+      if (name) {
+        result.push({ kind: "name", value: name[0] });
+        offset = word.lastIndex;
+      } else if (char === '"' || char === "'") {
+        readString(char);
+      } else if (char === "`") {
+        readTemplate();
+      } else if (char === "/" && startsRegex(result.at(-1))) {
+        readRegex();
+      } else {
+        offset += char.length;
+        result.push({ kind: "punct", value: char });
+        if (char === "{") braceDepth++;
+        if (char === "}") {
+          if (substitution && braceDepth === 0) return;
+          braceDepth--;
+        }
+      }
+    }
+  }
+
+  readCode(false);
+  return result;
+}
+
+function importsOf(dir: string, file: string, known = new Set(modules(dir))): Map<string, EdgeKind> {
+  const parts = tokens(readFileSync(join(dir, file), "utf8"));
+  const edges = new Map<string, EdgeKind>();
+  function collect(specifier: string, kind: EdgeKind) {
+    if (posix.isAbsolute(specifier) || specifier.includes(":")) return;
+    if (kind !== "computed" && !specifier.startsWith("./") && !specifier.startsWith("../")) return;
+    const target = posix.join(posix.dirname(file), specifier);
+    if (known.has(target) && !edges.has(target)) edges.set(target, kind);
+  }
+
+  const dynamic: string[] = [];
+  let computed = false;
+  for (const [i, token] of parts.entries()) {
+    if (token.kind !== "name" || (token.value !== "import" && token.value !== "export")) continue;
+    if (punct(parts[i - 1], ".")) continue;
+    const next = parts[i + 1];
+    if (token.value === "import") {
+      if (punct(next, ".")) continue;
+      if (punct(next, "(")) {
+        const specifier = literalValue(parts[i + 2]);
+        if (specifier !== null && punct(parts[i + 3], ",", ")")) {
+          dynamic.push(specifier);
+        } else {
+          computed = true;
+        }
+        continue;
+      }
+      if (next?.kind === "string") {
+        collect(next.value, "static");
+        continue;
+      }
+    }
+    for (let j = i + 1; j < parts.length; j++) {
+      const part = parts[j];
+      if (part?.kind === "name" && part.value === "from") {
+        const specifier = parts[j + 1];
+        if (specifier?.kind === "string") {
+          collect(specifier.value, "static");
+          break;
+        }
+      }
+      if (part?.kind !== "name" && part?.kind !== "string" && !punct(part, "{", "}", ",", "*")) break;
+    }
+  }
+  for (const specifier of dynamic) collect(specifier, "dynamic");
+  if (computed) {
+    for (const token of parts) {
+      const value = literalValue(token);
+      if (value !== null && /\.[cm]?[jt]s$/.test(value)) collect(value, "computed");
+    }
   }
   return edges;
 }
@@ -178,18 +307,30 @@ test("the cycle check follows imports with comments, quoted names and attributes
   for (const [source, cycle] of [
     ['import {\n  b, // note\n} from "./b.ts";', "a.ts -> b.ts -> a.ts"],
     ['import { b /* a\nnote */ } from "./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ['import { b } from /* c */ "./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ['export { b } from /* c */ "./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ['import { b } from // x\n"./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ['import /* c */ "./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ['import from from "./b.ts";', "a.ts -> b.ts -> a.ts"],
     ['export { "a-b" as ab } from "./b.ts";', "a.ts -> b.ts -> a.ts"],
     ["import { 'a-b' as ab } from './b.ts';", "a.ts -> b.ts -> a.ts"],
     ['export * as "a-b" from "./b.ts";', "a.ts -> b.ts -> a.ts"],
     ['const label = "a.ts"; await import(`./b.ts`);', "a.ts -(dynamic)-> b.ts -> a.ts"],
     ['await import("./b.ts", { with: { type: "json" } });', "a.ts -(dynamic)-> b.ts -> a.ts"],
+    ['const re = /["\'`/]+/g; await import("./b.ts");', "a.ts -(dynamic)-> b.ts -> a.ts"],
+    [`const s = \`\${{ value: \`\${"}"}\${await import("./b.ts")}\` }.value}\`;`, "a.ts -(dynamic)-> b.ts -> a.ts"],
+    [
+      `console.log("can't", await import(new URL("./b.ts", import.meta.url)), "a.ts'");`,
+      "a.ts -(computed)-> b.ts -> a.ts",
+    ],
     [`const name = \`b.ts\`; await import(\`./\${name}\`);`, "a.ts -(computed)-> b.ts -> a.ts"],
   ] as const) {
     withFixture({ "a.ts": source, "b.ts": 'import "./a.ts";' }, (dir) => {
       assert.deepEqual(findCycles(dir), [cycle], source);
     });
   }
-  withFixture({ "a.ts": `const name = "b"; await import(\`./\${name}.ts\`);`, "b.ts": 'import "./a.ts";' }, (dir) => {
+  // A runtime path whose module name appears in no string literal is a known gap of the scan.
+  withFixture({ "a.ts": `const name = "b"; await import(\`./\${name}.ts\`);`, "b.ts": "" }, (dir) => {
     assert.deepEqual(importsOf(dir, "a.ts"), new Map());
   });
 });
@@ -203,6 +344,12 @@ test("the cycle check ignores import text that is not an import", () => {
         `const s = "import { a } from './a.ts'";`,
         `export const x = "text from './a.ts'";`,
         "// see a.ts",
+        '// await import("./a.ts");',
+        '/* import "./a.ts"; */',
+        String.raw`const call = "import(\"./a.ts\")";`,
+        'const example = `\nimport "./a.ts";\n`;',
+        'x.import("./a.ts");',
+        'const q = a / b / c;\n// import "./a.ts";',
         'import "node:fs";',
         'import "a.ts";',
       ].join("\n"),
