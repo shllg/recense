@@ -1385,6 +1385,8 @@ test("revision news guidance explains how to handle doc quote and thread notices
   for (const guidance of [feedback, manifest]) {
     expect(guidance).toContain("`… names no thread …`");
     expect(guidance).toContain("an HTML doc or a doc shown as source has none");
+    expect(guidance).toContain("on a thread line, set `thread` to the hand-off's `threadId` exactly as given");
+    expect(guidance).not.toContain("without Markdown marks, or set `thread`");
     expect(guidance).toContain("drop its target: `quote`, `doc` with `quote`, or `thread`");
   }
 });
