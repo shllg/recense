@@ -186,6 +186,7 @@ function revisionView(sent = false): RevisionView {
     writeupEmpty: true,
     writeup: { sections: [] },
     docs: [],
+    resources: [],
     files: [],
     topics: [],
     changedBlocks: [],

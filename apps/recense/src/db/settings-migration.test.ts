@@ -48,6 +48,7 @@ test.each([false, true])("settings migration preserves existing data (previous=%
                 .replace(", `terms` text", "")
                 .replace(", `old_hash` text", "")
                 .replace(", `new_hash` text", "")
+                .replace(", `pages` integer", "")
             : name === "revisions" && typeof ddl === "string"
               ? ddl
                   .replace(", `needs_you_count` integer", "")
