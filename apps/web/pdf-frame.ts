@@ -252,12 +252,12 @@ export function startPdfFrame(root: HTMLElement) {
     showPage();
   }
   const center = () => ({ x: view.clientWidth / 2, y: view.clientHeight / 2 });
-  const manualFloor = () => Math.min(0.25, fitZoom(view.clientWidth, width));
+  const manualFloor = (start: number) => Math.min(start, 0.25, fitZoom(view.clientWidth, width));
   function setZoom(next?: number, finger = center()) {
     if (!width) return;
     fitting = next === undefined;
     const before = scale;
-    zoom(next === undefined ? fitZoom(view.clientWidth, width) : clampZoom(next, manualFloor()), finger);
+    zoom(next === undefined ? fitZoom(view.clientWidth, width) : clampZoom(next, manualFloor(scale)), finger);
     if (before !== scale) redraw();
   }
   view.addEventListener(
@@ -321,7 +321,7 @@ export function startPdfFrame(root: HTMLElement) {
     const distance = Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
     pinch ??= { distance, scale, point: contentPoint(finger) };
     fitting = false;
-    zoom(clampZoom((pinch.scale * distance) / pinch.distance, manualFloor()), finger, pinch.point);
+    zoom(clampZoom((pinch.scale * distance) / pinch.distance, manualFloor(pinch.scale)), finger, pinch.point);
   }
   function endPinch() {
     if (!pinch) return;

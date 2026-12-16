@@ -60,7 +60,16 @@ export function collectResources(
     });
   }
   if (candidates.size > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
-  const warnedQueries = new Set<string>();
+  const warned = new Set<string>();
+  function warnLink(href: string, reason: string) {
+    const line = assetWarning(href, reason);
+    if (warned.has(line)) return;
+    warned.add(line);
+    warn(line);
+  }
+  function skipBaseLink(href: string) {
+    if (isPdfPath(href.split(/[?#]/, 1)[0] ?? "")) warnLink(href, "the HTML doc sets a base URL");
+  }
   let referenceBytes = 0;
   function link(base: string, folder: string, boundaries: readonly PublishedFolder[], href: string, html: boolean) {
     const lookup = withoutDocQuery(href);
@@ -69,16 +78,13 @@ export function collectResources(
       // Ignore external URLs. A relative PDF link can also fail the traversal or encoding rules.
       const rawPath = href.split(/[?#]/, 1)[0] ?? "";
       if (!href.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(href) && isPdfPath(rawPath)) {
-        warn(assetWarning(href, "not a local visible PDF"));
+        warnLink(href, "not a local visible PDF");
         return true;
       }
       return false;
     }
     if (html && lookup !== href) {
-      if (!warnedQueries.has(href)) {
-        warnedQueries.add(href);
-        warn(assetWarning(href, "an HTML link to a PDF cannot carry a query"));
-      }
+      warnLink(href, "an HTML link to a PDF cannot carry a query");
       return true;
     }
     const { path } = target;
@@ -87,12 +93,12 @@ export function collectResources(
       isSecretPath(basename(path)) ||
       path.split("/").some((part) => part.startsWith(".") || part === "node_modules")
     ) {
-      warn(assetWarning(href, "not a local visible PDF"));
+      warnLink(href, "not a local visible PDF");
       return true;
     }
     const source = resolve(folder, decodeURIComponent(lookup.split("#", 1)[0] ?? ""));
     if (!inside(folder, source)) {
-      warn(assetWarning(href, "target leaves the linking folder"));
+      warnLink(href, "target leaves the linking folder");
       return true;
     }
     const key = keyOf(path, source, folder);
@@ -194,5 +200,5 @@ export function collectResources(
       files.push({ path, role: "asset", oldPath: null, oldBlob: null, newBlob, flag: null });
     }
   }
-  return { link, append };
+  return { link, skipBaseLink, append };
 }

@@ -441,7 +441,16 @@ async function resolveWithWorker(
     if (shortcutAssets) {
       // source is the checked real path, so aliases use the target folder for assets.
       // readResolvedDoc/readDoc enforce the doc Git and published-folder rules here.
-      shortcutAssets.add(resolvedDoc, source, bytes, publishedFolders, format, imageReferences, takeResource);
+      shortcutAssets.add(
+        resolvedDoc,
+        source,
+        bytes,
+        publishedFolders,
+        format,
+        imageReferences,
+        takeResource,
+        resources.skipBaseLink,
+      );
       continue;
     }
     const assets = await collectAssets(
@@ -454,6 +463,7 @@ async function resolveWithWorker(
       format,
       imageReferences,
       takeResource,
+      resources.skipBaseLink,
     );
     resolvedDoc.assets = assets.map((asset) => posix.join(posix.dirname(file.path), asset.ref));
     let size = bytes.length;

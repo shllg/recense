@@ -21,7 +21,12 @@ export function serviceWorker(): Plugin {
           "/icons/icon-512.png",
           "/icons/apple-touch-icon.png",
           ...files
-            .filter((file) => file.fileName.startsWith("assets/") && shouldPrecacheAsset(file.fileName))
+            .filter(
+              ({ fileName }) =>
+                fileName.startsWith("assets/") &&
+                !/^assets\/pdf-frame-[\w-]+\.js$/.test(fileName) &&
+                shouldPrecacheAsset(fileName),
+            )
             .map((file) => `/${file.fileName}`),
         ];
         const hash = createHash("sha256");

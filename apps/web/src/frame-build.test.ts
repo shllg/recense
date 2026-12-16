@@ -84,9 +84,6 @@ test("built frame rejects diagram theme overrides without dynamic code generatio
     for (const path of emitted) expect(shell.includes(path), path).toBe(font.default);
   }
   expect(defaultFontAssets).toHaveLength(6);
-  expect(shell.filter((path) => path.startsWith("/assets/")).sort()).toEqual(
-    assets.filter((path) => !path.endsWith(".woff2") || defaultFontAssets.includes(path)).sort(),
-  );
   for (const path of ["/api/v1/devices", "/content/key/doc.html", "/other"])
     handlers.get("fetch")?.({
       request: { url: `https://hub.example.ts.net${path}`, method: "GET", mode: "navigate" },
@@ -205,6 +202,16 @@ test("built frame rejects diagram theme overrides without dynamic code generatio
   const pdfScript = /<script src="\/(assets\/pdf-frame-[\w-]+\.js)"><\/script>/.exec(pdfHtml)?.[1];
   const pdfAsset = result.output.find((file) => file.fileName === pdfScript);
   if (pdfAsset?.type !== "asset") throw new Error("Missing classic PDF frame script");
+  const pdfPath = `/${pdfAsset.fileName}`;
+  expect(shell).not.toContain(pdfPath);
+  expect(shell.filter((path) => path.startsWith("/assets/")).sort()).toEqual(
+    assets.filter((path) => path !== pdfPath && (!path.endsWith(".woff2") || defaultFontAssets.includes(path))).sort(),
+  );
+  handlers.get("fetch")?.({
+    request: { url: `https://hub.example.ts.net${pdfPath}`, method: "GET", mode: "no-cors" },
+    respondWith,
+  });
+  expect(respondWith).not.toHaveBeenCalled();
   expect(String(pdfAsset.source)).toMatch(/@licstart[\s\S]*Mozilla Foundation[\s\S]*@licend/);
   for (const file of result.output) {
     if (file.type === "chunk") expect(Object.keys(file.modules).some((id) => id.includes("/pdfjs-dist/"))).toBe(false);
@@ -218,6 +225,7 @@ test("built frame rejects diagram theme overrides without dynamic code generatio
   expect(script).toBeDefined();
   const asset = result.output.find((file) => file.fileName === script);
   if (asset?.type !== "asset") throw new Error("Missing classic frame script");
+  expect(shell).toContain(`/${asset.fileName}`);
   const code = String(asset.source);
   expect(code).toContain("This diagram is too large to draw.");
   expect(code).not.toMatch(/\bimport\s*\(/);

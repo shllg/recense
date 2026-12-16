@@ -68,7 +68,10 @@ function frame({ numPages = 1, pageWidth = 800, pageHeight = 1000, paneWidth = 1
     );
   const pane = root.querySelector<HTMLElement>("#viewport");
   if (!pane) throw new Error("Missing viewport");
-  Object.defineProperties(pane, { clientWidth: { value: paneWidth }, clientHeight: { value: paneHeight } });
+  Object.defineProperties(pane, {
+    clientWidth: { value: paneWidth, configurable: true },
+    clientHeight: { value: paneHeight },
+  });
   return { root, pane, post, observe, intersect, send, page, pdf };
 }
 
@@ -179,6 +182,44 @@ test("manual zoom out from a 50% Fit stops at 25%", async () => {
   expect(width()).toBe("200px");
   minus?.click();
   expect(width()).toBe("200px");
+});
+
+test("manual zoom out after widening the pane never enlarges the page", async () => {
+  let resize!: () => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const { root, pane, send } = frame({ paneWidth: 100, pageWidth: 800 });
+  send(new ArrayBuffer(16));
+  const width = () => root.querySelector<HTMLElement>("#bounds")?.style.width;
+  await waitFor(() => expect(width()).toBe("100px"));
+  root.querySelector<HTMLElement>("#plus")?.click();
+  expect(width()).toBe("125px");
+  Object.defineProperty(pane, "clientWidth", { value: 600 });
+  resize();
+  expect(width()).toBe("125px");
+  root.querySelector<HTMLElement>("#minus")?.click();
+  expect(width()).toBe("125px");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "-", ctrlKey: true }));
+  expect(width()).toBe("125px");
+  pane.dispatchEvent(Object.assign(new MouseEvent("wheel", { ctrlKey: true }), { deltaY: 10 }));
+  expect(width()).toBe("125px");
+  for (const [type, distance] of [
+    ["touchstart", 80],
+    ["touchmove", 40],
+  ] as const) {
+    const touches = [0, distance].map((clientX, identifier) => new Touch({ target: pane, identifier, clientX }));
+    pane.dispatchEvent(new TouchEvent(type, { touches, cancelable: true }));
+    expect(width()).toBe("125px");
+  }
+  pane.dispatchEvent(new Event("touchend"));
 });
 
 test("200 intersecting short pages keep the 24 nearest the view centre, including after scrolling", async () => {

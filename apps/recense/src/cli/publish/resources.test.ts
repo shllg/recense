@@ -114,7 +114,9 @@ test("collects parsed relative links from the writeup, Markdown and HTML", async
   expect(f.warnings.filter((line) => line.includes("html.pdf"))).toEqual([
     "recense: skipped html.pdf?v=2: an HTML link to a PDF cannot carry a query\n",
   ]);
-  expect(f.warnings.filter((line) => line.includes("outside.pdf"))).toHaveLength(2);
+  expect(f.warnings.filter((line) => line.includes("outside.pdf"))).toEqual([
+    "recense: skipped ../outside.pdf: target leaves the linking folder\n",
+  ]);
   for (const name of ["alias.pdf", "shared.pdf"])
     expect(f.warnings.some((line) => line.includes(name) && line.includes("leaves the linking folder"))).toBe(true);
   expect(result.request.files.filter((f) => f.role === "doc").every((d) => !d.assets?.length)).toBe(true);
@@ -125,6 +127,59 @@ test("collects parsed relative links from the writeup, Markdown and HTML", async
     "docs/html.pdf",
   ]);
 });
+test("HTML area and SVG links carry their PDFs", async () => {
+  const f = await setup();
+  for (const name of ["map.pdf", "svg.pdf", "drawing.pdf"]) await writeFile(join(f.source, name), classicPdf());
+  await writeFile(
+    join(f.source, "plan.html"),
+    '<map><area href="map.pdf#detail"></map><svg><a href="svg.pdf"/><a xlink:href="drawing.pdf"/></svg>',
+  );
+  const result = await f.publish({ ...f.manifest, files: [{ path: "plan.html", role: "doc" }] });
+  expect(
+    result.request.files
+      .filter((file) => file.role === "asset")
+      .map((file) => file.path)
+      .sort(),
+  ).toEqual(["drawing.pdf", "map.pdf", "svg.pdf"]);
+  expect(f.warnings).toEqual([]);
+});
+
+test("a base URL skips anchor PDFs and warns once per distinct PDF href on each publish", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "specs"));
+  for (const name of ["guide.pdf", "specs/guide.pdf"]) await writeFile(join(f.source, name), classicPdf());
+  await writeFile(
+    join(f.source, "plan.html"),
+    '<a href="guide.pdf"></a><area href="guide.pdf"><a href="page.html#guide.pdf"></a><base href="specs/">' +
+      '<svg><a xlink:href="guide.pdf?draft#p1"/><a href="guide.pdf#p2"/></svg>',
+  );
+  const { manifest, ...options } = await f.shortcut(["plan.html"]);
+  for (const publishOptions of [{}, options]) {
+    const result = await f.publish(manifest, publishOptions);
+    expect(result.request.files.map((file) => file.role)).toEqual(["doc"]);
+    expect(f.warnings.splice(0)).toEqual([
+      "recense: skipped guide.pdf: the HTML doc sets a base URL\n",
+      "recense: skipped guide.pdf?draft#p1: the HTML doc sets a base URL\n",
+      "recense: skipped guide.pdf#p2: the HTML doc sets a base URL\n",
+    ]);
+  }
+});
+
+test("ten repeated invalid PDF links and folder escapes produce one warning each", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "docs"));
+  await writeFile(
+    join(f.source, "docs/plan.html"),
+    '<a href="bad%zz.pdf"></a><a href="../outside.pdf"></a>'.repeat(10),
+  );
+  const result = await f.publish({ ...f.manifest, files: [{ path: "docs/plan.html", role: "doc" }] });
+  expect(result.request.files.map((file) => file.role)).toEqual(["doc"]);
+  expect(f.warnings).toEqual([
+    "recense: skipped bad%zz.pdf: not a local visible PDF\n",
+    "recense: skipped ../outside.pdf: target leaves the linking folder\n",
+  ]);
+});
+
 test("skips missing links and links leaving the allowed root", async () => {
   const f = await setup();
   await writeFile(join(f.dir, "outside.pdf"), classicPdf());
