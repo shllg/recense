@@ -1,6 +1,5 @@
-// The distribution ships declarations for its package entry only. The frame imports
-// these two explicit ESM builds to bundle both halves into one classic script.
-declare module "pdfjs-dist/build/pdf.mjs" {
+// The frame bundles the legacy API and worker together into one classic script.
+declare module "pdfjs-dist/legacy/build/pdf.mjs" {
   export { AnnotationMode } from "pdfjs-dist";
 
   type Options = import("pdfjs-dist/types/src/display/api").DocumentInitParameters;
@@ -11,6 +10,6 @@ declare module "pdfjs-dist/build/pdf.mjs" {
   ): import("pdfjs-dist").PDFDocumentLoadingTask;
 }
 
-declare module "pdfjs-dist/build/pdf.worker.mjs" {
+declare module "pdfjs-dist/legacy/build/pdf.worker.mjs" {
   export const WorkerMessageHandler: object;
 }

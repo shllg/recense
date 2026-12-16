@@ -14,7 +14,7 @@ function bundlePdfDecoders(): Plugin {
   return {
     name: "pdf-frame-image-decoders",
     transform(source, id) {
-      if (!id.endsWith("/pdfjs-dist/build/pdf.worker.mjs")) return;
+      if (!id.endsWith("/pdfjs-dist/legacy/build/pdf.worker.mjs")) return;
       const loader =
         /import\(\s*\/\*webpackIgnore: true\*\/\s*\/\*@vite-ignore\*\/\s*`\$\{WasmImage\.#wasmUrl\}\$\{this\._noWasmFilename\}`\)/;
       if (!loader.test(source)) throw new Error("Check the PDF worker's JavaScript image decoders.");
@@ -60,7 +60,7 @@ function classicFrame(name: "mermaid" | "pdf", globalName: string): Plugin {
       if (chunk?.type !== "chunk") throw new Error(`The ${entry} entry was not generated.`);
       let code = chunk.code;
       if (name === "pdf") {
-        const source = readFileSync(new URL("./node_modules/pdfjs-dist/build/pdf.mjs", import.meta.url), "utf8");
+        const source = readFileSync(new URL("./node_modules/pdfjs-dist/legacy/build/pdf.mjs", import.meta.url), "utf8");
         const notice = source.match(/^\/\*\*[\s\S]+?@licend[\s\S]+?\*\//)?.[0];
         if (!notice) throw new Error("Missing pdf.js licence notice.");
         const notices = [

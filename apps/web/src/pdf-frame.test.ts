@@ -5,8 +5,8 @@ import html from "../pdf-frame.html?raw";
 import { BundledPdfData, canvasSize, clampZoom, fitZoom, focusScroll, startPdfFrame } from "../pdf-frame.ts";
 
 const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
-vi.mock("pdfjs-dist/build/pdf.mjs", () => ({ getDocument, AnnotationMode: { ENABLE: 1 } }));
-vi.mock("pdfjs-dist/build/pdf.worker.mjs", () => ({ WorkerMessageHandler: {} }));
+vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({ getDocument, AnnotationMode: { ENABLE: 1 } }));
+vi.mock("pdfjs-dist/legacy/build/pdf.worker.mjs", () => ({ WorkerMessageHandler: {} }));
 
 test("fits, clamps and preserves the page coordinate under a moving pinch", () => {
   expect(fitZoom(100, 800)).toBe(0.125);

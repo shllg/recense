@@ -1,8 +1,8 @@
 import "./src/lib/browser-validation-boot.ts";
 import { type PdfFromFrame, PdfToFrame, pdfLinkUrl } from "@recense/contract";
 import type { PageViewport, PDFDocumentLoadingTask, PDFPageProxy, RenderTask } from "pdfjs-dist";
-import { AnnotationMode, getDocument } from "pdfjs-dist/build/pdf.mjs";
-import { WorkerMessageHandler } from "pdfjs-dist/build/pdf.worker.mjs";
+import { AnnotationMode, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.mjs";
 
 Object.assign(globalThis, { pdfjsWorker: { WorkerMessageHandler } });
 

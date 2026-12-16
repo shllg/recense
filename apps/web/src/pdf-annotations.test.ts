@@ -1,4 +1,4 @@
-import { getDocument } from "pdfjs-dist/build/pdf.mjs";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { addPdfLinks, BundledPdfData } from "../pdf-frame.ts";
 import { FixturePdf, hostilePdf } from "./test/pdf.ts";
