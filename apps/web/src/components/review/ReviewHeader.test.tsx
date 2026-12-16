@@ -992,6 +992,35 @@ test("a revision with files does not claim no code changes", () => {
   expect(screen.queryByText(/no code changes/)).toBeNull();
 });
 
+test.each([false, true])("phone counts a PDF as a doc and checks for a diff (has diff: %s)", (hasDiff) => {
+  const resource = { path: "spec.pdf", title: null, pages: 1, bytes: 42, url: `/api/v1/media/${"a".repeat(64)}` };
+  const doc: FileView = {
+    ...countedFile,
+    id: crypto.randomUUID(),
+    role: "doc",
+    path: "plan.md",
+    mediaType: "text/markdown",
+    topic: null,
+    status: null,
+    hasOld: false,
+    counts: undefined,
+  };
+  const asset: FileView = {
+    ...doc,
+    id: crypto.randomUUID(),
+    role: "asset",
+    path: resource.path,
+    mediaType: "application/pdf",
+  };
+  mount({
+    phone: true,
+    metadata: { ...review, branch: null },
+    loaded: { ...revision, resources: [resource], files: hasDiff ? [doc, asset, countedFile] : [doc, asset] },
+  });
+  if (hasDiff) expect(screen.queryByText(/no code changes/)).toBeNull();
+  else expect(screen.getByText("2 docs · no code changes")).toBeTruthy();
+});
+
 test("copied note preserves the original sentence", () => {
   const importedAt = "2026-03-01T12:00:00.000Z";
   mount({ metadata: { ...review, importedAt } });

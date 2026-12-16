@@ -60,8 +60,9 @@ export function collectResources(
     });
   }
   if (candidates.size > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
+  const warnedQueries = new Set<string>();
   let referenceBytes = 0;
-  function link(base: string, folder: string, boundaries: readonly PublishedFolder[], href: string) {
+  function link(base: string, folder: string, boundaries: readonly PublishedFolder[], href: string, html: boolean) {
     const lookup = withoutDocQuery(href);
     const target = resolveDocLink(base, lookup, { has: isPdfPath });
     if (!target) {
@@ -72,6 +73,13 @@ export function collectResources(
         return true;
       }
       return false;
+    }
+    if (html && lookup !== href) {
+      if (!warnedQueries.has(href)) {
+        warnedQueries.add(href);
+        warn(assetWarning(href, "an HTML link to a PDF cannot carry a query"));
+      }
+      return true;
     }
     const { path } = target;
     if (
@@ -108,7 +116,7 @@ export function collectResources(
     return true;
   }
   async function append(files: PublishFile[], add: (bytes: Buffer, read: () => Promise<Buffer>) => string) {
-    const accepted = new Map<string, string>();
+    const accepted = new Map<string, { actual: string; source: string }>();
     for (const { path, source, folders, roots: allowed, label, linkRoot } of candidates.values()) {
       const shown = escapeReference(path);
       const walked = folders.size > 0;
@@ -156,11 +164,12 @@ export function collectResources(
         if (pdfSignatureError(bytes)) throw new CliError("invalid PDF signature");
         if (options.folderRoots?.some((r) => inside(r, actual)) && holdsPrivateKey(bytes))
           throw new CliError("may hold a secret");
-        return bytes;
+        return { actual, bytes };
       };
+      let actual: string;
       let bytes: Buffer;
       try {
-        bytes = await read();
+        ({ actual, bytes } = await read());
       } catch (error) {
         if (error instanceof OversizedFile) {
           const size = error.size === undefined ? "" : ` is ${(error.size / 1048576).toFixed(1)} MiB`;
@@ -173,15 +182,16 @@ export function collectResources(
         continue;
       }
       const previous = accepted.get(path);
-      if (previous === source) continue;
+      if (previous?.actual === actual) continue;
       if (previous !== undefined)
         throw new CliError(
-          `conflicting PDF sources for ${shown}: ${escapeReference(previous)} and ${escapeReference(source)}`,
+          `conflicting PDF sources for ${shown}: ${escapeReference(previous.source)} and ${escapeReference(source)}`,
         );
-      accepted.set(path, source);
+      accepted.set(path, { actual, source });
       if (accepted.size > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
       if (files.length >= LIMITS.filesPerRevision) throw new CliError("too many files in the review");
-      files.push({ path, role: "asset", oldPath: null, oldBlob: null, newBlob: add(bytes, read), flag: null });
+      const newBlob = add(bytes, async () => (await read()).bytes);
+      files.push({ path, role: "asset", oldPath: null, oldBlob: null, newBlob, flag: null });
     }
   }
   return { link, append };

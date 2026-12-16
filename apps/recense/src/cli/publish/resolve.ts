@@ -296,7 +296,7 @@ async function resolveWithWorker(
       () => undefined,
     );
     if (refs?.kind !== "doc-images" || refs.capped) warn("recense: writeup PDF link discovery was incomplete\n");
-    if (refs?.kind === "doc-images") for (const href of refs.pdfLinks ?? []) resources.link("", root, [], href);
+    if (refs?.kind === "doc-images") for (const href of refs.pdfLinks ?? []) resources.link("", root, [], href, false);
   }
   for (const file of grouped.files) {
     if (file.role === "diff") {
@@ -423,7 +423,7 @@ async function resolveWithWorker(
     if (sourceView) continue;
     const format = html ? "html" : "markdown";
     let imageReferences: string[] = [];
-    const takeResource = (href: string) => resources.link(file.path, dirname(source), publishedFolders, href);
+    const takeResource = (href: string) => resources.link(file.path, dirname(source), publishedFolders, href, html);
     let pdfLinks: string[] = [];
     if (!html && (imageSyntax.test(bytes.toString()) || possiblePdf.test(bytes.toString()))) {
       const label = escapeReference(options.docArguments?.get(file.path) ?? file.path);

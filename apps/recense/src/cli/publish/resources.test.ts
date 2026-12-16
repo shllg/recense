@@ -92,7 +92,7 @@ test("collects parsed relative links from the writeup, Markdown and HTML", async
     await symlink(join(f.source, "outside.pdf"), join(f.source, "docs", name));
   await writeFile(
     join(f.source, "docs/plan.html"),
-    '<a href="html.pdf?v=2">spec</a><link href="linked.pdf"><a href="../outside.pdf">outside</a>',
+    '<a href="html.pdf?v=2">spec</a><link href="html.pdf?v=2"><link href="linked.pdf#part?x"><a href="../outside.pdf">outside</a>',
   );
   const result = await f.publish({
     ...f.manifest,
@@ -110,11 +110,20 @@ test("collects parsed relative links from the writeup, Markdown and HTML", async
       .filter((f) => f.role === "asset")
       .map((f) => f.path)
       .sort(),
-  ).toEqual(["docs/html.pdf", "docs/linked.pdf", "docs/md spec.pdf", "docs/shared.pdf", "writeup.pdf"]);
+  ).toEqual(["docs/linked.pdf", "docs/md spec.pdf", "docs/shared.pdf", "writeup.pdf"]);
+  expect(f.warnings.filter((line) => line.includes("html.pdf"))).toEqual([
+    "recense: skipped html.pdf?v=2: an HTML link to a PDF cannot carry a query\n",
+  ]);
   expect(f.warnings.filter((line) => line.includes("outside.pdf"))).toHaveLength(2);
   for (const name of ["alias.pdf", "shared.pdf"])
     expect(f.warnings.some((line) => line.includes(name) && line.includes("leaves the linking folder"))).toBe(true);
   expect(result.request.files.filter((f) => f.role === "doc").every((d) => !d.assets?.length)).toBe(true);
+
+  await writeFile(join(f.source, "docs/plan.md"), "[spec](html.pdf?v=2)");
+  const markdown = await f.publish({ ...f.manifest, files: [{ path: "docs/plan.md", role: "doc" }] });
+  expect(markdown.request.files.filter((file) => file.role === "asset").map((file) => file.path)).toEqual([
+    "docs/html.pdf",
+  ]);
 });
 test("skips missing links and links leaving the allowed root", async () => {
   const f = await setup();
@@ -153,6 +162,32 @@ test("a folder includes PDFs, skips oversized files, and a named PDF stays refus
     f.publish({ ...f.manifest, writeup: { ...f.manifest.writeup, overview: "[PDF](folder/large.pdf)" } }),
   ).rejects.toThrow(/large\.pdf.*25 MiB/);
 });
+
+test.each(["spec-v2.pdf", "other.pdf"])(
+  "resolves a declared resource and a link through a symlink to %s",
+  async (target) => {
+    const f = await setup();
+    const folder = join(f.source, "docs");
+    await mkdir(folder);
+    for (const name of ["spec-v2.pdf", "other.pdf"]) await writeFile(join(folder, name), classicPdf());
+    await symlink(target, join(folder, "spec.pdf"));
+    await writeFile(join(folder, "plan.md"), "[Spec](spec.pdf)");
+    const result = f.publish({
+      ...f.manifest,
+      resources: [{ path: "docs/spec.pdf", source: "docs/spec-v2.pdf" }],
+      files: [{ path: "docs/plan.md", role: "doc" }],
+    });
+    if (target === "spec-v2.pdf") {
+      const { request } = await result;
+      expect(request.files.filter((file) => file.role === "asset").map((file) => file.path)).toEqual(["docs/spec.pdf"]);
+      expect(f.warnings).toEqual([]);
+    } else {
+      await expect(result).rejects.toThrow(
+        `conflicting PDF sources for docs/spec.pdf: ${join(folder, "spec-v2.pdf")} and ${join(folder, "spec.pdf")}`,
+      );
+    }
+  },
+);
 
 test("two docs mapping different PDF sources to one review path refuse the publish", async () => {
   const f = await setup();

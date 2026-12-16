@@ -65,7 +65,7 @@ const contentBoundaries = new Set([
 function allowed(path: string): boolean {
   const name = posix.basename(path);
   if (name.startsWith(".git")) return false;
-  if (contentBoundaries.has(path) || /mermaid|pdf-frame|html-bridge|html-doc|sanitiz|frame-build/i.test(name)
+  if (contentBoundaries.has(path) || /mermaid|pdf|html-bridge|html-doc|sanitiz|frame-build/i.test(name)
       || /^sw[.-]/i.test(name)) return false;
   return path.startsWith("apps/web/public/") ||
     /^apps\/web\/src\/(components|routes|styles)\//.test(path) ||

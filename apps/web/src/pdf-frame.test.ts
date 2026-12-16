@@ -2,7 +2,7 @@ import { LIMITS } from "@recense/contract";
 import { waitFor } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import html from "../pdf-frame.html?raw";
-import { BundledPdfData, clampZoom, fitZoom, focusScroll, startPdfFrame } from "../pdf-frame.ts";
+import { BundledPdfData, canvasSize, clampZoom, fitZoom, focusScroll, startPdfFrame } from "../pdf-frame.ts";
 
 const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock("pdfjs-dist/build/pdf.mjs", () => ({ getDocument, AnnotationMode: { ENABLE: 1 } }));
@@ -11,14 +11,16 @@ vi.mock("pdfjs-dist/build/pdf.worker.mjs", () => ({ WorkerMessageHandler: {} }))
 test("fits, clamps and preserves the page coordinate under a moving pinch", () => {
   expect(fitZoom(100, 800)).toBe(0.125);
   expect(fitZoom(600, 800)).toBe(0.75);
-  expect(clampZoom(0.1)).toBe(0.25);
-  expect(clampZoom(6)).toBe(5);
+  expect(fitZoom(0, 800)).toBe(0.05);
+  expect(fitZoom(390, 100000)).toBe(0.05);
+  expect(clampZoom(0.1, 0.125)).toBe(0.125);
+  expect(clampZoom(6, 0.25)).toBe(5);
   // A point 300 units across the page, under a finger now at x=240 in the pane.
   expect(focusScroll(300, 2, 0, 240)).toBe(360);
   expect(focusScroll(300, 0.5, 120, 240)).toBe(30);
 });
 
-test("only parent bytes reach the static renderer and only nearby pages keep canvases and link overlays", async () => {
+function frame({ numPages = 1, pageWidth = 800, pageHeight = 1000, paneWidth = 100, paneHeight = 0 } = {}) {
   const root = new DOMParser().parseFromString(html, "text/html").body;
   const post = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
   onTestFinished(() => post.mockRestore());
@@ -36,7 +38,11 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
   );
   const appearance = { promise: Promise.resolve(), cancel: vi.fn() };
   const page = {
-    getViewport: () => ({ width: 800, height: 1000, convertToViewportPoint: (x: number, y: number) => [x, y] }),
+    getViewport: () => ({
+      width: pageWidth,
+      height: pageHeight,
+      convertToViewportPoint: (x: number, y: number) => [x, y],
+    }),
     render: vi.fn(() => appearance),
     getAnnotations: vi.fn(async () => [
       { subtype: "Link", url: "https://example.com/", rect: [1, 2, 10, 20] },
@@ -46,29 +52,34 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
     cleanup: vi.fn(),
   };
   const pdf = {
-    numPages: 40,
+    numPages,
     getPage: vi.fn(async () => page),
     getAttachments: vi.fn(),
     getJSActions: vi.fn(),
     getFieldObjects: vi.fn(),
     saveDocument: vi.fn(),
   };
-  getDocument.mockReturnValue({ promise: Promise.resolve(pdf), destroy: vi.fn() });
+  getDocument.mockClear().mockReturnValue({ promise: Promise.resolve(pdf), destroy: vi.fn() });
   const stop = startPdfFrame(root);
   onTestFinished(stop);
-  expect(post).toHaveBeenCalledWith({ type: "recense:pdf-ready" }, "*");
-  const data = new ArrayBuffer(16);
   const send = (buffer: unknown, source: Window | null = window.parent) =>
     window.dispatchEvent(
       new MessageEvent("message", { source, data: { type: "recense:pdf-open", data: buffer, theme: "dark" } }),
     );
+  const pane = root.querySelector<HTMLElement>("#viewport");
+  if (!pane) throw new Error("Missing viewport");
+  Object.defineProperties(pane, { clientWidth: { value: paneWidth }, clientHeight: { value: paneHeight } });
+  return { root, pane, post, observe, intersect, send, page, pdf };
+}
+
+test("only parent bytes reach the static renderer and only nearby pages keep canvases and link overlays", async () => {
+  const { root, post, observe, intersect, send, page, pdf } = frame({ numPages: 40 });
+  expect(post).toHaveBeenCalledWith({ type: "recense:pdf-ready" }, "*");
+  const data = new ArrayBuffer(16);
   send(data, null);
   send(new Uint8Array(2));
   send(new ArrayBuffer(LIMITS.assetBytes + 1));
   expect(getDocument).not.toHaveBeenCalled();
-  const pane = root.querySelector<HTMLElement>("#viewport");
-  if (!pane) throw new Error("Missing viewport");
-  Object.defineProperty(pane, "clientWidth", { value: 100 });
   send(data);
   // Separate task turns can see and interact with successive partial batches.
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -100,7 +111,7 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
     maxImageSize: 134_217_728,
   });
   expect(post).toHaveBeenCalledWith({ type: "recense:pdf-loaded", pages: pdf.numPages }, "*");
-  expect(root.querySelector<HTMLElement>("#bounds")?.style.width).toBe("200px");
+  expect(root.querySelector<HTMLElement>("#bounds")?.style.width).toBe("100px");
   root.querySelector<HTMLElement>("#fit")?.click();
   expect(root.querySelector<HTMLElement>("#bounds")?.style.width).toBe("100px");
   expect(root.querySelector("canvas")).toBeNull();
@@ -123,4 +134,93 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
   expect(page.cleanup).toHaveBeenCalledOnce();
   for (const method of [pdf.getAttachments, pdf.getJSActions, pdf.getFieldObjects, pdf.saveDocument])
     expect(method).not.toHaveBeenCalled();
+});
+
+test("manual zoom can return to a 12.5% Fit with every zoom control", async () => {
+  const { root, pane, send } = frame();
+  send(new ArrayBuffer(16));
+  const width = () => root.querySelector<HTMLElement>("#bounds")?.style.width;
+  await waitFor(() => expect(width()).toBe("100px"));
+  root.querySelector<HTMLElement>("#minus")?.click();
+  expect(width()).toBe("100px");
+  const key = new KeyboardEvent("keydown", { key: "-", ctrlKey: true, cancelable: true });
+  window.dispatchEvent(key);
+  expect(key.defaultPrevented).toBe(true);
+  expect(width()).toBe("100px");
+  const wheel = Object.assign(new MouseEvent("wheel", { ctrlKey: true, cancelable: true }), { deltaY: 10 });
+  pane.dispatchEvent(wheel);
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(width()).toBe("100px");
+  root.querySelector<HTMLElement>("#plus")?.click();
+  expect(width()).toBe("125px");
+  root.querySelector<HTMLElement>("#minus")?.click();
+  expect(width()).toBe("100px");
+  root.querySelector<HTMLElement>("#fit")?.click();
+  for (const [type, distance] of [
+    ["touchstart", 80],
+    ["touchmove", 75],
+  ] as const) {
+    const touches = [0, distance].map((clientX, identifier) => new Touch({ target: pane, identifier, clientX }));
+    const event = new TouchEvent(type, { touches, cancelable: true });
+    pane.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(width()).toBe("100px");
+  }
+  pane.dispatchEvent(new Event("touchend"));
+});
+
+test("manual zoom out from a 50% Fit stops at 25%", async () => {
+  const { root, send } = frame({ paneWidth: 400 });
+  send(new ArrayBuffer(16));
+  const width = () => root.querySelector<HTMLElement>("#bounds")?.style.width;
+  await waitFor(() => expect(width()).toBe("400px"));
+  const minus = root.querySelector<HTMLElement>("#minus");
+  for (let i = 0; i < 4; i++) minus?.click();
+  expect(width()).toBe("200px");
+  minus?.click();
+  expect(width()).toBe("200px");
+});
+
+test("200 intersecting short pages keep the 24 nearest the view centre, including after scrolling", async () => {
+  const { root, pane, observe, intersect, send } = frame({ numPages: 200, pageHeight: 8, paneHeight: 100 });
+  send(new ArrayBuffer(16));
+  await waitFor(() => expect(observe).toHaveBeenCalledTimes(200));
+  const pages = Array.from(root.querySelectorAll(".page"));
+  intersect(pages.map((target) => ({ target, isIntersecting: true })));
+  const drawn = () => pages.filter((page) => page.querySelector("canvas"));
+  // At 12.5% Fit, successive tops are 2px apart. The centre line starts at page index 25.
+  expect(drawn()).toEqual(pages.slice(13, 37));
+  pane.scrollTop = 200;
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => frames.push(fn));
+  pane.dispatchEvent(new Event("scroll"));
+  pane.dispatchEvent(new Event("scroll"));
+  expect(frames).toHaveLength(1);
+  frames[0]?.(0);
+  expect(drawn()).toEqual(pages.slice(113, 137));
+  expect(pages[25]?.childElementCount).toBe(0);
+});
+
+test("intersecting pages share a 33,554,432-pixel budget at each zoom", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const { root, send, intersect, observe } = frame({ numPages: 4, pageWidth: 2048, pageHeight: 2048, paneWidth: 4096 });
+  send(new ArrayBuffer(16));
+  await waitFor(() => expect(observe).toHaveBeenCalledTimes(4));
+  intersect(Array.from(root.querySelectorAll(".page"), (target) => ({ target, isIntersecting: true })));
+  const canvases = () => Array.from(root.querySelectorAll("canvas"));
+  const pixels = () => canvases().reduce((sum, canvas) => sum + canvas.width * canvas.height, 0);
+  expect(canvases()).toHaveLength(2);
+  expect(pixels()).toBe(33_554_432);
+  root.querySelector<HTMLElement>("#minus")?.click();
+  expect(canvases()).toHaveLength(3);
+  expect(pixels()).toBeLessThanOrEqual(33_554_432);
+  root.querySelector<HTMLElement>("#plus")?.click();
+  expect(canvases()).toHaveLength(2);
+  expect(pixels()).toBe(33_554_432);
+});
+
+test("canvas dimensions respect density, area and edge limits before rounding to pixels", () => {
+  expect(canvasSize({ width: 12.5, height: 4.75 }, 1, 3)).toEqual({ width: 25, height: 9 });
+  expect(canvasSize({ width: 10000, height: 10000 }, 1, 1)).toEqual({ width: 4096, height: 4096 });
+  expect(canvasSize({ width: 20000, height: 1 }, 1, 1)).toEqual({ width: 16384, height: 1 });
 });

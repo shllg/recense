@@ -23,9 +23,12 @@ export class BundledPdfData {
 }
 
 const MAX_CANVAS_PIXELS = 16_777_216;
+const MAX_DRAWN_PAGES = 24;
+const MAX_DRAWN_PIXELS = 2 * MAX_CANVAS_PIXELS;
+const MIN_FIT = 0.05;
 const GAP = 8;
-export const clampZoom = (value: number) => Math.min(5, Math.max(0.25, value));
-export const fitZoom = (width: number, pageWidth: number) => Math.max(Number.MIN_VALUE, Math.min(5, width / pageWidth));
+export const clampZoom = (value: number, floor: number) => Math.min(5, Math.max(floor, value));
+export const fitZoom = (width: number, pageWidth: number) => clampZoom(width / pageWidth, MIN_FIT);
 
 // Coordinates in the unscaled page stack stay fixed throughout a pinch, including
 // when the narrower stack is centered in the viewport.
@@ -97,16 +100,22 @@ function release(page: Page) {
   }
 }
 
-async function draw(page: Page, zoom: number) {
-  const { width, height } = page.viewport;
+type Size = { width: number; height: number };
+
+export function canvasSize({ width, height }: Size, zoom: number, pixelRatio: number): Size {
   const density = Math.min(
-    zoom * Math.min(devicePixelRatio || 1, 2),
+    zoom * Math.min(pixelRatio || 1, 2),
     Math.sqrt(MAX_CANVAS_PIXELS / (width * height)),
     16384 / Math.max(width, height),
   );
+  return { width: Math.max(1, Math.floor(width * density)), height: Math.max(1, Math.floor(height * density)) };
+}
+
+async function draw(page: Page, size: Size) {
+  const { width, height } = page.viewport;
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.floor(width * density));
-  canvas.height = Math.max(1, Math.floor(height * density));
+  canvas.width = size.width;
+  canvas.height = size.height;
   page.canvas = canvas;
   page.element.replaceChildren(canvas);
   try {
@@ -141,6 +150,8 @@ export function startPdfFrame(root: HTMLElement) {
   const { signal } = listeners;
   const pages: Page[] = [];
   const near = new Set<Page>();
+  const drawn = new Set<Page>();
+  let scrollFrame: number | undefined;
   let loading: PDFDocumentLoadingTask | undefined;
   let failed = false;
   let pageCount = 0;
@@ -154,7 +165,7 @@ export function startPdfFrame(root: HTMLElement) {
     if (failed || signal.aborted) return;
     failed = true;
     observer.disconnect();
-    for (const page of near) release(page);
+    releaseDrawn();
     near.clear();
     errorLine.textContent = reason === "invalid" ? "Could not open this PDF." : "Could not draw this PDF.";
     errorLine.hidden = false;
@@ -167,23 +178,47 @@ export function startPdfFrame(root: HTMLElement) {
       for (const entry of entries) {
         const page = pages[Number((entry.target as HTMLElement).dataset.index)];
         if (!page) continue;
-        if (entry.isIntersecting) {
-          near.add(page);
-          if (!page.canvas) void draw(page, scale).catch(() => fail("render"));
-        } else {
-          near.delete(page);
-          release(page);
-        }
+        if (entry.isIntersecting) near.add(page);
+        else near.delete(page);
       }
+      drawNearest();
     },
     { root: view, rootMargin: "200px 0px" },
   );
 
-  function redraw() {
-    for (const page of near) {
-      release(page);
-      void draw(page, scale).catch(() => fail("render"));
+  function drawNearest() {
+    const line = (view.scrollTop + view.clientHeight / 2) / scale;
+    const distance = (page: Page) => Math.max(page.top - line, line - (page.top + page.viewport.height), 0);
+    const picked = new Map<Page, Size>();
+    let pixels = 0;
+    for (const page of [...near].sort((a, b) => distance(a) - distance(b))) {
+      // During a pinch an existing canvas keeps its resolution until the gesture ends.
+      const size = page.canvas ?? canvasSize(page.viewport, scale, devicePixelRatio);
+      const cost = size.width * size.height;
+      if (picked.size && pixels + cost > MAX_DRAWN_PIXELS) break;
+      picked.set(page, size);
+      pixels += cost;
+      if (picked.size === MAX_DRAWN_PAGES) break;
     }
+    for (const page of drawn) {
+      if (picked.has(page)) continue;
+      release(page);
+      drawn.delete(page);
+    }
+    for (const [page, size] of picked) {
+      if (page.canvas) continue;
+      drawn.add(page);
+      void draw(page, size).catch(() => fail("render"));
+    }
+  }
+
+  function releaseDrawn() {
+    for (const page of drawn) release(page);
+    drawn.clear();
+  }
+  function redraw() {
+    releaseDrawn();
+    drawNearest();
   }
 
   function showPage() {
@@ -217,14 +252,26 @@ export function startPdfFrame(root: HTMLElement) {
     showPage();
   }
   const center = () => ({ x: view.clientWidth / 2, y: view.clientHeight / 2 });
+  const manualFloor = () => Math.min(0.25, fitZoom(view.clientWidth, width));
   function setZoom(next?: number, finger = center()) {
     if (!width) return;
     fitting = next === undefined;
     const before = scale;
-    zoom(next === undefined ? fitZoom(view.clientWidth, width) : clampZoom(next), finger);
+    zoom(next === undefined ? fitZoom(view.clientWidth, width) : clampZoom(next, manualFloor()), finger);
     if (before !== scale) redraw();
   }
-  view.addEventListener("scroll", showPage, { signal, passive: true });
+  view.addEventListener(
+    "scroll",
+    () => {
+      if (scrollFrame !== undefined) return;
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = undefined;
+        showPage();
+        drawNearest();
+      });
+    },
+    { signal, passive: true },
+  );
   const resize = new ResizeObserver(() => {
     if (fitting) setZoom();
   });
@@ -274,7 +321,7 @@ export function startPdfFrame(root: HTMLElement) {
     const distance = Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
     pinch ??= { distance, scale, point: contentPoint(finger) };
     fitting = false;
-    zoom(clampZoom((pinch.scale * distance) / pinch.distance), finger, pinch.point);
+    zoom(clampZoom((pinch.scale * distance) / pinch.distance, manualFloor()), finger, pinch.point);
   }
   function endPinch() {
     if (!pinch) return;
@@ -334,6 +381,7 @@ export function startPdfFrame(root: HTMLElement) {
           const before = scale;
           zoom(fitting ? fitZoom(view.clientWidth, width) : scale, { x: 0, y: 0 });
           if (before !== scale) redraw();
+          else drawNearest();
           if (n === 1) post({ type: "recense:pdf-loaded", pages: pageCount });
           // The in-frame worker resolves page reads in microtasks. Give input and paint a turn.
           if (n < pageCount) await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -359,7 +407,8 @@ export function startPdfFrame(root: HTMLElement) {
     listeners.abort();
     observer.disconnect();
     resize.disconnect();
-    for (const page of near) release(page);
+    if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
+    releaseDrawn();
     void loading?.destroy();
   };
 }

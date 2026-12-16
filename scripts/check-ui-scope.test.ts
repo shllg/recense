@@ -60,6 +60,14 @@ test("content validation, frames and their tests are outside the finisher scope"
   assert.deepEqual(outsideScope(paths), paths.sort());
 });
 
+test("PDF names in presentation, public assets and UI tests stay out of scope", () => {
+  const paths = [
+    "apps/web/src/components/reading/PdfViewer.tsx", "apps/web/src/components/reading/PDFFrame.tsx",
+    "apps/web/public/pdf-links.ts", "apps/web/src/pdf-viewer.test.ts",
+  ];
+  assert.deepEqual(outsideScope(paths), paths.sort());
+});
+
 function repository(t: TestContext, format = "sha1") {
   const temp = mkdtempSync(join(tmpdir(), "recense-ui-scope-"));
   t.after(() => rmSync(temp, { recursive: true, force: true }));

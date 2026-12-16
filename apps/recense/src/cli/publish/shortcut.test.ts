@@ -12,6 +12,7 @@ import { reviews, revisions } from "../../db/schema.ts";
 import { run } from "../../main.ts";
 import * as executors from "../../server/publish/executor.ts";
 import { workInThread } from "../../test/in-thread-worker.ts";
+import { classicPdf } from "../../test/pdf.ts";
 import { directFixture } from "../direct-test-support.ts";
 import { escapeReference } from "../escape.ts";
 import { provenTestServer } from "../test-support.ts";
@@ -93,6 +94,22 @@ test("path-form publishing sends the trimmed explicit project", async () => {
   const result = await f.publish("plan.md", "--project", "  Synthetic project  ");
   expect(result.code, result.stderr.join("")).toBe(0);
   expect(capture.requests[0]?.repo).toEqual({ key: projectKey("Synthetic project"), name: "Synthetic project" });
+});
+
+test("a folder publishes its PDF once and warns for a queried HTML link to it", async () => {
+  const f = await fixture();
+  await f.file("bundle/plan.html", '<a href="spec.pdf?v=2">Spec</a>');
+  await f.file("bundle/spec.pdf", classicPdf());
+  const result = await f.publish("bundle", "--json");
+  expect(result.code, result.stderr.join("")).toBe(0);
+  expect(result.stderr.filter((line) => line.includes("skipped"))).toEqual([
+    "recense: skipped spec.pdf?v=2: an HTML link to a PDF cannot carry a query\n",
+  ]);
+  const { reviewId } = PublishResponse.parse(JSON.parse(result.stdout.join("")));
+  const server = await f.reviewer();
+  const response = await server.request(`/reviews/${reviewId}/revisions/1`);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ resources: [{ path: "spec.pdf" }] });
 });
 
 test.each(["md", "html"])("failed %s title inference falls back and closes the worker", async (extension) => {

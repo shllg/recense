@@ -140,8 +140,9 @@ For a PDF resource, the server's publish worker reads the title and page count w
 inflation and nesting limits. The media route serves the original bytes as an attachment to the
 owner. The app transfers them to a sandboxed PDF viewer frame with an opaque origin.
 The frame draws nearby pages with a bundled pdf.js parser, worker code and compressed CMaps.
-Its CSP blocks network requests and workers. A clicked web or mail link goes back to the
-parent, which validates the URL and opens it in a new tab.
+Its CSP blocks fetch, XHR, sockets, workers and frames. It allows scripts only from the app's own
+origin. A clicked web or mail link goes back to the parent, which validates the URL and opens it in
+a new tab.
 
 ## Items
 
