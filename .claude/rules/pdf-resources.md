@@ -21,7 +21,11 @@ paths:
   - "apps/recense/src/server/import/**"
   - "apps/recense/src/server/media.ts"
   - "apps/recense/src/server/routes/media.ts"
+  - "apps/recense/src/server/content/bridge/dom.ts"
+  - "apps/recense/src/server/content/bridge/main.ts"
   - "apps/recense/src/cli/publish/resources.ts"
+  - "apps/recense/src/cli/publish/assets.ts"
+  - "apps/recense/src/cli/publish/shortcut-assets.ts"
   - "apps/recense/src/cli/publish/resolve.ts"
   - "apps/recense/src/cli/publish/shortcut.ts"
   - "apps/recense/src/cli/publish/shortcut-walk.ts"
@@ -41,9 +45,10 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
 - The CLI takes a PDF a Markdown or HTML doc links to only from inside that doc's folder, as it
   takes images; one the writeup links to from inside the repo or published root. Every asset
   guard applies (real path, Git, published folders, symlinks, secrets). An HTML doc's links are
-  the bridge's: `a` and `area` `href`, SVG `a` `href` or `xlink:href`. Not carried: a link with a
-  query, or any PDF link of an HTML doc with a `<base href>`, which the bridge resolves elsewhere.
-  Two names for one real file are one PDF.
+  the bridge's, read from a tree parsed as the frame parses it (scripting on, real namespaces,
+  open declarative shadow roots): `a` and `area` `href`, SVG `a` `href` or `xlink:href`. Not
+  carried: a link with a query, or any PDF link of an HTML doc with a `<base href>`, which the
+  bridge may resolve elsewhere. Two names for one real file are one PDF.
 - The server reads only a title and a page count, with its own bounded reader in the publish
   worker: every byte it scans counts against a work budget, and inflation, sections,
   object-stream reads and depth are capped; any limit ends with `null`s, never a throw. It never
@@ -56,17 +61,17 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
   doc or resource of the same revision.
 - The viewer is one frame for the open PDF, from `/pdf-frame.html`, `sandbox="allow-scripts"`
   without `allow-same-origin`, built like the Mermaid frame: one classic script with a bundled,
-  pinned pdf.js legacy build (its polyfills cover the app's browser floor), its worker and its
-  CMaps, run in the frame (no `Worker`, no WebAssembly, no network). The service worker never
-  precaches that script. Its CSP is `sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src
-  'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'`, with
-  `X-Frame-Options: SAMEORIGIN` on that path only.
+  pinned pdf.js legacy build, its worker and its CMaps, run in the frame (no `Worker`, no
+  WebAssembly, no network). Its polyfills and the frame's own cover the app's browser floor. The
+  service worker never precaches that script. Its CSP is `sandbox allow-scripts; default-src
+  'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'none';
+  frame-src 'none'`, with `X-Frame-Options: SAMEORIGIN` on that path only.
 - The frame takes messages only from its parent, and bytes only as an `ArrayBuffer` within the
   limit. It never enables XFA, scripting, forms or the annotation layer, never reads
   attachments, JavaScript actions or form fields, and never saves or prints.
 - The frame keeps at most `MAX_DRAWN_PAGES` pages and `MAX_DRAWN_PIXELS` canvas pixels drawn,
-  nearest the view first. Fit never goes below `MIN_FIT`; manual zoom never below the smaller
-  of 25% and Fit.
+  nearest the view first. Fit never goes below `MIN_FIT`. A zoom-out step or pinch stops at the
+  smallest of 25%, Fit and the zoom it is at, so it never enlarges the page.
 - A link inside a PDF: only an `http:`, `https:` or `mailto:` URL, on a click, goes to the parent
   as `recense:pdf-link`. The parent parses it with the contract and opens it with
   `noopener,noreferrer` in a new tab; anything else does nothing. The frame never navigates.
