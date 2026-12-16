@@ -7,9 +7,15 @@ paths:
   - "packages/contract/src/frame-pdf.ts"
   - "apps/recense/src/server/http/headers.ts"
   - "apps/recense/src/server/publish/pdf-info.ts"
+  - "apps/recense/src/server/publish/media.ts"
+  - "apps/recense/src/server/publish/work.ts"
+  - "apps/recense/src/server/import/**"
   - "apps/recense/src/server/media.ts"
   - "apps/recense/src/server/routes/media.ts"
   - "apps/recense/src/cli/publish/resources.ts"
+  - "apps/recense/src/cli/publish/resolve.ts"
+  - "apps/recense/src/cli/publish/shortcut.ts"
+  - "apps/recense/src/cli/publish/shortcut-walk.ts"
   - "apps/recense/src/cli/publish/destination.ts"
   - "apps/recense/src/cli/attach/**"
 ---
@@ -25,7 +31,8 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
   first 1024 bytes hold `%PDF-`. Publish and import check that; a PDF is never a parented asset.
 - The CLI takes a PDF a Markdown or HTML doc links to only from inside that doc's folder, as it
   takes images; one the writeup links to from inside the repo or published root. Every asset
-  guard applies (real path, Git, published folders, symlinks, secrets).
+  guard applies (real path, Git, published folders, symlinks, secrets). An HTML doc's link with
+  a query is not carried: the bridge refuses queries. Two names for one real file are one PDF.
 - The server reads only a title and a page count, with its own bounded reader in the publish
   worker: every byte it scans counts against a work budget, and inflation, sections,
   object-stream reads and depth are capped; any limit ends with `null`s, never a throw. It never
@@ -45,6 +52,9 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
 - The frame takes messages only from its parent, and bytes only as an `ArrayBuffer` within the
   limit. It never enables XFA, scripting, forms or the annotation layer, never reads
   attachments, JavaScript actions or form fields, and never saves or prints.
+- The frame keeps at most `MAX_DRAWN_PAGES` pages and `MAX_DRAWN_PIXELS` canvas pixels drawn,
+  nearest the view first. Fit never goes below `MIN_FIT`; manual zoom never below the smaller
+  of 25% and Fit.
 - A link inside a PDF: only an `http:`, `https:` or `mailto:` URL, on a click, goes to the parent
   as `recense:pdf-link`. The parent parses it with the contract and opens it with
   `noopener,noreferrer` in a new tab; anything else does nothing. The frame never navigates.
