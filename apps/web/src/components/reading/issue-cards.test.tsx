@@ -315,6 +315,22 @@ test("only an anchor in a block with the exact href gets a card", () => {
   }
 });
 
+test("an issue anchor keeps its card attributes across rerenders and loses them on unmount", () => {
+  const view = render(<Fixture />);
+  const issue = screen.getByRole("link", { name: "#5" });
+  expect(issue.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(issue.getAttribute("aria-expanded")).toBe("false");
+  const changes = new MutationObserver(() => {});
+  changes.observe(issue, { attributes: true, attributeOldValue: true });
+  view.rerender(<Fixture title="Updated title" />);
+  expect(screen.getByRole("link", { name: "#5" })).toBe(issue);
+  expect(changes.takeRecords()).toHaveLength(0);
+  changes.disconnect();
+  view.unmount();
+  expect(issue.hasAttribute("aria-haspopup")).toBe(false);
+  expect(issue.hasAttribute("aria-expanded")).toBe(false);
+});
+
 test("a title with markup and control characters shows as plain text", () => {
   vi.useFakeTimers();
   const title = "<img src=x onerror=alert(1)><b>Fix</b> \u0007 bell";
