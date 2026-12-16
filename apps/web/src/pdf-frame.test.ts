@@ -222,6 +222,29 @@ test("manual zoom out after widening the pane never enlarges the page", async ()
   pane.dispatchEvent(new Event("touchend"));
 });
 
+test("pinching in after the pane widens mid-gesture never enlarges the page", async () => {
+  const { root, pane, send } = frame({ paneWidth: 100, pageWidth: 800 });
+  const width = () => root.querySelector<HTMLElement>("#bounds")?.style.width;
+  const touch = (type: string, distance: number) => {
+    const touches = [0, distance].map((clientX, identifier) => new Touch({ target: pane, identifier, clientX }));
+    pane.dispatchEvent(new TouchEvent(type, { touches, cancelable: true }));
+  };
+  send(new ArrayBuffer(16));
+  await waitFor(() => expect(width()).toBe("100px"));
+  touch("touchstart", 40);
+  touch("touchmove", 80);
+  expect(width()).toBe("200px");
+  pane.dispatchEvent(new Event("touchend"));
+
+  touch("touchstart", 80);
+  touch("touchmove", 40);
+  expect(width()).toBe("100px");
+  Object.defineProperty(pane, "clientWidth", { value: 600 });
+  touch("touchmove", 20);
+  expect(width()).toBe("100px");
+  pane.dispatchEvent(new Event("touchend"));
+});
+
 test("200 intersecting short pages keep the 24 nearest the view centre, including after scrolling", async () => {
   const { root, pane, observe, intersect, send } = frame({ numPages: 200, pageHeight: 8, paneHeight: 100 });
   send(new ArrayBuffer(16));

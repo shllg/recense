@@ -32,6 +32,17 @@ interface Candidate {
   roots: string[];
 }
 
+function isRelativePdfLink(href: string) {
+  if (href.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return false;
+  const path = href.split(/[?#]/, 1)[0] ?? "";
+  if (isPdfPath(path)) return true;
+  try {
+    return isPdfPath(decodeURIComponent(path));
+  } catch {
+    return false;
+  }
+}
+
 export function collectResources(
   manifest: PublishManifest,
   root: string,
@@ -68,20 +79,18 @@ export function collectResources(
     warn(line);
   }
   function skipBaseLink(href: string) {
-    if (isPdfPath(href.split(/[?#]/, 1)[0] ?? "")) warnLink(href, "the HTML doc sets a base URL");
+    if (!isRelativePdfLink(href)) return false;
+    warnLink(href, "the HTML doc sets a base URL");
+    return true;
   }
   let referenceBytes = 0;
   function link(base: string, folder: string, boundaries: readonly PublishedFolder[], href: string, html: boolean) {
+    if (!isRelativePdfLink(href)) return false;
     const lookup = withoutDocQuery(href);
     const target = resolveDocLink(base, lookup, { has: isPdfPath });
     if (!target) {
-      // Ignore external URLs. A relative PDF link can also fail the traversal or encoding rules.
-      const rawPath = href.split(/[?#]/, 1)[0] ?? "";
-      if (!href.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(href) && isPdfPath(rawPath)) {
-        warnLink(href, "not a local visible PDF");
-        return true;
-      }
-      return false;
+      warnLink(href, "not a local visible PDF");
+      return true;
     }
     if (html && lookup !== href) {
       warnLink(href, "an HTML link to a PDF cannot carry a query");

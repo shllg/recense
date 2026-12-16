@@ -165,6 +165,25 @@ test("a base URL skips anchor PDFs and warns once per distinct PDF href on each 
   }
 });
 
+test("a base URL skips only relative PDF links, including encoded extensions and asset tags", async () => {
+  const f = await setup();
+  for (const name of ["guide.pdf", "linked.pdf"]) await writeFile(join(f.source, name), classicPdf());
+  await writeFile(
+    join(f.source, "plan.html"),
+    `<base href="specs/"><a href="https://x.test/a.pdf"></a><a href="/a.pdf"></a>
+     <a href="guide%2epdf"></a><a href="invalid%zz%2epdf"></a><link href="linked.pdf">`,
+  );
+  const { manifest, ...options } = await f.shortcut(["plan.html"]);
+  for (const publishOptions of [{}, options]) {
+    const result = await f.publish(manifest, publishOptions);
+    expect(result.request.files.map((file) => file.path)).toEqual(["plan.html"]);
+    expect(f.warnings.splice(0)).toEqual([
+      "recense: skipped guide%2epdf: the HTML doc sets a base URL\n",
+      "recense: skipped linked.pdf: the HTML doc sets a base URL\n",
+    ]);
+  }
+});
+
 test("ten repeated invalid PDF links and folder escapes produce one warning each", async () => {
   const f = await setup();
   await mkdir(join(f.source, "docs"));

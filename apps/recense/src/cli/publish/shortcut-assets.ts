@@ -84,7 +84,7 @@ export class ShortcutAssets {
     format: AssetFormat = "html",
     imageReferences: readonly string[] = [],
     takeResource?: (href: string) => boolean,
-    skipBaseLink?: (href: string) => void,
+    skipBaseLink?: (href: string) => boolean,
   ) {
     const entry: DocAssets = {
       format,

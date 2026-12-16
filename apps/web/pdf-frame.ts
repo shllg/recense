@@ -1,4 +1,5 @@
 import "./src/lib/browser-validation-boot.ts";
+import "./src/pdf-polyfills.ts";
 import { type PdfFromFrame, PdfToFrame, pdfLinkUrl } from "@recense/contract";
 import type { PageViewport, PDFDocumentLoadingTask, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { AnnotationMode, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -321,7 +322,11 @@ export function startPdfFrame(root: HTMLElement) {
     const distance = Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
     pinch ??= { distance, scale, point: contentPoint(finger) };
     fitting = false;
-    zoom(clampZoom((pinch.scale * distance) / pinch.distance, manualFloor(pinch.scale)), finger, pinch.point);
+    zoom(
+      clampZoom((pinch.scale * distance) / pinch.distance, Math.min(manualFloor(pinch.scale), scale)),
+      finger,
+      pinch.point,
+    );
   }
   function endPinch() {
     if (!pinch) return;

@@ -50,7 +50,7 @@ export function* assetCandidates(
   imageReferences: readonly string[] = [],
   walkedSecretPaths?: WalkedSecretPaths,
   takeResource?: (href: string) => boolean,
-  skipBaseLink?: (href: string) => void,
+  skipBaseLink?: (href: string) => boolean,
 ) {
   const seen = new Set<string>();
   const references = format === "html" ? htmlAssetReferences(content, takeResource, skipBaseLink) : imageReferences;
@@ -114,7 +114,7 @@ export async function collectAssets(
   format: AssetFormat = "html",
   imageReferences: readonly string[] = [],
   takeResource?: (href: string) => boolean,
-  skipBaseLink?: (href: string) => void,
+  skipBaseLink?: (href: string) => boolean,
 ): Promise<{ ref: string; file: string }[]> {
   const file = await realpath(docFile);
   checkPublishedFolders(file, publishedFolders);
