@@ -58,7 +58,7 @@ const emptyChoices = {
   ...nameChoices("project", []),
 };
 
-test("nested branch and project filters retain their chip keys when neither name nor twin is on the page", () => {
+test("nested branch and project filters retain their chip keys when the page omits the names", () => {
   const branch = "m\u0430in";
   const project = "Par\u200bcel";
   const branchFilter: ItemQueryNode = { field: "branch", op: "is", values: [branch] };
@@ -79,14 +79,25 @@ test("nested branch and project filters retain their chip keys when neither name
   expect(filterValues(projectFilter, choices)).toEqual([{ value: project, key: projectKey }]);
 });
 
-test("a plain name stays unkeyed when its look-alike is on the page", () => {
-  const variant = "m\u0430in";
-  const choices = { ...emptyChoices, ...nameChoices("branch", ["main", variant]) };
-  expect(choices.branch).toEqual([
-    { id: "main", name: "main" },
-    { id: variant, name: variant, key: nameDigest(variant).slice(0, 7) },
+test.each([
+  ["branch", "main", "m\u0430in"],
+  ["project", "Parcel", "Par\u200bcel"],
+] as const)("only the non-ASCII %s has a key in choices and chip text", (field, plain, variant) => {
+  const names = [plain, variant];
+  const choices = {
+    ...emptyChoices,
+    ...(field === "branch" ? nameChoices("branch", names) : nameChoices("project", names)),
+  };
+  const key = nameDigest(variant).slice(0, 7);
+  expect(choices[field]).toEqual([
+    { id: plain, name: plain },
+    { id: variant, name: variant, key },
   ]);
-  expect(filterValues({ field: "branch", op: "is", values: ["main"] }, choices)).toEqual([{ value: "main" }]);
+  expect(filterValues({ field, op: "is", values: names }, choices)).toEqual([
+    { value: plain },
+    " or ",
+    { value: variant, key },
+  ]);
 });
 
 test("the branch picker keys search results together with page choices and missing selections", () => {

@@ -613,9 +613,14 @@ test.each([
   expect((plainOption.closest("label") ?? plainOption).textContent).toBe(plain);
   const option = screen.getByRole(role, { name: label });
   expectIsolatedKey(option.closest("label") ?? option, variant, key);
+  fireEvent.click(plainOption);
+  if (field === "Branch") fireEvent.click(button("Apply"));
+  const both = await screen.findByRole("button", { name: `${field} is ${label} or ${plain}` });
+  expectIsolatedKey(both, variant, key);
+  expect(both.textContent).toBe(`${field} is ${label} or ${plain}`);
 });
 
-test("visually distinct branch names appear on their own in the picker and chip", async () => {
+test("plain ASCII branch names appear on their own in the picker and chip", async () => {
   branches = ["main", "release"];
   mount("/items");
   await findRow(1);
@@ -2351,9 +2356,8 @@ test("duplicating a saved view uses the repository keys for the stored filters",
   for (const key of keys) expectIsolatedKey(dialog, "a removed repository", key);
 });
 
-test("duplicating a view from Settings keys a selected project with a look-alike candidate", async () => {
-  const project = "Fix-Ilya";
-  projects = ["Fix-llya"];
+test("duplicating a view from Settings shows the key for a selected non-ASCII project", async () => {
+  const project = "Caf\u00e9";
   const where = { field: "project" as const, op: "is" as const, values: [project] };
   views.push({ ...evening, definition: { ...allItems, where } });
   mount("/settings#views");
