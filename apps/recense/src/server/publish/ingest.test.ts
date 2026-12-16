@@ -195,23 +195,41 @@ test("publish reports a missed quote from revision 2 and omits the notice after 
   expect(corrected).not.toHaveProperty("unmatchedQuotes");
 });
 
-test("revision news matches only the named rendered Markdown doc and keeps misses silent", async () => {
-  await publish(input());
+test("publish reports doc and thread misses in manifest order from revision 2", async () => {
   const body = input();
   const markdown = "Water daily.\n\nSpace the seeds.";
   const newBlob = await blobs.put(f.ownerId, Buffer.from(markdown), "text/markdown");
   const file = { path: "first.md", role: "doc" as const, newBlob, oldBlob: null, oldPath: null, flag: null };
-  body.files = [file, { ...file, path: "second.md" }, { ...file, path: "source.md", view: "source" }];
+  const html = await blobs.put(f.ownerId, Buffer.from("<p>Water daily.</p>"), "text/html");
+  body.files = [
+    file,
+    { ...file, path: "second.md" },
+    { ...file, path: "source.md", view: "source" },
+    { ...file, path: "page.html", newBlob: html },
+  ];
+  const thread = randomUUID();
   body.writeup.newInRevision = [
-    { text: "<!-- dropped -->" },
+    { text: "<!-- dropped -->", doc: file.path, quote: "Missing" },
     { text: "Revised the first doc.", doc: file.path, quote: "Water daily" },
     { text: "Revised the second doc.", doc: "second.md", quote: "**Space** the seeds" },
     { text: "Revised another paragraph.", doc: file.path, quote: "Hello", section: "overview" },
+    { text: "Answered the question.", thread, section: "tldr" },
     { text: "Updated the source.", doc: "source.md", quote: "Space the seeds" },
+    { text: "Revised the page.", doc: "page.html", quote: "Water daily" },
+    { text: "Updated the summary.", quote: "Missing" },
   ];
+  const first = await publish(body);
+  expect(first.revision).toBe(1);
+  expect(first).not.toHaveProperty("missedTargets");
   const response = await publish(body);
   expect(response.revision).toBe(2);
-  expect(response).not.toHaveProperty("unmatchedQuotes");
+  expect(response.missedTargets).toEqual([
+    { index: 3, target: "doc", jump: "section" },
+    { index: 4, target: "thread", jump: "section" },
+    { index: 5, target: "doc", jump: "none" },
+    { index: 6, target: "doc", jump: "none" },
+  ]);
+  expect(response.unmatchedQuotes).toEqual([{ index: 7, jump: "none" }]);
   const row = await f.db.read((q) =>
     q
       .select({ blob: writeups.renderedBlob })
@@ -228,8 +246,64 @@ test("revision news matches only the named rendered Markdown doc and keeps misse
     { blockIds: [expect.any(String)], blockId: (await renderDoc(markdown, file.path))[0]?.id },
     { blockIds: [expect.any(String)], blockId: (await renderDoc(markdown, "second.md"))[1]?.id },
     { blockIds: [expect.any(String)], section: "overview" },
+    { blockIds: [expect.any(String)], thread, section: "tldr" },
+    { blockIds: [expect.any(String)] },
+    { blockIds: [expect.any(String)] },
     { blockIds: [expect.any(String)] },
   ]);
+});
+
+test.each(["doc timeout", "doc over budget", "patch timeout"])(
+  "doc misses follow rendered matches on %s",
+  async (failure) => {
+    await publish(input());
+    const body = input();
+    const newBlob = await blobs.put(f.ownerId, Buffer.from("Water daily."), "text/markdown");
+    body.files = [{ path: "plan.md", role: "doc", newBlob, oldBlob: null, oldPath: null, flag: null }];
+    body.writeup.newInRevision = [{ text: "Revised the plan.", doc: "plan.md", quote: "Water daily" }];
+    const executor: Executor = async (work) => {
+      if (failure === "doc timeout" && work.kind === "doc") throw new WorkTimeout();
+      if (failure === "patch timeout" && work.kind === "news-patch") throw new WorkTimeout();
+      const result = await executeWork(work);
+      if (failure === "doc over budget" && result.kind === "doc") return { ...result, count: LIMITS.blocksPerRevision };
+      return result;
+    };
+    const response = await publish(body, f.instanceId, f.ownerId, executor);
+    if (failure === "patch timeout") expect(response).not.toHaveProperty("missedTargets");
+    else expect(response.missedTargets).toEqual([{ index: 0, target: "doc", jump: "none" }]);
+  },
+);
+
+test("a thread created during rendering matches on retry and still matches after resolution", async () => {
+  const body = input();
+  const first = await publish(body);
+  const revision = await f.db.read((q) => q.select().from(revisions).where(eq(revisions.ownerId, f.ownerId)).get());
+  if (!revision) throw new Error("Missing revision");
+  const thread = randomUUID();
+  body.writeup.newInRevision = [{ text: "Answered the question.", thread }];
+  const executor: Executor = async (work) => {
+    if (work.kind === "writeup")
+      await f.db.query((q) =>
+        q.insert(threads).values({
+          id: thread,
+          ownerId: f.ownerId,
+          reviewId: first.reviewId,
+          createdRevisionId: revision.id,
+          target: { kind: "review" },
+        }),
+      );
+    return executeWork(work);
+  };
+  const retried = await publish(body, f.instanceId, f.ownerId, executor);
+  expect(retried.revision).toBe(2);
+  expect(retried).not.toHaveProperty("missedTargets");
+  await f.db.query((q) =>
+    q
+      .update(threads)
+      .set({ state: "resolved" })
+      .where(and(eq(threads.ownerId, f.ownerId), eq(threads.id, thread))),
+  );
+  expect(await publish(body)).not.toHaveProperty("missedTargets");
 });
 
 test.each(["a", OTHER_TOPIC.slug, undefined])("diff topic %s gives only a ranked topic a jump", async (topic) => {

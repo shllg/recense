@@ -2,6 +2,7 @@ import {
   BlockId,
   type GlossaryTerm,
   LIMITS,
+  type NewsJump,
   normalizeGlossaryForm,
   parseChartSource,
   type UnmatchedQuote,
@@ -47,6 +48,8 @@ export type RenderEffects = {
   unlistedMedia?: Set<string>;
   /** Request index of each rendered newInRevision entry. */
   newsIndexes?: number[];
+  /** Fallback jump for each rendered entry, in the same order as newsIndexes. */
+  newsJumps?: NewsJump[];
   /** Missed writeup quotes and their fallback jumps, in writeup.newInRevision order. */
   unmatchedQuotes?: UnmatchedQuote[];
   /** The terms of a doc's own glossary, in marking order; set only when the doc declares one. */

@@ -25,14 +25,37 @@ const commit = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 /** What a revision was published against: a commit, `worktree` (uncommitted state) or nothing. */
 const revisionHead = z.union([commit, z.literal("worktree")]).nullable();
 
+export const NewsJump = z.enum(["topic", "files", "section", "none"]);
+export type NewsJump = z.infer<typeof NewsJump>;
+
 export const UnmatchedQuote = z.object({
   index: z
     .int()
     .min(0)
     .max(LIMITS.newInRevisionItems - 1),
-  jump: z.enum(["topic", "files", "section", "none"]),
+  jump: NewsJump,
 });
 export type UnmatchedQuote = z.infer<typeof UnmatchedQuote>;
+
+export const MissedTarget = z.object({
+  index: UnmatchedQuote.shape.index,
+  target: z.enum(["doc", "thread"]),
+  jump: NewsJump,
+});
+export type MissedTarget = z.infer<typeof MissedTarget>;
+
+function newsNotices<T extends z.ZodType<{ index: number }>>(entry: T) {
+  return z
+    .array(entry)
+    .min(1)
+    .max(LIMITS.newInRevisionItems)
+    .refine(
+      (entries) => entries.every(({ index }, i) => index > (entries[i - 1]?.index ?? -1)),
+      "indexes must strictly increase",
+    )
+    .optional()
+    .catch(undefined);
+}
 
 export const PublishResponse = z
   .object({
@@ -47,19 +70,12 @@ export const PublishResponse = z
       .max(LIMITS.filesPerRevision)
       .optional(),
     /** Fallback jumps for missed quotes from revision 2, in request writeup.newInRevision order. */
-    unmatchedQuotes: z
-      .array(UnmatchedQuote)
-      .min(1)
-      .max(LIMITS.newInRevisionItems)
-      .refine(
-        (entries) => entries.every(({ index }, i) => index > (entries[i - 1]?.index ?? -1)),
-        "indexes must strictly increase",
-      )
-      .optional()
-      .catch(undefined),
+    unmatchedQuotes: newsNotices(UnmatchedQuote),
+    missedTargets: newsNotices(MissedTarget),
   })
   .overwrite((response) => {
     if (response.unmatchedQuotes === undefined) delete response.unmatchedQuotes;
+    if (response.missedTargets === undefined) delete response.missedTargets;
     return response;
   });
 export type PublishResponse = z.infer<typeof PublishResponse>;

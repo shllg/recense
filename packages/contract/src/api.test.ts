@@ -293,6 +293,36 @@ test("publish keeps valid unmatched quotes and ignores an invalid notice list", 
     expect(PublishResponse.parse({ ...response, unmatchedQuotes })).toStrictEqual(response);
 });
 
+test("publish keeps valid missed targets and ignores an invalid list independently of writeup quotes", () => {
+  const response = {
+    reviewId: "11111111-1111-4111-8111-111111111111",
+    revision: 2,
+    url: "http://127.0.0.1:3636",
+    placed: 0,
+    unplaced: 0,
+    unrendered: [],
+    unmatchedQuotes: [{ index: 1, jump: "topic" }],
+  };
+  const doc = { index: 0, target: "doc", jump: "section" };
+  const thread = { index: 11, target: "thread", jump: "none" };
+  const maximum = Array.from({ length: LIMITS.newInRevisionItems }, (_, index) => ({ ...doc, index }));
+  expect(PublishResponse.parse(response)).not.toHaveProperty("missedTargets");
+  for (const missedTargets of [[doc], [doc, thread], maximum])
+    expect(PublishResponse.parse({ ...response, missedTargets }).missedTargets).toEqual(missedTargets);
+  for (const missedTargets of [
+    [],
+    [doc, { ...thread, target: "file" }],
+    [doc, { ...thread, jump: "block" }],
+    [thread, doc],
+    [doc, { ...thread, index: doc.index }],
+    [...maximum, { ...thread, index: 12 }],
+    [{ ...doc, index: -1 }],
+    [{ ...thread, index: 12 }],
+    [{ ...doc, index: 1.5 }],
+  ])
+    expect(PublishResponse.parse({ ...response, missedTargets })).toStrictEqual(response);
+});
+
 test("builds a revision download path with an encoded review id", () => {
   expect(reviewDownloadPath("review/id ?", 3)).toBe("/api/v1/reviews/review%2Fid%20%3F/revisions/3/download");
 });

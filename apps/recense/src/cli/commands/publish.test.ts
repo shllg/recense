@@ -442,13 +442,17 @@ test("publish stdout is exactly one JSON line and unchanged docs upload nothing 
         tldr: "short",
         decisions: null,
         topics: {},
-        newInRevision: [{ text: "Updated the plan.", quote: "**missing**" }],
+        newInRevision: [
+          { text: "Updated the plan.", quote: "**missing**" },
+          { text: "Rewrote the rollout.", doc: "plan.md", quote: "two phases" },
+          { text: "Answered the retry question.", thread: "3f2b8c1e-6a7d-4e1f-9b0c-2d5e8a7f4c19", section: "tldr" },
+        ],
       },
     };
     const path = join(dir, "manifest.json");
     await writeFile(path, JSON.stringify(input));
     await writeFile(join(docs, "plan.md"), "# Plan");
-    const proof = provenTestServer(state);
+    const proof = provenTestServer(state, ["news-targets"]);
     const blobs = new Set<string>();
     const reviewId = randomUUID();
     let revision = 0;
@@ -471,7 +475,15 @@ test("publish stdout is exactly one JSON line and unchanged docs upload nothing 
         placed: 0,
         unplaced: 0,
         unrendered: revision === 2 ? ["plan.md"] : [],
-        ...(revision === 2 ? { unmatchedQuotes: [{ index: 0, jump: "none" }] } : {}),
+        ...(revision === 2
+          ? {
+              unmatchedQuotes: [{ index: 0, jump: "none" }],
+              missedTargets: [
+                { index: 1, target: "doc", jump: "none" },
+                { index: 2, target: "thread", jump: "section" },
+              ],
+            }
+          : {}),
         url: `http://127.0.0.1:3636/r/${reviewId}`,
       });
     });
@@ -500,6 +512,8 @@ test("publish stdout is exactly one JSON line and unchanged docs upload nothing 
           ? [
               "recense: could not render plan.md\n",
               'recense: writeup.newInRevision.0 "Updated the plan.": quote "missing" matches no block in the writeup; the line has no jump\n',
+              'recense: writeup.newInRevision.1 "Rewrote the rollout.": quote "two phases" matches no block in doc plan.md; the line has no jump\n',
+              'recense: writeup.newInRevision.2 "Answered the retry question.": thread 3f2b8c1e-6a7d-4e1f-9b0c-2d5e8a7f4c19 names no thread of this review; the line jumps to the section instead\n',
             ]
           : []),
         `recense: published revision ${i}: http://127.0.0.1:3636/r/${reviewId}\n`,

@@ -31,6 +31,48 @@ test("reports each requested quote once in manifest order with its jump fallback
   expect(quoteNotices(undefined, [{ index: 0, jump: "none" }])).toEqual([]);
 });
 
+test("interleaves doc, thread and writeup notices once per manifest index and escapes the doc path", () => {
+  const thread = "3f2b8c1e-6a7d-4e1f-9b0c-2d5e8a7f4c19";
+  const items: NewInRevisionItem[] = [
+    { text: "Rewrote the rollout.", doc: "docs/plan\u202e.md", quote: "**two** phases", topic: "plan" },
+    { text: "Changed a check.", quote: "passed" },
+    { text: "Answered the retry question.", thread, section: "checked" },
+  ];
+  expect(
+    quoteNotices(
+      items,
+      [
+        { index: 0, jump: "none" },
+        { index: 1, jump: "none" },
+      ],
+      [
+        { index: 2, target: "thread", jump: "section" },
+        { index: 0, target: "doc", jump: "topic" },
+      ],
+    ),
+  ).toEqual([
+    'recense: writeup.newInRevision.0 "Rewrote the rollout.": quote "two phases" matches no block in doc docs/plan\\u{202e}.md; the line jumps to the topic instead',
+    'recense: writeup.newInRevision.1 "Changed a check.": quote "passed" matches no block in the writeup; the line has no jump',
+    `recense: writeup.newInRevision.2 "Answered the retry question.": thread ${thread} names no thread of this review; the line jumps to the section instead`,
+  ]);
+});
+
+test("ignores target notices whose kind, quote or fallback disagrees with the manifest", () => {
+  const doc = { text: "Updated the doc.", doc: "plan.md", quote: "two phases" };
+  const thread = { text: "Answered a question.", thread: "3f2b8c1e-6a7d-4e1f-9b0c-2d5e8a7f4c19" };
+  const items = [doc, thread, { text: "Changed a check.", quote: "passed" }, { ...doc, quote: undefined }, doc, thread];
+  expect(
+    quoteNotices(items, undefined, [
+      { index: 0, target: "thread", jump: "none" },
+      { index: 1, target: "doc", jump: "none" },
+      { index: 2, target: "doc", jump: "none" },
+      { index: 3, target: "doc", jump: "none" },
+      { index: 4, target: "doc", jump: "files" },
+      { index: 5, target: "thread", jump: "section" },
+    ]),
+  ).toEqual([]);
+});
+
 test("keeps the local scope when there is no jump and skips incompatible jumps", () => {
   const items: NewInRevisionItem[] = [
     { topic: "search", text: "Updated search.", quote: "retry" },

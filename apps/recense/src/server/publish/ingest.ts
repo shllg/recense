@@ -345,7 +345,13 @@ async function computePublish(
     );
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
-    const { unrendered, unmatchedQuotes } = prepared;
+    const { unrendered, unmatchedQuotes, missedDocs, threadLines } = prepared;
+    const threadIds = new Set(threadSnapshots.map(({ thread }) => thread.id));
+    const missedTargets = [...missedDocs];
+    for (const { index, thread, jump } of threadLines) {
+      if (!threadIds.has(thread)) missedTargets.push({ index, target: "thread", jump });
+    }
+    missedTargets.sort((a, b) => a.index - b.index);
     const unrenderedPaths = new Set(unrendered);
     const sideTexts = new Map<string, ArrayBuffer>();
     const sideText = async (sha: string) => {
@@ -519,11 +525,10 @@ async function computePublish(
           .select({ id: threads.id })
           .from(threads)
           .where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, review.id)));
-        const expectedIds = new Set(threadSnapshots.map(({ thread }) => thread.id));
         if (
           (newest?.id ?? null) !== (previous?.id ?? null) ||
-          currentThreads.length !== expectedIds.size ||
-          currentThreads.some((t) => !expectedIds.has(t.id))
+          currentThreads.length !== threadIds.size ||
+          currentThreads.some((t) => !threadIds.has(t.id))
         )
           throw new PublishConflict();
         const revision = {
@@ -699,6 +704,7 @@ async function computePublish(
           unrendered,
           htmlLooks,
           ...(revision.seq >= 2 && unmatchedQuotes.length ? { unmatchedQuotes } : {}),
+          ...(revision.seq >= 2 && missedTargets.length ? { missedTargets } : {}),
         };
       },
       { offThread: true },
