@@ -1,4 +1,5 @@
 import { LIMITS } from "@recense/contract";
+import { waitFor } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import html from "../pdf-frame.html?raw";
 import { clampZoom, fitZoom, focusScroll, startPdfFrame } from "../pdf-frame.ts";
@@ -65,7 +66,7 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
   send(new ArrayBuffer(LIMITS.assetBytes + 1));
   expect(getDocument).not.toHaveBeenCalled();
   send(data);
-  await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(12));
+  await waitFor(() => expect(observe).toHaveBeenCalledTimes(12));
   expect(getDocument).toHaveBeenCalledExactlyOnceWith({
     data,
     enableXfa: false,
@@ -87,7 +88,7 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
   const target = root.querySelector(".page");
   if (!target) throw new Error("Missing first page");
   intersect([{ target, isIntersecting: true }]);
-  await vi.waitFor(() => expect(root.querySelectorAll('[role="link"]')).toHaveLength(1));
+  await waitFor(() => expect(root.querySelectorAll('[role="link"]')).toHaveLength(1));
   expect(page.render).toHaveBeenCalledWith(expect.objectContaining({ annotationMode: 1 }));
   expect(page.getAnnotations).toHaveBeenCalledWith({ intent: "display" });
   expect(root.querySelector("a[href], input, form")).toBeNull();
