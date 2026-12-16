@@ -1373,6 +1373,22 @@ test("revision news guidance writes only fresh changes and keeps process in the 
     );
 });
 
+test("revision news guidance explains how to handle doc quote and thread notices", () => {
+  const feedback = read("plugin/skills/recense-feedback/SKILL.md")
+    .split("## Publish the next revision and wait\n")[1]
+    ?.split("\n## ")[0]
+    ?.replace(/\s+/g, " ");
+  const manifest = read("plugin/skills/recense-review/references/manifest.md")
+    .split("`newInRevision` is an optional list")[1]
+    ?.split("`needsYou`")[0]
+    ?.replace(/\s+/g, " ");
+  for (const guidance of [feedback, manifest]) {
+    expect(guidance).toContain("`… names no thread …`");
+    expect(guidance).toContain("an HTML doc or a doc shown as source has none");
+    expect(guidance).toContain("drop its target: `quote`, `doc` with `quote`, or `thread`");
+  }
+});
+
 test("review guidance says when an intent review is needed and how to write one", () => {
   const review = read("plugin/skills/recense-review/SKILL.md").replace(/\s+/g, " ");
   expect(review).toContain(
