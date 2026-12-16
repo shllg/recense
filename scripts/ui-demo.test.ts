@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { pdfInfo } from "../apps/recense/src/server/publish/pdf-info.ts";
+import { writePdfReview } from "./screenshots/pdf-resources.ts";
 import { childEnvironment } from "./screenshots/safety.ts";
 import {
   agentTagRound, buildWeb, demoCommand, processStarted, procStartTicks, rebuild, startDemo, startRound, stop,
@@ -20,20 +22,43 @@ import {
 const recense = join(import.meta.dirname, "..", "apps", "recense");
 const { build } = createRequire(join(recense, "package.json"))("esbuild");
 
-test("only start accepts the optional agent tag seed", () => {
+test("only start accepts the agent tag and PDF seeds, separately or together", () => {
   for (const command of ["start", "rebuild", "pair", "stop"])
-    assert.deepEqual(demoCommand([command]), { command, agentTags: false });
-  assert.deepEqual(demoCommand(["start", "--agent-tags"]), { command: "start", agentTags: true });
+    assert.deepEqual(demoCommand([command]), { command, agentTags: false, pdfs: false });
+  assert.deepEqual(demoCommand(["start", "--agent-tags"]), { command: "start", agentTags: true, pdfs: false });
+  assert.deepEqual(demoCommand(["start", "--pdfs"]), { command: "start", agentTags: false, pdfs: true });
+  for (const flags of [["--pdfs", "--agent-tags"], ["--agent-tags", "--pdfs"]])
+    assert.deepEqual(demoCommand(["start", ...flags]), { command: "start", agentTags: true, pdfs: true });
   assert.equal(startRound(false), undefined);
   assert.equal(startRound(true), agentTagRound);
+  assert.equal(typeof startRound(false, true), "function");
+  assert.equal(typeof startRound(true, true), "function");
   for (const args of [
     [], ["other"], ["start", "--agent-tags", "--agent-tags"], ["start", "--other"],
     ["rebuild", "--agent-tags"], ["pair", "x"], ["stop", "--agent-tags"],
+    ["start", "--pdfs", "--pdfs"], ["start", "--pdfs", "--other"], ["rebuild", "--pdfs"], ["pair", "--pdfs"], ["stop", "--pdfs"],
   ]) {
     assert.throws(() => demoCommand(args), {
-      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] | rebuild | pair | stop>",
+      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] | rebuild | pair | stop>",
     });
   }
+});
+
+test("the PDF review carries a field guide and links to the two single-page samples", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "recense-pdf-review-test-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const manifest = JSON.parse(readFileSync(writePdfReview(folder), "utf8"));
+  assert.equal(manifest.title, "PDF resources");
+  assert.deepEqual(manifest.resources, [{ path: "specs/field-guide.pdf" }]);
+  assert.match(manifest.writeup.overview, /\]\(specs\/field-guide\.pdf\)/);
+  assert.deepEqual(manifest.files, [{ path: "viewer-notes.md", role: "doc" }, { path: "survey.html", role: "doc" }]);
+  assert.match(readFileSync(join(folder, "viewer-notes.md"), "utf8"), /\]\(specs\/hostile\.pdf\)/);
+  assert.match(readFileSync(join(folder, "survey.html"), "utf8"), /href="specs\/survey-card\.pdf"/);
+  const guide = readFileSync(join(folder, "specs", "field-guide.pdf"));
+  assert(guide.length >= 9_000_000 && guide.length <= 11_000_000);
+  assert.deepEqual(pdfInfo(guide), { title: "Synthetic field guide", pages: 20 });
+  assert.deepEqual(pdfInfo(readFileSync(join(folder, "specs", "hostile.pdf"))), { title: "Hostile sample", pages: 1 });
+  assert.deepEqual(pdfInfo(readFileSync(join(folder, "specs", "survey-card.pdf"))), { title: null, pages: 1 });
 });
 
 test("the process start tick count follows the complete command name", () => {

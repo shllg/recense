@@ -60,6 +60,7 @@ export type DemoRound = (context: RoundContext) => Promise<{
   reviewId: string;
   browser?: Browser;
   agentTags?: { agentItem: string; sharedItem: string };
+  pdfReviewId?: string;
 }>;
 
 interface Running {

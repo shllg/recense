@@ -12,6 +12,7 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { type DemoRound, playRound, startSealedDemo } from "./screenshots/demo.ts";
+import { seedPdfReview } from "./screenshots/pdf-resources.ts";
 import {
   assertSafePort, assertSealedPaths, canonicalPath, childEnvironment, currentProtectedStateDirs,
   sealedOrigin,
@@ -298,8 +299,13 @@ export const agentTagRound: DemoRound = async (context) => {
   return { ...result, agentTags };
 };
 
-export function startRound(agentTags: boolean): DemoRound | undefined {
-  return agentTags ? agentTagRound : undefined;
+export function startRound(agentTags: boolean, pdfs = false): DemoRound | undefined {
+  if (!pdfs) return agentTags ? agentTagRound : undefined;
+  const round = agentTags ? agentTagRound : playRound;
+  return async (context) => {
+    const result = await round(context);
+    return { ...result, pdfReviewId: await seedPdfReview(context) };
+  };
 }
 
 export async function startDemo(top: string, round?: DemoRound, port = worktreePort(top)) {
@@ -414,7 +420,11 @@ export async function startDemo(top: string, round?: DemoRound, port = worktreeP
     }
     writeJson(stateFile(top), state);
     running = true;
-    return { root, origin, reviewId, stop, ...(demo.agentTags && { agentTags: demo.agentTags }) };
+    return {
+      root, origin, reviewId, stop,
+      ...(demo.agentTags && { agentTags: demo.agentTags }),
+      ...(demo.pdfReviewId && { pdfReviewId: demo.pdfReviewId }),
+    };
   } catch (error) {
     await stop();
     throw error;
@@ -628,24 +638,27 @@ async function pair(top: string): Promise<string> {
 class UsageError extends Error {}
 
 export function demoCommand(args: string[]) {
-  const [command, flag] = args;
-  if (command === "start" && args.length === 2 && flag === "--agent-tags")
-    return { command, agentTags: true };
-  if (args.length === 1 && ["start", "rebuild", "pair", "stop"].includes(command))
-    return { command, agentTags: false };
-  throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] | rebuild | pair | stop>");
+  const [command, ...flags] = args;
+  const options = new Set(flags);
+  if (command === "start" && options.size === flags.length &&
+      flags.every((flag) => flag === "--agent-tags" || flag === "--pdfs"))
+    return { command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs") };
+  if (args.length === 1 && ["rebuild", "pair", "stop"].includes(command))
+    return { command, agentTags: false, pdfs: false };
+  throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] | rebuild | pair | stop>");
 }
 
 if (import.meta.main) {
   try {
-    const { command, agentTags } = demoCommand(process.argv.slice(2));
+    const { command, agentTags, pdfs } = demoCommand(process.argv.slice(2));
     if (command === "start") {
-      const demo = await startDemo(checkout, startRound(agentTags));
+      const demo = await startDemo(checkout, startRound(agentTags, pdfs));
       console.log(`origin: ${demo.origin}\nreview: ${demo.origin}/r/${demo.reviewId}`);
       if (demo.agentTags) {
         console.log(`agent tag: ${demo.origin}/r/${demo.agentTags.agentItem}`);
         console.log(`shared tag: ${demo.origin}/r/${demo.agentTags.sharedItem}`);
       }
+      if (demo.pdfReviewId) console.log(`pdf review: ${demo.origin}/r/${demo.pdfReviewId}`);
     } else if (command === "rebuild") console.log(await rebuild(checkout));
     else if (command === "stop") await stop(checkout);
     else console.log(await pair(checkout));
