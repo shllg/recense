@@ -63,7 +63,11 @@ export function resolveOpenDoc(
         doc.kind ===
           (placement.kind === "source-lines" ? "source" : placement.kind === "html-span" ? "html" : "markdown")),
   );
-  return target ?? findDoc(docs, openingDoc) ?? (docsVisible && docs.length === 1 ? docs[0] : undefined);
+  return (
+    target ??
+    findDoc(docs, openingDoc) ??
+    (docsVisible && docs.length === 1 && docs[0]?.kind !== "pdf" ? docs[0] : undefined)
+  );
 }
 
 export interface ReadingIntentContext {

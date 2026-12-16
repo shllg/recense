@@ -24,26 +24,41 @@ const numbers = (v: Value | undefined): number[] => (Array.isArray(v) ? v.map(in
 class Cursor {
   readonly data: string;
   pos: number;
-  readonly spend: () => void;
-  constructor(data: string, pos: number, spend: () => void) {
+  readonly spend: (bytes?: number) => void;
+  constructor(data: string, pos: number, spend: (bytes?: number) => void) {
     this.data = data;
     this.pos = pos;
     this.spend = spend;
   }
+  // Only short, fixed-size tokens use match. Variable-length runs stop at the work limit.
   match(re: RegExp): string | undefined {
     re.lastIndex = this.pos;
     const match = re.exec(this.data);
+    this.spend(1 + (match?.[0].length ?? 0));
     if (!match) return;
     this.pos = re.lastIndex;
     return match[0];
   }
+  run(character: RegExp, max = Infinity): string {
+    const start = this.pos;
+    while (this.pos < this.data.length) {
+      this.spend();
+      if (!character.test(this.data.charAt(this.pos))) break;
+      if (this.pos - start >= max) limit();
+      this.pos++;
+    }
+    return this.data.slice(start, this.pos);
+  }
   space() {
-    this.match(/(?:[\x00\t\n\f\r ]+|%[^\r\n]*)*/y);
+    this.run(/[\x00\t\n\f\r ]/);
+    while (this.match(/%/y)) {
+      this.run(/[^\r\n]/);
+      this.run(/[\x00\t\n\f\r ]/);
+    }
   }
   word(): string {
     this.space();
-    this.spend();
-    return this.match(/[^\x00\t\n\f\r ()<>[\]{}/%]+/y) ?? invalid();
+    return this.run(/[^\x00\t\n\f\r ()<>[\]{}/%]/) || invalid();
   }
   number(): number {
     const s = this.word();
@@ -79,13 +94,17 @@ class Cursor {
     if (this.match(/\(/y)) {
       let nesting = 1;
       let text = "";
+      const start = this.pos;
       while (this.pos < this.data.length) {
+        if (this.pos - start > 65536) limit();
+        this.spend();
         let c = this.data.charAt(this.pos++);
         if (c === "\\") {
           const octal = this.match(/[0-7]{1,3}/y);
           if (octal) c = String.fromCharCode(parseInt(octal, 8) & 255);
           else if (this.match(/\r\n?|\n/y)) continue;
           else {
+            this.spend();
             const escaped = this.data[this.pos++] ?? invalid();
             c = ({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f" } as Record<string, string>)[escaped] ?? escaped;
           }
@@ -101,8 +120,7 @@ class Cursor {
       return invalid();
     }
     if (this.match(/</y)) {
-      const hex = this.match(/[0-9a-fA-F\x00\t\n\f\r ]*/y) ?? "";
-      if (hex.length > 131072) limit();
+      const hex = this.run(/[0-9a-fA-F\x00\t\n\f\r ]/, 131072);
       if (!this.match(/>/y)) invalid();
       return { text: Buffer.from(`${hex.replace(/[\x00\t\n\f\r ]/g, "")}0`, "hex").toString("latin1") };
     }
@@ -111,7 +129,7 @@ class Cursor {
     const n = Number(token);
     const end = this.pos;
     this.space();
-    const generation = this.match(/\d+/y);
+    const generation = this.run(/\d/);
     if (generation) {
       this.space();
       if (this.match(/R(?=$|[\s()[\]<>/%])/y)) return { id: integer(n), generation: integer(Number(generation)) };
@@ -121,7 +139,7 @@ class Cursor {
   }
   private name(): string {
     if (!this.match(/\//y)) return invalid();
-    return (this.match(/[^\x00\t\n\f\r ()<>[\]{}/%]*/y) ?? "").replace(/#([0-9a-f]{2})/gi, (_, h: string) =>
+    return this.run(/[^\x00\t\n\f\r ()<>[\]{}/%]/).replace(/#([0-9a-f]{2})/gi, (_, h: string) =>
       String.fromCharCode(parseInt(h, 16)),
     );
   }
@@ -194,8 +212,16 @@ export function pdfInfo(bytes: Uint8Array): { title: string | null; pages: numbe
   let remaining = 32 * 1024 * 1024,
     steps = 2_000_000,
     objectReads = 0;
-  const spend = () => {
-    if (--steps < 0) limit();
+  const spend = (cost = 1) => {
+    steps -= cost;
+    if (steps < 0) limit();
+  };
+  const lastMarker = (word: string, end: number) => {
+    const begin = Math.max(0, end - steps);
+    const index = data.slice(begin, end).lastIndexOf(word);
+    spend(end - begin - Math.max(index, 0));
+    if (index < 0 && begin > 0) limit();
+    return index < 0 ? -1 : begin + index;
   };
   const at = (pos: number, source = data) => {
     if (pos < 0 || pos >= source.length) invalid();
@@ -212,9 +238,11 @@ export function pdfInfo(bytes: Uint8Array): { title: string | null; pages: numbe
   };
   const stream = (cursor: Cursor, d: Dict) => {
     cursor.expect("stream");
-    if (!cursor.match(/[ \t]*(?:\r\n?|\n)/y)) invalid();
+    cursor.run(/[ \t]/);
+    if (!cursor.match(/\r\n?|\n/y)) invalid();
     const length = integer(d.get("Length"));
     if (length > data.length - cursor.pos) invalid();
+    spend(length);
     let body = Buffer.from(data.slice(cursor.pos, cursor.pos + length), "latin1");
     const filters = d.get("Filter");
     if (filters === undefined) return body;
@@ -222,10 +250,11 @@ export function pdfInfo(bytes: Uint8Array): { title: string | null; pages: numbe
       invalid();
     if (!remaining) limit();
     try {
-      body = inflateSync(body, { maxOutputLength: remaining });
+      body = inflateSync(body, { maxOutputLength: Math.min(steps || 1, remaining) });
     } catch {
       return limit();
     }
+    spend(body.length);
     remaining -= body.length;
     const parms = d.get("DecodeParms");
     return predictor(body, Array.isArray(parms) ? parms[0] : parms);
@@ -333,6 +362,7 @@ export function pdfInfo(bytes: Uint8Array): { title: string | null; pages: numbe
     rebuilt = true;
     packed = undefined;
     entries.clear();
+    spend(data.length);
     for (const m of data.matchAll(/(?<!\S)(\d{1,12})\s+(\d{1,6})\s+obj\b/g)) {
       spend();
       if (entries.size >= 300000) limit();
@@ -341,7 +371,7 @@ export function pdfInfo(bytes: Uint8Array): { title: string | null; pages: numbe
     // A broken startxref can still leave intact trailers. Newer keys take precedence.
     let before = data.length;
     while (before > 0) {
-      const index = data.lastIndexOf("trailer", before - 1);
+      const index = lastMarker("trailer", before);
       if (index < 0) break;
       before = index;
       chargeSection();
@@ -360,7 +390,7 @@ export function pdfInfo(bytes: Uint8Array): { title: string | null; pages: numbe
   };
   try {
     try {
-      const start = data.lastIndexOf("startxref");
+      const start = lastMarker("startxref", data.length);
       if (start < 0) invalid();
       let offset = at(start + 9).number();
       const visited = new Set<number>();
@@ -397,7 +427,8 @@ export function pdfInfo(bytes: Uint8Array): { title: string | null; pages: numbe
       if (typeof title === "object" && "text" in title)
         result.title = cleanDocTitle(titleText(title.text), LIMITS.titleChars) || null;
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof MetadataLimit) return { title: null, pages: null };
     /* Metadata is optional, including for newer or damaged PDFs. */
   }
   return result;

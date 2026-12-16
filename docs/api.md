@@ -1337,7 +1337,7 @@ whitespace only. A `review` verdict does not count because it is never shown.
 The plain-text area does not make a writeup non-empty. Both fields are stored
 on the revision; revisions predating these fields read as `main: null`, `writeupEmpty: false` and keep opening on Writeup.
 Without an explicit visible `tab` in the URL, the app opens the main page when set; otherwise
-it opens Writeup if it has text, the first doc in manifest order, Diff if any file has role
+it opens Writeup if it has text, the first doc in manifest order, the Docs list if there are PDF resources, Diff if any file has role
 `diff`, or Writeup when there is nothing. A main doc opens Docs scrolled to that document.
 `FileView = { id, path, oldPath, role, status, topic, order, mediaType, flag, hasOld, hasNew, counts?, viewed?, viewedOn?, notes?, image?, view?: "source" }`.
 
@@ -1511,7 +1511,7 @@ appearances on canvases. The frame response includes these headers.
 
 ```text
 X-Frame-Options: SAMEORIGIN
-Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'
+Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'
 ```
 
 The strict messages in `packages/contract/src/frame-pdf.ts` accept only the fields listed here.
@@ -2490,6 +2490,8 @@ writeup source, comment bodies, instructions, blocks and content sizes use the e
 and comment limits. Each revision has exactly one writeup. Blob references are owner-scoped:
 upload them first using HEAD/PUT blobs. A missing reference gives `400 blob_missing` without writing.
 Import copies PDF resource blobs and derives their title and page count again on the hub.
+Attach to a hub without `pdf-resources` skips each review with a PDF in any revision.
+A later attach can copy the whole review after the hub updates.
 Media types are chosen on the hub. Rendered writeup and Markdown blobs are untrusted derived
 content: the hub regenerates them from source through the normal sanitizer and rendering budgets.
 A file row that carries `look` keeps the stored look on the hub, null included, so a pub keeps the
@@ -2632,7 +2634,7 @@ At most two publishes compute at once per server process. Further publishes wait
 then receive 429 `rate_limited`, "The server is busy publishing; try again." Conflicting attempts
 reuse rendered results and retry snapshot/placement at most three times. A disconnected request
 is abandoned before commit and its workers are stopped. The CLI publish deadline is 30 seconds
-for a slot, plus 15 seconds, plus 10 seconds per writeup/Markdown/source doc, plus three 30-second
+for a slot, plus 15 seconds, plus 10 seconds per writeup, Markdown doc, source doc and PDF resource, plus three 30-second
 placement attempts. A timeout reports "the server did not answer in time; nothing was published".
 Each blob upload of a CLI publish allows 5 seconds plus 1 second per MiB, rounded up (30 seconds for a
 25 MiB asset); an attach copy allows 30 seconds per blob.
@@ -2675,6 +2677,8 @@ Publish ignores `prepared` and omits it from the request.
 ends in `.pdf` ignoring case, contains no colon or hidden segment, and is unique across resources,
 docs and media. An optional source also ends in `.pdf` and follows the media source guards.
 The CLI also collects PDFs listed as docs, linked from writeup Markdown or docs, or found in a published folder.
+A linked PDF must be inside the repository or published root for a writeup, or inside the linking
+document's folder for Markdown and HTML docs. The CLI warns and skips links outside that folder.
 
 `media?: { path: FilePath, source? }[]` lists images and recordings that the writeup embeds, at most
 `mediaPerRevision` (50). A `path` ends in png, jpg, jpeg, gif, webp, avif, mp4 or webm (case insensitive),

@@ -7,7 +7,7 @@ import {
   type PublishManifest,
   pdfSignatureError,
 } from "@recense/contract";
-import { resolveDocLink } from "@recense/core";
+import { resolveDocLink, withoutDocQuery } from "@recense/core";
 import { escapeReference } from "../escape.ts";
 import { CliError } from "../http.ts";
 import { assetWarning } from "./assets.ts";
@@ -27,6 +27,7 @@ interface Candidate {
   path: string;
   source: string;
   label?: string;
+  linkRoot?: string;
   folders: Set<PublishedFolder>;
   roots: string[];
 }
@@ -40,15 +41,19 @@ export function collectResources(
   warn: (line: string) => void,
 ) {
   const candidates = new Map<string, Candidate>();
+  // Keep distinct sources until their guarded reads distinguish a real collision
+  // from a link to a declared review path whose source has another name on disk.
+  const keyOf = (path: string, source: string, linkRoot?: string) => JSON.stringify([path, source, linkRoot]);
   const declared = [
     ...(manifest.resources ?? []),
     ...manifest.files.filter((f) => f.role === "doc" && isPdfPath(f.path)),
   ];
   for (const [index, item] of declared.entries()) {
     if (!isPdfPath(item.source ?? item.path)) throw new CliError("resource source must end in .pdf");
-    candidates.set(item.path, {
+    const source = resolve(root, item.source ?? item.path);
+    candidates.set(keyOf(item.path, source), {
       path: item.path,
-      source: resolve(root, item.source ?? item.path),
+      source,
       label: `resources.${index}`,
       folders: new Set(options.docFolders?.get(item.path)),
       roots,
@@ -57,7 +62,8 @@ export function collectResources(
   if (candidates.size > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
   let referenceBytes = 0;
   function link(base: string, folder: string, boundaries: readonly PublishedFolder[], href: string) {
-    const target = resolveDocLink(base, href, { has: isPdfPath });
+    const lookup = withoutDocQuery(href);
+    const target = resolveDocLink(base, lookup, { has: isPdfPath });
     if (!target) {
       // Ignore external URLs. A relative PDF link can also fail the traversal or encoding rules.
       const rawPath = href.split(/[?#]/, 1)[0] ?? "";
@@ -76,33 +82,40 @@ export function collectResources(
       warn(assetWarning(href, "not a local visible PDF"));
       return true;
     }
-    const source = resolve(folder, decodeURIComponent(href.split("#", 1)[0] ?? ""));
-    const existing = candidates.get(path);
+    const source = resolve(folder, decodeURIComponent(lookup.split("#", 1)[0] ?? ""));
+    if (!inside(folder, source)) {
+      warn(assetWarning(href, "target leaves the linking folder"));
+      return true;
+    }
+    const key = keyOf(path, source, folder);
+    const existing = candidates.get(key);
     if (!existing) {
       referenceBytes += Buffer.byteLength(path) + Buffer.byteLength(source);
       if (referenceBytes > LIMITS.publishJsonBytes) throw new CliError("publish request exceeds its size limit");
-      candidates.set(path, {
+      candidates.set(key, {
         path,
         source,
+        linkRoot: folder,
         folders: new Set(boundaries),
         roots: roots
           .filter((r) => inside(r, folder))
           .sort((a, b) => b.length - a.length)
           .slice(0, 1),
       });
-    } else if (existing.source === source) {
+    } else {
       for (const boundary of boundaries) existing.folders.add(boundary);
     }
     return true;
   }
   async function append(files: PublishFile[], add: (bytes: Buffer, read: () => Promise<Buffer>) => string) {
-    let count = 0;
-    for (const { path, source, folders, roots: allowed, label } of candidates.values()) {
+    const accepted = new Map<string, string>();
+    for (const { path, source, folders, roots: allowed, label, linkRoot } of candidates.values()) {
       const shown = escapeReference(path);
       const walked = folders.size > 0;
       const bounds = [...folders];
       const check = (actual: string) => {
         checkPublishedFolders(actual, bounds);
+        if (linkRoot && !inside(linkRoot, actual)) throw new CliError("target leaves the linking folder");
         if (!isPdfPath(actual)) throw new CliError("resource source must end in .pdf");
         if (!label || walked) {
           const boundary = allowed.find((r) => inside(r, actual));
@@ -153,12 +166,20 @@ export function collectResources(
           const size = error.size === undefined ? "" : ` is ${(error.size / 1048576).toFixed(1)} MiB`;
           throw new CliError(`${label ? `${label}: ` : ""}${shown}${size}; a PDF may be at most 25 MiB`);
         }
+        if (!label && accepted.has(path) && (error as NodeJS.ErrnoException).code === "ENOENT") continue;
         const reason = error instanceof CliError ? error.message : "PDF could not be read";
         if (label && !walked) throw new CliError(`${label}: ${shown}: ${reason}`);
         warn(assetWarning(path, reason));
         continue;
       }
-      if (++count > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
+      const previous = accepted.get(path);
+      if (previous === source) continue;
+      if (previous !== undefined)
+        throw new CliError(
+          `conflicting PDF sources for ${shown}: ${escapeReference(previous)} and ${escapeReference(source)}`,
+        );
+      accepted.set(path, source);
+      if (accepted.size > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
       if (files.length >= LIMITS.filesPerRevision) throw new CliError("too many files in the review");
       files.push({ path, role: "asset", oldPath: null, oldBlob: null, newBlob: add(bytes, read), flag: null });
     }

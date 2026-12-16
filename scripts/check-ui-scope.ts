@@ -11,6 +11,8 @@ const contentBoundaries = new Set([
   "diff-boundary.test.ts",
   "lifecycle-ui.test.tsx",
   "main.test.tsx",
+  "pdf-annotations.test.ts",
+  "pdf-frame.test.ts",
   "reading-navigation.test.tsx",
   "reading-position.test.tsx",
   "reading.test.tsx",
@@ -34,6 +36,8 @@ const contentBoundaries = new Set([
   "components/reading/HtmlDocFrame.tsx",
   "components/reading/IssueCards.tsx",
   "components/reading/MermaidBlock.tsx",
+  "components/reading/PdfFrame.tsx",
+  "components/reading/PdfFrame.test.tsx",
   "components/reading/SourceView.tsx",
   "components/reading/agent-note-refs.test.tsx",
   "components/reading/agent-note-refs.ts",
@@ -61,7 +65,7 @@ const contentBoundaries = new Set([
 function allowed(path: string): boolean {
   const name = posix.basename(path);
   if (name.startsWith(".git")) return false;
-  if (contentBoundaries.has(path) || /mermaid|html-bridge|html-doc|sanitiz|frame-build/i.test(name)
+  if (contentBoundaries.has(path) || /mermaid|pdf-frame|html-bridge|html-doc|sanitiz|frame-build/i.test(name)
       || /^sw[.-]/i.test(name)) return false;
   return path.startsWith("apps/web/public/") ||
     /^apps\/web\/src\/(components|routes|styles)\//.test(path) ||

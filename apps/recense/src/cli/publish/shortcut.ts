@@ -181,7 +181,7 @@ export async function shortcutManifest(
     }
     if (argument === undefined) retainedSources.keep(actual, bytes);
   }
-  if (!docs.size) {
+  if (![...docs.keys()].some((path) => !isPdfPath(path))) {
     const skips = [
       ...skippedArguments.map((path) => `${escapeReference(path)}: not a visible text doc`),
       ...[...skipped]

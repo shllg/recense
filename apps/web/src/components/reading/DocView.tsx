@@ -314,7 +314,7 @@ export function DocView({
               </span>
             </Button>
           )}
-          {docs.length > 1 && (
+          {(docs.length > 1 || openDoc.kind === "pdf") && (
             <ReadingMenu label="Docs" icon={Files}>
               {(pick) => (
                 <>
@@ -386,7 +386,7 @@ export function DocView({
               )}
             </ReadingMenu>
           )}
-          {docs.length > 1 && (
+          {(docs.length > 1 || openDoc.kind === "pdf") && (
             <Button asChild variant="ghost" className="em-doc-control">
               <Link
                 state={keepItemsOrigin}

@@ -5,6 +5,7 @@ export * from "./api.ts";
 export * from "./auth.ts";
 export * from "./browser.ts";
 export * from "./chart.ts";
+export * from "./count.ts";
 export * from "./devices.ts";
 export * from "./diff-image.ts";
 export * from "./doc.ts";

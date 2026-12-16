@@ -2,13 +2,14 @@ import { LIMITS } from "@recense/contract";
 import { waitFor } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import html from "../pdf-frame.html?raw";
-import { clampZoom, fitZoom, focusScroll, startPdfFrame } from "../pdf-frame.ts";
+import { BundledPdfData, clampZoom, fitZoom, focusScroll, startPdfFrame } from "../pdf-frame.ts";
 
 const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock("pdfjs-dist/build/pdf.mjs", () => ({ getDocument, AnnotationMode: { ENABLE: 1 } }));
 vi.mock("pdfjs-dist/build/pdf.worker.mjs", () => ({ WorkerMessageHandler: {} }));
 
 test("fits, clamps and preserves the page coordinate under a moving pinch", () => {
+  expect(fitZoom(100, 800)).toBe(0.125);
   expect(fitZoom(600, 800)).toBe(0.75);
   expect(clampZoom(0.1)).toBe(0.25);
   expect(clampZoom(6)).toBe(5);
@@ -45,7 +46,7 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
     cleanup: vi.fn(),
   };
   const pdf = {
-    numPages: 12,
+    numPages: 40,
     getPage: vi.fn(async () => page),
     getAttachments: vi.fn(),
     getJSActions: vi.fn(),
@@ -65,8 +66,21 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
   send(new Uint8Array(2));
   send(new ArrayBuffer(LIMITS.assetBytes + 1));
   expect(getDocument).not.toHaveBeenCalled();
+  const pane = root.querySelector<HTMLElement>("#viewport");
+  if (!pane) throw new Error("Missing viewport");
+  Object.defineProperty(pane, "clientWidth", { value: 100 });
   send(data);
-  await waitFor(() => expect(observe).toHaveBeenCalledTimes(12));
+  // Separate task turns can see and interact with successive partial batches.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const shown = root.querySelectorAll(".page").length;
+  expect(shown).toBeGreaterThan(0);
+  expect(shown).toBeLessThan(pdf.numPages);
+  expect(pdf.getPage.mock.calls.length).toBeLessThan(pdf.numPages);
+  root.querySelector<HTMLElement>("#minus")?.click();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(root.querySelectorAll(".page").length).toBeGreaterThan(shown);
+  expect(pdf.getPage.mock.calls.length).toBeLessThan(pdf.numPages);
+  await waitFor(() => expect(observe).toHaveBeenCalledTimes(pdf.numPages));
   expect(getDocument).toHaveBeenCalledExactlyOnceWith({
     data,
     enableXfa: false,
@@ -77,13 +91,18 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
     disableStream: true,
     disableRange: true,
     useWorkerFetch: false,
+    cMapPacked: true,
+    BinaryDataFactory: BundledPdfData,
     cMapUrl: null,
     standardFontDataUrl: null,
     wasmUrl: null,
     iccUrl: null,
-    maxImageSize: 16_777_216,
+    maxImageSize: 134_217_728,
   });
-  expect(post).toHaveBeenCalledWith({ type: "recense:pdf-loaded", pages: 12 }, "*");
+  expect(post).toHaveBeenCalledWith({ type: "recense:pdf-loaded", pages: pdf.numPages }, "*");
+  expect(root.querySelector<HTMLElement>("#bounds")?.style.width).toBe("200px");
+  root.querySelector<HTMLElement>("#fit")?.click();
+  expect(root.querySelector<HTMLElement>("#bounds")?.style.width).toBe("100px");
   expect(root.querySelector("canvas")).toBeNull();
   const target = root.querySelector(".page");
   if (!target) throw new Error("Missing first page");

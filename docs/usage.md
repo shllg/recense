@@ -205,8 +205,10 @@ uses them as assets.
 
 A review can carry up to 50 PDFs of up to 25 MiB each. List a PDF in the manifest with
 `"resources": [{ "path": "spec.pdf" }]`, or link to it with `[Read the spec](spec.pdf)`.
-Links resolve from the repository root in the writeup and from the document's folder in Markdown
-and HTML docs. Publishing a folder also includes its PDFs. In the Docs tab, open a PDF under
+For writeup links, keep the PDF inside the repository or published root and use a path from that root.
+For Markdown and HTML links, keep it inside the linking document's folder and use a path from there.
+Publishing folders includes their PDFs and requires at least one text document among the inputs.
+In the Docs tab, open a PDF under
 **Resources** to read it in the built-in viewer. Pages fit the pane width when you open the PDF.
 Use the − and + buttons to zoom, or select the percentage between them to fit the width again.
 You can also pinch with two fingers or zoom with Ctrl and the scroll wheel. On the keyboard,

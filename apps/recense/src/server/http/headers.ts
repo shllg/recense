@@ -9,7 +9,7 @@ export const APP_CSP =
 export const isApiPath = (path: string) => path === "/api/v1" || path.startsWith("/api/v1/");
 export const MERMAID_CSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:";
 const PDF_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'";
+  "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'";
 const CONTENT_CSP =
   "sandbox allow-scripts; default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self'; connect-src 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'self'";
 // Hash the exact injected text once. Only successful doc responses allow this script.

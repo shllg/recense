@@ -1,7 +1,7 @@
 import { mediaExtension, VIDEO_EXTENSIONS } from "@recense/contract";
 import { toString as hastText } from "hast-util-to-string";
 import { defaultSchema } from "rehype-sanitize";
-import { type DocLinks, resolveDocLink } from "../links.ts";
+import { type DocLinks, resolveDocLink, withoutDocQuery } from "../links.ts";
 import {
   fenceCode,
   type HtmlElement,
@@ -389,10 +389,7 @@ export function hardenLinks() {
           typeof href === "string"
         ) {
           // Queries are discarded here; the shared resolver itself refuses them.
-          const hash = href.indexOf("#");
-          const query = href.indexOf("?");
-          const lookup =
-            query >= 0 && (hash < 0 || query < hash) ? href.slice(0, query) + (hash < 0 ? "" : href.slice(hash)) : href;
+          const lookup = withoutDocQuery(href);
           // Even a missing target can resolve in another folder. Fragment-only links
           // additionally depend on the filename, so those cannot share a folder render.
           file.data.docBaseUsed = true;

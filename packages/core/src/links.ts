@@ -1,3 +1,9 @@
+export function withoutDocQuery(href: string) {
+  const hash = href.indexOf("#");
+  const query = href.indexOf("?");
+  return query >= 0 && (hash < 0 || query < hash) ? href.slice(0, query) + (hash < 0 ? "" : href.slice(hash)) : href;
+}
+
 /** Revision-local lookup only: no URL parser's normalization or ambient origin. */
 export function resolveDocLink(
   base: string,

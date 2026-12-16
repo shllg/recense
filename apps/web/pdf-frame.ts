@@ -6,10 +6,26 @@ import { WorkerMessageHandler } from "pdfjs-dist/build/pdf.worker.mjs";
 
 Object.assign(globalThis, { pdfjsWorker: { WorkerMessageHandler } });
 
-const MAX_PIXELS = 16_777_216;
+const bundledCMaps = import.meta.glob<string>("./node_modules/pdfjs-dist/cmaps/*.bcmap", {
+  eager: true,
+  exhaustive: true,
+  query: "?url&inline",
+  import: "default",
+});
+
+// pdf.js 6 requests packed CMaps by filename through its binary data factory.
+export class BundledPdfData {
+  async fetch({ kind, filename }: { kind: string; filename: string }) {
+    const url = bundledCMaps[`./node_modules/pdfjs-dist/cmaps/${filename}`];
+    if (kind !== "cMapUrl" || !url) throw new Error("Missing bundled PDF character map");
+    return Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+  }
+}
+
+const MAX_CANVAS_PIXELS = 16_777_216;
 const GAP = 8;
 export const clampZoom = (value: number) => Math.min(5, Math.max(0.25, value));
-export const fitZoom = (width: number, pageWidth: number) => clampZoom(width / pageWidth);
+export const fitZoom = (width: number, pageWidth: number) => Math.max(Number.MIN_VALUE, Math.min(5, width / pageWidth));
 
 // Coordinates in the unscaled page stack stay fixed throughout a pinch, including
 // when the narrower stack is centered in the viewport.
@@ -85,7 +101,7 @@ async function draw(page: Page, zoom: number) {
   const { width, height } = page.viewport;
   const density = Math.min(
     zoom * Math.min(devicePixelRatio || 1, 2),
-    Math.sqrt(MAX_PIXELS / (width * height)),
+    Math.sqrt(MAX_CANVAS_PIXELS / (width * height)),
     16384 / Math.max(width, height),
   );
   const canvas = document.createElement("canvas");
@@ -127,6 +143,7 @@ export function startPdfFrame(root: HTMLElement) {
   const near = new Set<Page>();
   let loading: PDFDocumentLoadingTask | undefined;
   let failed = false;
+  let pageCount = 0;
   let width = 0;
   let height = 0;
   let scale = 1;
@@ -179,7 +196,7 @@ export function startPdfFrame(root: HTMLElement) {
       if ((pages[mid]?.top ?? Infinity) <= line) lo = mid;
       else hi = mid;
     }
-    indicator.textContent = `${lo + 1} / ${pages.length}`;
+    indicator.textContent = `${lo + 1} / ${pageCount}`;
   }
   function margin() {
     return Math.max(0, (view.clientWidth - width * scale) / 2);
@@ -189,7 +206,7 @@ export function startPdfFrame(root: HTMLElement) {
   }
   function zoom(next: number, finger: Point, point = contentPoint(finger)) {
     if (!width) return;
-    scale = clampZoom(next);
+    scale = next;
     bounds.style.width = `${width * scale}px`;
     bounds.style.height = `${height * scale}px`;
     stack.style.transform = `scale(${scale})`;
@@ -204,7 +221,7 @@ export function startPdfFrame(root: HTMLElement) {
     if (!width) return;
     fitting = next === undefined;
     const before = scale;
-    zoom(next ?? fitZoom(view.clientWidth, width), finger);
+    zoom(next === undefined ? fitZoom(view.clientWidth, width) : clampZoom(next), finger);
     if (before !== scale) redraw();
   }
   view.addEventListener("scroll", showPage, { signal, passive: true });
@@ -257,7 +274,7 @@ export function startPdfFrame(root: HTMLElement) {
     const distance = Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
     pinch ??= { distance, scale, point: contentPoint(finger) };
     fitting = false;
-    zoom((pinch.scale * distance) / pinch.distance, finger, pinch.point);
+    zoom(clampZoom((pinch.scale * distance) / pinch.distance), finger, pinch.point);
   }
   function endPinch() {
     if (!pinch) return;
@@ -281,18 +298,22 @@ export function startPdfFrame(root: HTMLElement) {
         disableStream: true,
         disableRange: true,
         useWorkerFetch: false,
+        cMapPacked: true,
+        BinaryDataFactory: BundledPdfData,
         cMapUrl: null,
         standardFontDataUrl: null,
         wasmUrl: null,
         iccUrl: null,
-        maxImageSize: MAX_PIXELS,
+        maxImageSize: 134_217_728,
       });
       const pdf = await loading.promise;
       if (pdf.numPages < 1 || pdf.numPages > 100000) throw new Error("Invalid page count");
+      pageCount = pdf.numPages;
       const fragment = document.createDocumentFragment();
       for (let n = 1; n <= pdf.numPages; n++) {
-        if (signal.aborted) return;
+        if (signal.aborted || failed) return;
         const page = await pdf.getPage(n);
+        if (signal.aborted || failed) return;
         const viewport = page.getViewport({ scale: 96 / 72 });
         if (![viewport.width, viewport.height].every((v) => Number.isFinite(v) && v > 0))
           throw new Error("Invalid page size");
@@ -306,13 +327,18 @@ export function startPdfFrame(root: HTMLElement) {
         width = Math.max(width, viewport.width);
         height += viewport.height + (n === pdf.numPages ? 0 : GAP);
         fragment.append(element);
+        observer.observe(element);
+        if (n === 1 || n % 16 === 0 || n === pageCount) {
+          stack.style.width = `${width}px`;
+          stack.append(fragment);
+          const before = scale;
+          zoom(fitting ? fitZoom(view.clientWidth, width) : scale, { x: 0, y: 0 });
+          if (before !== scale) redraw();
+          if (n === 1) post({ type: "recense:pdf-loaded", pages: pageCount });
+          // The in-frame worker resolves page reads in microtasks. Give input and paint a turn.
+          if (n < pageCount) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
       }
-      if (signal.aborted) return;
-      stack.style.width = `${width}px`;
-      stack.append(fragment);
-      zoom(fitZoom(view.clientWidth, width), { x: 0, y: 0 }, { x: 0, y: 0 });
-      for (const page of pages) observer.observe(page.element);
-      post({ type: "recense:pdf-loaded", pages: pdf.numPages });
     } catch {
       fail("invalid");
     }

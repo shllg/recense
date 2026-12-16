@@ -2,6 +2,7 @@ import {
   AGENT_TAGS_FEATURE,
   DIFF_IMAGES_FEATURE,
   ImportResult,
+  plural,
   RESOURCES_FEATURE,
   REVIEW_BIN_FEATURE,
 } from "@recense/contract";
@@ -74,6 +75,7 @@ async function copy(
   );
   let copied = 0,
     skipped = 0,
+    reviewsWithPdfs = 0,
     failed = 0;
   for (const { id } of candidates) {
     signal.throwIfAborted();
@@ -104,6 +106,11 @@ async function copy(
         },
         { offThread: true },
       );
+      if (result.kind === "unsupportedResources") {
+        reviewsWithPdfs++;
+        skipped++;
+        continue;
+      }
       if (result.kind === "skipped") {
         skipped++;
         continue;
@@ -240,5 +247,9 @@ async function copy(
     }
   }
   signal.throwIfAborted();
+  if (reviewsWithPdfs)
+    io.stderr(
+      `recense: ${reviewsWithPdfs} ${plural(reviewsWithPdfs, "review")} with PDFs left out: the hub needs an update\n`,
+    );
   return { copied, skipped, failed };
 }

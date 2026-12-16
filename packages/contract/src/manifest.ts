@@ -232,7 +232,10 @@ export const WriteupInput = writeupInput.refine((writeup) => {
 }, "writeup exceeds the total UTF-8 byte limit");
 
 export function writeupMarkdown(writeup: WriteupInput): (string | null | undefined)[] {
-  return [...shownWriteupMarkdown(writeup), writeup.review?.reason];
+  const labels = Array.isArray(writeup.glossary)
+    ? writeup.glossary.flatMap((entry) => [entry.term, ...(entry.aliases ?? [])])
+    : [];
+  return [...shownWriteupMarkdown(writeup), ...labels, writeup.review?.reason];
 }
 
 /** True when no shown writeup text has non-whitespace content; the hidden verdict reason counts only toward byte limits. */
@@ -258,9 +261,7 @@ export function shownWriteupMarkdown(writeup: WriteupInput): (string | null | un
     writeup.context,
     writeup.deviations,
     writeup.decisions,
-    ...(Array.isArray(writeup.glossary)
-      ? writeup.glossary.flatMap((entry) => [entry.term, entry.definition, ...(entry.aliases ?? [])])
-      : [writeup.glossary]),
+    ...(Array.isArray(writeup.glossary) ? writeup.glossary.map((entry) => entry.definition) : [writeup.glossary]),
     ...Object.values(writeup.topics).flatMap((topic) => [topic.why, topic.example, topic.body]),
   ];
 }

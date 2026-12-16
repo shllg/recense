@@ -5,6 +5,7 @@ import {
   isPdfPath,
   NEWS_TARGETS_FEATURE,
   type PublishRequest,
+  plural,
   RESOURCES_FEATURE,
   type WriteupInput,
 } from "@recense/contract";
@@ -44,7 +45,7 @@ export function publishForDestination(
   if (!features.includes(RESOURCES_FEATURE)) {
     files = files.filter((f) => !(f.role === "asset" && f.parent === undefined && isPdfPath(f.path)));
     const dropped = request.files.length - files.length;
-    if (dropped) warn(`${dropped} PDFs left out: the recense server needs an update`.concat("\n"));
+    if (dropped) warn(`${dropped} ${plural(dropped, "PDF")} left out: the recense server needs an update\n`);
     else files = request.files;
   }
   if (!features.includes(DIFF_IMAGES_FEATURE) && files.some((f) => f.image))

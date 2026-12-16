@@ -92,6 +92,17 @@ export async function snapshot(
   if (!review || (review.movedToUrl && review.movedToUrl !== movedToUrl)) return { kind: "skipped" as const };
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   if (!hubHasBin && review.binnedAt !== null) return { kind: "skipped" as const };
+  const revisionIds = q
+    .select({ id: revisions.id })
+    .from(revisions)
+    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)));
+  const fileRows = await q
+    .select()
+    .from(files)
+    .where(and(eq(files.ownerId, ownerId), inArray(files.revisionId, revisionIds)))
+    .orderBy(sql`${files}.rowid`);
+  if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
+    return { kind: "unsupportedResources" as const };
   const resend = review.movedToUrl === movedToUrl;
   const agentTags = await q
     .select({ name: tags.name })
@@ -115,10 +126,6 @@ export async function snapshot(
   if (live) return { kind: "live" as const };
   // The caller holds the writer transaction through the marker and snapshot.
   if (!resend) await q.update(reviews).set({ movedToUrl }).where(where);
-  const revisionIds = q
-    .select({ id: revisions.id })
-    .from(revisions)
-    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)));
   const repo = review.repoId
     ? await q
         .select({ key: repos.key, name: repos.name })
@@ -136,11 +143,6 @@ export async function snapshot(
     .from(topics)
     .where(and(eq(topics.ownerId, ownerId), inArray(topics.revisionId, revisionIds)))
     .orderBy(sql`${topics}.rowid`);
-  const fileRows = await q
-    .select()
-    .from(files)
-    .where(and(eq(files.ownerId, ownerId), inArray(files.revisionId, revisionIds)))
-    .orderBy(sql`${files}.rowid`);
   // Export every revision of this review, probing notes only for those revisions' file IDs.
   const fileIds = q
     .select({ id: files.id })
@@ -205,14 +207,12 @@ export async function snapshot(
       blastRadius:
         t.blastScope === null || t.blastNote === null ? undefined : { scope: t.blastScope, note: t.blastNote },
     })),
-    files: fileRows
-      .filter((f) => hubHasResources || f.role !== "asset" || !isPdfPath(f.path))
-      .map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
-        ...file,
-        title: file.role === "doc" ? file.title : null,
-        ...(file.flag ? { oldHash, newHash } : {}),
-        ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" } : {}),
-      })),
+    files: fileRows.map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
+      ...file,
+      title: file.role === "doc" ? file.title : null,
+      ...(file.flag ? { oldHash, newHash } : {}),
+      ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" } : {}),
+    })),
     agentNotes: noteRows.map(({ note }) => ({ ...noteView(note), fileId: note.fileId, ord: note.ord })),
     docAssets: assetRows,
     ...(imageRows.length ? { diffImages: imageRows } : {}),

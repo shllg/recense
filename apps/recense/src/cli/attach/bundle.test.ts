@@ -322,11 +322,10 @@ test("attach includes PDF rows and blob references only for a hub that carries r
         supported,
       ),
     );
+  expect(await exportFor(false)).toEqual({ kind: "unsupportedResources" });
   const current = await exportFor(true);
-  const older = await exportFor(false);
-  if (current.kind !== "bundle" || older.kind !== "bundle") throw new Error("Missing bundle");
-  const resource = current.bundle.files.find((f) => f.path === "spec.pdf");
-  expect(resource?.newBlob).toBeTruthy();
-  expect(older.bundle.files.map((f) => f.path)).toEqual(["plan.md"]);
-  expect(older.json).not.toContain(resource?.newBlob);
+  if (current.kind !== "bundle") throw new Error("Missing bundle");
+  expect(current.resend).toBe(false);
+  expect(current.bundle.files.map((file) => file.path)).toEqual(["plan.md", "spec.pdf"]);
+  expect(current.bundle.files[1]?.newBlob).toBeTruthy();
 });

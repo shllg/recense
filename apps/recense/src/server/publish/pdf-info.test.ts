@@ -90,3 +90,17 @@ test("reads compressed objects through a Flate xref with PNG Up prediction", () 
 test("caps inflated metadata streams", () => {
   expect(pdfInfo(streamPdf(true))).toEqual({ title: null, pages: null });
 });
+
+test.each([
+  ["literal", () => `(${"a".repeat(65537)})`],
+  ["escaped line breaks", () => `(${"\\\r\n".repeat(22000)})`],
+  ["hex with whitespace", () => `<${"00 ".repeat(44000)}>`],
+  ["whitespace", () => `${" ".repeat(2_000_001)}(Title)`],
+  ["many short strings", () => `(Title) /Notes [${"(Sample) ".repeat(250_000)}]`],
+  ["large literal", () => `(${"x".repeat(24_000_000)})`],
+] as const)("returns empty metadata promptly when %s exceeds its read budget", (_, makeTitle) => {
+  const pdf = classicPdf({ title: makeTitle() });
+  const start = performance.now();
+  expect(pdfInfo(pdf)).toEqual({ title: null, pages: null });
+  expect(performance.now() - start).toBeLessThan(1500);
+});

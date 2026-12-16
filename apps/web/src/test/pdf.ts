@@ -11,11 +11,11 @@ export class FixturePdf {
     return this.object(`<< /Length ${data.length} ${entries} >>\nstream\n${data}\nendstream`);
   }
 
-  page(content: string, resources = "", entries = "") {
+  page(content: string, resources = "", entries = "", font = "2 0 R") {
     const contents = this.stream(content);
     this.pages.push(
       this.object(
-        `<< /Type /Page /Parent 1 0 R /Resources << /Font << /F1 2 0 R >> ${resources} >> /Contents ${contents} ${entries} >>`,
+        `<< /Type /Page /Parent 1 0 R /Resources << /Font << /F1 ${font} >> ${resources} >> /Contents ${contents} ${entries} >>`,
       ),
     );
   }

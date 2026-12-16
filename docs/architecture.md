@@ -136,6 +136,13 @@ For a page in recense's look, the content route colours `pre > code.language-*` 
 server's Shiki highlighter. It replaces only the text between the `code` tags with styled spans that
 hold the same text.
 
+For a PDF resource, the server's publish worker reads the title and page count within byte,
+inflation and nesting limits. The media route serves the original bytes as an attachment to the
+owner. The app transfers them to a sandboxed PDF viewer frame with an opaque origin.
+The frame draws nearby pages with a bundled pdf.js parser, worker code and compressed CMaps.
+Its CSP blocks network requests and workers. A clicked web or mail link goes back to the
+parent, which validates the URL and opens it in a new tab.
+
 ## Items
 
 An item is a review or a pub. Its id is the review id and its kind comes from the newest revision.

@@ -954,6 +954,13 @@ test.each([0, 1, 2])("docs-only metadata has the correct label for %s docs", (co
   mount({
     loaded: {
       ...revision,
+      files: Array.from({ length: count }, (_, n) => ({
+        ...countedFile,
+        role: "doc",
+        path: `doc-${n}.md`,
+        id: crypto.randomUUID(),
+        counts: undefined,
+      })),
       docs: Array.from({ length: count }, (_, n) => ({ kind: "markdown" as const, path: `doc-${n}.md`, blocks: [] })),
     },
   });

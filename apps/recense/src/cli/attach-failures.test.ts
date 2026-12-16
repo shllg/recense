@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type ImportBundle, importRowCount, LIMITS, NEWS_TARGETS_FEATURE } from "@recense/contract";
+import { type ImportBundle, importRowCount, LIMITS, NEWS_TARGETS_FEATURE, RESOURCES_FEATURE } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { comments, reviews, writeups } from "../db/schema.ts";
@@ -14,6 +14,7 @@ import { initializeServerState } from "../server/state.ts";
 import { writeSecretFile } from "../state/files.ts";
 import * as tokens from "../state/token-file.ts";
 import { workInThread } from "../test/in-thread-worker.ts";
+import { classicPdf } from "../test/pdf.ts";
 import { prepareBundle } from "./attach/bundle.ts";
 import { canClearCopyMark, copyReviews } from "./attach/copy.ts";
 import { lockAttach } from "./attach/lock.ts";
@@ -85,6 +86,41 @@ test("hub without attach is refused before bootstrap or registration", async () 
   expect(f.calls).toHaveLength(1);
   await f.absent();
   await expect(stat(join(f.stateDir, "instance.json"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test.each([1, 2])("attach leaves %i PDF reviews local until the hub supports complete copies", async (count) => {
+  const f = await fixture();
+  const pdf = classicPdf();
+  await writeFile(join(f.source, "spec.pdf"), pdf);
+  await writeFile(join(f.source, "plan.md"), "[Spec](spec.pdf)");
+  for (let i = 0; i < count; i++) await f.publish(`pdf-${i}`);
+  await writeFile(join(f.source, "plan.md"), "Updated plan.");
+  for (let i = 0; i < count; i++) await f.publish(`pdf-${i}`);
+  const older = await f.command();
+  expect(older.code, older.text).toBe(0);
+  expect(older.stderr.filter((line) => line.includes("with PDFs left out"))).toEqual([
+    `recense: ${count} ${count === 1 ? "review" : "reviews"} with PDFs left out: the hub needs an update\n`,
+  ]);
+  expect(f.calls.some(({ url }) => url.includes("/blobs/") || url.endsWith("/import"))).toBe(false);
+  f.handler.mockResolvedValueOnce(Response.json({ api: 1, version: "0.1.0", features: ["attach", RESOURCES_FEATURE] }));
+  const current = await f.command();
+  expect(current.code, current.text).toBe(0);
+  const imports = f.calls.filter(({ url }) => url.endsWith("/import"));
+  expect(imports).toHaveLength(count);
+  for (const { init } of imports) {
+    const bundle: ImportBundle = JSON.parse(String(init.body));
+    expect(bundle.revisions).toHaveLength(2);
+    const resource = bundle.files.find((row) => row.path === "spec.pdf");
+    expect(resource?.newBlob).toBeTruthy();
+    expect(
+      f.calls.some(
+        ({ url, init }) =>
+          url.endsWith(`/blobs/${resource?.newBlob}`) &&
+          init.method === "PUT" &&
+          Buffer.from(init.body as Uint8Array).equals(pdf),
+      ),
+    ).toBe(true);
+  }
 });
 
 test.each(["doc", "thread", "section"])(

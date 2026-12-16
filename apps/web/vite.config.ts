@@ -63,11 +63,17 @@ function classicFrame(name: "mermaid" | "pdf", globalName: string): Plugin {
         const source = readFileSync(new URL("./node_modules/pdfjs-dist/build/pdf.mjs", import.meta.url), "utf8");
         const notice = source.match(/^\/\*\*[\s\S]+?@licend[\s\S]+?\*\//)?.[0];
         if (!notice) throw new Error("Missing pdf.js licence notice.");
-        const decoderNotices = ["LICENSE_PDFJS_JBIG2", "LICENSE_JBIG2", "LICENSE_PDFJS_OPENJPEG", "LICENSE_OPENJPEG"]
-          .map((file) => readFileSync(new URL(`./node_modules/pdfjs-dist/wasm/${file}`, import.meta.url), "utf8"))
+        const notices = [
+          "cmaps/LICENSE",
+          "wasm/LICENSE_PDFJS_JBIG2",
+          "wasm/LICENSE_JBIG2",
+          "wasm/LICENSE_PDFJS_OPENJPEG",
+          "wasm/LICENSE_OPENJPEG",
+        ]
+          .map((file) => readFileSync(new URL(`./node_modules/pdfjs-dist/${file}`, import.meta.url), "utf8"))
           .join("\n")
           .replace(/^/gm, "// ");
-        code = `${notice}\n${decoderNotices}\n${code}`;
+        code = `${notice}\n${notices}\n${code}`;
       }
       asset = this.emitFile({ type: "asset", name: `${entry}.js`, source: code });
     },
