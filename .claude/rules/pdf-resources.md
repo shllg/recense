@@ -1,12 +1,17 @@
 ---
 paths:
   - "apps/web/pdf-frame.*"
+  - "apps/web/vite.config.ts"
   - "apps/web/src/components/reading/Pdf*"
+  - "apps/web/src/pdf-*"
   - "packages/contract/src/frame-pdf.ts"
+  - "apps/recense/src/server/http/headers.ts"
   - "apps/recense/src/server/publish/pdf-info.ts"
-  - "apps/recense/src/cli/publish/resources.ts"
   - "apps/recense/src/server/media.ts"
   - "apps/recense/src/server/routes/media.ts"
+  - "apps/recense/src/cli/publish/resources.ts"
+  - "apps/recense/src/cli/publish/destination.ts"
+  - "apps/recense/src/cli/attach/**"
 ---
 
 # PDF resources
@@ -18,9 +23,13 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
 
 - A resource is a parentless asset whose path ends in `.pdf`, at most `LIMITS.assetBytes`, whose
   first 1024 bytes hold `%PDF-`. Publish and import check that; a PDF is never a parented asset.
+- The CLI takes a PDF a Markdown or HTML doc links to only from inside that doc's folder, as it
+  takes images; one the writeup links to from inside the repo or published root. Every asset
+  guard applies (real path, Git, published folders, symlinks, secrets).
 - The server reads only a title and a page count, with its own bounded reader in the publish
-  worker: capped inflation, sections, object-stream reads and depth; any limit ends with `null`s,
-  never a throw. It never renders a PDF and never runs pdf.js.
+  worker: every byte it scans counts against a work budget, and inflation, sections,
+  object-stream reads and depth are capped; any limit ends with `null`s, never a throw. It never
+  renders a PDF and never runs pdf.js.
 - The media route serves a PDF only to its owner, with the stored `application/pdf`,
   `Content-Disposition: attachment` and its sandbox CSP, so no browser viewer runs it on the app
   origin. The app reads the bytes with `fetch` and hands them to the viewer frame.
@@ -29,9 +38,10 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
   doc or resource of the same revision.
 - The viewer is one frame for the open PDF, from `/pdf-frame.html`, `sandbox="allow-scripts"`
   without `allow-same-origin`, built like the Mermaid frame: one classic script with a bundled,
-  pinned pdf.js and its worker run in the frame (no `Worker`, no WebAssembly, no network). Its
-  CSP is `default-src 'none'; script-src 'self'` plus only the style, image and font sources
-  pdf.js needs to draw, and `X-Frame-Options: SAMEORIGIN` on that path only.
+  pinned pdf.js, its worker and its CMaps, run in the frame (no `Worker`, no WebAssembly, no
+  network). Its CSP is `sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src
+  'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'`, with
+  `X-Frame-Options: SAMEORIGIN` on that path only.
 - The frame takes messages only from its parent, and bytes only as an `ArrayBuffer` within the
   limit. It never enables XFA, scripting, forms or the annotation layer, never reads
   attachments, JavaScript actions or form fields, and never saves or prints.
@@ -40,4 +50,5 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
   `noopener,noreferrer` in a new tab; anything else does nothing. The frame never navigates.
 - Messages are defined once, in `packages/contract/src/frame-pdf.ts`; the parent accepts one only
   from its frame's `contentWindow`, after that frame's ready.
+- `PdfFrame.tsx` and the PDF frame tests are content boundaries for the UI finisher.
 - Tests build their PDFs in code; no PDF file is committed.
