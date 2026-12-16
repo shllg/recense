@@ -16,14 +16,13 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { checkText } from "../../../scripts/check-public.ts";
-import type { CommandTable } from "./command.ts";
 import { renderTriagePage } from "./findings-page.ts";
 import { findingAnchor, findingLines, sha256 } from "./findings-source.ts";
 import { type Finding, type FindingInput, KINDS, PRIORITIES, STATES } from "./findings-types.ts";
 import { run, runBytes } from "./proc.ts";
 import { isFindingId, stateDir, withStateLock } from "./registry.ts";
 import { GIT_BASE, type Repo } from "./repo.ts";
-import { branchName, commitSha, parseFlags, readFileBytes, readTextFile, WtError } from "./validate.ts";
+import { branchName, commitSha, readFileBytes, readTextFile, WtError } from "./validate.ts";
 
 export type { Finding, FindingInput } from "./findings-types.ts";
 
@@ -490,7 +489,7 @@ export function listFindings(
     .map(withOrphaned);
 }
 
-function writeTriagePage(repo: Repo): { page: string | null; key: string; findings: string[] } {
+export function writeTriagePage(repo: Repo): { page: string | null; key: string; findings: string[] } {
   if (repo.callerTop !== repo.mainRoot)
     throw new WtError(2, "Only the main checkout writes the triage page. Nothing was changed.");
   const key = `e-triage-${sha256(realpathSync(repo.mainRoot)).slice(0, 12)}`;
@@ -541,7 +540,7 @@ export function approveFindings(repo: Repo, ids: string[], priority: unknown): v
   });
 }
 
-function skipFindings(repo: Repo, ids: string[]): void {
+export function skipFindings(repo: Repo, ids: string[]): void {
   const validIds = triageIds(repo, ids, "skips");
   mutate(repo, () => {
     const resolution = { at: new Date().toISOString(), reason: "skipped by the owner in triage" };
@@ -590,7 +589,7 @@ function refuseClaimOwner(): never {
   throw new WtError(1, "A worktree may only resolve or release findings it claimed. Nothing was changed.");
 }
 
-function callerOwner(repo: Repo): ClaimOwner | undefined {
+export function callerOwner(repo: Repo): ClaimOwner | undefined {
   if (repo.callerTop === repo.mainRoot) return undefined;
   if (!repo.callerBranch || !repo.callerTop) return refuseClaimOwner();
   return { branch: repo.callerBranch, worktree: repo.callerTop };
@@ -849,106 +848,3 @@ export function groomVisited(repo: Repo, path: string, blob: string, findings: n
     "groom",
   );
 }
-
-function options(args: string[], spec: Parameters<typeof parseFlags>[1], max = 0, store: Store = "findings") {
-  try {
-    return parseFlags(args, spec, max);
-  } catch {
-    throw new WtError(2, `Invalid ${store} options.`);
-  }
-}
-
-export const commands: CommandTable = {
-  groom({ repo, args }) {
-    const [action, ...rest] = args;
-    if (action === "next") {
-      const { flags } = options(rest, { count: "string" }, 0, "groom");
-      const count = flags.count ?? "5";
-      if (typeof count !== "string" || count.trim() !== count || !/^[1-9][0-9]*$/.test(count))
-        throw new WtError(2, "Invalid groom count.");
-      process.stdout.write(`${JSON.stringify(groomNext(repo, Number(count)), null, 2)}\n`);
-      return 0;
-    }
-    if (action === "visited") {
-      const { flags, positionals } = options(rest, { blob: "string", findings: "string" }, 1, "groom");
-      if (positionals.length !== 1 || typeof flags.blob !== "string" || typeof flags.findings !== "string")
-        throw new WtError(2, "Invalid groom options.");
-      if (flags.findings.trim() !== flags.findings || !/^(0|[1-9][0-9]*)$/.test(flags.findings))
-        throw new WtError(2, "Invalid groom findings count.");
-      groomVisited(repo, positionals[0] as string, flags.blob, Number(flags.findings));
-      return 0;
-    }
-    throw new WtError(2, "Unknown groom action. Run bin/findings help.");
-  },
-  add({ repo, args }) {
-    const { flags } = options(args, { file: "string" });
-    if (typeof flags.file !== "string") invalid("file option");
-    let input: unknown;
-    try {
-      input = JSON.parse(readTextFile(flags.file));
-    } catch {
-      throw new WtError(2, "The finding file must be regular UTF-8 JSON of at most 1 MiB (no symlinks).");
-    }
-    const result = addFinding(repo, input);
-    process.stdout.write(`${result.id}\n`);
-    return result.created ? 0 : 3;
-  },
-  list({ repo, args }) {
-    const { flags } = options(args, {
-      state: "string",
-      kind: "string",
-      path: "string",
-      triage: "string",
-      json: "boolean",
-    });
-    const findings = listFindings(
-      repo,
-      {
-        state: flags.state as string | undefined,
-        triage: flags.triage as string | undefined,
-        kind: flags.kind as string | undefined,
-        path: flags.path as string | undefined,
-      },
-      (message) => process.stderr.write(`${message}\n`),
-    );
-    if (flags.json) process.stdout.write(`${JSON.stringify(findings, null, 2)}\n`);
-    else
-      for (const finding of findings)
-        process.stdout.write(
-          `${finding.id}\t${finding.state}${finding.orphaned ? " orphaned" : ""}\t${finding.approval?.priority ?? "-"}\t${finding.kind}\t${finding.severity}\t${finding.path}:${finding.line}\t${finding.title}\n`,
-        );
-    return 0;
-  },
-  page({ repo, args }) {
-    options(args, {});
-    process.stdout.write(`${JSON.stringify(writeTriagePage(repo))}\n`);
-    return 0;
-  },
-  show({ repo, args }) {
-    const { positionals } = options(args, {}, 1);
-    const id = checkedFindingIds(positionals)[0] as string;
-    process.stdout.write(`${JSON.stringify(showFinding(repo, id), null, 2)}\n`);
-    return 0;
-  },
-  approve({ repo, args }) {
-    const { flags, positionals } = options(args, { priority: "string" }, args.length);
-    approveFindings(repo, positionals, flags.priority);
-    return 0;
-  },
-  skip({ repo, args }) {
-    const { positionals } = options(args, {}, args.length);
-    skipFindings(repo, positionals);
-    return 0;
-  },
-  release({ repo, args }) {
-    const { positionals } = options(args, {}, args.length);
-    releaseFindings(repo, checkedFindingIds(positionals), callerOwner(repo));
-    return 0;
-  },
-  resolve({ repo, args }) {
-    const { flags, positionals } = options(args, { fixed: "string", dismissed: "string", stale: "boolean" }, 1);
-    const id = checkedFindingIds(positionals)[0] as string;
-    resolveFinding(repo, id, flags as FindingResolution);
-    return 0;
-  },
-};
