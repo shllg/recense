@@ -2808,7 +2808,8 @@ A `doc` names a request file with role `doc`. Both publish schemas report
 `newInRevision doc is not a doc in this revision` at `writeup.newInRevision.<index>.doc` otherwise.
 The path follows `FilePath` and also excludes angle brackets and Unicode line and paragraph separators.
 A doc line without a quote is refused at `quote` with `a newInRevision doc line needs a quote`.
-A `thread` is the hand-off's `threadId` UUID. Combining it with `doc` is refused at `thread` with
+A `thread` is the hand-off's `threadId` UUID. The server accepts any letter case and stores and
+compares the UUID in lower case. Combining it with `doc` is refused at `thread` with
 `a newInRevision item names a doc or a thread, not both`. Combining it with `quote` is refused
 at `quote` with `a newInRevision thread line takes no quote`. On either kind of line, a topic or
 section supplies the fallback jump. Publishing either target to a server requires its

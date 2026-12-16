@@ -759,7 +759,7 @@ describe("newInRevision", () => {
   });
 
   const doc = "docs/retries.md";
-  const thread = "22222222-2222-4222-8222-222222222222";
+  const thread = "abcdef01-2345-4678-9abc-def012345678";
   test("preserves doc and thread targets and counts only the line text as Markdown", () => {
     const newInRevision = [
       { ...items[0], doc, quote: "Retry budget" },
@@ -786,6 +786,10 @@ describe("newInRevision", () => {
 
   test.each(["bad", "<em>id</em>", `${thread}\n`])("rejects invalid thread ids %j", (thread) => {
     expect(NewInRevisionItem.safeParse({ ...items[0], thread }).success).toBe(false);
+  });
+
+  test("normalizes an upper-case thread id to lower case", () => {
+    expect(NewInRevisionItem.parse({ ...items[0], thread: thread.toUpperCase() }).thread).toBe(thread);
   });
 
   test.each([
