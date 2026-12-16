@@ -79,7 +79,7 @@ export function PdfFrame({ url, title }: { url: string; title: string }) {
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {status === "loading" && (
-        <p role="status" className="p-3 text-fg-2">
+        <p role="status" className="pointer-events-none absolute inset-x-0 top-0 z-1 p-3 text-fg-2">
           Loading PDF…
         </p>
       )}
