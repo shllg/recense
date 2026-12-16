@@ -174,10 +174,11 @@ published and the notice says where line `<i>` jumps instead. A writeup quote ma
 section, or anywhere in the writeup when it names neither; news lines, Needs you and the verdict never match. A doc
 quote matches only blocks of its Markdown doc; an HTML doc or a doc shown as source has none. Leave a line as it is when
 it names such a doc, or when its writeup-quote notice names the topic's files, or no jump although the line names a
-topic or section: no quote can add a jump there. For every other line with a notice, copy the words again from a block
-it can match, without Markdown marks; on a thread line, set `thread` to the hand-off's `threadId` exactly as given.
-Publish once more before you wait. That publish keeps the same lines, the one exception to writing them fresh. If the
-line misses again, drop its target: `quote`, `doc` with `quote`, or `thread`.
+topic or section: no quote can add a jump there. Correct every other line with a notice: on a quote or doc line, copy
+the words again from a block it can match, without Markdown marks; on a thread line, set `thread` to the hand-off's
+`threadId` exactly as given, and add no `quote`. After correcting any line, publish once more before you wait. That
+publish keeps the same lines, the one exception to writing them fresh. If the line misses again, drop its target:
+`quote`, `doc` with `quote`, or `thread`.
 
 `needsYou` is an optional list of `{ "kind": "decide" | "accept" | "confirm-drift" | "answer", "text": "<one line>", "topic": "<slug>" }`.
 Each text is nonblank Markdown, at most 300 characters on one line. The topic is optional and must be declared.
