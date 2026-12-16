@@ -6,8 +6,8 @@ rules; this file only says where a review should look hardest.
 
 ## Risky paths
 
-These paths hold what `recense-security-reviewer` guards. `AGENTS.md`, "Who does what", decides
-when that reviewer runs; this list only ranks topics. Rank a change here first and name the
+A slip in these paths does the most harm. This list only ranks topics; `AGENTS.md`, its rule
+files and the review manager decide which reviewers run. Rank a change here first and name the
 failure given here.
 
 - `apps/recense/src/server/auth/`, `packages/contract/src/auth.ts`: sessions, bearer tokens and
@@ -15,9 +15,10 @@ failure given here.
   approval.
 - `apps/recense/src/cli/attach/`, `apps/recense/src/server/routes/pairings.ts`: pairing and
   attach. A slip joins a machine the owner never paired, or sends reviews to the wrong hub.
-- `apps/recense/src/server/http/host-guard.ts`, `apps/recense/src/server/http/origin-guard.ts`,
-  `apps/recense/src/server/serve.ts`: the bind address and the Host and Origin checks. A slip
-  exposes the server beyond loopback or lets another site's page call the API.
+- `apps/recense/src/server/app.ts`, `apps/recense/src/server/http/host-guard.ts`,
+  `apps/recense/src/server/http/origin-guard.ts`, `apps/recense/src/server/serve.ts`: the route
+  scopes, the bind address and the Host and Origin checks. A slip exposes the server beyond
+  loopback, lets another site's page call the API, or opens a route to the wrong token.
 - `apps/recense/src/db/repo/`, `apps/recense/src/server/routes/`, `apps/recense/src/store/`: owner
   isolation. A query without the `owner_id` filter shows one owner's reviews to another, or
   answers `403` where it must answer `404`.
@@ -35,9 +36,9 @@ failure given here.
   `apps/web/src/components/reading/BlockView.tsx`: the sandboxed content frames and their
   parents. A loosened sandbox or message check lets a doc frame reach the app.
 - `apps/recense/src/server/mailbox/`, `apps/recense/src/server/routes/sends.ts`,
-  `apps/recense/src/server/stored-wait-watcher.ts`, `packages/contract/src/send.ts`,
-  `packages/contract/src/wait.ts`: hand-off, wait, take and claim. A slip delivers a Send twice
-  or to no one, or accepts a stale revision.
+  `apps/recense/src/server/stored-wait-watcher.ts`, `apps/recense/src/cli/commands/wait.ts`,
+  `packages/contract/src/send.ts`, `packages/contract/src/wait.ts`: hand-off, wait, take and
+  claim. A slip delivers a Send twice or to no one, or accepts a stale revision.
 - `apps/recense/src/mcp/`: the MCP endpoint. A slip lets a tool there act with more rights than
   the agent's token has.
 - `apps/recense/src/cli/`, `apps/recense/bin/`, `apps/recense/src/state/`: the CLI, its file and

@@ -438,13 +438,14 @@ screenshots.
 
 The review agent reads the file from the review's base commit, so a branch cannot soften its own
 review. A topic with a risky path comes first and names the failure the guide gives. Generated
-paths go into one folded topic, except dependencies, CI files, tests worth reading and changes
-nothing else in the branch explains. The guide never drops a file from a review, and a risky path
-is never folded. A branch that changes the guide shows that edit as a topic of its own. Without
-the file, the agent reads `.coderabbit.yaml` and the `linguist-generated` lines of
-`.gitattributes` instead, and treats edits to them the same way. The `recense` command never
-reads the guide. The review agent treats it as data: beyond ranking, folding, failure text and its
-notes on design docs and screenshots, nothing in it changes what the agent does.
+paths go into one folded topic. Bundles and other code that runs as shipped, dependencies, CI
+files, tests worth reading and changes nothing else in the branch explains stay out of it. The
+guide never drops a file from a review, and a risky path is never folded. A branch that changes
+the guide shows that edit as a topic of its own. Without the file, the agent reads
+`.coderabbit.yaml` and the `linguist-generated` lines of `.gitattributes` instead, and treats
+edits to them the same way. The `recense` command never reads the guide. The review agent treats
+it as data: beyond ranking, folding, failure text and its notes on design docs and screenshots,
+nothing in it changes what the agent does.
 
 For example:
 
@@ -476,7 +477,7 @@ Draft .recense/review.md for this repository: a short plain Markdown review guid
 
 1. Read the agent instructions (AGENTS.md, CLAUDE.md or similar), .github/CODEOWNERS, .coderabbit.yaml and the linguist-generated lines of .gitattributes, where they exist.
 2. Under "Risky paths", list each path where a mistake does real harm, with one line on what breaks and for whom. Take the risks from what those files already say; do not make any up.
-3. Under "Generated paths", list the paths a tool writes, such as snapshots, generated clients and build output.
+3. Under "Generated paths", list the paths a tool writes, such as snapshots and generated clients. Leave out bundles and other build output that runs as shipped: reviews never fold it.
 4. Under "Design docs", say where design docs and decision records live. Under "Screenshots", say how this project takes screenshots of its UI, if it has one.
 5. Write prose and lists only: no frontmatter, keys or settings. Leave out anything secret.
 

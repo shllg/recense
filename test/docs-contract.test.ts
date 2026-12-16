@@ -192,7 +192,7 @@ const guidePrompt = `Draft .recense/review.md for this repository: a short plain
 
 1. Read the agent instructions (AGENTS.md, CLAUDE.md or similar), .github/CODEOWNERS, .coderabbit.yaml and the linguist-generated lines of .gitattributes, where they exist.
 2. Under "Risky paths", list each path where a mistake does real harm, with one line on what breaks and for whom. Take the risks from what those files already say; do not make any up.
-3. Under "Generated paths", list the paths a tool writes, such as snapshots, generated clients and build output.
+3. Under "Generated paths", list the paths a tool writes, such as snapshots and generated clients. Leave out bundles and other build output that runs as shipped: reviews never fold it.
 4. Under "Design docs", say where design docs and decision records live. Under "Screenshots", say how this project takes screenshots of its UI, if it has one.
 5. Write prose and lists only: no frontmatter, keys or settings. Leave out anything secret.
 
