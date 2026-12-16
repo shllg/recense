@@ -76,43 +76,83 @@ const prototypes: Readonly<Record<string, string>> = {
   "\u0261": "g", // latin small letter script g
   "\u0269": "i", // latin small letter iota
   "\u01c0": "l", // latin letter dental click
+  "\u02bc": "\u2019", // modifier letter apostrophe
+  "\u0661": "l", // arabic-indic digit one
+  "\u06f1": "l", // extended arabic-indic digit one
+  "\u0665": "o", // arabic-indic digit five
+  "\u06f5": "o", // extended arabic-indic digit five
+  "\u0966": "o", // devanagari digit zero
+  "\u09e6": "o", // bengali digit zero
+  "\u0a66": "o", // gurmukhi digit zero
+  "\u0ae6": "o", // gujarati digit zero
+  "\u0b66": "o", // oriya digit zero
+  "\u0be6": "o", // tamil digit zero
+  "\u0c66": "o", // telugu digit zero
+  "\u0ce6": "o", // kannada digit zero
+  "\u0d66": "o", // malayalam digit zero
+  "\u0e50": "o", // thai digit zero
+  "\u0ed0": "o", // lao digit zero
+  "\u1040": "o", // myanmar digit zero
 };
 
+// Keep visibly distinct compatibility forms when comparing names.
+const enclosedOrSquared = /[\u2460-\u24ff\u2776-\u2793\u3248-\u325f\u3280-\u32bf\u3300-\u33ff\u{1f100}-\u{1f1ff}]/u;
+const superSubOrFraction =
+  /[\u00aa\u00b2\u00b3\u00b9\u00ba\u00bc-\u00be\u1d2c-\u1d6a\u1d9b-\u1dbf\u2070-\u209f\u2150-\u215f]/u;
+const widthOrVerticalForm = /[\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uffef]/u;
+
+function foldChar(char: string): string {
+  const mapped = prototypes[char];
+  if (mapped !== undefined) return mapped;
+  if (enclosedOrSquared.test(char) || superSubOrFraction.test(char) || widthOrVerticalForm.test(char)) return char;
+  return char.normalize("NFKC");
+}
+
 const invalidCharacter = /[\p{Cs}\ufffd]/u;
-const hiddenCharacter = /[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/u;
+const hiddenCharacters = /[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu;
 const emojiJoiner = /(?<=\p{Extended_Pictographic}[\ufe0f\u{1f3fb}-\u{1f3ff}]?)\u200d(?=\p{Extended_Pictographic})/gu;
 const emojiPresentation = /(?<=\p{Extended_Pictographic}[\u{1f3fb}-\u{1f3ff}]?)[\ufe0e\ufe0f]/gu;
+const keycapPresentation = /(?<=[0-9#*])\ufe0f(?=\u20e3)/gu;
+const markedDotlessLetter = /[\u0131\u0237](?=\p{M})/gu;
 const unusualSpacing = /[^\S ]|\u2800| {2}|^ | $/u;
 const ligature = /[\ufb00-\ufb06]/u;
-const keyedEnding = /key[\s\p{P}]*[0-9a-f]{7,64}[\s\p{P}]*$/iu;
+const keyedEnding = /(?<![\p{L}\p{N}])key[\s\p{P}]*[0-9a-f]{7,64}[\s\p{P}]*$/iu;
 const words = /[\p{L}\p{M}\p{N}]+/gu;
-const letter = /\p{L}/u;
-const asciiLetter = /[A-Za-z]/;
+const letterOrNumber = /[\p{L}\p{N}]/u;
 const asciiAlphanumeric = /[A-Za-z0-9]/;
-const lookAlikeDigit = /(?![0-9\uff10-\uff19])\p{Nd}/u;
-const mixedWordScripts =
-  /[\p{Script=Latin}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
-const latinLookAlike = /(?=\p{Script=Latin})[\u01c0-\u01c3\u0250-\u02af\u1d00-\u1dbf\ua720-\ua7ff\uab30-\uab6f]/u;
+const asciiAlphanumericsOnly = /^[A-Za-z0-9]+$/;
+
+function stripEmojiJoiners(name: string): string {
+  return name.replace(emojiJoiner, "").replace(emojiPresentation, "").replace(keycapPresentation, "");
+}
+
+function plainForm(name: string): string {
+  const letters = stripEmojiJoiners(name.normalize("NFD")).replace(markedDotlessLetter, (c) =>
+    c === "\u0131" ? "i" : "j",
+  );
+  return Array.from(letters, foldChar).join("").replaceAll("I", "l").normalize("NFD");
+}
 
 export function needsKey(name: string): boolean {
   if (name !== name.normalize("NFC") || invalidCharacter.test(name) || unusualSpacing.test(name)) return true;
-  if (hiddenCharacter.test(name) && hiddenCharacter.test(name.replace(emojiJoiner, "").replace(emojiPresentation, "")))
-    return true;
-  if (ligature.test(name) || keyedEnding.test(name)) return true;
+  if (stripEmojiJoiners(name).search(hiddenCharacters) !== -1) return true;
+  if (ligature.test(name) || keyedEnding.test(name.normalize("NFKC").replace(hiddenCharacters, ""))) return true;
 
-  let hasTableLetter = false;
-  let allLettersResembleAscii = true;
+  let hasFoldedAlphanumeric = false;
+  let allAlphanumericsResembleAscii = true;
   for (const [word] of name.matchAll(words)) {
-    if (lookAlikeDigit.test(word) && asciiAlphanumeric.test(word)) return true;
-    const hasAscii = asciiLetter.test(word);
+    const hasAscii = asciiAlphanumeric.test(word);
     for (const char of word) {
-      if (asciiLetter.test(char) || !letter.test(char)) continue;
-      if (hasAscii && (!mixedWordScripts.test(char) || latinLookAlike.test(char))) return true;
-      if (Object.hasOwn(prototypes, char)) hasTableLetter = true;
-      else allLettersResembleAscii = false;
+      if (asciiAlphanumeric.test(char)) continue;
+      const folded = foldChar(char);
+      const foldsToAscii = folded !== char && asciiAlphanumericsOnly.test(folded);
+      if (hasAscii && (foldsToAscii || folded === "\u2019")) return true;
+      if (!letterOrNumber.test(char)) continue;
+      if (foldsToAscii) hasFoldedAlphanumeric = true;
+      else allAlphanumericsResembleAscii = false;
     }
   }
-  return hasTableLetter && allLettersResembleAscii;
+  return hasFoldedAlphanumeric && allAlphanumericsResembleAscii;
 }
 
 type CachedName = {
@@ -122,19 +162,22 @@ type CachedName = {
 };
 
 const nameCache = new Map<string, CachedName>();
+let largestUniqueCount = 0;
 
 function cachedName(name: string): CachedName {
   const cached = nameCache.get(name);
   if (cached !== undefined) return cached;
-  const form = needsKey(name) ? null : Array.from(name, (char) => prototypes[char] ?? char).join("");
+  const form = needsKey(name) ? null : plainForm(name);
   const entry = { name, form, digest: null };
   nameCache.set(name, entry);
-  if (nameCache.size > 10_000) nameCache.clear();
   return entry;
 }
 
 export function lookAlikeKeys(names: Iterable<string>): Map<string, string> {
-  const entries = Array.from(new Set(names), cachedName);
+  const unique = new Set(names);
+  largestUniqueCount = Math.max(largestUniqueCount, unique.size);
+  if (nameCache.size + unique.size > Math.max(10_000, 2 * largestUniqueCount)) nameCache.clear();
+  const entries = Array.from(unique, cachedName);
   const formCounts = new Map<string, number>();
   for (const { form } of entries) {
     if (form !== null) formCounts.set(form, (formCounts.get(form) ?? 0) + 1);

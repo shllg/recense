@@ -167,7 +167,7 @@ export function ViewSettings({
             tag: tags,
             group: inbox.data?.groups ?? [],
             machine: inbox.data?.items.map(({ origin }) => origin) ?? [],
-            ...nameChoices("project", [], panel.view.definition.where),
+            ...nameChoices("project", candidates?.projects, panel.view.definition.where),
             state: stateChoices,
             ...nameChoices("branch", candidates?.branches, panel.view.definition.where),
             ...repositoryChoices(candidates?.repositories, panel.view.definition.where),

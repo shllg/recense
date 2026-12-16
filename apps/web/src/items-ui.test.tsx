@@ -2351,6 +2351,20 @@ test("duplicating a saved view uses the repository keys for the stored filters",
   for (const key of keys) expectIsolatedKey(dialog, "a removed repository", key);
 });
 
+test("duplicating a view from Settings keys a selected project with a look-alike candidate", async () => {
+  const project = "Fix-Ilya";
+  projects = ["Fix-llya"];
+  const where = { field: "project" as const, op: "is" as const, values: [project] };
+  views.push({ ...evening, definition: { ...allItems, where } });
+  mount("/settings#views");
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for view \u201cEvening\u201d" }), {
+    key: "ArrowDown",
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Duplicate view\u2026" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Duplicate view" });
+  await waitFor(() => expectIsolatedKey(dialog, project, nameDigest(project).slice(0, 7)));
+});
+
 test("a hidden view opens by link and its menu shows, renames and deletes it", async () => {
   views = [{ ...evening, hidden: true }, BUILT_IN_VIEWS[0], { ...BUILT_IN_VIEWS[2], hidden: true }, BUILT_IN_VIEWS[1]];
   const { history } = mount(eveningUrl);
