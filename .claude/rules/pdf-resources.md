@@ -1,0 +1,43 @@
+---
+paths:
+  - "apps/web/pdf-frame.*"
+  - "apps/web/src/components/reading/Pdf*"
+  - "packages/contract/src/frame-pdf.ts"
+  - "apps/recense/src/server/publish/pdf-info.ts"
+  - "apps/recense/src/cli/publish/resources.ts"
+  - "apps/recense/src/server/media.ts"
+  - "apps/recense/src/server/routes/media.ts"
+---
+
+# PDF resources
+
+A PDF that a review carries is agent-supplied bytes, as hostile as an HTML doc. A PDF reader is a
+large parser that has had script-execution flaws (CVE-2024-4367). `content-isolation.md` and
+`doc-navigation.md` still apply in full; these rules add to them. Any change here needs
+`recense-security-reviewer`.
+
+- A resource is a parentless asset whose path ends in `.pdf`, at most `LIMITS.assetBytes`, whose
+  first 1024 bytes hold `%PDF-`. Publish and import check that; a PDF is never a parented asset.
+- The server reads only a title and a page count, with its own bounded reader in the publish
+  worker: capped inflation, sections, object-stream reads and depth; any limit ends with `null`s,
+  never a throw. It never renders a PDF and never runs pdf.js.
+- The media route serves a PDF only to its owner, with the stored `application/pdf`,
+  `Content-Disposition: attachment` and its sandbox CSP, so no browser viewer runs it on the app
+  origin. The app reads the bytes with `fetch` and hands them to the viewer frame.
+- A link to a resource of the same revision counts as a link to a doc for the resolver, the
+  hardener (`?tab=docs&doc=<path>`, no heading) and `recense:navigate`; the parent opens only a
+  doc or resource of the same revision.
+- The viewer is one frame for the open PDF, from `/pdf-frame.html`, `sandbox="allow-scripts"`
+  without `allow-same-origin`, built like the Mermaid frame: one classic script with a bundled,
+  pinned pdf.js and its worker run in the frame (no `Worker`, no WebAssembly, no network). Its
+  CSP is `default-src 'none'; script-src 'self'` plus only the style, image and font sources
+  pdf.js needs to draw, and `X-Frame-Options: SAMEORIGIN` on that path only.
+- The frame takes messages only from its parent, and bytes only as an `ArrayBuffer` within the
+  limit. It never enables XFA, scripting, forms or the annotation layer, never reads
+  attachments, JavaScript actions or form fields, and never saves or prints.
+- A link inside a PDF: only an `http:`, `https:` or `mailto:` URL, on a click, goes to the parent
+  as `recense:pdf-link`. The parent parses it with the contract and opens it with
+  `noopener,noreferrer` in a new tab; anything else does nothing. The frame never navigates.
+- Messages are defined once, in `packages/contract/src/frame-pdf.ts`; the parent accepts one only
+  from its frame's `contentWindow`, after that frame's ready.
+- Tests build their PDFs in code; no PDF file is committed.
