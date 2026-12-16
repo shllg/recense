@@ -32,21 +32,29 @@ function importsOf(dir: string, file: string, known = new Set(modules(dir))): Ma
   const edges = new Map<string, EdgeKind>();
   function collect(text: string, pattern: RegExp, kind: EdgeKind) {
     for (const match of text.matchAll(pattern)) {
-      const specifier = match[2];
+      const specifier = match[1]?.slice(1, -1);
       if (!specifier || posix.isAbsolute(specifier) || specifier.includes(":")) continue;
       if (kind !== "computed" && !specifier.startsWith("./") && !specifier.startsWith("../")) continue;
       const target = posix.join(posix.dirname(file), specifier);
       if (known.has(target) && !edges.has(target)) edges.set(target, kind);
     }
   }
-  const staticImport = /^(?:import|export)\s+(?:type\s+)?(?:[\w$\s{},*]+?\s+from\s*)?(["'])([^"'\n]+)\1/gm;
-  const literalImport = /\bimport\(\s*(["'])([^"'\n]+)\1\s*\)/g;
+  const quoted = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/;
+  const trivia = /\s|\/\/.*$|\/\*(?:[^*]|\*(?!\/))*\*\//;
+  const bindingPart = String.raw`[\w$,*]|${trivia.source}`;
+  const namedBindings = String.raw`\{(?:${bindingPart}|${quoted.source})*\}`;
+  const quotedAlias = String.raw`\bas(?:${trivia.source})*(?:${quoted.source})`;
+  const clause = `(?:${bindingPart}|${namedBindings}|${quotedAlias})+?`;
+  const staticImport = new RegExp(String.raw`^(?:import|export)\s+(?:${clause}\bfrom\s*)?(${quoted.source})`, "gm");
+  const plainTemplate = /`(?:\\[\s\S]|[^`\\$]|\$(?!\{))*`/;
+  const literal = `(${quoted.source}|${plainTemplate.source})`;
+  const literalImport = new RegExp(String.raw`\bimport\(\s*${literal}\s*[,)]`, "g");
   collect(source, staticImport, "static");
   collect(source, literalImport, "dynamic");
-  if (/\bimport\(\s*[^"'\s)]/.test(source)) {
-    // Look for filenames used by path-based loaders, skipping package names in ordinary imports.
-    const remaining = source.replace(staticImport, "\n").replace(literalImport, "\n");
-    collect(remaining, /(["'])([^"'\n]+\.[cm]?[jt]s)\1/g, "computed");
+  const remaining = source.replace(staticImport, "\n").replace(literalImport, "\n");
+  if (/\bimport\(/.test(remaining)) {
+    // Path-based loaders can use any remaining literal ending in a module extension and its closing quote.
+    collect(remaining, new RegExp(String.raw`${literal}(?<=\.[cm]?[jt]s.)`, "g"), "computed");
   }
   return edges;
 }
@@ -164,6 +172,26 @@ test("the cycle check names every module in a cycle", () => {
       ]);
     },
   );
+});
+
+test("the cycle check follows imports with comments, quoted names and attributes", () => {
+  for (const [source, cycle] of [
+    ['import {\n  b, // note\n} from "./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ['import { b /* a\nnote */ } from "./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ['export { "a-b" as ab } from "./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ["import { 'a-b' as ab } from './b.ts';", "a.ts -> b.ts -> a.ts"],
+    ['export * as "a-b" from "./b.ts";', "a.ts -> b.ts -> a.ts"],
+    ['const label = "a.ts"; await import(`./b.ts`);', "a.ts -(dynamic)-> b.ts -> a.ts"],
+    ['await import("./b.ts", { with: { type: "json" } });', "a.ts -(dynamic)-> b.ts -> a.ts"],
+    [`const name = \`b.ts\`; await import(\`./\${name}\`);`, "a.ts -(computed)-> b.ts -> a.ts"],
+  ] as const) {
+    withFixture({ "a.ts": source, "b.ts": 'import "./a.ts";' }, (dir) => {
+      assert.deepEqual(findCycles(dir), [cycle], source);
+    });
+  }
+  withFixture({ "a.ts": `const name = "b"; await import(\`./\${name}.ts\`);`, "b.ts": 'import "./a.ts";' }, (dir) => {
+    assert.deepEqual(importsOf(dir, "a.ts"), new Map());
+  });
 });
 
 test("the cycle check ignores import text that is not an import", () => {
