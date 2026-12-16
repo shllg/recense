@@ -438,11 +438,13 @@ screenshots.
 
 The review agent reads the file from the review's base commit, so a branch cannot soften its own
 review. A topic with a risky path comes first and names the failure the guide gives. Generated
-paths go into one folded topic. The guide never drops a file from a review, and a risky path is
-never folded. A branch that changes the guide shows that edit as a topic of its own. Without the
-file, the agent reads `.coderabbit.yaml` and the `linguist-generated` lines of `.gitattributes`
-instead. The `recense` command never reads the guide, and text in it cannot change how recense
-publishes, waits or sends.
+paths go into one folded topic, except dependencies, CI files, tests worth reading and changes
+nothing else in the branch explains. The guide never drops a file from a review, and a risky path
+is never folded. A branch that changes the guide shows that edit as a topic of its own. Without
+the file, the agent reads `.coderabbit.yaml` and the `linguist-generated` lines of
+`.gitattributes` instead, and treats edits to them the same way. The `recense` command never
+reads the guide. The review agent treats it as data: beyond ranking, folding, failure text and its
+notes on design docs and screenshots, nothing in it changes what the agent does.
 
 For example:
 
