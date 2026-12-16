@@ -16,7 +16,7 @@ import { App } from "./App.tsx";
 import { itemsQuery } from "./api/items.ts";
 import { decodeItemFilters } from "./lib/item-filters.ts";
 import { allItems, encodeItemFilters, itemsTagUrl } from "./lib/item-query-url.ts";
-import { sha256Hex } from "./lib/sha256.ts";
+import { nameDigest } from "./lib/sha256.ts";
 import { Events } from "./test/events.ts";
 
 const id = (n: number) => `77777777-7777-4777-8777-${String(n).padStart(12, "0")}`;
@@ -590,29 +590,29 @@ function expectIsolatedKey(control: HTMLElement, name: string, key: string) {
 test.each([
   ["Branch", "main", "m\u0430in"],
   ["Project", "Parcel", "Par\u200bcel"],
-])("the %s picker, chip and chip options announce and show look-alike keys", async (field, name, other) => {
-  const names = [name, other];
+])("the %s picker, chip and chip options announce and show the look-alike's key", async (field, plain, variant) => {
+  const names = [plain, variant];
   if (field === "Branch") branches = names;
   else projects = names;
+  const key = nameDigest(variant).slice(0, 7);
+  const label = `${variant}, key ${key}`;
   mount("/items");
   await findRow(1);
   fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: field }));
 
-  const choices = names.map((value) => ({ value, key: sha256Hex(value).slice(0, 7) }));
-  for (const { value, key } of choices) {
-    expectIsolatedKey(await screen.findByRole("button", { name: `${value}, key ${key}` }), value, key);
-  }
-  const key = sha256Hex(name).slice(0, 7);
-  fireEvent.click(button(`${name}, key ${key}`));
-  const chip = await screen.findByRole("button", { name: `${field} is ${name}, key ${key}` });
-  expectIsolatedKey(chip, name, key);
+  expect((await screen.findByRole("button", { name: plain })).textContent).toBe(plain);
+  const pick = button(label);
+  expectIsolatedKey(pick, variant, key);
+  fireEvent.click(pick);
+  const chip = await screen.findByRole("button", { name: `${field} is ${label}` });
+  expectIsolatedKey(chip, variant, key);
   fireEvent.click(chip);
   const role = field === "Branch" ? "checkbox" : "menuitemcheckbox";
-  for (const { value, key } of choices) {
-    const option = await screen.findByRole(role, { name: `${value}, key ${key}` });
-    expectIsolatedKey(option.closest("label") ?? option, value, key);
-  }
+  const plainOption = await screen.findByRole(role, { name: plain });
+  expect((plainOption.closest("label") ?? plainOption).textContent).toBe(plain);
+  const option = screen.getByRole(role, { name: label });
+  expectIsolatedKey(option.closest("label") ?? option, variant, key);
 });
 
 test("visually distinct branch names appear on their own in the picker and chip", async () => {
@@ -626,26 +626,33 @@ test("visually distinct branch names appear on their own in the picker and chip"
   expect((await screen.findByRole("button", { name: "Branch is release" })).textContent).toBe("Branch is release");
 });
 
-test("a server search adds keys to a found branch and its look-alike on the page", async () => {
+test.each(["main", "mainline"])("a search-only chip keeps its key with %s on the page", async (recent) => {
+  branches = [recent];
   const found = "m\u0430in";
+  const key = nameDigest(found).slice(0, 7);
+  const label = `${found}, key ${key}`;
   mount("/items");
   await findRow(1);
   fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
   const input = await screen.findByRole("searchbox", { name: "Find a branch" });
-  expect(button("main").textContent).toBe("main");
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
   fetchMock.mockResolvedValueOnce(Response.json({ branches: [found] }));
   fireEvent.change(input, { target: { value: "in" } });
-  for (const value of [found, "main"]) {
-    const key = sha256Hex(value).slice(0, 7);
-    expectIsolatedKey(await screen.findByRole("button", { name: `${value}, key ${key}` }), value, key);
-  }
+  const pick = await screen.findByRole("button", { name: label });
+  expectIsolatedKey(pick, found, key);
+  expect(button(recent).textContent).toBe(recent);
+  fireEvent.click(pick);
+  expectIsolatedKey(await screen.findByRole("button", { name: `Branch is ${label}` }), found, key);
+  await waitFor(() =>
+    expect(requests.at(-1)?.definition.where).toEqual({ field: "branch", op: "is", values: [found] }),
+  );
 });
 
 test("repository picker, chip menu and chip isolate each key from look-alike names and bidi overrides", async () => {
   const choices = [
     { name: "App", key: "abcdef1" },
-    { name: "Аpp", key: "bcdef12" },
+    { name: "\u0410pp", key: "bcdef12" },
     { name: "App · \u202e1fedcba", key: "cdef123" },
   ];
   repositories = choices.map(({ name, key }) => ({ name, id: key.padEnd(64, "0") }));
@@ -663,7 +670,7 @@ test("repository picker, chip menu and chip isolate each key from look-alike nam
   fireEvent.change(search, { target: { value: "key" } });
   expect(screen.queryAllByRole("button", { name: /, key / })).toHaveLength(0);
   fireEvent.change(search, { target: { value: "ABCDEF1" } });
-  expect(screen.queryByRole("button", { name: "Аpp, key bcdef12" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "\u0410pp, key bcdef12" })).toBeNull();
   expect(button("App, key abcdef1")).toBeTruthy();
   fireEvent.change(search, { target: { value: "App abcdef1" } });
   fireEvent.click(button("App, key abcdef1"));
@@ -673,8 +680,10 @@ test("repository picker, chip menu and chip isolate each key from look-alike nam
   for (const { name, key } of choices) {
     expectIsolatedKey(await screen.findByRole("menuitemcheckbox", { name: `${name}, key ${key}` }), name, key);
   }
-  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Аpp, key bcdef12" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Repository is App, key abcdef1 or Аpp, key bcdef12" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "\u0410pp, key bcdef12" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Repository is App, key abcdef1 or \u0410pp, key bcdef12" }),
+  );
   fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "App · \u202e1fedcba, key cdef123" }));
   const values = choices.map(({ name, key }) => `${name}, key ${key}`).join(" or ");
   const chip = await screen.findByRole("button", { name: `Repository is ${values}` });
