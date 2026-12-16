@@ -19,14 +19,18 @@ failure given here.
   `apps/recense/src/server/http/origin-guard.ts`, `apps/recense/src/server/serve.ts`: the route
   scopes, the bind address and the Host and Origin checks. A slip exposes the server beyond
   loopback, lets another site's page call the API, or opens a route to the wrong token.
-- `apps/recense/src/db/repo/`, `apps/recense/src/server/routes/`, `apps/recense/src/store/`: owner
-  isolation. A query without the `owner_id` filter shows one owner's reviews to another, or
-  answers `403` where it must answer `404`.
+- `apps/recense/src/server/`, `apps/recense/src/db/`, `apps/recense/src/store/`: owner isolation. A
+  query without the `owner_id` filter shows one owner's reviews to another, or answers `403` where
+  it must answer `404`.
+- `apps/recense/drizzle/*.sql`: committed migrations. A changed or removed migration breaks
+  every database that already ran it.
 - `packages/core/src/render/`, `packages/core/src/passage/`, `packages/core/src/link/`,
   `packages/core/src/links.ts`, `packages/core/src/html-rules.ts`,
+  `packages/core/src/clean-doc-title.ts`, `packages/core/src/hover-card.ts`,
   `apps/recense/src/server/content/`, `apps/recense/src/server/http/headers.ts`,
-  `apps/recense/build-bridge.ts`, `apps/web/public/`: rendering of agent content and the content
-  path. A slip runs agent-written HTML, scripts or styles on the app origin.
+  `apps/recense/build-bridge.ts`, `apps/web/public/`, `apps/web/src/sw.ts`, `apps/web/build/`:
+  rendering of agent content and the content path. A slip runs agent-written HTML, scripts or styles
+  on the app origin.
 - `apps/web/*-frame.*`, `packages/contract/src/frame-*.ts`,
   `apps/web/src/components/reading/HtmlDocFrame.tsx`,
   `apps/web/src/components/reading/MermaidBlock.tsx`,
@@ -47,9 +51,10 @@ failure given here.
 - `plugin/skills/`, `docs/skills/`, `apps/recense/src/build/skill-copy-filter.ts`: skills agents
   install or follow from a link. Text there runs as instructions on other people's machines.
 - `.recense/review.md`: this guide. A slip folds or unranks a risky path in later reviews.
-- `.claude/hooks/`, `.claude/settings.json`, `.codex/`, `.github/`, `.box.conf`, `bin/`,
-  `scripts/check-public.ts`: guards, CI, the gate box and the merge and push checks. A loosened
-  rule lets an agent push `main`, read a secret, skip a gate or publish private text.
+- `.claude/`, `AGENTS.md`, `CLAUDE.md`, `.codex/`, `.github/`, `.box.conf`, `bin/`,
+  `scripts/check-public.ts`: guards, agent rules and skills, CI, the gate box and the merge and push
+  checks. A loosened rule lets an agent push `main`, read a secret, skip a gate or publish private
+  text.
 - `package.json` files, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.pnpmfile.mjs`: dependencies
   and install scripts. New code runs on every install and in the published package.
 
