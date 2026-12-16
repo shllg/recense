@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { LIMITS, OTHER_TOPIC, type PublishRequest } from "@recense/contract";
+import { LIMITS, OTHER_TOPIC, PublishRequest } from "@recense/contract";
 import { blockHash, htmlPartHashes, parseDocHtml, renderDoc, renderWriteup } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -61,6 +61,21 @@ const reviewRow = (id: string) =>
       .get(),
   );
 const repoRows = () => f.db.read((q) => q.select().from(repos).where(eq(repos.ownerId, f.ownerId)));
+
+async function storedNews({ reviewId, revision }: Awaited<ReturnType<typeof publish>>) {
+  const row = await f.db.read((q) =>
+    q
+      .select({ blob: writeups.renderedBlob })
+      .from(writeups)
+      .innerJoin(revisions, and(eq(revisions.ownerId, f.ownerId), eq(revisions.id, writeups.revisionId)))
+      .where(and(eq(writeups.ownerId, f.ownerId), eq(revisions.reviewId, reviewId), eq(revisions.seq, revision)))
+      .get(),
+  );
+  if (!row) throw new Error("Missing stored writeup");
+  const bytes = await blobs.get(f.ownerId, row.blob);
+  if (!bytes) throw new Error("Missing writeup blob");
+  return JSON.parse(Buffer.from(bytes).toString()).newInRevision;
+}
 
 test("publish stores both side hashes of flagged files without their blobs", async () => {
   const values = (["binary", "oversized"] as const).map((flag, index) => ({
@@ -230,19 +245,7 @@ test("publish reports doc and thread misses in manifest order from revision 2", 
     { index: 6, target: "doc", jump: "none" },
   ]);
   expect(response.unmatchedQuotes).toEqual([{ index: 7, jump: "none" }]);
-  const row = await f.db.read((q) =>
-    q
-      .select({ blob: writeups.renderedBlob })
-      .from(writeups)
-      .innerJoin(revisions, and(eq(revisions.ownerId, f.ownerId), eq(revisions.id, writeups.revisionId)))
-      .where(and(eq(writeups.ownerId, f.ownerId), eq(revisions.seq, response.revision)))
-      .get(),
-  );
-  if (!row) throw new Error("Missing stored writeup");
-  const bytes = await blobs.get(f.ownerId, row.blob);
-  if (!bytes) throw new Error("Missing writeup blob");
-  const news = JSON.parse(Buffer.from(bytes).toString()).newInRevision;
-  expect(news).toEqual([
+  expect(await storedNews(response)).toEqual([
     { blockIds: [expect.any(String)], blockId: (await renderDoc(markdown, file.path))[0]?.id },
     { blockIds: [expect.any(String)], blockId: (await renderDoc(markdown, "second.md"))[1]?.id },
     { blockIds: [expect.any(String)], section: "overview" },
@@ -305,6 +308,43 @@ test("a thread created during rendering matches on retry and still matches after
   );
   expect(await publish(body)).not.toHaveProperty("missedTargets");
 });
+
+test.each(["upper", "lower"])(
+  "publish matches an upper-case thread ID by exact spelling (%s case)",
+  async (spelling) => {
+    const body = input();
+    const first = await publish(body);
+    const revision = await f.db.read((q) =>
+      q
+        .select({ id: revisions.id })
+        .from(revisions)
+        .where(and(eq(revisions.ownerId, f.ownerId), eq(revisions.reviewId, first.reviewId)))
+        .get(),
+    );
+    if (!revision) throw new Error("Missing revision");
+    const thread = "ABCDEF01-2345-4678-9ABC-DEF012345678";
+    await f.db.query((q) =>
+      q.insert(threads).values({
+        id: thread,
+        ownerId: f.ownerId,
+        reviewId: first.reviewId,
+        createdRevisionId: revision.id,
+        target: { kind: "review" },
+      }),
+    );
+    body.writeup.newInRevision = [
+      { text: "Answered the question.", thread: spelling === "upper" ? thread : thread.toLowerCase() },
+    ];
+    const response = await publish(PublishRequest.parse(body));
+    expect(response.revision).toBe(2);
+    if (spelling === "upper") {
+      expect(response).not.toHaveProperty("missedTargets");
+      expect(await storedNews(response)).toMatchObject([{ thread }]);
+    } else {
+      expect(response.missedTargets).toEqual([{ index: 0, target: "thread", jump: "none" }]);
+    }
+  },
+);
 
 test.each(["a", OTHER_TOPIC.slug, undefined])("diff topic %s gives only a ranked topic a jump", async (topic) => {
   await publish(input());
