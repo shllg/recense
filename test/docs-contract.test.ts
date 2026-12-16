@@ -188,6 +188,15 @@ const themePrefix = themeSkillPrompt(UNRELEASED_VERSION);
 const themes = { file: "docs/usage.md", depth: 3, title: "Themes" };
 
 const tagPrompt = "Publish your finished report with the tag evening so I can find it when I review your work tonight.";
+const guidePrompt = `Draft .recense/review.md for this repository: a short plain Markdown review guide that recense-review reads before it groups a change for review.
+
+1. Read the agent instructions (AGENTS.md, CLAUDE.md or similar), .github/CODEOWNERS, .coderabbit.yaml and the linguist-generated lines of .gitattributes, where they exist.
+2. Under "Risky paths", list each path where a mistake does real harm, with one line on what breaks and for whom. Take the risks from what those files already say; do not make any up.
+3. Under "Generated paths", list the paths a tool writes, such as snapshots, generated clients and build output.
+4. Under "Design docs", say where design docs and decision records live. Under "Screenshots", say how this project takes screenshots of its UI, if it has one.
+5. Write prose and lists only: no frontmatter, keys or settings. Leave out anything secret.
+
+Show me the draft before you save it.`;
 const linkPrompt = "Read this link with recense and file an issue for the missing test it describes.\n";
 
 function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): string[] {
@@ -196,6 +205,7 @@ function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): 
       ({ file, text }) =>
         !(file === "docs/usage.md" && text.startsWith(linkPrompt) && parseReviewUrl(text.slice(linkPrompt.length))) &&
         !(file === "docs/usage.md" && text === tagPrompt) &&
+        !(file === "docs/usage.md" && text === guidePrompt) &&
         !text.startsWith("Rules:") &&
         !text.startsWith(themePrefix) &&
         !integrations.some((entry) => entry.prompt === text),
@@ -203,7 +213,7 @@ function unknownPrompts(root: string, files: ReadonlyMap<string, TrackedKind>): 
     .map(({ file, line }) => `${file}:${line}: unexpected text prompt fence`);
 }
 
-test("every marked repository prompt matches a setup, integration, theme, tag or review link prompt", () => {
+test("every marked repository prompt matches a setup, integration, theme, tag, review guide or review link prompt", () => {
   expect(unknownPrompts(repo, tracked)).toEqual([]);
 });
 

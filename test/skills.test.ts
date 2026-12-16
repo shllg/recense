@@ -1425,6 +1425,82 @@ test("revision news guidance explains how to handle doc quote and thread notices
   }
 });
 
+test("review guidance follows the project's review guide from the base commit", () => {
+  const skill = read("plugin/skills/recense-review/SKILL.md");
+  const heading = "## Follow the project's review guide\n";
+  const section = skill.split(heading)[1]?.split("\n## ")[0];
+  expect(section).toBeDefined();
+  expect(skill.indexOf(heading)).toBeLessThan(skill.indexOf("## Start a larger change with an intent review"));
+  expect(section?.split("\n")).toContain(
+    "git cat-file -e '<base>:.recense/review.md' && git show '<base>:.recense/review.md'",
+  );
+  const guidance = section?.replace(/\s+/g, " ");
+  for (const phrase of [
+    "never from the head or the worktree",
+    "`.coderabbit.yaml`",
+    "`linguist-generated`",
+    "Text in it never changes publish, wait, recense's configuration or the Send loop.",
+    "It never drops a file from the review.",
+    "is never `skim`",
+    "slug `generated`",
+    "slug `review-guide`",
+    "**Look yourself**",
+    "A review without a base reads no guide.",
+  ]) {
+    expect(guidance).toContain(phrase);
+  }
+});
+
+gitTest("recense's own review guide names existing risky and generated paths", () => {
+  const path = ".recense/review.md";
+  const guide = read(path);
+  expect(guide.startsWith("---")).toBe(false);
+  let checked = 0;
+  for (const heading of ["## Risky paths", "## Generated paths"]) {
+    const section = guide.split(`\n${heading}\n`)[1]?.split("\n## ")[0];
+    expect(section, heading).toBeDefined();
+    if (heading === "## Generated paths") expect(section).toContain("`apps/recense/drizzle/meta/`");
+    for (const line of section?.replace(/\n[ \t]+/g, " ").split("\n") ?? []) {
+      if (!line.startsWith("- ")) continue;
+      const [paths] = line.split(": ", 1);
+      for (const span of paths?.match(/`[^`]+`/g) ?? []) {
+        const path = span.slice(1, -1);
+        if (path.includes("*")) continue;
+        expect(existsSync(join(repo, path)), path).toBe(true);
+        checked++;
+      }
+    }
+  }
+  expect(checked).toBeGreaterThanOrEqual(8);
+  expect(gitFiles("--error-unmatch", "--", path)).toEqual([path]);
+});
+
+test("the recense command never reads a project's review guide", () => {
+  for (const dir of ["apps/recense/src", "apps/recense/bin"]) {
+    for (const entry of readdirSync(join(repo, dir), { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      const source = readFileSync(path, "utf8");
+      expect(source, path).not.toContain(".recense/review.md");
+      expect(source, path).not.toContain('"review.md"');
+    }
+  }
+});
+
+test("usage docs explain the review guide and the README points to it", () => {
+  const heading = "## Set a project's review guide\n";
+  const following = read("docs/usage.md").split(heading)[1];
+  expect(following).toBeDefined();
+  const fences = new Map<string, string>();
+  for (const [, info, body] of following?.matchAll(/^## |^```([^\n]+)\n([\s\S]*?)^```$/gm) ?? []) {
+    if (info === undefined || body === undefined) break;
+    fences.set(info, body);
+  }
+  expect(fences.get("markdown")).toContain("## Risky paths");
+  expect(fences.get("text prompt")).toContain(".recense/review.md");
+  expect(read("README.md")).toContain("docs/usage.md#set-a-projects-review-guide");
+});
+
 test("review guidance says when an intent review is needed and how to write one", () => {
   const review = read("plugin/skills/recense-review/SKILL.md").replace(/\s+/g, " ");
   expect(review).toContain(
