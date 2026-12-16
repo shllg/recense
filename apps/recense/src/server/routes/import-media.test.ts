@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ImportBundle, RevisionView } from "@recense/contract";
 import { expect, onTestFinished, test } from "vitest";
+import { classicPdf } from "../../test/pdf.ts";
 import { mp4, webm } from "../../test/recording.ts";
 import { bundle, importFixture, required } from "./import-test-support.ts";
 
@@ -84,4 +85,24 @@ test("imports previously published writeups with unlisted images unchanged", asy
       '<p>Screenshot: <img alt="Before"></p>',
     );
   }
+});
+
+test("hub import verifies every PDF signature and derives its stored metadata", async () => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const input = ImportBundle.parse(await bundle(f));
+  const file = { ...required(input.files[0]), id: randomUUID(), path: "spec.pdf", role: "asset" as const, ord: 1 };
+  input.files.push(file);
+  const invalid = await f.importRequest("/import", input);
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toMatchObject({
+    error: { code: "invalid_request", message: "Invalid PDF signature in spec.pdf." },
+  });
+  const bytes = classicPdf({ count: 18 });
+  file.newBlob = await f.deps.blobs.put(f.ownerId, bytes, "application/octet-stream");
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  const revision = await f.request(`/reviews/${input.review.id}/revisions/1`, "GET");
+  expect(RevisionView.parse(await revision.json()).resources).toEqual([
+    { path: "spec.pdf", title: "Synthetic spec", pages: 18, bytes: bytes.length, url: `/api/v1/media/${file.newBlob}` },
+  ]);
 });

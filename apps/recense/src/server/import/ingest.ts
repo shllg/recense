@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ImportBundle } from "@recense/contract";
-import { docViewOf, isRenderedHtmlDoc } from "@recense/contract";
+import { docViewOf, isPdfPath, isRenderedHtmlDoc } from "@recense/contract";
 import { and, eq, type InferInsertModel, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../../db/client.ts";
@@ -209,6 +209,10 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
           t.files,
           [...bundle.files].sort((a, b) => Number(a.role === "asset") - Number(b.role === "asset")),
           (r) => {
+            const pdf =
+              r.role === "asset" && r.parentDocId === null && isPdfPath(r.path)
+                ? prepared.rendered.get(r.revisionId)?.pdfMetadata.get(r.newBlob ?? "")
+                : undefined;
             const appearance = !isRenderedHtmlDoc(r)
               ? { look: null, colorScheme: null }
               : r.look === undefined
@@ -227,7 +231,8 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
                   ? (prepared.rendered
                       .get(r.revisionId)
                       ?.[docViewOf(r) === "source" ? "sourceMetadata" : "metadata"].get(r.path)?.title ?? null)
-                  : null,
+                  : (pdf?.title ?? null),
+              pages: pdf?.pages,
               headings:
                 r.role === "doc"
                   ? (prepared.rendered

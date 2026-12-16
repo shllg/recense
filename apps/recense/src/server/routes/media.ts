@@ -56,7 +56,7 @@ async function serveMedia(
 
   c.header("Accept-Ranges", "bytes");
   c.header("Content-Type", type);
-  c.header("Content-Disposition", "inline");
+  c.header("Content-Disposition", type === "application/pdf" ? "attachment" : "inline");
   c.header("Content-Length", String(range ? range.end - range.start + 1 : size));
   if (range) c.header("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
   return content === null ? c.body(null) : c.body(content, range ? 206 : 200);

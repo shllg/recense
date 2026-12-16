@@ -1,4 +1,4 @@
-import { ImportBundle, importRowCount, LIMITS, NEWS_TARGETS_FEATURE, wireHtmlLook } from "@recense/contract";
+import { ImportBundle, importRowCount, isPdfPath, LIMITS, NEWS_TARGETS_FEATURE, wireHtmlLook } from "@recense/contract";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Queries } from "../../db/client.ts";
 import {
@@ -85,6 +85,7 @@ export async function snapshot(
   hubHasBin: boolean,
   hubHasImages = false,
   hubHasAgentTags = false,
+  hubHasResources = false,
 ) {
   const where = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId), eq(reviews.id, reviewId));
   const review = await q.select().from(reviews).where(where).get();
@@ -204,11 +205,14 @@ export async function snapshot(
       blastRadius:
         t.blastScope === null || t.blastNote === null ? undefined : { scope: t.blastScope, note: t.blastNote },
     })),
-    files: fileRows.map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
-      ...file,
-      ...(file.flag ? { oldHash, newHash } : {}),
-      ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" } : {}),
-    })),
+    files: fileRows
+      .filter((f) => hubHasResources || f.role !== "asset" || !isPdfPath(f.path))
+      .map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
+        ...file,
+        title: file.role === "doc" ? file.title : null,
+        ...(file.flag ? { oldHash, newHash } : {}),
+        ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" } : {}),
+      })),
     agentNotes: noteRows.map(({ note }) => ({ ...noteView(note), fileId: note.fileId, ord: note.ord })),
     docAssets: assetRows,
     ...(imageRows.length ? { diffImages: imageRows } : {}),

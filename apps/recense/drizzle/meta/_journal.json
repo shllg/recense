@@ -267,6 +267,13 @@
       "when": 1797268663671,
       "tag": "0037_side_hashes",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1797414585610,
+      "tag": "0038_resource_pages",
+      "breakpoints": true
     }
   ]
 }

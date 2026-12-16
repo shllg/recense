@@ -1,4 +1,10 @@
-import { AGENT_TAGS_FEATURE, DIFF_IMAGES_FEATURE, ImportResult, REVIEW_BIN_FEATURE } from "@recense/contract";
+import {
+  AGENT_TAGS_FEATURE,
+  DIFF_IMAGES_FEATURE,
+  ImportResult,
+  RESOURCES_FEATURE,
+  REVIEW_BIN_FEATURE,
+} from "@recense/contract";
 import { and, asc, eq } from "drizzle-orm";
 import { reviews } from "../../db/schema.ts";
 import type { Io } from "../../main.ts";
@@ -89,6 +95,7 @@ async function copy(
             hubHasBin,
             hubHasImages,
             hubHasAgentTags,
+            features.includes(RESOURCES_FEATURE),
           );
           // A refusal rolls back a new move marker and preserves one from an earlier copy.
           if (snap.kind === "bundle")

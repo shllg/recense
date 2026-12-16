@@ -871,3 +871,20 @@ test("PublishManifest pairs intentReview with nonblank deviations", () => {
   for (const deviations of ["", " \n\t", null])
     expect(PublishManifest.safeParse({ ...paired, writeup: { ...paired.writeup, deviations } }).success).toBe(false);
 });
+
+test("resource paths are visible, unique PDF names distinct from docs and media", () => {
+  const valid = { path: "spec.PDF", source: "drafts/file.pdf" };
+  const parse = (resources: object[], extra = {}) => PublishManifest.safeParse({ ...manifest, resources, ...extra });
+  expect(parse([valid]).success).toBe(true);
+  for (const resources of [
+    [{ path: "spec.txt" }],
+    [{ path: ".hidden/file.pdf" }],
+    [{ path: "a:b.pdf" }],
+    [valid, valid],
+    [{ ...valid, source: "draft.txt" }],
+    Array.from({ length: 51 }, (_, i) => ({ path: `${i}.pdf` })),
+  ])
+    expect(parse(resources).success).toBe(false);
+  expect(parse([valid], { files: [{ path: valid.path, role: "doc" }] }).success).toBe(false);
+  expect(parse([valid], { media: [{ path: valid.path }] }).success).toBe(false);
+});

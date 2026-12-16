@@ -45,6 +45,7 @@ import { topicView } from "../../db/repo/reviews.ts";
 import { readTopicMedia, readTopicSources, viewedGroups } from "../../db/repo/viewed.ts";
 import {
   agentNotes,
+  blobs,
   changedBlocks,
   comments,
   deliveries,
@@ -340,6 +341,26 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .all();
   const changedById = new Map(changed.map(({ blockId, revision }) => [blockId, revision]));
   const divergent = divergentSourcePaths(fileRows);
+  const resources = await q
+    .select({
+      path: files.path,
+      title: files.title,
+      pages: files.pages,
+      bytes: blobs.size,
+      url: sql<string>`'/api/v1/media/' || ${blobs.sha256}`,
+    })
+    .from(files)
+    .innerJoin(blobs, and(eq(blobs.ownerId, ownerId), eq(blobs.sha256, files.newBlob)))
+    .where(
+      and(
+        eq(files.ownerId, ownerId),
+        eq(files.revisionId, revisionId),
+        eq(files.role, "asset"),
+        isNull(files.parentDocId),
+        eq(files.mediaType, "application/pdf"),
+      ),
+    )
+    .orderBy(files.path);
   const docs = [];
   for (const file of fileRows) {
     if (file.role !== "doc") continue;
@@ -500,6 +521,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     writeup: rendered,
     // The rendered blob carries the publish-level fields beside its sections; RenderedWriteup strips them.
     ...meta,
+    resources,
     docs,
     threads: threadRows.map(({ thread, createdOn, placement }) => ({
       id: thread.id,

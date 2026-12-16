@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
-import { FileView, LIMITS, OTHER_TOPIC, PublishRequest } from "./index.ts";
+import { FileView, LIMITS, OTHER_TOPIC, PublishRequest, pdfSignatureError } from "./index.ts";
 
 const request = {
   reviewKey: "a".repeat(64),
@@ -426,4 +426,38 @@ test("a publish request cannot name itself as its intent review", () => {
     expect(result.error.issues).toContainEqual(
       expect.objectContaining({ path: ["intentReview"], message: "a review cannot be its own intent review" }),
     );
+});
+
+test("PDF assets have a separate count and cannot be associated with a doc", () => {
+  const asset = (path: string) => ({
+    path,
+    role: "asset",
+    oldPath: null,
+    oldBlob: null,
+    newBlob: "b".repeat(64),
+    flag: null,
+  });
+  const parse = (files: object[]) => PublishRequest.safeParse({ ...request, files });
+  const pdf = asset("files/report.PDF");
+  const mixed = Array.from({ length: 50 }, (_, i) => [asset(`${i}.pdf`), asset(`${i}.png`)]).flat();
+  expect(parse(mixed).success).toBe(true);
+  expect(parse([...mixed, pdf]).error?.issues.map((i) => i.message)).toContain("too many resources");
+  expect(parse([...mixed, asset("one.png")]).error?.issues.map((i) => i.message)).toContain("too many media files");
+  for (const files of [
+    [pdf, pdf],
+    [pdf, { ...pdf, role: "doc" }],
+    [asset(".hidden/a.pdf")],
+    [asset("a:b.pdf")],
+    [doc, { ...pdf, parent: doc.path }],
+    [{ ...doc, assets: [pdf.path] }, pdf],
+    [{ ...doc, path: "plan.md", assets: [pdf.path] }, pdf],
+  ])
+    expect(parse(files).success).toBe(false);
+});
+
+test("the PDF signature must fit in the first 1024 bytes", () => {
+  const marker = Buffer.from("%PDF-");
+  expect(pdfSignatureError(Buffer.concat([Buffer.alloc(1019), marker]))).toBeUndefined();
+  for (const bytes of [Buffer.concat([Buffer.alloc(1020), marker]), Buffer.from("%pdf-"), Buffer.alloc(0)])
+    expect(pdfSignatureError(bytes)).toBeDefined();
 });

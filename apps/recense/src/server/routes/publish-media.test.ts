@@ -1,7 +1,8 @@
 import { ErrorBody, LIMITS, type PublishFile, PublishResponse, RevisionView } from "@recense/contract";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { blobs, files, reviews, revisions, writeups } from "../../db/schema.ts";
+import { classicPdf } from "../../test/pdf.ts";
 import { mp4, webm } from "../../test/recording.ts";
 import { mailboxFixture } from "../mailbox/test-support.ts";
 
@@ -247,4 +248,57 @@ test("bytes that are not a readable image render without a size", async () => {
   expect(html).toContain(`/api/v1/media/${first.newBlob}`);
   expect(html).not.toMatch(/width=|height=/);
   expect(html).not.toContain("recense-media-sized");
+});
+
+test("serves a review PDF as an owner-scoped attachment and rewrites document links", async () => {
+  const bytes = classicPdf();
+  const resource = await recordingAsset("spec.pdf", bytes);
+  const doc = {
+    ...(await recordingAsset("docs/read.md", Buffer.from("[Spec](../spec.pdf#part)"))),
+    role: "doc" as const,
+  };
+  const response = await publishFiles([resource, doc], "[Spec](spec.pdf)");
+  expect(response.status).toBe(200);
+  const { reviewId, revision } = PublishResponse.parse(await response.json());
+  const read = await view(reviewId, revision);
+  expect(read.resources).toEqual([
+    {
+      path: "spec.pdf",
+      pages: 3,
+      title: "Synthetic spec",
+      bytes: bytes.length,
+      url: `/api/v1/media/${resource.newBlob}`,
+    },
+  ]);
+  const href = 'href="?tab=docs&#x26;doc=spec.pdf"';
+  expect(
+    read.writeup.sections
+      .flatMap((s) => s.blocks)
+      .map((b) => b.html)
+      .join(""),
+  ).toContain(href);
+  const md = read.docs[0];
+  expect(md?.kind === "markdown" && md.blocks.map((b) => b.html).join("")).toContain(href);
+  const path = `/media/${resource.newBlob}`;
+  const download = await f.request(path, "GET");
+  expect(download.headers.get("content-disposition")).toBe("attachment");
+  expect(download.headers.get("content-type")).toBe("application/pdf");
+  expect(Buffer.from(await download.arrayBuffer())).toEqual(bytes);
+  expect((await f.request(path, "GET", undefined, "foreign")).status).toBe(404);
+});
+
+test("publishing refuses an invalid or oversized PDF", async () => {
+  const invalid = await publishFiles([await recordingAsset("spec.pdf", Buffer.from("other"))], "Spec");
+  expect(invalid.status).toBe(400);
+  expect(await invalid.json()).toMatchObject({
+    error: { code: "invalid_request", message: "Invalid PDF signature in spec.pdf." },
+  });
+  const file = await recordingAsset("spec.pdf", classicPdf());
+  await f.db.query((q) =>
+    q
+      .update(blobs)
+      .set({ size: LIMITS.assetBytes + 1 })
+      .where(and(eq(blobs.ownerId, f.ownerId), eq(blobs.sha256, file.newBlob ?? ""))),
+  );
+  expect((await publishFiles([file], "Spec")).status).toBe(413);
 });

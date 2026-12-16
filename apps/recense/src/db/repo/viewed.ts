@@ -1,6 +1,6 @@
 import { OTHER_TOPIC, type TopicMeta, type ViewedRequest } from "@recense/contract";
 import { type TopicContent, type TopicMedia, topicDigest } from "@recense/core";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import type { BlobStore } from "../../store/blobs.ts";
 import type { Db, Queries } from "../client.ts";
@@ -58,6 +58,7 @@ export async function readTopicMedia(ownerId: string, q: Queries, revisionId: st
         eq(files.revisionId, revisionId),
         eq(files.role, "asset"),
         isNull(files.parentDocId),
+        ne(files.mediaType, "application/pdf"),
       ),
     );
   return rows.flatMap((row) => (row.sha ? [[row.path, row.sha] as const] : []));

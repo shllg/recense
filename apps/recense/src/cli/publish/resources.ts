@@ -1,0 +1,167 @@
+import { basename, relative, resolve, sep } from "node:path";
+import {
+  FilePath,
+  isPdfPath,
+  LIMITS,
+  type PublishFile,
+  type PublishManifest,
+  pdfSignatureError,
+} from "@recense/contract";
+import { resolveDocLink } from "@recense/core";
+import { escapeReference } from "../escape.ts";
+import { CliError } from "../http.ts";
+import { assetWarning } from "./assets.ts";
+import {
+  checkPublishedFolders,
+  inside,
+  OversizedFile,
+  outsideGitSegments,
+  type PublishedFolder,
+  readRegular,
+  sourcePath,
+} from "./read.ts";
+import type { PublishOptions } from "./resolve.ts";
+import { holdsPrivateKey, isSecretPath } from "./shortcut-walk.ts";
+
+interface Candidate {
+  path: string;
+  source: string;
+  label?: string;
+  folders: Set<PublishedFolder>;
+  roots: string[];
+}
+
+export function collectResources(
+  manifest: PublishManifest,
+  root: string,
+  roots: string[],
+  gitDirs: string[],
+  options: PublishOptions,
+  warn: (line: string) => void,
+) {
+  const candidates = new Map<string, Candidate>();
+  const declared = [
+    ...(manifest.resources ?? []),
+    ...manifest.files.filter((f) => f.role === "doc" && isPdfPath(f.path)),
+  ];
+  for (const [index, item] of declared.entries()) {
+    if (!isPdfPath(item.source ?? item.path)) throw new CliError("resource source must end in .pdf");
+    candidates.set(item.path, {
+      path: item.path,
+      source: resolve(root, item.source ?? item.path),
+      label: `resources.${index}`,
+      folders: new Set(options.docFolders?.get(item.path)),
+      roots,
+    });
+  }
+  if (candidates.size > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
+  let referenceBytes = 0;
+  function link(base: string, folder: string, boundaries: readonly PublishedFolder[], href: string) {
+    const target = resolveDocLink(base, href, { has: isPdfPath });
+    if (!target) {
+      // Ignore external URLs. A relative PDF link can also fail the traversal or encoding rules.
+      const rawPath = href.split(/[?#]/, 1)[0] ?? "";
+      if (!href.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(href) && isPdfPath(rawPath)) {
+        warn(assetWarning(href, "not a local visible PDF"));
+        return true;
+      }
+      return false;
+    }
+    const { path } = target;
+    if (
+      !FilePath.safeParse(path).success ||
+      isSecretPath(basename(path)) ||
+      path.split("/").some((part) => part.startsWith(".") || part === "node_modules")
+    ) {
+      warn(assetWarning(href, "not a local visible PDF"));
+      return true;
+    }
+    const source = resolve(folder, decodeURIComponent(href.split("#", 1)[0] ?? ""));
+    const existing = candidates.get(path);
+    if (!existing) {
+      referenceBytes += Buffer.byteLength(path) + Buffer.byteLength(source);
+      if (referenceBytes > LIMITS.publishJsonBytes) throw new CliError("publish request exceeds its size limit");
+      candidates.set(path, {
+        path,
+        source,
+        folders: new Set(boundaries),
+        roots: roots
+          .filter((r) => inside(r, folder))
+          .sort((a, b) => b.length - a.length)
+          .slice(0, 1),
+      });
+    } else if (existing.source === source) {
+      for (const boundary of boundaries) existing.folders.add(boundary);
+    }
+    return true;
+  }
+  async function append(files: PublishFile[], add: (bytes: Buffer, read: () => Promise<Buffer>) => string) {
+    let count = 0;
+    for (const { path, source, folders, roots: allowed, label } of candidates.values()) {
+      const shown = escapeReference(path);
+      const walked = folders.size > 0;
+      const bounds = [...folders];
+      const check = (actual: string) => {
+        checkPublishedFolders(actual, bounds);
+        if (!isPdfPath(actual)) throw new CliError("resource source must end in .pdf");
+        if (!label || walked) {
+          const boundary = allowed.find((r) => inside(r, actual));
+          if (
+            !boundary ||
+            actual.split(sep).includes("node_modules") ||
+            isSecretPath(basename(actual)) ||
+            relative(boundary, actual)
+              .split(sep)
+              .some((part) => part.startsWith(".")) ||
+            options.folderRoots?.some(
+              (r) =>
+                inside(r, actual) &&
+                relative(r, actual)
+                  .split(sep)
+                  .slice(0, -1)
+                  .some((part) => /^(?:secrets?|credentials?)$/i.test(part)),
+            ) ||
+            Array.from(actual).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+          )
+            throw new CliError("target is outside the visible resource paths");
+        }
+      };
+      const read = async () => {
+        outsideGitSegments(source, root);
+        if (!label && !allowed.some((r) => inside(r, source))) throw new CliError("target leaves the allowed root");
+        if (!label || walked) check(source);
+        const actual = await sourcePath(source, allowed, gitDirs, bounds);
+        check(actual);
+        const bytes = await readRegular(
+          walked ? source : actual,
+          LIMITS.assetBytes,
+          allowed,
+          undefined,
+          gitDirs,
+          (_, opened) => check(opened),
+        );
+        if (pdfSignatureError(bytes)) throw new CliError("invalid PDF signature");
+        if (options.folderRoots?.some((r) => inside(r, actual)) && holdsPrivateKey(bytes))
+          throw new CliError("may hold a secret");
+        return bytes;
+      };
+      let bytes: Buffer;
+      try {
+        bytes = await read();
+      } catch (error) {
+        if (error instanceof OversizedFile) {
+          const size = error.size === undefined ? "" : ` is ${(error.size / 1048576).toFixed(1)} MiB`;
+          throw new CliError(`${label ? `${label}: ` : ""}${shown}${size}; a PDF may be at most 25 MiB`);
+        }
+        const reason = error instanceof CliError ? error.message : "PDF could not be read";
+        if (label && !walked) throw new CliError(`${label}: ${shown}: ${reason}`);
+        warn(assetWarning(path, reason));
+        continue;
+      }
+      if (++count > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
+      if (files.length >= LIMITS.filesPerRevision) throw new CliError("too many files in the review");
+      files.push({ path, role: "asset", oldPath: null, oldBlob: null, newBlob: add(bytes, read), flag: null });
+    }
+  }
+  return { link, append };
+}

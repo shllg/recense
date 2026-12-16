@@ -220,7 +220,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | GET | `/api/v1/files/:fileId/new` | Reviewer | Read the new file side. |
 | GET, HEAD | `/api/v1/files/:fileId/old/image` | Reviewer | Read the old image side. |
 | GET, HEAD | `/api/v1/files/:fileId/new/image` | Reviewer | Read the new image side. |
-| GET, HEAD | `/api/v1/media/:sha256` | Reviewer | Read a writeup or Markdown doc image or recording by content hash. |
+| GET, HEAD | `/api/v1/media/:sha256` | Reviewer | Read a writeup or Markdown doc image, recording or PDF resource by content hash. |
 | GET | `/api/v1/events` | Reviewer | Subscribe to owner-wide review events using SSE. |
 | GET | `/api/v1/reviews/:id/events` | Reviewer | Subscribe to review events using SSE. |
 | POST | `/api/v1/reviews/:id/threads` | Reviewer | Create a thread and user comment. |
@@ -309,10 +309,12 @@ Symlinks, submodules and unrecognized sides cause the CLI to omit the image for 
 
 ### Writeup and Markdown doc media
 
-`GET /api/v1/media/:sha256` serves one image or recording from a writeup or Markdown doc. A hash parameter other than
+`GET /api/v1/media/:sha256` serves a writeup or Markdown doc image or recording, or a parentless PDF resource.
+PDF responses use `application/pdf` with `Content-Disposition: attachment` on GET and HEAD.
+A hash parameter other than
 64 lowercase hex characters returns `404 not_found`. The server looks up one file of the
 authenticated owner with `role` `asset`, `newBlob` equal to the hash and a
-stored media type of `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `video/mp4` or `video/webm`.
+stored media type of `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `video/mp4` or `video/webm`.
 No such row, a diff side, an SVG, an asset listed only by HTML docs, a foreign owner's row, a
 missing stored blob, or one whose size or bytes do not match its hash returns `404 not_found`
 before any byte is sent.
@@ -324,7 +326,7 @@ same blob keeps it available, and Restore makes it available again. A moved loca
 readable even if it was binned before the move.
 A full response returns `200` with the stored bytes, `Accept-Ranges: bytes`, `Content-Length`, `Content-Type` set to the
 row's stored media type, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`,
-`Cache-Control: no-store`, `Content-Disposition: inline` and
+`Cache-Control: no-store`, `Content-Disposition: inline` (attachment for PDFs) and
 `Content-Security-Policy: sandbox; default-src 'none'`. That CSP replaces the app CSP on this
 route only. `HEAD` ignores `Range` and returns the full response headers with an empty body.
 
@@ -1225,11 +1227,15 @@ Both are reviewer-only, as is the revision endpoint below.
 
 `GET /api/v1/reviews/:id/revisions/:seq` returns `RevisionView = { seq, base, head, main, writeupEmpty,
 topics: TopicMeta[], viewedTopics: ViewedTopic[], files: FileView[], writeup: RenderedWriteup, links: PublishLink[],
-repoUrl: string | null, issueRefs: IssueRef[], docs, threads: ThreadView[],
+repoUrl: string | null, issueRefs: IssueRef[], docs, resources, threads: ThreadView[],
 changedBlocks: { blockId: BlockId, revision: number }[], changedSince?: number }`.
 `ViewedTopic = { slug, viewed: "viewed" | "stale", viewedOn }`, where `viewedOn` is the positive
 revision sequence when marked. Unmarked topics are omitted. Older servers may omit `viewedTopics`,
 which defaults to an empty array.
+The `resources` array defaults to empty for older servers. Each entry gives the PDF's `path`, its own
+`title` or null, `bytes` from the blob size, `pages` (1–100000 or null), and its `url` at
+`/api/v1/media/<sha256>`. Entries are sorted by path. The file name supplies a missing display title.
+
 An HTML doc optionally includes `changes: { parts: number, marks: { index: number, revision: number }[] }`.
 `parts` is the number of parts found by the server, at most `htmlPartsPerDoc` (10000).
 `marks` lists, in part order, the indexes whose IDs occur in `changedBlocks`, with each block's
@@ -2456,6 +2462,7 @@ anywhere on the hub give `400 invalid_request`; no partial copy is written. Path
 writeup source, comment bodies, instructions, blocks and content sizes use the existing publish
 and comment limits. Each revision has exactly one writeup. Blob references are owner-scoped:
 upload them first using HEAD/PUT blobs. A missing reference gives `400 blob_missing` without writing.
+Import copies PDF resource blobs and derives their title and page count again on the hub.
 Media types are chosen on the hub. Rendered writeup and Markdown blobs are untrusted derived
 content: the hub regenerates them from source through the normal sanitizer and rendering budgets.
 A file row that carries `look` keeps the stored look on the hub, null included, so a pub keeps the
@@ -2559,7 +2566,13 @@ no hidden or dot segments. A Markdown parent's assets allow only those media ext
 extensions are js, mjs, css, png, jpg, jpeg, gif, svg, webp, avif, ico, bmp,
 woff, woff2, ttf, otf, mp4, webm, ogg, mp3, wav and m4a (case insensitive). Shared assets are
 published once, with the first doc as parent. Diff rows always have media type `text/plain`.
-An asset with no `parent` is writeup media. Its extension is png, jpg, jpeg, gif, webp, avif, mp4 or webm
+A parentless asset ending in `.pdf` (case-insensitive) is a resource. It has no topic, assets or
+notes and no doc may list it as an asset. Its path follows the manifest resource rules. Each PDF
+must contain the signature `%PDF-` in the first 1024 bytes. Publish and import refuse a missing
+signature with `400 invalid_request` naming the resource path. Relative doc and writeup links can
+open a resource at `?tab=docs&doc=<path>`. The server advertises `pdf-resources` for this support.
+
+Every other asset with no `parent` is writeup media. Its extension is png, jpg, jpeg, gif, webp, avif, mp4 or webm
 (case insensitive), no segment starts with `.`, and it has no `topic`, `assets` or `notes`. No
 HTML doc lists it in `assets`; Markdown docs may list the same row without duplicating it.
 A request holds at most `mediaPerRevision` (50) of them. Media have
@@ -2600,7 +2613,7 @@ Placement exceeding 30 seconds returns 413 `too_large` with "The placement timed
 Other placement failures return 400 `invalid_request` with "The comments could not be placed."
 These failures never leave a partial revision.
 
-`PublishManifest = { version: 1, title, base?, head?, main?, topics: TopicMeta[], files, media?, writeup,
+`PublishManifest = { version: 1, title, base?, head?, main?, topics: TopicMeta[], files, media?, resources?, writeup,
 links?, issueRefs?, intentReview?, repoUrl?, tags? }`. `links`, `repoUrl` and `issueRefs` are described under "Links and repoUrl" at the end of
 this section.
 
@@ -2630,6 +2643,11 @@ An `included` doc follows its diff as a separate file entry. A `deleted` doc has
 with a worktree head, the copy changed while prepare ran.
 Only `refused` may carry `docRefusal`, a one-line reason of at most 1000 characters.
 Publish ignores `prepared` and omits it from the request.
+
+`resources?: { path: FilePath, source? }[]` lists up to 50 PDFs of at most 25 MiB each. Each path
+ends in `.pdf` ignoring case, contains no colon or hidden segment, and is unique across resources,
+docs and media. An optional source also ends in `.pdf` and follows the media source guards.
+The CLI also collects PDFs listed as docs, linked from writeup Markdown or docs, or found in a published folder.
 
 `media?: { path: FilePath, source? }[]` lists images and recordings that the writeup embeds, at most
 `mediaPerRevision` (50). A `path` ends in png, jpg, jpeg, gif, webp, avif, mp4 or webm (case insensitive),
@@ -3831,6 +3849,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `blocksPerRevision` | 100000 rendered blocks across every path, including the writeup |
 | `renderedBytesPerRevision` | 268435456 rendered JSON bytes across every path, including the writeup |
 | `filesPerRevision` | 10000 files, including HTML assets and Markdown doc media; parented doc assets do not count toward `mediaPerRevision` |
+| `resourcesPerRevision` | 50 PDFs, each at most `assetBytes` (25 MiB), counted in `filesPerRevision` |
 | `mediaPerRevision` | 50 writeup media files (counted in `filesPerRevision`; each at most `assetBytes`) |
 | `agentNotesPerFile` | 8 notes |
 | `agentNotesPerRevision` | 64 notes |

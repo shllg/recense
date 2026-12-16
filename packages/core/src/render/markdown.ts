@@ -116,15 +116,35 @@ function sanitizedPipeline(comment = false) {
   return (comment ? processor : processor.use(isolateDiagrams)).use(markCallouts);
 }
 
+function isPdfHref(href: string) {
+  try {
+    return decodeURIComponent(href.split(/[?#]/, 1)[0] ?? "")
+      .toLowerCase()
+      .endsWith(".pdf");
+  } catch {
+    return false;
+  }
+}
+
 const imageReferenceProcessor = sanitizedTreePipeline();
 /** Image sources the renderer sees after sanitize, before resolving declared local media. */
-export function markdownImageReferences(markdown: string): { references: string[]; capped: boolean } {
+export function markdownImageReferences(markdown: string): {
+  references: string[];
+  pdfLinks?: string[];
+  capped: boolean;
+} {
   const { source, tables } = prepareTables(markdown);
   const tree = imageReferenceProcessor.runSync(imageReferenceProcessor.parse(source), {
     value: source,
     data: { largeTables: tables },
   });
   const refs: string[] = [];
+  const pdfLinks = new Set<string>();
+  const result = (capped: boolean) => ({
+    references: refs,
+    capped,
+    ...(pdfLinks.size ? { pdfLinks: [...pdfLinks] } : {}),
+  });
   const seen = new Set<string>();
   const encoder = new TextEncoder();
   let bytes = 0;
@@ -133,11 +153,19 @@ export function markdownImageReferences(markdown: string): { references: string[
   while (pending.length) {
     const node = pending.pop();
     if (!node) break;
+    if (node.type === "element" && node.tagName === "a" && typeof node.properties.href === "string") {
+      const href = node.properties.href;
+      if (isPdfHref(href) && !pdfLinks.has(href)) {
+        bytes += encoder.encode(href).byteLength;
+        if (bytes > LIMITS.markdownDocBytes) return result(true);
+        pdfLinks.add(href);
+      }
+    }
     if (node.type === "element" && node.tagName === "img" && typeof node.properties.src === "string") {
       const ref = node.properties.src;
       if (!seen.has(ref)) {
         const size = encoder.encode(ref).byteLength;
-        if (bytes + size > LIMITS.markdownDocBytes) return { references: refs, capped: true };
+        if (bytes + size > LIMITS.markdownDocBytes) return result(true);
         bytes += size;
         seen.add(ref);
         refs.push(ref);
@@ -149,7 +177,7 @@ export function markdownImageReferences(markdown: string): { references: string[
         if (child) pending.push(child);
       }
   }
-  return { references: refs, capped: false };
+  return result(false);
 }
 
 async function createProcessor() {

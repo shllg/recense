@@ -86,7 +86,7 @@ const NOTE_REASONS = {
   timeout: "matching the note's quote or range took too long.",
 } as const;
 type NoteDetail = { kind: "agent_note"; path: string; index: number; reason: keyof typeof NOTE_REASONS };
-type Detail = keyof typeof DETAILS | NoteDetail | { kind: "recording_signature"; path: string };
+type Detail = keyof typeof DETAILS | NoteDetail | { kind: "recording_signature" | "pdf_signature"; path: string };
 export function agentNoteDetail(path: string, index: number, reason: NoteDetail["reason"] = "range"): NoteDetail {
   return { kind: "agent_note", path, index, reason };
 }
@@ -97,6 +97,8 @@ function pathMessage(prefix: string, path: string, suffix: string): string {
   return `${prefix}${shown}${suffix}`.slice(0, LIMITS.errorMessageChars);
 }
 function detailMessage(code: ErrorCode, detail?: Detail): string {
+  if (typeof detail === "object" && detail.kind === "pdf_signature" && code === "invalid_request")
+    return pathMessage("Invalid PDF signature in ", detail.path, ".");
   if (typeof detail === "object" && detail.kind === "recording_signature" && code === "invalid_request")
     return pathMessage("Invalid recording signature in ", detail.path, ".");
   if (

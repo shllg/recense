@@ -1,8 +1,11 @@
 import {
   AGENT_NOTE_QUOTES_FEATURE,
   DIFF_IMAGES_FEATURE,
+  diffImageBlobs,
+  isPdfPath,
   NEWS_TARGETS_FEATURE,
   type PublishRequest,
+  RESOURCES_FEATURE,
   type WriteupInput,
 } from "@recense/contract";
 import { escapeReference } from "../escape.ts";
@@ -18,6 +21,7 @@ export function publishForDestination(
   request: PublishRequest,
   blobs: Map<string, BlobSource>,
   features: readonly string[],
+  warn: (line: string) => void = (line) => process.stderr.write(line),
 ): { request: PublishRequest; blobs: Map<string, BlobSource> } {
   if (request.tags?.length) requireAgentTags(features);
   if (!features.includes(NEWS_TARGETS_FEATURE)) {
@@ -36,8 +40,16 @@ export function publishForDestination(
         );
     }
   }
-  if (features.includes(DIFF_IMAGES_FEATURE) || !request.files.some((file) => file.image)) return { request, blobs };
-  const files = request.files.map(({ image: _image, ...file }) => file);
-  const referenced = new Set(files.flatMap((file) => [file.oldBlob, file.newBlob]));
+  let files = request.files;
+  if (!features.includes(RESOURCES_FEATURE)) {
+    files = files.filter((f) => !(f.role === "asset" && f.parent === undefined && isPdfPath(f.path)));
+    const dropped = request.files.length - files.length;
+    if (dropped) warn(`${dropped} PDFs left out: the recense server needs an update\n`);
+    else files = request.files;
+  }
+  if (!features.includes(DIFF_IMAGES_FEATURE) && files.some((f) => f.image))
+    files = files.map(({ image: _image, ...file }) => file);
+  if (files === request.files) return { request, blobs };
+  const referenced = new Set(files.flatMap((file) => [file.oldBlob, file.newBlob, ...diffImageBlobs(file.image)]));
   return { request: { ...request, files }, blobs: new Map([...blobs].filter(([hash]) => referenced.has(hash))) };
 }

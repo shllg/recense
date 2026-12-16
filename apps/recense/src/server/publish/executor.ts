@@ -86,6 +86,7 @@ export function workerExecutor(timeouts = { render: 10000, place: 30000 }): Work
                   work.kind === "news-patch" ||
                   work.kind === "note-quotes" ||
                   work.kind === "line-count" ||
+                  work.kind === "pdf-info" ||
                   work.kind === "doc-images"
                 ? [work.bytes]
                 : work.kind === "changed"

@@ -451,5 +451,13 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "ALTER TABLE `files` ADD `old_hash` text;",
       "ALTER TABLE `files` ADD `new_hash` text;"
     ]
+  },
+  {
+    "tag": "0038_resource_pages",
+    "when": 1797414585610,
+    "hash": "5a8558f73286f256d0b0e6cbf6fa626cc2352ebc4e001f74def736389a71e927",
+    "statements": [
+      "ALTER TABLE `files` ADD `pages` integer;"
+    ]
   }
 ];

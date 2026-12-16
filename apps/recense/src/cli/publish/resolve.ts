@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { basename, dirname, extname, posix, resolve, sep } from "node:path";
 import {
   docViewOf,
+  isPdfPath,
   isRenderedHtmlDoc,
   LIMITS,
   MEDIA_EXTENSIONS,
@@ -11,6 +12,7 @@ import {
   type PublishFile,
   type PublishManifest,
   PublishRequest,
+  shownWriteupMarkdown,
   writeupMarkdown,
 } from "@recense/contract";
 import { decodeText, UnchangedFilesError, withOtherChanges } from "@recense/core";
@@ -35,6 +37,7 @@ import {
   sourcePath,
 } from "./read.ts";
 import { remoteToRepoUrl } from "./repo-url.ts";
+import { collectResources } from "./resources.ts";
 import type { RetainedSources } from "./retained.ts";
 import { gitFolders } from "./root.ts";
 import { ShortcutAssets } from "./shortcut-assets.ts";
@@ -196,7 +199,10 @@ async function resolveWithWorker(
   const changes = code ? await collectChanges(root, manifest.base ?? "", manifest.head ?? "", git, warn, gitDirs) : [];
   let grouped: ReturnType<typeof withOtherChanges>;
   try {
-    grouped = withOtherChanges(changes, manifest.files);
+    grouped = withOtherChanges(
+      changes,
+      manifest.files.filter((f) => f.role !== "doc" || !isPdfPath(f.path)),
+    );
   } catch (error) {
     if (error instanceof UnchangedFilesError)
       throw new CliError(
@@ -281,6 +287,17 @@ async function resolveWithWorker(
     ...(worktree ? [worktree] : []),
     ...(configRoots ?? (await readDocRoots(stateDir, configDir, cwd, warn))),
   ];
+  const resources = collectResources(manifest, root, roots, gitDirs, options, warn);
+  // Escapes and entities can spell a PDF extension. Only the parser authorizes a link.
+  const possiblePdf = /pdf|%|&/i;
+  for (const section of shownWriteupMarkdown(manifest.writeup)) {
+    if (!section || !possiblePdf.test(section)) continue;
+    const refs = await execute({ kind: "doc-images", bytes: new TextEncoder().encode(section).buffer }).catch(
+      () => undefined,
+    );
+    if (refs?.kind !== "doc-images" || refs.capped) warn("recense: writeup PDF link discovery was incomplete\n");
+    if (refs?.kind === "doc-images") for (const href of refs.pdfLinks ?? []) resources.link("", root, [], href);
+  }
   for (const file of grouped.files) {
     if (file.role === "diff") {
       const change = changes.find((c) => c.path === file.path);
@@ -406,22 +423,25 @@ async function resolveWithWorker(
     if (sourceView) continue;
     const format = html ? "html" : "markdown";
     let imageReferences: string[] = [];
-    // Only image syntax can produce img elements; a pre-check miss only leaves an image out.
-    if (!html && imageSyntax.test(bytes.toString())) {
+    const takeResource = (href: string) => resources.link(file.path, dirname(source), publishedFolders, href);
+    let pdfLinks: string[] = [];
+    if (!html && (imageSyntax.test(bytes.toString()) || possiblePdf.test(bytes.toString()))) {
       const label = escapeReference(options.docArguments?.get(file.path) ?? file.path);
       try {
         const result = await execute({ kind: "doc-images", bytes: Uint8Array.from(bytes).buffer });
         if (result.kind !== "doc-images") throw new Error("wrong result");
         imageReferences = result.references;
+        pdfLinks = result.pdfLinks ?? [];
         if (result.capped) warn(docImageWarning(label, "some images left out: too many image references"));
       } catch {
         warn(docImageWarning(label, "published without images: image discovery failed or timed out"));
       }
     }
+    for (const href of pdfLinks) takeResource(href);
     if (shortcutAssets) {
       // source is the checked real path, so aliases use the target folder for assets.
       // readResolvedDoc/readDoc enforce the doc Git and published-folder rules here.
-      shortcutAssets.add(resolvedDoc, source, bytes, publishedFolders, format, imageReferences);
+      shortcutAssets.add(resolvedDoc, source, bytes, publishedFolders, format, imageReferences, takeResource);
       continue;
     }
     const assets = await collectAssets(
@@ -433,6 +453,7 @@ async function resolveWithWorker(
       publishedFolders,
       format,
       imageReferences,
+      takeResource,
     );
     resolvedDoc.assets = assets.map((asset) => posix.join(posix.dirname(file.path), asset.ref));
     let size = bytes.length;
@@ -537,6 +558,8 @@ async function resolveWithWorker(
       flag: null,
     });
   }
+  await resources.append(files, addRequired);
+  if (options.docFolders && !files.length) throw new CliError("no docs or PDF resources to publish");
   // Shared assets and writeup-media overlaps count at their final stored size for every doc.
   const resolvedAssets = new Map(files.filter((file) => file.role === "asset").map((file) => [file.path, file]));
   for (const doc of files) {
@@ -571,7 +594,7 @@ async function resolveWithWorker(
     title,
     base: manifest.base ?? null,
     head: manifest.head ?? null,
-    main: manifest.main,
+    main: manifest.main && isPdfPath(manifest.main) ? undefined : manifest.main,
     topics,
     writeup: manifest.writeup,
     links: manifest.links,

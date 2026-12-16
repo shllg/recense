@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   type DocView,
+  isPdfPath,
   isRenderedHtmlDoc,
   LIMITS,
   PublishManifest,
@@ -101,7 +102,11 @@ export const publishTimeoutMs = (files: { role: string; path: string; view?: Doc
   // Counting can exceed its budget by the final render timeout of the executor.
   DIFF_COUNT_BUDGET_MS +
   10000 +
-  10000 * (1 + files.filter((file) => file.role === "doc" && !isRenderedHtmlDoc(file)).length) +
+  10000 *
+    (1 +
+      files.filter(
+        (file) => (file.role === "doc" && !isRenderedHtmlDoc(file)) || (file.role === "asset" && isPdfPath(file.path)),
+      ).length) +
   3 * 30000;
 
 export function manifestJsonError(error: SyntaxError, text: string): string {
@@ -223,7 +228,7 @@ export async function publishCommand(
   for (const argument of shortcut?.skippedArguments ?? [])
     warn(`recense: skipped ${escapeReference(argument)}: not a visible text doc\n`);
   const collected = await resolvePublish(manifest, options, stateDir, configDir, null, cwd, warn, context, configRoots);
-  const published = new Set(collected.request.files.map((file) => file.path));
+  let published = new Set(collected.request.files.map((file) => file.path));
   for (const { path, reason, referencedByMarkdown } of shortcut?.skipped ?? [])
     if (!published.has(path) || referencedByMarkdown) warn(`recense: skipped ${escapeReference(path)}: ${reason}\n`);
   const pair = await readAttachmentPair(stateDir);
@@ -256,7 +261,9 @@ export async function publishCommand(
         collected.forInstance(instanceId),
         collected.blobs,
         target.features,
+        io.stderr,
       );
+      published = new Set(request.files.map((file) => file.path));
       if (localReviewId) request.reviewId = localReviewId;
       await upload(stateDir, target, blobs);
       response = await apiRequest(stateDir, target, "/publish", {

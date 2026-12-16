@@ -439,6 +439,9 @@ recense marks each term's first use in the document and shows the same card.
 
 ## Pictures
 
+Link a PDF with `[Read the spec](spec.pdf)`. Use a path from the repo root in the writeup or
+from the doc's folder in a doc. The link opens the PDF in the Resources viewer.
+
 Show what you claim. A review writeup or a document can show images and recordings.
 A review writeup follows the two rules below; a document follows them loosely.
 

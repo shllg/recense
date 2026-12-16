@@ -1,10 +1,10 @@
-import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../db/client.ts";
 import { docAssets, files } from "../db/schema.ts";
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"];
-export const MEDIA_TYPES = [...IMAGE_TYPES, "video/mp4", "video/webm"];
+export const MEDIA_TYPES = [...IMAGE_TYPES, "video/mp4", "video/webm", "application/pdf"];
 const doc = alias(files, "media_doc");
 
 /** App-origin media: writeup media or an asset listed by a Markdown doc of the same revision. */
@@ -13,6 +13,7 @@ export function mediaAsset(q: Queries, ownerId: string) {
     eq(files.ownerId, ownerId),
     eq(files.role, "asset"),
     inArray(files.mediaType, MEDIA_TYPES),
+    or(isNull(files.parentDocId), ne(files.mediaType, "application/pdf")),
     or(
       isNull(files.parentDocId),
       exists(

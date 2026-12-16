@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { basename, dirname, relative, resolve, sep } from "node:path";
-import { docViewOf, isRenderedHtmlDoc, LIMITS, PublishManifest } from "@recense/contract";
+import { docViewOf, isPdfPath, isRenderedHtmlDoc, LIMITS, PublishManifest } from "@recense/contract";
 import { cleanDocTitle, decodeText } from "@recense/core";
 import type { Executor } from "../../server/publish/work.ts";
 import { readDocRoots } from "../config.ts";
@@ -129,6 +129,8 @@ export async function shortcutManifest(
         budget,
       );
     } else if (info.isFile()) {
+      if (isPdfPath(source) || isPdfPath(actual))
+        throw new CliError(`cannot publish a named PDF: ${escapeReference(path)}`);
       explicit.set(actual, path);
       bases.push(dirname(actual));
       // A walked file keeps its regular source and merged boundaries when an alias names it too.
@@ -138,7 +140,7 @@ export async function shortcutManifest(
   // Check walked sizes/readability before choosing main; only source views require UTF-8.
   for (const [actual, source] of docs) {
     const boundaries = folders.get(actual);
-    if (!boundaries) continue;
+    if (!boundaries || isPdfPath(actual)) continue;
     const argument = explicit.get(actual);
     const html = !options.source && isHtml(actual);
     let bytes: Buffer;
@@ -195,12 +197,17 @@ export async function shortcutManifest(
   let base = bases[0] ?? cwd;
   for (const folder of bases) while (!inside(base, folder)) base = dirname(base);
   const reviewPath = (file: string) => relative(base, file).split(sep).join("/");
-  const files = [...docs].map(([actual, source]) => ({
-    path: reviewPath(actual),
-    source,
-    role: "doc" as const,
-    ...(options.source ? { view: "source" as const } : {}),
-  }));
+  const resources = [...docs]
+    .filter(([actual]) => isPdfPath(actual))
+    .map(([actual, source]) => ({ path: reviewPath(actual), source }));
+  const files = [...docs]
+    .filter(([actual]) => !isPdfPath(actual))
+    .map(([actual, source]) => ({
+      path: reviewPath(actual),
+      source,
+      role: "doc" as const,
+      ...(options.source ? { view: "source" as const } : {}),
+    }));
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   let main = entry(files.map((file) => file.path));
   if (options.main !== undefined) {
@@ -208,7 +215,7 @@ export async function shortcutManifest(
     if (chosen) main = chosen.path;
     else {
       const actual = await checked(resolve(cwd, options.main));
-      if (!docs.has(actual)) throw new CliError("--main must name a published doc");
+      if (!docs.has(actual) || isPdfPath(actual)) throw new CliError("--main must name a published doc");
       main = reviewPath(actual);
     }
   }
@@ -233,7 +240,8 @@ export async function shortcutManifest(
     {
       version: 1,
       title: givenTitle || fallbackTitle,
-      main,
+      main: main || "writeup",
+      ...(resources.length ? { resources } : {}),
       topics: [],
       files,
       writeup: { overview: "", tldr: "", decisions: null, topics: {} },

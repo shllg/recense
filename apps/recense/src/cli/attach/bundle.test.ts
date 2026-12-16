@@ -6,6 +6,7 @@ import { expect, test } from "vitest";
 import { changeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
 import { addItemTag, createTag } from "../../db/repo/tags.ts";
 import { files, repos, reviews, revisions } from "../../db/schema.ts";
+import { classicPdf } from "../../test/pdf.ts";
 import { directFixture } from "../direct-test-support.ts";
 import { snapshot } from "./bundle.ts";
 
@@ -298,4 +299,34 @@ test("attach carries the stored intent review id even before the intent review i
   if (exported.kind !== "bundle") throw new Error("missing bundle");
   expect(exported.bundle.review.intentReviewId).toBe(intentReviewId);
   expect(JSON.parse(exported.json).review.intentReviewId).toBe(intentReviewId);
+});
+
+test("attach includes PDF rows and blob references only for a hub that carries resources", async () => {
+  const f = await directFixture();
+  await writeFile(join(f.source, "spec.pdf"), classicPdf());
+  await writeFile(join(f.source, "plan.md"), "[Spec](spec.pdf)");
+  const { result } = await f.publish();
+  const { db, ownerId, instance } = await f.reviewer();
+  const exportFor = (supported: boolean) =>
+    db.transaction((q) =>
+      snapshot(
+        q,
+        ownerId,
+        instance.id,
+        result.reviewId,
+        `https://hub.example/r/${result.reviewId}`,
+        Date.now(),
+        true,
+        true,
+        true,
+        supported,
+      ),
+    );
+  const current = await exportFor(true);
+  const older = await exportFor(false);
+  if (current.kind !== "bundle" || older.kind !== "bundle") throw new Error("Missing bundle");
+  const resource = current.bundle.files.find((f) => f.path === "spec.pdf");
+  expect(resource?.newBlob).toBeTruthy();
+  expect(older.bundle.files.map((f) => f.path)).toEqual(["plan.md"]);
+  expect(older.json).not.toContain(resource?.newBlob);
 });

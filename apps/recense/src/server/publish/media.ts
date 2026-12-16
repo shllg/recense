@@ -2,10 +2,12 @@ import { extname } from "node:path";
 import {
   type DocView,
   docViewOf,
+  isPdfPath,
   isRenderedHtmlDoc,
   isRenderedMarkdownDoc,
   mediaExtension,
   type PublishFile,
+  pdfSignatureError,
   recordingSignatureError,
   VIDEO_EXTENSIONS,
 } from "@recense/contract";
@@ -31,6 +33,23 @@ export async function checkRecordingSignatures(files: PublishFile[], readHead: (
   }
 }
 
+export async function checkPdfSignatures(files: PublishFile[], readHead: (hash: string) => Promise<ArrayBuffer>) {
+  const checked = new Set<string>();
+  for (const file of files) {
+    if (
+      file.role !== "asset" ||
+      file.parent !== undefined ||
+      !isPdfPath(file.path) ||
+      !file.newBlob ||
+      checked.has(file.newBlob)
+    )
+      continue;
+    if (pdfSignatureError(new Uint8Array(await readHead(file.newBlob))))
+      throw new ApiError("invalid_request", { kind: "pdf_signature", path: file.path });
+    checked.add(file.newBlob);
+  }
+}
+
 export function mediaType(path: string): string {
   const types: Record<string, string> = {
     md: "text/markdown",
@@ -41,6 +60,7 @@ export function mediaType(path: string): string {
     mjs: "text/javascript",
     css: "text/css",
     json: "application/json",
+    pdf: "application/pdf",
     png: "image/png",
     jpg: "image/jpeg",
     jpeg: "image/jpeg",

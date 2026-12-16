@@ -194,6 +194,9 @@ The id is synthetic:
 }
 ```
 
+List PDFs beside `files` with `"resources": [{ "path": "spec.pdf" }]`. An optional `source` names a
+local PDF. Use up to 50 visible PDF paths, up to 25 MiB each. Linked PDFs come along automatically.
+
 Images and recordings for the writeup go in `media`, a list next to `files`.
 Each entry is `{ "path": "media/before.png", "source": ".shots/before.png" }`.
 

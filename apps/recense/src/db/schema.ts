@@ -368,6 +368,7 @@ export const files = sqliteTable(
     additions: integer("additions"),
     deletions: integer("deletions"),
     title: text("title"),
+    pages: integer("pages"),
     headings: text("headings", { mode: "json" }).$type<DocHeading[]>(),
     terms: text("terms", { mode: "json" }).$type<GlossaryTerm[]>(),
     parts: text("parts", { mode: "json" }).$type<string[]>(),
