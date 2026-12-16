@@ -6,6 +6,7 @@ import {
   isPdfPath,
   isRenderedHtmlDoc,
   LIMITS,
+  type MissedTarget,
   mediaExtension,
   OTHER_TOPIC,
   type PublishRequest,
@@ -248,9 +249,10 @@ export async function renderRevision(
     throw new ApiError("invalid_request", "writeup_failed");
   }
   const unlistedMedia = rendered.unlistedMedia ?? [];
-  const docQuotes = (rendered.newsIndexes ?? []).flatMap((requestIndex, entryIndex) => {
-    const item = input.writeup.newInRevision?.[requestIndex];
-    return item?.doc && item.quote ? [{ path: item.doc, quote: item.quote, entryIndex }] : [];
+  const { newsIndexes = [], newsJumps = [] } = rendered;
+  const docQuotes = newsIndexes.flatMap((index, entryIndex) => {
+    const item = input.writeup.newInRevision?.[index];
+    return item?.doc && item.quote ? [{ path: item.doc, quote: item.quote, entryIndex, index }] : [];
   });
   const quotesByPath = Map.groupBy(docQuotes, (line) => line.path);
   const matches: { entryIndex: number; blockId: string }[] = [];
@@ -509,6 +511,14 @@ export async function renderRevision(
   const renderedBlob = await put(writeupBytes);
   // Report render failures in manifest order, after the HTML metadata failures.
   for (const file of input.files) if (skipped.has(file)) unrendered.push(file.path);
+  const matchedEntries = new Set(matches.map(({ entryIndex }) => entryIndex));
+  const missedDocs = docQuotes
+    .filter(({ entryIndex }) => !matchedEntries.has(entryIndex))
+    .map(({ index, entryIndex }): MissedTarget => ({ index, target: "doc", jump: newsJumps[entryIndex] ?? "none" }));
+  const threadLines = newsIndexes.flatMap((index, entryIndex) => {
+    const thread = input.writeup.newInRevision?.[index]?.thread;
+    return thread === undefined ? [] : [{ index, thread, jump: newsJumps[entryIndex] ?? "none" }];
+  });
   return {
     pdfMetadata,
     writeupIds: rendered.ids,
@@ -522,6 +532,8 @@ export async function renderRevision(
     unrendered,
     unlistedMedia,
     unmatchedQuotes: rendered.unmatchedQuotes ?? [],
+    missedDocs,
+    threadLines,
     metadata,
     sourceMetadata,
     sourceBlobs,

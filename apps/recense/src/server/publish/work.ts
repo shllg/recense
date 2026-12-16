@@ -2,6 +2,7 @@ import {
   type DocHeading,
   type GlossaryTerm,
   LIMITS,
+  type NewsJump,
   type Placement,
   type PlacementLocation,
   PublishMeta,
@@ -177,6 +178,7 @@ export type WorkResult =
       unlistedMedia?: string[];
       unlistedMediaCount?: number;
       newsIndexes?: number[];
+      newsJumps?: NewsJump[];
       unmatchedQuotes?: UnmatchedQuote[];
     } & RenderedBytes)
   | ({ kind: "doc"; quoteMatches?: (string | null)[] } & RenderedBytes)
@@ -379,6 +381,7 @@ export const executeWork: Executor = async (work) => {
       unlistedMedia: unlistedMedia.slice(0, 20),
       unlistedMediaCount: unlistedMedia.length,
       newsIndexes: (effects.newsIndexes ?? []).slice(0, LIMITS.newInRevisionItems),
+      newsJumps: (effects.newsJumps ?? []).slice(0, LIMITS.newInRevisionItems),
       unmatchedQuotes: (effects.unmatchedQuotes ?? []).slice(0, LIMITS.newInRevisionItems),
     };
   }

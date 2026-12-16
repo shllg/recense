@@ -169,13 +169,16 @@ To land on one block, add `quote` with a few words copied from its text without 
 an unmatched quote falls back to the line's topic or section if named, otherwise the line has no jump.
 For a Markdown doc block, pair its manifest path in `doc` with `quote`. For a comment, set
 `thread` to the hand-off's `threadId` (distinct from the comment `id`), with the same topic or section fallback.
-When publish prints `recense: writeup.newInRevision.<i> … matches no block …`, the revision is published and
-the notice says where line `<i>` jumps instead. A writeup quote matches only blocks in the line's topic or section, or
-anywhere in the writeup when it names neither; news lines, Needs you and the verdict never match. Leave a
-line as it is when its notice names the topic's files, or no jump although the line names a topic or section:
-no quote can add a jump there. For every other line with a notice, copy the words again from such a block,
-without Markdown marks, and publish once more before you wait. That publish keeps the same lines, the one
-exception to writing them fresh. If the quote misses again, drop `quote`.
+When publish prints `recense: writeup.newInRevision.<i> … matches no block …` or `… names no thread …`, the revision is
+published and the notice says where line `<i>` jumps instead. A writeup quote matches only blocks in the line's topic or
+section, or anywhere in the writeup when it names neither; news lines, Needs you and the verdict never match. A doc
+quote matches only blocks of its Markdown doc; an HTML doc or a doc shown as source has none. Leave a line as it is when
+it names such a doc, or when its writeup-quote notice names the topic's files, or no jump although the line names a
+topic or section: no quote can add a jump there. Correct every other line with a notice: on a quote or doc line, copy
+the words again from a block it can match, without Markdown marks; on a thread line, set `thread` to the hand-off's
+`threadId` exactly as given, and add no `quote`. After correcting any line, publish once more before you wait. That
+publish keeps the same lines, the one exception to writing them fresh. If the line misses again, drop its target:
+`quote`, `doc` with `quote`, or `thread`.
 
 `needsYou` is an optional list of `{ "kind": "decide" | "accept" | "confirm-drift" | "answer", "text": "<one line>", "topic": "<slug>" }`.
 Each text is nonblank Markdown, at most 300 characters on one line. The topic is optional and must be declared.

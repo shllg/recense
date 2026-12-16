@@ -1292,7 +1292,8 @@ Each entry's `blockIds` lists its rendered blocks in order; every id must have t
 The optional `blockId` names the matched writeup or Markdown doc block, including `doc-` ids.
 The `newInRevision-` prefix is refused. The rendered entry omits the input quote and doc path.
 A quote that matches no block leaves `blockId` unset. From revision 2, the publish response
-includes the input index and fallback jump for each such rendered writeup quote in `unmatchedQuotes`. Doc and thread lines add no entry.
+includes the input index and fallback jump for each such rendered writeup quote in `unmatchedQuotes`.
+Doc and thread lines report misses in `missedTargets` instead.
 Items whose text renders no block are dropped from both the section and metadata. With none
 left, or an empty input list, the field is the same as an absent one: no section and no metadata.
 The app also ignores stored entries with no blocks and shows no card when none remain. Invalid stored
@@ -2288,7 +2289,7 @@ expired sessions are unauthorized. Session deletion revokes both and clears the 
 If a code matches multiple live device pairings, redemption is unauthorized and consumes none;
 the individual secret links remain usable.
 
-`PublishResponse = { reviewId, revision, url, placed, unplaced, unrendered: FilePath[], htmlLooks?, unmatchedQuotes?: { index: number, jump: "topic" | "files" | "section" | "none" }[] }`.
+`PublishResponse = { reviewId, revision, url, placed, unplaced, unrendered: FilePath[], htmlLooks?, unmatchedQuotes?: { index: number, jump: "topic" | "files" | "section" | "none" }[], missedTargets?: { index: number, target: "doc" | "thread", jump: "topic" | "files" | "section" | "none" }[] }`.
 An omitted `unrendered` field defaults to `[]`.
 `htmlLooks` is an optional array of `{ path: FilePath, look: "emend" | "custom", colorScheme?: "light" }` (`"emend"` is the recense look on the wire, see "HTML docs"),
 with at most `filesPerRevision` entries. It lists every rendered HTML doc's look in the new revision,
@@ -2302,7 +2303,8 @@ reason and outside-elements advice only when its look and light-mode classificat
 server's.
 
 `unmatchedQuotes` lists 1–12 entries `{ index, jump }` for items whose text rendered a block but
-whose writeup quote matched none in its scope. Doc and thread lines are omitted. Each index is a zero-based position in the request's
+whose writeup quote matched none in its scope. Doc and thread lines are omitted (see `missedTargets`).
+Each index is a zero-based position in the request's
 `writeup.newInRevision`. Indexes strictly increase. The server omits the field on revision 1,
 when the app shows no "New in this revision" card, and whenever there are no misses. Older
 servers omit it. A client ignores an `unmatchedQuotes` value it cannot parse, so a later server
@@ -2322,6 +2324,17 @@ manifest and prints a line on stderr for each entry.
   section nor diff files, or an absent or empty section. An item without a topic or section
   also reports `none`.
   `recense: writeup.newInRevision.3 "Updated the plan.": quote "next step" matches no block in the writeup; the line has no jump`
+
+`missedTargets` lists 1–12 entries for items whose text rendered a block and whose doc quote
+matched no block in its doc, or whose `thread` names no thread of the review. HTML, source and
+unrendered docs have no blocks to match. An existing thread matches in any state, including
+a resolved thread or one on hidden text. Indexes, ordering and fallback jumps follow the
+`unmatchedQuotes` rules. The server omits the field on revision 1 and when there are no target
+misses. Older servers omit it. A client ignores a value it cannot parse. The CLI prints one
+stderr line per entry, in manifest order together with the writeup quote notices.
+
+- `recense: writeup.newInRevision.4 "Rewrote the rollout.": quote "two phases" matches no block in doc docs/plan.md; the line jumps to the topic instead`
+- `recense: writeup.newInRevision.5 "Answered the retry question.": thread 3f2b8c1e-6a7d-4e1f-9b0c-2d5e8a7f4c19 names no thread of this review; the line jumps to the section instead`
 
 HTML doc entries include `assets: FilePath[]`; rendered Markdown docs may include images and recordings.
 Each listed path must be an asset in the request inside that doc's folder. The doc source plus its
@@ -2795,7 +2808,8 @@ A `doc` names a request file with role `doc`. Both publish schemas report
 `newInRevision doc is not a doc in this revision` at `writeup.newInRevision.<index>.doc` otherwise.
 The path follows `FilePath` and also excludes angle brackets and Unicode line and paragraph separators.
 A doc line without a quote is refused at `quote` with `a newInRevision doc line needs a quote`.
-A `thread` is the hand-off's `threadId` UUID. Combining it with `doc` is refused at `thread` with
+A `thread` is the hand-off's `threadId` UUID. It matches a thread of the review only when spelled
+exactly as the hand-off gives it. Combining it with `doc` is refused at `thread` with
 `a newInRevision item names a doc or a thread, not both`. Combining it with `quote` is refused
 at `quote` with `a newInRevision thread line takes no quote`. On either kind of line, a topic or
 section supplies the fallback jump. Publishing either target to a server requires its
@@ -2808,7 +2822,8 @@ one line; the refinement errors are `newInRevision quote must not be blank`,
 (CR, LF, U+2028 and U+2029 are refused). A quote containing only whitespace, `*`, `_` and
 backtick characters is refused with `newInRevision quote must contain text`.
 A doc quote searches only that doc’s rendered Markdown blocks. HTML, source and unavailable docs
-leave the destination unset. For a writeup quote the renderer searches only `t-<slug>-why`, `-example` and `-body`
+leave the destination unset. From revision 2 the publish response reports such a rendered line in
+`missedTargets`. For a writeup quote the renderer searches only `t-<slug>-why`, `-example` and `-body`
 for a topic, only the named section for a section, or every writeup section except
 `newInRevision` and `needsYou` for a quote alone. Matching makes two passes over the
 same scope and section order. The first normalizes both quote and block text to NFC, collapses

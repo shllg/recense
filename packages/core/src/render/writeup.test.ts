@@ -915,22 +915,26 @@ test("doc quotes defer matching and rendered news keeps request indexes across d
     {
       ...writeup,
       overview: "Retry budget",
+      topics: { search: { why: "<!-- No blocks -->" } },
       newInRevision: [
-        { text: "<!-- dropped -->" },
+        { text: "<script>ignored()</script>", thread },
         { text: "Updated the doc.", doc: "guide.md", quote: "Retry budget", section: "overview" },
         { text: "Clarified a check.", doc: "guide.md", quote: "Missing words" },
         { text: "Answered the question.", thread, topic: "search" },
+        { text: "Updated the file list.", doc: "guide.md", quote: "File list", topic: "labels" },
       ],
     },
     topics,
-    { effects },
+    { effects, diffTopics: new Set(["labels"]) },
   );
-  expect(effects.newsIndexes).toEqual([1, 2, 3]);
+  expect(effects.newsIndexes).toEqual([1, 2, 3, 4]);
+  expect(effects.newsJumps).toEqual(["section", "none", "topic", "files"]);
   expect(effects.unmatchedQuotes).toBeUndefined();
   expect(rendered.newInRevision).toEqual([
     { blockIds: [expect.any(String)], section: "overview" },
     { blockIds: [expect.any(String)] },
     { blockIds: [expect.any(String)], thread, topic: "search" },
+    { blockIds: [expect.any(String)], topic: "labels" },
   ]);
 });
 

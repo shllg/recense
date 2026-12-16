@@ -5,11 +5,11 @@ import {
   type NeedsYouKind,
   type NewInRevisionItem,
   type NewInRevisionSection,
+  type NewsJump,
   normalizeGlossaryForm,
   OTHER_TOPIC,
   type PublishMeta,
   type TopicMeta,
-  type UnmatchedQuote,
   type WriteupInput,
   type WriteupSectionKey,
 } from "@recense/contract";
@@ -253,27 +253,32 @@ export async function renderWriteup(
     await append(`t-${topic.slug}-example`, `${topic.title} — Example`, content.example, topic.slug);
     await append(`t-${topic.slug}-body`, `${topic.title} — Details`, content.body, topic.slug);
   }
-  if (meta.effects) meta.effects.newsIndexes = newsItems.map(({ index }) => index);
+  const fallbackJump = (item: NewInRevisionItem, scope: RenderedWriteup["sections"]): NewsJump => {
+    if (item.topic === undefined) {
+      return item.section !== undefined && scope.some((section) => section.blocks.length) ? "section" : "none";
+    }
+    if (item.topic === OTHER_TOPIC.slug || !topics.some((topic) => topic.slug === item.topic)) return "none";
+    if (scope.length) return "topic";
+    return meta.diffTopics?.has(item.topic) ? "files" : "none";
+  };
+  const newsJumps: NewsJump[] = [];
   const newInRevision = newsItems.map(({ item, blockIds, index }) => {
+    const scopedSections = sections.filter((section) => {
+      if (excludedQuoteSections.has(section.key)) return false;
+      if (item.topic !== undefined)
+        return [`t-${item.topic}-why`, `t-${item.topic}-example`, `t-${item.topic}-body`].includes(section.key);
+      return item.section === undefined || section.key === item.section;
+    });
+    const writeupQuote = item.doc === undefined ? item.quote : undefined;
     let blockId: string | undefined;
-    if (item.doc === undefined && item.quote !== undefined) {
-      const scopedSections = sections.filter((section) => {
-        if (excludedQuoteSections.has(section.key)) return false;
-        if (item.topic !== undefined)
-          return [`t-${item.topic}-why`, `t-${item.topic}-example`, `t-${item.topic}-body`].includes(section.key);
-        return item.section === undefined || section.key === item.section;
-      });
+    if (writeupQuote !== undefined) {
       const candidates = scopedSections.flatMap((section) => section.blocks);
-      blockId = matchQuoteBlock(item.quote, candidates);
-      if (blockId === undefined && meta.effects) {
-        let jump: UnmatchedQuote["jump"] = "none";
-        const slug = item.topic;
-        if (slug === undefined) {
-          if (item.section !== undefined && candidates.length) jump = "section";
-        } else if (slug !== OTHER_TOPIC.slug && topics.some((topic) => topic.slug === slug)) {
-          if (scopedSections.length) jump = "topic";
-          else if (meta.diffTopics?.has(slug)) jump = "files";
-        }
+      blockId = matchQuoteBlock(writeupQuote, candidates);
+    }
+    if (meta.effects) {
+      const jump = fallbackJump(item, scopedSections);
+      newsJumps.push(jump);
+      if (writeupQuote !== undefined && blockId === undefined) {
         meta.effects.unmatchedQuotes ??= [];
         meta.effects.unmatchedQuotes.push({ index, jump });
       }
@@ -286,6 +291,10 @@ export async function renderWriteup(
       blockIds,
     };
   });
+  if (meta.effects) {
+    meta.effects.newsIndexes = newsItems.map(({ index }) => index);
+    meta.effects.newsJumps = newsJumps;
+  }
   return {
     sections,
     ...(newInRevision.length ? { newInRevision } : {}),
