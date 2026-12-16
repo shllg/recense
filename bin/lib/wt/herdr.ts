@@ -234,27 +234,43 @@ function pickFindings(repo: Repo, ids: string[]): BundleFinding[] {
   return readBundleFindings(repo, ids);
 }
 
-/**
- * Starts a Claude session on a ready issue or a findings bundle. After setup from local main, it claims
- * any findings, writes the brief, opens a workspace, waits for its shell, starts the agent and sends the prompt.
- * After setup a failure prints what exists and the cleanup command and changes nothing else: no cleanup,
- * no retry, and a prompt is never sent twice.
- * The worktree's RECENSE_HOME and port are returned and printed but never given to the started session.
- */
-export async function spawn(repo: Repo, o: SpawnOptions, clock: SpawnClock = spawnClock): Promise<SpawnResult> {
-  // ---- preflight: nothing exists yet
-  let issue: PickedIssue | undefined;
-  let findings: BundleFinding[] | undefined;
-  let task: ReturnType<typeof spawnTask>;
-  let busy: Set<number>;
-  let agents: AgentInfo[];
-  let slugValue: string;
-  let branch: string;
-  let claudePath = "";
+const BUNDLE_PATH = ".wt/bundle.json";
+
+type Backend = "herdr" | "hc";
+
+/** The issue snapshot here is read again immediately before setup. */
+interface SpawnPlan {
+  backend: Backend;
+  task: ReturnType<typeof spawnTask>;
+  issue?: PickedIssue;
+  slug: string;
+  branch: string;
+  claudePath: string;
+  agents: AgentInfo[];
+  busy: Set<number>;
+}
+
+/** Each launch step records its stage and workspace so failure can report what exists. */
+interface Launch {
+  repo: Repo;
+  backend: Backend;
+  branch: string;
+  slug: string;
+  agent: string;
+  wt: SetupResult;
+  issue?: PickedIssue;
+  ids?: string[];
+  prompt: string;
+  stage: Stage;
+  workspaceId: string;
+  workspaceLabel: string;
+  agentStatus: string;
+}
+
+async function spawnPreflight(repo: Repo, o: SpawnOptions, clock: SpawnClock, program: string): Promise<SpawnPlan> {
   const backend = detectedBackend();
-  const program = o.findings === undefined ? "bin/wt" : "bin/findings";
   try {
-    task = spawnTask(o, clock);
+    const task = spawnTask(o, clock);
     if (o.mode === "local") throw new WtError(2, "A local landing does not close the issue; use the github mode.");
     if (o.mode !== "github" && o.mode !== "local") throw new WtError(2, "Invalid mode.");
     if (o.model !== undefined && !MODEL_RE.test(o.model)) throw new WtError(2, "Invalid model.");
@@ -267,15 +283,20 @@ export async function spawn(repo: Repo, o: SpawnOptions, clock: SpawnClock = spa
         "Both herdr and herdr desktop are detected; run spawn from one of them. Nothing was created.",
       );
     if (repo.callerTop !== repo.mainRoot) throw new WtError(2, "Run spawn from the main checkout.");
+    let issue: PickedIssue | undefined;
+    let slug: string;
+    let branch: string;
     if (typeof task === "number") {
       issue = pickIssue(repo, task);
-      slugValue = issueSlug(issue.titleOwned ? issue.title : "issue", issue.number);
-      branch = `${BRANCH_PREFIX}${issue.number}-${slugValue}`;
+      slug = issueSlug(issue.titleOwned ? issue.title : "issue", issue.number);
+      branch = `${BRANCH_PREFIX}${issue.number}-${slug}`;
     } else {
       pickFindings(repo, task.ids);
-      slugValue = task.slug;
+      slug = task.slug;
       branch = task.branch;
     }
+    let claudePath = "";
+    let agents: AgentInfo[];
     if (backend === "hc") {
       const listed = hcLocatedListing();
       if (!Array.isArray(listed)) throw new WtError(69, "herdr desktop (hc) did not list its terminals.");
@@ -287,16 +308,19 @@ export async function spawn(repo: Repo, o: SpawnOptions, clock: SpawnClock = spa
       const hc = hcLocatedListing();
       agents = [...listed, ...(Array.isArray(hc) ? hc : [])];
     }
-    busy = await busyPorts();
+    const busy = await busyPorts();
     allocatePort(readRegistry(repo), busy);
+    return { backend, task, issue, slug, branch, claudePath, agents, busy };
   } catch (e) {
     throw nothingCreated(e, program);
   }
+}
 
-  let agent: string;
+function checkNewBranch(repo: Repo, plan: SpawnPlan, program: string): string {
+  const { task, branch, agents, backend } = plan;
   try {
-    requireIssueBranch(branch, issue?.number);
-    agent = typeof task === "number" ? agentName(branch) : fixerAgentName(branch);
+    requireIssueBranch(branch, plan.issue?.number);
+    const agent = typeof task === "number" ? agentName(branch) : fixerAgentName(branch);
     if (
       refExists(repo, `refs/heads/${branch}`) ||
       Object.hasOwn(readRegistry(repo).worktrees, branch) ||
@@ -312,22 +336,36 @@ export async function spawn(repo: Repo, o: SpawnOptions, clock: SpawnClock = spa
           ? "A herdr agent with that name already exists."
           : "A herdr or herdr desktop agent with that name already exists.",
       );
+    return agent;
   } catch (e) {
     throw nothingCreated(e, program);
   }
+}
 
-  // Refresh after all asynchronous preflight work, immediately before setup. No issue comments are read.
+function refreshTask(
+  repo: Repo,
+  task: SpawnPlan["task"],
+  program: string,
+): { issue?: PickedIssue; findings?: BundleFinding[] } {
   try {
-    if (typeof task === "number") issue = pickIssue(repo, task);
-    else findings = pickFindings(repo, task.ids);
+    if (typeof task === "number") return { issue: pickIssue(repo, task) };
+    return { findings: pickFindings(repo, task.ids) };
   } catch (e) {
     throw nothingCreated(e, program);
   }
+}
 
-  // ---- setup: from here on something may exist
-  let wt: SetupResult;
+function setupWorktree(
+  repo: Repo,
+  o: SpawnOptions,
+  plan: SpawnPlan,
+  issue: PickedIssue | undefined,
+  findings: BundleFinding[] | undefined,
+  program: string,
+): SetupResult {
+  const { branch, busy } = plan;
   try {
-    wt = setup(repo, { branch, issue, findings, mode: o.mode, busy });
+    return setup(repo, { branch, issue, findings, mode: o.mode, busy });
   } catch (e) {
     if (findings && e instanceof WtError && e.code === 3 && e.message.endsWith("Nothing was created.")) throw e;
     const exists =
@@ -340,196 +378,195 @@ export async function spawn(repo: Repo, o: SpawnOptions, clock: SpawnClock = spa
       `${e instanceof WtError ? e.message : "Setup failed unexpectedly."}\n${existsReport(repo, branch, join(repo.worktreesDir, worktreeDirName(branch)))}`,
     );
   }
+}
 
-  const ids = typeof task === "number" ? undefined : task.ids;
-  const bundlePath = ".wt/bundle.json";
-  const prompt = spawnPrompt(issue ? `#${issue.number}` : bundlePath, o.mode);
-  let stage: Stage = "brief";
-  let workspaceId = "";
-  let workspaceLabel = "";
-  let agentStatus = "unknown";
-
-  const failure = (cause: unknown): WtError => {
-    const code: Exit = cause instanceof WtError ? cause.code : 1;
-    const herdrCode = cause instanceof HerdrError ? cause.herdrCode : "";
-    const why = cause instanceof WtError ? cause.message : "Unexpected failure.";
-    if (backend === "hc") {
-      const lines = [tidy(why, 1000)];
-      if (stage === "brief") {
-        lines.push("Setup succeeded, but the brief could not be written. No herdr desktop terminal was opened.");
-      } else {
-        lines.push(
-          workspaceId === ""
-            ? "No herdr desktop terminal was confirmed by this run. Check herdr desktop before any teardown."
-            : `Check herdr desktop terminal ${workspaceLabel} (${workspaceId}) with hc read ${workspaceId} before any teardown.`,
-        );
-        lines.push(
-          "The initial prompt may have been delivered. Do not resend the prompt. To stop the agent, exit Claude (/exit) in its terminal.",
-        );
-      }
-      lines.push(existsReport(repo, branch, wt.path, ids));
-      return new WtError(code, lines.join("\n"));
-    }
-    const where = `herdr workspace ${workspaceLabel} (${workspaceId})`;
-    const promptCmd = `${quote(herdrBin())} agent prompt ${quote(agent)} ${quote(prompt)} --wait --until working --until blocked`;
-    let lines: string[];
-    switch (stage) {
-      case "brief":
-        lines = [`Setup succeeded, but the brief could not be written (${why}). No herdr workspace was opened.`];
-        break;
-      case "opening":
-        lines = [`${why}`, "No herdr workspace was confirmed by this run."];
-        break;
-      case "already_open":
-        lines = [`The worktree already had ${where}; this run started no agent there.`];
-        break;
-      case "starting":
-        if (herdrCode === "agent_not_ready") {
-          lines = [
-            `Claude agent ${agent} is waiting at a startup prompt in ${where}; no prompt was sent. Open that workspace, answer it, then send the prompt: ${promptCmd}`,
-          ];
-        } else if (
-          [
-            "agent_pane_not_found",
-            "agent_name_taken",
-            "agent_pane_busy",
-            "invalid_agent_name",
-            "invalid_agent_argument",
-            "invalid_agent_timeout",
-            "unsupported_agent_kind",
-          ].includes(herdrCode)
-        ) {
-          lines = [
-            `${why}`,
-            `herdr refused to start Claude agent ${agent} (${herdrCode}); no agent was started in ${where}.`,
-          ];
-        } else {
-          lines = [
-            `${why}`,
-            `herdr may have started Claude agent ${agent} in ${where}; no prompt was sent. Open that workspace and check it before any teardown. Once the agent is idle or done, send the prompt: ${promptCmd}`,
-          ];
-        }
-        break;
-      case "not_ready":
-        lines = [
-          `herdr has not confirmed Claude agent ${agent} ready for input (status: ${agentStatus}) in ${where}; no prompt was sent. Open that workspace and check it; once it accepts input, send the prompt: ${promptCmd}`,
-        ];
-        break;
-      case "mismatch":
-        lines = [
-          `herdr reported a different agent or pane than requested; no prompt was sent. Open ${where} and inspect it before any teardown.`,
-        ];
-        break;
-      case "prompting":
-        if (herdrCode === "agent_blocked") {
-          lines = [
-            `Claude agent ${agent} is waiting for an answer in ${where}; herdr sent no input. Answer it there, then send the prompt: ${promptCmd}`,
-          ];
-        } else {
-          lines = [
-            `${why}`,
-            `Claude agent ${agent} is running in ${where}; the prompt may have been delivered. Do not resend the prompt; open that workspace to check.`,
-          ];
-        }
-        break;
-    }
-    if (stage !== "brief" && stage !== "opening") {
-      lines.push("To stop the agent, open that workspace and exit Claude (/exit) before any teardown.");
-    }
-    lines.push(existsReport(repo, branch, wt.path, ids));
-    return new WtError(code, lines.join("\n"));
-  };
-
-  if (ids) {
-    try {
-      claimFindings(repo, ids, { branch, worktree: wt.path });
-    } catch (e) {
-      const findingsBin = quote(join(repo.mainRoot, "bin", "findings"));
-      const refused = e instanceof Error && e.message.endsWith("Nothing was changed.");
-      const lines = [
-        e instanceof WtError ? e.message : "Claiming findings failed.",
-        refused
-          ? "The findings were not claimed by this run."
-          : `A failed write can leave some of these findings claimed: ${ids.join(", ")}.`,
-        ...ids.map((id) => `Check each with: ${findingsBin} show ${id}`),
-      ];
-      if (!refused) {
-        lines.push("Include only ids claimed by this branch in the release command.");
-        lines.push(`Release any claimed by ${branch} with: ${releaseCommand(wt.path, findingsBin, ids)}`);
-      }
-      lines.push(existsReport(repo, branch, wt.path));
-      throw new WtError(e instanceof WtError ? e.code : 1, lines.join("\n"));
-    }
-  }
+function claimSpawnFindings(repo: Repo, ids: string[], branch: string, path: string): void {
   try {
-    writeNew(join(wt.path, ".wt"), "brief.md", `${issue?.url ?? bundlePath}\n`, 0o600);
+    claimFindings(repo, ids, { branch, worktree: path });
   } catch (e) {
-    throw failure(e instanceof WtError ? e : new WtError(1, e instanceof Error ? e.message : "write failed"));
-  }
-
-  const result = (state: "working" | "blocked"): SpawnResult => ({
-    backend,
-    slug: slugValue,
-    branch,
-    agent,
-    path: wt.path,
-    port: wt.port,
-    recenseHome: wt.recenseHome,
-    ...(issue ? { number: String(issue.number), issue: { number: issue.number, url: issue.url } } : { findings: ids }),
-    workspaceId,
-    workspaceLabel,
-    state,
-  });
-  const claudeArgs = ["--permission-mode", "auto", "--name", branch];
-  if (o.model !== undefined) claudeArgs.push("--model", o.model);
-  if (o.effort !== undefined) claudeArgs.push("--effort", o.effort);
-
-  if (backend === "hc") {
-    stage = "opening";
-    try {
-      const args = [
-        "run",
-        "--bg",
-        "--json",
-        "--name",
-        agent,
-        "--cwd",
-        wt.path,
-        "--outlive-parent",
-        "--no-notify",
-        "--label",
-        `recense.loop=${hcAddress(process.env.HC_TERMINAL_ID)}`,
-        "--label",
-        `recense.branch=${branch}`,
-      ];
-      args.push("--label", ids ? `recense.findings=${ids.join(",")}` : `recense.issue=${o.issue}`);
-      // One launch. Claude receives its initial prompt as argv, never via a second send.
-      const started = hcCall([...args, "--", claudePath, ...claudeArgs, prompt]);
-      const address = hcAddress(started.address);
-      if (address === null) throw new WtError(1, "Invalid herdr desktop terminal response; outcome unconfirmed.");
-      workspaceId = address;
-      workspaceLabel = tidy(str(started.name) ?? agent, 64);
-      withRegistry(repo, (registry) => {
-        const entry = registry.worktrees[branch];
-        if (entry === undefined || !samePath(entry.path, wt.path))
-          throw new WtError(1, "The spawned terminal could not be recorded: its worktree registration changed.");
-        entry.hcAddress = address;
-      });
-      stage = "starting";
-      if (started.state === "exited" || started.state === "finished")
-        throw new WtError(1, "herdr desktop terminal exited before work was confirmed.");
-      return result(await waitForHc(address, clock));
-    } catch (e) {
-      throw failure(e);
+    const findingsBin = quote(join(repo.mainRoot, "bin", "findings"));
+    const refused = e instanceof Error && e.message.endsWith("Nothing was changed.");
+    const lines = [
+      e instanceof WtError ? e.message : "Claiming findings failed.",
+      refused
+        ? "The findings were not claimed by this run."
+        : `A failed write can leave some of these findings claimed: ${ids.join(", ")}.`,
+      ...ids.map((id) => `Check each with: ${findingsBin} show ${id}`),
+    ];
+    if (!refused) {
+      lines.push("Include only ids claimed by this branch in the release command.");
+      lines.push(`Release any claimed by ${branch} with: ${releaseCommand(path, findingsBin, ids)}`);
     }
+    lines.push(existsReport(repo, branch, path));
+    throw new WtError(e instanceof WtError ? e.code : 1, lines.join("\n"));
   }
+}
 
-  // ---- herdr: open, start, prompt
-  stage = "opening";
-  let pane: string;
+function writeBrief(l: Launch): void {
+  try {
+    writeNew(join(l.wt.path, ".wt"), "brief.md", `${l.issue?.url ?? BUNDLE_PATH}\n`, 0o600);
+  } catch (e) {
+    throw spawnFailure(l, e instanceof WtError ? e : new WtError(1, e instanceof Error ? e.message : "write failed"));
+  }
+}
+
+function hcFailureLines(l: Launch, why: string): string[] {
+  const { stage, workspaceId, workspaceLabel } = l;
+  const lines = [tidy(why, 1000)];
+  if (stage === "brief") {
+    lines.push("Setup succeeded, but the brief could not be written. No herdr desktop terminal was opened.");
+  } else {
+    lines.push(
+      workspaceId === ""
+        ? "No herdr desktop terminal was confirmed by this run. Check herdr desktop before any teardown."
+        : `Check herdr desktop terminal ${workspaceLabel} (${workspaceId}) with hc read ${workspaceId} before any teardown.`,
+    );
+    lines.push(
+      "The initial prompt may have been delivered. Do not resend the prompt. To stop the agent, exit Claude (/exit) in its terminal.",
+    );
+  }
+  return lines;
+}
+
+function herdrFailureLines(l: Launch, why: string, herdrCode: string): string[] {
+  const { stage, workspaceId, workspaceLabel, prompt, agent, agentStatus } = l;
+  const where = `herdr workspace ${workspaceLabel} (${workspaceId})`;
+  const promptCmd = `${quote(herdrBin())} agent prompt ${quote(agent)} ${quote(prompt)} --wait --until working --until blocked`;
+  let lines: string[];
+  switch (stage) {
+    case "brief":
+      lines = [`Setup succeeded, but the brief could not be written (${why}). No herdr workspace was opened.`];
+      break;
+    case "opening":
+      lines = [`${why}`, "No herdr workspace was confirmed by this run."];
+      break;
+    case "already_open":
+      lines = [`The worktree already had ${where}; this run started no agent there.`];
+      break;
+    case "starting":
+      if (herdrCode === "agent_not_ready") {
+        lines = [
+          `Claude agent ${agent} is waiting at a startup prompt in ${where}; no prompt was sent. Open that workspace, answer it, then send the prompt: ${promptCmd}`,
+        ];
+      } else if (
+        [
+          "agent_pane_not_found",
+          "agent_name_taken",
+          "agent_pane_busy",
+          "invalid_agent_name",
+          "invalid_agent_argument",
+          "invalid_agent_timeout",
+          "unsupported_agent_kind",
+        ].includes(herdrCode)
+      ) {
+        lines = [
+          `${why}`,
+          `herdr refused to start Claude agent ${agent} (${herdrCode}); no agent was started in ${where}.`,
+        ];
+      } else {
+        lines = [
+          `${why}`,
+          `herdr may have started Claude agent ${agent} in ${where}; no prompt was sent. Open that workspace and check it before any teardown. Once the agent is idle or done, send the prompt: ${promptCmd}`,
+        ];
+      }
+      break;
+    case "not_ready":
+      lines = [
+        `herdr has not confirmed Claude agent ${agent} ready for input (status: ${agentStatus}) in ${where}; no prompt was sent. Open that workspace and check it; once it accepts input, send the prompt: ${promptCmd}`,
+      ];
+      break;
+    case "mismatch":
+      lines = [
+        `herdr reported a different agent or pane than requested; no prompt was sent. Open ${where} and inspect it before any teardown.`,
+      ];
+      break;
+    case "prompting":
+      if (herdrCode === "agent_blocked") {
+        lines = [
+          `Claude agent ${agent} is waiting for an answer in ${where}; herdr sent no input. Answer it there, then send the prompt: ${promptCmd}`,
+        ];
+      } else {
+        lines = [
+          `${why}`,
+          `Claude agent ${agent} is running in ${where}; the prompt may have been delivered. Do not resend the prompt; open that workspace to check.`,
+        ];
+      }
+      break;
+  }
+  if (stage !== "brief" && stage !== "opening") {
+    lines.push("To stop the agent, open that workspace and exit Claude (/exit) before any teardown.");
+  }
+  return lines;
+}
+
+function spawnFailure(l: Launch, cause: unknown): WtError {
+  const code: Exit = cause instanceof WtError ? cause.code : 1;
+  const herdrCode = cause instanceof HerdrError ? cause.herdrCode : "";
+  const why = cause instanceof WtError ? cause.message : "Unexpected failure.";
+  const lines = l.backend === "hc" ? hcFailureLines(l, why) : herdrFailureLines(l, why, herdrCode);
+  lines.push(existsReport(l.repo, l.branch, l.wt.path, l.ids));
+  return new WtError(code, lines.join("\n"));
+}
+
+function claudeArgs(o: SpawnOptions, branch: string): string[] {
+  const args = ["--permission-mode", "auto", "--name", branch];
+  if (o.model !== undefined) args.push("--model", o.model);
+  if (o.effort !== undefined) args.push("--effort", o.effort);
+  return args;
+}
+
+async function launchHc(
+  l: Launch,
+  o: SpawnOptions,
+  claudePath: string,
+  args: string[],
+  clock: SpawnClock,
+): Promise<"working" | "blocked"> {
+  const { repo, agent, wt, branch, ids, prompt } = l;
+  l.stage = "opening";
+  try {
+    const hcArgs = [
+      "run",
+      "--bg",
+      "--json",
+      "--name",
+      agent,
+      "--cwd",
+      wt.path,
+      "--outlive-parent",
+      "--no-notify",
+      "--label",
+      `recense.loop=${hcAddress(process.env.HC_TERMINAL_ID)}`,
+      "--label",
+      `recense.branch=${branch}`,
+    ];
+    hcArgs.push("--label", ids ? `recense.findings=${ids.join(",")}` : `recense.issue=${o.issue}`);
+    // One launch. Claude receives its initial prompt as argv, never via a second send.
+    const started = hcCall([...hcArgs, "--", claudePath, ...args, prompt]);
+    const address = hcAddress(started.address);
+    if (address === null) throw new WtError(1, "Invalid herdr desktop terminal response; outcome unconfirmed.");
+    l.workspaceId = address;
+    l.workspaceLabel = tidy(str(started.name) ?? agent, 64);
+    withRegistry(repo, (registry) => {
+      const entry = registry.worktrees[branch];
+      if (entry === undefined || !samePath(entry.path, wt.path))
+        throw new WtError(1, "The spawned terminal could not be recorded: its worktree registration changed.");
+      entry.hcAddress = address;
+    });
+    l.stage = "starting";
+    if (started.state === "exited" || started.state === "finished")
+      throw new WtError(1, "herdr desktop terminal exited before work was confirmed.");
+    return await waitForHc(address, clock);
+  } catch (e) {
+    throw spawnFailure(l, e);
+  }
+}
+
+function openHerdrWorkspace(l: Launch): string {
+  l.stage = "opening";
   try {
     const opened = herdrCall(
-      ["worktree", "open", "--cwd", repo.mainRoot, "--path", wt.path, "--no-focus"],
+      ["worktree", "open", "--cwd", l.repo.mainRoot, "--path", l.wt.path, "--no-focus"],
       "worktree_opened",
     );
     const ws = opened.workspace;
@@ -540,41 +577,46 @@ export async function spawn(repo: Repo, o: SpawnOptions, clock: SpawnClock = spa
     if (typeof opened.already_open !== "boolean" || id === null || label === null || paneId === null) {
       throw new WtError(1, "Invalid herdr worktree response.");
     }
-    workspaceId = tidy(id, 64);
-    workspaceLabel = tidy(label, 80);
-    pane = paneId;
+    l.workspaceId = tidy(id, 64);
+    l.workspaceLabel = tidy(label, 80);
     if (opened.already_open) {
-      stage = "already_open";
+      l.stage = "already_open";
       throw new WtError(3, "The worktree already has a herdr workspace; no agent was started.");
     }
+    return paneId;
   } catch (e) {
-    throw failure(e);
+    throw spawnFailure(l, e);
   }
+}
 
-  stage = "starting";
+async function startHerdrAgent(l: Launch, pane: string, args: string[], clock: SpawnClock): Promise<void> {
+  const { agent } = l;
+  l.stage = "starting";
   try {
     await waitForShell(pane, clock);
     const started = herdrCall(
-      ["agent", "start", agent, "--kind", "claude", "--pane", pane, "--timeout", "120000", "--", ...claudeArgs],
+      ["agent", "start", agent, "--kind", "claude", "--pane", pane, "--timeout", "120000", "--", ...args],
       "agent_started",
       150_000,
     );
     const a = started.agent;
     if (!isRecord(a) || a.pane_id !== pane || !(a.name === null || a.name === undefined || a.name === agent)) {
-      stage = "mismatch";
+      l.stage = "mismatch";
       throw new WtError(1, "herdr did not confirm this agent in the selected pane; no prompt was sent.");
     }
-    agentStatus = tidy(typeof a.agent_status === "string" ? a.agent_status : "unknown", 20);
+    l.agentStatus = tidy(typeof a.agent_status === "string" ? a.agent_status : "unknown", 20);
     if (!((a.agent_status === "idle" || a.agent_status === "done") && a.interactive_ready !== false)) {
-      stage = "not_ready";
+      l.stage = "not_ready";
       throw new WtError(1, "herdr did not confirm this agent ready in the selected pane; no prompt was sent.");
     }
   } catch (e) {
-    throw failure(e);
+    throw spawnFailure(l, e);
   }
+}
 
-  stage = "prompting";
-  let state: "working" | "blocked";
+function promptHerdrAgent(l: Launch): "working" | "blocked" {
+  const { agent, prompt } = l;
+  l.stage = "prompting";
   try {
     // One attempt. The prompt may have arrived even when this call fails, so it is never repeated.
     const prompted = herdrCall(
@@ -589,12 +631,75 @@ export async function spawn(repo: Repo, o: SpawnOptions, clock: SpawnClock = spa
         `Claude agent ${agent} has state ${tidy(typeof status === "string" ? status : "unknown", 20)}; work is unconfirmed.`,
       );
     }
-    state = status;
+    return status;
   } catch (e) {
-    throw failure(e);
+    throw spawnFailure(l, e);
   }
+}
 
-  return result(state);
+async function launchHerdr(l: Launch, args: string[], clock: SpawnClock): Promise<"working" | "blocked"> {
+  const pane = openHerdrWorkspace(l);
+  await startHerdrAgent(l, pane, args, clock);
+  return promptHerdrAgent(l);
+}
+
+function spawnResult(l: Launch, state: "working" | "blocked"): SpawnResult {
+  const { backend, slug, branch, agent, wt, issue, ids, workspaceId, workspaceLabel } = l;
+  return {
+    backend,
+    slug,
+    branch,
+    agent,
+    path: wt.path,
+    port: wt.port,
+    recenseHome: wt.recenseHome,
+    ...(issue ? { number: String(issue.number), issue: { number: issue.number, url: issue.url } } : { findings: ids }),
+    workspaceId,
+    workspaceLabel,
+    state,
+  };
+}
+
+/**
+ * Starts a Claude session on a ready issue or a findings bundle. After setup from local main, it claims
+ * any findings, writes the brief, opens a workspace, waits for its shell, starts the agent and sends the prompt.
+ * After setup a failure prints what exists and the cleanup command and changes nothing else: no cleanup,
+ * no retry, and a prompt is never sent twice.
+ * The worktree's RECENSE_HOME and port are returned and printed but never given to the started session.
+ */
+export async function spawn(repo: Repo, o: SpawnOptions, clock: SpawnClock = spawnClock): Promise<SpawnResult> {
+  const program = o.findings === undefined ? "bin/wt" : "bin/findings";
+  // ---- preflight: nothing exists yet
+  const plan = await spawnPreflight(repo, o, clock, program);
+  const agent = checkNewBranch(repo, plan, program);
+  // Refresh after all asynchronous preflight work, immediately before setup. No issue comments are read.
+  const { issue, findings } = refreshTask(repo, plan.task, program);
+  // ---- setup: from here on something may exist
+  const wt = setupWorktree(repo, o, plan, issue, findings, program);
+  const ids = typeof plan.task === "number" ? undefined : plan.task.ids;
+  const launch: Launch = {
+    repo,
+    backend: plan.backend,
+    branch: plan.branch,
+    slug: plan.slug,
+    agent,
+    wt,
+    issue,
+    ids,
+    prompt: spawnPrompt(issue ? `#${issue.number}` : BUNDLE_PATH, o.mode),
+    stage: "brief",
+    workspaceId: "",
+    workspaceLabel: "",
+    agentStatus: "unknown",
+  };
+  if (ids) claimSpawnFindings(repo, ids, plan.branch, wt.path);
+  writeBrief(launch);
+  const args = claudeArgs(o, plan.branch);
+  const state =
+    plan.backend === "hc"
+      ? await launchHc(launch, o, plan.claudePath, args, clock)
+      : await launchHerdr(launch, args, clock);
+  return spawnResult(launch, state);
 }
 
 function releaseCommand(path: string, quotedFindings: string, ids: string[]): string {
