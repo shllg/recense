@@ -32,6 +32,9 @@ test.each([
   "\u0561eb",
   "don\u02bct",
   "a0\u042f",
+  "v1\u0660",
+  "v\u0660",
+  "\u06601",
   "\u0269nit",
   "a\u01c2",
   "a\u1d00",
@@ -41,6 +44,7 @@ test.each([
   "\u0441\u043e\u0440",
   "\u0433\u2c9f\u0561\u0555\u054f\u0269",
   "\u03f2-\u03f9",
+  "Plan \u0430",
   "main, key 0d6e407",
   "main key 0D6E407.",
 ])("marks the name %j on its own", (name) => {
@@ -68,6 +72,10 @@ test.each([
   "\u{1f44d}\u{1f3fd}\ufe0f",
   "build\u2460",
   "v\u00b2",
+  "\u7b2c\uff11\u56de",
+  "v\uff12",
+  "v10",
+  "v1-\u0660",
   "\uff4d\uff41\uff49\uff4e",
   "don\u2019t",
   "feature/foo_bar-2",
@@ -78,12 +86,33 @@ test.each([
   expect(needsKey(name)).toBe(false);
 });
 
-test("only marked names receive digest prefixes, including distinct keys for ill-formed text", () => {
+test("marked names receive digest prefixes, including distinct keys for ill-formed text", () => {
   const marked = ["ma\u200bin", "ab\ud800", "ab\ufffd"];
   const expected = new Map(marked.map((name) => [name, nameDigest(name).slice(0, 7)]));
   expect(lookAlikeKeys(["main", ...marked, "release", ...marked])).toEqual(expected);
   expect(new Set(expected.values()).size).toBe(marked.length);
   for (const name of marked) expect(lookAlikeKeys([name]).get(name)).toBe(expected.get(name));
+});
+
+const project = "\u041f\u0440\u043e\u0435\u043a\u0442";
+
+test("plain twins receive keys only when both distinct names are present", () => {
+  const twins = [`e ${project}`, `\u0435 ${project}`];
+  const expected = new Map(twins.map((name) => [name, nameDigest(name).slice(0, 7)]));
+  expect(lookAlikeKeys(twins)).toEqual(expected);
+  for (const name of twins) {
+    expect(lookAlikeKeys([name]).size).toBe(0);
+    expect(lookAlikeKeys([name, name]).size).toBe(0);
+  }
+});
+
+test("a name marked on its own leaves its plain twin unkeyed", () => {
+  const marked = "m\u0430in";
+  expect(lookAlikeKeys(["main", marked])).toEqual(new Map([[marked, nameDigest(marked).slice(0, 7)]]));
+});
+
+test("plain names with different forms stay unkeyed", () => {
+  expect(lookAlikeKeys([project, `${project} API`]).size).toBe(0);
 });
 
 test("only hashes sharing seven digits need longer keys", () => {

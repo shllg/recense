@@ -88,6 +88,8 @@ const keyedEnding = /key[\s\p{P}]*[0-9a-f]{7,64}[\s\p{P}]*$/iu;
 const words = /[\p{L}\p{M}\p{N}]+/gu;
 const letter = /\p{L}/u;
 const asciiLetter = /[A-Za-z]/;
+const asciiAlphanumeric = /[A-Za-z0-9]/;
+const lookAlikeDigit = /(?![0-9\uff10-\uff19])\p{Nd}/u;
 const mixedWordScripts =
   /[\p{Script=Latin}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
 const latinLookAlike = /(?=\p{Script=Latin})[\u01c0-\u01c3\u0250-\u02af\u1d00-\u1dbf\ua720-\ua7ff\uab30-\uab6f]/u;
@@ -101,6 +103,7 @@ export function needsKey(name: string): boolean {
   let hasTableLetter = false;
   let allLettersResembleAscii = true;
   for (const [word] of name.matchAll(words)) {
+    if (lookAlikeDigit.test(word) && asciiAlphanumeric.test(word)) return true;
     const hasAscii = asciiLetter.test(word);
     for (const char of word) {
       if (asciiLetter.test(char) || !letter.test(char)) continue;
@@ -112,22 +115,35 @@ export function needsKey(name: string): boolean {
   return hasTableLetter && allLettersResembleAscii;
 }
 
-const digestCache = new Map<string, string | null>();
+type CachedName = {
+  name: string;
+  form: string | null; // Only names that are plain on their own have a comparison form.
+  digest: string | null;
+};
 
-function cachedDigest(name: string) {
-  const cached = digestCache.get(name);
+const nameCache = new Map<string, CachedName>();
+
+function cachedName(name: string): CachedName {
+  const cached = nameCache.get(name);
   if (cached !== undefined) return cached;
-  const digest = needsKey(name) ? nameDigest(name) : null;
-  digestCache.set(name, digest);
-  if (digestCache.size > 10_000) digestCache.clear();
-  return digest;
+  const form = needsKey(name) ? null : Array.from(name, (char) => prototypes[char] ?? char).join("");
+  const entry = { name, form, digest: null };
+  nameCache.set(name, entry);
+  if (nameCache.size > 10_000) nameCache.clear();
+  return entry;
 }
 
 export function lookAlikeKeys(names: Iterable<string>): Map<string, string> {
+  const entries = Array.from(new Set(names), cachedName);
+  const formCounts = new Map<string, number>();
+  for (const { form } of entries) {
+    if (form !== null) formCounts.set(form, (formCounts.get(form) ?? 0) + 1);
+  }
   const digests = new Map<string, string>();
-  for (const name of new Set(names)) {
-    const digest = cachedDigest(name);
-    if (digest !== null) digests.set(name, digest);
+  for (const entry of entries) {
+    if (entry.form !== null && formCounts.get(entry.form) === 1) continue;
+    entry.digest ??= nameDigest(entry.name);
+    digests.set(entry.name, entry.digest);
   }
   const prefixes = shortestUniquePrefixes([...digests.values()], 7);
   return new Map(Array.from(digests, ([name, digest]) => [name, prefixes.get(digest) ?? digest]));
