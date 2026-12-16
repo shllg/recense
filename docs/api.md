@@ -2585,9 +2585,10 @@ If the old side is binary or exceeds `diffSideBytes`, publish hides a new text s
 1 MiB and records no hash for it, so the file cannot match the commit.
 Publish streams git sides over `diffSideBytes` and git image sides over `assetBytes` into their
 hashes. Reads solely for hashing share a separate `revisionBytes` budget per revision. A side
-whose read would pass the remaining budget, or whose read fails, has a null hash. A git object
-already hashed for an image side keeps its hash on every path that shares it. Older clients
-may omit both fields.
+whose read would pass the remaining budget has a null hash, and so does a side whose streamed
+read fails; a size change during that read ends the publish. A git object already hashed for an
+image side keeps its hash on every other image side that shares it. Older clients may omit both
+fields.
 Only a diff file with a status may carry `image: { old, new }`. The old side is null exactly for
 an addition, the new side exactly for a deletion. Each present side requires a supported extension
 on its own path and contains either `{ blob: sha256 }` or `{ flag: "oversized" }`. Image blobs
