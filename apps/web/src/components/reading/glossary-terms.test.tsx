@@ -613,6 +613,19 @@ test("shrinking the terms list strips only the mark whose index is now out of ra
   changes.disconnect();
 });
 
+test("stripping a focused term cancels its pending card even if the term returns", () => {
+  vi.useFakeTimers();
+  const terms = [...fixtureTerms, { term: "Retry", definition: "Try again.", blockId: "glossary-87654321" }];
+  const view = render(<TermFixture terms={terms} />);
+  const retry = screen.getByRole("button", { name: "Retry" });
+  act(() => retry.focus());
+  advance(200);
+  view.rerender(<TermFixture terms={fixtureTerms} />);
+  view.rerender(<TermFixture terms={terms} />);
+  advance(400);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 function EnabledFixture({ enabled }: { enabled: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   useHoverCard({

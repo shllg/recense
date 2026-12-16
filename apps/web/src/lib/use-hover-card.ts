@@ -134,18 +134,23 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
   useLayoutEffect(() => {
     const element = root.current;
     const previous = decorated.current;
-    if (!element || !enabled) {
-      clearMarks(previous);
-      return;
-    }
-    if (previous.mode !== mode) clearMarks(previous);
-    const panel = card.current;
-    let restoringFocus = false;
     const clearOpen = (onlyFor?: HTMLElement) => {
       if (onlyFor && opening.current?.element !== onlyFor) return;
       clearTimeout(opening.current?.timer);
       opening.current = undefined;
     };
+    const clearPreviousMarks = () => {
+      // No focusout listener is attached while setup strips a focused mark.
+      if (opening.current && previous.elements.has(opening.current.element)) clearOpen();
+      clearMarks(previous);
+    };
+    if (!element || !enabled) {
+      clearPreviousMarks();
+      return;
+    }
+    if (previous.mode !== mode) clearPreviousMarks();
+    const panel = card.current;
+    let restoringFocus = false;
     const clearClose = () => {
       clearTimeout(closing.current);
       closing.current = undefined;
@@ -282,7 +287,7 @@ export function useHoverCard({ root, find, selector, mode, enabled }: HoverCardO
       if (expanded) setMarkAttribute(mark, "aria-controls", id);
       else if (mark.hasAttribute("aria-controls")) mark.removeAttribute("aria-controls");
     }
-    clearMarks(previous);
+    clearPreviousMarks();
     decorated.current = { mode, elements };
     if (open && !find(open.element)) close();
     element.addEventListener("pointerover", enter);
