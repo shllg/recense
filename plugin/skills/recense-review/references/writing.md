@@ -480,7 +480,7 @@ For example, a change moves the Save button of a settings form below its fields:
 - `checked`, Ran: "Headless browser at desktop and phone width: no console errors, no failed
   requests."
 - When the phone run logs `TypeError: form is null` from the moved button, the change caused it.
-  Fix it before you publish, or add to `needsYou`:
+  With first-hand intent, fix it before you publish, or add to `needsYou`:
   `{ "kind": "accept", "text": "At phone width, Save logs TypeError: form is null; the form still saves." }`
 - Without a headless browser, `notChecked`: "No browser check: no headless browser ran, so console
   errors and failed requests at desktop and phone width are unknown."
