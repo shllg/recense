@@ -2,13 +2,22 @@
 paths:
   - "apps/web/pdf-frame.*"
   - "apps/web/vite.config.ts"
+  - "apps/web/build/service-worker.ts"
   - "apps/web/src/components/reading/Pdf*"
+  - "apps/web/src/components/reading/DocView.tsx"
+  - "apps/web/src/lib/doc-view.ts"
   - "apps/web/src/pdf-*"
   - "packages/contract/src/frame-pdf.ts"
+  - "packages/contract/src/publish.ts"
+  - "packages/contract/src/manifest.ts"
+  - "packages/core/src/assets.ts"
   - "apps/recense/src/server/http/headers.ts"
   - "apps/recense/src/server/publish/pdf-info.ts"
   - "apps/recense/src/server/publish/media.ts"
+  - "apps/recense/src/server/publish/ingest.ts"
+  - "apps/recense/src/server/publish/render.ts"
   - "apps/recense/src/server/publish/work.ts"
+  - "apps/recense/src/server/routes/reviews.ts"
   - "apps/recense/src/server/import/**"
   - "apps/recense/src/server/media.ts"
   - "apps/recense/src/server/routes/media.ts"
@@ -31,8 +40,10 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
   first 1024 bytes hold `%PDF-`. Publish and import check that; a PDF is never a parented asset.
 - The CLI takes a PDF a Markdown or HTML doc links to only from inside that doc's folder, as it
   takes images; one the writeup links to from inside the repo or published root. Every asset
-  guard applies (real path, Git, published folders, symlinks, secrets). An HTML doc's link with
-  a query is not carried: the bridge refuses queries. Two names for one real file are one PDF.
+  guard applies (real path, Git, published folders, symlinks, secrets). An HTML doc's links are
+  the bridge's: `a` and `area` `href`, SVG `a` `href` or `xlink:href`. Not carried: a link with a
+  query, or any PDF link of an HTML doc with a `<base href>`, which the bridge resolves elsewhere.
+  Two names for one real file are one PDF.
 - The server reads only a title and a page count, with its own bounded reader in the publish
   worker: every byte it scans counts against a work budget, and inflation, sections,
   object-stream reads and depth are capped; any limit ends with `null`s, never a throw. It never
@@ -45,8 +56,9 @@ large parser that has had script-execution flaws (CVE-2024-4367). `content-isola
   doc or resource of the same revision.
 - The viewer is one frame for the open PDF, from `/pdf-frame.html`, `sandbox="allow-scripts"`
   without `allow-same-origin`, built like the Mermaid frame: one classic script with a bundled,
-  pinned pdf.js, its worker and its CMaps, run in the frame (no `Worker`, no WebAssembly, no
-  network). Its CSP is `sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src
+  pinned pdf.js legacy build (its polyfills cover the app's browser floor), its worker and its
+  CMaps, run in the frame (no `Worker`, no WebAssembly, no network). The service worker never
+  precaches that script. Its CSP is `sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src
   'unsafe-inline'; connect-src 'none'; worker-src 'none'; frame-src 'none'`, with
   `X-Frame-Options: SAMEORIGIN` on that path only.
 - The frame takes messages only from its parent, and bytes only as an `ArrayBuffer` within the
