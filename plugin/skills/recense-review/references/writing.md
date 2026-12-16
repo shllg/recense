@@ -319,6 +319,7 @@ A check you propose names its setup and what passing looks like.
 Pick the weakest kind that is true: a test you read but did not run is Read. The writeup shows
 each kind as a label in front of its item.
 Leave out process, such as running the gate, the linter or the type check, or reading the diff.
+The browser check that "Pictures" describes is proof, not process.
 `notChecked` holds only real gaps, each with what could go wrong.
 Neither is ever empty. If you ran nothing, no item is Ran.
 
@@ -456,6 +457,26 @@ Crop to the change.
 Show no secret, such as a password or a token.
 Beyond that, the project's own rules decide what a screenshot or a recording may show; recense adds none.
 If you cannot capture a shot, or the project's rules keep a screen out, skip it and say why under Not checked (`notChecked`).
+
+When you capture a UI change for a review writeup, also record the After build's console errors and
+failed requests at each viewport you capture.
+A failed request is one that gets an error status or no answer.
+Report them as one Ran (`ran`) item in `checked` that names the viewports:
+"Headless browser at desktop and phone width: no console errors, no failed requests."
+When the run finds errors or failed requests, the item names each one with its viewport.
+An error the change caused is a finding: fix it, or name it under Needs you (`needsYou`).
+Without first-hand intent, name it under **Biggest risk** in `whereToLook` instead.
+Without a headless browser, say so under Not checked (`notChecked`), as for screenshots.
+
+For example, a change moves the Save button of a settings form below its fields:
+
+- `checked`, Ran: "Headless browser at desktop and phone width: no console errors, no failed
+  requests."
+- When the phone run logs `TypeError: form is null` from the moved button, the change caused it.
+  Fix it before you publish, or add to `needsYou`:
+  `{ "kind": "accept", "text": "At phone width, Save logs TypeError: form is null; the form still saves." }`
+- Without a headless browser, `notChecked`: "No browser check: no headless browser ran, so console
+  errors and failed requests at desktop and phone width are unknown."
 
 In a review writeup:
 

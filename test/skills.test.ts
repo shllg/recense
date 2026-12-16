@@ -842,6 +842,27 @@ test("the writing reference asks for a captioned recording of a changed flow, wi
   );
 });
 
+test("the writing reference asks a UI review for a browser check under Checked", () => {
+  const reference = read(writingReference);
+  const pictures = reference.split("## Pictures\n")[1]?.split("\n## ")[0]?.replace(/\s+/g, " ");
+  for (const rule of [
+    "also record the After build's console errors and failed requests at each viewport you capture.",
+    "A failed request is one that gets an error status or no answer.",
+    "Report them as one Ran (`ran`) item in `checked` that names the viewports",
+    '"Headless browser at desktop and phone width: no console errors, no failed requests."',
+    "the item names each one with its viewport.",
+    "An error the change caused is a finding: fix it, or name it under Needs you (`needsYou`).",
+    "Without first-hand intent, name it under **Biggest risk** in `whereToLook` instead.",
+    "Without a headless browser, say so under Not checked (`notChecked`), as for screenshots.",
+    "For example, a change moves the Save button of a settings form below its fields:",
+  ]) {
+    expect(pictures).toContain(rule);
+  }
+
+  const checked = reference.split("### Checked and Not checked\n")[1]?.split("\n### ")[0]?.replace(/\s+/g, " ");
+  expect(checked).toContain('The browser check that "Pictures" describes is proof, not process.');
+});
+
 test("the review skill looks up issue titles only on github.com or a host gh stores a credential for", () => {
   const manifest = read("plugin/skills/recense-review/references/manifest.md").replace(/\s+/g, " ");
   const bullet = manifest.split("- `issueRefs` is optional")[1]?.split("- `intentReview`")[0] ?? "";
