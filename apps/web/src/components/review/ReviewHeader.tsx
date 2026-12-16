@@ -3,6 +3,7 @@ import { FileText, GitBranch } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useState } from "react";
 import { plural } from "../../lib/count.ts";
 import { reviewLineTotals } from "../../lib/diff-totals.ts";
+import { docsCount } from "../../lib/doc-view.ts";
 import { usesOpeningCard } from "../../lib/writeup-facts.ts";
 import { LineTotals } from "../diff/LineTotals.tsx";
 import type { DiffCounts } from "../diff/presentation.ts";
@@ -99,6 +100,8 @@ function PhoneHeader({
   const area = reviewArea(revision);
   const breadcrumb = [review.project, area].filter((item): item is string => item != null);
   const total = revision ? reviewLineTotals(revision, counts) : null;
+  const docCount = docsCount(revision);
+  const noCodeChanges = revision && !revision.files.some((file) => file.role === "diff");
   const metaItem = "inline-flex min-w-0 items-center gap-1.25 wrap-anywhere";
   const separator = (
     <span aria-hidden="true" className="text-line-strong">
@@ -226,7 +229,7 @@ function PhoneHeader({
         <RevisionPicker compact review={review} seq={seq} onChange={onRevisionChange} />
       </div>
       {contextRow}
-      {(review.branch || revision?.files.length === 0 || total) && (
+      {(review.branch || noCodeChanges || total) && (
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 font-mono text-13 leading-[1.2] text-fg-3">
           {review.branch && (
             <span className={metaItem}>
@@ -235,10 +238,10 @@ function PhoneHeader({
             </span>
           )}
           <LineTotals counts={total} />
-          {revision?.files.length === 0 && (
+          {noCodeChanges && (
             <span className={metaItem}>
               <Icon icon={FileText} size={13} />
-              {revision.docs.length} {plural(revision.docs.length, "doc")} · no code changes
+              {docCount} {plural(docCount, "doc")} · no code changes
             </span>
           )}
         </div>

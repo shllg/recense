@@ -3,10 +3,12 @@ import {
   type DocView,
   diffImageBlobs,
   docViewOf,
+  isPdfPath,
   isRenderedHtmlDoc,
   isRenderedMarkdownDoc,
   LIMITS,
   needsYouCount,
+  PDF_HEAD_BYTES,
   type PublishRequest,
   type PublishResponseWire,
   wireHtmlLook,
@@ -38,7 +40,7 @@ import { changeWork, insertChangedBlocks } from "./changed.ts";
 import { countDiffFiles } from "./counts.ts";
 import { WorkTimeout, workerExecutor } from "./executor.ts";
 import { abortable, checkPublishSignal, PublishAborted, publishSlots } from "./lifecycle.ts";
-import { checkRecordingSignatures, fileMediaType } from "./media.ts";
+import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "./media.ts";
 import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
 import { renderRevision } from "./render.ts";
@@ -316,6 +318,7 @@ async function computePublish(
     }
     if (!prepared) {
       await checkRecordingSignatures(input.files, ownerHead(deps.blobs, ownerId, deps.signal, 8));
+      await checkPdfSignatures(input.files, ownerHead(deps.blobs, ownerId, deps.signal, PDF_HEAD_BYTES));
       for (const file of input.files) {
         if (file.role !== "doc" || docViewOf(file) !== "source" || !file.newBlob || checkedSources.has(file.newBlob))
           continue;
@@ -341,7 +344,7 @@ async function computePublish(
       { refuseUnlistedMedia: true },
     );
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
-    const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata } = prepared;
+    const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
     const { unrendered, unmatchedQuotes } = prepared;
     const unrenderedPaths = new Set(unrendered);
     const sideTexts = new Map<string, ArrayBuffer>();
@@ -570,6 +573,8 @@ async function computePublish(
           checkPublishSignal(deps.signal);
           const fileId = ids.get(fileKey(file));
           if (!fileId) throw new Error("Missing file id");
+          const pdf =
+            file.role === "asset" && isPdfPath(file.path) && file.newBlob ? pdfMetadata.get(file.newBlob) : undefined;
           const htmlDoc = isRenderedHtmlDoc(file);
           const look = htmlDoc ? (metadata.get(file.path)?.look ?? null) : null;
           const colorScheme = htmlDoc ? (metadata.get(file.path)?.colorScheme ?? null) : null;
@@ -594,7 +599,8 @@ async function computePublish(
             title:
               file.role === "doc"
                 ? ((docViewOf(file) === "source" ? sourceMetadata : metadata).get(file.path)?.title ?? null)
-                : null,
+                : (pdf?.title ?? null),
+            pages: pdf?.pages,
             headings:
               file.role === "doc"
                 ? ((docViewOf(file) === "source" ? sourceMetadata : metadata).get(file.path)?.headings ?? null)

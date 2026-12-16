@@ -1,4 +1,5 @@
-import type { DocHeading, RenderedBlock, RevisionView } from "@recense/contract";
+import type { DocHeading, RenderedBlock } from "@recense/contract";
+import type { ReadingDoc } from "./doc-view.ts";
 
 export type HeadingDoc = {
   path: string;
@@ -6,9 +7,9 @@ export type HeadingDoc = {
   blocks?: readonly Pick<RenderedBlock, "id" | "kind">[];
 };
 export const appElementId = (id: string) => /^(?:block-|thread-|diff-|topic-|doc-|html-doc-).+/.test(id);
-export const docTitle = (doc: RevisionView["docs"][number]) => doc.title || doc.path.split("/").at(-1) || doc.path;
+export const docTitle = (doc: ReadingDoc) => doc.title || doc.path.split("/").at(-1) || doc.path;
 
-export function docFilename(doc: RevisionView["docs"][number], docs: RevisionView["docs"]) {
+export function docFilename(doc: ReadingDoc, docs: ReadingDoc[]) {
   const filename = doc.path.split("/").at(-1);
   const peers = docs.filter(
     (other) =>

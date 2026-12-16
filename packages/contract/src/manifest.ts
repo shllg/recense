@@ -232,7 +232,10 @@ export const WriteupInput = writeupInput.refine((writeup) => {
 }, "writeup exceeds the total UTF-8 byte limit");
 
 export function writeupMarkdown(writeup: WriteupInput): (string | null | undefined)[] {
-  return [...shownWriteupMarkdown(writeup), writeup.review?.reason];
+  const labels = Array.isArray(writeup.glossary)
+    ? writeup.glossary.flatMap((entry) => [entry.term, ...(entry.aliases ?? [])])
+    : [];
+  return [...shownWriteupMarkdown(writeup), ...labels, writeup.review?.reason];
 }
 
 /** True when no shown writeup text has non-whitespace content; the hidden verdict reason counts only toward byte limits. */
@@ -244,7 +247,7 @@ export function needsYouCount(writeup: WriteupInput): number | null {
   return writeup.needsYou === undefined ? null : writeup.needsYou.length;
 }
 
-function shownWriteupMarkdown(writeup: WriteupInput): (string | null | undefined)[] {
+export function shownWriteupMarkdown(writeup: WriteupInput): (string | null | undefined)[] {
   return [
     writeup.overview,
     writeup.tldr,
@@ -258,9 +261,7 @@ function shownWriteupMarkdown(writeup: WriteupInput): (string | null | undefined
     writeup.context,
     writeup.deviations,
     writeup.decisions,
-    ...(Array.isArray(writeup.glossary)
-      ? writeup.glossary.flatMap((entry) => [entry.term, entry.definition, ...(entry.aliases ?? [])])
-      : [writeup.glossary]),
+    ...(Array.isArray(writeup.glossary) ? writeup.glossary.map((entry) => entry.definition) : [writeup.glossary]),
     ...Object.values(writeup.topics).flatMap((topic) => [topic.why, topic.example, topic.body]),
   ];
 }
@@ -309,6 +310,17 @@ export const MEDIA_EXTENSIONS = new Set([...IMAGE_EXTENSIONS, ...VIDEO_EXTENSION
 
 export function mediaExtension(path: string): string {
   return path.split(".").at(-1)?.toLowerCase() ?? "";
+}
+
+export const RESOURCES_FEATURE = "pdf-resources";
+export const PDF_HEAD_BYTES = 1024;
+
+export function isPdfPath(path: string): boolean {
+  return path.toLowerCase().endsWith(".pdf");
+}
+
+export function pdfSignatureError(head: Uint8Array): string | undefined {
+  if (!String.fromCharCode(...head.subarray(0, PDF_HEAD_BYTES)).includes("%PDF-")) return "resource is not a PDF";
 }
 
 export function isBareRecordingPath(path: string): boolean {
@@ -374,6 +386,10 @@ export const PublishManifest = z
           }),
       )
       .max(LIMITS.filesPerRevision),
+    resources: z
+      .array(z.object({ path: FilePath, source: source.refine(isPdfPath, "source must be a PDF").optional() }))
+      .max(LIMITS.resourcesPerRevision)
+      .optional(),
     media: z
       .array(z.object({ path: FilePath, source: source.optional() }))
       .max(LIMITS.mediaPerRevision)
@@ -452,6 +468,16 @@ export const PublishManifest = z
       if (mediaPaths.has(item.path)) issue("duplicate media path");
       mediaPaths.add(item.path);
       if (docPaths.has(item.path)) issue("media path is already a doc");
+    }
+    const resources = new Set<string>();
+    for (const [index, item] of (manifest.resources ?? []).entries()) {
+      const issue = (message: string) => ctx.addIssue({ code: "custom", path: ["resources", index, "path"], message });
+      if (!isPdfPath(item.path)) issue("resource must be a PDF");
+      if (item.path.split("/").some((part) => part.startsWith("."))) issue("resource path must not be hidden");
+      if (item.path.includes(":")) issue("resource path must not contain a colon");
+      if (docPaths.has(item.path) || mediaPaths.has(item.path)) issue("resource path is already a doc or media");
+      if (resources.has(item.path)) issue("duplicate resource path");
+      resources.add(item.path);
     }
     for (const slug of Object.keys(manifest.writeup.topics)) {
       if (!topics.has(slug)) {

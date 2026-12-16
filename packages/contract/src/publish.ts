@@ -6,6 +6,7 @@ import { LIMITS } from "./limits.ts";
 import { PublishMeta } from "./links.ts";
 import {
   hasMediaExtension,
+  isPdfPath,
   MEDIA_EXTENSIONS,
   mediaExtension,
   PublishManifest,
@@ -114,6 +115,8 @@ export const PublishRequest = z
     );
     if (keys.size !== request.files.length) issue("duplicate file path in namespace");
     const htmlAssets = new Set(request.files.filter(isRenderedHtmlDoc).flatMap((file) => file.assets ?? []));
+    const docPaths = new Set(request.files.filter((file) => file.role === "doc").map((file) => file.path));
+    let resourceCount = 0;
     let mediaCount = 0;
     for (const file of request.files) {
       if (file.image) {
@@ -144,12 +147,12 @@ export const PublishRequest = z
         }
       } else if (file.assets !== undefined) issue("only rendered docs list assets");
       if (file.role === "asset" && file.parent === undefined) {
-        // A parentless asset is writeup media.
-        if (request.files.some((doc) => doc.role === "doc" && doc.path === file.path))
-          issue("media path is already a doc");
-        mediaCount++;
-        if (!hasMediaExtension(file.path) || file.path.split("/").some((part) => part.startsWith(".")))
-          issue("media must be a visible image or recording (MP4 or WebM)");
+        const pdf = isPdfPath(file.path);
+        if (docPaths.has(file.path)) issue("media path is already a doc");
+        if (pdf) resourceCount++;
+        else mediaCount++;
+        if ((!pdf && !hasMediaExtension(file.path)) || file.path.split("/").some((part) => part.startsWith(".")))
+          issue("media must be a visible image, recording (MP4 or WebM), or PDF");
         if (file.path.includes(":")) issue("media path must not contain a colon");
         if (file.topic !== undefined || file.assets !== undefined || file.notes !== undefined)
           issue("media has no topic, assets or notes");
@@ -180,6 +183,7 @@ export const PublishRequest = z
         issue("only flagged diff files carry side hashes");
       if (file.flag !== null && (file.oldBlob !== null || file.newBlob !== null)) issue("flagged files have no blobs");
     }
+    if (resourceCount > LIMITS.resourcesPerRevision) issue("too many resources");
     if (mediaCount > LIMITS.mediaPerRevision) issue("too many media files");
     for (const slug of Object.keys(request.writeup.topics))
       if (!topics.has(slug)) issue("writeup topic is not declared");

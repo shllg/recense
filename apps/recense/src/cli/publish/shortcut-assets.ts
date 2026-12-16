@@ -83,6 +83,8 @@ export class ShortcutAssets {
     folders: readonly PublishedFolder[],
     format: AssetFormat = "html",
     imageReferences: readonly string[] = [],
+    takeResource?: (href: string) => boolean,
+    skipBaseLink?: (href: string) => boolean,
   ) {
     const entry: DocAssets = {
       format,
@@ -102,6 +104,8 @@ export class ShortcutAssets {
       format,
       imageReferences,
       this.walkedSecretPaths,
+      takeResource,
+      skipBaseLink,
     )) {
       // The shortcut reports these skips once, using their walked paths.
       if (this.excludedAssets.has(candidate.file)) continue;

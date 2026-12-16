@@ -411,6 +411,20 @@ export const RevisionView = z
     links: PublishLinks.optional(),
     issueRefs: IssueRefs.optional(),
     repoUrl: RepoUrl.nullable().optional(),
+    // Older clients also construct views in memory. Parsing an omitted field supplies the default.
+    resources: z
+      .array(
+        z.object({
+          path: FilePath,
+          title: DocTitle.nullable(),
+          bytes: z.int().min(0).max(LIMITS.assetBytes),
+          pages: z.int().min(1).max(100000).nullable(),
+          url: z.string().regex(/^\/api\/v1\/media\/[0-9a-f]{64}$/),
+        }),
+      )
+      .max(LIMITS.resourcesPerRevision)
+      .default([])
+      .optional(),
     docs: z
       .array(
         z.discriminatedUnion("kind", [

@@ -51,6 +51,7 @@ import {
 import { executeLinkWork, type LinkResult, type LinkWork } from "../links/work.ts";
 import { type ImageSize, imageSize } from "./image-size.ts";
 import { matchNoteQuotes, type QuoteMatch } from "./note-quotes.ts";
+import { pdfInfo } from "./pdf-info.ts";
 import { docChangePrefix, storedSourceParts } from "./source-parts.ts";
 import { renderSourceWork, type SourceResult, type SourceWork } from "./source-work.ts";
 
@@ -69,6 +70,7 @@ export type ChangeDoc = {
   sourceHashes?: ArrayBuffer;
   divergentSource?: boolean;
 };
+
 export type Work =
   | LinkWork
   | { kind: "diff-counts"; old: ArrayBuffer | null; next: ArrayBuffer | null }
@@ -80,6 +82,7 @@ export type Work =
       reveal: DownloadDiffReveal[];
     }
   | SourceWork
+  | { kind: "pdf-info"; bytes: ArrayBuffer }
   | { kind: "doc-images"; bytes: ArrayBuffer }
   | { kind: "image-sizes"; heads: [string, ArrayBuffer][] }
   | {
@@ -161,7 +164,8 @@ export type WorkResult =
   | LinkResult
   | { kind: "diff-counts"; counts: { additions: number; deletions: number } | null }
   | { kind: "diff-hunks"; hunks: DownloadDiffHunk[] | null | "too-long" }
-  | { kind: "doc-images"; references: string[]; capped: boolean }
+  | ({ kind: "pdf-info" } & ReturnType<typeof pdfInfo>)
+  | { kind: "doc-images"; references: string[]; pdfLinks?: string[]; capped: boolean }
   | { kind: "image-sizes"; sizes: [string, ImageSize][] }
   | ({ kind: "doc-metadata" } & DocMetadata)
   | { kind: "note-quotes"; count: number; matches: Map<string, QuoteMatch> }
@@ -296,6 +300,7 @@ export const executeWork: Executor = async (work) => {
       }),
     };
   if (work.kind === "source") return renderSourceWork(work, packIds);
+  if (work.kind === "pdf-info") return { kind: "pdf-info", ...pdfInfo(new Uint8Array(work.bytes)) };
   if (work.kind === "doc-images") return { kind: "doc-images", ...markdownImageReferences(decode(work.bytes)) };
   if (work.kind === "image-sizes") return { kind: "image-sizes", sizes: [...readImageSizes(work.heads)] };
   if (work.kind === "doc-metadata") {

@@ -1,0 +1,297 @@
+import { mkdir, symlink, truncate, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { LIMITS, PublishManifest, RESOURCES_FEATURE } from "@recense/contract";
+import { expect, test } from "vitest";
+import { executeWork } from "../../server/publish/work.ts";
+import { classicPdf } from "../../test/pdf.ts";
+import { directFixture } from "../direct-test-support.ts";
+import { publishForDestination } from "./destination.ts";
+import { publishContext, resolvePublish } from "./resolve.ts";
+import { shortcutManifest } from "./shortcut.ts";
+
+async function setup() {
+  const f = await directFixture();
+  const context = await publishContext(f.source, f.stateDir);
+  const warnings: string[] = [];
+  const manifest = PublishManifest.parse({
+    version: 1,
+    title: "Synthetic",
+    topics: [],
+    files: [],
+    writeup: { overview: "", tldr: "", decisions: null, topics: {} },
+  });
+  const publish = (input = manifest, options = {}) =>
+    resolvePublish(
+      input,
+      { key: "synthetic", ...options },
+      f.stateDir,
+      f.configDir,
+      "instance",
+      f.source,
+      (s) => warnings.push(s),
+      context,
+      [f.source],
+      executeWork,
+    );
+  const shortcut = (paths: string[]) =>
+    shortcutManifest({ paths }, f.stateDir, f.configDir, f.source, context, [f.source]);
+  return { ...f, manifest, publish, shortcut, warnings };
+}
+
+test("collects declared PDFs and doc aliases, and negotiates shared blobs with older servers", async () => {
+  const f = await setup();
+  const pdf = classicPdf();
+  await writeFile(join(f.source, "draft.pdf"), pdf);
+  await writeFile(join(f.source, "other.pdf"), classicPdf({ count: 8 }));
+  const result = await f.publish({
+    ...f.manifest,
+    resources: [{ path: "spec.PDF", source: "draft.pdf" }],
+    writeup: { ...f.manifest.writeup, overview: "[Spec](spec.PDF) [Other](other.pdf)" },
+    files: [{ path: "other.pdf", role: "doc" }],
+  });
+  expect(result.request.files.map((f) => [f.role, f.path, f.parent])).toEqual([
+    ["asset", "spec.PDF", undefined],
+    ["asset", "other.pdf", undefined],
+  ]);
+  const warnings: string[] = [];
+  const current = publishForDestination(result.request, result.blobs, [RESOURCES_FEATURE]);
+  expect(current.blobs.size).toBe(2);
+  const first = result.request.files[0];
+  if (!first) throw new Error("Missing resource");
+  const shared = { ...first, path: "picture.png" };
+  const old = publishForDestination(
+    { ...result.request, files: [...result.request.files, shared] },
+    result.blobs,
+    [],
+    (line) => warnings.push(line),
+  );
+  expect(warnings).toEqual(["2 PDFs left out: the recense server needs an update\n"]);
+  publishForDestination({ ...result.request, files: [first] }, result.blobs, [], (line) => warnings.push(line));
+  expect(warnings.at(-1)).toBe("1 PDF left out: the recense server needs an update\n");
+  expect(old.request.files).toEqual([shared]);
+  expect([...old.blobs.keys()]).toEqual([shared.newBlob]);
+});
+test("collects parsed relative links from the writeup, Markdown and HTML", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "docs"));
+  for (const name of [
+    "docs/md spec.pdf",
+    "docs/html.pdf",
+    "docs/linked.pdf",
+    "writeup.pdf",
+    "docs/image.pdf",
+    "docs/code.pdf",
+    "outside.pdf",
+  ])
+    await writeFile(join(f.source, name), classicPdf());
+  await writeFile(
+    join(f.source, "docs/plan.md"),
+    "[spec][ref]\n\n[ref]: md%20spec.pdf?v=2#one\n\n![skip](image.pdf)\n\n`[skip](code.pdf)` [outside](../outside.pdf) [alias](alias.pdf) [shared](shared.pdf)",
+  );
+  for (const name of ["alias.pdf", "shared.pdf"])
+    await symlink(join(f.source, "outside.pdf"), join(f.source, "docs", name));
+  await writeFile(
+    join(f.source, "docs/plan.html"),
+    '<a href="html.pdf?v=2">spec</a><link href="html.pdf?v=2"><link href="linked.pdf#part?x"><a href="../outside.pdf">outside</a>',
+  );
+  const result = await f.publish({
+    ...f.manifest,
+    files: [
+      { path: "docs/plan.md", role: "doc" },
+      { path: "docs/plan.html", role: "doc" },
+    ],
+    writeup: {
+      ...f.manifest.writeup,
+      overview: "[spec](writeup.pdf?v=2) [again](writeup.pdf#x) [shared](docs/shared.pdf)",
+    },
+  });
+  expect(
+    result.request.files
+      .filter((f) => f.role === "asset")
+      .map((f) => f.path)
+      .sort(),
+  ).toEqual(["docs/linked.pdf", "docs/md spec.pdf", "docs/shared.pdf", "writeup.pdf"]);
+  expect(f.warnings.filter((line) => line.includes("html.pdf"))).toEqual([
+    "recense: skipped html.pdf?v=2: an HTML link to a PDF cannot carry a query\n",
+  ]);
+  expect(f.warnings.filter((line) => line.includes("outside.pdf"))).toEqual([
+    "recense: skipped ../outside.pdf: target leaves the linking folder\n",
+  ]);
+  for (const name of ["alias.pdf", "shared.pdf"])
+    expect(f.warnings.some((line) => line.includes(name) && line.includes("leaves the linking folder"))).toBe(true);
+  expect(result.request.files.filter((f) => f.role === "doc").every((d) => !d.assets?.length)).toBe(true);
+
+  await writeFile(join(f.source, "docs/plan.md"), "[spec](html.pdf?v=2)");
+  const markdown = await f.publish({ ...f.manifest, files: [{ path: "docs/plan.md", role: "doc" }] });
+  expect(markdown.request.files.filter((file) => file.role === "asset").map((file) => file.path)).toEqual([
+    "docs/html.pdf",
+  ]);
+});
+test("HTML area and SVG links carry their PDFs", async () => {
+  const f = await setup();
+  for (const name of ["map.pdf", "svg.pdf", "drawing.pdf"]) await writeFile(join(f.source, name), classicPdf());
+  await writeFile(
+    join(f.source, "plan.html"),
+    '<map><area href="map.pdf#detail"></map><svg><a href="svg.pdf"/><a xlink:href="drawing.pdf"/></svg>',
+  );
+  const result = await f.publish({ ...f.manifest, files: [{ path: "plan.html", role: "doc" }] });
+  expect(
+    result.request.files
+      .filter((file) => file.role === "asset")
+      .map((file) => file.path)
+      .sort(),
+  ).toEqual(["drawing.pdf", "map.pdf", "svg.pdf"]);
+  expect(f.warnings).toEqual([]);
+});
+
+test("a base URL skips anchor PDFs and warns once per distinct PDF href on each publish", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "specs"));
+  for (const name of ["guide.pdf", "specs/guide.pdf"]) await writeFile(join(f.source, name), classicPdf());
+  await writeFile(
+    join(f.source, "plan.html"),
+    '<a href="guide.pdf"></a><area href="guide.pdf"><a href="page.html#guide.pdf"></a><base href="specs/">' +
+      '<svg><a xlink:href="guide.pdf?draft#p1"/><a href="guide.pdf#p2"/></svg>',
+  );
+  const { manifest, ...options } = await f.shortcut(["plan.html"]);
+  for (const publishOptions of [{}, options]) {
+    const result = await f.publish(manifest, publishOptions);
+    expect(result.request.files.map((file) => file.role)).toEqual(["doc"]);
+    expect(f.warnings.splice(0)).toEqual([
+      "recense: skipped guide.pdf: the HTML doc sets a base URL\n",
+      "recense: skipped guide.pdf?draft#p1: the HTML doc sets a base URL\n",
+      "recense: skipped guide.pdf#p2: the HTML doc sets a base URL\n",
+    ]);
+  }
+});
+
+test("a base URL skips only relative PDF links, including encoded extensions and asset tags", async () => {
+  const f = await setup();
+  for (const name of ["guide.pdf", "linked.pdf"]) await writeFile(join(f.source, name), classicPdf());
+  await writeFile(
+    join(f.source, "plan.html"),
+    `<base href="specs/"><a href="https://x.test/a.pdf"></a><a href="/a.pdf"></a>
+     <a href="guide%2epdf"></a><a href="invalid%zz%2epdf"></a><link href="linked.pdf">`,
+  );
+  const { manifest, ...options } = await f.shortcut(["plan.html"]);
+  for (const publishOptions of [{}, options]) {
+    const result = await f.publish(manifest, publishOptions);
+    expect(result.request.files.map((file) => file.path)).toEqual(["plan.html"]);
+    expect(f.warnings.splice(0)).toEqual([
+      "recense: skipped guide%2epdf: the HTML doc sets a base URL\n",
+      "recense: skipped linked.pdf: the HTML doc sets a base URL\n",
+    ]);
+  }
+});
+
+test("ten repeated invalid PDF links and folder escapes produce one warning each", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "docs"));
+  await writeFile(
+    join(f.source, "docs/plan.html"),
+    '<a href="bad%zz.pdf"></a><a href="../outside.pdf"></a>'.repeat(10),
+  );
+  const result = await f.publish({ ...f.manifest, files: [{ path: "docs/plan.html", role: "doc" }] });
+  expect(result.request.files.map((file) => file.role)).toEqual(["doc"]);
+  expect(f.warnings).toEqual([
+    "recense: skipped bad%zz.pdf: not a local visible PDF\n",
+    "recense: skipped ../outside.pdf: target leaves the linking folder\n",
+  ]);
+});
+
+test("skips missing links and links leaving the allowed root", async () => {
+  const f = await setup();
+  await writeFile(join(f.dir, "outside.pdf"), classicPdf());
+  await symlink(join(f.dir, "outside.pdf"), join(f.source, "alias.pdf"));
+  await mkdir(join(f.source, "node_modules"));
+  await writeFile(join(f.source, "node_modules/dep.pdf"), classicPdf());
+  const result = await f.publish({
+    ...f.manifest,
+    writeup: { ...f.manifest.writeup, overview: "[1](missing.pdf) [2](alias.pdf) [3](node_modules/dep.pdf)" },
+  });
+  expect(result.request.files).toEqual([]);
+  expect(f.warnings).toHaveLength(3);
+});
+test("a folder includes PDFs, skips oversized files, and a named PDF stays refused", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "folder"));
+  await writeFile(join(f.source, "folder/spec.pdf"), classicPdf());
+  await writeFile(join(f.source, "folder/large.pdf"), "");
+  await truncate(join(f.source, "folder/large.pdf"), LIMITS.assetBytes + 1);
+  await expect(f.shortcut(["folder"])).rejects.toThrow("no text docs to publish");
+  await writeFile(join(f.source, "folder/plan.md"), "# Plan");
+  const { manifest, ...options } = await f.shortcut(["folder"]);
+  expect(options.skipped).toContainEqual(
+    expect.objectContaining({ path: "large.pdf", reason: "over the 25 MiB limit" }),
+  );
+  expect((await f.publish(manifest, options)).request.files.map((f) => [f.role, f.path])).toEqual([
+    ["doc", "plan.md"],
+    ["asset", "spec.pdf"],
+  ]);
+  await expect(f.shortcut(["folder/spec.pdf"])).rejects.toThrow("named PDF");
+  await expect(f.publish({ ...f.manifest, resources: [{ path: "folder/large.pdf" }] })).rejects.toThrow(
+    /resources\.0: folder\/large\.pdf.*25 MiB/,
+  );
+  await expect(
+    f.publish({ ...f.manifest, writeup: { ...f.manifest.writeup, overview: "[PDF](folder/large.pdf)" } }),
+  ).rejects.toThrow(/large\.pdf.*25 MiB/);
+});
+
+test.each(["spec-v2.pdf", "other.pdf"])(
+  "resolves a declared resource and a link through a symlink to %s",
+  async (target) => {
+    const f = await setup();
+    const folder = join(f.source, "docs");
+    await mkdir(folder);
+    for (const name of ["spec-v2.pdf", "other.pdf"]) await writeFile(join(folder, name), classicPdf());
+    await symlink(target, join(folder, "spec.pdf"));
+    await writeFile(join(folder, "plan.md"), "[Spec](spec.pdf)");
+    const result = f.publish({
+      ...f.manifest,
+      resources: [{ path: "docs/spec.pdf", source: "docs/spec-v2.pdf" }],
+      files: [{ path: "docs/plan.md", role: "doc" }],
+    });
+    if (target === "spec-v2.pdf") {
+      const { request } = await result;
+      expect(request.files.filter((file) => file.role === "asset").map((file) => file.path)).toEqual(["docs/spec.pdf"]);
+      expect(f.warnings).toEqual([]);
+    } else {
+      await expect(result).rejects.toThrow(
+        `conflicting PDF sources for docs/spec.pdf: ${join(folder, "spec-v2.pdf")} and ${join(folder, "spec.pdf")}`,
+      );
+    }
+  },
+);
+
+test("two docs mapping different PDF sources to one review path refuse the publish", async () => {
+  const f = await setup();
+  for (const dir of ["first", "second"]) {
+    await mkdir(join(f.source, dir));
+    await writeFile(join(f.source, dir, "plan.md"), "[Spec](spec.pdf)");
+    await writeFile(join(f.source, dir, "spec.pdf"), classicPdf());
+  }
+  await expect(
+    f.publish({
+      ...f.manifest,
+      files: [
+        { path: "docs/a.md", role: "doc", source: "first/plan.md" },
+        { path: "docs/b.md", role: "doc", source: "second/plan.md" },
+      ],
+    }),
+  ).rejects.toThrow(/docs\/spec.pdf: .*first\/spec.pdf and .*second\/spec.pdf/);
+});
+
+test("only glossary definitions contribute PDF links", async () => {
+  const f = await setup();
+  for (const name of ["term.pdf", "alias.pdf", "definition.pdf"]) await writeFile(join(f.source, name), classicPdf());
+  const result = await f.publish({
+    ...f.manifest,
+    writeup: {
+      ...f.manifest.writeup,
+      glossary: [
+        { term: "[Term](term.pdf)", aliases: ["[Alias](alias.pdf)"], definition: "[Definition](definition.pdf)" },
+      ],
+    },
+  });
+  expect(result.request.files.map((file) => file.path)).toEqual(["definition.pdf"]);
+});

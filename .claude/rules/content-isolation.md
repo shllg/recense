@@ -8,7 +8,7 @@ paths:
   - "packages/core/src/render/**"
   - "apps/web/src/**"
   - "apps/web/public/**"
-  - "apps/web/mermaid-frame.*"
+  - "apps/web/*-frame.*"
   - "apps/recense/build-bridge.ts"
   - "apps/recense/src/server/content/**"
   - "apps/recense/src/server/http/headers.ts"
@@ -17,7 +17,7 @@ paths:
 # Content isolation
 
 Writeups, docs, glossary entries, diffs and comment bodies are written by an agent, come from a
-repo under review or are pasted in from elsewhere. Treat every byte as hostile. A script that runs
+repo under review or are pasted in. Treat every byte as hostile. A script that runs
 with the reviewer's session can send instructions to the waiting agent in the reviewer's name.
 
 - Markdown renders on the server only: remark-parse → remark-gfm → remark-rehype →
@@ -88,7 +88,8 @@ with the reviewer's session can send instructions to the waiting agent in the re
   alone; `connect-src 'none'` keeps the bridge off the network.
 - Look `recense` injects recense's `pub-frame.css`: no `</`, `\` or non-`data:` URL.
 - Mermaid frame: `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src
-  data:`, plus `X-Frame-Options: SAMEORIGIN` on that path only, so the app page can frame it.
+  data:`, plus `X-Frame-Options: SAMEORIGIN` on that path only. PDF frame:
+  `pdf-resources.md`.
 - Never weaken the app CSP, `X-Frame-Options: DENY`, the content path's CSP or the frame
   sandbox. Any change to headers, sandbox attributes, the bridge, the pub style or the sanitize
   schema needs `recense-security-reviewer`.

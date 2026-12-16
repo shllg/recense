@@ -6,8 +6,10 @@ import { CliError } from "../error.ts";
 import { escapeReference } from "../escape.ts";
 
 export class OversizedFile extends CliError {
-  constructor() {
+  readonly size?: number;
+  constructor(size?: number) {
     super("file exceeds its size limit");
+    this.size = size;
   }
 }
 export class NotRegularFile extends CliError {
@@ -93,13 +95,13 @@ export async function readRegular(
   if (root && !(await leadingFolders(root, file))) throw new CliError("source is behind a symlink or non-folder");
   const info = await fs.lstat(file);
   if (!info.isFile()) throw new NotRegularFile();
-  if (info.size > limit) throw new OversizedFile();
+  if (info.size > limit) throw new OversizedFile(info.size);
   const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.dev !== info.dev || stat.ino !== info.ino)
       throw new CliError("file changed while reading");
-    if (stat.size > limit) throw new OversizedFile();
+    if (stat.size > limit) throw new OversizedFile(stat.size);
     // On Linux check the opened descriptor, including directory symlink swaps, before reading.
     const actual = await fs.realpath(file);
     await check?.(stat, actual);

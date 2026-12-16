@@ -1,7 +1,7 @@
 import type { ReviewView, RevisionView } from "@recense/contract";
 import type { MouseEvent } from "react";
 import { validateReviewSearch } from "../router.tsx";
-import { docView, findDoc } from "./doc-view.ts";
+import { docView, findDoc, readingDocs } from "./doc-view.ts";
 import type { ReviewCodeFocus } from "./use-code-focus.ts";
 import type { ReadingNavigation } from "./use-reading-intent.ts";
 import type { ReadingTarget } from "./use-reading-target.ts";
@@ -45,7 +45,7 @@ export function followReadingLink(
   event.preventDefault();
   const destination = {
     ...next,
-    view: docView(findDoc(revision?.docs ?? [], next.doc, next.view), next.view ?? search.view),
+    view: docView(findDoc(revision ? readingDocs(revision) : [], next.doc, next.view), next.view ?? search.view),
     rev: next.tab === "docs" ? seq : (next.rev ?? search.rev),
   };
   if (modified) {

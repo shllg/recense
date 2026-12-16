@@ -6,8 +6,10 @@ import {
   importPublishInput,
   importRowCount,
   indexImportBundle,
+  isPdfPath,
   LIMITS,
   needsYouCount,
+  PDF_HEAD_BYTES,
   PublishRequest,
   writeupIsEmpty,
 } from "@recense/contract";
@@ -23,7 +25,7 @@ import { countDiffFiles, createDiffCountBudget } from "../publish/counts.ts";
 import { workerExecutor } from "../publish/executor.ts";
 import { IMAGE_HEAD_BYTES } from "../publish/image-size.ts";
 import { abortable } from "../publish/lifecycle.ts";
-import { checkRecordingSignatures, fileMediaType } from "../publish/media.ts";
+import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "../publish/media.ts";
 import { memoizedHeads, ownerHead } from "../publish/media-head.ts";
 import { resolveNoteRanges } from "../publish/notes.ts";
 import { renderRevision } from "../publish/render.ts";
@@ -129,7 +131,7 @@ export async function prepareImport(
     string,
     Pick<
       Awaited<ReturnType<typeof renderRevision>>,
-      "sourceBlob" | "renderedBlob" | "docBlobs" | "metadata" | "sourceBlobs" | "sourceMetadata"
+      "sourceBlob" | "renderedBlob" | "docBlobs" | "metadata" | "sourceBlobs" | "sourceMetadata" | "pdfMetadata"
     >
   >();
   const empty = new Map<string, boolean>();
@@ -233,11 +235,12 @@ export async function prepareImport(
         }
       }
       await checkRecordingSignatures(input.files, ownerHead(deps.blobs, ownerId, signal, 8));
+      await checkPdfSignatures(input.files, ownerHead(deps.blobs, ownerId, signal, PDF_HEAD_BYTES));
       await resolveNoteRanges(input.files, read, execute);
       revisionsToCount.push({ id: revision.id, files: input.files });
       // Keep only this revision's and its predecessor's writeup heads; doc heads are not retained.
       const media = input.files
-        .filter((f) => f.role === "asset" && f.parent === undefined && f.newBlob)
+        .filter((f) => f.role === "asset" && f.parent === undefined && !isPdfPath(f.path) && f.newBlob)
         .map((f) => f.newBlob as string);
       heads.keep([...media, ...previousMedia]);
       previousMedia = media;
@@ -280,6 +283,7 @@ export async function prepareImport(
         sourceBlob: result.sourceBlob,
         renderedBlob: result.renderedBlob,
         docBlobs: result.docBlobs,
+        pdfMetadata: result.pdfMetadata,
         metadata: result.metadata,
         sourceBlobs: result.sourceBlobs,
         sourceMetadata: result.sourceMetadata,

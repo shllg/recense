@@ -7,6 +7,7 @@ export function openingView(revision: RevisionView): { tab: "writeup" | "diff" |
   if (!revision.writeupEmpty) return { tab: "writeup" };
   const first = revision.docs[0];
   if (first) return { tab: "docs", doc: first.path };
+  if (revision.resources?.length) return { tab: "docs" };
   if (revision.files.some((file) => file.role === "diff")) return { tab: "diff" };
   return { tab: "writeup" };
 }

@@ -417,3 +417,26 @@ test("the wire spells the recense look `emend`, so 0.17 readers still accept it 
   expect(contract.HtmlLookValue.parse(row.look)).toBe("recense");
   expect(contract.HtmlLookValue.parse("recense")).toBe("recense");
 });
+
+test("an older revision without resources parses with an empty resource list", () => {
+  const revision = {
+    seq: 1,
+    base: null,
+    head: null,
+    main: null,
+    writeupEmpty: true,
+    topics: [],
+    files: [],
+    writeup: { sections: [] },
+    docs: [],
+    threads: [],
+    changedBlocks: [],
+  };
+  expect(contract.RevisionView.parse(revision).resources).toEqual([]);
+  const resource = { path: "file.pdf", title: null, pages: 1, bytes: 1024, url: `/api/v1/media/${"a".repeat(64)}` };
+  expect(contract.RevisionView.parse({ ...revision, resources: [resource] }).resources).toEqual([resource]);
+  for (const patch of [{ pages: 0 }, { pages: 100001 }, { bytes: -1 }, { url: "/arbitrary" }])
+    expect(contract.RevisionView.safeParse({ ...revision, resources: [{ ...resource, ...patch }] }).success).toBe(
+      false,
+    );
+});

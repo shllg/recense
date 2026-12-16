@@ -194,7 +194,7 @@ source, including Markdown and HTML, in the path shortcut only. It cannot combin
 without NUL and at most 1 MiB; explicitly named binary files are refused. A folder walk skips names
 that look like secrets (Markdown and HTML files publish whatever their name), folders named exactly
 `secret`, `secrets`, `credential` or `credentials` in any case below the folder argument, binary
-files, files that are too large or unreadable, and files shown as source that hold a private key
+files other than PDFs, files that are too large or unreadable, and files shown as source that hold a private key
 (walked Markdown and HTML that render are not scanned). Below a folder argument, a doc asset
 inside such a folder or holding a private key is not uploaded either. A file or folder named
 explicitly is published as named, so never name a credential file or a secrets folder explicitly.
@@ -203,7 +203,18 @@ after 20 (`SHORTCUT_LIMITS.warnings`), followed by a count of additional skips. 
 CSS and JavaScript files in a folder also appear as source docs, even when an HTML doc
 uses them as assets.
 
-You can name several files or a folder. A folder bundles its visible text files with the
+A review can carry up to 50 PDFs of up to 25 MiB each. List a PDF in the manifest with
+`"resources": [{ "path": "spec.pdf" }]`, or link to it with `[Read the spec](spec.pdf)`.
+For writeup links, keep the PDF inside the repository or published root and use a path from that root.
+For Markdown and HTML links, keep it inside the linking document's folder and use a path from there.
+Publishing folders includes their PDFs and requires at least one text document among the inputs.
+In the Docs tab, open a PDF under
+**Resources** to read it in the built-in viewer. Pages fit the pane width when you open the PDF.
+Use the − and + buttons to zoom, or select the percentage between them to fit the width again.
+You can also pinch with two fingers or zoom with Ctrl and the scroll wheel. On the keyboard,
+use Ctrl (Command on Mac) with + or − to zoom and with 0 to fit the width.
+
+You can name several files or a folder. A folder bundles its visible text files and PDFs with the
 images and assets its documents reference; dotfiles, `.git/` and `node_modules/` are skipped. Symlinks
 leaving the folder are refused. Markdown docs show local PNG, JPEG, GIF, WebP and AVIF images
 referenced relative to the doc, such as `![Alt](shots/before.png)`. Remote image URLs do not show.

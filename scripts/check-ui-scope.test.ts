@@ -27,7 +27,8 @@ test("server, data access, navigation and content boundaries stay out of scope",
   const paths = [
     "AGENTS.md", "apps/web/src/api/list.ts", "apps/web/src/lib/store.ts",
     "apps/web/src/test/helpers.ts", "apps/web/src/main.tsx", "apps/web/src/router.tsx",
-    ...["BlockView.tsx", "HtmlDocFrame.tsx", "HtmlDiagramRenderer.tsx", "MermaidBlock.tsx"]
+    "apps/web/pdf-frame.ts", "apps/web/pdf-frame.html",
+    ...["PdfFrame.tsx", "PdfFrame.test.tsx", "BlockView.tsx", "HtmlDocFrame.tsx", "HtmlDiagramRenderer.tsx", "MermaidBlock.tsx"]
       .map((name) => `apps/web/src/components/reading/${name}`),
     ...["SW.js", "sw-worker.js", "Mermaid.css", "HTML-Bridge.ts", "html-doc.ts",
       "Sanitize.ts", "frame-build.ts"].map((name) => `apps/web/public/${name}`),
@@ -38,6 +39,7 @@ test("server, data access, navigation and content boundaries stay out of scope",
 test("content validation, frames and their tests are outside the finisher scope", () => {
   const paths = [
     "App.test.tsx", "diff-boundary.test.ts", "lifecycle-ui.test.tsx", "main.test.tsx",
+    "pdf-frame.test.ts", "pdf-annotations.test.ts",
     "reading-navigation.test.tsx", "reading-position.test.tsx", "reading.test.tsx",
     "source.test.tsx", "routes/review.tsx", "routes/theme-sample.test.tsx",
     ...["comment-lines.test.tsx", "parse-client.test.ts", "parse-client.ts", "parse.worker.ts",
@@ -55,6 +57,14 @@ test("content validation, frames and their tests are outside the finisher scope"
     "components/review/ReviewReadingPane.tsx", "components/review/ReviewSendBar.tsx",
     "components/threads/threads.test.tsx",
   ].map((file) => `apps/web/src/${file}`);
+  assert.deepEqual(outsideScope(paths), paths.sort());
+});
+
+test("PDF names in presentation, public assets and UI tests stay out of scope", () => {
+  const paths = [
+    "apps/web/src/components/reading/PdfViewer.tsx", "apps/web/src/components/reading/PDFFrame.tsx",
+    "apps/web/public/pdf-links.ts", "apps/web/src/pdf-viewer.test.ts",
+  ];
   assert.deepEqual(outsideScope(paths), paths.sort());
 });
 

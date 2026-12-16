@@ -115,6 +115,7 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     renderedBytesPerRevision: 268435456,
     filesPerRevision: 10000,
     mediaPerRevision: 50,
+    resourcesPerRevision: 50,
     agentNotesPerFile: 8,
     agentNotesPerRevision: 64,
     pathChars: 4096,

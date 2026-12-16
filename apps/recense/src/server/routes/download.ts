@@ -28,7 +28,7 @@ import {
   routeDownloadThreads,
   themeDownloadLook,
 } from "@recense/core";
-import { and, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
 import { isPublishRevision } from "../../db/repo/items.ts";
@@ -201,7 +201,7 @@ async function revisionDownload(
   const mediaRows = await q
     .select()
     .from(files)
-    .where(and(ownedFiles, mediaAsset(q, ownerId)))
+    .where(and(ownedFiles, ne(files.mediaType, "application/pdf"), mediaAsset(q, ownerId)))
     .orderBy(files.mediaType)
     .all();
   // Match the media route by keeping the first media type for each blob.

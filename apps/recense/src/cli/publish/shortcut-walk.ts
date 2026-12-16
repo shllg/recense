@@ -1,6 +1,7 @@
 import { constants, type Dirent } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { extname, join } from "node:path";
+import { isPdfPath, LIMITS } from "@recense/contract";
 import { escapeReference } from "../escape.ts";
 import { CliError } from "../http.ts";
 import { inside, OversizedFile } from "./read.ts";
@@ -57,6 +58,7 @@ export const isSecretPath = (name: string) =>
   !/\.(md|markdown|html|htm)$/i.test(name) &&
   (secretExtensions.has(extname(name).slice(1).toLowerCase()) || secretNames.some((pattern) => pattern.test(name)));
 export type SkipReason =
+  | "over the 25 MiB limit"
   | "binary file"
   | "may hold a secret"
   | "not a text file"
@@ -150,11 +152,16 @@ export async function walkDocs(
           else pending.push(file);
         } else if (entry.isFile()) {
           if (isSecretPath(entry.name)) skip(file, "may hold a secret");
-          else if (isBinaryPath(entry.name)) skip(file, "binary file");
+          else if (!isPdfPath(entry.name) && isBinaryPath(entry.name)) skip(file, "binary file");
           else {
             try {
               const actual = await checked(file);
-              if (!(await lstat(file)).isFile()) throw new Error("changed doc");
+              const info = await lstat(file);
+              if (!info.isFile()) throw new Error("changed doc");
+              if (isPdfPath(entry.name) && info.size > LIMITS.assetBytes) {
+                skip(file, "over the 25 MiB limit");
+                continue;
+              }
               add(actual, file);
             } catch (error) {
               const reason = readSkipReason(error);

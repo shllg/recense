@@ -1,6 +1,6 @@
 import type { RevisionView } from "@recense/contract";
 import type { ComponentProps, ReactNode } from "react";
-import { docView } from "../../lib/doc-view.ts";
+import { docView, type ReadingDoc, readingDocs } from "../../lib/doc-view.ts";
 import type { SavedDraft } from "../../lib/drafts.ts";
 import { readingPositionKey } from "../../lib/reading-position.ts";
 import type { PassageJump } from "../../lib/use-link-landing.ts";
@@ -60,9 +60,9 @@ export function ReviewReading({
   threadJump?: ThreadJump;
   search: ReviewSearch;
   phone: boolean;
-  openDoc?: RevisionView["docs"][number];
+  openDoc?: ReadingDoc;
   targeted: boolean;
-  onOpenDoc: (doc: RevisionView["docs"][number]) => void;
+  onOpenDoc: (doc: ReadingDoc) => void;
   onCurrentTopic?: (slug: string | undefined) => void;
   onNote: (id: string) => void;
   code?: ComponentProps<typeof Writeup>["code"];
@@ -87,7 +87,9 @@ export function ReviewReading({
       docView(openDoc, search.view) ?? (openDoc?.kind === "html" ? "original" : "reading"),
     ),
     selector: tab === "comments" ? '[id^="thread-"]' : '[id^="block-"], [id^="html-doc-"]',
-    active: visible && !(tab === "docs" && (openDoc?.kind === "html" || openDoc?.kind === "source")),
+    active:
+      visible &&
+      !(tab === "docs" && (openDoc?.kind === "html" || openDoc?.kind === "source" || openDoc?.kind === "pdf")),
     preserve: preservePosition,
     entry,
     doc: tab === "docs" ? openDoc : undefined,
@@ -126,7 +128,7 @@ export function ReviewReading({
         returning={returning}
         headingTarget={headingTarget}
         visit={visit}
-        docs={revision.docs}
+        docs={readingDocs(revision)}
         openDoc={openDoc}
         repoUrl={revision.repoUrl}
         issueRefs={revision.issueRefs}

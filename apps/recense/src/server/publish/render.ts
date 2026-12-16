@@ -3,6 +3,7 @@ import {
   filledPublishMeta,
   type GlossaryTerm,
   IMAGE_EXTENSIONS,
+  isPdfPath,
   isRenderedHtmlDoc,
   LIMITS,
   mediaExtension,
@@ -142,6 +143,7 @@ export async function renderRevision(
   }
   const lookupCache = new Map<DocMetadata["headings"], ReadonlyMap<string, string>>();
   const docs = new Map<string, ReadonlyMap<string, string>>() satisfies DocLinks;
+  const pdfMetadata = new Map<string, { title: string | null; pages: number | null }>();
   let lookupBytes = 0;
   for (const [path, doc] of metadata) {
     checkPublishSignal(signal);
@@ -163,7 +165,22 @@ export async function renderRevision(
   for (const file of input.files) {
     if (file.role === "diff" && file.topic && file.topic !== OTHER_TOPIC.slug && declaredTopics.has(file.topic))
       diffTopics.add(file.topic);
-    if (file.role === "asset" && file.parent === undefined && file.newBlob) media.push([file.path, file.newBlob]);
+    if (file.role !== "asset" || file.parent !== undefined || !file.newBlob) continue;
+    if (!isPdfPath(file.path)) {
+      media.push([file.path, file.newBlob]);
+      continue;
+    }
+    docs.set(file.path, new Map());
+    if (pdfMetadata.has(file.newBlob)) continue;
+    const bytes = await read(file.newBlob);
+    try {
+      const result = await execute({ kind: "pdf-info", bytes });
+      if (result.kind === "pdf-info") pdfMetadata.set(file.newBlob, { title: result.title, pages: result.pages });
+    } catch {
+      checkPublishSignal(signal);
+      // A timeout leaves the resource available without metadata.
+      pdfMetadata.set(file.newBlob, { title: null, pages: null });
+    }
   }
   // Writeup media stays on its bounded head path (at most 50 images).
   const writeupHeads = new Map<string, ArrayBuffer>();
@@ -493,6 +510,7 @@ export async function renderRevision(
   // Report render failures in manifest order, after the HTML metadata failures.
   for (const file of input.files) if (skipped.has(file)) unrendered.push(file.path);
   return {
+    pdfMetadata,
     writeupIds: rendered.ids,
     markdownBlocks,
     sourceHashes,

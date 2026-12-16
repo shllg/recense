@@ -84,6 +84,7 @@ export const LIMITS = {
   sourceLinesPerRevision: 200000,
   sourceBytesPerRevision: 16777216,
   mediaPerRevision: 50,
+  resourcesPerRevision: 50,
   agentNotesPerFile: 8,
   agentNotesPerRevision: 64,
   pathSegmentChars: PATH_SEGMENT_CHARS,

@@ -49,9 +49,11 @@ export function* assetCandidates(
   format: AssetFormat = "html",
   imageReferences: readonly string[] = [],
   walkedSecretPaths?: WalkedSecretPaths,
+  takeResource?: (href: string) => boolean,
+  skipBaseLink?: (href: string) => boolean,
 ) {
   const seen = new Set<string>();
-  const references = format === "html" ? htmlAssetReferences(content) : imageReferences;
+  const references = format === "html" ? htmlAssetReferences(content, takeResource, skipBaseLink) : imageReferences;
   const extensions = format === "html" ? ASSET_EXTENSIONS : MEDIA_EXTENSIONS;
   for (const raw of references) {
     if (seen.has(raw)) continue;
@@ -111,6 +113,8 @@ export async function collectAssets(
   publishedFolders: readonly PublishedFolder[] = [],
   format: AssetFormat = "html",
   imageReferences: readonly string[] = [],
+  takeResource?: (href: string) => boolean,
+  skipBaseLink?: (href: string) => boolean,
 ): Promise<{ ref: string; file: string }[]> {
   const file = await realpath(docFile);
   checkPublishedFolders(file, publishedFolders);
@@ -136,6 +140,9 @@ export async function collectAssets(
     skipNodeModules,
     format,
     imageReferences,
+    undefined,
+    takeResource,
+    skipBaseLink,
   )) {
     const skip = (reason: string) => warn(assetWarning(raw, reason));
     try {

@@ -512,6 +512,12 @@ Screenshots stay: they show states, and a recording shows behaviour.
   `notChecked`, once per review:
   "No recording: this project has no recording setup. recense Settings → Integrations → Screen recordings sets one up."
 
+### PDFs
+
+Link a PDF with `[Read the spec](spec.pdf)`. In a writeup, link to a PDF inside the repo or published root
+using a path from that root. In Markdown or HTML, link to a PDF inside the doc's folder using a
+path from that folder. The link opens the PDF in the Resources viewer.
+
 ## Tables
 
 This section applies to a review writeup. A document follows it loosely.

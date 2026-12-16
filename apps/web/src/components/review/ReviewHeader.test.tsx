@@ -954,6 +954,13 @@ test.each([0, 1, 2])("docs-only metadata has the correct label for %s docs", (co
   mount({
     loaded: {
       ...revision,
+      files: Array.from({ length: count }, (_, n) => ({
+        ...countedFile,
+        role: "doc",
+        path: `doc-${n}.md`,
+        id: crypto.randomUUID(),
+        counts: undefined,
+      })),
       docs: Array.from({ length: count }, (_, n) => ({ kind: "markdown" as const, path: `doc-${n}.md`, blocks: [] })),
     },
   });
@@ -983,6 +990,35 @@ test("a revision with files does not claim no code changes", () => {
     },
   });
   expect(screen.queryByText(/no code changes/)).toBeNull();
+});
+
+test.each([false, true])("phone counts a PDF as a doc and checks for a diff (has diff: %s)", (hasDiff) => {
+  const resource = { path: "spec.pdf", title: null, pages: 1, bytes: 42, url: `/api/v1/media/${"a".repeat(64)}` };
+  const doc: FileView = {
+    ...countedFile,
+    id: crypto.randomUUID(),
+    role: "doc",
+    path: "plan.md",
+    mediaType: "text/markdown",
+    topic: null,
+    status: null,
+    hasOld: false,
+    counts: undefined,
+  };
+  const asset: FileView = {
+    ...doc,
+    id: crypto.randomUUID(),
+    role: "asset",
+    path: resource.path,
+    mediaType: "application/pdf",
+  };
+  mount({
+    phone: true,
+    metadata: { ...review, branch: null },
+    loaded: { ...revision, resources: [resource], files: hasDiff ? [doc, asset, countedFile] : [doc, asset] },
+  });
+  if (hasDiff) expect(screen.queryByText(/no code changes/)).toBeNull();
+  else expect(screen.getByText("2 docs · no code changes")).toBeTruthy();
 });
 
 test("copied note preserves the original sentence", () => {

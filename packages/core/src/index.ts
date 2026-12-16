@@ -33,7 +33,7 @@ export {
   resolveLinkedBlock,
   resolveLinkedContent,
 } from "./link/resolve.ts";
-export { type DocLinks, resolveDocLink } from "./links.ts";
+export { type DocLinks, resolveDocLink, withoutDocQuery } from "./links.ts";
 export { isLockfile } from "./lockfiles.ts";
 export { findPassage, passageFingerprint } from "./passage/passage.ts";
 export { docText, parseDocHtml, placeHtmlSpan } from "./place/html.ts";

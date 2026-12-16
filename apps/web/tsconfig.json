@@ -10,6 +10,14 @@
     "tsBuildInfoFile": ".tsbuild/tsconfig.tsbuildinfo",
     "types": ["node", "vite/client"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "mermaid-frame.ts", "vite.config.ts", "diff-build.ts", "build/*.ts"],
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "mermaid-frame.ts",
+    "pdf-frame.ts",
+    "vite.config.ts",
+    "diff-build.ts",
+    "build/*.ts"
+  ],
   "references": [{ "path": "../../packages/contract" }, { "path": "../../packages/core" }]
 }

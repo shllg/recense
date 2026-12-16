@@ -37,6 +37,7 @@ import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
 import { useDiffCounts } from "../lib/diff-counts.ts";
 import type { NavigateDiff } from "../lib/diff-navigation.ts";
+import { docsCount } from "../lib/doc-view.ts";
 import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib/download.ts";
 import { draftKey, hasDraft, type SavedDraft, saveDraft } from "../lib/drafts.ts";
 import { usePublishedRevision } from "../lib/events.tsx";
@@ -250,12 +251,12 @@ function LoadedReview({
           hasDiff={hasDiff}
           pending={!revision}
           codePanel={panelOpen ? `Code: ${resolvedCode?.title}` : undefined}
-          readingLayout={docsVisible && openDoc?.kind === "html" ? "original" : undefined}
+          readingLayout={docsVisible && (openDoc?.kind === "html" || openDoc?.kind === "pdf") ? "original" : undefined}
           phoneTabs={<PhoneTabs {...tabProps} />}
           tabs={
             <ReviewTabs
               {...tabProps}
-              docsCount={revision?.docs.length ?? 0}
+              docsCount={docsCount(revision)}
               idBase={readingId}
               toolbarSlot={setToolbarSlot}
               depthSlot={layout !== "phone" ? setDepthSlot : undefined}
