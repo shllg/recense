@@ -1,5 +1,13 @@
-export function ChoiceName({ name, repoKey, compact = false }: { name: string; repoKey?: string; compact?: boolean }) {
-  if (!repoKey) return <bdi className={compact ? "min-w-0 truncate" : "wrap-anywhere whitespace-normal"}>{name}</bdi>;
+export function ChoiceName({
+  name,
+  choiceKey,
+  compact = false,
+}: {
+  name: string;
+  choiceKey?: string;
+  compact?: boolean;
+}) {
+  if (!choiceKey) return <bdi className={compact ? "min-w-0 truncate" : "wrap-anywhere whitespace-normal"}>{name}</bdi>;
   return (
     <span
       className={
@@ -11,7 +19,7 @@ export function ChoiceName({ name, repoKey, compact = false }: { name: string; r
       <bdi className={compact ? "min-w-0 truncate" : undefined}>{name}</bdi>
       <span className="sr-only">, key</span>{" "}
       <span dir="ltr" translate="no" className="shrink-0 font-mono text-fg-3">
-        {repoKey}
+        {choiceKey}
       </span>
     </span>
   );

@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { itemsQuery } from "../api/items.ts";
 import { isMissingView, useChangeViewPreference } from "../api/mutations.ts";
 import { inboxQuery } from "../api/queries.ts";
-import { repositoryChoices, stateChoices } from "../lib/item-filters.ts";
+import { nameChoices, repositoryChoices, stateChoices } from "../lib/item-filters.ts";
 import { allItems, editViewLink } from "../lib/item-query-url.ts";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
@@ -167,9 +167,9 @@ export function ViewSettings({
             tag: tags,
             group: inbox.data?.groups ?? [],
             machine: inbox.data?.items.map(({ origin }) => origin) ?? [],
-            project: [],
+            ...nameChoices("project", candidates?.projects, panel.view.definition.where),
             state: stateChoices,
-            branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
+            ...nameChoices("branch", candidates?.branches, panel.view.definition.where),
             ...repositoryChoices(candidates?.repositories, panel.view.definition.where),
           }}
           origin={panel.origin}

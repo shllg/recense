@@ -5,7 +5,7 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client.ts";
 import { isMissingView, useChangeViewPreference, useUpdateView } from "../../api/mutations.ts";
-import { decodeItemFilters, type FilterChoices, repositoryChoices } from "../../lib/item-filters.ts";
+import { decodeItemFilters, type FilterChoices, nameChoices, repositoryChoices } from "../../lib/item-filters.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { resolveViewRevision } from "../../lib/own-view-saves.ts";
 import { Button } from "../ui/Button.tsx";
@@ -184,7 +184,20 @@ export function ItemsViewHeading({
           choices={
             panel.definition === editor.definition
               ? editor.choices
-              : { ...editor.choices, ...repositoryChoices(editor.choices.repository, panel.definition.where) }
+              : {
+                  ...editor.choices,
+                  ...nameChoices(
+                    "branch",
+                    editor.choices.branch.map(({ id }) => id),
+                    panel.definition.where,
+                  ),
+                  ...nameChoices(
+                    "project",
+                    editor.choices.project.map(({ id }) => id),
+                    panel.definition.where,
+                  ),
+                  ...repositoryChoices(editor.choices.repository, panel.definition.where),
+                }
           }
           origin={panel.origin}
           returnFocus={returnFocus}

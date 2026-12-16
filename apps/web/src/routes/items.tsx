@@ -31,7 +31,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { Menu } from "../components/ui/Menu.tsx";
 import { TextField } from "../components/ui/TextField.tsx";
 import { plural } from "../lib/count.ts";
-import { decodeItemFilters, repositoryChoices, stateChoices } from "../lib/item-filters.ts";
+import { decodeItemFilters, nameChoices, repositoryChoices, stateChoices } from "../lib/item-filters.ts";
 import { allItems, encodeItemFilters, validateItemsSearch } from "../lib/item-query-url.ts";
 import { findReferencedTag } from "../lib/item-views.ts";
 import { useLayout } from "../lib/layout.ts";
@@ -234,9 +234,9 @@ function ItemList({
     tag: tags.data?.tags,
     group: inbox.data?.groups ?? [],
     machine: candidates?.machines ?? [],
-    project: candidates?.projects.map((name) => ({ id: name, name })) ?? [],
+    ...nameChoices("project", candidates?.projects, definition.where),
     state: stateChoices,
-    branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
+    ...nameChoices("branch", candidates?.branches, definition.where),
     ...repositoryChoices(candidates?.repositories, definition.where),
   };
   return (
@@ -363,9 +363,9 @@ function UnavailableDraftHeading({
     tag: tags.data?.tags,
     group: inbox.data?.groups ?? [],
     machine: [...machines.values()],
-    project: [...projects].map((name) => ({ id: name, name })),
+    ...nameChoices("project", [...projects], definition.where),
     state: stateChoices,
-    branch: candidates?.branches.map((name) => ({ id: name, name })) ?? [],
+    ...nameChoices("branch", candidates?.branches, definition.where),
     ...repositoryChoices(candidates?.repositories, definition.where),
   };
   return (

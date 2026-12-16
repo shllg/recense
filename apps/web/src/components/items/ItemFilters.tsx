@@ -142,7 +142,7 @@ export function ItemFilters({
           children: (
             // biome-ignore lint/a11y/useAriaPropsSupportedByRole: The menu supplies the menuitemcheckbox role to its slotted child.
             <div aria-label={label}>
-              <ChoiceName name={name} repoKey={key} compact />
+              <ChoiceName name={name} choiceKey={key} compact />
             </div>
           ),
           checked: node.values.some((value) => value === id),
@@ -164,8 +164,8 @@ export function ItemFilters({
           <div className="flex min-w-0 max-w-[calc(100%+0.75rem)] items-center gap-2 overflow-x-auto px-1.5 py-1 -mx-1.5 md:contents">
             {nodes.map((node, index) => {
               const parts = filterLabel(node, choices);
-              const hasRepositoryKey = parts.some((part) => typeof part !== "string" && part.key);
-              const label = hasRepositoryKey ? describeLabel(parts) : describeLabel(parts, true);
+              const hasKey = parts.some((part) => typeof part !== "string" && part.key);
+              const label = hasKey ? describeLabel(parts) : describeLabel(parts, true);
               const removeLabel = describeLabel(
                 "values" in node || ("field" in node && node.field === "text")
                   ? [`Remove ${node.field} filter `, ...filterValues(node, choices)]
@@ -179,7 +179,7 @@ export function ItemFilters({
                   size="sm"
                   variant="ghost"
                   iconRight={ChevronDown}
-                  className={hasRepositoryKey ? "h-auto min-h-7 py-1" : undefined}
+                  className={hasKey ? "h-auto min-h-7 py-1" : undefined}
                   data-item-chip={index}
                   data-editable-condition={"field" in node || undefined}
                   aria-label={label.text}
@@ -189,9 +189,7 @@ export function ItemFilters({
                 >
                   <span
                     className={
-                      hasRepositoryKey
-                        ? "max-w-[13rem] whitespace-normal wrap-anywhere text-left"
-                        : "max-w-[13rem] truncate"
+                      hasKey ? "max-w-[13rem] whitespace-normal wrap-anywhere text-left" : "max-w-[13rem] truncate"
                     }
                   >
                     {label.content}

@@ -410,7 +410,7 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
                 condition ? (
                   <Checkbox
                     key={id}
-                    label={<ChoiceName name={name} repoKey={key} />}
+                    label={<ChoiceName name={name} choiceKey={key} />}
                     aria-label={choiceText(name, key)}
                     checked={values.includes(id)}
                     className="items-center py-2 [@media(pointer:coarse)]:min-h-11"
@@ -424,7 +424,7 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
                     className="h-auto min-h-8 shrink-0 justify-start py-1 text-left [@media(pointer:coarse)]:min-h-11"
                     onClick={() => apply(valueCondition(field, op, [id]))}
                   >
-                    <ChoiceName name={name} repoKey={key} />
+                    <ChoiceName name={name} choiceKey={key} />
                   </Button>
                 ),
               )}
