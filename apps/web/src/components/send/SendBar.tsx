@@ -657,20 +657,20 @@ export function SendBar({
             )}
             {phone && approveBlocked && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{approvalReason}</p>}
             {showBarReason && (
-              <p className="m-0 text-fg-3 [font:var(--type-meta)]">
+              <p className="m-0 flex flex-wrap items-center gap-x-2 text-fg-3 [font:var(--type-meta)]">
                 {reason}
                 {unsavedReason && onShowDrafts && (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      className={linkButtonClass}
-                      aria-describedby={sendReasonId}
-                      onClick={onShowDrafts}
-                    >
-                      Show
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    className={cn(
+                      linkButtonClass,
+                      "[@media(any-pointer:coarse)]:min-h-(--touch-min) [@media(any-pointer:coarse)]:px-2",
+                    )}
+                    aria-describedby={sendReasonId}
+                    onClick={onShowDrafts}
+                  >
+                    Show
+                  </button>
                 )}
               </p>
             )}
