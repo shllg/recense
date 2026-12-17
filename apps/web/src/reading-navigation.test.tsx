@@ -1955,6 +1955,18 @@ test.each([1280, 390])(
     expect(scroll.mock.instances).not.toContain(within(dialog).getByRole("article"));
   },
 );
+function serveTextDiff(oldText: string, newText: string) {
+  currentRevision.files = currentRevision.files.map((file) => ({ ...file, flag: null, hasOld: true, hasNew: true }));
+  loading.parser = parsePair;
+  const previous = vi.mocked(fetch).getMockImplementation();
+  if (!previous) throw new Error("Missing request handler");
+  vi.mocked(fetch).mockImplementation(async (path, init) => {
+    if (path === `/api/v1/files/${id}/old`) return new Response(oldText);
+    if (path === `/api/v1/files/${id}/new`) return new Response(newText);
+    return previous(path, init);
+  });
+}
+
 test.each([1280, 390])("Show in place reaches a line thread, using the phone Diff tab at %s px", async (pixels) => {
   layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
   width = pixels;
@@ -1968,7 +1980,7 @@ test.each([1280, 390])("Show in place reaches a line thread, using the phone Dif
     before: [],
     after: [],
   };
-  currentRevision.files = currentRevision.files.map((file) => ({ ...file, hasNew: true }));
+  serveTextDiff("one\ntwo\nthree\nfour\nsoil\n", "one\ntwo\nthree\nfour\nseed\n");
   currentRevision.threads = [{ ...placedWriteupThread(), target, placement: { status: "placed", location: target } }];
   const scroll = vi.spyOn(diffPresentation, "holdDiffTarget");
   const { history } = mount("?tab=comments&rev=1");
@@ -2195,7 +2207,7 @@ test.each(["file", "lines"] as const)(
       kind === "file"
         ? { kind, path: "seed.txt" }
         : { kind, path: "seed.txt", side: "new" as const, start: 1, end: 1, lines: ["seed"], before: [], after: [] };
-    currentRevision.files = currentRevision.files.map((file) => ({ ...file, hasNew: true }));
+    serveTextDiff("soil\n", "seed\n");
     currentRevision.threads = [{ ...placedWriteupThread(), target, placement: { status: "placed", location: target } }];
     const scrolled: { id: string; hidden: boolean; expanded: string | null | undefined }[] = [];
     vi.spyOn(diffPresentation, "holdDiffTarget").mockImplementation((element) => {
