@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { AgentNotes, validateAgentNotes } from "./agent-note.ts";
-import { DocTitle, DocView, docViewOf, validateDocView } from "./doc.ts";
+import { DocTitle, DocView, docViewOf, fileNamespace, validateDocView } from "./doc.ts";
 import { normalizeGlossaryForm, validGlossaryForm } from "./glossary-form.ts";
 import { LIMITS } from "./limits.ts";
 import { ManifestIssueRefs, PublishLinks, RepoUrl } from "./links.ts";
-import { FileFlag, FilePath, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
+import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 import { PublishTags } from "./tags.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
 
@@ -425,6 +425,15 @@ export function recordingSignatureError(extension: string, head: Uint8Array): st
   }
 }
 
+export function validateQuestionFileCount(files: { role: string }[], ctx: z.RefinementCtx) {
+  const first = files.findIndex((file) => file.role === "questions");
+  if (first < 0) return;
+  for (let i = first + 1; i < files.length; i++) {
+    if (files[i]?.role === "questions")
+      ctx.addIssue({ code: "custom", path: ["files", i, "role"], message: "at most one questions file per revision" });
+  }
+}
+
 export const PublishManifest = z
   .object({
     tags: PublishTags.optional(),
@@ -443,7 +452,7 @@ export const PublishManifest = z
         z
           .object({
             path: FilePath,
-            role: z.enum(["diff", "doc"]),
+            role: FileRole.exclude(["asset"]),
             topic: TopicSlug.optional(),
             source: source.optional(),
             title: DocTitle.optional(),
@@ -496,6 +505,7 @@ export const PublishManifest = z
     } else if (manifest.writeup.deviations !== undefined && manifest.intentReview === undefined) {
       ctx.addIssue({ code: "custom", path: ["intentReview"], message: "intentReview is required with deviations" });
     }
+    validateQuestionFileCount(manifest.files, ctx);
     validateAgentNotes(manifest.files, ctx);
     if (
       manifest.main !== undefined &&
@@ -533,7 +543,7 @@ export const PublishManifest = z
     }
     const paths = new Set<string>();
     for (const [index, file] of manifest.files.entries()) {
-      const key = `${file.role}:${file.role === "doc" ? docViewOf(file) : ""}:${file.path}`;
+      const key = `${fileNamespace(file)}:${file.path}`;
       if (paths.has(key)) {
         ctx.addIssue({ code: "custom", path: ["files", index, "path"], message: "duplicate file path" });
       }

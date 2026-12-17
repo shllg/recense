@@ -22,6 +22,7 @@ function blockquote(text: string) {
 
 export function threadTargetMarkdown(target: Target, where: LinkRead["where"], location?: PlacementLocation | null) {
   const place = location ?? target;
+  if (place.kind === "question") return `On question: ${place.questionId}`;
   const label = "path" in place ? place.path : where.area === "writeup" ? where.section : "the whole review";
   const on = `On: ${singleLine(label)}`;
   if (place.kind === "lines" || place.kind === "source-lines") {

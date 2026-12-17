@@ -16,10 +16,15 @@ import {
 } from "@recense/contract";
 import { decodeText } from "@recense/core";
 import { and, eq } from "drizzle-orm";
-import { blobs, changedBlocks as changedTable, placements as placementTable } from "../../db/schema.ts";
+import {
+  blobs,
+  changedBlocks as changedTable,
+  placements as placementTable,
+  revisionQuestions,
+} from "../../db/schema.ts";
 import type { AppDeps } from "../app.ts";
 import { ApiError } from "../http/errors.ts";
-import { commentTargetReserve, envelopeBytes, jsonBytes } from "../mailbox/payload.ts";
+import { answerReserve, commentTargetReserve, envelopeBytes, jsonBytes } from "../mailbox/payload.ts";
 import { yieldToLoop } from "../pacing.ts";
 import { changeWork, type PreviousDocRow } from "../publish/changed.ts";
 import { countDiffFiles, createDiffCountBudget } from "../publish/counts.ts";
@@ -29,6 +34,7 @@ import { abortable } from "../publish/lifecycle.ts";
 import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "../publish/media.ts";
 import { memoizedHeads, ownerHead } from "../publish/media-head.ts";
 import { resolveNoteRanges } from "../publish/notes.ts";
+import { renderQuestionSet } from "../publish/questions.ts";
 import { renderRevision } from "../publish/render.ts";
 import type { Executor, WorkResult } from "../publish/work.ts";
 import { derivedRowBytes } from "./bytes.ts";
@@ -133,7 +139,7 @@ export async function prepareImport(
     Pick<
       Awaited<ReturnType<typeof renderRevision>>,
       "sourceBlob" | "renderedBlob" | "docBlobs" | "metadata" | "sourceBlobs" | "sourceMetadata" | "pdfMetadata"
-    >
+    > & { questionSet?: Awaited<ReturnType<typeof renderQuestionSet>> }
   >();
   const empty = new Map<string, boolean>();
   const decisionCounts = new Map<string, number | null>();
@@ -151,7 +157,7 @@ export async function prepareImport(
           targetBytes = commentTargetReserve(thread.target);
           targetReserves.set(thread.id, targetBytes);
         }
-        bytes += targetBytes + jsonBytes(comment.body) - 2;
+        bytes += targetBytes + jsonBytes(comment.body) - 2 + answerReserve(comment.body, comment.answer);
         if (bytes > LIMITS.handoffBytes) throw new ApiError("too_large");
         if (++checkedComments % 500 === 0) await yieldToLoop("import-prepare-comments");
       }
@@ -209,13 +215,15 @@ export async function prepareImport(
           if ((sizes.get(hash) ?? 0) > LIMITS.assetBytes) throw new ApiError("too_large");
         const type = fileMediaType(file);
         const limit =
-          file.role === "diff"
-            ? LIMITS.diffSideBytes
-            : file.role === "asset"
-              ? LIMITS.assetBytes
-              : type === "text/html"
-                ? LIMITS.htmlDocBytes
-                : LIMITS.markdownDocBytes;
+          file.role === "questions"
+            ? LIMITS.questionSetBytes
+            : file.role === "diff"
+              ? LIMITS.diffSideBytes
+              : file.role === "asset"
+                ? LIMITS.assetBytes
+                : type === "text/html"
+                  ? LIMITS.htmlDocBytes
+                  : LIMITS.markdownDocBytes;
         for (const hash of [file.oldBlob, file.newBlob])
           if (hash && (sizes.get(hash) ?? 0) > limit) throw new ApiError("too_large");
         if (file.role === "doc" && docViewOf(file) === "source" && file.newBlob && !checkedSources.has(file.newBlob)) {
@@ -248,6 +256,7 @@ export async function prepareImport(
       const result = await renderRevision(input, execute, read, heads.read, put, signal, onRendered, {
         htmlParts: htmlPartBudget,
       });
+      const questionSet = await renderQuestionSet(input, execute, read, put, result, signal, onRendered);
       if (!rows) throw new ApiError("invalid_request");
       if (previous) {
         const changed = await execute(await changeWork(result, previous.renderedBlob, previous.docs, read));
@@ -268,7 +277,7 @@ export async function prepareImport(
         docs: input.files
           .filter((file) => file.role === "doc")
           .map((file) => ({
-            role: file.role,
+            role: "doc" as const,
             path: file.path,
             newBlob: file.newBlob,
             mediaType: fileMediaType(file),
@@ -276,11 +285,24 @@ export async function prepareImport(
             parts: result.metadata.get(file.path)?.parts ?? null,
           })),
       };
-      for (const placement of await place(rows, result, read, execute, signal)) {
+      for (const placement of await place(rows, { ...result, questionSet }, read, execute, signal)) {
         addDerivedBytes(derivedRowBytes(placementTable, { ...placement, ownerId }));
         placements.push(placement);
       }
+      if (questionSet) {
+        addRows(questionSet.rows.length);
+        for (const row of questionSet.rows)
+          addDerivedBytes(
+            derivedRowBytes(revisionQuestions, {
+              ownerId,
+              reviewId: bundle.review.id,
+              revisionId: revision.id,
+              ...row,
+            }),
+          );
+      }
       rendered.set(revision.id, {
+        questionSet,
         sourceBlob: result.sourceBlob,
         renderedBlob: result.renderedBlob,
         docBlobs: result.docBlobs,
@@ -305,6 +327,9 @@ export async function prepareImport(
     }
     checkImportSignal(signal);
     return { staged, holds, rendered, empty, decisionCounts, counted, placements, changedBlocks };
+  } catch (error) {
+    deps.blobs.release(holds);
+    throw error;
   } finally {
     signal?.removeEventListener("abort", stop);
     await worker?.close();

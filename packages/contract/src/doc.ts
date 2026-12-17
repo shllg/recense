@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { FRAME_LIMITS } from "./frame-limits.ts";
 import { LIMITS } from "./limits.ts";
+import type { FileRole } from "./review.ts";
 export const DocTitle = z
   .string()
   .min(1)
@@ -39,6 +40,12 @@ export type DocView = z.infer<typeof DocView>;
 /** The effective view is shared by manifests, publishing, imports and the CLI. */
 export function docViewOf(file: { path: string; view?: DocView }): DocView {
   return file.view === "source" || !/\.(md|markdown|html|htm)$/i.test(file.path) ? "source" : "rendered";
+}
+/** Assets share the rendered-doc namespace so references resolve to a single file. */
+export function fileNamespace(file: { role: FileRole; path: string; view?: DocView }) {
+  if (file.role === "diff" || file.role === "questions") return file.role;
+  if (file.role === "doc" && docViewOf(file) === "source") return "source";
+  return "doc";
 }
 export function isRenderedHtmlDoc(file: { role: string; path: string; view?: DocView }): boolean {
   return file.role === "doc" && docViewOf(file) === "rendered" && /\.html?$/i.test(file.path);

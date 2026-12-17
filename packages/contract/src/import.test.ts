@@ -4,9 +4,11 @@ import {
   ImportBundle,
   importPublishInput,
   importRowCount,
+  indexImportBundle,
   LIMITS,
   MachineRegistration,
   type PublishMeta,
+  PublishRequest,
 } from "./index.ts";
 
 function bundle() {
@@ -90,6 +92,53 @@ test.each(["oldHash", "newHash"])("bundle files preserve %s only on flagged diff
   for (const role of ["doc", "asset", "diff"]) expect(parse({ role, [key]: hash }).success).toBe(false);
   expect(parse({ role: "asset", flag: "binary", [key]: hash }).success).toBe(false);
   expect(parse({ [key]: null }).success).toBe(true);
+});
+
+test("attach carries question answers with their fingerprint and keeps questions out of the doc index", () => {
+  const bundleRows = bundle();
+  const baseThread = bundleRows.threads[0];
+  if (!baseThread) throw new Error("Missing fixture thread");
+  const file = {
+    id: randomUUID(),
+    revisionId: baseThread.createdRevisionId,
+    ord: 0,
+    path: "round.html",
+    oldPath: null,
+    role: "questions",
+    status: null,
+    topicSlug: null,
+    parentDocId: null,
+    oldBlob: null,
+    newBlob: "c".repeat(64),
+    renderedBlob: "d".repeat(64),
+    flag: null,
+  };
+  const doc = { ...file, id: randomUUID(), ord: 1, role: "doc" };
+  const thread = { ...baseThread, target: { kind: "question", path: file.path, questionId: "format" } };
+  const answer = { fingerprint: "e".repeat(64), choices: [], dropped: [{ id: "tsv", label: "TSV" }] };
+  const comment = { ...bundleRows.comments[0], body: "", answer };
+  const input = { ...bundleRows, threads: [thread], comments: [comment], files: [doc, file] };
+  const parsed = ImportBundle.parse(input);
+  expect(parsed.files.find(({ role }) => role === "questions")).toMatchObject(file);
+  expect(parsed.comments[0]?.answer).toEqual(answer);
+  const revision = indexImportBundle(parsed).revisions.get(file.revisionId);
+  expect(revision?.docPaths.get(file.path)?.id).toBe(doc.id);
+  expect(revision?.questionPaths.get(file.path)?.id).toBe(file.id);
+  const writeup = { overview: "", tldr: "", decisions: null, topics: {} };
+  expect(PublishRequest.parse(importPublishInput(parsed, file.revisionId, writeup)).files[0]?.role).toBe("questions");
+  const duplicate = { ...thread, id: randomUUID(), questionId: "another" };
+  expect(ImportBundle.safeParse({ ...input, threads: [thread, duplicate] }).error?.issues).toContainEqual(
+    expect.objectContaining({ message: "duplicate question thread" }),
+  );
+  for (const patch of [
+    { files: [doc] },
+    { files: [doc, file, { ...file, path: "another.json", ord: 2, id: randomUUID() }] },
+    { threads: [baseThread] },
+    { comments: [{ ...comment, answer: undefined }] },
+    { comments: [{ ...comment, answer: { choices: answer.choices } }] },
+    { comments: [{ ...comment, author: "agent", outcome: "held" }] },
+  ])
+    expect(ImportBundle.safeParse({ ...input, ...patch }).success).toBe(false);
 });
 
 test("machine registration uses exactly one normalized credential and a bounded UUID identity", () => {

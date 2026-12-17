@@ -7,6 +7,7 @@ import {
   LIMITS,
   OTHER_TOPIC,
   PublishMeta,
+  QuestionSetView,
   type ReviewRevision,
   ReviewView,
   type RevisionPublishMeta,
@@ -40,8 +41,10 @@ import {
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
 import { listGroups } from "../../db/repo/groups.ts";
-import { inboxRows, inboxSelection } from "../../db/repo/items.ts";
+import { inboxRows, inboxSelection, isQuestionOpen } from "../../db/repo/items.ts";
+import { publicAnswer } from "../../db/repo/questions.ts";
 import { topicView } from "../../db/repo/reviews.ts";
+import { newestRevision } from "../../db/repo/thread-access.ts";
 import { readTopicMedia, readTopicSources, viewedGroups } from "../../db/repo/viewed.ts";
 import {
   agentNotes,
@@ -53,9 +56,11 @@ import {
   docAssets,
   files,
   placements,
+  questionSets,
   reviewGroupMembers,
   reviewPins,
   reviews,
+  revisionQuestions,
   revisions,
   sends,
   threads,
@@ -164,7 +169,7 @@ async function inbox(ownerId: string, q: Queries, deps: AppDeps, file: FileSetti
     if (item.agentWaiting) return 0;
     if (item.unsentCount > 0) return 1;
     // A pub is a document to read, so a Send on it does not move it to Answered.
-    return item.kind === "review" && answeredIds.has(item.id) ? 3 : 2;
+    return item.kind !== "publish" && answeredIds.has(item.id) ? 3 : 2;
   };
   const activities = new Map(rows.map((review) => [review.id, activity(review)]));
   return {
@@ -451,10 +456,13 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .where(and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId)))
     .orderBy(sql`${comments}.rowid`)
     .all();
+  const latestAnswers = new Map<string, string>();
   const byThread = new Map<string, ThreadView["comments"]>();
   for (const { comment, sentOn } of commentRows) {
     const list = byThread.get(comment.threadId) ?? [];
+    if (comment.answer) latestAnswers.set(comment.threadId, comment.answer.fingerprint);
     list.push({
+      ...(comment.answer && { answer: publicAnswer(comment.answer) }),
       id: comment.id,
       author: comment.author,
       body: comment.body,
@@ -476,7 +484,32 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
   everyComment.forEach((comment, index) => {
     comment.html = htmls[index] ?? null;
   });
+  const set = await q
+    .select()
+    .from(questionSets)
+    .where(and(eq(questionSets.ownerId, ownerId), eq(questionSets.revisionId, revisionId)))
+    .get();
+  let questionSet: QuestionSetView | undefined;
+  if (set?.renderedBlob) {
+    questionSet = QuestionSetView.parse(await readJson(set.renderedBlob));
+    const states = await q
+      .select({ id: revisionQuestions.questionId, open: isQuestionOpen })
+      .from(revisionQuestions)
+      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, revisionId)));
+    const open = new Set(states.filter((row) => row.open).map((row) => row.id));
+    for (const question of questionSet.questions) question.open = open.has(question.id);
+  }
+  const fingerprints = new Map<string, string>();
+  if (latestAnswers.size) {
+    const newest = await newestRevision(ownerId, q, reviewId);
+    for (const row of await q
+      .select({ id: revisionQuestions.questionId, fingerprint: revisionQuestions.fingerprint })
+      .from(revisionQuestions)
+      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, newest.id))))
+      fingerprints.set(row.id, row.fingerprint);
+  }
   const view = RevisionView.parse({
+    questionSet,
     seq,
     base: revision.base,
     head: revision.head,
@@ -526,6 +559,10 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     threads: threadRows.map(({ thread, createdOn, placement }) => ({
       id: thread.id,
       target: thread.target,
+      ...(thread.questionId &&
+        latestAnswers.has(thread.id) &&
+        fingerprints.has(thread.questionId) &&
+        latestAnswers.get(thread.id) !== fingerprints.get(thread.questionId) && { questionChanged: true }),
       state: thread.state,
       createdOn,
       comments: byThread.get(thread.id) ?? [],

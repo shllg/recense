@@ -15,8 +15,17 @@ export const ITEM_KINDS = [
     icon: "file-text",
     capabilities: { approve: true, diff: false, send: true },
   },
+  {
+    key: "ask",
+    label: "Ask",
+    pluralLabel: "Asks",
+    icon: "message-circle-question",
+    capabilities: { approve: false, diff: false, send: true },
+  },
 ] as const satisfies readonly ItemKindInfo[];
 
 export function itemKind(key: ItemKindKey) {
-  return key === "review" ? ITEM_KINDS[0] : ITEM_KINDS[1];
+  const kind = ITEM_KINDS.find((kind) => kind.key === key);
+  if (!kind) throw new Error(`Unknown item kind: ${key}`);
+  return kind;
 }

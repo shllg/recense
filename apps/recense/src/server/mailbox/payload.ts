@@ -1,4 +1,5 @@
 import {
+  ANSWER_LINE_CHARS,
   type HandoffComment,
   LIMITS,
   MODE_LABELS,
@@ -45,6 +46,9 @@ function placementReserve(target: Target) {
     case "review":
       location = target;
       break;
+    case "question":
+      location = { ...target, path };
+      break;
     case "topic":
       location = target.part ? { kind: "topic", slug: target.slug, part: "summary", ...range } : target;
       break;
@@ -68,6 +72,8 @@ function placementReserve(target: Target) {
   return Math.max(jsonBytes({ status: "placed", location }), jsonBytes({ status: "unplaced", reason: "not-placed" }));
 }
 
+// JSON may escape each prompt character as six ASCII bytes. The question ID is stable across revisions.
+const questionMetadataReserve = 6 * LIMITS.questionPromptChars + 128;
 export function commentTargetReserve(target: Target) {
   return (
     jsonBytes({
@@ -81,8 +87,13 @@ export function commentTargetReserve(target: Target) {
     }) -
     4 +
     placementReserve(target) +
+    (target.kind === "question" ? questionMetadataReserve + target.questionId.length : 0) +
     1
   );
+}
+
+export function answerReserve(body: string, answer: unknown) {
+  return answer ? jsonBytes(body) + jsonBytes(answer) : 0;
 }
 
 export function commentReserve(target: Target, body: string) {
@@ -93,13 +104,20 @@ const trimmedFieldBytes = Buffer.byteLength(',"historyTrimmed":true');
 
 // Size only the required payload; history is loaded after the whole-Send claim.
 // CROSS JOIN keeps selected Sends ahead of the indexed comment membership lookup.
-export function pendingCommentSizes(ownerId: string, reviewId: string, revisionId: string) {
+export function pendingCommentSizes(ownerId: string, reviewId: string, revisionId: string, includeAnswerLine: boolean) {
+  const storedAnswerBytes = sql`length(cast(c.answer as blob)) + length(cast(json_quote(c.body) as blob))`;
+  // The client adds one line. Allow for the removed-option prefixes, punctuation and field name.
+  const lineBytes = includeAnswerLine
+    ? sql`min(${6 * ANSWER_LINE_CHARS + 10}, ${storedAnswerBytes} + ${64 + LIMITS.questionOptions * 26})`
+    : sql`0`;
   return sql`select c.rowid as insertion_order, c.thread_id, c.send_id, length(cast(json_object(
     'id', c.id, 'threadId', c.thread_id, 'target', json(t.target), 'body', c.body,
     'placement', json(case when p.status = 'placed' and p.location is not null
       then json_object('status', 'placed', 'location', json(p.location))
       else json_object('status', 'unplaced', 'reason', coalesce(p.reason, 'not-placed')) end),
-    'history', json('[]')) as blob)) + 1 + ${trimmedFieldBytes} as bytes
+    'history', json('[]')) as blob)) + 1 + ${trimmedFieldBytes}
+      + case when c.answer is null then 0 else ${storedAnswerBytes} + ${lineBytes}
+        + ${questionMetadataReserve} + length(t.question_id) end as bytes
     from sends s
     cross join comments c indexed by comments_owner_review_send_idx
       on c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.send_id = s.id
@@ -170,6 +188,8 @@ export async function loadHistory(
           select rowid, length(cast(case when outcome is null
             then json_object('author', author, 'body', body)
             else json_object('author', author, 'body', body, 'outcome', outcome) end as blob))
+            + case when answer is null then 0 else
+              length(cast(json_object('answer', json_object('choices', json_extract(answer, '$.choices'))) as blob)) - 1 end
           from comments indexed by comments_owner_review_thread_idx
           where owner_id = ${ownerId} and review_id = ${reviewId} and thread_id = ${threadId}
             and rowid < ${cursor} and (author = 'agent' or send_id is not null)
@@ -218,8 +238,10 @@ export async function loadHistory(
   // Bound SQL parameters as well as bodies. Shared entries are loaded just once.
   for (let offset = 0; offset < kept.length; offset += LIMITS.historyPerComment) {
     const batch = kept.slice(offset, offset + LIMITS.historyPerComment);
-    const bodies = await q.values<[number, HistoryEntry["author"], string, HistoryEntry["outcome"] | null]>(sql`
-      select comments.rowid, author, body, outcome from comments not indexed
+    const bodies = await q.values<
+      [number, HistoryEntry["author"], string, HistoryEntry["outcome"] | null, string | null]
+    >(sql`
+      select comments.rowid, author, body, outcome, json_extract(answer, '$.choices') from comments not indexed
       where owner_id = ${ownerId} and review_id = ${reviewId}
         and rowid in (${sql.join(
           batch.map(({ order }) => sql`${order}`),
@@ -227,11 +249,12 @@ export async function loadHistory(
         )})
     `);
     const loaded = new Map(
-      bodies.map(([order, author, body, outcome]) => [
+      bodies.map(([order, author, body, outcome, choices]) => [
         order,
         {
           author,
           body,
+          ...(choices && { answer: { choices: JSON.parse(choices) } }),
           ...(outcome ? { outcome } : {}),
         },
       ]),

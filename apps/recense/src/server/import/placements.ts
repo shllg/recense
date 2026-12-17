@@ -32,7 +32,7 @@ type State = {
 
 function originalLocation(target: Thread["target"], placement: Placement) {
   if (placement.status !== "placed" || target.kind !== placement.location.kind) return false;
-  for (const key of ["path", "blockId", "side", "slug", "part", "start", "end"] as const)
+  for (const key of ["questionId", "path", "blockId", "side", "slug", "part", "start", "end"] as const)
     if (key in target && Reflect.get(target, key) !== Reflect.get(placement.location, key)) return false;
   return true;
 }
@@ -92,7 +92,11 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
   };
   return async (
     revision: ImportRevisionIndex,
-    rendered: { renderedBlob: string; docBlobs: Map<string, string> },
+    rendered: {
+      questionSet?: { path: string; rows: { questionId: string }[] };
+      renderedBlob: string;
+      docBlobs: Map<string, string>;
+    },
     read: (hash: string) => Promise<ArrayBuffer>,
     execute: Executor,
     signal?: AbortSignal,
@@ -162,7 +166,9 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
         : {};
     };
     // File membership and diff sides have separate passes: a doc cannot erase diff hashes.
-    const files = new Map<string, SharedSides>(revision.files.map((f) => [f.path, {}]));
+    const files = new Map<string, SharedSides>(
+      revision.files.filter((f) => f.role !== "questions").map((f) => [f.path, {}]),
+    );
     const sources = new Map<string, string>();
     const docs: PlaceWork["docs"] = new Map();
     const workThreads: PlaceWork["threads"] = [];
@@ -256,6 +262,7 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
       workThreads.push({ id, target, last, topicAnchor: state.topicAnchor, renames: steps, carried: state.carried });
     }
     const jobs: PlaceWork[] = [];
+    const { questionSet } = rendered;
     if (workThreads.length)
       jobs.push({
         kind: "place",
@@ -266,6 +273,7 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
         parsedDocs,
         texts,
         files,
+        ...(questionSet && { questions: new Map(questionSet.rows.map((row) => [row.questionId, questionSet.path])) }),
         topics: revision.topicSlugs,
         ...(workThreads.some(({ target }) => target.kind === "topic" && target.part)
           ? { topicText: revision.topicText }

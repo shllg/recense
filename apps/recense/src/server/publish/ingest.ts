@@ -19,6 +19,7 @@ import { composeRenames, decodeText, type PlaceContext } from "@recense/core";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import { writeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
+import { pruneDraftChoices } from "../../db/repo/questions.ts";
 import { DuplicateReviewKeyError } from "../../db/repo/reviews.ts";
 import {
   agentNotes,
@@ -27,8 +28,10 @@ import {
   docAssets,
   files,
   placements,
+  questionSets,
   repos,
   reviews,
+  revisionQuestions,
   revisions,
   threads,
   topics,
@@ -44,6 +47,7 @@ import { abortable, checkPublishSignal, PublishAborted, publishSlots } from "./l
 import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "./media.ts";
 import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
+import { renderQuestionSet } from "./questions.ts";
 import { renderRevision } from "./render.ts";
 import { revisionTransition } from "./transitions.ts";
 import type { Executor, SharedSides, Work, WorkLast } from "./work.ts";
@@ -133,6 +137,7 @@ async function computePublish(
   deps.signal?.addEventListener("abort", stop, { once: true });
   let prepared: Awaited<ReturnType<typeof renderRevision>> | undefined;
   let resolvedNotes: Awaited<ReturnType<typeof resolveNoteRanges>> | undefined;
+  const questionHolds: string[] = [];
   let counted: Awaited<ReturnType<typeof countDiffFiles>> | undefined;
   const attempt = async () => {
     checkPublishSignal(deps.signal);
@@ -286,13 +291,15 @@ async function computePublish(
       }
       const type = fileMediaType(file);
       const limit =
-        file.role === "diff"
-          ? LIMITS.diffSideBytes
-          : file.role === "asset"
-            ? LIMITS.assetBytes
-            : type === "text/html"
-              ? LIMITS.htmlDocBytes
-              : LIMITS.markdownDocBytes;
+        file.role === "questions"
+          ? LIMITS.questionSetBytes
+          : file.role === "diff"
+            ? LIMITS.diffSideBytes
+            : file.role === "asset"
+              ? LIMITS.assetBytes
+              : type === "text/html"
+                ? LIMITS.htmlDocBytes
+                : LIMITS.markdownDocBytes;
       for (const sha of [file.oldBlob, file.newBlob])
         if (sha) {
           const size = sizes.get(sha);
@@ -343,6 +350,7 @@ async function computePublish(
       undefined,
       { refuseUnlistedMedia: true },
     );
+    const renderBudget = { bytes: prepared.bytes, count: prepared.count };
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
     const { unrendered, unmatchedQuotes, missedDocs, threadLines } = prepared;
@@ -404,7 +412,7 @@ async function computePublish(
       return side === "old" ? { oldHash: hash } : { newHash: hash };
     };
     const currentSides = new Map<string, SharedSides>();
-    for (const file of input.files) currentSides.set(file.path, {});
+    for (const file of input.files) if (file.role !== "questions") currentSides.set(file.path, {});
     const workThreads: Extract<Work, { kind: "place" }>["threads"] = [];
     // Build each revision transition once. Only pre-carried rows need the legacy walk.
     const transitions = new Map<string, Map<string, string | null>>();
@@ -460,8 +468,10 @@ async function computePublish(
       }
       workThreads.push({ id: thread.id, target: thread.target, last, topicAnchor, renames: steps, carried: start });
     }
+    const questionThreads = workThreads.filter((t) => t.target.kind === "question");
+    const otherThreads = workThreads.filter((t) => t.target.kind !== "question");
     let placedRows: Extract<Awaited<ReturnType<Executor>>, { kind: "place" }>["placements"] = [];
-    if (workThreads.length) {
+    if (otherThreads.length) {
       const needsWriteup = workThreads.some(({ target }) => target.kind === "writeup-span");
       const needsTopicText = workThreads.some(({ target }) => target.kind === "topic" && target.part);
       if (needsWriteup) await sideText(renderedBlob);
@@ -477,7 +487,7 @@ async function computePublish(
           ...(needsTopicText
             ? { topicText: new Map(input.topics.map((t) => [t.slug, { title: t.title, summary: t.summary }])) }
             : {}),
-          threads: workThreads,
+          threads: otherThreads,
         });
         if (result.kind !== "place") throw new Error("wrong result");
         placedRows = result.placements;
@@ -545,6 +555,44 @@ async function computePublish(
           contentKey: randomBytes(32).toString("base64url"),
         };
         await q.insert(revisions).values(revision);
+        const questionSet = await renderQuestionSet(
+          input,
+          execute,
+          async (hash) => {
+            const bytes = await deps.blobs.get(ownerId, hash, q);
+            if (!bytes) throw new ApiError("blob_missing");
+            return bytes;
+          },
+          async (bytes) => {
+            const hash = await deps.blobs.put(ownerId, bytes, "application/json", undefined, q);
+            questionHolds.push(hash);
+            return hash;
+          },
+          renderBudget,
+          deps.signal,
+        );
+        if (questionThreads.length) {
+          const questions = new Map(questionSet?.rows.map((row) => [row.questionId, questionSet.path]));
+          const result = await execute({
+            kind: "place",
+            writeup: null,
+            docs: new Map(),
+            texts: new Map(),
+            files: new Map(),
+            topics: new Set(),
+            questions,
+            threads: questionThreads,
+          });
+          if (result.kind !== "place") throw new Error("Missing question placements");
+          placedRows.push(...result.placements);
+        }
+        if (questionSet) {
+          const { rows, ...set } = questionSet;
+          const scope = { ownerId, reviewId: review.id, revisionId: revision.id };
+          await q.insert(questionSets).values({ ...scope, ...set });
+          await q.insert(revisionQuestions).values(rows.map((row) => ({ ...scope, ...row })));
+          await pruneDraftChoices(ownerId, q, review.id, rows);
+        }
         if (input.tags?.length)
           await writeAgentItemTags(ownerId, q, instanceId, review.id, { add: input.tags, remove: [] }, Date.now());
         for (const topic of input.topics)
@@ -568,13 +616,16 @@ async function computePublish(
         });
         const fileKey = (file: { role: string; path: string; view?: DocView }) =>
           `${file.role === "diff" ? "diff" : file.role === "doc" && docViewOf(file) === "source" ? "source" : "doc"}:${file.path}`;
-        const ids = new Map(input.files.map((file) => [fileKey(file), randomUUID()]));
+        const ids = new Map(
+          input.files.filter((file) => file.role !== "questions").map((file) => [fileKey(file), randomUUID()]),
+        );
         const ordered = input.files
           .map((file, ord) => ({ file, ord }))
           .sort((a, b) => Number(a.file.role === "asset") - Number(b.file.role === "asset"));
         const htmlLooks: NonNullable<PublishResponseWire["htmlLooks"]> = [];
         let inserted = 0;
         for (const { file, ord } of ordered) {
+          if (file.role === "questions") continue;
           checkPublishSignal(deps.signal);
           const fileId = ids.get(fileKey(file));
           if (!fileId) throw new Error("Missing file id");
@@ -732,6 +783,7 @@ async function computePublish(
     }
     throw new ApiError("publish_conflict");
   } finally {
+    deps.blobs.release(questionHolds);
     deps.signal?.removeEventListener("abort", stop);
     await worker?.close();
   }

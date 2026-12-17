@@ -158,7 +158,7 @@ export async function commentHtml(
   let sourceChars = 0;
   bodies.forEach((body, index) => {
     const key = keys[index] ?? "";
-    if (found.has(key)) return;
+    if (!body || found.has(key)) return;
     const hit = cache.get(key);
     if (hit) {
       // Re-insert to mark it as recently used.

@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import { DEFAULT_MODE, LIMITS, type SendRequest } from "@recense/contract";
 import { and, count, eq, inArray, isNull } from "drizzle-orm";
 import type { Db } from "../../db/client.ts";
+import { revisionKind } from "../../db/repo/items.ts";
 import { newestRevision, requireReview } from "../../db/repo/thread-access.ts";
-import { comments, reviews, sends, threads } from "../../db/schema.ts";
+import { comments, reviews, revisions, sends, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
-import { commentTargetReserve, envelopeBytes, jsonBytes } from "./payload.ts";
+import { answerReserve, commentTargetReserve, envelopeBytes, jsonBytes } from "./payload.ts";
 
 export function createSend(ownerId: string, db: Db, reviewId: string, request: SendRequest, now: number) {
   return db.transaction(async (q) => {
@@ -14,6 +15,14 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
     if (review.state === "settled") throw new ApiError("invalid_state");
     const newest = await newestRevision(ownerId, q, reviewId);
     if (request.revision !== newest.seq) throw new ApiError("stale_revision");
+    const kind = (
+      await q
+        .select({ kind: revisionKind })
+        .from(revisions)
+        .where(and(eq(revisions.ownerId, ownerId), eq(revisions.id, newest.id)))
+        .get()
+    )?.kind;
+    if (kind === "ask" && request.kind === "approve") throw new ApiError("invalid_state");
     const unsent = and(
       eq(comments.ownerId, ownerId),
       eq(comments.reviewId, reviewId),
@@ -27,7 +36,7 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
     if (request.kind === "go") {
       let bytes = envelopeBytes + (request.instruction?.trim() ? jsonBytes(request.instruction) + 1 : 0);
       const pending = await q
-        .select({ threadId: threads.id, body: comments.body, target: threads.target })
+        .select({ threadId: threads.id, body: comments.body, answer: comments.answer, target: threads.target })
         .from(comments)
         .innerJoin(
           threads,
@@ -41,7 +50,7 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
           targetBytes = commentTargetReserve(comment.target);
           targetReserves.set(comment.threadId, targetBytes);
         }
-        bytes += targetBytes + jsonBytes(comment.body) - 2;
+        bytes += targetBytes + jsonBytes(comment.body) - 2 + answerReserve(comment.body, comment.answer);
         if (bytes > LIMITS.handoffBytes) throw new ApiError("too_large");
       }
     }
@@ -52,7 +61,7 @@ export function createSend(ownerId: string, db: Db, reviewId: string, request: S
       reviewId,
       revisionId: newest.id,
       kind: request.kind,
-      mode: request.kind === "go" ? (request.mode ?? DEFAULT_MODE) : null,
+      mode: request.kind === "go" ? (kind === "ask" ? DEFAULT_MODE : (request.mode ?? DEFAULT_MODE)) : null,
       instruction: request.kind === "go" && request.instruction?.trim() ? request.instruction : null,
       createdAt: now,
     });

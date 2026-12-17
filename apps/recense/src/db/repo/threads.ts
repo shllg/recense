@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { CreateThreadRequest } from "@recense/contract";
+import type { AnswerInput, CreateThreadRequest } from "@recense/contract";
 import { and, eq, gte } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import { computePlacements, type PlacementDeps } from "../../server/mailbox/placement.ts";
@@ -7,6 +7,7 @@ import { publishSlots } from "../../server/publish/lifecycle.ts";
 import type { Db } from "../client.ts";
 import { comments, files, placements, revisions, threads, topics, writeups } from "../schema.ts";
 
+import { answerForWrite, placementQuestions } from "./questions.ts";
 import { eventInfo, newestRevision, requireComment, requireReview, requireThread } from "./thread-access.ts";
 
 export async function createThread(
@@ -34,6 +35,8 @@ export async function createThread(
         for (const revision of history)
           snapshots.push({
             revision,
+            questions:
+              request.target.kind === "question" ? await placementQuestions(ownerId, q, revision.id) : undefined,
             files: await q
               .select()
               .from(files)
@@ -72,11 +75,25 @@ export async function createThread(
         if (!createdRevisionId) throw new ApiError("invalid_target");
         const commentId = randomUUID();
         const time = now();
+        const questionId = request.target.kind === "question" ? request.target.questionId : null;
+        if (
+          questionId &&
+          (await q
+            .select({ id: threads.id })
+            .from(threads)
+            .where(
+              and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), eq(threads.questionId, questionId)),
+            )
+            .get())
+        )
+          throw new ApiError("invalid_state");
+        const answer = await answerForWrite(ownerId, q, reviewId, questionId, request.answer, newest.id);
         await q.insert(threads).values({
           id: threadId,
           ownerId,
           reviewId,
           target: request.target,
+          questionId,
           createdRevisionId,
           createdAt: time,
           updatedAt: time,
@@ -88,6 +105,7 @@ export async function createThread(
           threadId,
           author: "user",
           body: request.body,
+          answer,
           createdAt: time,
           updatedAt: time,
         });
@@ -101,7 +119,7 @@ export async function createThread(
     release();
   }
 }
-export function addComment(ownerId: string, db: Db, threadId: string, body: string, now: number) {
+export function addComment(ownerId: string, db: Db, threadId: string, body: string, now: number, input?: AnswerInput) {
   return db.transaction(async (q) => {
     const thread = await requireThread(ownerId, q, threadId);
     const commentId = randomUUID();
@@ -111,6 +129,7 @@ export function addComment(ownerId: string, db: Db, threadId: string, body: stri
       reviewId: thread.reviewId,
       threadId,
       body,
+      answer: await answerForWrite(ownerId, q, thread.reviewId, thread.questionId, input),
       author: "user",
       createdAt: now,
       updatedAt: now,
@@ -122,14 +141,23 @@ export function addComment(ownerId: string, db: Db, threadId: string, body: stri
     return { ...(await eventInfo(ownerId, q, thread.reviewId, threadId)), commentId };
   });
 }
-export function editComment(ownerId: string, db: Db, commentId: string, body: string, now: number) {
+export function editComment(
+  ownerId: string,
+  db: Db,
+  commentId: string,
+  body: string,
+  now: number,
+  input?: AnswerInput,
+) {
   return db.transaction(async (q) => {
     const comment = await requireComment(ownerId, q, commentId);
     if (comment.author !== "user") throw new ApiError("not_found");
     if (comment.sendId) throw new ApiError("comment_frozen");
+    const thread = await requireThread(ownerId, q, comment.threadId);
+    const answer = await answerForWrite(ownerId, q, thread.reviewId, thread.questionId, input);
     await q
       .update(comments)
-      .set({ body, updatedAt: now })
+      .set({ body, answer, updatedAt: now })
       .where(and(eq(comments.ownerId, ownerId), eq(comments.id, commentId)));
     return eventInfo(ownerId, q, comment.reviewId, comment.threadId, commentId);
   });

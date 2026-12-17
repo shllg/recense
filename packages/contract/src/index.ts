@@ -35,6 +35,7 @@ export * from "./pins.ts";
 export * from "./placement.ts";
 export * from "./pub-stylesheet.ts";
 export * from "./publish.ts";
+export * from "./questions.ts";
 export * from "./review.ts";
 export * from "./review-link.ts";
 export * from "./sample.ts";

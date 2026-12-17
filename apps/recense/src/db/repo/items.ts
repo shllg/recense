@@ -52,12 +52,21 @@ import { snoozeInEffect } from "./snooze.ts";
 export { listItemTags } from "./item-tags.ts";
 export { requireReview as requireItem } from "./thread-access.ts";
 
-export function isPublishRevision(revision: Pick<typeof revisions.$inferSelect, "writeupEmpty" | "base">) {
-  return revision.writeupEmpty && revision.base === null;
-}
+export const isQuestionOpen = sql<number>`not exists(
+  select 1 from threads t join comments c on c.owner_id=t.owner_id and c.review_id=t.review_id and c.thread_id=t.id
+  left join sends s on s.owner_id=c.owner_id and s.review_id=c.review_id and s.id=c.send_id
+  where t.owner_id=revision_questions.owner_id and t.review_id=revision_questions.review_id
+  and t.question_id=revision_questions.question_id and c.author='user'
+  and (c.send_id is null or s.revision_id=revision_questions.revision_id))`;
+const openQuestionCount = sql<
+  number | null
+>`case when exists(select 1 from question_sets qs where qs.owner_id=revisions.owner_id and qs.revision_id=revisions.id)
+  then (select count(*) from revision_questions where owner_id=revisions.owner_id and revision_id=revisions.id and ${isQuestionOpen}) end`;
 
 export const revisionKind = sql<ItemKindKey>`case when ${revisions.writeupEmpty} and ${revisions.base} is null
-  then 'publish' else 'review' end`.as("kind");
+  then case when exists(select 1 from question_sets qs where qs.owner_id=revisions.owner_id and qs.revision_id=revisions.id)
+  and not exists(select 1 from files f where f.owner_id=revisions.owner_id and f.revision_id=revisions.id and f.role='doc')
+  then 'ask' else 'publish' end else 'review' end`.as("kind");
 const projectName = sql<string | null>`coalesce(${reviews.project}, nullif(${repos.name}, '.git'))`;
 export const itemProject = projectName.as("project");
 
@@ -178,6 +187,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
       revisionId: revisions.id,
       newestRevision: revisions.seq,
       needsYouCount: revisions.needsYouCount,
+      openQuestions: openQuestionCount,
       kind: revisionKind,
     })
     .from(reviews)
@@ -285,6 +295,7 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
       state: review.state,
       newestRevision,
       needsYouCount: row.needsYouCount,
+      openQuestions: row.openQuestions,
       unsentCount: draftCounts.get(review.id) ?? 0,
       openThreads: openCounts.get(review.id) ?? 0,
       pendingSend: pendingIds.has(review.id),

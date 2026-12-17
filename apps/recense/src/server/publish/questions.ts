@@ -1,0 +1,76 @@
+import {
+  effectiveQuestionOptions,
+  LIMITS,
+  type PublishRequest,
+  parseQuestionSet,
+  questionFingerprint,
+  type RenderedBlock,
+} from "@recense/contract";
+import { ApiError } from "../http/errors.ts";
+import { WorkTimeout } from "./executor.ts";
+import { checkPublishSignal } from "./lifecycle.ts";
+import type { Executor, WorkResult } from "./work.ts";
+
+export async function renderQuestionSet(
+  input: PublishRequest,
+  execute: Executor,
+  read: (hash: string) => Promise<ArrayBuffer | Uint8Array>,
+  put: (bytes: Buffer) => Promise<string>,
+  budget: { count: number; bytes: number },
+  signal?: AbortSignal,
+  onRendered?: (bytes: number) => void,
+) {
+  const setFile = input.files.find((file) => file.role === "questions");
+  if (!setFile?.newBlob) return;
+  const source = new Uint8Array(await read(setFile.newBlob));
+  let set: ReturnType<typeof parseQuestionSet>;
+  if (source.byteLength > LIMITS.questionSetBytes) throw new ApiError("too_large");
+  try {
+    set = parseQuestionSet(source, new Set(input.topics.map((t) => t.slug)));
+  } catch (error) {
+    const field =
+      error instanceof Error && "issues" in error && Array.isArray(error.issues)
+        ? error.issues[0]?.path?.join(".")
+        : undefined;
+    throw new ApiError("invalid_request", { kind: "question_field", field: field || "questions" });
+  }
+  let { count, bytes } = budget;
+  const beforeQuestions = bytes;
+  const markdown = async (source: string | undefined, section: string) => {
+    if (source === undefined) return undefined;
+    let result: WorkResult;
+    try {
+      result = await execute({ kind: "question-markdown", source, section, repoUrl: input.repoUrl });
+    } catch (error) {
+      checkPublishSignal(signal);
+      throw new ApiError(error instanceof WorkTimeout ? "too_large" : "invalid_request");
+    }
+    if (result.kind !== "question-markdown") throw new Error("Missing question rendering");
+    count += result.count;
+    if (count > LIMITS.blocksPerRevision || bytes + result.bytes.byteLength > LIMITS.renderedBytesPerRevision)
+      throw new ApiError("too_large");
+    bytes += result.bytes.byteLength;
+    return JSON.parse(Buffer.from(result.bytes).toString()) as RenderedBlock[];
+  };
+  const intro = await markdown(set.intro, "overview");
+  const questions = [];
+  const rows = [];
+  for (const [position, question] of set.questions.entries()) {
+    const { context, ...fields } = question;
+    questions.push({ ...fields, context: await markdown(context, `t-${question.id}-body`), open: true });
+    rows.push({
+      position,
+      questionId: question.id,
+      type: question.type,
+      prompt: question.prompt,
+      options: [...effectiveQuestionOptions(question)],
+      fingerprint: await questionFingerprint(question),
+    });
+  }
+  const encoded = Buffer.from(JSON.stringify({ version: 1, path: setFile.path, intro, questions }));
+  onRendered?.(encoded.length);
+  // Section bytes were charged while rendering to bound peak memory.
+  bytes = beforeQuestions + encoded.length;
+  if (bytes > LIMITS.renderedBytesPerRevision) throw new ApiError("too_large");
+  return { path: setFile.path, sourceBlob: setFile.newBlob, renderedBlob: await put(encoded), rows };
+}

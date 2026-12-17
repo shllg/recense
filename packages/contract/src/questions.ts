@@ -1,0 +1,126 @@
+import { z } from "zod";
+import { LIMITS } from "./limits.ts";
+import { WriteupInput } from "./manifest.ts";
+import { QuestionSlug, TopicSlug } from "./review.ts";
+import type { HandoffAnswer } from "./wait.ts";
+
+export const QUESTIONS_FEATURE = "questions";
+export { QuestionSlug } from "./review.ts";
+export const QuestionType = z.enum(["yes-no", "one", "many", "text"]);
+export type QuestionType = z.infer<typeof QuestionType>;
+
+function plainLine(max: number) {
+  return z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((text) => /\S/.test(text), "must not be blank")
+    .refine((text) => text.isWellFormed(), "must be well-formed UTF-16")
+    .refine((text) => !/[\r\n\u2028\u2029]/u.test(text), "must be one line");
+}
+
+export const AnswerChoice = z.strictObject({ id: QuestionSlug, label: plainLine(LIMITS.questionOptionLabelChars) });
+export const QuestionOption = AnswerChoice.extend({ recommended: z.literal(true).optional() });
+export type QuestionOption = z.infer<typeof QuestionOption>;
+
+function uniqueIds(entries: { id: string }[], ctx: z.RefinementCtx) {
+  const seen = new Set<string>();
+  for (const [index, { id }] of entries.entries()) {
+    if (seen.has(id)) ctx.addIssue({ code: "custom", path: [index, "id"], message: "duplicate id" });
+    seen.add(id);
+  }
+}
+
+// Shared by the source set and its rendered read view.
+export const QuestionFields = z
+  .strictObject({
+    id: QuestionSlug,
+    prompt: plainLine(LIMITS.questionPromptChars),
+    type: QuestionType,
+    options: z
+      .array(QuestionOption)
+      .min(2)
+      .max(LIMITS.questionOptions)
+      .superRefine(uniqueIds)
+      .refine((options) => options.filter((option) => option.recommended).length <= 1, "at most one recommended option")
+      .optional(),
+    topic: TopicSlug.optional(),
+  })
+  .refine((q) => (q.type === "one" || q.type === "many") === (q.options !== undefined), {
+    path: ["options"],
+    message: "one and many require options; yes-no and text take none",
+  });
+
+export const Question = QuestionFields.safeExtend({ context: WriteupInput.shape.overview.optional() });
+export type Question = z.infer<typeof Question>;
+
+export function questionList<T extends z.ZodType<{ id: string }>>(question: T) {
+  return z.array(question).min(1).max(LIMITS.questionsPerSet).superRefine(uniqueIds);
+}
+
+export const QuestionSet = z.strictObject({
+  version: z.literal(1),
+  intro: WriteupInput.shape.overview.optional(),
+  questions: questionList(Question),
+});
+export type QuestionSet = z.infer<typeof QuestionSet>;
+
+/** The manifest references a separate JSON file. Validate its topics once that file is read. */
+export function parseQuestionSet(bytes: Uint8Array, topics: ReadonlySet<string>): QuestionSet {
+  if (bytes.byteLength > LIMITS.questionSetBytes) throw new RangeError("questions file exceeds the UTF-8 byte limit");
+  const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  return QuestionSet.superRefine(({ questions }, ctx) => {
+    for (const [index, question] of questions.entries()) {
+      if (question.topic !== undefined && !topics.has(question.topic))
+        ctx.addIssue({
+          code: "custom",
+          path: ["questions", index, "topic"],
+          message: `question ${question.id} topic is not declared`,
+        });
+    }
+  }).parse(JSON.parse(source));
+}
+
+export const YES_NO_OPTIONS = [
+  { id: "yes", label: "Yes" },
+  { id: "no", label: "No" },
+] as const;
+
+export function effectiveQuestionOptions(question: Pick<Question, "type" | "options">): readonly QuestionOption[] {
+  if (question.type === "yes-no") return YES_NO_OPTIONS;
+  if (question.type === "text") return [];
+  return question.options ?? [];
+}
+
+export async function questionFingerprint(question: Question): Promise<string> {
+  const options = effectiveQuestionOptions(question).map(({ id, label }) => [id, label]);
+  const bytes = new TextEncoder().encode(JSON.stringify([question.prompt, question.type, options]));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export const AnswerInput = z.strictObject({
+  choices: z
+    .array(QuestionSlug)
+    .max(LIMITS.questionOptions)
+    .refine((choices) => new Set(choices).size === choices.length, "duplicate choice"),
+});
+export type AnswerInput = z.infer<typeof AnswerInput>;
+
+const choices = z.array(AnswerChoice).max(LIMITS.questionOptions).superRefine(uniqueIds);
+export const AnswerView = z.strictObject({ choices, dropped: choices.optional() });
+export type AnswerView = z.infer<typeof AnswerView>;
+export const StoredAnswer = AnswerView.extend({ fingerprint: z.string().regex(/^[0-9a-f]{64}$/) });
+export type StoredAnswer = z.infer<typeof StoredAnswer>;
+
+export const ANSWER_LINE_CHARS = 2000;
+export function answerLine(answer: HandoffAnswer): string {
+  const parts: string[] = [];
+  if (answer.choices.length) parts.push(`${answer.choices.map(({ label }) => label).join(", ")}.`);
+  else if (answer.type !== "text" && !answer.dropped?.length) parts.push("None of the options.");
+  for (const choice of answer.dropped ?? []) parts.push(`Chose a removed option: ${choice.label}.`);
+  if (answer.note) parts.push(parts.length ? `Note: ${answer.note}` : answer.note);
+  const line = parts.join(" ").replace(/\s+/gu, " ").trim();
+  if (line.length <= ANSWER_LINE_CHARS) return line;
+  return `${line.slice(0, ANSWER_LINE_CHARS - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+}

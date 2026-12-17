@@ -70,6 +70,8 @@ test("the lifecycle migration adds columns, an index and the tombstone table wit
         "files_owner_new_blob_idx",
         "files_owner_old_blob_idx",
         "files_owner_rendered_blob_idx",
+        "question_sets_owner_rendered_blob_idx",
+        "question_sets_owner_source_blob_idx",
         "viewed_files_owner_new_blob_idx",
         "viewed_files_owner_old_blob_idx",
         "writeups_owner_rendered_blob_idx",

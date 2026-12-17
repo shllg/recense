@@ -520,6 +520,7 @@ export async function renderRevision(
     return thread === undefined ? [] : [{ index, thread, jump: newsJumps[entryIndex] ?? "none" }];
   });
   return {
+    bytes: bytes + writeupBytes.length - renderedBytes.length,
     pdfMetadata,
     writeupIds: rendered.ids,
     markdownBlocks,

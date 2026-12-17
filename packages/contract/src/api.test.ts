@@ -92,6 +92,11 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     newInRevisionQuoteChars: 120,
     needsYouItems: 4,
     needsYouChars: 300,
+    questionsPerSet: 50,
+    questionPromptChars: 300,
+    questionOptions: 6,
+    questionOptionLabelChars: 120,
+    questionSetBytes: 2097152,
     checkedItems: 12,
     headingsPerDoc: 1024,
     htmlPartsPerDoc: 10000,
@@ -146,7 +151,7 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     publishJsonBytes: 8388608,
     requestJsonBytes: 1048576,
   });
-  expect(FileRole.options).toEqual(["diff", "doc", "asset"]);
+  expect(FileRole.options).toEqual(["diff", "doc", "asset", "questions"]);
   expect(FileStatus.options).toEqual(["added", "modified", "deleted", "renamed", "mode-changed"]);
   expect(FileFlag.options).toEqual(["binary", "oversized"]);
   expect(OTHER_TOPIC).toEqual({ slug: "other", title: "Other changes" });
@@ -154,6 +159,7 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
 
 test.each([
   ["diff side", LIMITS.diffSideBytes],
+  ["question set", LIMITS.questionSetBytes],
   ["Markdown doc", LIMITS.markdownDocBytes],
   ["HTML doc", LIMITS.htmlDocBytes],
   ["publish JSON", LIMITS.publishJsonBytes],

@@ -90,6 +90,7 @@ export function mediaType(path: string): string {
 }
 
 export function fileMediaType(file: { role: string; path: string; view?: DocView }): string {
+  if (file.role === "questions") return "application/json";
   if (file.role === "diff" || (file.role === "doc" && docViewOf(file) === "source")) return "text/plain";
   if (file.role === "doc") return isRenderedHtmlDoc(file) ? "text/html" : "text/markdown";
   return mediaType(file.path);

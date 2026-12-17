@@ -1113,10 +1113,10 @@ base if the tab holds N, or no theme if it does not.
 `ReviewState = "open" | "approved" | "settled"`. `settled` is the stored and wire value for a
 retired review; clients label it "Retired".
 `InboxItem = { id, title, origin: { id, name }, repo: string | null, project: string | null, branch: string | null,
-state: ReviewState, newestRevision, needsYouCount: number | null, unsentCount, openThreads, agentWaiting, pendingSend,
+state: ReviewState, newestRevision, needsYouCount: number | null, openQuestions: number | null, unsentCount, openThreads, agentWaiting, pendingSend,
 updatedAt, createdAt: string | null, movedTo: string | null, list: "active" | "snoozed" | "done", snoozed: boolean,
 snoozedUntil: string | null, activeUntil: string | null, releasedAt: string | null, pickedUpAt: string | null,
-kind: "review" | "publish", groupId: string | null, tags: ItemTag[], pinnedAt: string | null, pinOrder: number | null }`.
+kind: "review" | "publish" | "ask", groupId: string | null, tags: ItemTag[], pinnedAt: string | null, pinOrder: number | null }`.
 `createdAt`, additive under `/api/v1`, gives the review's creation time as an ISO 8601 UTC string and
 defaults to null only when an older server omits the field.
 `groupId` is the inbox group UUID, null when ungrouped (the default when omitted).
@@ -1162,9 +1162,16 @@ publish; no clock comparison between a revision and a confirmation is involved. 
 the same field, since it extends `InboxItem`. Clients show one state, by priority: approved;
 Agent waiting (`agentWaiting`); Not picked up yet (`pendingSend`); Picked up (`pickedUpAt`); none.
 
-`kind` is `"publish"` when the newest revision has an empty writeup and no diff (no `base`), as
-`recense publish <path>` produces; otherwise `"review"`. It follows the newest revision, so a later
-revision can change it. Both views carry it.
+The newest revision determines `kind`. A revision with an empty writeup and no base is an Ask
+(`"ask"`) when it has a question set and no doc file. Other revisions with an empty writeup and
+no base are pubs (`"publish"`). The remaining revisions are reviews (`"review"`).
+Pubs and reviews can both include a question set.
+
+`openQuestions` counts open questions in the newest revision, from 0 to 50. It is null when that
+revision has no set, and defaults to null for older servers. A question is open until its thread
+has a user answer in draft or a user answer sent on this revision. A carried draft counts as an
+answer. A question with only answers sent on earlier revisions opens again. Draft answers also
+count in `unsentCount` and their threads follow the usual `openThreads` rule.
 
 `agentWaiting` is true for a server-held wait (including its 35-second grace
 period) or an unexpired direct-wait row for the same owner and review. Direct waits renew a
@@ -1240,7 +1247,7 @@ Both are reviewer-only, as is the revision endpoint below.
 
 `GET /api/v1/reviews/:id/revisions/:seq` returns `RevisionView = { seq, base, head, main, writeupEmpty,
 topics: TopicMeta[], viewedTopics: ViewedTopic[], files: FileView[], writeup: RenderedWriteup, links: PublishLink[],
-repoUrl: string | null, issueRefs: IssueRef[], docs, resources, threads: ThreadView[],
+repoUrl: string | null, issueRefs: IssueRef[], docs, resources, questionSet?: QuestionSetView, threads: ThreadView[],
 changedBlocks: { blockId: BlockId, revision: number }[], changedSince?: number }`.
 `ViewedTopic = { slug, viewed: "viewed" | "stale", viewedOn }`, where `viewedOn` is the positive
 revision sequence when marked. Unmarked topics are omitted. Older servers may omit `viewedTopics`,
@@ -1248,6 +1255,15 @@ which defaults to an empty array.
 The `resources` array defaults to empty for older servers. Each entry gives the PDF's `path`, its own
 `title` or null, `bytes` from the blob size, `pages` (1–100000 or null), and its `url` at
 `/api/v1/media/<sha256>`. Entries are sorted by path. The file name supplies a missing display title.
+
+When the requested revision carries a questions file, `questionSet` gives its
+`QuestionSetView = { path, version: 1, intro?: RenderedBlock[], questions }`. Each question
+has the published id, prompt, type, optional options and topic, plus `open: boolean`. Its
+optional `context` and the set's optional `intro` are arrays of server-rendered blocks from
+the writeup Markdown sanitize pipeline. They share the revision's block and byte budgets.
+Prompts and option labels are plain strings. The path and question id form the comment target.
+The set appears only in `questionSet`. Entries in `RevisionView.files` have role `diff`, `doc` or `asset`.
+Revisions without a set omit the field.
 
 An HTML doc optionally includes `changes: { parts: number, marks: { index: number, revision: number }[] }`.
 `parts` is the number of parts found by the server, at most `htmlPartsPerDoc` (10000).
@@ -2034,9 +2050,17 @@ Doc positions are keyed by review, doc, revision and view. Without `view`, HTML 
 Markdown uses `reading`. In slice A, HTML always renders Original layout and Markdown renders its
 blocks, regardless of the requested view. The link hardener never emits `view`.
 
-`ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn,
-comments: { id, author: "user" | "agent", body, html?: string | null, outcome?: Outcome, sent: boolean,
+`ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, questionChanged?: true,
+comments: { id, author: "user" | "agent", body, answer?: AnswerView, html?: string | null, outcome?: Outcome, sent: boolean,
 sentOn: number | null }[] }`.
+A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
+Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
+keeps its note and moves that choice to `dropped` with its original label. A question thread
+carries `questionChanged: true` when its newest answer's fingerprint differs from the current
+question. The fingerprint covers the prompt, type and ordered effective option ids and labels.
+Changes to context, topic or the recommendation alone leave it unchanged. Editing an answer
+records the current fingerprint. The field is absent when there is no change to mark.
+
 `html` is the comment `body`, a Markdown source, rendered on the server on every read through the same
 sanitize pipeline as docs (including `hardenLinks`, so absolute web links carry `target="_blank"` and
 `rel`, and `#123` links when the revision has a `repoUrl`), but without Shiki: a fence stays plain
@@ -2253,12 +2277,12 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `RenderedWriteup.terms` | Optional array of at most `glossaryTerms` (50) entries: `term` 1–`glossaryTermChars` (100) characters, plain-text `definition` 0–`glossaryDefinitionChars` (2000) characters, and a validated `blockId: BlockId` |
 | `RenderedWriteup.sections[].key`, `RenderedBlock.section` | Accepts the fixed keys in `WRITEUP_SECTION_KEYS` and `t-<TopicSlug>-why/example/body`. The thirteen shown fixed sections exclude the hidden `review` key. Block sections also allow `doc-<hash8>`. TopicSlug permits 1–64 characters, so the longest topic section key is 74 characters |
 | `RenderedWriteup.sections[].label` | `titleChars + " — Example".length` (210), the longest renderer suffix appended to a topic title |
-| Section `blocks` and Markdown doc `blocks` | Each at most `blocksPerRevision` (100000); the same limit also applies to all writeup blocks combined and to writeup plus doc blocks combined |
+| Writeup, Markdown doc and question set blocks | `blocksPerRevision` (100000) across all blocks in the revision, including the question set intro and contexts |
 | `RenderedBlock.html`, `text`, `source` | Each bounded by `renderedBytesPerRevision` (268435456) UTF-8 bytes, the stored renderer output budget; source is optional |
-| `RenderedWriteup`, Markdown doc block arrays, and revision rendered content | Serialized UTF-8 JSON must fit `renderedBytesPerRevision`, including escaping and structure. The revision budget combines the writeup, present doc title/heading metadata and nonempty Markdown doc block arrays; empty arrays can represent docs without stored rendered data and add no bytes to that combined read check |
+| `RenderedWriteup`, Markdown doc block arrays, and revision rendered content | Serialized UTF-8 JSON must fit `renderedBytesPerRevision`, including escaping and structure. The revision budget combines the writeup, the question set read view when present, present doc title/heading metadata and nonempty Markdown doc block arrays; empty arrays can represent docs without stored rendered data and add no bytes to that combined read check |
 | File/doc paths, `oldPath`, block IDs and `changedBlocks[].blockId` | Reuse `FilePath`/`BlockId`, including `pathChars` (4096), path segments of at most `pathSegmentChars` (255), and the existing format checks |
 | Topics and section/file topic references | Reuse `TopicMeta`/`TopicSlug`: 64-character slugs, `titleChars`, `summaryChars`, `blastScopeChars` and `blastNoteChars` limits and their existing value checks |
-| `ThreadView.comments[].body` | Reuses `CommentBody`: `commentBodyChars` (20000), nonblank, well-formed UTF-16 |
+| `ThreadView.comments[].body` | `commentBodyChars` (20000), well-formed UTF-16, nonblank or an empty string on an answer |
 | `RevisionView.changedBlocks[].revision`, `ThreadView.comments[].sentOn` | Positive safe integer revision sequences; `sentOn` also accepts `null` |
 | Thread targets and placements | Reuse `Target` and `Placement`, including their quote, context and line limits |
 | IDs, sequences, counts, order, timestamps, states, flags, outcomes, base/head | UUIDs, safe integers, ISO UTC datetimes, finite enums/booleans and full 40/64-character commit hashes as specified above; head additionally accepts `worktree` |
@@ -2289,7 +2313,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "agent-tags"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "agent-tags", "questions"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2482,9 +2506,15 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `agentNotes` | `fileId, ord` plus `AgentNoteView`; optional array, ordered per file, at most 8 per file and 64 per revision |
 | `writeups` | `id, revisionId, sourceBlob, renderedBlob` |
 | `threads` | `id, reviewId, target, state, createdRevisionId, createdAt, updatedAt` |
-| `comments` | `id, reviewId, threadId, author, body, outcome, sendId, createdAt, updatedAt`; user outcome is null; agent outcome is required and sendId null |
+| `comments` | `id, reviewId, threadId, author, body, answer?, outcome, sendId, createdAt, updatedAt`; user outcome is null; agent outcome is required and sendId null |
 | `sends` | `id, reviewId, revisionId, kind, mode, instruction, deliveryId, setAsideAt, createdAt`; Go requires mode; Approve has null mode/instruction |
 | `deliveries` | `id, reviewId, leaseUntil, confirmedAt, createdAt` |
+
+A question answer in a bundle carries `StoredAnswer = { choices, dropped?, fingerprint }`.
+The choice lists use the same id and label pairs as `AnswerView`. The fingerprint is the
+lowercase hex SHA-256 of the UTF-8 compact JSON array `[prompt, type, [[id, label], ...]]`
+using effective options in order. The bundle carries the set in `files` with role `questions`.
+The hub derives revision questions from its source blob.
 
 A hub advertising `agent-tags` accepts `agentTags`. Attach includes each name the agent
 added, in name-key order. Reviewer contributions stay local. Attach omits the field when the
@@ -2621,7 +2651,7 @@ The text side keeps its 1 MiB limit. For HTTP publish and attach, the destinatio
 `diff-images` to receive `image` fields or `diffImages` rows. Otherwise the CLI omits them and
 uploads only blobs referenced by the remaining fields. Direct publish keeps image sides.
 Paths and topic slugs are
-unique within their namespaces (diffs; rendered docs and assets; source docs); file, writeup,
+unique within their namespaces (diffs, rendered docs and assets, source docs, questions). File, writeup,
 newInRevision and needsYou topics must be declared. Verdict topics are not checked against them.
 `assets` is required for rendered HTML docs (including an empty array), optional for rendered Markdown
 docs, and absent on other files, including source-view docs. Lists contain no duplicates, and each
@@ -2696,8 +2726,8 @@ manifest with `role: "doc"`; otherwise validation issues `["main"]` with the mes
 `main is not a doc of this revision`. `"writeup"` opens Writeup even if its Markdown is empty.
 `base` and `head` appear together or neither appears. Commits are fully resolved lowercase hex
 object ids (40 characters for SHA-1 or 64 for SHA-256); `head` also accepts `"worktree"`.
-Docs-only reviews can omit both. Manifest files are `{ path, role: "diff" | "doc", topic?, source?, title?, view?: DocView, notes?: AgentNote[], prepared? }`;
-`source` is a non-empty local filename from which the CLI reads a doc, separate from its published
+Docs-only and questions-only publishes can omit both. Manifest files are `{ path, role: "diff" | "doc" | "questions", topic?, source?, title?, view?: DocView, notes?: AgentNote[], prepared? }`;
+`source` is a non-empty local filename from which the CLI reads a doc or question set, separate from its published
 path. It may be absolute or relative, has at most `pathChars` characters, must be well-formed UTF-16,
 and cannot contain NUL, C0 controls or DEL.
 
@@ -2788,7 +2818,7 @@ asset path check. A leading `./` is allowed; encoded separators such as `%2F` ar
 Image filenames that look secret-like are skipped as "may hold a secret", including
 secret-looking names such as `api-key.png`. HTML discovery is unchanged.
 
-The general `FileRole` vocabulary is `diff`, `doc`, `asset`; `FileStatus` is `added`, `modified`,
+The general `FileRole` vocabulary is `diff`, `doc`, `asset`, `questions`; `FileStatus` is `added`, `modified`,
 `deleted`, `renamed`, `mode-changed`; `FileFlag` is `binary` or `oversized`.
 `FilePath` also rejects a segment equal to `.git` or `git~1` after lowercasing and removing
 trailing dots/spaces, and rejects HFS-ignorable code points U+206A–U+206F.
@@ -2953,6 +2983,49 @@ underline and show a definition card on hover, focus or tap, with a link to the 
 The glossary starts folded even when changed; navigation to an entry opens it. Old Markdown
 glossaries render as before and get no marks. HTML docs declare their own glossary; see "Glossary in an
 HTML doc".
+
+#### Question sets
+
+A revision can publish one `questions` file with media type `application/json`. It carries one
+unflagged new blob and uses its own path namespace. A questions file takes no title, view,
+agent notes, parent, assets or image sides. A questions-only publish omits `main` and uses an
+empty writeup. Adding the set alongside a doc leaves that doc eligible for `main`.
+The manifest and publish request both declare the set in `files`. The server stores its path,
+source blob and rendered blob in one `question_sets` row per owner and revision.
+
+```json
+{
+  "version": 1,
+  "intro": "Choose a format for the sample export.",
+  "questions": [{
+    "id": "export-format",
+    "prompt": "Which format should the export use?",
+    "type": "one",
+    "options": [
+      { "id": "csv", "label": "CSV", "recommended": true },
+      { "id": "json", "label": "JSON" }
+    ]
+  }]
+}
+```
+
+`QuestionSet = { version: 1, intro?, questions }` contains 1–50 questions in display order.
+A question has `{ id, prompt, context?, type, options?, topic? }`. Question ids are unique in
+the set and stable across revisions. Question and option ids match `^[a-z0-9][a-z0-9-]{0,63}$`.
+The prompt and option labels are nonblank, well-formed, single-line text, up to 300 and 120
+characters respectively. A line cannot contain CR, LF, U+2028 or U+2029.
+`one` and `many` require 2–6 options with distinct ids. At most one option may carry
+`recommended: true`. A `yes-no` question omits options and has the fixed choices `yes` (Yes)
+and `no` (No). A `text` question omits options and takes a written answer.
+An optional `topic` names a topic declared by the same review. An undeclared topic returns an
+issue naming the question and its field, such as `questions.0.topic`.
+
+The optional intro and each context hold Markdown, each up to `writeupSectionBytes` UTF-8
+bytes. The complete file is checked against `questionSetBytes` before JSON parsing.
+The server serves the rendered set in the revision read view. The media and content routes
+do not serve the questions file. Publish requires the destination's `questions` feature
+before upload. Attach holds each item with a question set in any revision when the hub
+lacks the feature and reports the count and the CLI version to update to.
 
 #### Glossary in a Markdown doc
 
@@ -3142,6 +3215,7 @@ same way; an absent field imports as null.
 | `lines` | `path`, `side: "old" | "new"`, `start`, `end`, `lines`, `before`, `after` |
 | `source-lines` | `path`, `start`, `end`, `lines`, `before`, `after` |
 | `file` | `path` |
+| `question` | `path` of the questions file, `questionId` |
 | `topic` | `slug`; for a quote on the title or summary also `part: "title" \| "summary"`, `quote`, `prefix`, `suffix` (all four or none) |
 | `review` | No additional fields. |
 
@@ -3162,7 +3236,7 @@ Paths must be well-formed UTF-16, with at most `pathChars` characters overall an
 filesystem access.
 
 `Placement` is `{ status: "placed", location: PlacementLocation }` or
-`{ status: "unplaced", reason }`. Reasons are `block-gone`, `ambiguous`, `topic-gone`, `file-gone`
+`{ status: "unplaced", reason }`. Reasons are `block-gone`, `ambiguous`, `topic-gone`, `file-gone`,
 and `lines-gone`, plus `not-placed`: the server holds no placement for this revision.
 Missing placement rows are delivered as `unplaced` with `not-placed` and the original target.
 Locations use the target's `kind`. Span locations contain `start` and `end`
@@ -3172,6 +3246,9 @@ doc spans retain `path` and `blockId`; HTML spans retain `path`. Line locations 
 `side`, `start`, `end`, using the same 1-based inclusive convention. Source-line locations omit `side`.
 Topic locations carry `slug`, plus `part`, `start`, `end` for a quote, with span offsets within the
 normalized title or summary text. File and review locations use the same fields as their targets.
+A question location is `{ kind: "question", path, questionId }` on the placed revision. A thread
+follows the stable question id across edits and file renames. A revision that drops the question
+places the thread as `unplaced` with reason `block-gone`. For a `question` target this means “No longer asked”.
 Placement describes the newest revision; a thread keeps its original target separately.
 A topic quote follows the writeup-span rules, with the topic's title and summary as its blocks.
 The part it was last placed on is the same block only while its normalized text is unchanged.
@@ -3184,13 +3261,13 @@ is `topic-gone`.
 ### Done list
 
 `GET /api/v1/done` requires `read` scope. It lists all of the owner's ungrouped, unbinned
-reviews and pubs in state `approved` or `settled`, including approvals still in Active.
+reviews, pubs and Asks in state `approved` or `settled`, including approvals still in Active.
 Like the bin, it excludes moved local copies.
 The inbox's Done window and row cap apply only to the inbox.
 
 All query parameters are optional. Supply `beforeAt` (ISO datetime) and `beforeId` (UUID)
 together to continue strictly after the last row, ordered by `updatedAt` descending and `id`
-ascending. Filter by `kind` (`review` or `publish`), `machine` (origin instance UUID), `project`
+ascending. Filter by `kind` (`review`, `publish` or `ask`), `machine` (origin instance UUID), `project`
 (exact name, 1 to `titleChars` characters), or `q` (1 to `doneQueryChars` characters).
 A search accepts up to 8 whitespace-separated words (`doneQueryWords`). It filters every done item that
 passes the other filters. Whitespace-only search matches everything. Each word must match
@@ -3472,7 +3549,7 @@ objects reject unknown keys.
 
 | Field | Operator | Operand |
 |---|---|---|
-| `kind` | `is`, `isNot` | `values` of `review` or `publish` |
+| `kind` | `is`, `isNot` | `values` of `review`, `publish` or `ask` |
 | `waiting` | `is`, `isNot` | None |
 | `tag`, `group`, `machine` | `is`, `isNot` | `values` of tag, group or origin machine UUIDs |
 | `project` | `is`, `isNot` | `values` of exact project names, 1–200 characters each |
@@ -3522,7 +3599,7 @@ its estimate of the server's clock. An inbox row with a null `createdAt` matches
 
 The server applies the following steps in order.
 
-1. Select the owner's unbinned reviews and pubs, excluding moved local copies.
+1. Select the owner's unbinned reviews, pubs and Asks, excluding moved local copies.
    Candidates include older done items, approvals, snoozes, pins and group members.
 2. Resolve every referenced tag and group against the owner, and each machine
    against candidate origins. Any missing, deleted or foreign id returns `404 not_found`,
@@ -3573,6 +3650,7 @@ in the order below. Each capability is a boolean in `capabilities`.
 |---|---|---|---|---|---|---|
 | `review` | Review | Reviews | `file-diff` | true | true | true |
 | `publish` | Pub | Pubs | `file-text` | true | false | true |
+| `ask` | Ask | Asks | `message-circle-question` | false | false | true |
 
 ### Item search
 
@@ -3580,7 +3658,7 @@ in the order below. Each capability is a boolean in `capabilities`.
 `doneQueryChars` (200) characters after trimming and at most `doneQueryWords` (8)
 whitespace-separated words. The server refuses unknown keys. An invalid body returns `400 invalid_request`.
 
-The search covers the owner's unbinned reviews and pubs, excluding moved local
+The search covers the owner's unbinned reviews, pubs and Asks, excluding moved local
 copies. This includes older done items, snoozes, pins, group members and items past
 the inbox caps. Each word fuzzy-matches the title, machine name, branch or project.
 Only the first `titleChars` characters of each field count.
@@ -3676,13 +3754,13 @@ Every successful write emits one `views` event with an empty payload on the owne
 
 ### Sends, replies and waiting
 
-`CreateThreadRequest = { revision, target: Target, body: CommentBody }` creates a thread
+`CreateThreadRequest = { revision, target: Target, body, answer?: AnswerInput }` creates a thread
 and its first user comment (201 `ThreadCreated = { threadId, commentId }`). The target must
 place at the same location on the named revision or receive `400 invalid_target`; it is also
 placed on every newer revision. Concurrent publication retries placement up to three attempts,
 then returns `409 publish_conflict` without creating anything.
-`AddCommentRequest = { body }` returns 201 `CommentCreated = { commentId }`.
-`EditCommentRequest = { body }` returns 204. Deletion, resolve and reopen return 204.
+`AddCommentRequest = { body, answer?: AnswerInput }` returns 201 `CommentCreated = { commentId }`.
+`EditCommentRequest = { body, answer?: AnswerInput }` returns 204. Deletion, resolve and reopen return 204.
 Editing or deleting a sent user comment returns `409 comment_frozen`; an agent comment returns
 `404 not_found`. Deleting the last comment deletes the thread and its placements.
 Adding a user comment sets its thread to `open`, including from sent, answered, or resolved.
@@ -3690,6 +3768,20 @@ Mutations on a moved review return `409 review_moved`, except confirmation of an
 delivery, which remains available so receipt can be recorded. Foreign or missing thread,
 comment and delivery ids return `404 not_found`,
 including ids from another origin instance for an agent.
+
+Only a reviewer session with `comment` scope can create or edit an answer. Every user comment on a
+question target requires `answer: { choices: QuestionSlug[] }`. User comments on other targets
+omit it. The body is the note and can be `""` with a choice. An answer with no choices requires
+a nonblank note. On a pick question this means none of the options. Choices must be distinct
+and belong to the newest version of the question. A yes-no or one question accepts at most one
+choice, many accepts any subset, and text accepts only a note. A missing question accepts a
+note-only edit. Invalid answers receive `400 invalid_request`.
+
+Each question id has at most one thread in its review. Creation and import both take the stored
+`threads.question_id` from the question target's `questionId`. Other targets leave it null.
+A second create for the same owner, review and question id returns
+`409 invalid_state`. After Send, adding another answer makes a draft in the same thread for
+the next Send. The agent can reply to a sent answer with the usual outcomes.
 
 `TakeRequest = { waitSeconds?, maxBytes?, accepts? }`: `accepts` lists result kinds the client can
 parse beyond Go, Approve and Pending; today only `"closed"`, default none. `waitSeconds` defaults to 0; finite values from 0 through
@@ -3779,6 +3871,10 @@ an empty instruction when comments supply the feedback. The handler refuses a Go
 comments and no instruction (`empty_send`), and an Approve with unsent comments (`unsent_comments`).
 Both name the newest revision or fail with `stale_revision`. Each Send owns the comments it sends;
 comments saved afterwards wait for the next Send.
+On an Ask, Go records `fix-clear` for every requested mode and preserves the instruction.
+Open questions do not block Send. Approve on an Ask returns `409 invalid_state`. Only the
+reviewer can Retire and Reopen an Ask. Retire ends a waiting agent's wait with `closed` and
+reason `retired`. Pubs and reviews with questions keep their usual Approve rules.
 Creation returns 201 `SendCreated = { sendId }`. A Go that would bind more than
 `commentsPerHandoff` comments, or whose own content exceeds `handoffBytes` in serialized JSON,
 returns `413 too_large`, binding none. The byte check includes the response envelope, comment
@@ -3815,8 +3911,14 @@ Go and `modeLabel` must exactly match it. Instructions are merged in creation or
 to the instruction limit. `waitedSeconds` is a finite nonnegative number, permits fractional elapsed
 seconds, and is not capped by the per-request take limit. The CLI's default total timeout is 540 s.
 
-`HandoffComment = { id, threadId, target: Target, placement: Placement, body, history, historyTrimmed? }`.
-History entries are `{ author: "user" | "agent", body, outcome?: Outcome }`. Every body has the
+`HandoffComment = { id, threadId, target: Target, placement: Placement, body, answer?: HandoffAnswer, history, historyTrimmed? }`.
+An answered comment includes `HandoffAnswer = { questionId, prompt, type, choices, note, dropped?, line? }`.
+The question supplies the prompt and type. Each chosen or dropped option is an `{ id, label }`
+pair with the stored label, and `note` is the comment body. Only CLI and MCP output adds `line`,
+a single-line summary of at most 2000 characters, such as “CSV. Note: Include headers.”
+History entries are `{ author: "user" | "agent", body, outcome?: Outcome, answer?: { choices } }`.
+A user answer in history carries the same chosen pairs. Both a delivered answer and an answer
+in history may have an empty body. Every body has the
 comment limit. The original target and current placement remain separate, including when unplaced.
 Each comment carries at most `historyPerComment` history entries. A Go carries at most
 `commentsPerHandoff` comments and `instructionsPerHandoff` instructions.
@@ -3828,7 +3930,7 @@ was left out, by the per-comment cap or the byte budget"; it is absent when all 
 Sends and delivered comments also use insertion order. The serialized UTF-8 `WaitResult`
 must fit `handoffBytes` (16777216 bytes), or the take's smaller `maxBytes` when provided.
 The guarded claim selects whole Sends in FIFO order under the count and byte caps, leaving the
-rest queued. It budgets comment bodies, placement metadata, instructions and space for truncation
+rest queued. It budgets comment bodies, structured answers, placement metadata, instructions and space for truncation
 flags before reading history, then loads history only for the selected comments. Byte accounting
 measures JSON components without building an oversized string.
 Without `maxBytes`, the first Send is always claimed, as its required payload fits the Send-time
@@ -3955,6 +4057,11 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `newInRevisionQuoteChars` | 120 characters per quote, on one line |
 | `needsYouItems` | 4 items per writeup |
 | `needsYouChars` | 300 characters per item, on one line |
+| `questionsPerSet` | 50 questions per revision |
+| `questionPromptChars` | 300 characters per prompt, on one line |
+| `questionOptions` | 6 options per pick question |
+| `questionOptionLabelChars` | 120 characters per option label, on one line |
+| `questionSetBytes` | 2097152 UTF-8 bytes per question set file (2 MiB) |
 | `checkedItems` | 12 items per writeup |
 | `pathChars` | 4096 characters per path or source; also per publish URL or block id |
 | `pathSegmentChars` | 255 characters per published path segment |

@@ -86,6 +86,7 @@ function push<K>(map: Map<K, DownloadThread[]>, key: K, thread: DownloadThread) 
 const range = (start: number, end: number) => (start === end ? `line ${start}` : `lines ${start}–${end}`);
 
 type Spot =
+  | { kind: "question"; questionId: string; path: string }
   | { kind: "review" }
   | { kind: "topic"; slug: string }
   | { kind: "writeup-span"; blockId: string }
@@ -97,6 +98,8 @@ type Spot =
 
 function whereLabel(spot: Spot, titles: Map<string, string>): string {
   switch (spot.kind) {
+    case "question":
+      return `Question · ${spot.questionId}`;
     case "review":
       return "Whole review";
     case "topic":
@@ -164,7 +167,11 @@ export function routeDownloadThreads(input: {
 
     if (placement.status === "unplaced") {
       thread.where = whereLabel(target, titles);
-      const reason = hiddenTarget ? hiddenNote : reasons[placement.reason];
+      const reason = hiddenTarget
+        ? hiddenNote
+        : target.kind === "question" && placement.reason === "block-gone"
+          ? "No longer asked"
+          : reasons[placement.reason];
       thread.note = item.createdOn === input.seq ? reason : `${reason} Made on revision ${item.createdOn}.`;
       home.end.push(thread);
       continue;

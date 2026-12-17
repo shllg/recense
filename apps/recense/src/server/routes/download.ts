@@ -1,4 +1,5 @@
 import {
+  answerLine,
   DownloadComments,
   DownloadDiff,
   DownloadDocIds,
@@ -31,7 +32,8 @@ import {
 import { and, eq, inArray, isNotNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { Queries } from "../../db/client.ts";
-import { isPublishRevision } from "../../db/repo/items.ts";
+import { revisionKind } from "../../db/repo/items.ts";
+import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { topicView } from "../../db/repo/reviews.ts";
 import {
   blobs,
@@ -109,12 +111,20 @@ async function revisionDownload(
   const seq = Number(rawSeq);
   if (!/^[1-9]\d*$/.test(rawSeq) || !Number.isSafeInteger(seq)) throw new ApiError("not_found");
   const revision = await q
-    .select()
+    .select({
+      createdAt: revisions.createdAt,
+      id: revisions.id,
+      main: revisions.main,
+      base: revisions.base,
+      head: revisions.head,
+      seq: revisions.seq,
+      kind: revisionKind,
+    })
     .from(revisions)
     .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), eq(revisions.seq, seq)))
     .get();
   if (!revision) throw new ApiError("not_found");
-  const isPub = isPublishRevision(revision);
+  const isPub = revision.kind === "publish";
   const filename = downloadFilename(review.title, seq);
   const ownedFiles = and(eq(files.ownerId, ownerId), eq(files.revisionId, revision.id));
   const selectedDocs = docIds.length
@@ -310,6 +320,8 @@ async function revisionDownload(
         threadId: comments.threadId,
         author: comments.author,
         body: comments.body,
+        answer: comments.answer,
+        questionId: threads.questionId,
         outcome: comments.outcome,
         sendId: comments.sendId,
         createdAt: comments.createdAt,
@@ -347,22 +359,26 @@ async function revisionDownload(
     const htmls = await commentHtml(
       deps,
       ownerId,
-      commentRows.map((row) => row.body),
+      commentRows.map((row) => (row.answer ? "" : row.body)),
       "repoUrl" in meta && meta.repoUrl ? meta.repoUrl : undefined,
     );
+    const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
     const byThread = new Map<string, DownloadThreadInput["comments"]>();
-    commentRows.forEach((row, index) => {
+    for (const [index, row] of commentRows.entries()) {
       const list = byThread.get(row.threadId) ?? [];
       list.push({
         author: row.author,
         sent: row.sendId !== null,
-        body: row.body,
+        body:
+          row.answer && row.questionId
+            ? answerLine(await handoffAnswer(row.questionId, row.answer, row.body))
+            : row.body,
         html: htmls[index] ?? null,
         createdAt: row.createdAt,
         ...(row.outcome === null ? {} : { outcome: row.outcome }),
       });
       byThread.set(row.threadId, list);
-    });
+    }
     const topicRows = await q
       .select()
       .from(topics)

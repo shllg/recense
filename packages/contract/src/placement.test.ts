@@ -6,6 +6,7 @@ test.each([
   { kind: "doc-span", path: "docs/plan.md", blockId: "doc-1234abcd-5678abcd", start: 0, end: 5 },
   { kind: "html-span", path: "docs/demo.html", start: 0, end: 5 },
   { kind: "lines", path: "src/router.ts", side: "new", start: 1, end: 1 },
+  { kind: "question", path: "round.json", questionId: "format" },
   { kind: "file", path: "src/router.ts" },
   { kind: "topic", slug: "routing" },
   { kind: "topic", slug: "routing", part: "title", start: 0, end: 5 },

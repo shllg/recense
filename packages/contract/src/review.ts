@@ -3,7 +3,7 @@ import { LIMITS } from "./limits.ts";
 
 import { boundedPathSegments, relativeFilePath, wellFormedPath } from "./path-rules.ts";
 
-export const FileRole = z.enum(["diff", "doc", "asset"]);
+export const FileRole = z.enum(["diff", "doc", "asset", "questions"]);
 export type FileRole = z.infer<typeof FileRole>;
 
 export const FileStatus = z.enum(["added", "modified", "deleted", "renamed", "mode-changed"]);
@@ -23,6 +23,9 @@ export type FilePath = z.infer<typeof FilePath>;
 
 export const TopicSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 export type TopicSlug = z.infer<typeof TopicSlug>;
+
+export const QuestionSlug = TopicSlug;
+export type QuestionSlug = z.infer<typeof QuestionSlug>;
 
 export const OTHER_TOPIC = { slug: "other", title: "Other changes" } as const;
 
