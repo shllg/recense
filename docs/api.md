@@ -117,7 +117,8 @@ ignore the origin in the copied link.
   limit with `413 too_large` before parsing, then validate with the contract schemas.
   `POST /api/v1/publish` and `POST /api/v1/import` permit at most `publishJsonBytes` (8388608 bytes).
   `POST /session` and `POST /machines` permit `publicJsonBytes` (4096 bytes).
-  `POST /items/query`, `POST /items/search`, `POST /items/branches`, `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
+  `POST /items/query`, `POST /items/search`, `POST /items/branches`, `POST /items/projects`,
+  `PATCH /agent/reviews/:id/tags`, `POST /views`, `PATCH /views/:id` and
   `PATCH /view-preferences/:key` permit `itemQueryRequestBytes` (16 KiB).
   Other JSON routes permit at most `requestJsonBytes` (1048576 bytes).
 - Every request checks `Host` against `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, and
@@ -196,6 +197,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | POST | `/api/v1/items/query` | Reviewer | Query reviews and pubs (200 `ItemQueryResult`). Requires `read`. |
 | POST | `/api/v1/items/search` | Reviewer | Rank reviews and pubs for the command palette with `{ q }` (200 `ItemSearchResult`). Requires `read`. |
 | POST | `/api/v1/items/branches` | Reviewer | Find branch names for the Branch picker with `{ q }` (200 `ItemBranchResult`). Requires `read`. |
+| POST | `/api/v1/items/projects` | Reviewer | Find project names for the Project picker with `{ q }` (200 `ItemProjectResult`). Requires `read`. |
 | GET | `/api/v1/item-kinds` | Reviewer | List item kinds and capabilities (200 `ItemKindList`). Requires `read`. |
 | GET | `/api/v1/views` | Reviewer | List item views (200 `ItemViewList`). Requires `read`. |
 | POST | `/api/v1/views` | Reviewer | Save a view (201 `ItemView`). Requires `send`. |
@@ -3536,7 +3538,10 @@ boundary. With a `snoozed` condition, the earliest future snooze end among open,
 sleeping candidates also counts, including items the view currently hides.
 When none of these times is scheduled, `nextChangeAt` is null.
 Timestamps use ISO 8601 UTC. `serverTime` supplies the clock for scheduling a refresh.
-Machines and projects are distinct choices from all candidates, ordered by name.
+Machines are distinct choices from all candidates, ordered by name.
+`projects` holds at most 20 distinct non-null project names from all candidates. Projects
+come newest first by the latest `updatedAt` of a candidate with that project, then by name
+in ascending code-unit order. `POST /api/v1/items/projects` finds the others.
 `branches` holds at most 20 distinct non-null branch names from all candidates. Branches
 come newest first by the latest `updatedAt` of a candidate with that branch, then by name
 in ascending code-unit order. `POST /api/v1/items/branches` finds the others.
@@ -3586,6 +3591,23 @@ that term first, then names that start with it, then names that contain it elsew
 Within each tier, branches come newest first by the latest `updatedAt`
 of an item with that branch, then by name in ascending code-unit order. The response is
 `ItemBranchResult = { branches: string[] }` with at most `itemBranchChoices` (20) names.
+
+### Item project search
+
+`POST /api/v1/items/projects` requires `read` and takes `{ q }` as a JSON body. The required
+`q` takes 1 to `titleChars` (200) characters. Project search accepts whitespace-only terms.
+Branch search requires a non-whitespace character.
+The server refuses unknown keys. An invalid body returns `400 invalid_request`.
+
+The search covers distinct non-null `InboxItem.project` values on the owner's unbinned items,
+excluding moved local copies. If the stored project is null, it uses the repository row's name
+unless that name is `.git`. Typing a project name exactly as stored returns it first, even
+when the name consists entirely of whitespace. The next three tiers
+remove leading and trailing whitespace from `q` and ignore case. They rank names equal to
+that term first, then names that start with it, then names that contain it elsewhere.
+Within each tier, projects come newest first by the latest `updatedAt`
+of an item with that project, then by name in ascending code-unit order. The response is
+`ItemProjectResult = { projects: string[] }` with at most `itemProjectChoices` (20) names.
 
 ### Views
 
@@ -3861,6 +3883,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `doneQueryWords` | 8 whitespace-separated words in a Done search |
 | `itemSearchItems` | 50 items returned by a command palette search |
 | `itemBranchChoices` | 20 branch names returned on an items page or by a branch search |
+| `itemProjectChoices` | 20 project names returned on an items page or by a project search |
 | `itemQueryBytes` | 8192 UTF-8 bytes per compact definition |
 | `itemQueryDepth` | 4 node levels per definition |
 | `itemQueryNodes` | 32 nodes per definition |

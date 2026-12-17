@@ -1,7 +1,7 @@
-import { DoneQuery, ItemBranchRequest, type ItemQueryDefinition, LIMITS } from "@recense/contract";
+import { DoneQuery, ItemBranchRequest, ItemProjectRequest, type ItemQueryDefinition, LIMITS } from "@recense/contract";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { itemBranchesQuery } from "../../api/queries.ts";
+import { itemBranchesQuery, itemProjectsQuery } from "../../api/queries.ts";
 import {
   choiceText,
   type EditableField,
@@ -187,7 +187,9 @@ function ConditionFrame({
   return (
     <FilterPanel
       {...props}
-      placement={!condition || (layout !== "phone" && (form || field === "branch")) ? "picker" : "panel"}
+      placement={
+        !condition || (layout !== "phone" && (form || field === "branch" || field === "project")) ? "picker" : "panel"
+      }
       actions={
         <>
           <Button onClick={props.close}>Cancel</Button>
@@ -360,19 +362,24 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
       : values.length > 0 && values.length <= LIMITS.itemQueryValues;
   const choose = `Choose a ${field}`;
   const find = `Find a ${field}`;
-  const search = input.trim().toLocaleLowerCase();
-  const branchTerm = field === "branch" && ItemBranchRequest.safeParse({ q: input }).success ? input : "";
-  const branchSearch = useQuery({
-    ...itemBranchesQuery(branchTerm),
-    enabled: branchTerm.length > 0,
+  const searchable = field === "branch" || field === "project";
+  const trimmed = input.trim();
+  const localSearch = trimmed.toLocaleLowerCase();
+  const serverSearch = searchable ? trimmed.toLowerCase() : undefined;
+  const schema = field === "project" ? ItemProjectRequest : ItemBranchRequest;
+  const term = searchable && schema.safeParse({ q: input }).success ? input : "";
+  const nameSearch = useQuery({
+    ...(field === "project" ? itemProjectsQuery(term) : itemBranchesQuery(term)),
+    enabled: term.length > 0,
     placeholderData: keepPreviousData,
   });
   let available = choices;
-  if (branchTerm && branchSearch.data) {
-    const ids = new Set(branchSearch.data.branches);
-    for (const { id } of choices.branch) ids.add(id);
-    available = { ...choices, branch: Array.from(ids, (id) => ({ id, name: id })) };
+  if (searchable && term && nameSearch.data) {
+    const ids = new Set(nameSearch.data);
+    for (const { id } of choices[field]) ids.add(id);
+    available = { ...choices, [field]: Array.from(ids, (id) => ({ id, name: id })) };
   }
+  const plural = field === "project" ? "projects" : "branches";
   return (
     <ConditionFrame {...props} node={valid ? node : null}>
       {field === "text" ? (
@@ -405,7 +412,13 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
           />
           <div className="mt-2 flex max-h-[35dvh] flex-col overflow-y-auto">
             {pickerChoices(field, values, available)
-              .filter(({ name, key }) => (key ? `${name} ${key}` : name).toLocaleLowerCase().includes(search))
+              .filter(({ name, key }) => {
+                const text = key ? `${name} ${key}` : name;
+                return (
+                  text.toLocaleLowerCase().includes(localSearch) ||
+                  (serverSearch !== undefined && text.toLowerCase().includes(serverSearch))
+                );
+              })
               .map(({ id, name, key }) =>
                 condition ? (
                   <Checkbox
@@ -429,21 +442,17 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
                 ),
               )}
           </div>
-          {branchTerm && branchSearch.isFetching && (
+          {term && nameSearch.isFetching && (
             <p role="status" className="mt-2 text-13 text-fg-3">
-              Loading branches…
+              Loading {plural}…
             </p>
           )}
-          {branchTerm && branchSearch.isError && (
+          {term && nameSearch.isError && (
             <div className="mt-2 flex items-center gap-2">
               <p role="alert" className="text-13 text-danger-fg">
-                Could not search all branches.
+                Could not search all {plural}.
               </p>
-              <Button
-                size="sm"
-                className="[@media(pointer:coarse)]:min-h-10"
-                onClick={() => void branchSearch.refetch()}
-              >
+              <Button size="sm" className="[@media(pointer:coarse)]:min-h-10" onClick={() => void nameSearch.refetch()}>
                 Retry
               </Button>
             </div>

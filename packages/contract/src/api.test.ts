@@ -49,6 +49,7 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     doneQueryWords: 8,
     itemSearchItems: 50,
     itemBranchChoices: 20,
+    itemProjectChoices: 20,
     itemQueryBytes: 8192,
     itemQueryDepth: 4,
     itemQueryNodes: 32,

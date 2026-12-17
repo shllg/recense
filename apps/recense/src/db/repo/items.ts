@@ -4,6 +4,7 @@ import {
   type InboxItem,
   type ItemBranchResult,
   type ItemKindKey,
+  type ItemProjectResult,
   type ItemQueryNode,
   type ItemQueryRequest,
   type ItemQueryResult,
@@ -57,9 +58,8 @@ export function isPublishRevision(revision: Pick<typeof revisions.$inferSelect, 
 
 export const revisionKind = sql<ItemKindKey>`case when ${revisions.writeupEmpty} and ${revisions.base} is null
   then 'publish' else 'review' end`.as("kind");
-export const itemProject = sql<string | null>`coalesce(${reviews.project}, nullif(${repos.name}, '.git'))`.as(
-  "project",
-);
+const projectName = sql<string | null>`coalesce(${reviews.project}, nullif(${repos.name}, '.git'))`;
+export const itemProject = projectName.as("project");
 
 export function newestRevisionJoin(ownerId: string, q: Queries) {
   const newest = q
@@ -312,32 +312,46 @@ export async function inboxRows(ownerId: string, q: Queries, ids: string[], cont
 
 export const listedItem = and(isNull(reviews.binnedAt), isNull(reviews.movedToUrl));
 
-function recentBranches(latest: Iterable<[branch: string, updatedAt: number, tier?: number]>) {
+function recentNames(latest: Iterable<[name: string, updatedAt: number, tier?: number]>, limit: number) {
   return [...latest]
     .sort(
       ([a, aTime, aTier = 0], [b, bTime, bTier = 0]) => aTier - bTier || bTime - aTime || (a < b ? -1 : a > b ? 1 : 0),
     )
-    .slice(0, LIMITS.itemBranchChoices)
-    .map(([branch]) => branch);
+    .slice(0, limit)
+    .map(([name]) => name);
+}
+
+function matchingNames(rows: { name: string | null; updatedAt: number | null }[], term: string, limit: number) {
+  const needle = term.trim().toLowerCase();
+  const matches: [string, number, number][] = [];
+  for (const { name, updatedAt } of rows) {
+    if (name === null || updatedAt === null) continue;
+    const folded = name.toLowerCase();
+    const start = folded.indexOf(needle);
+    if (start < 0) continue;
+    const tier = name === term ? 0 : folded === needle ? 1 : start === 0 ? 2 : 3;
+    matches.push([name, updatedAt, tier]);
+  }
+  return recentNames(matches, limit);
 }
 
 export async function searchItemBranches(ownerId: string, q: Queries, term: string): Promise<ItemBranchResult> {
   const rows = await q
-    .select({ branch: reviews.branch, updatedAt: max(reviews.updatedAt) })
+    .select({ name: reviews.branch, updatedAt: max(reviews.updatedAt) })
     .from(reviews)
     .where(and(eq(reviews.ownerId, ownerId), listedItem, isNotNull(reviews.branch)))
     .groupBy(reviews.branch);
-  const needle = term.trim().toLowerCase();
-  const matches: [string, number, number][] = [];
-  for (const { branch, updatedAt } of rows) {
-    if (branch === null || updatedAt === null) continue;
-    const name = branch.toLowerCase();
-    const start = name.indexOf(needle);
-    if (start < 0) continue;
-    const tier = branch === term ? 0 : name === needle ? 1 : start === 0 ? 2 : 3;
-    matches.push([branch, updatedAt, tier]);
-  }
-  return { branches: recentBranches(matches) };
+  return { branches: matchingNames(rows, term, LIMITS.itemBranchChoices) };
+}
+
+export async function searchItemProjects(ownerId: string, q: Queries, term: string): Promise<ItemProjectResult> {
+  const rows = await q
+    .select({ name: projectName, updatedAt: max(reviews.updatedAt) })
+    .from(reviews)
+    .leftJoin(repos, and(eq(repos.ownerId, ownerId), eq(repos.id, reviews.repoId)))
+    .where(and(eq(reviews.ownerId, ownerId), listedItem))
+    .groupBy(projectName);
+  return { projects: matchingNames(rows, term, LIMITS.itemProjectChoices) };
 }
 
 function candidates(ownerId: string, q: Queries) {
@@ -423,13 +437,14 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
   const { refs, tagsByItem, waitingIds, matches, windows, usesSnooze } = prepareFilter(now, definition.where);
   const rows = await candidates(ownerId, q);
   const machines = new Map<string, Candidate["origin"]>();
-  const projects = new Set<string>();
+  const projects = new Map<string, number>();
   const branches = new Map<string, number>();
   const repositories = new Map<string, { id: string; name: string }>();
   let nextChange = Infinity;
   for (const row of rows) {
     machines.set(row.origin.id, row.origin);
-    if (row.project !== null) projects.add(row.project);
+    if (row.project !== null)
+      projects.set(row.project, Math.max(projects.get(row.project) ?? -Infinity, row.updatedAt));
     if (row.branch !== null) branches.set(row.branch, Math.max(branches.get(row.branch) ?? -Infinity, row.updatedAt));
     if (row.repo !== null && row.repoName !== null) repositories.set(row.repo, { id: row.repo, name: row.repoName });
     for (const { time, duration } of windows) {
@@ -507,8 +522,8 @@ async function evaluateItems(ownerId: string, q: Queries, request: ItemQueryRequ
     evaluatedAt: now,
     nextChange,
     machines: [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-    projects: [...projects].sort((a, b) => a.localeCompare(b)),
-    branches: recentBranches(branches),
+    projects: recentNames(projects, LIMITS.itemProjectChoices),
+    branches: recentNames(branches, LIMITS.itemBranchChoices),
     repositories: [...repositories.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
   };
 }

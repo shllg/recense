@@ -11,7 +11,7 @@ import {
 import { onlineManager, QueryClient } from "@tanstack/react-query";
 import { createBrowserHistory, createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { App } from "./App.tsx";
 import { itemsQuery } from "./api/items.ts";
 import { decodeItemFilters } from "./lib/item-filters.ts";
@@ -463,95 +463,158 @@ test.each([
   }
 });
 
-test("typing in the Branch picker finds and applies a branch outside the page choices", async () => {
-  const branch = "feature/alpha-01";
-  mount("/items");
-  await findRow(1);
-  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
-  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
-  expect(button("main")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: branch })).toBeNull();
-  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/items/branches")).toBe(false);
-  fetchMock.mockResolvedValueOnce(Response.json({ branches: [branch] }));
-  fireEvent.change(input, { target: { value: "  PhA  " } });
-  const match = await screen.findByRole("button", { name: branch });
-  expect(sent("POST", "/api/v1/items/branches")).toEqual({ q: "  PhA  " });
-  expect(screen.queryByRole("button", { name: "main" })).toBeNull();
-  fireEvent.click(match);
-  await waitFor(() =>
-    expect(requests.at(-1)?.definition.where).toEqual({ field: "branch", op: "is", values: [branch] }),
-  );
-});
+describe.each([
+  { field: "branch", label: "Branch", plural: "branches", local: "main", maxChars: LIMITS.pathChars },
+  { field: "project", label: "Project", plural: "projects", local: "Parcel", maxChars: LIMITS.titleChars },
+] as const)("$label picker", ({ field, label, plural, local, maxChars }) => {
+  const path = `/api/v1/items/${plural}`;
 
-test("the Branch picker filters locally without a request or error for an over-length term", async () => {
-  mount("/items");
-  await findRow(1);
-  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
-  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
-  fireEvent.change(input, { target: { value: "mai".padEnd(LIMITS.pathChars + 1) } });
-  expect(button("main")).toBeTruthy();
-  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/items/branches")).toBe(false);
-  expect(screen.queryByText("Could not search all branches.")).toBeNull();
-});
+  test("typing finds and applies a name outside the page choices", async () => {
+    const found = "alpha-01";
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    expect(button(local)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: found })).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [found] }));
+    fireEvent.change(input, { target: { value: "  PhA  " } });
+    const match = await screen.findByRole("button", { name: found });
+    expect(sent("POST", path)).toEqual({ q: "  PhA  " });
+    expect(screen.queryByRole("button", { name: local })).toBeNull();
+    fireEvent.click(match);
+    await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field, op: "is", values: [found] }));
+  });
 
-test("the Branch picker shows a loading line while the search is pending", async () => {
-  mount("/items");
-  await findRow(1);
-  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
-  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
-  let finish: (response: Response) => void = () => {};
-  fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (finish = resolve)));
-  fireEvent.change(input, { target: { value: "a" } });
-  expect((await screen.findByText("Loading branches…")).getAttribute("role")).toBe("status");
-  expect(button("main")).toBeTruthy();
-  finish(Response.json({ branches: ["feature/alpha-03"] }));
-  await screen.findByRole("button", { name: "feature/alpha-03" });
-  expect(screen.queryByText("Loading branches…")).toBeNull();
-});
+  test("a Turkish locale keeps the server's case-insensitive match visible and selectable", async () => {
+    const term = "Iris";
+    const found = "irIs-notes";
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
 
-test("a Branch chip opens the search panel on desktop and adds an older branch", async () => {
-  const branch = "feature/older-07";
-  mount("/items");
-  await findRow(1);
-  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
-  fireEvent.click(await screen.findByRole("button", { name: "main" }));
-  const chip = await screen.findByRole("button", { name: "Branch is main" });
-  expect(chip.getAttribute("aria-haspopup")).toBe("dialog");
-  fireEvent.click(chip);
-  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
-  fetchMock.mockResolvedValueOnce(Response.json({ branches: [branch] }));
-  fireEvent.change(input, { target: { value: "older" } });
-  fireEvent.click(await screen.findByRole("checkbox", { name: branch }));
-  fireEvent.click(button("Apply"));
-  await waitFor(() =>
-    expect(requests.at(-1)?.definition.where).toEqual({ field: "branch", op: "is", values: ["main", branch] }),
-  );
-});
+    const original = String.prototype.toLocaleLowerCase;
+    const locale = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
+      return original.call(this, "tr");
+    });
+    onTestFinished(() => locale.mockRestore());
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [found] }));
+    fireEvent.change(input, { target: { value: term } });
+    fireEvent.click(await screen.findByRole("button", { name: found }));
+    expect(sent("POST", path)).toEqual({ q: term });
+    await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field, op: "is", values: [found] }));
+  });
 
-test("the Branch picker keeps local matches when search fails", async () => {
-  mount("/items");
-  await findRow(1);
-  fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
-  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
-  fetchMock.mockResolvedValueOnce(Response.error());
-  fireEvent.change(input, { target: { value: "ai" } });
-  await screen.findByText("Could not search all branches.");
-  expect(button("main")).toBeTruthy();
-  fetchMock.mockResolvedValueOnce(Response.json({ branches: ["feature/rain"] }));
-  fireEvent.click(button("Retry"));
-  await screen.findByRole("button", { name: "feature/rain" });
-  expect(screen.queryByText("Could not search all branches.")).toBeNull();
-  expect(fetchMock.mock.calls.filter(([path]) => path === "/api/v1/items/branches")).toHaveLength(2);
-  fetchMock.mockResolvedValueOnce(Response.error());
-  fireEvent.change(input, { target: { value: "aj" } });
-  await screen.findByText("Could not search all branches.");
-  fireEvent.change(input, { target: { value: "" } });
-  expect(screen.queryByText("Could not search all branches.")).toBeNull();
+  test("a Turkish locale keeps a matching page name visible after an empty server search", async () => {
+    const name = "Iris";
+    const term = "ıri";
+    if (field === "branch") branches.push(name);
+    else projects.push(name);
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    expect(button(name)).toBeTruthy();
+
+    const original = String.prototype.toLocaleLowerCase;
+    const locale = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
+      return original.call(this, "tr");
+    });
+    onTestFinished(() => locale.mockRestore());
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [] }));
+    fireEvent.change(input, { target: { value: term } });
+    await waitFor(() => expect(sent("POST", path)).toEqual({ q: term }));
+    await waitFor(() => expect(screen.queryByText(`Loading ${plural}…`)).toBeNull());
+    expect(button(name)).toBeTruthy();
+  });
+
+  test("only the Project picker searches for a whitespace-only term", async () => {
+    const q = "\u00a0";
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [q] }));
+    fireEvent.change(input, { target: { value: q } });
+    if (field === "project") await waitFor(() => expect(sent("POST", path)).toEqual({ q }));
+    else expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
+  });
+
+  test("the picker filters locally without a request or error for an over-length term", async () => {
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    fireEvent.change(input, { target: { value: local.slice(0, 3).padEnd(maxChars + 1) } });
+    expect(button(local)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
+    expect(screen.queryByText(`Could not search all ${plural}.`)).toBeNull();
+  });
+
+  test("the picker shows a loading line while the search is pending", async () => {
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    let finish: (response: Response) => void = () => {};
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => (finish = resolve)));
+    fireEvent.change(input, { target: { value: "a" } });
+    expect((await screen.findByText(`Loading ${plural}…`)).getAttribute("role")).toBe("status");
+    expect(button(local)).toBeTruthy();
+    finish(Response.json({ [plural]: ["alpha-03"] }));
+    await screen.findByRole("button", { name: "alpha-03" });
+    expect(screen.queryByText(`Loading ${plural}…`)).toBeNull();
+  });
+
+  test("a desktop chip opens the anchored search panel and adds an older name", async () => {
+    const found = "older-07";
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    fireEvent.click(await screen.findByRole("button", { name: local }));
+    const chip = await screen.findByRole("button", { name: `${label} is ${local}` });
+    expect(chip.getAttribute("aria-haspopup")).toBe("dialog");
+    fireEvent.click(chip);
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    expect(input.closest("form")).toBeTruthy();
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [found] }));
+    fireEvent.change(input, { target: { value: "older" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: found }));
+    fireEvent.click(button("Apply"));
+    await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field, op: "is", values: [local, found] }));
+  });
+
+  test("the picker keeps local matches when search fails", async () => {
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    fetchMock.mockResolvedValueOnce(Response.error());
+    fireEvent.change(input, { target: { value: "a" } });
+    await screen.findByText(`Could not search all ${plural}.`);
+    expect(button(local)).toBeTruthy();
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [local, "harbor-rain"] }));
+    fireEvent.click(button("Retry"));
+    await screen.findByRole("button", { name: "harbor-rain" });
+    expect(screen.getAllByRole("button", { name: local })).toHaveLength(1);
+    expect(screen.queryByText(`Could not search all ${plural}.`)).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
+    fetchMock.mockResolvedValueOnce(Response.error());
+    fireEvent.change(input, { target: { value: "aj" } });
+    await screen.findByText(`Could not search all ${plural}.`);
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.queryByText(`Could not search all ${plural}.`)).toBeNull();
+  });
 });
 
 test("a saved view names its branch on the chip even when the page omits it", async () => {
@@ -608,13 +671,12 @@ test.each([
   const chip = await screen.findByRole("button", { name: `${field} is ${label}` });
   expectIsolatedKey(chip, variant, key);
   fireEvent.click(chip);
-  const role = field === "Branch" ? "checkbox" : "menuitemcheckbox";
-  const plainOption = await screen.findByRole(role, { name: plain });
-  expect((plainOption.closest("label") ?? plainOption).textContent).toBe(plain);
-  const option = screen.getByRole(role, { name: label });
+  const plainOption = await screen.findByRole("checkbox", { name: plain });
+  expect(plainOption.closest("label")?.textContent).toBe(plain);
+  const option = screen.getByRole("checkbox", { name: label });
   expectIsolatedKey(option.closest("label") ?? option, variant, key);
   fireEvent.click(plainOption);
-  if (field === "Branch") fireEvent.click(button("Apply"));
+  fireEvent.click(button("Apply"));
   const both = await screen.findByRole("button", { name: `${field} is ${label} or ${plain}` });
   expectIsolatedKey(both, variant, key);
   expect(both.textContent).toBe(`${field} is ${label} or ${plain}`);
@@ -631,26 +693,31 @@ test("plain ASCII branch names appear on their own in the picker and chip", asyn
   expect((await screen.findByRole("button", { name: "Branch is release" })).textContent).toBe("Branch is release");
 });
 
-test.each(["main", "mainline"])("a search-only chip keeps its key with %s on the page", async (recent) => {
-  branches = [recent];
-  const found = "m\u0430in";
+test.each([
+  ["Branch", "main", "m\u0430in", "in"],
+  ["Branch", "mainline", "m\u0430in", "in"],
+  ["Project", "Parcel", "Par\u200bcel", "cel"],
+  ["Project", "Cellar", "Par\u200bcel", "cel"],
+])("a search-only %s chip keeps its key with %s on the page", async (field, recent, found, term) => {
+  if (field === "Branch") branches = [recent];
+  else projects = [recent];
   const key = nameDigest(found).slice(0, 7);
   const label = `${found}, key ${key}`;
   mount("/items");
   await findRow(1);
   fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Branch" }));
-  const input = await screen.findByRole("searchbox", { name: "Find a branch" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: field }));
+  const input = await screen.findByRole("searchbox", { name: `Find a ${field.toLowerCase()}` });
   expect(screen.queryByRole("button", { name: label })).toBeNull();
-  fetchMock.mockResolvedValueOnce(Response.json({ branches: [found] }));
-  fireEvent.change(input, { target: { value: "in" } });
+  fetchMock.mockResolvedValueOnce(Response.json(field === "Branch" ? { branches: [found] } : { projects: [found] }));
+  fireEvent.change(input, { target: { value: term } });
   const pick = await screen.findByRole("button", { name: label });
   expectIsolatedKey(pick, found, key);
   expect(button(recent).textContent).toBe(recent);
   fireEvent.click(pick);
-  expectIsolatedKey(await screen.findByRole("button", { name: `Branch is ${label}` }), found, key);
+  expectIsolatedKey(await screen.findByRole("button", { name: `${field} is ${label}` }), found, key);
   await waitFor(() =>
-    expect(requests.at(-1)?.definition.where).toEqual({ field: "branch", op: "is", values: [found] }),
+    expect(requests.at(-1)?.definition.where).toEqual({ field: field.toLowerCase(), op: "is", values: [found] }),
   );
 });
 

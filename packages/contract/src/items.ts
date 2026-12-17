@@ -28,6 +28,7 @@ const values = <T extends z.ZodType<string>>(schema: T) =>
     .refine((entries) => new Set(entries).size === entries.length);
 const ids = values(z.uuid());
 const branch = InboxItem.shape.branch.unwrap();
+const project = z.string().min(1).max(LIMITS.titleChars);
 const repo = InboxItem.shape.repo.unwrap();
 function timeCondition<F extends "created" | "updated">(name: F) {
   const field = z.literal(name);
@@ -43,7 +44,7 @@ const condition = z.discriminatedUnion("field", [
   z.strictObject({ field: z.literal("tag"), op, values: ids }),
   z.strictObject({ field: z.literal("group"), op, values: ids }),
   z.strictObject({ field: z.literal("machine"), op, values: ids }),
-  z.strictObject({ field: z.literal("project"), op, values: values(z.string().min(1).max(LIMITS.titleChars)) }),
+  z.strictObject({ field: z.literal("project"), op, values: values(project) }),
   z.strictObject({ field: z.literal("text"), op: z.literal("matches"), value: queryText }),
   z.strictObject({ field: z.literal("state"), op, values: values(InboxItem.shape.state) }),
   z.strictObject({ field: z.literal("snoozed"), op }),
@@ -194,7 +195,7 @@ export const ItemQueryResult = z.object({
   nextChangeAt: z.iso.datetime().nullable(),
   serverTime: z.iso.datetime(),
   machines: z.array(InboxItem.shape.origin),
-  projects: z.array(z.string()),
+  projects: z.array(project).max(LIMITS.itemProjectChoices),
   branches: z.array(branch).max(LIMITS.itemBranchChoices).default([]),
   repositories: z.array(z.object({ id: repo, name: z.string() })).default([]),
 });
@@ -205,3 +206,9 @@ export type ItemBranchRequest = z.infer<typeof ItemBranchRequest>;
 
 export const ItemBranchResult = z.object({ branches: z.array(branch).max(LIMITS.itemBranchChoices) });
 export type ItemBranchResult = z.infer<typeof ItemBranchResult>;
+
+export const ItemProjectRequest = z.strictObject({ q: project });
+export type ItemProjectRequest = z.infer<typeof ItemProjectRequest>;
+
+export const ItemProjectResult = z.object({ projects: z.array(project).max(LIMITS.itemProjectChoices) });
+export type ItemProjectResult = z.infer<typeof ItemProjectResult>;
