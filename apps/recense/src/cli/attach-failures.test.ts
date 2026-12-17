@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { type ImportBundle, importRowCount, LIMITS, NEWS_TARGETS_FEATURE, RESOURCES_FEATURE } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
-import { comments, reviews, writeups } from "../db/schema.ts";
+import { comments, reviews, revisions, writeups } from "../db/schema.ts";
 import { run } from "../main.ts";
 import * as executors from "../server/publish/executor.ts";
 import { initializeServerState } from "../server/state.ts";
@@ -167,6 +167,121 @@ test.each(["doc", "thread", "section"])(
     await expect(takeDirect(f.stateDir, reviewId, 0)).rejects.toMatchObject({ code: "review_moved" });
   },
 );
+
+async function writeNews(manifestPath: string, withDoc: boolean) {
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.writeup.newInRevision = [
+    { text: "Updated the plan." },
+    { text: "See the change.", ...(withDoc ? { doc: "plan.md", quote: "Review this plan." } : {}) },
+  ];
+  await writeFile(manifestPath, JSON.stringify(manifest));
+}
+
+async function copyTrackingWriteups(
+  f: Awaited<ReturnType<typeof fixture>>,
+  reviewId: string,
+  features: readonly string[],
+  beforeFirstTransaction?: () => Promise<void>,
+) {
+  writeSecretFile(
+    join(f.stateDir, "attach.json"),
+    JSON.stringify({ hubId: hub.id, hubName: hub.name, hubUrl: origin }),
+  );
+  writeSecretFile(join(f.stateDir, "hub.token"), token);
+  const state = await initializeServerState(f.stateDir, { tokens: false });
+  f.cleanup.push(() => state.db.close());
+  const { db, blobs, ownerId } = state;
+  const transaction = db.transaction.bind(db);
+  let started = 0;
+  let inTransaction = false;
+  vi.spyOn(db, "transaction").mockImplementation(async (fn, options) => {
+    if (++started === 1) await beforeFirstTransaction?.();
+    return transaction(async (q) => {
+      inTransaction = true;
+      try {
+        return await fn(q);
+      } finally {
+        inTransaction = false;
+      }
+    }, options);
+  });
+  const reads: { hash: string; started: number; inTransaction: boolean }[] = [];
+  const get = blobs.get.bind(blobs);
+  vi.spyOn(blobs, "get").mockImplementation((owner, hash, q) => {
+    reads.push({ hash, started, inTransaction });
+    return get(owner, hash, q);
+  });
+  const { io, stderr } = f.output();
+  const result = await copyReviews(f.stateDir, state, { via: "hub", url: origin, token }, io, features);
+  const rows = await db.read((q) =>
+    q
+      .select({ hash: writeups.sourceBlob })
+      .from(writeups)
+      .innerJoin(revisions, and(eq(revisions.ownerId, ownerId), eq(revisions.id, writeups.revisionId)))
+      .where(and(eq(writeups.ownerId, ownerId), eq(revisions.reviewId, reviewId)))
+      .orderBy(revisions.seq),
+  );
+  const hashes = rows.map((row) => row.hash);
+  const sourceReads = reads.filter((read) => hashes.includes(read.hash));
+  return {
+    result,
+    stderr,
+    hashes,
+    before: sourceReads.filter((read) => read.started === 0).map((read) => read.hash),
+    inside: sourceReads.filter((read) => read.inTransaction).map((read) => read.hash),
+  };
+}
+
+test.each([
+  { withDoc: false, features: [], refused: false },
+  { withDoc: true, features: [], refused: true },
+  { withDoc: true, features: [NEWS_TARGETS_FEATURE], refused: false },
+])(
+  "attach scans writeups before the transaction only for older hubs (doc: $withDoc, features: $features)",
+  async ({ withDoc, features, refused }) => {
+    const f = await fixture();
+    const original = await readFile(f.manifest);
+    await writeNews(f.manifest, withDoc);
+    const { reviewId } = (await f.publish()).result;
+    await writeFile(f.manifest, original);
+    expect((await f.publish()).result).toMatchObject({ reviewId, revision: 2 });
+    const copy = await copyTrackingWriteups(f, reviewId, features);
+    expect(new Set(copy.hashes).size).toBe(2);
+    expect(copy.before.toSorted()).toEqual(features.length ? [] : copy.hashes.toSorted());
+    expect(copy.inside).toEqual([]);
+    if (refused) {
+      expect(copy.result).toMatchObject({ copied: 0, failed: 1 });
+      expect(copy.stderr).toContain(
+        `recense: could not copy review ${reviewId}: writeup.newInRevision.1: Update the hub and retry.\n`,
+      );
+      expect(f.calls.some(({ url }) => url.includes("/blobs/") || url.endsWith("/import"))).toBe(false);
+      expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "pending" });
+    } else {
+      expect(copy.result).toMatchObject({ copied: 1, failed: 0 });
+      expect(f.calls.some(({ url }) => url.endsWith("/import"))).toBe(true);
+    }
+  },
+);
+
+test("attach checks a writeup published after the scan inside the copy transaction", async () => {
+  const f = await fixture();
+  const { reviewId } = (await f.publish()).result;
+  const copy = await copyTrackingWriteups(f, reviewId, [], async () => {
+    await writeNews(f.manifest, true);
+    // The racing publish already picked its local destination before attach.
+    vi.spyOn(targets, "readAttachmentPair").mockResolvedValueOnce(null);
+    expect((await f.publish()).result).toMatchObject({ reviewId, revision: 2 });
+  });
+  expect(new Set(copy.hashes).size).toBe(2);
+  expect(copy.before).toEqual([copy.hashes[0]]);
+  expect(copy.inside).toEqual([copy.hashes[1]]);
+  expect(copy.result).toMatchObject({ copied: 0, failed: 1 });
+  expect(copy.stderr).toContain(
+    `recense: could not copy review ${reviewId}: writeup.newInRevision.1: Update the hub and retry.\n`,
+  );
+  expect(f.calls.some(({ url }) => url.includes("/blobs/") || url.endsWith("/import"))).toBe(false);
+  expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "pending" });
+});
 
 const legacyNews = { text: "Updated the plan.", quote: "**" };
 test.each([

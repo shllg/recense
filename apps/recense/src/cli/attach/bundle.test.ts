@@ -2,13 +2,38 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { changeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
 import { addItemTag, createTag } from "../../db/repo/tags.ts";
 import { files, repos, reviews, revisions } from "../../db/schema.ts";
 import { classicPdf } from "../../test/pdf.ts";
 import { directFixture } from "../direct-test-support.ts";
-import { snapshot } from "./bundle.ts";
+import { checkBundleNewsTargets, snapshot } from "./bundle.ts";
+
+test("the bundle check uses scanned target indices and reads uncovered sources", async () => {
+  const f = await directFixture();
+  const { reviewId } = (await f.publish()).result;
+  const { db, ownerId, instance } = await f.reviewer();
+  const snap = await db.transaction((q) =>
+    snapshot(q, ownerId, instance.id, reviewId, `https://hub.example/r/${reviewId}`, Date.now(), false),
+  );
+  if (snap.kind !== "bundle") throw new Error("Missing bundle");
+  const [writeup] = snap.bundle.writeups;
+  if (!writeup) throw new Error("Missing writeup");
+  const readBlob = vi.fn(async (_hash: string) => Buffer.from("{}"));
+  const scanned = new Map([[writeup.sourceBlob, 2]]);
+  await expect(checkBundleNewsTargets(snap.bundle, [], readBlob, scanned)).rejects.toThrow(
+    "writeup.newInRevision.2: Update the hub and retry.",
+  );
+  expect(readBlob).not.toHaveBeenCalled();
+
+  scanned.set(writeup.sourceBlob, -1);
+  await checkBundleNewsTargets(snap.bundle, [], readBlob, scanned);
+  expect(readBlob).not.toHaveBeenCalled();
+  scanned.clear();
+  await checkBundleNewsTargets(snap.bundle, [], readBlob, scanned);
+  expect(readBlob.mock.calls).toEqual([[writeup.sourceBlob]]);
+});
 
 test.each([false, true])("a hub without a bin never receives a binned snapshot (resend: %s)", async (resend) => {
   const fixture = await directFixture();

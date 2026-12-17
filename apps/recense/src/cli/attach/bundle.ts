@@ -1,6 +1,6 @@
 import { ImportBundle, importRowCount, isPdfPath, LIMITS, NEWS_TARGETS_FEATURE, wireHtmlLook } from "@recense/contract";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import type { Queries } from "../../db/client.ts";
+import type { Db, Queries } from "../../db/client.ts";
 import {
   agentNotes,
   comments,
@@ -53,24 +53,78 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function newsTargetIndex(bytes: Uint8Array): number {
+  // Earlier revisions were validated against the writeup schema in use at publish time.
+  const source: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  if (!isJsonObject(source) || !Array.isArray(source.newInRevision)) return -1;
+  return source.newInRevision.findIndex(
+    (item: unknown) =>
+      isJsonObject(item) &&
+      ((Object.hasOwn(item, "doc") && item.doc !== undefined) ||
+        (Object.hasOwn(item, "thread") && item.thread !== undefined)),
+  );
+}
+
+function reviewRevisionIds(q: Queries, ownerId: string, reviewId: string) {
+  return q
+    .select({ id: revisions.id })
+    .from(revisions)
+    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)));
+}
+
+/** Read outside the writer lock. The transaction checks every source the scan missed. */
+export async function scanNewsTargets(
+  db: Db,
+  ownerId: string,
+  reviewId: string,
+  features: readonly string[],
+  readBlob: (hash: string) => Promise<Uint8Array | null>,
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, number>> {
+  const scanned = new Map<string, number>();
+  if (features.includes(NEWS_TARGETS_FEATURE)) return scanned;
+  signal.throwIfAborted();
+  let rows: { sourceBlob: string }[];
+  try {
+    rows = await db.read((q) =>
+      q
+        .selectDistinct({ sourceBlob: writeups.sourceBlob })
+        .from(writeups)
+        .where(
+          and(eq(writeups.ownerId, ownerId), inArray(writeups.revisionId, reviewRevisionIds(q, ownerId, reviewId))),
+        ),
+    );
+  } catch {
+    signal.throwIfAborted();
+    return scanned;
+  }
+  for (const { sourceBlob } of rows) {
+    signal.throwIfAborted();
+    try {
+      const bytes = await readBlob(sourceBlob);
+      if (bytes) scanned.set(sourceBlob, newsTargetIndex(bytes));
+    } catch {
+      // Leave unreadable sources for the transaction to retry if the snapshot includes them.
+    }
+  }
+  signal.throwIfAborted();
+  return scanned;
+}
+
 export async function checkBundleNewsTargets(
   bundle: ImportBundle,
   features: readonly string[],
   readBlob: (hash: string) => Promise<Uint8Array | null>,
+  scanned: ReadonlyMap<string, number> = new Map(),
 ) {
   if (features.includes(NEWS_TARGETS_FEATURE)) return;
   for (const hash of new Set(bundle.writeups.map((row) => row.sourceBlob))) {
-    const bytes = await readBlob(hash);
-    if (!bytes) throw new CliError("A required blob is missing");
-    // Earlier revisions were validated against the writeup schema in use at publish time.
-    const source: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    if (!isJsonObject(source) || !Array.isArray(source.newInRevision)) continue;
-    const index = source.newInRevision.findIndex(
-      (item: unknown) =>
-        isJsonObject(item) &&
-        ((Object.hasOwn(item, "doc") && item.doc !== undefined) ||
-          (Object.hasOwn(item, "thread") && item.thread !== undefined)),
-    );
+    let index = scanned.get(hash);
+    if (index === undefined) {
+      const bytes = await readBlob(hash);
+      if (!bytes) throw new CliError("A required blob is missing");
+      index = newsTargetIndex(bytes);
+    }
     if (index >= 0) throw new CliError(`writeup.newInRevision.${index}: Update the hub and retry.`);
   }
 }
@@ -92,10 +146,7 @@ export async function snapshot(
   if (!review || (review.movedToUrl && review.movedToUrl !== movedToUrl)) return { kind: "skipped" as const };
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   if (!hubHasBin && review.binnedAt !== null) return { kind: "skipped" as const };
-  const revisionIds = q
-    .select({ id: revisions.id })
-    .from(revisions)
-    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)));
+  const revisionIds = reviewRevisionIds(q, ownerId, reviewId);
   const fileRows = await q
     .select()
     .from(files)

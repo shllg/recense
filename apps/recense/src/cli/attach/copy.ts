@@ -13,7 +13,7 @@ import type { initializeServerState } from "../../server/state.ts";
 import { apiRequest, CliApiError, CliConnectionError, CliError } from "../http.ts";
 import { pause } from "../pause.ts";
 import type { HttpTarget } from "../target.ts";
-import { checkBundleNewsTargets, snapshot } from "./bundle.ts";
+import { checkBundleNewsTargets, scanNewsTargets, snapshot } from "./bundle.ts";
 import { withAttachSignals } from "./signals.ts";
 
 export function safeMessage(message: string): string {
@@ -85,6 +85,8 @@ async function copy(
     let unknownSeen = false;
     let snapshotted = false;
     try {
+      // Scan before taking the writer lock so only missed sources need a read during the copy transaction.
+      const scanned = await scanNewsTargets(db, ownerId, id, features, (hash) => blobs.get(ownerId, hash), signal);
       const result = await db.transaction(
         async (q) => {
           const snap = await snapshot(
@@ -101,7 +103,7 @@ async function copy(
           );
           // A refusal rolls back a new move marker and preserves one from an earlier copy.
           if (snap.kind === "bundle")
-            await checkBundleNewsTargets(snap.bundle, features, (hash) => blobs.get(ownerId, hash, q));
+            await checkBundleNewsTargets(snap.bundle, features, (hash) => blobs.get(ownerId, hash, q), scanned);
           return snap;
         },
         { offThread: true },
