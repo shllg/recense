@@ -3,15 +3,15 @@ import type { HtmlElement, HtmlRoot } from "./blocks.ts";
 import { generator } from "./doc-terms.cases.ts";
 import {
   certainBoundary,
-  DOC_TERM_LOOKUP_STEPS,
-  DOC_TERM_SEGMENT_FIXED_STEPS,
-  DOC_TERM_SEGMENT_STEPS,
-  docTermMatcher,
   foldCodePoint,
   isSpaceUnit,
   longMarkRun,
+  TERM_LOOKUP_STEPS,
+  TERM_SEGMENT_FIXED_STEPS,
+  TERM_SEGMENT_STEPS,
+  termMatcher,
 } from "./doc-terms.ts";
-import { DOC_TERM_MATCH_STEP_BUDGET, markTerms } from "./terms.ts";
+import { markTerms, TERM_MATCH_STEP_BUDGET } from "./terms.ts";
 
 type Entry = { term: string; aliases?: string[] };
 const escapePattern = (text: string) => text.replace(/[\^$\\.*+?()[\]{}|/]/g, "\\$&");
@@ -117,8 +117,8 @@ const marked = (tree: HtmlRoot) => {
   visit(tree);
   return found;
 };
-const run = (entries: Entry[], tree: HtmlRoot, budget = DOC_TERM_MATCH_STEP_BUDGET) => {
-  const matcher = docTermMatcher(entries, budget);
+const run = (entries: Entry[], tree: HtmlRoot, budget = TERM_MATCH_STEP_BUDGET) => {
+  const matcher = termMatcher(entries, budget);
   markTerms()(tree, { data: { terms: matcher } });
   return { matcher, marks: marked(tree), steps: budget - matcher.remaining };
 };
@@ -165,7 +165,7 @@ test("hostile: one paragraph of 4,400 words marks nothing (about 640,000 steps)"
   const { marks, steps } = run(hostileEntries("a"), paragraphs("a ".repeat(4400)));
   expect(marks).toEqual([]);
   expect(steps).toBeGreaterThan(0);
-  expect(steps).toBeLessThan(DOC_TERM_MATCH_STEP_BUDGET);
+  expect(steps).toBeLessThan(TERM_MATCH_STEP_BUDGET);
 });
 
 test("hostile: 200 paragraphs of 440 characters mark nothing (about 5,800,000 steps)", () => {
@@ -300,10 +300,10 @@ test("certainBoundary holds at every index of plain ASCII prose, which therefore
 
 // Charges, one at a time. Each test spends the budget on one charge alone: the budget is what the doc costs
 // without that charge, by a hand count, so removing the charge from the matcher makes the doc fit and the
-// test fails. L is DOC_TERM_LOOKUP_STEPS and S is DOC_TERM_SEGMENT_STEPS.
-const L = DOC_TERM_LOOKUP_STEPS;
-const S = DOC_TERM_SEGMENT_STEPS;
-const F = DOC_TERM_SEGMENT_FIXED_STEPS;
+// test fails. L is TERM_LOOKUP_STEPS and S is TERM_SEGMENT_STEPS.
+const L = TERM_LOOKUP_STEPS;
+const S = TERM_SEGMENT_STEPS;
+const F = TERM_SEGMENT_FIXED_STEPS;
 const HUGE = Number.MAX_SAFE_INTEGER;
 
 test("the charge for each form that ends on the way: 450 forms on one tree node", () => {
@@ -316,7 +316,7 @@ test("the charge for each form that ends on the way: 450 forms on one tree node"
     aliases: forms.slice(entry * 9 + 1, entry * 9 + 9),
   }));
   entries.push({ term: "zebra" });
-  const probe = docTermMatcher(entries, 1);
+  const probe = termMatcher(entries, 1);
   expect(probe.forms).toHaveLength(450 + 1);
   let node = probe.root;
   for (let depth = 0; depth < 9; depth++) node = node.next.get(probe.fold(115)) ?? node;
@@ -475,7 +475,7 @@ test("coverage with non-ASCII prose: 50 terms with 3 aliases each, paragraphs of
   expect(marks.map(([, text]) => text)).toEqual(used);
   // The segmentation path ran: each paragraph was split into graphemes and charged for it, and all fit.
   expect(steps).toBeGreaterThan(50 * S * 900);
-  expect(steps).toBeLessThan(DOC_TERM_MATCH_STEP_BUDGET);
+  expect(steps).toBeLessThan(TERM_MATCH_STEP_BUDGET);
 });
 
 test("a text node with a run of more than 30 combining marks gets no marks and is not normalized", () => {
@@ -486,7 +486,7 @@ test("a text node with a run of more than 30 combining marks gets no marks and i
   // The next paragraph still marks the term, and the hostile node cost the budget nothing.
   expect(marks).toEqual([["0", "budget"]]);
   const alone = run(entries, paragraphs("and a budget again"));
-  expect(DOC_TERM_MATCH_STEP_BUDGET - matcher.remaining).toBe(alone.steps);
+  expect(TERM_MATCH_STEP_BUDGET - matcher.remaining).toBe(alone.steps);
 });
 
 test("a run of exactly 30 combining marks in NFC order still gets its mark, 31 does not", () => {

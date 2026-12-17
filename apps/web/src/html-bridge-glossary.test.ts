@@ -5,8 +5,8 @@ import { LIMITS } from "@recense/contract";
 import { type Element, type Node, type ShadowRoot, Window } from "happy-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { HtmlRoot } from "../../../packages/core/src/render/blocks.ts";
-import { docTermMatcher, foldCodePoint } from "../../../packages/core/src/render/doc-terms.ts";
-import { DOC_TERM_MATCH_STEP_BUDGET, markTerms } from "../../../packages/core/src/render/terms.ts";
+import { foldCodePoint, termMatcher } from "../../../packages/core/src/render/doc-terms.ts";
+import { markTerms, TERM_MATCH_STEP_BUDGET } from "../../../packages/core/src/render/terms.ts";
 
 const bridgeSource = readFileSync(new URL("../../recense/src/server/content/bridge.gen.ts", import.meta.url), "utf8");
 const threadId = "00000000-0000-4000-8000-000000000001";
@@ -718,7 +718,7 @@ const matcherSamples = [
 // and Markdown docs. The bridge skips non-NFC text nodes.
 function expectBridgeMatchesCore(items: typeof sampleEntries, text: string) {
   const tree: HtmlRoot = { type: "root", children: [{ type: "text", value: text }] };
-  const file = { data: { terms: docTermMatcher(items, DOC_TERM_MATCH_STEP_BUDGET) } } as unknown as Parameters<
+  const file = { data: { terms: termMatcher(items, TERM_MATCH_STEP_BUDGET) } } as unknown as Parameters<
     ReturnType<typeof markTerms>
   >[1];
   markTerms()(tree, file);

@@ -20,7 +20,7 @@ import type { DocLinks } from "../links.ts";
 import { type Block, blocksFromTree, fenceCode, type HtmlRoot, renderData, visitElements } from "./blocks.ts";
 import { markCallouts } from "./callouts.ts";
 import { type DocGlossaryEntry, docGlossary } from "./doc-glossary.ts";
-import type { DocTermMatcher } from "./doc-terms.ts";
+import type { TermMatcher } from "./doc-terms.ts";
 import { exampleRows } from "./example-rows.ts";
 import { blockHash } from "./hash.ts";
 import { HIGHLIGHT_LINE_CHARS, type HighlightBudget, limitHighlighting } from "./highlight.ts";
@@ -236,7 +236,7 @@ export async function renderMarkdownWithBudget(
   docBase = "",
   effects?: RenderEffects,
   mediaSizes?: ReadonlyMap<string, MediaSize>,
-  terms?: DocTermMatcher,
+  terms?: TermMatcher,
   options?: { exampleRows?: boolean; docGlossary?: boolean },
 ): Promise<Block[]> {
   // Check even an empty document: every emitted id must satisfy the contract.

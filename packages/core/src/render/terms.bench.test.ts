@@ -35,9 +35,9 @@ test.each([
     const source = { overview: prose, tldr: prose, decisions: "", topics: {} };
     // Warm the shared renderer before comparing each case with its baseline.
     await renderWriteup({ overview: "", tldr: "", decisions: "", topics: {} }, []);
-    const matchers: ReturnType<typeof matching.docTermMatcher>[] = [];
-    const buildMatcher = matching.docTermMatcher;
-    const capture = vi.spyOn(matching, "docTermMatcher").mockImplementation((...args) => {
+    const matchers: ReturnType<typeof matching.termMatcher>[] = [];
+    const buildMatcher = matching.termMatcher;
+    const capture = vi.spyOn(matching, "termMatcher").mockImplementation((...args) => {
       const matcher = buildMatcher(...args);
       matchers.push(matcher);
       return matcher;
@@ -51,7 +51,7 @@ test.each([
         const ms = performance.now() - start;
         const matcher = matchers.at(-1);
         if (withGlossary && !matcher) throw new Error("Missing benchmark matcher");
-        const steps = matcher ? matching.DOC_TERM_MATCH_STEP_BUDGET - matcher.remaining : 0;
+        const steps = matcher ? matching.TERM_MATCH_STEP_BUDGET - matcher.remaining : 0;
         const marks = rendered.sections
           .flatMap((section) => section.blocks)
           .reduce((count, block) => count + (block.html.match(/data-recense-term=/g)?.length ?? 0), 0);

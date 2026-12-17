@@ -2,9 +2,9 @@ import { expect, test } from "vitest";
 import { generator, randomTermCase } from "../../../../../../packages/core/src/render/doc-terms.cases.ts";
 import {
   certainBoundary,
-  docTermMatcher,
   longMarkRun,
   scanDocTerms,
+  termMatcher,
 } from "../../../../../../packages/core/src/render/doc-terms.ts";
 import { frameTermMatcher, scanTerms } from "./scan.ts";
 
@@ -13,7 +13,7 @@ type Scan = { marks: Mark[]; done: boolean; remaining: number; segments: number 
 type ScanEntry = { term: string; aliases: string[] };
 type Refuse = (start: number, length: number) => boolean;
 function scanInCore(entries: ScanEntry[], view: string, budget: number, refuse: Refuse, seenAtStart: number[]): Scan {
-  const matcher = docTermMatcher(entries, budget);
+  const matcher = termMatcher(entries, budget);
   const seen = new Set(seenAtStart);
   const marks: Mark[] = [];
   let segments = 0;
