@@ -30,15 +30,29 @@ async function instanceName(stateDir: string): Promise<string | null> {
   }
 }
 
-/** A fixed status line containing only revision numbers from the server. */
-export function statusLineText(item: AgentReviewItem): string | null {
+const fullCommit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+function reportedRevision(item: AgentReviewItem) {
   if (item.newest === null) return null;
-  if (item.state === "approved") return `recense r${item.approved?.revision ?? item.newest.revision} · approved`;
-  const revision = `recense r${item.newest.revision}`;
-  if (item.state === "settled") return `${revision} · retired`;
-  if (item.turn === "reviewer") return `${revision} · your turn`;
-  if (item.turn === "agent") return `${revision} · agent's turn`;
-  return revision;
+  return item.state === "approved" ? (item.approved ?? item.newest) : item.newest;
+}
+
+/** The commit to compare with HEAD for the revision on the status line. */
+export function reportedCommit(item: AgentReviewItem): string | null {
+  const head = reportedRevision(item)?.head;
+  return head && fullCommit.test(head) ? head : null;
+}
+
+/** A fixed status line containing only revision numbers from the server. */
+export function statusLineText(item: AgentReviewItem, moved = false): string | null {
+  const revision = reportedRevision(item);
+  if (!revision) return null;
+  let line = `recense r${revision.revision}`;
+  if (item.state === "approved") line += " · approved";
+  else if (item.state === "settled") line += " · retired";
+  else if (item.turn === "reviewer") line += " · your turn";
+  else if (item.turn === "agent") line += " · agent's turn";
+  return moved ? `${line} · branch moved` : line;
 }
 
 export async function statusLineCommand(
@@ -107,7 +121,22 @@ export async function statusLineCommand(
     if (!result.success) return;
     const item = result.data.items.find((item) => item.branch === branch);
     if (!item) return;
-    const line = statusLineText(item);
+    const head = reportedCommit(item);
+    let moved = false;
+    if (head !== null) {
+      remaining();
+      try {
+        const current = (await git(root, ["rev-parse", "--verify", "HEAD"])).toString().replace(/\r?\n$/, "");
+        if (fullCommit.test(current) && current !== head) {
+          remaining();
+          const currentBranch = (await git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toString().trim();
+          moved = currentBranch === branch;
+        }
+      } catch {
+        // The review still has a status line when its branch or commit cannot be confirmed.
+      }
+    }
+    const line = statusLineText(item, moved);
     remaining();
     if (line !== null) await (io.stdoutAsync ?? io.stdout)(`${line}\n`);
   };

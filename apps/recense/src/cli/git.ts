@@ -8,7 +8,7 @@ import { CliError } from "./http.ts";
 export type GitCall =
   | ["--version"]
   | ["rev-parse", "--show-toplevel" | "--show-object-format" | "--git-common-dir"]
-  | ["rev-parse", "--abbrev-ref", "HEAD"]
+  | ["rev-parse", "--abbrev-ref" | "--verify", "HEAD"]
   | ["diff-tree", "-r", "-z", "--raw", "-M", string, string]
   | ["ls-tree", "-r", "-l", "-z", "--full-tree", string]
   | ["cat-file", "-s" | "blob", string]
@@ -41,7 +41,7 @@ function allowed(a: unknown): a is GitCall {
     case "rev-parse":
       return (
         (a.length === 2 && ["--show-toplevel", "--show-object-format", "--git-common-dir"].includes(a[1] ?? "")) ||
-        (a.length === 3 && a[1] === "--abbrev-ref" && a[2] === "HEAD")
+        (a.length === 3 && (a[1] === "--abbrev-ref" || a[1] === "--verify") && a[2] === "HEAD")
       );
     case "diff-tree":
       return (

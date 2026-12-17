@@ -18,6 +18,13 @@ test("git refuses non-allowlisted forms before spawning", async () => {
     ["cat-file", "--filters", "HEAD:x"],
     ["diff", "--name-status", "--ext-diff"],
     ["rev-parse", "--git-path", "config"],
+    ["rev-parse", "--verify", "HEAD~1"],
+    ["rev-parse", "--verify", "HEAD^{commit}"],
+    ["rev-parse", "--verify", "@"],
+    ["rev-parse", "--verify", "main"],
+    ["rev-parse", "--verify", "--quiet", "HEAD"],
+    ["rev-parse", "HEAD"],
+    ["rev-parse", "--verify", "HEAD", "--git-path"],
     ["show", `${"a".repeat(40)}~`],
     ["cat-file", "blob", `${"a".repeat(40)}:x`],
     ["diff-index", "-z", "--raw", "--ignore-submodules=dirty", "a".repeat(40)],
@@ -81,6 +88,8 @@ test("git fences every call and rejects old versions", async () => {
   await run("/tmp/synthetic", ["config", "--get", "remote.origin.url"]);
   await run("/tmp/synthetic", ["rev-parse", "--git-common-dir"]);
   await run("/tmp/synthetic", ["rev-parse", "--abbrev-ref", "HEAD"]);
+  await run("/tmp/synthetic", ["rev-parse", "--verify", "HEAD"]);
+  expect(calls.at(-1)?.args.slice(-3)).toEqual(["rev-parse", "--verify", "HEAD"]);
   expect(calls.filter((c) => c.args.includes("--version"))).toHaveLength(1);
   expect(calls.filter((c) => c.args.includes("--show-object-format"))).toHaveLength(1);
   for (const { args, options } of calls) {
@@ -104,8 +113,9 @@ test("git fences every call and rejects old versions", async () => {
     if (args.includes("diff-tree")) {
       expect(args).toContain("--no-ext-diff");
       expect(args).toContain("--no-textconv");
-      expect(args[0]).toMatch(/^--attr-source=/);
     }
+    if (!args.includes("--version") && !args.includes("--show-object-format"))
+      expect(args[0]).toMatch(/^--attr-source=/);
   }
   mocked.mockImplementation(((
     _exe: string,
