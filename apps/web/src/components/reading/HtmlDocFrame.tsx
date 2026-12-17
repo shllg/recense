@@ -349,7 +349,7 @@ export function HtmlDocFrame({
           window.open(String(new URL(`${checkedRepoUrl}/issues/${number}`)), "_blank", "noopener,noreferrer");
       },
       position(message) {
-        if (message.heading !== null && !headings[message.heading]) return;
+        if (message.heading !== null && !declaredHeading({ kind: "html", headings }, String(message.heading))) return;
         const position = { heading: message.heading, fraction: message.fraction };
         onPosition?.(position);
         if (reading && !readOnly) {

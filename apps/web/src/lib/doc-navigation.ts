@@ -59,7 +59,7 @@ export function declaredHeading(
 
 /** Never interpret a declared heading as an app id or interpolate it into a selector. */
 export function docHeading(root: ParentNode, doc: HeadingDoc, id: string): HTMLElement | undefined {
-  const heading = doc.headings?.find((heading) => heading.id === id);
+  const heading = declaredHeading({ kind: "markdown", headings: doc.headings }, id);
   if (!heading) return;
   return ownHeadings(root, doc).find(
     (element) => element.id === id && element.tagName.toLowerCase() === `h${heading.level}`,
