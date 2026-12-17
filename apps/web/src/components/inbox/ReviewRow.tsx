@@ -186,10 +186,12 @@ export function ReviewRow({
             </span>
           )}
           {review.openQuestions != null && (
-            <span className="inline-flex items-center gap-[3px]">
+            <span className="inline-flex min-w-0 items-center gap-[3px]">
               <Icon icon={MessageCircleQuestion} size={11} />
-              {review.openQuestions}
-              {plural(review.openQuestions, " open question")}
+              <span className="min-w-0 truncate">
+                {review.openQuestions}
+                {plural(review.openQuestions, " open question")}
+              </span>
             </span>
           )}
           {review.openThreads > 0 && (
