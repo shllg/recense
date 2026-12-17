@@ -1,5 +1,5 @@
 import { type HtmlElement, type HtmlRoot, renderData } from "./blocks.ts";
-import { type DocTermMatcher, longMarkRun, scanDocTerms } from "./doc-terms.ts";
+import { longMarkRun, scanDocTerms, type TermMatcher } from "./doc-terms.ts";
 import { phrasing } from "./phrasing.ts";
 
 // Writeup and Markdown doc matches stay in one text node; word boundaries include neighbours across inline elements.
@@ -50,7 +50,7 @@ export const runBreaks = new Set([
 ]);
 let segmenter: Intl.Segmenter | undefined;
 
-export { DOC_TERM_MATCH_STEP_BUDGET } from "./doc-terms.ts";
+export { TERM_MATCH_STEP_BUDGET } from "./doc-terms.ts";
 
 type HtmlText = Extract<HtmlElement["children"][number], { type: "text" }>;
 
@@ -87,7 +87,7 @@ function inlineNeighbours(tree: HtmlRoot) {
 
 export function markTerms() {
   return (tree: HtmlRoot, file: { data: Record<string, unknown> }) => {
-    const matcher = file.data.terms as DocTermMatcher | undefined;
+    const matcher = file.data.terms as TermMatcher | undefined;
     if (!matcher?.forms.length || matcher.remaining <= 0) return;
     const neighbours = inlineNeighbours(tree);
     const seen = new Set<number>();

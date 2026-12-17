@@ -1,6 +1,6 @@
 import { LIMITS, normalizeGlossaryForm, WriteupInput } from "@recense/contract";
 import { expect, test } from "vitest";
-import { DOC_TERM_MATCH_STEP_BUDGET, docTermMatcher, scanDocTerms } from "./doc-terms.ts";
+import { scanDocTerms, TERM_MATCH_STEP_BUDGET, termMatcher } from "./doc-terms.ts";
 import { renderCommentHtml, renderDoc, renderMarkdownWithBudget, renderMetadataBlocks } from "./markdown.ts";
 import { sanitizeSchema } from "./sanitize.ts";
 import { phrasing, runBreaks } from "./terms.ts";
@@ -9,7 +9,7 @@ import { renderWriteup } from "./writeup.ts";
 async function html(
   source: string,
   entries: { term: string; aliases?: string[] }[],
-  matcher = docTermMatcher(entries, DOC_TERM_MATCH_STEP_BUDGET),
+  matcher = termMatcher(entries, TERM_MATCH_STEP_BUDGET),
   section = "overview",
 ) {
   const blocks = await renderMarkdownWithBudget(
@@ -119,7 +119,7 @@ test.each([
 
 test("normalization keeps one form per term or alias", async () => {
   const entries = [{ term: "Café résumé", aliases: ["Resume\u0301"] }, { term: "Budget" }];
-  const matcher = docTermMatcher(entries, DOC_TERM_MATCH_STEP_BUDGET);
+  const matcher = termMatcher(entries, TERM_MATCH_STEP_BUDGET);
   expect(matcher.forms).toHaveLength(3);
   expect(await html("Café résumé", entries, matcher)).toBe(`<p>${mark("Café résumé")}</p>`);
 });
@@ -127,7 +127,7 @@ test("normalization keeps one form per term or alias", async () => {
 test("matcher forms use the contract's normalized terms and aliases", () => {
   const term = "  Cafe\u0301   budget ";
   const forms = [term, "\u0344"];
-  const matcher = docTermMatcher([{ term, aliases: forms.slice(1) }], DOC_TERM_MATCH_STEP_BUDGET);
+  const matcher = termMatcher([{ term, aliases: forms.slice(1) }], TERM_MATCH_STEP_BUDGET);
   expect(matcher.forms.map(({ codes }) => String.fromCodePoint(...codes))).toEqual(forms.map(normalizeGlossaryForm));
 });
 
@@ -189,10 +189,10 @@ test("an inline-edge refusal marks the shorter form only when the entire node fi
   const source = "retry budget**ing**";
   // 313 steps: 8 starts, 13 tree lookups, 1 space consumed, 2 form ends, 1 suffix check,
   // and 9 first lookups at 32 each (fold space and classify the 8 distinct word-boundary characters).
-  const short = docTermMatcher(entries, 312); // One step short, even though the shorter form was found.
+  const short = termMatcher(entries, 312); // One step short, even though the shorter form was found.
   expect(await html(source, entries, short)).toBe(await html(source, []));
   expect(await html("retry", entries, short, "tldr")).toBe(await html("retry", []));
-  expect(await html(source, entries, docTermMatcher(entries, 313))).toBe(
+  expect(await html(source, entries, termMatcher(entries, 313))).toBe(
     `<p>${mark("retry")} budget<strong>ing</strong></p>`,
   );
 });
@@ -243,7 +243,7 @@ test("a shared work budget stops at the first oversized node and preserves later
   // "Budget" takes 1 start + 6 tree lookups + 1 end + 2 first lookups (fold B, classify t) = 72.
   // The paragraph separator takes 1 start + 1 lookup + 32 to classify it. The next node needs
   // 256 + 32 * 6 for segmentation, 6 starts, 2 tree lookups, 1 end and 6 first lookups = 649.
-  const matcher = docTermMatcher(entries, 754); // 72 + 34 + 649 - 1.
+  const matcher = termMatcher(entries, 754); // 72 + 34 + 649 - 1.
   const source = "Budget\n\nCafe\u0301 a\n\na";
   const rendered = await html(source, entries, matcher);
   expect(rendered).toBe(`<p>${mark("Budget")}</p><p>Cafe\u0301 a</p><p>a</p>`);
@@ -257,13 +257,13 @@ test("acronym fallback spends the shared work budget on repeated wrong-case hits
   const source = "budget\n\npr pr PR";
   // "budget": 1 start + 6 tree lookups + 1 end + 32 to classify t = 40. The newline costs 1 + 1 + 32.
   // "pr pr PR": 7 starts + 8 tree lookups + 3 ends + 4 exact checks (1 + 1 + 2) + 6 first lookups * 32 = 214.
-  const matcher = docTermMatcher(entries, 287); // 40 + 34 + 214 - 1.
+  const matcher = termMatcher(entries, 287); // 40 + 34 + 214 - 1.
   const rendered = await html(source, entries, matcher);
   expect(rendered).toBe(`<p>${mark("budget")}</p><p>pr pr PR</p>`);
   expect(rendered.replace(mark("budget"), "budget")).toBe(await html(source, []));
   expect(await html("PR", entries, matcher, "tldr")).toBe("<p>PR</p>");
   // All 288 steps fit, including both refused acronyms.
-  expect(await html(source, entries, docTermMatcher(entries, 288))).toBe(
+  expect(await html(source, entries, termMatcher(entries, 288))).toBe(
     `<p>${mark("budget")}</p><p>pr pr ${mark("PR", 1)}</p>`,
   );
 });
@@ -274,7 +274,7 @@ test("repeated matches of an already-marked entry spend the budget without chang
   const source = `☀\n\n${repeated}\n\n☁`;
   // First sun: 1 start + 1 tree lookup + 1 end + 32 to classify it = 35. The newline costs 1 + 1 + 32.
   // The 20 repeats need 256 + 32 * 20 to segment, 20 starts, 39 tree lookups, 20 ends and 19 suffix checks.
-  const matcher = docTermMatcher(entries, 1062); // 35 + 34 + 994 - 1.
+  const matcher = termMatcher(entries, 1062); // 35 + 34 + 994 - 1.
   const rendered = await html(source, entries, matcher);
   expect(rendered).toBe(`<p>${mark("☀")}</p><p>${repeated}</p><p>☁</p>`);
   expect(rendered.replace(mark("☀"), "☀")).toBe(await html(source, []));
@@ -299,7 +299,7 @@ test("a typical twelve-term glossary fits the maximum writeup budget and marks i
   ].map((term) => ({ term, definition: "A synthetic definition." }));
   const prose = "This section explains the proposed change. ".repeat(40);
   const fullText = prose.repeat(Math.ceil(LIMITS.writeupBytes / prose.length)).slice(0, LIMITS.writeupBytes);
-  const matcher = docTermMatcher(glossary, DOC_TERM_MATCH_STEP_BUDGET);
+  const matcher = termMatcher(glossary, TERM_MATCH_STEP_BUDGET);
   expect(
     scanDocTerms(
       matcher,

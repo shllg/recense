@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
 import type { HtmlElement, HtmlNode, HtmlRoot } from "./blocks.ts";
 import { randomTermCase } from "./doc-terms.cases.ts";
-import { docTermMatcher } from "./doc-terms.ts";
+import { termMatcher } from "./doc-terms.ts";
 import { markTerms } from "./terms.ts";
 
 // Recorded at d4ec61e, where the parity test proved the tree and regex matcher produced equal marks.
@@ -36,7 +36,7 @@ function show(node: HtmlNode): string {
 }
 
 function marked(entries: Entry[], tree: HtmlRoot) {
-  markTerms()(tree, { data: { terms: docTermMatcher(entries, Number.MAX_SAFE_INTEGER) } });
+  markTerms()(tree, { data: { terms: termMatcher(entries, Number.MAX_SAFE_INTEGER) } });
   return show(tree);
 }
 const digest = (cases: string[]) => createHash("sha256").update(JSON.stringify(cases)).digest("hex");

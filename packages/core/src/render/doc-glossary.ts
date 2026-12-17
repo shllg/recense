@@ -1,10 +1,10 @@
 import { LIMITS } from "@recense/contract";
 import { type HtmlElement, type HtmlRoot, renderData } from "./blocks.ts";
-import { docTermMatcher, longMarkRun } from "./doc-terms.ts";
+import { longMarkRun, termMatcher } from "./doc-terms.ts";
 import { limitDefinition } from "./glossary-definition.ts";
 import { glossaryEntry, isGlossaryHeading } from "./glossary-rules.ts";
 import { normalizeText } from "./normalize.ts";
-import { DOC_TERM_MATCH_STEP_BUDGET, runBreaks } from "./terms.ts";
+import { runBreaks, TERM_MATCH_STEP_BUDGET } from "./terms.ts";
 
 export type DocGlossaryEntry = { term: string; aliases: string[]; definition: string };
 
@@ -136,6 +136,6 @@ export function docGlossary() {
     const found = extractDocGlossary(tree);
     if (!found?.entries.length) return;
     file.data.docGlossaryEntries = found.entries;
-    file.data.terms = docTermMatcher(found.entries, DOC_TERM_MATCH_STEP_BUDGET);
+    file.data.terms = termMatcher(found.entries, TERM_MATCH_STEP_BUDGET);
   };
 }

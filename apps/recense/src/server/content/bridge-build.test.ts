@@ -5,10 +5,10 @@ import { LIMITS } from "@recense/contract";
 import { FRAME_LIMITS } from "@recense/contract/rules";
 import { expect, test } from "vitest";
 import {
-  DOC_TERM_LOOKUP_STEPS,
-  DOC_TERM_MATCH_STEP_BUDGET,
-  DOC_TERM_SEGMENT_FIXED_STEPS,
-  DOC_TERM_SEGMENT_STEPS,
+  TERM_LOOKUP_STEPS,
+  TERM_MATCH_STEP_BUDGET,
+  TERM_SEGMENT_FIXED_STEPS,
+  TERM_SEGMENT_STEPS,
 } from "../../../../../packages/core/src/render/doc-terms.ts";
 import { buildBridge, checkBridge, generatedBridge, regenerateBridge } from "../../../build-bridge.ts";
 import { BRIDGE_SOURCE } from "./bridge.gen.ts";
@@ -131,10 +131,10 @@ test("the bridge bundles exactly the limits it reads, with their contract values
 
 test("the bundled glossary rules keep the original charges and Unicode folds", () => {
   const charges = {
-    DOC_TERM_MATCH_STEP_BUDGET,
-    DOC_TERM_SEGMENT_STEPS,
-    DOC_TERM_SEGMENT_FIXED_STEPS,
-    DOC_TERM_LOOKUP_STEPS,
+    TERM_MATCH_STEP_BUDGET,
+    TERM_SEGMENT_STEPS,
+    TERM_SEGMENT_FIXED_STEPS,
+    TERM_LOOKUP_STEPS,
   };
   expect(Object.values(charges)).toEqual([10000000, 32, 256, 32]);
   for (const [name, value] of Object.entries(charges))

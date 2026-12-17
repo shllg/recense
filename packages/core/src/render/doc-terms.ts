@@ -3,8 +3,8 @@ import { normalizeGlossaryForm } from "@recense/contract/rules";
 // Glossary marking in writeups and docs walks a prefix tree and stops after this many steps.
 // Charged: 1 per code point compared (each tree lookup), per whitespace character a space consumes,
 // per start position tried, per form that ends on the way, per character of the s/es suffix check and per
-// character of an acronym's exact check; DOC_TERM_LOOKUP_STEPS for the first fold and the first word lookup of
-// a character; DOC_TERM_SEGMENT_FIXED_STEPS plus DOC_TERM_SEGMENT_STEPS per character when a text node must
+// character of an acronym's exact check; TERM_LOOKUP_STEPS for the first fold and the first word lookup of
+// a character; TERM_SEGMENT_FIXED_STEPS plus TERM_SEGMENT_STEPS per character when a text node must
 // be split into graphemes (ordinary ASCII text does not need it; a Markdown text node that is not NFC is
 // charged this up front). Measured here (median of five runs), 10,000,000 steps take about 0.25 s or less on
 // every shape tried: the hostile 450-form shapes, 450 forms on one tree node (the slowest), refused acronyms,
@@ -20,7 +20,7 @@ import { normalizeGlossaryForm } from "@recense/contract/rules";
 // each of 30 marks), so the cost stays linear. An input built to need the most reordering (U+1F82, then
 // 13 x U+0344, 9 x U+0F75 and 8 x U+0F73, repeated) takes about 55 ns per byte: 58 ms and 0.46 s.
 // A text node with a longer run of marks gets no marks.
-export const DOC_TERM_MATCH_STEP_BUDGET = 10_000_000;
+export const TERM_MATCH_STEP_BUDGET = 10_000_000;
 
 // Writeups, Markdown docs (through docGlossary) and HTML docs (through the content bridge) share this matcher.
 //
@@ -83,14 +83,13 @@ type Form = { entry: number; rank: number; codes: number[]; acronym: boolean };
 type Node = { next: Map<number, Node>; space?: Node; forms?: Form[] };
 type Range = { start: number; finish: number };
 
-export type DocTermMatcher = {
-  trie: true;
+export type TermMatcher = {
   count: number;
   remaining: number;
   forms: Form[];
   root: Node;
   // The caches and the computing functions behind them. Building the tree fills `folds` (not `words`) for the
-  // forms' own characters without a charge; the scan charges DOC_TERM_LOOKUP_STEPS for each code point it
+  // forms' own characters without a charge; the scan charges TERM_LOOKUP_STEPS for each code point it
   // finds missing in either cache, so a form's characters cost nothing to fold but the first word lookup of
   // each one is charged.
   folds: Map<number, number>;
@@ -100,9 +99,9 @@ export type DocTermMatcher = {
 };
 
 /** Steps charged per UTF-16 unit of a text node that must be split into graphemes (measured, see scanDocTerms). */
-export const DOC_TERM_SEGMENT_STEPS = 32;
+export const TERM_SEGMENT_STEPS = 32;
 /** Steps charged once per text node that is split into graphemes, whatever its length (measured, see scanDocTerms). */
-export const DOC_TERM_SEGMENT_FIXED_STEPS = 256;
+export const TERM_SEGMENT_FIXED_STEPS = 256;
 
 const markRun = /\p{M}+/gu;
 /**
@@ -127,7 +126,7 @@ export function longMarkRun(text: string) {
   return false;
 }
 /** Steps charged the first time a code point is folded, and the first time it is classified as a word character. */
-export const DOC_TERM_LOOKUP_STEPS = 32;
+export const TERM_LOOKUP_STEPS = 32;
 
 /**
  * True when the text has a grapheme cluster boundary at `index` for certain, without segmenting: at either
@@ -141,11 +140,11 @@ export function certainBoundary(view: string, index: number) {
   return before < 0x80 && after < 0x80 && !(before === 13 && after === 10);
 }
 
-export function docTermMatcher(
+export function termMatcher(
   entries: { term: string; aliases?: string[] }[],
   budget: number,
   normalizeForm = normalizeGlossaryForm,
-): DocTermMatcher {
+): TermMatcher {
   const folds = new Map<number, number>();
   const words = new Map<number, boolean>();
   const fold = (code: number) => {
@@ -194,7 +193,7 @@ export function docTermMatcher(
     node.forms ??= [];
     node.forms.push(form);
   }
-  return { trie: true, count: entries.length, remaining: budget, forms, root, folds, words, fold, word };
+  return { count: entries.length, remaining: budget, forms, root, folds, words, fold, word };
 }
 
 /**
@@ -207,10 +206,10 @@ export function docTermMatcher(
  * - 1 per start position tried, also one the word-boundary rule refuses;
  * - 1 per form that ends on the way, and 1 per code point of the s/es suffix check;
  * - 1 per code point of an acronym's exact check;
- * - DOC_TERM_LOOKUP_STEPS the first time a code point is folded and the first time it is classified as a
+ * - TERM_LOOKUP_STEPS the first time a code point is folded and the first time it is classified as a
  *   word character (once per matcher; the forms' own characters are folded, so cached, when the tree is
  *   built, but not classified);
- * - DOC_TERM_SEGMENT_FIXED_STEPS plus DOC_TERM_SEGMENT_STEPS per UTF-16 unit of the text node when it must be
+ * - TERM_SEGMENT_FIXED_STEPS plus TERM_SEGMENT_STEPS per UTF-16 unit of the text node when it must be
  *   split into graphemes. That happens once per node, when a candidate range has an edge that is not
  *   certainBoundary (ordinary ASCII text never needs it), or at the start when `segmented` says the caller
  *   already split the node.
@@ -234,7 +233,7 @@ export function docTermMatcher(
  * 0.46 s. A text node with a longer run of marks gets no marks.
  */
 export function scanDocTerms(
-  matcher: DocTermMatcher,
+  matcher: TermMatcher,
   view: string,
   rangeAt: (index: number, length: number) => Range | undefined,
   seen: Set<number>,
@@ -251,27 +250,27 @@ export function scanDocTerms(
   const fold = (code: number) => {
     const cached = folds.get(code);
     if (cached !== undefined) return cached;
-    left -= DOC_TERM_LOOKUP_STEPS;
+    left -= TERM_LOOKUP_STEPS;
     return matcher.fold(code);
   };
   const word = (code: number) => {
     const cached = words.get(code);
     if (cached !== undefined) return cached;
-    left -= DOC_TERM_LOOKUP_STEPS;
+    left -= TERM_LOOKUP_STEPS;
     return matcher.word(code);
   };
   // A candidate's grapheme check. Segmenting the node is charged once; a range whose edges are certain
   // boundaries needs no segmentation.
   const accept = (start: number, finish: number) => {
     if (!segmented && !(certainBoundary(view, start) && certainBoundary(view, finish))) {
-      left -= DOC_TERM_SEGMENT_FIXED_STEPS + DOC_TERM_SEGMENT_STEPS * size;
+      left -= TERM_SEGMENT_FIXED_STEPS + TERM_SEGMENT_STEPS * size;
       if (left < 0) return;
       segment();
       segmented = true;
     }
     return rangeAt(start, finish - start);
   };
-  if (segmented) left -= DOC_TERM_SEGMENT_FIXED_STEPS + DOC_TERM_SEGMENT_STEPS * size;
+  if (segmented) left -= TERM_SEGMENT_FIXED_STEPS + TERM_SEGMENT_STEPS * size;
 
   const wordBefore = (index: number) => {
     if (index <= 0) return false;
