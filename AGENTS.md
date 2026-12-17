@@ -182,7 +182,7 @@ Codex reads only this file. Open the matching rule file before you edit these pa
 | `packages/core/src/render/`, `apps/web/src/`, `apps/web/public/`, the content path, headers | `.claude/rules/content-isolation.md` |
 | `apps/web/src/` | `docs/ui.md`, `docs/react.md` |
 | Links between docs, Contents, doc titles, reading positions | `.claude/rules/doc-navigation.md` |
-| Frame messages, `packages/contract/src/frame-*.ts`, the HTML doc bridge | `.claude/rules/frame-messages.md` |
+| Frame messages, `packages/contract/src/frame-*.ts`, the HTML doc bridge | `.claude/rules/frame-messages.md`, `.claude/rules/doc-navigation.md` |
 | `apps/recense/src/server/`, `packages/contract/`, `docs/api.md` | `.claude/rules/api-and-auth.md` |
 | `apps/recense/src/db/`, `apps/recense/drizzle/`, `apps/recense/drizzle.config.ts` | `.claude/rules/db.md` |
 | `apps/recense/src/cli.ts`, `apps/recense/src/cli/`, `apps/recense/bin/` | `.claude/rules/cli.md`, `.claude/rules/cli-runtime.md` |

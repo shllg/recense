@@ -1,17 +1,24 @@
 ---
 paths:
   - "packages/contract/**"
+  - "packages/core/src/links.ts"
+  - "packages/core/src/passage/**"
+  - "packages/core/src/render/issue-reference.ts"
   - "apps/recense/build-bridge.ts"
   - "apps/recense/src/server/content/**"
   - "apps/web/src/**"
   - "apps/web/*-frame.*"
+  - "docs/api.md"
 ---
 
 # Frame messages
 
 Messages between the app and its frames, in both directions. They guard what an agent-written
-page may ask the app to do. `content-isolation.md` still applies in full. Any change here needs
-`recense-security-reviewer`. The PDF frame's own messages: `pdf-resources.md`.
+page may ask the app to do. `content-isolation.md` and `doc-navigation.md` still apply in full.
+Any change here needs `recense-security-reviewer`. The PDF frame's own messages:
+`pdf-resources.md`. In the app, `apps/web/src/components/reading/use-frame-messages.ts` parses
+what an HTML doc frame sends and `HtmlDocFrame.tsx` posts to it; in the frame, the bridge in
+`apps/recense/src/server/content/bridge/` does both.
 
 - Frame messages are defined once, in `packages/contract/src/frame-*.ts` and the contract files
   they import for field rules (such as `target.ts`, `doc.ts`, `views.ts`, `themes.ts`,
