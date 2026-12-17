@@ -80,6 +80,7 @@ export interface ReadingIntentContext {
   layout: ReturnType<typeof useLayout>;
   paneMode: ReturnType<typeof usePaneMode>;
   diffFiles: RevisionView["files"];
+  paneRendered: number;
   navigateDiff: RefObject<NavigateDiff | null>;
   navigate: UseNavigateResult<"/r/$reviewId">;
 }
