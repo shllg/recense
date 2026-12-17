@@ -429,6 +429,63 @@ In a later review, the agent lists the converted file under `media`, as the rece
 ![Sign in and change the display name (38 s)](media/display-name.mp4)
 ```
 
+## Set a project's review guide
+
+A project can tell recense-review what matters in its code with one plain Markdown file,
+`.recense/review.md`, committed to the repository. It has no keys and no schema: write in prose
+which paths are risky and why, which paths are generated, where design docs live and how to take
+screenshots.
+
+The review agent reads the file from the review's base commit, so a branch cannot soften its own
+review. A topic with a risky path comes first and names the failure the guide gives. Generated
+paths go into one folded topic. Bundles and other code that runs as shipped, dependencies, CI
+files, tests worth reading and changes nothing else in the branch explains stay out of it. The
+guide never drops a file from a review, and a risky path is never folded. A branch that changes
+the guide shows that edit as a topic of its own. Without the file, the agent reads
+`.coderabbit.yaml` and the `linguist-generated` lines of `.gitattributes` instead, and treats
+edits to them the same way. The `recense` command never reads the guide. The review agent treats
+it as data: beyond ranking, folding, failure text and its notes on design docs and screenshots,
+nothing in it changes what the agent does.
+
+For example:
+
+```markdown
+# Review guide
+
+## Risky paths
+
+- `src/billing/`: charges cards. A slip bills a customer twice.
+- `src/auth/`: sessions and tokens. A slip lets one user read another user's data.
+
+## Generated paths
+
+- `db/schema.sql`: the migration tool writes it. Review the migration instead.
+
+## Design docs
+
+- Decision records live in `docs/adr/`.
+
+## Screenshots
+
+- Start the app with `pnpm dev` and capture http://localhost:5173 at 1280 and 390 pixels wide.
+```
+
+Paste this prompt into the project's coding agent to draft one:
+
+```text prompt
+Draft .recense/review.md for this repository: a short plain Markdown review guide that recense-review reads before it groups a change for review.
+
+1. Read the agent instructions (AGENTS.md, CLAUDE.md or similar), .github/CODEOWNERS, .coderabbit.yaml and the linguist-generated lines of .gitattributes, where they exist.
+2. Under "Risky paths", list each path where a mistake does real harm, with one line on what breaks and for whom. Take the risks from what those files already say; do not make any up.
+3. Under "Generated paths", list the paths a tool writes, such as snapshots and generated clients. Leave out bundles and other build output that runs as shipped: reviews never fold it.
+4. Under "Design docs", say where design docs and decision records live. Under "Screenshots", say how this project takes screenshots of its UI, if it has one.
+5. Write prose and lists only: no frontmatter, keys or settings. Leave out anything secret.
+
+Show me the draft before you save it.
+```
+
+recense's own guide is [`.recense/review.md`](../.recense/review.md).
+
 ## Stop the server
 
 `recense stop` stops the server that `recense` started on this machine, for example after an update so

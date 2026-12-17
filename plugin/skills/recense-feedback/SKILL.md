@@ -221,6 +221,8 @@ If the earlier `review.json` is gone, ask the user for it or write a fresh manif
 Copy a manifest the user supplies into the verified private folder.
 Never publish one from a folder that failed the check or from inside the worktree.
 Follow [the manifest reference](../recense-review/references/manifest.md) when rebuilding it.
+Keep the project's review guide in force on every revision, read again from the review's base as
+[recense-review](../recense-review/SKILL.md) says under "Follow the project's review guide".
 Reuse the topic slugs the hand-off and threads show where possible, and tell the user the slugs may differ.
 Publish the revised manifest to the same review:
 

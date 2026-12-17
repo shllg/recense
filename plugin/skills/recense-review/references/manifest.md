@@ -226,6 +226,9 @@ Use these constraints when writing the manifest:
   code", attention `skim`, importance 99, which no other topic uses. A test file stays in its
   feature topic only when it holds an edge case, a tricky setup, a changed expectation, or a
   removed or weakened assertion, with a note on those lines that says why.
+- A project's review guide can add a `generated` topic at importance 98 and a `review-guide`
+  topic, and ranks risky topics first, as recense-review's SKILL.md says under "Follow the
+  project's review guide". Keep them on every revision.
 - Attention never changes order. `importance` alone sorts.
 - Leave out `door`. A topic that a revert does not undo ends its `why` with an **Undo:** paragraph.
 - `writeup.whyItMatters` is nonblank Markdown, in one or two sentences.
