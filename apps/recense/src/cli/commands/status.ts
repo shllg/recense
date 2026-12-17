@@ -127,9 +127,11 @@ export async function statusLineCommand(
       remaining();
       try {
         const current = (await git(root, ["rev-parse", "--verify", "HEAD"])).toString().replace(/\r?\n$/, "");
-        moved = fullCommit.test(current) && current !== head;
+        remaining();
+        const currentBranch = (await git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toString().trim();
+        moved = currentBranch === branch && fullCommit.test(current) && current !== head;
       } catch {
-        // The review still has a status line when HEAD cannot be read.
+        // The review still has a status line when its branch or commit cannot be confirmed.
       }
     }
     const line = statusLineText(item, moved);

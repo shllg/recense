@@ -40,7 +40,7 @@ function attach(dir: string) {
   writeSecretFile(join(dir, "hub.token"), hubToken);
 }
 
-async function lineFixture(features = [AGENT_REVIEW_KEY_FEATURE]) {
+async function lineFixture({ features = [AGENT_REVIEW_KEY_FEATURE], objectFormat = "sha1" } = {}) {
   const f = await commandFixture(features);
   const repo = await mkdtemp(join(tmpdir(), "recense-status-line-"));
   onTestFinished(() => rm(repo, { recursive: true, force: true }));
@@ -68,7 +68,7 @@ async function lineFixture(features = [AGENT_REVIEW_KEY_FEATURE]) {
         },
       },
     );
-  await git("init", "-b", "main");
+  await git("init", `--object-format=${objectFormat}`, "-b", "main");
   await git("commit", "--allow-empty", "-m", "synthetic base");
   await git("checkout", "-b", branch);
   const head = (await git("rev-parse", "--verify", "HEAD")).stdout.trim();
@@ -121,15 +121,42 @@ test.each([
   expect(f.stderr).toEqual([]);
 });
 
-test("status --line adds branch moved after a commit on the published branch", async () => {
-  const f = await lineFixture();
-  expect(await run(["status", "--line"], f.io)).toBe(0);
-  expect(f.stdout).toEqual(["recense r3 · your turn\n"]);
-  await f.git("commit", "--allow-empty", "-m", "synthetic change");
-  expect(await run(["status", "--line"], f.io)).toBe(0);
-  expect(f.stdout).toEqual(["recense r3 · your turn\n", "recense r3 · your turn · branch moved\n"]);
-  expect(f.stderr).toEqual([]);
-});
+test.each([
+  { objectFormat: "sha1", length: 40 },
+  { objectFormat: "sha256", length: 64 },
+])(
+  "status --line adds branch moved after a commit on the published $objectFormat branch",
+  async ({ objectFormat, length }) => {
+    const f = await lineFixture({ objectFormat });
+    expect(f.item.newest.head).toHaveLength(length);
+    expect(await run(["status", "--line"], f.io)).toBe(0);
+    expect(f.stdout).toEqual(["recense r3 · your turn\n"]);
+    await f.git("commit", "--allow-empty", "-m", "synthetic change");
+    expect(await run(["status", "--line"], f.io)).toBe(0);
+    expect(f.stdout).toEqual(["recense r3 · your turn\n", "recense r3 · your turn · branch moved\n"]);
+    expect(f.stderr).toEqual([]);
+  },
+);
+
+test.each(["another branch", "a git failure"])(
+  "status --line omits branch moved when the branch re-read gives %s",
+  async (result) => {
+    const f = await lineFixture();
+    await f.git("commit", "--allow-empty", "-m", "synthetic change");
+    const branchLookup = vi.fn<() => Promise<Buffer>>().mockResolvedValueOnce(Buffer.from(`${branch}\n`));
+    if (result === "another branch") branchLookup.mockResolvedValueOnce(Buffer.from("another-feature\n"));
+    else branchLookup.mockRejectedValueOnce(new Error("synthetic git failure"));
+    const createSession = gitModule.createGitSession;
+    vi.spyOn(gitModule, "createGitSession").mockImplementation((options) => {
+      const git = createSession(options);
+      return (cwd, call) => (call[0] === "rev-parse" && call[1] === "--abbrev-ref" ? branchLookup() : git(cwd, call));
+    });
+    expect(await run(["status", "--line"], f.io)).toBe(0);
+    expect(branchLookup).toHaveBeenCalledTimes(2);
+    expect(f.stdout).toEqual(["recense r3 · your turn\n"]);
+    expect(f.stderr).toEqual([]);
+  },
+);
 
 test.each(["worktree", null])("status --line skips the commit lookup for head %s", async (head) => {
   const f = await lineFixture();
@@ -328,7 +355,7 @@ test.each([false, true])("status --line sends no token to an unverified target (
 });
 
 test.each([false, true])("status --line skips a target without key filtering (attached %s)", async (attached) => {
-  const f = await lineFixture([]);
+  const f = await lineFixture({ features: [] });
   if (attached) attach(f.dir);
   const respond = vi.fn(async () => Response.json({ items: [f.item] }));
   f.setResponse(respond);

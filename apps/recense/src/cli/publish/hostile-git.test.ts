@@ -63,6 +63,26 @@ test("hostile hooks and info attributes never run and worktree collection leaves
   }
 });
 
+test("HEAD commit and branch lookups run no programs from repository config", async () => {
+  const f = await fixture();
+  try {
+    await f.run("config", "core.hooksPath", ".git");
+    await writeFile(join(f.root, ".git/post-index-change"), await readFile(f.script), { mode: 0o755 });
+    await f.run("config", "core.fsmonitor", f.script);
+    await f.run("config", "core.pager", f.script);
+    await f.run("config", "pager.rev-parse", f.script);
+    await f.run("config", "alias.rev-parse", `!${f.script}`);
+    await f.run("config", "filter.evil.clean", f.script);
+    await writeFile(join(f.root, ".git/info/attributes"), "* filter=evil\n");
+    const git = createGitSession();
+    expect((await git(f.root, ["rev-parse", "--verify", "HEAD"])).toString().trim()).toBe(f.base);
+    expect((await git(f.root, ["rev-parse", "--abbrev-ref", "HEAD"])).toString().trim()).toBe("main");
+    await expect(access(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("missing promisor objects cannot execute the repository sshCommand", async () => {
   const f = await fixture();
   try {
