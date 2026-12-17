@@ -36,9 +36,9 @@ paths:
 # PDF resources
 
 A PDF that a review carries is agent-supplied bytes, as hostile as an HTML doc. A PDF reader is a
-large parser that has had script-execution flaws (CVE-2024-4367). `content-isolation.md` and
-`doc-navigation.md` still apply in full; these rules add to them. Any change here needs
-`recense-security-reviewer`.
+large parser that has had script-execution flaws (CVE-2024-4367). `content-isolation.md`,
+`doc-navigation.md` and `frame-messages.md` still apply in full; these rules add to them. Any
+change here needs `recense-security-reviewer`.
 
 - A resource is a parentless asset whose path ends in `.pdf`, at most `LIMITS.assetBytes`, whose
   first 1024 bytes hold `%PDF-`. Publish and import check that; a PDF is never a parented asset.

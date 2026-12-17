@@ -42,7 +42,6 @@ here first and name the failure given here.
   `apps/web/src/components/reading/Pdf*`,
   `apps/web/src/components/reading/HtmlDiagramRenderer.tsx`,
   `apps/web/src/components/reading/use-frame-messages.ts`,
-  `apps/web/src/components/reading/use-html-threads.ts`,
   `apps/web/src/components/reading/BlockView.tsx`, `apps/web/src/components/reading/DocView.tsx`,
   `apps/web/src/lib/doc-view.ts`, `apps/web/src/pdf-*`: the sandboxed content frames, the PDF viewer
   and their parents. A loosened sandbox or message check lets a doc frame reach the app.

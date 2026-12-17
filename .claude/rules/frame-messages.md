@@ -1,24 +1,23 @@
 ---
 paths:
-  - "packages/contract/src/frame-*.ts"
-  - "apps/recense/src/server/content/bridge/**"
-  - "apps/web/src/components/reading/HtmlDocFrame.tsx"
-  - "apps/web/src/components/reading/HtmlDiagramRenderer.tsx"
-  - "apps/web/src/components/reading/use-frame-messages.ts"
-  - "apps/web/src/components/reading/use-html-threads.ts"
+  - "packages/contract/**"
+  - "apps/recense/build-bridge.ts"
+  - "apps/recense/src/server/content/**"
+  - "apps/web/src/**"
+  - "apps/web/*-frame.*"
 ---
 
 # Frame messages
 
-Messages between the app and an HTML doc's frame, in both directions. They guard what an
-agent-written page may ask the app to do. `content-isolation.md` still applies in full. Any change
-here needs `recense-security-reviewer`. PDF frame messages: `pdf-resources.md`.
+Messages between the app and its frames, in both directions. They guard what an agent-written
+page may ask the app to do. `content-isolation.md` still applies in full. Any change here needs
+`recense-security-reviewer`. The PDF frame's own messages: `pdf-resources.md`.
 
 - Frame messages are defined once, in `packages/contract/src/frame-*.ts` and the contract files
   they import for field rules (such as `target.ts`, `doc.ts`, `views.ts`, `themes.ts`,
   `path-rules.ts`); the bridge checks the same rules. Read this file, `content-isolation.md` and
   `doc-navigation.md` before changing a frame field's rule in any of them.
-- The parent accepts a message only when `event.source` is that frame's
+- Frame messages: the parent accepts a message only when `event.source` is that frame's
   `contentWindow` and it parses with the contract's limits. After ready, `recense:commenting` enables
   picks and names the comment key and the app's own plain-text paragraph hint. `recense:anchor` and
   `recense:pick` propose anchors, shown to and saved only by the reviewer. `recense:ambiguous` asks

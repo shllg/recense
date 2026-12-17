@@ -42,7 +42,7 @@ with the reviewer's session can send instructions to the waiting agent in the re
   `allow-same-origin`, `allow-top-navigation`, `allow-popups` or `allow-forms`.
 - The content path never reads cookies. Its key names one HTML doc of one revision, and it serves
   only that doc and its listed assets (one exception: `api-and-auth.md`).
-- Frame messages between the app and an HTML doc's frame: `frame-messages.md`.
+- Frame messages between the app and its frames: `frame-messages.md`.
 - A doc's own scripts never run: no inline script, event handler, `javascript:` URL or script
   file. Only recense's bridge runs, allowed by its hash. WebRTC reaches the network and no CSP stops
   it, so never allow a doc's own script.
