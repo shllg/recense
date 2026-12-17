@@ -649,3 +649,45 @@ export async function blocksContent(
 
 export type { ThreadContext };
 export { style };
+
+export async function buildOmittedDownload(input: {
+  title: string;
+  theme?: DownloadRenderTheme;
+  threads?: FileThreads;
+  inlineBudget?: number;
+  pause?: () => Promise<void>;
+  work?: DownloadWork;
+}): Promise<string> {
+  const lookStyles = downloadLookStyles(input.theme);
+  const content: ElementContent[] = [note()];
+  if (input.threads) {
+    const state = resolverState(async () => null, input.inlineBudget, input.pause, input.work);
+    const ctx: ThreadContext = { threads: input.threads, emitted: new Set(), state };
+    content.push(...(await threadSection("Comments on the whole review", input.threads.top, ctx)));
+    content.push(...(await threadSection("Comments on this doc", fileThreads(input.threads), ctx, true)));
+    content.splice(1, 0, ...copiedReviewNote(ctx));
+  }
+  return serialize({
+    type: "root",
+    children: [
+      { type: "doctype" },
+      element(
+        "html",
+        [
+          element("head", [
+            ...headMetas(),
+            ...(input.theme
+              ? [element("meta", [], { name: "color-scheme", content: downloadThemeBase(input.theme) })]
+              : []),
+            element("title", [text(input.title)]),
+            style(downloadStyles(READING_STYLES, input.theme)),
+            ...(input.threads ? [style(downloadStyles(THREAD_STYLES, input.theme))] : []),
+            ...(lookStyles ? [style(lookStyles)] : []),
+          ]),
+          element("body", content),
+        ],
+        { lang: "en" },
+      ),
+    ],
+  });
+}
