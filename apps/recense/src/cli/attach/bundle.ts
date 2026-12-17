@@ -1,5 +1,13 @@
-import { ImportBundle, importRowCount, isPdfPath, LIMITS, NEWS_TARGETS_FEATURE, wireHtmlLook } from "@recense/contract";
-import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import {
+  ImportBundle,
+  importRowCount,
+  isPdfPath,
+  LIMITS,
+  NEWS_TARGETS_FEATURE,
+  REVIEW_BIN_FEATURE,
+  wireHtmlLook,
+} from "@recense/contract";
+import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import {
   agentNotes,
@@ -72,28 +80,43 @@ function reviewRevisionIds(q: Queries, ownerId: string, reviewId: string) {
     .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)));
 }
 
-/** Read outside the writer lock. The transaction checks every source the scan missed. */
+/** Skip reviews the snapshot would skip as moved or binned. The transaction checks every source the scan missed. */
 export async function scanNewsTargets(
   db: Db,
   ownerId: string,
   reviewId: string,
+  movedToUrl: string,
   features: readonly string[],
   readBlob: (hash: string) => Promise<Uint8Array | null>,
   signal: AbortSignal,
 ): Promise<ReadonlyMap<string, number>> {
   const scanned = new Map<string, number>();
   if (features.includes(NEWS_TARGETS_FEATURE)) return scanned;
+  const hubHasBin = features.includes(REVIEW_BIN_FEATURE);
   signal.throwIfAborted();
   let rows: { sourceBlob: string }[];
   try {
-    rows = await db.read((q) =>
-      q
+    rows = await db.read(async (q) => {
+      const eligible = await q
+        .select({ id: reviews.id })
+        .from(reviews)
+        .where(
+          and(
+            eq(reviews.ownerId, ownerId),
+            eq(reviews.id, reviewId),
+            or(isNull(reviews.movedToUrl), eq(reviews.movedToUrl, movedToUrl)),
+            hubHasBin ? undefined : isNull(reviews.binnedAt),
+          ),
+        )
+        .get();
+      if (!eligible) return [];
+      return q
         .selectDistinct({ sourceBlob: writeups.sourceBlob })
         .from(writeups)
         .where(
           and(eq(writeups.ownerId, ownerId), inArray(writeups.revisionId, reviewRevisionIds(q, ownerId, reviewId))),
-        ),
-    );
+        );
+    });
   } catch {
     signal.throwIfAborted();
     return scanned;

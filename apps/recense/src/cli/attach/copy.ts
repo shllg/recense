@@ -86,7 +86,15 @@ async function copy(
     let snapshotted = false;
     try {
       // Scan before taking the writer lock so only missed sources need a read during the copy transaction.
-      const scanned = await scanNewsTargets(db, ownerId, id, features, (hash) => blobs.get(ownerId, hash), signal);
+      const scanned = await scanNewsTargets(
+        db,
+        ownerId,
+        id,
+        movedToUrl,
+        features,
+        (hash) => blobs.get(ownerId, hash),
+        signal,
+      );
       const result = await db.transaction(
         async (q) => {
           const snap = await snapshot(
