@@ -659,7 +659,7 @@ export function SendBar({
             {showBarReason && (
               <p className="m-0 flex flex-wrap items-center gap-x-2 text-fg-3 [font:var(--type-meta)]">
                 {reason}
-                {unsavedReason && onShowDrafts && (
+                {unsavedReason && !retiredReason && onShowDrafts && (
                   <button
                     type="button"
                     className={cn(

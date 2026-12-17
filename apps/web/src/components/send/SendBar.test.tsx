@@ -1055,6 +1055,16 @@ test.each([false, true])("a kept draft shows the reason and a Show button in the
   expect(button(/^Approve/).disabled).toBe(false);
 });
 
+test("on the phone a retired review with a kept draft shows the retirement reason and no Show button", () => {
+  mount({ phone: true, onShowDrafts: vi.fn(), lifecycle: retiredLifecycle });
+  act(() => saveDraft(draftKey(reviewId, { kind: "review" }), "Kept comment"));
+  const bar = within(screen.getByRole("region", { name: "Send and approve" }));
+  expect(bar.getByText("This review is retired. Reopen it to send or approve.")).toBeTruthy();
+  expect(bar.queryByRole("button", { name: "Show" })).toBeNull();
+  expect(button("Send").disabled).toBe(true);
+  expect(button(/^Approve/).disabled).toBe(true);
+});
+
 test("a header slot keeps the empty Send bar off screen, and restores focus on Close, Escape and Send", async () => {
   mount({ withHeader: true });
   const header = screen.getByRole("region", { name: "Review header" });
