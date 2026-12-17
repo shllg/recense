@@ -4,9 +4,8 @@ paths:
   - "apps/recense/src/server/content/bridge/**"
   - "apps/web/src/components/reading/HtmlDocFrame.tsx"
   - "apps/web/src/components/reading/HtmlDiagramRenderer.tsx"
-  - "apps/web/src/components/reading/use-frame-messages*"
+  - "apps/web/src/components/reading/use-frame-messages.ts"
   - "apps/web/src/components/reading/use-html-threads.ts"
-  - "apps/web/src/html-bridge*"
 ---
 
 # Frame messages
