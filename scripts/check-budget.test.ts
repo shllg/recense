@@ -219,6 +219,10 @@ test("dot files and dot folders under plugin/skills are ignored", () => {
   writeFileSync(path.join(root, "plugin/skills/.DS_Store"), "");
   mkdirSync(path.join(root, "plugin/skills/.cache"));
   writeFileSync(path.join(root, "plugin/skills/.cache/x.md"), "# Example\n");
+  const skillDir = path.join(root, "plugin/skills/recense-review");
+  writeFileSync(path.join(skillDir, ".draft.md"), "# Draft\n");
+  mkdirSync(path.join(skillDir, ".notes"));
+  writeFileSync(path.join(skillDir, ".notes/x.md"), "# Example\n");
   assert.deepEqual(checkBudget(root).errors, []);
 });
 
