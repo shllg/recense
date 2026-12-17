@@ -488,6 +488,27 @@ describe.each([
     await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field, op: "is", values: [found] }));
   });
 
+  test("a Turkish locale keeps the server's case-insensitive match visible and selectable", async () => {
+    const term = "Iris";
+    const found = "irIs-notes";
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+
+    const original = String.prototype.toLocaleLowerCase;
+    const locale = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
+      return original.call(this, "tr");
+    });
+    onTestFinished(() => locale.mockRestore());
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [found] }));
+    fireEvent.change(input, { target: { value: term } });
+    fireEvent.click(await screen.findByRole("button", { name: found }));
+    expect(sent("POST", path)).toEqual({ q: term });
+    await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field, op: "is", values: [found] }));
+  });
+
   test("the picker filters locally without a request or error for an over-length term", async () => {
     mount("/items");
     await findRow(1);
