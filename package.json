@@ -8,7 +8,7 @@
   },
   "scripts": {
     "lint": "biome check .",
-    "typecheck": "tsc -b && tsc -p bin/tsconfig.json",
+    "typecheck": "tsc -b && tsc -p bin/tsconfig.json && tsc -p scripts/tsconfig.json",
     "test": "pnpm verify:test",
     "bench": "RECENSE_BENCH=1 vitest run --project bench",
     "build": "pnpm --dir apps/web build && pnpm --dir apps/recense build",

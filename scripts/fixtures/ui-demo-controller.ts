@@ -60,6 +60,7 @@ process.once("disconnect", () => process.kill(process.pid, "SIGINT"));
 if (!process.connected) process.exit(0);
 let tagList: Record<string, unknown> | undefined;
 let issueView: Record<string, unknown> | undefined;
+if (top === undefined) throw new Error("Missing worktree path");
 const demo = await startDemo(top, async (context) => {
   const { sealed, sealedRoot, env, server } = context;
   const tmpDir = realpathSync(tmpdir());

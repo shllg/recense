@@ -31,7 +31,9 @@ try {
     check = "packed tarball";
     const tarballs = readdirSync(pack).filter((name) => name.endsWith(".tgz"));
     assert.equal(tarballs.length, 1);
-    tarball = join(pack, tarballs[0]);
+    const [packed] = tarballs;
+    assert.ok(packed);
+    tarball = join(pack, packed);
   } else {
     check = "--tarball path";
     const given = process.argv[flag + 1];

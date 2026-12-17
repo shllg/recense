@@ -25,7 +25,8 @@ test("growth below the threshold and shrinking are listed without findings", () 
 });
 
 test("unchanged sizes and empty comparisons use the exact no-change line", () => {
-  for (const sizes of [{}, { entry: 1000 }]) {
+  const cases: Record<string, number>[] = [{}, { entry: 1000 }];
+  for (const sizes of cases) {
     const result = compareBundles(bundles(sizes), bundles(sizes));
     assert.equal(formatBundleSummary(result, sha),
       "Bundle vs main abcdef0 (gzip): no chunk changed size.");
@@ -95,8 +96,8 @@ test("cache accepts only the matching schema, sha and measurer with safe non-neg
   const cache = { schemaVersion: 2, sha, measurer, sizes: { entry: 0 }, budgets: { entry: 1000 } };
   assert(validateBaseCache(cache, sha, measurer));
   assert(validateBaseCache({ ...cache, sizes: {}, budgets: {} }, sha, measurer));
-  assert(!validateBaseCache(cache, "b".repeat(40), measurer));
-  assert(!validateBaseCache(cache, sha, "b".repeat(40)));
+  assert.equal(validateBaseCache(cache, "b".repeat(40), measurer), false);
+  assert.equal(validateBaseCache(cache, sha, "b".repeat(40)), false);
   const missingMeasurer: Record<string, unknown> = { ...cache };
   delete missingMeasurer.measurer;
   assert(!validateBaseCache(missingMeasurer, sha, measurer));
@@ -193,6 +194,7 @@ test("lifecycle failures are reported only by sealed.finish", () => {
   const main = source.slice(source.indexOf("async function main()"));
   const caught = main.match(/catch \(error\) \{([\s\S]*?)\} finally \{/);
   assert(caught);
+  assert.ok(caught[1] !== undefined);
   assert.match(caught[1], /failure = new Error\(redactFailure\(error, failurePaths\)\)/);
   assert.doesNotMatch(caught[1], /console\.error/);
   assert.match(main, /finally \{\s*sealed\.finish\(failure\);/);

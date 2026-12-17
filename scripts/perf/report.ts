@@ -8,7 +8,8 @@ import type { VanishedRequestEvent } from "../screenshots/browser.ts";
 
 export interface PerfRun {
   schemaVersion: 1;
-  commit: { sha: string; subject: string; date: string; dirty: boolean };
+  // The trimmed git output has only one line for a commit with an empty subject.
+  commit: { sha: string; subject: string; date: string | undefined; dirty: boolean };
   date: string;
   ref?: string;
   node: string;
@@ -79,7 +80,8 @@ const number = (value: number | undefined) =>
 const signed = (value: number) => `${value > 0 ? "+" : ""}${number(value)}`;
 
 function metricLabel(metric: string): [string, string] {
-  return Object.hasOwn(LABELS, metric) ? LABELS[metric] : [metric, ""];
+  const label = Object.hasOwn(LABELS, metric) ? LABELS[metric] : undefined;
+  return label ?? [metric, ""];
 }
 function stat(run: PerfRun | undefined, journey: Journey, group: Group, metric: string): Stats | undefined {
   const metrics = run?.measurements.find((m) => m.journey === journey && m.viewport === group.viewport &&
@@ -116,12 +118,21 @@ function chart(runs: PerfRun[], label: string, unit: string, series: ChartSeries
     // Only neighbours connect: missing runs must never look like zeros or interpolated results.
     return `<g class="${line.className}">` + points.map((point, index) => {
       if (!point) return "";
+      const run = runs[index];
+      if (!run) throw new Error("Missing chart run");
       const previous = points[index - 1];
+      const title = `${escape(line.label)}: ${escape(number(line.values[index]))} ${escape(unit)}`;
       return (previous ? `<line x1="${previous[0]}" y1="${previous[1]}" x2="${point[0]}" y2="${point[1]}"/>` : "") +
-        `<circle cx="${point[0]}" cy="${point[1]}" r="3"><title>${escape(line.label)}: ${escape(number(line.values[index]))} ${escape(unit)} · ${escape(runs[index].commit.sha.slice(0, 8))}</title></circle>`;
+        `<circle cx="${point[0]}" cy="${point[1]}" r="3"><title>${title} · ` +
+        `${escape(run.commit.sha.slice(0, 8))}</title></circle>`;
     }).join("") + "</g>";
   }).join("");
-  const ticks = runs.map((run, index) => `<g class="tick"><line x1="${x(index)}" y1="${bottom}" x2="${x(index)}" y2="${bottom + 4}"/><text x="${x(index)}" y="128" text-anchor="middle">${escape(run.commit.sha.slice(0, 8))}</text><text x="${x(index)}" y="143" text-anchor="middle">${escape(run.commit.date.slice(0, 10))}</text></g>`).join("");
+  const ticks = runs.map((run, index) => {
+    if (run.commit.date === undefined) throw new Error("Missing commit date");
+    return `<g class="tick"><line x1="${x(index)}" y1="${bottom}" x2="${x(index)}" y2="${bottom + 4}"/>` +
+      `<text x="${x(index)}" y="128" text-anchor="middle">${escape(run.commit.sha.slice(0, 8))}</text>` +
+      `<text x="${x(index)}" y="143" text-anchor="middle">${escape(run.commit.date.slice(0, 10))}</text></g>`;
+  }).join("");
   return `<figure class="history-chart"><figcaption>${escape(label)} <small>(${escape(unit)})</small></figcaption>
 <div class="legend">${series.map((line) => `<span class="${line.className}"><i aria-hidden="true"></i>${escape(line.label)}</span>`).join("")}</div>
 <div class="chart-scroll"><svg viewBox="0 0 ${width} ${height}" style="min-width:${width}px" role="img" aria-label="${escape(`${label}: median by commit, ${unit}`)}">
@@ -186,7 +197,7 @@ function sealSummary(seal: PerfRun["seal"]): string {
 export function renderReport(input: PerfRun[], current: PerfRun): string {
   const isCurrent = (run: PerfRun) => run.date === current.date && run.commit.sha === current.commit.sha;
   const runs = (input.some(isCurrent) ? [...input] : [...input, current]).sort((a, b) =>
-    Date.parse(a.commit.date) - Date.parse(b.commit.date) || a.date.localeCompare(b.date));
+    Date.parse(String(a.commit.date)) - Date.parse(String(b.commit.date)) || a.date.localeCompare(b.date));
   const index = runs.findIndex(isCurrent);
   const previous = index > 0 ? runs[index - 1] : undefined;
   const sections = JOURNEYS.map(({ key, title }) => journeySection(key, title, runs, current, previous)).join("");

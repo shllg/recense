@@ -37,8 +37,9 @@ function frontmatter(text: string): string[] | null {
 
 function pathsEntries(front: string[]): string[] | null {
   const index = front.findIndex((line) => /^paths:/.test(line));
-  if (index === -1) return null;
-  const inline = front[index].replace(/^paths:\s*/, "").trim();
+  const header = front[index];
+  if (header === undefined) return null;
+  const inline = header.replace(/^paths:\s*/, "").trim();
   if (inline.startsWith("[")) {
     return inline
       .replace(/^\[|\]$/g, "")
@@ -49,7 +50,7 @@ function pathsEntries(front: string[]): string[] | null {
   const entries: string[] = [];
   for (const line of front.slice(index + 1)) {
     const match = /^\s*-\s+(.+?)\s*$/.exec(line);
-    if (!match) break;
+    if (!match?.[1]) break;
     entries.push(match[1].replace(/^["']|["']$/g, ""));
   }
   return entries;

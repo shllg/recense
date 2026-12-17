@@ -199,6 +199,7 @@ function configDigest(cwd: string, head: Buffer): string {
   const hash = createHash("sha256");
   for (let i = 0; i < fields.length; i += 3) {
     const [scope, origin, setting] = fields.slice(i, i + 3);
+    if (setting === undefined) throw new Error("Incomplete git config record");
     const newline = setting.indexOf("\n");
     const name = newline < 0 ? setting : setting.slice(0, newline);
     const upstream = /^branch\.(.+)\.(remote|merge)$/s.exec(name);
@@ -223,7 +224,7 @@ async function gitSettings(cwd: string, common: string, report: Report): Promise
   for (const [key, file] of [
     ["hooks", resolve(cwd, hooks)], ["info", join(common, "info")],
     ["config.worktree", resolve(cwd, dir, "config.worktree")],
-  ]) await collectFiles(entries, file, key, "git", report, true);
+  ] as const) await collectFiles(entries, file, key, "git", report, true);
   return entries;
 }
 
@@ -247,25 +248,26 @@ async function mainCheckout(cwd: string, main: string, report: Report): Promise<
   if (cwd === main) return entries;
   entries.set("HEAD", sha256(Buffer.concat([git(main, "rev-parse", "HEAD"), symbolicHead(main)])));
   const status = git(main, "status", "--porcelain=v2", "-z", "--untracked-files=all");
-  const records = [...nulRecords(status)];
+  const records = [...nulRecords(status)].values();
   const digest = createHash("sha256");
   const directories = new Map<string, boolean>();
   const pathFields: Record<string, number> = { "1": 8, "2": 9, u: 10, "?": 1 };
-  for (let i = 0; i < records.length; i++) {
-    const record = records[i];
-    const type = String.fromCharCode(record[0]);
+  for (const record of records) {
+    const type = record.toString("latin1", 0, 1);
     const fields = pathFields[type];
     if (!fields) throw new Error("Unknown git status record");
     let start = 0;
     for (let field = 0; field < fields; field++) start = record.indexOf(32, start) + 1;
     const names = [record.subarray(start)];
-    if (type === "2") names.push(records[++i]);
+    const origin = type === "2" ? records.next().value : undefined;
+    if (type === "2" && !origin) throw new Error("Missing git rename origin");
+    if (origin) names.push(origin);
     const paths = names
       .filter((bytes) => !mainSkips.some((skip) => skip.test(bytes.toString("latin1"))))
       .map((bytes) => decodeName(bytes, report)).filter((path) => path !== undefined);
     if (!paths.length) continue;
     digest.update(record).update("\0");
-    if (type === "2") digest.update(names[1]).update("\0");
+    if (origin) digest.update(origin).update("\0");
     for (const p of paths) {
       const stat = pathStat(main, p, directories);
       const file = join(main, p);
@@ -399,10 +401,11 @@ function usage(): number {
 
 async function main(args: string[]): Promise<number> {
   const fullId = /^(?:[\da-f]{40}|[\da-f]{64})$/i;
-  const snapshotOnly = args.length === 2 && args[0] === "--snapshot" && !!args[1];
-  const withSnapshot = args.length === 6 && args[2] === "--snapshot" && !!args[3] &&
-    args[4] === "--snapshot-sha256" && /^[\da-f]{64}$/i.test(args[5]);
-  const since = args[0] === "--since" && fullId.test(args[1]) &&
+  const [command, target, snapshotFlag, snapshotFile, hashFlag, hash] = args;
+  const snapshotOnly = args.length === 2 && command === "--snapshot" && !!target;
+  const withSnapshot = args.length === 6 && snapshotFlag === "--snapshot" && !!snapshotFile &&
+    hashFlag === "--snapshot-sha256" && !!hash && /^[\da-f]{64}$/i.test(hash);
+  const since = command === "--since" && !!target && fullId.test(target) &&
     (args.length === 2 || withSnapshot);
   if (!snapshotOnly && !since) return usage();
   const cwd = git(process.cwd(), "rev-parse", "--show-toplevel").toString().trimEnd();
@@ -416,7 +419,7 @@ async function main(args: string[]): Promise<number> {
     if (!findings.has(line)) console.log(line);
     findings.add(line);
   }
-  const before = withSnapshot ? readSnapshot(args[3], args[5]) : undefined;
+  const before = withSnapshot ? readSnapshot(snapshotFile, hash) : undefined;
   for (const row of nulRecords(git(cwd, "ls-files", "-v", "-z"))) {
     const path = decodeName(row.subarray(2), report);
     if (path !== undefined && /^[a-zS] /.test(row.toString("ascii", 0, 2))) {
@@ -427,7 +430,7 @@ async function main(args: string[]): Promise<number> {
   if (snapshotOnly && findings.size) return 1;
   let tracked = new Set<string>();
   if (since) {
-    const base = args[1].toLowerCase();
+    const base = target.toLowerCase();
     try {
       if (git(cwd, "rev-parse", "--verify", `${base}^{commit}`).toString().trim() !== base)
         return usage();
@@ -438,7 +441,7 @@ async function main(args: string[]): Promise<number> {
     if (head !== base) report(head, "head moved: ");
     tracked = await checkPaths(cwd, base, restore, remove, ownerPaths, report);
   }
-  const snapshot = snapshotOnly ? args[1] : args[3];
+  const snapshot = snapshotOnly ? target : snapshotFile;
   if (snapshot) {
     const common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
       .toString().trimEnd();

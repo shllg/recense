@@ -20,7 +20,7 @@ const SYNC_FORMATS = [
 export function globToRegExp(glob: string): RegExp {
   let source = "";
   for (let i = 0; i < glob.length; i += 1) {
-    const c = glob[i];
+    const c = glob.charAt(i);
     if (c === "*") {
       if (glob[i + 1] === "*") {
         if (glob[i + 2] === "/") {
@@ -120,15 +120,14 @@ function manifestGlobs(cwd: string): { globs: RegExp[] } | { error: string } {
 
 function uncommittedFiles(cwd: string): string[] {
   const out = git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
-  const entries = out.split("\0").filter((entry) => entry !== "");
+  const entries = out.split("\0").filter((entry) => entry !== "").values();
   const files: string[] = [];
-  for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i];
+  for (const entry of entries) {
     files.push(entry.slice(3));
     // A rename or copy lists the origin path as the next entry. Both paths count.
     if (entry[0] === "R" || entry[0] === "C" || entry[1] === "R" || entry[1] === "C") {
-      i += 1;
-      if (entries[i] !== undefined) files.push(entries[i]);
+      const origin = entries.next();
+      if (!origin.done) files.push(origin.value);
     }
   }
   return files;

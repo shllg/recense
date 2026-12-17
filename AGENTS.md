@@ -51,7 +51,7 @@ the plan; do not invent work.
   the Vitest tests the change reaches and its harness files, no build. `.claude/rules/gates.md`.
 - `pnpm test:harness` and `pnpm verify` run every harness file; `pnpm gate` runs only the files
   the paths changed since main can affect, and `RECENSE_HARNESS=all` and CI run every file.
-- `pnpm lint`: Biome checks formatting and lint. `pnpm typecheck`: TypeScript project references.
+- `pnpm lint`: Biome checks formatting and lint. `pnpm typecheck`: TypeScript project references, `bin/` and `scripts/`.
 - `pnpm test`: Vitest (Node for packages and CLI, happy-dom for the web app), with temporary state.
   Local Vitest and harness runs use a quarter of the CPU cores, so three gates fit at once;
   `RECENSE_TEST_WORKERS` (`3` or `40%`) changes it. CI (the CI variable set) keeps the defaults.

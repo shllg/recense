@@ -169,6 +169,7 @@ test("a commit under sync/ without a trailer fails", () => {
   commit(dir, { "sync/manifest.json": '{"version":1,"surfaces":[]}' }, "chore(sync): add manifest");
   const { errors } = checkSync({ cwd: dir, base: "main" });
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /chore\(sync\): add manifest/);
   assert.match(errors[0], /sync\/manifest\.json/);
   assert.match(errors[0], /Sync: none — <reason>/);
@@ -226,12 +227,15 @@ test("an invalid manifest fails", () => {
   const dir = makeRepo("{ nope");
   const { errors } = checkSync({ cwd: dir, base: "main" });
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /sync\/manifest\.json is invalid/);
 });
 
 test("a manifest whose self is not an array of strings fails", () => {
   const dir = makeRepo('{"version":1,"surfaces":[{"id":"x","self":"src/**"}]}');
-  assert.match(checkSync({ cwd: dir, base: "main" }).errors[0], /"self" as an array of strings/);
+  const [error] = checkSync({ cwd: dir, base: "main" }).errors;
+  assert.ok(error);
+  assert.match(error, /"self" as an array of strings/);
 });
 
 test("no commits ahead of main passes", () => {
@@ -247,12 +251,14 @@ test("uncommitted shared changes add a note but do not fail", () => {
   const { errors, notes } = checkSync({ cwd: dir, base: "main" });
   assert.deepEqual(errors, []);
   assert.equal(notes.length, 1);
+  assert.ok(notes[0]);
   assert.match(notes[0], /^note: uncommitted changes touch shared surfaces \(sync\/new\.json\)/);
 });
 
 test("an unresolvable base asks for SYNC_BASE", () => {
   const dir = makeRepo();
   const { errors } = checkSync({ cwd: dir, base: "nope" });
+  assert.ok(errors[0]);
   assert.match(errors[0], /set SYNC_BASE to the branch base/);
 });
 
@@ -263,6 +269,7 @@ test("SYNC_BASE from the environment sets the base", () => {
   try {
     const { errors } = checkSync({ cwd: dir });
     assert.equal(errors.length, 1);
+    assert.ok(errors[0]);
     assert.match(errors[0], /chore\(sync\): add a/);
     process.env.SYNC_BASE = "HEAD";
     assert.equal(checkSync({ cwd: dir }).summary, "check:sync ok: 0 commits since HEAD, 0 touch shared surfaces");
@@ -285,6 +292,7 @@ test("origin/main is preferred over main", () => {
   assert.deepEqual(checkSync({ cwd: dir, base: "main" }).errors, []);
   const { errors } = checkSync({ cwd: dir });
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /chore\(sync\): local only/);
 });
 
@@ -324,6 +332,7 @@ test("more than five shared files are summarized", () => {
   for (let i = 1; i <= 7; i += 1) files[`sync/f${i}.json`] = "{}\n";
   commit(dir, files, "chore(sync): add seven");
   const { errors } = checkSync({ cwd: dir, base: "main" });
+  assert.ok(errors[0]);
   assert.match(errors[0], /sync\/f1\.json, sync\/f2\.json, sync\/f3\.json, sync\/f4\.json, sync\/f5\.json and 2 more/);
 });
 
@@ -332,6 +341,7 @@ test("a non-ASCII path under sync/ without a trailer fails", () => {
   commit(dir, { "sync/fixtures/café.json": "{}\n" }, "chore(sync): add cafe");
   const { errors } = checkSync({ cwd: dir, base: "main" });
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /sync\/fixtures\/café\.json/);
 });
 
@@ -342,6 +352,7 @@ test("a staged rename out of sync/ adds a note naming the old path", () => {
   const { errors, notes } = checkSync({ cwd: dir, base: "main" });
   assert.deepEqual(errors, []);
   assert.equal(notes.length, 1);
+  assert.ok(notes[0]);
   assert.match(notes[0], /sync\/a\.json/);
 });
 
@@ -351,6 +362,7 @@ test("a staged change adds a note", () => {
   git(dir, "add", "sync/staged.json");
   const { errors, notes } = checkSync({ cwd: dir, base: "main" });
   assert.deepEqual(errors, []);
+  assert.ok(notes[0]);
   assert.match(notes[0], /sync\/staged\.json/);
 });
 

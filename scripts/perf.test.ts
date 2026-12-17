@@ -290,6 +290,7 @@ test("a ref removal error logs one warning and the sweep continues", (t) => {
     rmSync(folder, options);
   });
   assert.equal(attempted.length, 2);
+  assert.ok(attempted[0] && attempted[1]);
   assert(existsSync(attempted[0]));
   assert(!existsSync(attempted[1]));
   assert.deepEqual(logs, [
@@ -299,7 +300,7 @@ test("a ref removal error logs one warning and the sweep continues", (t) => {
 });
 
 test("private ref ancestors include the folder and root and allow only the current uid or root", () => {
-  const paths = ["/cache/recense-perf/ref-synthetic", "/cache/recense-perf", "/cache", "/"];
+  const paths = ["/cache/recense-perf/ref-synthetic", "/cache/recense-perf", "/cache", "/"] as const;
   const visited: string[] = [];
   assert.doesNotThrow(() => assertPrivateAncestors(paths[0], 1000, (path) => {
     visited.push(path);
@@ -317,7 +318,7 @@ test("private ref ancestors include the folder and root and allow only the curre
 });
 
 test("private ref ancestors reject unsafe metadata at the first affected folder", async (t) => {
-  const paths = ["/cache/recense-perf/ref-synthetic", "/cache/recense-perf", "/cache", "/"];
+  const paths = ["/cache/recense-perf/ref-synthetic", "/cache/recense-perf", "/cache", "/"] as const;
   const safe = { uid: 1000, mode: 0o40700, isDirectory: () => true, isSymbolicLink: () => false };
   const cases = [
     { name: "group writable", entry: { ...safe, mode: 0o40770 }, reason: "is writable by its group or by others, who could add modules that Node would load" },
@@ -397,7 +398,10 @@ test("output protects real state; ref exports also reject the checkout and paths
   const main = readFileSync(new URL("./perf.ts", import.meta.url), "utf8");
   const checks = [...main.matchAll(/assertOutputFolder\(([^;]+)\);/g)];
   assert.equal(checks.length, 3);
-  for (const [, args] of checks) assert.match(args, /, "perf output"$/);
+  for (const [, args] of checks) {
+    assert.ok(args);
+    assert.match(args, /, "perf output"$/);
+  }
 });
 
 test("ref exports guard the cache before sweeping and mark the export immediately after tracking it", () => {
@@ -562,6 +566,7 @@ test("build failures print the last 20 combined output lines with paths and pair
     assert(!error.message.includes("\n"));
     return true;
   });
+  assert.ok(output[0]);
   const lines = output[0].split("\n");
   assert.equal(lines.length, 20);
   assert.equal(lines[0], "stdout 9");
@@ -652,6 +657,7 @@ test("one redaction covers overlapping roots, both home folders and tokens in re
   assert.throws(() => checkBuildResult({ code: 1, stdout: reason, stderr: reason }, reason, paths,
     (message) => printed.push(message)), { message: expected });
   assert.deepEqual(printed, [`${expected}\n${expected}`]);
+  assert.ok(printed[0]);
   for (const privateText of [paths.sealedRoot, paths.refFolder, paths.checkout, ...paths.homes, "emp_"])
     assert(!printed[0].includes(privateText));
 });
@@ -725,6 +731,7 @@ test("prototype-named metrics use fallback labels and survive writing the report
   ];
   const saved: unknown = JSON.parse(JSON.stringify(current));
   assert(isReportRun(saved));
+  assert.ok(saved.measurements[0]);
   assert(Object.hasOwn(saved.measurements[0].metrics, "__proto__"));
   const out = mkdtempSync(join(tmpdir(), "recense-metric-names-test-"));
   t.after(() => rmSync(out, { recursive: true, force: true }));
@@ -736,7 +743,8 @@ test("prototype-named metrics use fallback labels and survive writing the report
     for (const [index, name] of names.entries()) {
       const rows = [...html.matchAll(new RegExp(`<tr data-metric="${name}">([\\s\\S]*?)</tr>`, "g"))];
       assert.equal(rows.length, 3, `${name}: current, cold history and warm history`);
-      for (const row of rows) assert(row[1].includes(`<th scope="row">${name}</th>`));
+      for (const row of rows) assert(row[1]?.includes(`<th scope="row">${name}</th>`));
+      assert.ok(rows[0]?.[1] && rows[1]?.[1] && rows[2]?.[1]);
       assert(rows[0][1].includes(`<strong>${index + 10}</strong>`));
       assert(rows[1][1].includes(`Laptop: ${index + 10}`));
       assert(rows[2][1].includes(`Phone: ${index + 10}`));
@@ -751,6 +759,7 @@ test("report cells and history use only own metric values", () => {
     timeMs: [1], constructor: [2], ["__proto__"]: [3], toString: [4],
     "api GET /api/v1/reviews median": [5],
   })];
+  assert.ok(previous.measurements[0]);
   const inherited = Object.fromEntries(Object.keys(previous.measurements[0].metrics)
     .map((key) => [key, distribution([987654])]));
   current.measurements = [{ ...previous.measurements[0], metrics: Object.create(inherited) }];
@@ -784,9 +793,10 @@ test("history tables retain warm-only and API metrics from older runs for both v
   assert(history);
   assert.match(history, /title="2026-10-25T12:00:00Z">bbbbbbbb/);
   assert(history.indexOf(">bbbbbbbb") < history.indexOf(">aaaaaaaa"));
+  assert.ok(previous.measurements[0]);
   for (const key of Object.keys(previous.measurements[0].metrics)) assert(history.includes(`data-metric="${key}"`));
   const row = history.match(/<tr data-metric="js.loaded.raw">([\s\S]*?)<\/tr>/)?.[1];
-  assert(row?.includes("Laptop: 123") && row.includes("Phone: 321"));
+  assert(row && row.includes("Laptop: 123") && row.includes("Phone: 321"));
   assert(row.includes("Phone: —") && row.includes("Laptop: —"));
   assert(review?.includes("History · cold"));
 });
@@ -879,6 +889,7 @@ test("run JSON preserves seal counts and the run list distinguishes zero from hi
   assert(list);
   const rows = [...list.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => match[1]);
   assert.equal(rows.length, 4);
+  assert.ok(rows[0] && rows[1] && rows[2] && rows[3]);
   assert(rows[0].includes("dddddddddddd") && rows[0].includes("vanished requests not recorded") && rows[0].includes("vanished targets not recorded"));
   assert(rows[1].includes("cccccccccccc") && rows[1].includes("1 vanished requests tolerated") && rows[1].includes("vanished targets not recorded"));
   assert(rows[2].includes("bbbbbbbbbbbb") && rows[2].includes("0 vanished requests tolerated") && rows[2].includes("0 vanished targets tolerated"));
@@ -1032,6 +1043,7 @@ test("seeding uses distinct publish keys, reviewer APIs and CLI replies; extra p
       if (args.includes("--manifest")) {
         assert(args.includes("--key"), "otherwise code publishes on the same branch update one review");
         const key = args[args.indexOf("--key") + 1];
+        assert.ok(key);
         assert(!keys.has(key));
         keys.add(key);
       } else assert.equal(cwd, args[1], "publication starts in the pub repo, not the sealed root");
@@ -1505,7 +1517,9 @@ test("worker preparation timeouts skip samples without recording traffic or timi
     origin: "http://127.0.0.1:43210",
     freshContext: async () => String(context++),
     newPage: async (_viewport: unknown, id: string) => {
-      journey = JOURNEYS[Math.floor(Number(id) / REPETITIONS) % JOURNEYS.length];
+      const current = JOURNEYS[Math.floor(Number(id) / REPETITIONS) % JOURNEYS.length];
+      assert.ok(current);
+      journey = current;
       return page;
     },
     on: () => {
@@ -1634,10 +1648,13 @@ test("report charts scale a large range inside the view box, share axes and pres
     if (phone[index] !== undefined) item.measurements.push(reportMeasurement("inbox", "phone", "cold", { timeMs: [phone[index] as number] }));
     return item;
   });
+  assert.ok(runs[4]);
   const html = renderReport([...runs].reverse(), runs[4]);
   const charts = [...html.matchAll(/<svg\b[^>]*viewBox="0 0 ([\d.]+) ([\d.]+)"[^>]*>([\s\S]*?)<\/svg>/g)];
   assert.equal(charts.length, 1, "only the populated headline metric gets a chart");
+  assert.ok(charts[0]);
   const [, width, height, svg] = charts[0];
+  assert.ok(svg);
   const points = [...svg.matchAll(/<circle cx="([^"]+)" cy="([^"]+)"/g)];
   assert.equal(points.length, 8);
   for (const [, x, y] of points) {
@@ -1648,8 +1665,8 @@ test("report charts scale a large range inside the view box, share axes and pres
   assert.equal(Math.min(...points.map((p) => Number(p[2]))), 18);
   assert.equal(Math.max(...points.map((p) => Number(p[2]))), 108);
   for (const name of ["laptop", "phone"]) {
-    const line = svg.match(new RegExp(`<g class="${name}">([\\s\\S]*?)</g>`));
-    assert(line, name);
+    const line: RegExpMatchArray | null = svg.match(new RegExp(`<g class="${name}">([\\s\\S]*?)</g>`));
+    assert(line?.[1], name);
     assert.equal((line[1].match(/<line /g) ?? []).length, 2, `${name} must not connect across the missing run`);
   }
   assert(svg.includes("1,000,000") && svg.includes("9,000,000"), "axis labels show the shared range");
@@ -1716,10 +1733,12 @@ test("report groups metrics by journey, orders headlines before raw bytes and se
     ["network.files", "Network total", "9"],
     ["sw.gzip", "Service worker only · gzip", "300"], ["sw.raw", "Service worker only · raw", "700"],
     ["sw.files", "Service worker only", "4"],
-  ];
+  ] as const;
   for (const [metric, label, value] of newFigures) {
-    const row = inbox.match(new RegExp(`<tr data-metric="${metric.replaceAll(".", "\\.")}">([\\s\\S]*?)</tr>`))?.[1];
-    assert(row?.includes(label) && row.includes(`<strong>${value}</strong>`), metric);
+    const row: string | undefined = inbox.match(
+      new RegExp(`<tr data-metric="${metric.replaceAll(".", "\\.")}">([\\s\\S]*?)</tr>`),
+    )?.[1];
+    assert(row && row.includes(label) && row.includes(`<strong>${value}</strong>`), metric);
     assert(row.includes("Δ — (no previous measurement)"), "absent historical figures have no delta");
   }
   for (const journey of ["inbox", "review", "file", "composer", "pub"]) {
@@ -1749,6 +1768,7 @@ test("historical runs show absent worker and network figures as missing, without
     const rows = [...html.matchAll(new RegExp(`<tr data-metric="${metric.replaceAll(".", "\\.")}">([\\s\\S]*?)</tr>`, "g"))];
     assert.equal(rows.length, 5, metric);
     for (const [, row] of rows) {
+      assert.ok(row);
       assert.equal((row.match(/<td class="missing">—<small>No measurement<\/small><\/td>/g) ?? []).length, 4, metric);
       assert(!row.includes("<strong>0</strong>") && !row.includes("Δ"), metric);
     }
