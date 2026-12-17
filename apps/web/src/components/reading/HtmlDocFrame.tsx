@@ -459,7 +459,7 @@ export function HtmlDocFrame({
     const previous = handledPosition.current;
     if (previous?.reading === reading && previous.window === currentWindow) return;
     handledPosition.current = { reading, window: currentWindow };
-    const doc = { kind: "html", headings };
+    const doc = { kind: "html" as const, headings };
     const target =
       reading.target !== undefined && declaredHeading(doc, reading.target) ? Number(reading.target) : undefined;
     const saved = restoringEntry

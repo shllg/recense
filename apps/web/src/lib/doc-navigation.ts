@@ -49,7 +49,7 @@ function ownHeadings(root: ParentNode, doc: HeadingDoc): HTMLElement[] {
 
 /** Returns the declared heading a reading address names by HTML heading index or Markdown heading id. */
 export function declaredHeading(
-  doc: { kind: string; headings?: readonly DocHeading[] },
+  doc: { kind: ReadingDoc["kind"]; headings?: readonly DocHeading[] },
   id: string,
 ): DocHeading | undefined {
   if (doc.kind === "html") return /^(0|[1-9]\d*)$/.test(id) ? doc.headings?.[Number(id)] : undefined;

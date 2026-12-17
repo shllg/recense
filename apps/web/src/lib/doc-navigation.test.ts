@@ -21,14 +21,14 @@ test("HTML headings use indices and Markdown headings use declared ids", () => {
     { level: 2, text: "Overview", id: "overview" },
     { level: 3, text: "Details", id: "details" },
   ] as const;
-  const html = { kind: "html", headings };
+  const html = { kind: "html" as const, headings };
   expect(declaredHeading(html, "0")).toBe(headings[0]);
   expect(declaredHeading(html, "1")).toBe(headings[1]);
   for (const id of ["2", "01", "-1", "1.0", "", "Overview"]) {
     expect(declaredHeading(html, id), id).toBeUndefined();
   }
 
-  const markdown = { kind: "markdown", headings };
+  const markdown = { kind: "markdown" as const, headings };
   expect(declaredHeading(markdown, "overview")).toBe(headings[0]);
   expect(declaredHeading(markdown, "missing")).toBeUndefined();
   expect(declaredHeading(markdown, "0")).toBeUndefined();
