@@ -1,6 +1,6 @@
 import type { RevisionView } from "@recense/contract";
 import { afterEach, expect, test, vi } from "vitest";
-import { declaresHeading, docFilename, docHeading, docTitle, findDocHeadings } from "./doc-navigation.ts";
+import { declaredHeading, docFilename, docHeading, docTitle, findDocHeadings } from "./doc-navigation.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -22,20 +22,20 @@ test("HTML headings use indices and Markdown headings use declared ids", () => {
     { level: 3, text: "Details", id: "details" },
   ] as const;
   const html = { kind: "html", headings };
-  expect(declaresHeading(html, "0")).toBe(true);
-  expect(declaresHeading(html, "1")).toBe(true);
+  expect(declaredHeading(html, "0")).toBe(headings[0]);
+  expect(declaredHeading(html, "1")).toBe(headings[1]);
   for (const id of ["2", "01", "-1", "1.0", "", "Overview"]) {
-    expect(declaresHeading(html, id), id).toBe(false);
+    expect(declaredHeading(html, id), id).toBeUndefined();
   }
 
   const markdown = { kind: "markdown", headings };
-  expect(declaresHeading(markdown, "overview")).toBe(true);
-  expect(declaresHeading(markdown, "missing")).toBe(false);
-  expect(declaresHeading(markdown, "0")).toBe(false);
-  expect(declaresHeading({ kind: "html" }, "0")).toBe(false);
-  expect(declaresHeading({ kind: "markdown" }, "overview")).toBe(false);
-  expect(declaresHeading({ kind: "source", headings }, "overview")).toBe(false);
-  expect(declaresHeading({ kind: "pdf", headings }, "overview")).toBe(false);
+  expect(declaredHeading(markdown, "overview")).toBe(headings[0]);
+  expect(declaredHeading(markdown, "missing")).toBeUndefined();
+  expect(declaredHeading(markdown, "0")).toBeUndefined();
+  expect(declaredHeading({ kind: "html" }, "0")).toBeUndefined();
+  expect(declaredHeading({ kind: "markdown" }, "overview")).toBeUndefined();
+  expect(declaredHeading({ kind: "source", headings }, "overview")).toBeUndefined();
+  expect(declaredHeading({ kind: "pdf", headings }, "overview")).toBeUndefined();
 });
 
 test("heading lookup scans the open doc once and checks the declared tag and id", () => {

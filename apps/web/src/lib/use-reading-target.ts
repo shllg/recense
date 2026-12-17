@@ -1,6 +1,6 @@
 import type { ReviewView, RevisionView } from "@recense/contract";
 import { useMemo, useState } from "react";
-import { declaresHeading, docTitle } from "./doc-navigation.ts";
+import { declaredHeading, docTitle } from "./doc-navigation.ts";
 import type { usePaneMode } from "./layout.ts";
 import { readingIntent, resolveOpenDoc } from "./reading-intent.ts";
 import { tabPositionKey } from "./reading-position.ts";
@@ -58,7 +58,7 @@ export function useReadingTarget(
     docsVisible &&
     !!openDoc &&
     currentIntent.headingId !== undefined &&
-    (failedHeading === currentIntent.navigation || !declaresHeading(openDoc, currentIntent.headingId));
+    (failedHeading === currentIntent.navigation || !declaredHeading(openDoc, currentIntent.headingId));
   return {
     docsVisible,
     currentIntent,

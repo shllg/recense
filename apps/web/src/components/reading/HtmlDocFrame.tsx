@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { focusEndsCommentOffer, useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
+import { declaredHeading } from "../../lib/doc-navigation.ts";
 import { draftKey, listDrafts, subscribeDrafts } from "../../lib/drafts.ts";
 import { useLayout, useMedia } from "../../lib/layout.ts";
 import { useLayoutPreferences } from "../../lib/layout-store.ts";
@@ -458,8 +459,9 @@ export function HtmlDocFrame({
     const previous = handledPosition.current;
     if (previous?.reading === reading && previous.window === currentWindow) return;
     handledPosition.current = { reading, window: currentWindow };
+    const doc = { kind: "html", headings };
     const target =
-      reading.target !== undefined && /^(0|[1-9]\d*)$/.test(reading.target) ? Number(reading.target) : undefined;
+      reading.target !== undefined && declaredHeading(doc, reading.target) ? Number(reading.target) : undefined;
     const saved = restoringEntry
       ? reading.entry.positions.get(reading.key)
       : reading.target !== undefined
@@ -469,24 +471,22 @@ export function HtmlDocFrame({
         : navigation || docNavigation
           ? null
           : loadReadingPosition(reading.key);
-    if (saved && /^h-(0|[1-9]\d*)$/.test(saved.id)) {
+    const heading = saved?.id.startsWith("h-") ? declaredHeading(doc, saved.id.slice(2)) : undefined;
+    if (saved && heading) {
       const index = Number(saved.id.slice(2));
-      const heading = headings[index];
-      if (heading) {
-        const picking = !restoringEntry && reading.target !== undefined;
-        if (picking) {
-          reading.entry.positions.delete(reading.key);
-          reading.entry.focus = { id: `h-${index}`, children: [] };
-        }
-        post({
-          type: "recense:goto",
-          heading: index,
-          label: heading.text,
-          ...(picking ? {} : { fraction: saved.fraction }),
-        });
-        if (reading.target !== undefined || (restoringEntry && reading.entry.focus)) focusReadingTarget(frame.current);
-        return;
+      const picking = !restoringEntry && reading.target !== undefined;
+      if (picking) {
+        reading.entry.positions.delete(reading.key);
+        reading.entry.focus = { id: `h-${index}`, children: [] };
       }
+      post({
+        type: "recense:goto",
+        heading: index,
+        label: heading.text,
+        ...(picking ? {} : { fraction: saved.fraction }),
+      });
+      if (reading.target !== undefined || (restoringEntry && reading.entry.focus)) focusReadingTarget(frame.current);
+      return;
     }
     // An explicit top or missing target must also reset an already mounted frame.
     if (previous && previous.reading !== reading && ((restoringEntry && !saved) || reading.target !== undefined)) {

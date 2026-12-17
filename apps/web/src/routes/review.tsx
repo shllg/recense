@@ -38,7 +38,7 @@ import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
 import { useDiffCounts } from "../lib/diff-counts.ts";
 import type { NavigateDiff } from "../lib/diff-navigation.ts";
-import { declaresHeading } from "../lib/doc-navigation.ts";
+import { declaredHeading } from "../lib/doc-navigation.ts";
 import { docsCount } from "../lib/doc-view.ts";
 import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib/download.ts";
 import { draftKey, hasDraft, type SavedDraft, saveDraft } from "../lib/drafts.ts";
@@ -179,7 +179,7 @@ function LoadedReview({
   const followLink = (event: MouseEvent) =>
     followReadingLink(event, { review, revision, address, target, focus, navigateReading });
   const onHeading = (id: string) => {
-    if (!openDoc || !declaresHeading(openDoc, id)) return;
+    if (!openDoc || !declaredHeading(openDoc, id)) return;
     navigateReading(
       { ...search, rev: seq, tab: "docs", doc: openDoc.path, thread: undefined },
       `h-${encodeURIComponent(id)}`,
