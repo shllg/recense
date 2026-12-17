@@ -354,9 +354,12 @@ server or hub that does not answer instead of failing. Use `--line` for the bran
 `recense r3 · agent's turn`, `recense r5 · approved` or `recense r5 · retired`.
 It shows the review that `recense publish` made for the current folder's branch on this machine.
 When the server does not report whose turn it is, an open review shows only `recense r3`.
+When the branch moves past the revision shown, the line ends with `· branch moved`, as in
+`recense r5 · approved · branch moved` when the approval no longer covers the branch's head.
+A revision published from the working tree never shows this suffix.
 It needs a server or hub that lists `agent-review-key` (this recense version or newer) and prints nothing otherwise.
 
-It prints nothing when the branch has no review, when no server or hub answers, and on any error.
+It prints nothing when the branch has no review, when no server or hub answers, or when the review lookup fails.
 It always exits 0. It reads only, never starts a server and never prompts.
 It also prints nothing when the recense it runs is installed inside the repository.
 The command gives up after 2 seconds; `RECENSE_STATUS_LINE_DEADLINE_MS` (100 to 10000 milliseconds) changes that.
