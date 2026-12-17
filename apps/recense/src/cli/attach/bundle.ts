@@ -1,6 +1,6 @@
 import { ImportBundle, importRowCount, isPdfPath, LIMITS, NEWS_TARGETS_FEATURE, wireHtmlLook } from "@recense/contract";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import type { Queries } from "../../db/client.ts";
+import type { Db, Queries } from "../../db/client.ts";
 import {
   agentNotes,
   comments,
@@ -53,49 +53,45 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function checkBundleNewsTargets(
-  bundle: ImportBundle,
-  features: readonly string[],
-  readBlob: (hash: string) => Promise<Uint8Array | null>,
-) {
-  if (features.includes(NEWS_TARGETS_FEATURE)) return;
-  for (const hash of new Set(bundle.writeups.map((row) => row.sourceBlob))) {
-    const bytes = await readBlob(hash);
-    if (!bytes) throw new CliError("A required blob is missing");
-    // Earlier revisions were validated against the writeup schema in use at publish time.
-    const source: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    if (!isJsonObject(source) || !Array.isArray(source.newInRevision)) continue;
-    const index = source.newInRevision.findIndex(
-      (item: unknown) =>
-        isJsonObject(item) &&
-        ((Object.hasOwn(item, "doc") && item.doc !== undefined) ||
-          (Object.hasOwn(item, "thread") && item.thread !== undefined)),
-    );
-    if (index >= 0) throw new CliError(`writeup.newInRevision.${index}: Update the hub and retry.`);
-  }
+function newsTargetIndex(bytes: Uint8Array): number {
+  // Earlier revisions were validated against the writeup schema in use at publish time.
+  const source: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  if (!isJsonObject(source) || !Array.isArray(source.newInRevision)) return -1;
+  return source.newInRevision.findIndex(
+    (item: unknown) =>
+      isJsonObject(item) &&
+      ((Object.hasOwn(item, "doc") && item.doc !== undefined) ||
+        (Object.hasOwn(item, "thread") && item.thread !== undefined)),
+  );
 }
 
-export async function snapshot(
+function reviewRevisionIds(q: Queries, ownerId: string, reviewId: string) {
+  return q
+    .select({ id: revisions.id })
+    .from(revisions)
+    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)));
+}
+
+interface CopyGateOptions {
+  ownerId: string;
+  instanceId: string;
+  reviewId: string;
+  movedToUrl: string;
+  hubHasBin: boolean;
+  hubHasAgentTags: boolean;
+  hubHasResources: boolean;
+}
+
+async function copyGate(
   q: Queries,
-  ownerId: string,
-  instanceId: string,
-  reviewId: string,
-  movedToUrl: string,
+  { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources }: CopyGateOptions,
   now: number,
-  hubHasBin: boolean,
-  hubHasImages = false,
-  hubHasAgentTags = false,
-  hubHasResources = false,
 ) {
   const where = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId), eq(reviews.id, reviewId));
   const review = await q.select().from(reviews).where(where).get();
   if (!review || (review.movedToUrl && review.movedToUrl !== movedToUrl)) return { kind: "skipped" as const };
-  // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   if (!hubHasBin && review.binnedAt !== null) return { kind: "skipped" as const };
-  const revisionIds = q
-    .select({ id: revisions.id })
-    .from(revisions)
-    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)));
+  const revisionIds = reviewRevisionIds(q, ownerId, reviewId);
   const fileRows = await q
     .select()
     .from(files)
@@ -103,7 +99,6 @@ export async function snapshot(
     .orderBy(sql`${files}.rowid`);
   if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
     return { kind: "unsupportedResources" as const };
-  const resend = review.movedToUrl === movedToUrl;
   const agentTags = await q
     .select({ name: tags.name })
     .from(itemTags)
@@ -124,6 +119,86 @@ export async function snapshot(
     )
     .get();
   if (live) return { kind: "live" as const };
+  return { kind: "ready" as const, review, fileRows, agentTags, where, revisionIds };
+}
+
+/** The scan skips reviews the copy gate turns away. The transaction checks every source the scan missed. */
+export async function scanNewsTargets(
+  db: Db,
+  options: CopyGateOptions,
+  features: readonly string[],
+  readBlob: (hash: string) => Promise<Uint8Array | null>,
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, number>> {
+  const scanned = new Map<string, number>();
+  if (features.includes(NEWS_TARGETS_FEATURE)) return scanned;
+  signal.throwIfAborted();
+  let rows: { sourceBlob: string }[];
+  try {
+    rows = await db.read(async (q) => {
+      const gate = await copyGate(q, options, Date.now());
+      if (gate.kind !== "ready") return [];
+      return q
+        .selectDistinct({ sourceBlob: writeups.sourceBlob })
+        .from(writeups)
+        .where(and(eq(writeups.ownerId, options.ownerId), inArray(writeups.revisionId, gate.revisionIds)));
+    });
+  } catch {
+    signal.throwIfAborted();
+    return scanned;
+  }
+  for (const { sourceBlob } of rows) {
+    signal.throwIfAborted();
+    try {
+      const bytes = await readBlob(sourceBlob);
+      if (bytes) scanned.set(sourceBlob, newsTargetIndex(bytes));
+    } catch {
+      // Leave unreadable sources for the transaction to retry if the snapshot includes them.
+    }
+  }
+  signal.throwIfAborted();
+  return scanned;
+}
+
+export async function checkBundleNewsTargets(
+  bundle: ImportBundle,
+  features: readonly string[],
+  readBlob: (hash: string) => Promise<Uint8Array | null>,
+  scanned: ReadonlyMap<string, number> = new Map(),
+) {
+  if (features.includes(NEWS_TARGETS_FEATURE)) return;
+  for (const hash of new Set(bundle.writeups.map((row) => row.sourceBlob))) {
+    let index = scanned.get(hash);
+    if (index === undefined) {
+      const bytes = await readBlob(hash);
+      if (!bytes) throw new CliError("A required blob is missing");
+      index = newsTargetIndex(bytes);
+    }
+    if (index >= 0) throw new CliError(`writeup.newInRevision.${index}: Update the hub and retry.`);
+  }
+}
+
+export async function snapshot(
+  q: Queries,
+  ownerId: string,
+  instanceId: string,
+  reviewId: string,
+  movedToUrl: string,
+  now: number,
+  hubHasBin: boolean,
+  hubHasImages = false,
+  hubHasAgentTags = false,
+  hubHasResources = false,
+) {
+  // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
+  const gate = await copyGate(
+    q,
+    { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources },
+    now,
+  );
+  if (gate.kind !== "ready") return gate;
+  const { review, fileRows, agentTags, where, revisionIds } = gate;
+  const resend = review.movedToUrl === movedToUrl;
   // The caller holds the writer transaction through the marker and snapshot.
   if (!resend) await q.update(reviews).set({ movedToUrl }).where(where);
   const repo = review.repoId

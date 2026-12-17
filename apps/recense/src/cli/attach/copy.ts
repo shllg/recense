@@ -13,7 +13,7 @@ import type { initializeServerState } from "../../server/state.ts";
 import { apiRequest, CliApiError, CliConnectionError, CliError } from "../http.ts";
 import { pause } from "../pause.ts";
 import type { HttpTarget } from "../target.ts";
-import { checkBundleNewsTargets, snapshot } from "./bundle.ts";
+import { checkBundleNewsTargets, scanNewsTargets, snapshot } from "./bundle.ts";
 import { withAttachSignals } from "./signals.ts";
 
 export function safeMessage(message: string): string {
@@ -66,6 +66,7 @@ async function copy(
   const hubHasBin = features.includes(REVIEW_BIN_FEATURE);
   const hubHasImages = features.includes(DIFF_IMAGES_FEATURE);
   const hubHasAgentTags = features.includes(AGENT_TAGS_FEATURE);
+  const hubHasResources = features.includes(RESOURCES_FEATURE);
   const candidates = await db.read((q) =>
     q
       .select({ id: reviews.id })
@@ -85,6 +86,14 @@ async function copy(
     let unknownSeen = false;
     let snapshotted = false;
     try {
+      // Scan before taking the writer lock so only missed sources need a read during the copy transaction.
+      const scanned = await scanNewsTargets(
+        db,
+        { ownerId, instanceId: instance.id, reviewId: id, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources },
+        features,
+        (hash) => blobs.get(ownerId, hash),
+        signal,
+      );
       const result = await db.transaction(
         async (q) => {
           const snap = await snapshot(
@@ -97,11 +106,11 @@ async function copy(
             hubHasBin,
             hubHasImages,
             hubHasAgentTags,
-            features.includes(RESOURCES_FEATURE),
+            hubHasResources,
           );
           // A refusal rolls back a new move marker and preserves one from an earlier copy.
           if (snap.kind === "bundle")
-            await checkBundleNewsTargets(snap.bundle, features, (hash) => blobs.get(ownerId, hash, q));
+            await checkBundleNewsTargets(snap.bundle, features, (hash) => blobs.get(ownerId, hash, q), scanned);
           return snap;
         },
         { offThread: true },
