@@ -363,13 +363,20 @@ export async function seedIssueReview(
   return reviewId;
 }
 
-export function startRound(agentTags: boolean, pdfs = false): DemoRound {
+function makeReviewer(result: Awaited<ReturnType<typeof playRound>>): Reviewer {
+  return (method, path, body) => api(result.desktop, method, path, body);
+}
+
+export function startRound(
+  agentTags: boolean, pdfs = false,
+  steps = { playRound, makeReviewer, seedAgentTags, seedIssueReview, seedPdfReview },
+): DemoRound {
   return async (context) => {
-    const result = await playRound(context);
-    const reviewer: Reviewer = (m, p, b) => api(result.desktop, m, p, b);
-    const tags = agentTags ? await seedAgentTags(context, reviewer) : undefined;
-    const issueReviewId = await seedIssueReview(context, reviewer);
-    const pdfReviewId = pdfs ? await seedPdfReview(context) : undefined;
+    const result = await steps.playRound(context);
+    const reviewer = steps.makeReviewer(result);
+    const tags = agentTags ? await steps.seedAgentTags(context, reviewer) : undefined;
+    const issueReviewId = await steps.seedIssueReview(context, reviewer);
+    const pdfReviewId = pdfs ? await steps.seedPdfReview(context) : undefined;
     return { ...result, agentTags: tags, issueReviewId, pdfReviewId };
   };
 }
@@ -715,18 +722,23 @@ export function demoCommand(args: string[]) {
   throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] | rebuild | pair | stop>");
 }
 
+export function startLines(demo: Awaited<ReturnType<DemoRound>> & { origin: string }): string[] {
+  const lines = [`origin: ${demo.origin}`, `review: ${demo.origin}/r/${demo.reviewId}`];
+  if (demo.issueReviewId) lines.push(`issue cards: ${demo.origin}/r/${demo.issueReviewId}`);
+  if (demo.agentTags) {
+    lines.push(`agent tag: ${demo.origin}/r/${demo.agentTags.agentItem}`);
+    lines.push(`shared tag: ${demo.origin}/r/${demo.agentTags.sharedItem}`);
+  }
+  if (demo.pdfReviewId) lines.push(`pdf review: ${demo.origin}/r/${demo.pdfReviewId}`);
+  return lines;
+}
+
 if (import.meta.main) {
   try {
     const { command, agentTags, pdfs } = demoCommand(process.argv.slice(2));
     if (command === "start") {
       const demo = await startDemo(checkout, startRound(agentTags, pdfs));
-      console.log(`origin: ${demo.origin}\nreview: ${demo.origin}/r/${demo.reviewId}`);
-      if (demo.issueReviewId) console.log(`issue cards: ${demo.origin}/r/${demo.issueReviewId}`);
-      if (demo.agentTags) {
-        console.log(`agent tag: ${demo.origin}/r/${demo.agentTags.agentItem}`);
-        console.log(`shared tag: ${demo.origin}/r/${demo.agentTags.sharedItem}`);
-      }
-      if (demo.pdfReviewId) console.log(`pdf review: ${demo.origin}/r/${demo.pdfReviewId}`);
+      console.log(startLines(demo).join("\n"));
     } else if (command === "rebuild") console.log(await rebuild(checkout));
     else if (command === "stop") await stop(checkout);
     else console.log(await pair(checkout));

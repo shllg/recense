@@ -14,11 +14,11 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pdfInfo } from "../apps/recense/src/server/publish/pdf-info.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
+import type { DemoRound, playRound } from "./screenshots/demo.ts";
 import { writePdfReview } from "./screenshots/pdf-resources.ts";
 import { childEnvironment } from "./screenshots/safety.ts";
 import {
-  buildWeb, demoCommand, ISSUE_COMMENT, ISSUE_DOC_PATH, ISSUE_REFS, ISSUE_REPO_URL,
-  processStarted, procStartTicks, rebuild, startDemo, startRound, stop,
+  buildWeb, demoCommand, processStarted, procStartTicks, rebuild, startDemo, startLines, startRound, stop,
 } from "./ui-demo.ts";
 
 const recense = join(import.meta.dirname, "..", "apps", "recense");
@@ -31,10 +31,6 @@ test("only start accepts the agent tag and PDF seeds, separately or together", (
   assert.deepEqual(demoCommand(["start", "--pdfs"]), { command: "start", agentTags: false, pdfs: true });
   for (const flags of [["--pdfs", "--agent-tags"], ["--agent-tags", "--pdfs"]])
     assert.deepEqual(demoCommand(["start", ...flags]), { command: "start", agentTags: true, pdfs: true });
-  assert.equal(typeof startRound(false), "function");
-  assert.equal(typeof startRound(true), "function");
-  assert.equal(typeof startRound(false, true), "function");
-  assert.equal(typeof startRound(true, true), "function");
   for (const args of [
     [], ["other"], ["start", "--agent-tags", "--agent-tags"], ["start", "--other"],
     ["rebuild", "--agent-tags"], ["pair", "x"], ["stop", "--agent-tags"],
@@ -44,6 +40,74 @@ test("only start accepts the agent tag and PDF seeds, separately or together", (
       message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] | rebuild | pair | stop>",
     });
   }
+});
+
+for (const [agentTags, pdfs, expectedCalls] of [
+  [false, false, ["base", "reviewer", "issues"]],
+  [true, false, ["base", "reviewer", "tags", "issues"]],
+  [false, true, ["base", "reviewer", "issues", "pdfs"]],
+  [true, true, ["base", "reviewer", "tags", "issues", "pdfs"]],
+] as const) {
+  test(`start seeds issue cards with agentTags=${agentTags} and pdfs=${pdfs}`, async () => {
+    const calls: string[] = [];
+    const context = {} as Parameters<DemoRound>[0];
+    const base = { reviewId: "base-review" } as Awaited<ReturnType<typeof playRound>>;
+    const reviewer = async () => ({});
+    const tags = { agentItem: "agent-item", sharedItem: "shared-item" };
+    const round = startRound(agentTags, pdfs, {
+      async playRound(received) {
+        calls.push("base");
+        assert.equal(received, context);
+        return base;
+      },
+      makeReviewer(result) {
+        calls.push("reviewer");
+        assert.equal(result, base);
+        return reviewer;
+      },
+      async seedAgentTags(received, review) {
+        calls.push("tags");
+        assert.equal(received, context);
+        assert.equal(review, reviewer);
+        return tags;
+      },
+      async seedIssueReview(received, review) {
+        calls.push("issues");
+        assert.equal(received, context);
+        assert.equal(review, reviewer);
+        return "issue-review";
+      },
+      async seedPdfReview(received) {
+        calls.push("pdfs");
+        assert.equal(received, context);
+        return "pdf-review";
+      },
+    });
+    const result = await round(context);
+    assert.deepEqual(calls, expectedCalls);
+    assert.equal(result.reviewId, base.reviewId);
+    assert.equal(result.issueReviewId, "issue-review");
+    assert.equal(result.agentTags, agentTags ? tags : undefined);
+    assert.equal(result.pdfReviewId, pdfs ? "pdf-review" : undefined);
+  });
+}
+
+test("start prints the issue cards link after the review and before the optional links", () => {
+  const demo = { origin: "http://127.0.0.1:40000", reviewId: "base", issueReviewId: "issues" };
+  const lines = [
+    "origin: http://127.0.0.1:40000",
+    "review: http://127.0.0.1:40000/r/base",
+    "issue cards: http://127.0.0.1:40000/r/issues",
+  ];
+  assert.deepEqual(startLines(demo), lines);
+  assert.deepEqual(startLines({
+    ...demo, agentTags: { agentItem: "agent", sharedItem: "shared" }, pdfReviewId: "pdf",
+  }), [
+    ...lines,
+    "agent tag: http://127.0.0.1:40000/r/agent",
+    "shared tag: http://127.0.0.1:40000/r/shared",
+    "pdf review: http://127.0.0.1:40000/r/pdf",
+  ]);
 });
 
 test("the PDF review carries a field guide and links to the two single-page samples", (t) => {
@@ -410,17 +474,25 @@ test("the sealed demo seeds issue cards in the release checklist", { timeout: 60
     issueReviewId: string; issueView: Pick<RevisionView, "repoUrl" | "issueRefs" | "docs" | "threads">;
   }>("issue-cards", ({ issueReviewId, issueView }) => {
     assert.equal(typeof issueReviewId, "string");
-    assert.equal(issueView.repoUrl, ISSUE_REPO_URL);
-    assert.deepEqual(issueView.issueRefs, ISSUE_REFS);
-    const doc = issueView.docs.find((doc) => doc.path === ISSUE_DOC_PATH);
+    assert.equal(issueView.repoUrl, "https://git.example.test/example/field-notes");
+    assert(new URL(issueView.repoUrl).hostname.endsWith(".test"));
+    assert.deepEqual(issueView.issueRefs, [
+      { number: 41, title: "Move the installer links to the download page", state: "open" },
+      { number: 38, title: "Load the first review before every doc is ready", state: "merged" },
+      { number: 35, title: "Show the release date beside each version", state: "closed" },
+    ]);
+    const doc = issueView.docs.find((doc) => doc.path === "release-checklist.md");
     assert(doc?.kind === "markdown");
     const anchors = doc.blocks.flatMap((block) => block.html.match(/<a\b[^>]*>/g) ?? []);
-    for (const { number } of ISSUE_REFS) {
-      assert(anchors.some((anchor) => anchor.includes(` data-recense-issue="${number}"`) &&
-        anchor.includes(` href="${ISSUE_REPO_URL}/issues/${number}"`)), `Missing issue link for #${number}`);
+    for (const [issue, href] of [
+      [' data-recense-issue="41"', ' href="https://git.example.test/example/field-notes/issues/41"'],
+      [' data-recense-issue="38"', ' href="https://git.example.test/example/field-notes/issues/38"'],
+      [' data-recense-issue="35"', ' href="https://git.example.test/example/field-notes/issues/35"'],
+    ]) {
+      assert(anchors.some((anchor) => anchor.includes(issue) && anchor.includes(href)), `Missing link with${issue}`);
     }
     assert(issueView.threads.some((thread) => thread.comments.some((comment) =>
-      comment.author === "user" && comment.body === ISSUE_COMMENT)));
+      comment.author === "user" && comment.body === "Does #41 need to land before this release?")));
   });
 });
 
