@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import {
   assertSealedPaths, canonicalPath, currentProtectedStateDirs, sealedOrigin,
 } from "../screenshots/safety.ts";
-import { seedAgentTags, startDemo } from "../ui-demo.ts";
+import { seedAgentTags, seedIssueReview, startDemo } from "../ui-demo.ts";
 
 async function pairedReviewer({ sealed, entry, sealedRoot, env, server }: Parameters<typeof seedAgentTags>[0]) {
   const { origin } = server;
@@ -59,6 +59,7 @@ const [top, port, mode] = process.argv.slice(2);
 process.once("disconnect", () => process.kill(process.pid, "SIGINT"));
 if (!process.connected) process.exit(0);
 let tagList: Record<string, unknown> | undefined;
+let issueView: Record<string, unknown> | undefined;
 const demo = await startDemo(top, async (context) => {
   const { sealed, sealedRoot, env, server } = context;
   const tmpDir = realpathSync(tmpdir());
@@ -87,6 +88,16 @@ const demo = await startDemo(top, async (context) => {
     tagList = await reviewer("GET", "/api/v1/tags");
     return { reviewId, agentTags };
   }
+  if (mode === "issue-cards") {
+    const reviewer = await pairedReviewer(context);
+    const issueReviewId = await seedIssueReview(context, reviewer);
+    const { repoUrl, issueRefs, docs, threads } = await reviewer("GET", `/api/v1/reviews/${issueReviewId}/revisions/1`);
+    issueView = { repoUrl, issueRefs, docs, threads };
+    return { reviewId, issueReviewId };
+  }
   return { reviewId };
 }, Number(port));
-process.send?.({ root: demo.root, reviewId: demo.reviewId, origin: demo.origin, ...demo.agentTags, tagList });
+process.send?.({
+  root: demo.root, reviewId: demo.reviewId, origin: demo.origin, ...demo.agentTags, tagList,
+  issueReviewId: demo.issueReviewId, issueView,
+});

@@ -33,6 +33,8 @@ Run `node scripts/ui-demo.ts start` in the worktree as a background Bash command
 ten minutes. Open it with your own `ui-browser` tools, then open the printed review URL. Keep the
 link out of screenshots and reports. Use this headless browser for every check. For tags an agent
 added, start with `--agent-tags`; it also prints the `agent tag:` and `shared tag:` item URLs.
+Every start also prints an `issue cards:` review URL whose doc and comment name issues that show a
+card on hover.
 
 Run `node scripts/ui-demo.ts rebuild` after editing and reload the changed view. You may also run
 the web build, the `apps/web` tests and Biome on your own files. Never run `pnpm verify`, a git
