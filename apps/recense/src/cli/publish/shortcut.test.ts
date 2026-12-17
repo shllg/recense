@@ -13,6 +13,7 @@ import { run } from "../../main.ts";
 import * as executors from "../../server/publish/executor.ts";
 import { workInThread } from "../../test/in-thread-worker.ts";
 import { classicPdf } from "../../test/pdf.ts";
+import { VERSION } from "../../version.ts";
 import { directFixture } from "../direct-test-support.ts";
 import { escapeReference } from "../escape.ts";
 import { provenTestServer } from "../test-support.ts";
@@ -86,6 +87,88 @@ async function fixture(realWorker = false) {
   }
   return { ...f, file, publish, capture };
 }
+
+test("questions-only shortcut publishes an Ask and direct wait describes the answer", async () => {
+  const f = await fixture();
+  await f.file(
+    "set.json",
+    JSON.stringify({ version: 1, questions: [{ id: "keep", prompt: "Keep the summary?", type: "yes-no" }] }),
+  );
+  const result = await f.publish("--questions", "set.json", "--json");
+  expect(result.code, result.stderr.join("")).toBe(0);
+  const { reviewId } = PublishResponse.parse(JSON.parse(result.stdout.join("")));
+  const server = await f.reviewer();
+  expect(await (await server.request(`/reviews/${reviewId}`)).json()).toMatchObject({ kind: "ask", openQuestions: 1 });
+  expect(await (await server.request(`/reviews/${reviewId}/revisions/1`)).json()).toMatchObject({
+    main: null,
+    files: [],
+  });
+  expect(
+    (
+      await server.request(`/reviews/${reviewId}/threads`, {
+        target: { kind: "question", questionId: "keep", path: "set.json" },
+        revision: 1,
+        body: "",
+        answer: { choices: ["yes"] },
+      })
+    ).status,
+  ).toBe(201);
+  expect((await server.request(`/reviews/${reviewId}/sends`, { kind: "go", revision: 1 })).status).toBe(201);
+  const out = f.output();
+  const saveFolder = join(f.dir, "answers");
+  await mkdir(saveFolder, { mode: 0o700 });
+  expect(await run(["wait", reviewId, "--timeout", "1", "--save", saveFolder], out.io), out.stderr.join("")).toBe(0);
+  expect(JSON.parse(out.stdout.join(""))).toMatchObject({ comments: [{ answer: { line: "Yes." } }] });
+  const saved = (await fs.readdir(saveFolder)).find((name) => name.startsWith("wait-"));
+  expect(saved).toBeDefined();
+  expect(JSON.parse(await fs.readFile(join(saveFolder, saved ?? ""), "utf8"))).toEqual(JSON.parse(out.stdout.join("")));
+});
+
+test("an older destination refuses a question set before uploading it", async () => {
+  const f = await fixture();
+  await f.file("set.json", JSON.stringify({ version: 1, questions: [{ id: "why", prompt: "Why?", type: "text" }] }));
+  const capture = await f.capture();
+  const result = await f.publish("--questions", "set.json");
+  expect(result.code).toBe(1);
+  expect(result.stderr.join("")).toContain(VERSION);
+  expect(capture.requests).toEqual([]);
+  expect(capture.fetcher.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+});
+
+test("a folder publish reads its questions file once as a set and keeps the doc as main", async () => {
+  const f = await fixture();
+  await f.file("packet/plan.md");
+  await f.file(
+    "packet/ask.json",
+    JSON.stringify({ version: 1, questions: [{ id: "why", type: "text", prompt: "Why?" }] }),
+  );
+  const out = await f.publish("packet", "--questions", "packet/ask.json", "--json");
+  expect(out.code, out.stderr.join("")).toBe(0);
+  const { reviewId } = PublishResponse.parse(JSON.parse(out.stdout.join("")));
+  const server = await f.reviewer();
+  expect(await (await server.request(`/reviews/${reviewId}/revisions/1`)).json()).toMatchObject({
+    main: "plan.md",
+    files: [{ role: "doc", path: "plan.md" }],
+    questionSet: { path: "ask.json" },
+  });
+});
+
+test("question validation checks bytes before parsing, and names an undeclared topic", async () => {
+  const f = await fixture();
+  await f.file("ask.json", Buffer.alloc(LIMITS.questionSetBytes + 1));
+  const large = await f.publish("--questions", "ask.json");
+  expect(large.stderr.join("")).toContain("questions file exceeds its size limit");
+  await f.file(
+    "ask.json",
+    JSON.stringify({
+      version: 1,
+      questions: [{ id: "why", type: "text", prompt: "Why?", topic: "missing" }],
+    }),
+  );
+  const invalid = await f.publish("--questions", "ask.json");
+  expect(invalid.stderr.join("")).toContain("questions.0.topic");
+  expect([large.code, invalid.code]).toEqual([1, 1]);
+});
 
 test("path-form publishing sends the trimmed explicit project", async () => {
   const f = await fixture();
@@ -348,6 +431,7 @@ test.each(["details.md", "bundle/details.md"])("--main %s selects a bundled doc 
 
 test.each([
   ["plan.md", "--manifest", "review.json"],
+  ["--questions", "set.json", "--manifest", "review.json"],
   ["plan.md", "--new", "--key", "named"],
   ["plan.md", "--new", "--review", "00000000-0000-4000-8000-000000000000"],
   ["plan.md", "--title"],

@@ -12,6 +12,7 @@ import {
   type PublishFile,
   type PublishManifest,
   PublishRequest,
+  parseQuestionSet,
   shownWriteupMarkdown,
   writeupMarkdown,
 } from "@recense/contract";
@@ -321,6 +322,35 @@ async function resolveWithWorker(
     if (refs?.kind === "doc-images") for (const href of refs.pdfLinks ?? []) resources.link("", root, [], href, false);
   }
   for (const file of grouped.files) {
+    if (file.role === "questions") {
+      const original = resolve(root, file.source ?? file.path);
+      outsideGitSegments(original, root);
+      const read = async () =>
+        readRegular(await sourcePath(original, roots, gitDirs), LIMITS.questionSetBytes, roots, undefined, gitDirs);
+      let bytes: Buffer;
+      try {
+        bytes = await read();
+      } catch (error) {
+        if (error instanceof OversizedFile) throw new CliError("questions file exceeds its size limit");
+        throw error;
+      }
+      try {
+        parseQuestionSet(bytes, new Set(manifest.topics.map((t) => t.slug)));
+      } catch (error) {
+        const issue =
+          error instanceof Error && "issues" in error && Array.isArray(error.issues) ? error.issues[0] : undefined;
+        throw new CliError(`invalid question set: ${escapeReference(issue?.path.join(".") || "questions")}`);
+      }
+      files.push({
+        path: file.path,
+        role: "questions",
+        oldPath: null,
+        flag: null,
+        oldBlob: null,
+        newBlob: addRequired(bytes, read),
+      });
+      continue;
+    }
     if (file.role === "diff") {
       const change = changes.find((c) => c.path === file.path);
       if (!change || !manifest.base || !manifest.head) throw new CliError("diff files require base and head");

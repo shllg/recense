@@ -1,4 +1,4 @@
-import { MAX_TAKE_WAIT_SECONDS, WaitResult } from "@recense/contract";
+import { answerLine, MAX_TAKE_WAIT_SECONDS, WaitResult } from "@recense/contract";
 import type { Io } from "../../main.ts";
 import { stateFolderWritable } from "../../state/files.ts";
 import { confirmDirect, takeDirect } from "../direct/index.ts";
@@ -26,6 +26,8 @@ function parseFeedback(value: unknown, reviewId: string): WaitResult {
   const parsed = WaitResult.safeParse(value);
   if (!parsed.success || parsed.data.reviewId !== reviewId)
     throw new CliError("The recense server returned an invalid response.");
+  if (parsed.data.kind === "go")
+    for (const comment of parsed.data.comments) if (comment.answer) comment.answer.line = answerLine(comment.answer);
   return parsed.data;
 }
 

@@ -9,6 +9,7 @@ import {
   docAssets,
   files,
   itemTags,
+  questionSets,
   repos,
   reviews,
   revisions,
@@ -80,6 +81,7 @@ interface CopyGateOptions {
   hubHasBin: boolean;
   hubHasAgentTags: boolean;
   hubHasResources: boolean;
+  hubHasQuestions?: boolean;
   hubHasFlaggedTextSide: boolean;
 }
 
@@ -93,6 +95,7 @@ async function copyGate(
     hubHasBin,
     hubHasAgentTags,
     hubHasResources,
+    hubHasQuestions,
     hubHasFlaggedTextSide,
   }: CopyGateOptions,
   now: number,
@@ -107,6 +110,11 @@ async function copyGate(
     .from(files)
     .where(and(eq(files.ownerId, ownerId), inArray(files.revisionId, revisionIds)))
     .orderBy(sql`${files}.rowid`);
+  const sets = await q
+    .select()
+    .from(questionSets)
+    .where(and(eq(questionSets.ownerId, ownerId), eq(questionSets.reviewId, reviewId)));
+  if (!hubHasQuestions && sets.length) return { kind: "unsupportedQuestions" as const };
   if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
     return { kind: "unsupportedResources" as const };
   if (
@@ -136,7 +144,7 @@ async function copyGate(
     )
     .get();
   if (live) return { kind: "live" as const };
-  return { kind: "ready" as const, review, fileRows, agentTags, where, revisionIds };
+  return { kind: "ready" as const, review, fileRows, sets, agentTags, where, revisionIds };
 }
 
 /** The scan skips reviews the copy gate turns away. The transaction checks every source the scan missed. */
@@ -207,11 +215,22 @@ export async function snapshot(
   hubHasAgentTags = false,
   hubHasResources = false,
   hubHasFlaggedTextSide = false,
+  hubHasQuestions = false,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   const gate = await copyGate(
     q,
-    { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources, hubHasFlaggedTextSide },
+    {
+      ownerId,
+      instanceId,
+      reviewId,
+      movedToUrl,
+      hubHasBin,
+      hubHasAgentTags,
+      hubHasResources,
+      hubHasFlaggedTextSide,
+      hubHasQuestions,
+    },
     now,
   );
   if (gate.kind !== "ready") return gate;
@@ -283,6 +302,27 @@ export async function snapshot(
     .from(deliveries)
     .where(and(eq(deliveries.ownerId, ownerId), eq(deliveries.reviewId, reviewId)))
     .orderBy(sql`${deliveries}.rowid`);
+  const occupied = Map.groupBy(fileRows, (file) => file.revisionId);
+  const questionFiles = gate.sets.map((set) => {
+    const orders = new Set(occupied.get(set.revisionId)?.map((file) => file.ord));
+    let ord = 0;
+    while (orders.has(ord)) ord++;
+    return {
+      id: crypto.randomUUID(),
+      revisionId: set.revisionId,
+      path: set.path,
+      role: "questions" as const,
+      ord,
+      newBlob: set.sourceBlob,
+      renderedBlob: null,
+      oldBlob: null,
+      oldPath: null,
+      status: null,
+      topicSlug: null,
+      parentDocId: null,
+      flag: null,
+    };
+  });
   const prepared = prepareBundle({
     ...(agentTags.length ? { agentTags: agentTags.map(({ name }) => name) } : {}),
     review: {
@@ -300,18 +340,21 @@ export async function snapshot(
       blastRadius:
         t.blastScope === null || t.blastNote === null ? undefined : { scope: t.blastScope, note: t.blastNote },
     })),
-    files: fileRows.map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
-      ...file,
-      title: file.role === "doc" ? file.title : null,
-      ...(file.flag ? { oldHash, newHash } : {}),
-      ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" } : {}),
-    })),
+    files: [
+      ...questionFiles,
+      ...fileRows.map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
+        ...file,
+        title: file.role === "doc" ? file.title : null,
+        ...(file.flag ? { oldHash, newHash } : {}),
+        ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" as const } : {}),
+      })),
+    ],
     agentNotes: noteRows.map(({ note }) => ({ ...noteView(note), fileId: note.fileId, ord: note.ord })),
     docAssets: assetRows,
     ...(imageRows.length ? { diffImages: imageRows } : {}),
     writeups: writeupRows,
     threads: threadRows.map(dates),
-    comments: commentRows.map(dates),
+    comments: commentRows.map((row) => ({ ...dates(row), answer: row.answer ?? undefined })),
     sends: sendRows.map((s) => ({
       ...s,
       createdAt: iso(s.createdAt),

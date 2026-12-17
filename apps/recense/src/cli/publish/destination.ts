@@ -7,9 +7,11 @@ import {
   NEWS_TARGETS_FEATURE,
   type PublishRequest,
   plural,
+  QUESTIONS_FEATURE,
   RESOURCES_FEATURE,
   type WriteupInput,
 } from "@recense/contract";
+import { VERSION } from "../../version.ts";
 import { escapeReference } from "../escape.ts";
 import { CliError } from "../http.ts";
 import { requireAgentTags } from "../tag-options.ts";
@@ -36,6 +38,8 @@ export function publishForDestination(
   features: readonly string[],
   warn: (line: string) => void = (line) => process.stderr.write(line),
 ): { request: PublishRequest; blobs: Map<string, BlobSource> } {
+  if (request.files.some((f) => f.role === "questions") && !features.includes(QUESTIONS_FEATURE))
+    throw new CliError(`Update the recense server to ${VERSION} to publish questions.`);
   if (request.tags?.length) requireAgentTags(features);
   if (!features.includes(NEWS_TARGETS_FEATURE)) {
     const index = newsTargetIndex(request.writeup.newInRevision);

@@ -231,6 +231,14 @@ The default key uses the instance and the sorted, distinct real input paths, so 
 arguments keeps the URL. Adding files inside a named folder also keeps it; changing the set of
 input paths needs `--key` to keep one review.
 
+Use `recense publish --questions questions.json` to publish an Ask. Add doc paths to publish
+the questions with a document. The file uses the same allowed roots as published docs.
+With `--manifest`, declare the file with role `questions`.
+
+```json
+{"version":1,"questions":[{"id":"keep-summary","type":"yes-no","prompt":"Keep the summary?"}]}
+```
+
 `--main <path>` selects the opening doc, using its bundled path or its path from the current
 directory. Otherwise recense picks the only doc, `index.html`, the only HTML doc, `index.md`,
 `README.md`, the only Markdown doc, then the first doc in path order. The title comes from
