@@ -1,5 +1,18 @@
 import type { ItemKindInfo, ItemKindKey } from "./items.ts";
 
+import { type WriteupInput, writeupIsEmpty } from "./manifest.ts";
+
+export function publishItemKind(input: {
+  base?: string | null;
+  writeup: WriteupInput;
+  files: readonly { role: string }[];
+}): ItemKindKey {
+  if (input.base || !writeupIsEmpty(input.writeup)) return "review";
+  return input.files.some((f) => f.role === "questions") && !input.files.some((f) => f.role === "doc")
+    ? "ask"
+    : "publish";
+}
+
 export const ITEM_KINDS = [
   {
     key: "review",

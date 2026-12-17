@@ -15,13 +15,16 @@ test.each(WRITEUP_SECTION_KEYS)("recognizes %s as a fixed section and block ID p
   expect(BlockId.safeParse(`${key}-12345678`).success).toBe(true);
 });
 
-test.each(["t-x-why", "doc-12345678", "constructor", "__proto__", ""])("rejects %j as a fixed section", (key) => {
-  expect(isWriteupSectionKey(key)).toBe(false);
-});
+test.each(["t-x-why", "doc-12345678", "qs", "q-export", "constructor", "__proto__", ""])(
+  "rejects %j as a fixed section",
+  (key) => {
+    expect(isWriteupSectionKey(key)).toBe(false);
+  },
+);
 
 test("preserves the block ID pattern", () => {
   expect(BlockId.toJSONSchema().pattern).toBe(
-    /^(?:overview|tldr|whyItMatters|newInRevision|needsYou|review|checked|notChecked|outOfScope|whereToLook|context|deviations|decisions|glossary|t-[a-z0-9][a-z0-9-]{0,63}-(?:why|example|body)|doc-[0-9a-f]{8})-[0-9a-f]{8}(?:-(?:[2-9]|[1-9][0-9]+))?$/
+    /^(?:overview|tldr|whyItMatters|newInRevision|needsYou|review|checked|notChecked|outOfScope|whereToLook|context|deviations|decisions|glossary|t-[a-z0-9][a-z0-9-]{0,63}-(?:why|example|body)|qs|q-[a-z0-9][a-z0-9-]{0,63}|doc-[0-9a-f]{8})-[0-9a-f]{8}(?:-(?:[2-9]|[1-9][0-9]+))?$/
       .source,
   );
   expect(BlockId.safeParse("nope-12345678").success).toBe(false);

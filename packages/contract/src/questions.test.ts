@@ -4,6 +4,7 @@ import {
   ANSWER_LINE_CHARS,
   AnswerInput,
   answerLine,
+  BlockId,
   CreateThreadRequest,
   EditCommentRequest,
   effectiveQuestionOptions,
@@ -255,6 +256,11 @@ test("Ask is a queryable kind and its open count reads older and out-of-range va
     expect(InboxItem.shape.openQuestions.parse(value)).toBeNull();
 });
 
+test("question block ids use separate intro and context namespaces", () => {
+  for (const id of ["qs-1234abcd", "q-export-1234abcd-2"]) expect(BlockId.parse(id)).toBe(id);
+  expect(BlockId.safeParse("q-BAD-1234abcd").success).toBe(false);
+});
+
 test("question targets require a relative path and a stable slug", () => {
   expect(Target.parse(target)).toEqual(target);
   for (const patch of [{ path: "../round.json" }, { questionId: "" }, { questionId: "bad id" }])
@@ -289,6 +295,10 @@ test("answer writes require a choice or a note and ordinary comments and replies
     ])
       expect(schema.safeParse({ ...common, ...invalid }).success).toBe(false);
   }
+  for (const schema of [AddCommentRequest, EditCommentRequest]) {
+    expect(schema.safeParse({ body: "", answer: { choices: ["csv"] } }).success).toBe(false);
+    expect(schema.safeParse({ body: "Ordinary note" }).success).toBe(true);
+  }
   expect(CreateThreadRequest.safeParse({ revision: 1, target, body: "No answer" }).success).toBe(false);
   expect(
     CreateThreadRequest.safeParse({ revision: 1, target: { kind: "review" }, body: "Text", answer: { choices } })
@@ -299,7 +309,7 @@ test("answer writes require a choice or a note and ordinary comments and replies
 
 const placement = { status: "unplaced", reason: "block-gone" };
 const picked = { choices: [], dropped: [csv] };
-const handoff = { questionId: pick.id, prompt, type: pick.type, ...picked, note: "" };
+const handoff = { questionChanged: true, questionId: pick.id, prompt, type: pick.type, ...picked, note: "" };
 
 test("a carried answer with only dropped choices survives thread and hand-off reads", () => {
   const comment = { id, author: "user", body: "", answer: picked, sent: true, sentOn: 1 };
@@ -313,7 +323,7 @@ test("a carried answer with only dropped choices survives thread and hand-off re
     { target: { kind: "review" }, comments: [] },
   ])
     expect(ThreadView.safeParse({ ...thread, ...fields }).success).toBe(false);
-  const history = [{ author: "user", body: "", answer: { choices: [csv] } }];
+  const history = [{ author: "user", body: "", answer: { choices: [], dropped: [csv] } }];
   const sent = { id, threadId: id, target, placement, body: "", answer: handoff, history };
   expect(HandoffComment.parse(sent)).toEqual(sent);
   for (const patch of [

@@ -3,6 +3,7 @@ import {
   LIMITS,
   type PublishRequest,
   parseQuestionSet,
+  publishItemKind,
   questionFingerprint,
   type RenderedBlock,
 } from "@recense/contract";
@@ -26,7 +27,7 @@ export async function renderQuestionSet(
   let set: ReturnType<typeof parseQuestionSet>;
   if (source.byteLength > LIMITS.questionSetBytes) throw new ApiError("too_large");
   try {
-    set = parseQuestionSet(source, new Set(input.topics.map((t) => t.slug)));
+    set = parseQuestionSet(source, new Set(input.topics.map((t) => t.slug)), publishItemKind(input));
   } catch (error) {
     const field =
       error instanceof Error && "issues" in error && Array.isArray(error.issues)
@@ -52,12 +53,12 @@ export async function renderQuestionSet(
     bytes += result.bytes.byteLength;
     return JSON.parse(Buffer.from(result.bytes).toString()) as RenderedBlock[];
   };
-  const intro = await markdown(set.intro, "overview");
+  const intro = await markdown(set.intro, "qs");
   const questions = [];
   const rows = [];
   for (const [position, question] of set.questions.entries()) {
     const { context, ...fields } = question;
-    questions.push({ ...fields, context: await markdown(context, `t-${question.id}-body`), open: true });
+    questions.push({ ...fields, context: await markdown(context, `q-${question.id}`), open: true });
     rows.push({
       position,
       questionId: question.id,

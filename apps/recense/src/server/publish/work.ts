@@ -102,6 +102,7 @@ export type Work =
   | { kind: "placement-doc"; format: "html" | "markdown" | "writeup"; bytes: ArrayBuffer }
   | {
       kind: "writeup";
+      ask?: boolean;
       source: WriteupInput;
       topics: TopicMeta[];
       diffTopics?: string[];
@@ -371,14 +372,16 @@ export const executeWork: Executor = async (work) => {
   if (work.kind === "writeup") {
     const effects: RenderEffects = {};
     const mediaSizes = readImageSizes(work.mediaHeads);
-    const rendered = await renderWriteup(work.source, work.topics, {
-      ...work.meta,
-      diffTopics: new Set(work.diffTopics ?? []),
-      media: new Map(work.media),
-      mediaSizes,
-      docs: work.docs,
-      effects,
-    });
+    const rendered = work.ask
+      ? { ...work.meta, sections: [] }
+      : await renderWriteup(work.source, work.topics, {
+          ...work.meta,
+          diffTopics: new Set(work.diffTopics ?? []),
+          media: new Map(work.media),
+          mediaSizes,
+          docs: work.docs,
+          effects,
+        });
     const unlistedMedia = [...(effects.unlistedMedia ?? [])];
     return {
       kind: "writeup",

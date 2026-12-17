@@ -25,6 +25,7 @@ export const HandoffAnswer = AnswerView.extend({
   prompt: Question.shape.prompt,
   type: Question.shape.type,
   note: CommentText,
+  questionChanged: z.literal(true).optional(),
   line: z.string().max(ANSWER_LINE_CHARS).optional().describe("Readable answer added by CLI and MCP clients"),
 });
 export type HandoffAnswer = z.infer<typeof HandoffAnswer>;
@@ -48,7 +49,7 @@ export const HandoffComment = z
             author: z.enum(["user", "agent"]),
             body: CommentText,
             outcome: Outcome.optional(),
-            answer: AnswerView.pick({ choices: true }).optional(),
+            answer: AnswerView.optional(),
           })
           .superRefine(validateCommentText),
       )

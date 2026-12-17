@@ -16,6 +16,7 @@ export function commentRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       request.body,
       deps.now(),
       request.answer,
+      request.revision,
     );
     deps.events?.emit(c.get("principal").ownerId, { type: "thread", ...result });
     return c.body(null, 204);

@@ -30,7 +30,8 @@ export async function createThread(
             and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), gte(revisions.seq, request.revision)),
           )
           .orderBy(revisions.seq);
-        if (history[0]?.seq !== request.revision) throw new ApiError("invalid_target");
+        if (history[0]?.seq !== request.revision)
+          throw new ApiError(request.answer ? "invalid_request" : "invalid_target");
         const snapshots = [];
         for (const revision of history)
           snapshots.push({
@@ -63,6 +64,8 @@ export async function createThread(
               .where(and(eq(writeups.ownerId, ownerId), eq(writeups.revisionId, revision.id)))
               .get(),
           });
+        if (request.target.kind === "question" && !snapshots[0]?.questions?.has(request.target.questionId))
+          throw new ApiError("invalid_request");
         return snapshots;
       });
       const threadId = randomUUID();
@@ -87,7 +90,7 @@ export async function createThread(
             .get())
         )
           throw new ApiError("invalid_state");
-        const answer = await answerForWrite(ownerId, q, reviewId, questionId, request.answer, newest.id);
+        const answer = await answerForWrite(ownerId, q, reviewId, questionId, request.answer, request.revision);
         await q.insert(threads).values({
           id: threadId,
           ownerId,
@@ -119,7 +122,15 @@ export async function createThread(
     release();
   }
 }
-export function addComment(ownerId: string, db: Db, threadId: string, body: string, now: number, input?: AnswerInput) {
+export function addComment(
+  ownerId: string,
+  db: Db,
+  threadId: string,
+  body: string,
+  now: number,
+  input?: AnswerInput,
+  revision?: number,
+) {
   return db.transaction(async (q) => {
     const thread = await requireThread(ownerId, q, threadId);
     const commentId = randomUUID();
@@ -129,7 +140,7 @@ export function addComment(ownerId: string, db: Db, threadId: string, body: stri
       reviewId: thread.reviewId,
       threadId,
       body,
-      answer: await answerForWrite(ownerId, q, thread.reviewId, thread.questionId, input),
+      answer: await answerForWrite(ownerId, q, thread.reviewId, thread.questionId, input, revision),
       author: "user",
       createdAt: now,
       updatedAt: now,
@@ -148,13 +159,14 @@ export function editComment(
   body: string,
   now: number,
   input?: AnswerInput,
+  revision?: number,
 ) {
   return db.transaction(async (q) => {
     const comment = await requireComment(ownerId, q, commentId);
     if (comment.author !== "user") throw new ApiError("not_found");
     if (comment.sendId) throw new ApiError("comment_frozen");
     const thread = await requireThread(ownerId, q, comment.threadId);
-    const answer = await answerForWrite(ownerId, q, thread.reviewId, thread.questionId, input);
+    const answer = await answerForWrite(ownerId, q, thread.reviewId, thread.questionId, input, revision);
     await q
       .update(comments)
       .set({ body, answer, updatedAt: now })

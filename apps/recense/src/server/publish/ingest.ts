@@ -350,7 +350,19 @@ async function computePublish(
       undefined,
       { refuseUnlistedMedia: true },
     );
-    const renderBudget = { bytes: prepared.bytes, count: prepared.count };
+    let stagedQuestion: ReturnType<BlobStore["stage"]> | undefined;
+    const questionSet = await renderQuestionSet(
+      input,
+      execute,
+      read,
+      async (bytes) => {
+        stagedQuestion = deps.blobs.stage(bytes);
+        questionHolds.push(stagedQuestion.sha256);
+        return stagedQuestion.sha256;
+      },
+      prepared,
+      deps.signal,
+    );
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
     const { unrendered, unmatchedQuotes, missedDocs, threadLines } = prepared;
@@ -468,10 +480,8 @@ async function computePublish(
       }
       workThreads.push({ id: thread.id, target: thread.target, last, topicAnchor, renames: steps, carried: start });
     }
-    const questionThreads = workThreads.filter((t) => t.target.kind === "question");
-    const otherThreads = workThreads.filter((t) => t.target.kind !== "question");
     let placedRows: Extract<Awaited<ReturnType<Executor>>, { kind: "place" }>["placements"] = [];
-    if (otherThreads.length) {
+    if (workThreads.length) {
       const needsWriteup = workThreads.some(({ target }) => target.kind === "writeup-span");
       const needsTopicText = workThreads.some(({ target }) => target.kind === "topic" && target.part);
       if (needsWriteup) await sideText(renderedBlob);
@@ -487,7 +497,8 @@ async function computePublish(
           ...(needsTopicText
             ? { topicText: new Map(input.topics.map((t) => [t.slug, { title: t.title, summary: t.summary }])) }
             : {}),
-          threads: otherThreads,
+          questions: new Map(questionSet?.rows.map((row) => [row.questionId, questionSet.path])),
+          threads: workThreads,
         });
         if (result.kind !== "place") throw new Error("wrong result");
         placedRows = result.placements;
@@ -555,37 +566,11 @@ async function computePublish(
           contentKey: randomBytes(32).toString("base64url"),
         };
         await q.insert(revisions).values(revision);
-        const questionSet = await renderQuestionSet(
-          input,
-          execute,
-          async (hash) => {
-            const bytes = await deps.blobs.get(ownerId, hash, q);
-            if (!bytes) throw new ApiError("blob_missing");
-            return bytes;
-          },
-          async (bytes) => {
-            const hash = await deps.blobs.put(ownerId, bytes, "application/json", undefined, q);
-            questionHolds.push(hash);
-            return hash;
-          },
-          renderBudget,
-          deps.signal,
-        );
-        if (questionThreads.length) {
-          const questions = new Map(questionSet?.rows.map((row) => [row.questionId, questionSet.path]));
-          const result = await execute({
-            kind: "place",
-            writeup: null,
-            docs: new Map(),
-            texts: new Map(),
-            files: new Map(),
-            topics: new Set(),
-            questions,
-            threads: questionThreads,
-          });
-          if (result.kind !== "place") throw new Error("Missing question placements");
-          placedRows.push(...result.placements);
-        }
+        if (stagedQuestion)
+          await q
+            .insert(blobRows)
+            .values({ ownerId, ...stagedQuestion, mediaType: "application/json" })
+            .onConflictDoNothing();
         if (questionSet) {
           const { rows, ...set } = questionSet;
           const scope = { ownerId, reviewId: review.id, revisionId: revision.id };

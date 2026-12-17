@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  DEFAULT_MODE,
   diffImageBlobs,
   docViewOf,
   type ImportBundle,
@@ -11,6 +12,7 @@ import {
   needsYouCount,
   PDF_HEAD_BYTES,
   PublishRequest,
+  publishItemKind,
   recordingContainerError,
   writeupIsEmpty,
 } from "@recense/contract";
@@ -141,6 +143,9 @@ export async function prepareImport(
       "sourceBlob" | "renderedBlob" | "docBlobs" | "metadata" | "sourceBlobs" | "sourceMetadata" | "pdfMetadata"
     > & { questionSet?: Awaited<ReturnType<typeof renderQuestionSet>> }
   >();
+  type QuestionRow = NonNullable<Awaited<ReturnType<typeof renderQuestionSet>>>["rows"][number];
+  const versions = new Map<string, QuestionRow>();
+  const askRevisions = new Set<string>();
   const empty = new Map<string, boolean>();
   const decisionCounts = new Map<string, number | null>();
   const counted = new Map<string, Awaited<ReturnType<typeof countDiffFiles>>>();
@@ -290,6 +295,8 @@ export async function prepareImport(
         placements.push(placement);
       }
       if (questionSet) {
+        if (publishItemKind(input) === "ask") askRevisions.add(revision.id);
+        for (const row of questionSet.rows) versions.set(`${row.questionId}:${row.fingerprint}`, row);
         addRows(questionSet.rows.length);
         for (const row of questionSet.rows)
           addDerivedBytes(
@@ -313,6 +320,27 @@ export async function prepareImport(
       });
       empty.set(revision.id, writeupIsEmpty(input.writeup));
       decisionCounts.set(revision.id, needsYouCount(input.writeup));
+    }
+    if (bundle.review.approvedRevision && askRevisions.has(bundle.review.approvedRevision))
+      throw new ApiError("invalid_request");
+    for (const send of bundle.sends)
+      if (askRevisions.has(send.revisionId) && (send.kind !== "go" || send.mode !== DEFAULT_MODE))
+        throw new ApiError("invalid_request");
+    for (const comment of bundle.comments) {
+      const answer = comment.answer;
+      if (!answer) continue;
+      const target = index.threads.get(comment.threadId)?.target;
+      const question = target?.kind === "question" && versions.get(`${target.questionId}:${answer.fingerprint}`);
+      const original = [...answer.choices, ...(answer.dropped ?? [])];
+      if (
+        !question ||
+        new Set(original.map((choice) => choice.id)).size !== original.length ||
+        (question.type !== "many" && original.length > 1) ||
+        original.some(
+          (choice) => !question.options.some((option) => option.id === choice.id && option.label === choice.label),
+        )
+      )
+        throw new ApiError("invalid_request");
     }
     // Spend the shared counting budget on the revision the reviewer opens first.
     for (const revision of revisionsToCount.reverse())

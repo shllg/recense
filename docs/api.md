@@ -1261,6 +1261,8 @@ When the requested revision carries a questions file, `questionSet` gives its
 has the published id, prompt, type, optional options and topic, plus `open: boolean`. Its
 optional `context` and the set's optional `intro` are arrays of server-rendered blocks from
 the writeup Markdown sanitize pipeline. They share the revision's block and byte budgets.
+The intro uses block IDs `qs-<hash8>` and contexts use `q-<question-id>-<hash8>`, with the usual suffix for
+repeated blocks. An Ask's rendered writeup has an empty `sections` array.
 Prompts and option labels are plain strings. The path and question id form the comment target.
 The set appears only in `questionSet`. Entries in `RevisionView.files` have role `diff`, `doc` or `asset`.
 Revisions without a set omit the field.
@@ -2055,11 +2057,13 @@ comments: { id, author: "user" | "agent", body, answer?: AnswerView, html?: stri
 sentOn: number | null }[] }`.
 A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
 Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
-keeps its note and moves that choice to `dropped` with its original label. A question thread
+keeps its note and moves that choice to `dropped` with its original label. If the remaining selection exceeds
+the new type's limit, every selected choice moves to `dropped`. A question thread
 carries `questionChanged: true` when its newest answer's fingerprint differs from the current
 question. The fingerprint covers the prompt, type and ordered effective option ids and labels.
 Changes to context, topic or the recommendation alone leave it unchanged. Editing an answer
-records the current fingerprint. The field is absent when there is no change to mark.
+records the fingerprint from the revision on the reviewer’s screen. The field is absent when there is no change
+to mark.
 
 `html` is the comment `body`, a Markdown source, rendered on the server on every read through the same
 sanitize pipeline as docs (including `hardenLinks`, so absolute web links carry `target="_blank"` and
@@ -2275,7 +2279,7 @@ to make a read fit a per-Send or per-revision limit. The limits below apply to t
 | `RenderedWriteup.needsYou` | Optional array of at most `needsYouItems` (4) entries; each has a `NeedsYouKind`, optional `TopicSlug`, and at most `blocksPerRevision` validated `needsYou-` block IDs. Invalid stored values are omitted |
 | `RenderedWriteup.checked` | Optional array of 1–`checkedItems` (12) entries, each with a `CheckedKind` and at most `blocksPerRevision` validated `checked-` block IDs. Invalid stored values are omitted |
 | `RenderedWriteup.terms` | Optional array of at most `glossaryTerms` (50) entries: `term` 1–`glossaryTermChars` (100) characters, plain-text `definition` 0–`glossaryDefinitionChars` (2000) characters, and a validated `blockId: BlockId` |
-| `RenderedWriteup.sections[].key`, `RenderedBlock.section` | Accepts the fixed keys in `WRITEUP_SECTION_KEYS` and `t-<TopicSlug>-why/example/body`. The thirteen shown fixed sections exclude the hidden `review` key. Block sections also allow `doc-<hash8>`. TopicSlug permits 1–64 characters, so the longest topic section key is 74 characters |
+| `RenderedWriteup.sections[].key`, `RenderedBlock.section` | Accepts the fixed keys in `WRITEUP_SECTION_KEYS` and `t-<TopicSlug>-why/example/body`. The thirteen shown fixed sections exclude the hidden `review` key. Block sections also allow `doc-<hash8>`, `qs` and `q-<QuestionSlug>`. TopicSlug permits 1–64 characters, so the longest topic section key is 74 characters |
 | `RenderedWriteup.sections[].label` | `titleChars + " — Example".length` (210), the longest renderer suffix appended to a topic title |
 | Writeup, Markdown doc and question set blocks | `blocksPerRevision` (100000) across all blocks in the revision, including the question set intro and contexts |
 | `RenderedBlock.html`, `text`, `source` | Each bounded by `renderedBytesPerRevision` (268435456) UTF-8 bytes, the stored renderer output budget; source is optional |
@@ -2514,7 +2518,9 @@ A question answer in a bundle carries `StoredAnswer = { choices, dropped?, finge
 The choice lists use the same id and label pairs as `AnswerView`. The fingerprint is the
 lowercase hex SHA-256 of the UTF-8 compact JSON array `[prompt, type, [[id, label], ...]]`
 using effective options in order. The bundle carries the set in `files` with role `questions`.
-The hub derives revision questions from its source blob.
+The hub derives revision questions from the source blob and checks each imported thread against its creation
+revision. It validates stored answer fingerprints and choices against those questions and applies the Ask Send
+rules.
 
 A hub advertising `agent-tags` accepts `agentTags`. Attach includes each name the agent
 added, in name-key order. Reviewer contributions stay local. Attach omits the field when the
@@ -3017,7 +3023,8 @@ characters respectively. A line cannot contain CR, LF, U+2028 or U+2029.
 `one` and `many` require 2–6 options with distinct ids. At most one option may carry
 `recommended: true`. A `yes-no` question omits options and has the fixed choices `yes` (Yes)
 and `no` (No). A `text` question omits options and takes a written answer.
-An optional `topic` names a topic declared by the same review. An undeclared topic returns an
+Only reviews accept a question `topic`, which must name a topic declared in the same revision. An undeclared
+topic returns an
 issue naming the question and its field, such as `questions.0.topic`.
 
 The optional intro and each context hold Markdown, each up to `writeupSectionBytes` UTF-8
@@ -3759,8 +3766,8 @@ and its first user comment (201 `ThreadCreated = { threadId, commentId }`). The 
 place at the same location on the named revision or receive `400 invalid_target`; it is also
 placed on every newer revision. Concurrent publication retries placement up to three attempts,
 then returns `409 publish_conflict` without creating anything.
-`AddCommentRequest = { body, answer?: AnswerInput }` returns 201 `CommentCreated = { commentId }`.
-`EditCommentRequest = { body, answer?: AnswerInput }` returns 204. Deletion, resolve and reopen return 204.
+`AddCommentRequest = { body, revision?: number, answer?: AnswerInput }` returns 201 `CommentCreated = { commentId }`.
+`EditCommentRequest = { body, revision?: number, answer?: AnswerInput }` returns 204. Deletion, resolve and reopen return 204.
 Editing or deleting a sent user comment returns `409 comment_frozen`; an agent comment returns
 `404 not_found`. Deleting the last comment deletes the thread and its placements.
 Adding a user comment sets its thread to `open`, including from sent, answered, or resolved.
@@ -3773,9 +3780,11 @@ Only a reviewer session with `comment` scope can create or edit an answer. Every
 question target requires `answer: { choices: QuestionSlug[] }`. User comments on other targets
 omit it. The body is the note and can be `""` with a choice. An answer with no choices requires
 a nonblank note. On a pick question this means none of the options. Choices must be distinct
-and belong to the newest version of the question. A yes-no or one question accepts at most one
-choice, many accepts any subset, and text accepts only a note. A missing question accepts a
-note-only edit. Invalid answers receive `400 invalid_request`.
+and belong to the question on the named revision. Every answer write names the revision on the reviewer's
+screen. The server stores its option labels and fingerprint. The server carries an answer from an older screen
+forward under the same rules as an existing draft. A yes-no or one question accepts at most one
+choice, many accepts any subset, and text accepts only a note. An invalid answer, missing revision or revision
+that does not ask the question returns `400 invalid_request`.
 
 Each question id has at most one thread in its review. Creation and import both take the stored
 `threads.question_id` from the question target's `questionId`. Other targets leave it null.
@@ -3912,12 +3921,14 @@ to the instruction limit. `waitedSeconds` is a finite nonnegative number, permit
 seconds, and is not capped by the per-request take limit. The CLI's default total timeout is 540 s.
 
 `HandoffComment = { id, threadId, target: Target, placement: Placement, body, answer?: HandoffAnswer, history, historyTrimmed? }`.
-An answered comment includes `HandoffAnswer = { questionId, prompt, type, choices, note, dropped?, line? }`.
-The question supplies the prompt and type. Each chosen or dropped option is an `{ id, label }`
+An answered comment includes `HandoffAnswer = { questionId, prompt, type, choices, note, dropped?, questionChanged?: true, line? }`.
+The newest question matching the answer’s fingerprint supplies the prompt and type. The Send’s revision
+supplies them if there is no match. `questionChanged: true` means the Send’s revision changed or removed that
+question. Each chosen or dropped option is an `{ id, label }`
 pair with the stored label, and `note` is the comment body. Only CLI and MCP output adds `line`,
 a single-line summary of at most 2000 characters, such as “CSV. Note: Include headers.”
-History entries are `{ author: "user" | "agent", body, outcome?: Outcome, answer?: { choices } }`.
-A user answer in history carries the same chosen pairs. Both a delivered answer and an answer
+History entries are `{ author: "user" | "agent", body, outcome?: Outcome, answer?: { choices, dropped? } }`.
+A user answer in history carries the stored chosen and dropped pairs. Both a delivered answer and an answer
 in history may have an empty body. Every body has the
 comment limit. The original target and current placement remain separate, including when unplaced.
 Each comment carries at most `historyPerComment` history entries. A Go carries at most
@@ -3930,7 +3941,8 @@ was left out, by the per-comment cap or the byte budget"; it is absent when all 
 Sends and delivered comments also use insertion order. The serialized UTF-8 `WaitResult`
 must fit `handoffBytes` (16777216 bytes), or the take's smaller `maxBytes` when provided.
 The guarded claim selects whole Sends in FIFO order under the count and byte caps, leaving the
-rest queued. It budgets comment bodies, structured answers, placement metadata, instructions and space for truncation
+rest queued. Every take reserves room for the client-added `answer.line`, including at the full `handoffBytes`
+limit. It budgets comment bodies, structured answers, placement metadata, instructions and space for truncation
 flags before reading history, then loads history only for the selected comments. Byte accounting
 measures JSON components without building an oversized string.
 Without `maxBytes`, the first Send is always claimed, as its required payload fits the Send-time
@@ -4119,7 +4131,8 @@ Publish streams git image sides over `assetBytes` into their hashes within the r
   `overview`, `tldr`, `whyItMatters`, `newInRevision`, `needsYou`, `review` (stored by older revisions only),
   `checked`, `notChecked`, `outOfScope`, `whereToLook`, `context`, `deviations`, `decisions`, `glossary`.
   Topic and doc sections use `t-<slug>-why`, `t-<slug>-example`, `t-<slug>-body`, and
-  `doc-<hash8 of the doc path>`. The complete block id is bounded by `pathChars`.
+  `doc-<hash8 of the doc path>`. Question set intros use `qs`, and contexts use `q-<question-id>`.
+  The complete block id is bounded by `pathChars`.
 - Bearer tokens are `em_`, reviewer session secrets `ems_`, and pairing secrets `emp_`, followed
   by 32 random bytes encoded as unpadded base64url (43 encoded characters). Only SHA-256 hex
   digests are stored, including for normalized codes. Never log tokens or pairing secrets.

@@ -47,7 +47,6 @@ async function claimSends(
 ): Promise<Exclude<WaitResult, { kind: "pending" }> | null> {
   const ownerId = principal.ownerId;
   const byteLimit = Math.min(maxBytes, LIMITS.handoffBytes);
-  const includeAnswerLine = byteLimit < LIMITS.handoffBytes;
   // An empty poll reads committed state without waiting behind a publishing writer.
   const available = await db.read(async (q) => {
     await requireReview(ownerId, q, reviewId, principal);
@@ -122,7 +121,7 @@ async function claimSends(
         and(
           unclaimed,
           sql`${sends.id} in (
-      with pending_comments as materialized (${pendingCommentSizes(ownerId, reviewId, newest.id, includeAnswerLine)}),
+      with pending_comments as materialized (${pendingCommentSizes(ownerId, reviewId, newest.id)}),
         send_sizes as materialized (${sendSizes()})
       select id from (
         select s.id, row_number() over (order by +s.rowid) as position,
@@ -204,9 +203,10 @@ async function claimSends(
         string | null,
         UnplacedReason | null,
         string | null,
+        string,
       ]
     >(sql`select ${comments.id}, ${comments.threadId}, ${comments.body}, ${commentOrder},
-        ${threads.target}, ${placements.status}, ${placements.location}, ${placements.reason}, ${comments.answer}
+        ${threads.target}, ${placements.status}, ${placements.location}, ${placements.reason}, ${comments.answer}, ${sends.revisionId}
       from ${sends} cross join ${comments} indexed by comments_owner_review_send_idx
       join ${threads} on ${threads.ownerId} = ${ownerId} and ${threads.reviewId} = ${reviewId}
         and ${threads.id} = ${comments.threadId}
@@ -222,7 +222,7 @@ async function claimSends(
     const contexts = new Map<string, Pick<HandoffComment, "target" | "placement">>();
     let missingPlacement = false;
     let clientLineBytes = 0;
-    for (const [id, threadId, body, order, target, status, location, reason, stored] of sentComments) {
+    for (const [id, threadId, body, order, target, status, location, reason, stored, sendRevision] of sentComments) {
       let context = contexts.get(threadId);
       if (!context) {
         const placement = placementOrMissing(
@@ -235,9 +235,9 @@ async function claimSends(
       commentOrders.set(id, order);
       const answer =
         stored && context.target.kind === "question"
-          ? await handoffAnswer(context.target.questionId, JSON.parse(stored), body)
+          ? await handoffAnswer(context.target.questionId, JSON.parse(stored), body, sendRevision)
           : undefined;
-      if (answer && includeAnswerLine) clientLineBytes += jsonBytes({ line: answerLine(answer) }) - 1;
+      if (answer) clientLineBytes += jsonBytes({ line: answerLine(answer) }) - 1;
       output.push({
         ...(answer && { answer }),
         id,

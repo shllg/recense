@@ -8,7 +8,7 @@ export const BlockId = z
   .max(LIMITS.pathChars)
   .regex(
     new RegExp(
-      `^(?:${WRITEUP_SECTION_KEYS.join("|")}|t-[a-z0-9][a-z0-9-]{0,63}-(?:why|example|body)|doc-[0-9a-f]{8})-[0-9a-f]{8}(?:-(?:[2-9]|[1-9][0-9]+))?$`,
+      `^(?:${WRITEUP_SECTION_KEYS.join("|")}|t-[a-z0-9][a-z0-9-]{0,63}-(?:why|example|body)|qs|q-[a-z0-9][a-z0-9-]{0,63}|doc-[0-9a-f]{8})-[0-9a-f]{8}(?:-(?:[2-9]|[1-9][0-9]+))?$`,
     ),
   );
 export type BlockId = z.infer<typeof BlockId>;

@@ -1,10 +1,24 @@
-import { InboxList, PublishResponse, type Question, RevisionView, ThreadCreated } from "@recense/contract";
+import { DatabaseSync } from "node:sqlite";
+import {
+  answerLine,
+  CommentCreated,
+  InboxList,
+  LIMITS,
+  LinkRead,
+  PublishResponse,
+  type Question,
+  QuestionSetView,
+  RevisionView,
+  ThreadCreated,
+  type TopicMeta,
+} from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { snapshot } from "../../cli/attach/bundle.ts";
-import { questionSets } from "../../db/schema.ts";
+import { comments, questionSets } from "../../db/schema.ts";
 import { takeClosed } from "../mailbox/lifecycle-support.ts";
-import { error, mailboxFixture } from "../mailbox/test-support.ts";
+import { error, mailboxFixture, seedComments } from "../mailbox/test-support.ts";
+import { executeWork } from "../publish/work.ts";
 import { importFixture } from "./import-test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
@@ -25,10 +39,17 @@ const questions: Question[] = [
   { id: "many", type: "many", prompt: "Choose any.", options },
   { id: "note", type: "text", prompt: "What else?" },
 ];
-async function publish(set = questions, path = "set.json", doc = false) {
+async function requestPublish(
+  set = questions,
+  path = "set.json",
+  doc = false,
+  intro = "A *short* introduction.",
+  topics: TopicMeta[] = [],
+  overview = "",
+) {
   const hash = await f.deps.blobs.put(
     f.ownerId,
-    Buffer.from(JSON.stringify({ version: 1, intro: "A *short* introduction.", questions: set })),
+    Buffer.from(JSON.stringify({ version: 1, intro, questions: set })),
     "application/json",
   );
   const files = [{ path, role: "questions", newBlob: hash, oldBlob: null, oldPath: null, flag: null }];
@@ -41,7 +62,7 @@ async function publish(set = questions, path = "set.json", doc = false) {
       oldPath: null,
       flag: null,
     });
-  const response = await f.request(
+  return f.request(
     "/publish",
     "POST",
     {
@@ -51,12 +72,15 @@ async function publish(set = questions, path = "set.json", doc = false) {
       title: "Design questions",
       head: null,
       base: null,
-      writeup: { overview: "", tldr: "", decisions: null, topics: {} },
-      topics: [],
+      writeup: { overview, tldr: "", decisions: null, topics: {} },
+      topics,
       files,
     },
     "agent",
   );
+}
+async function publish(...args: Parameters<typeof requestPublish>) {
+  const response = await requestPublish(...args);
   expect(response.status).toBe(200);
   return PublishResponse.parse(await response.json()).reviewId;
 }
@@ -117,7 +141,13 @@ test("an Ask accepts all four answer types and sends the structured answers", as
   await publish();
   expect(await inbox(id)).toMatchObject({ openQuestions: 4 });
   expect(
-    (await f.request(`/threads/${first.threadId}/comments`, "POST", { body: "", answer: { choices: ["no"] } })).status,
+    (
+      await f.request(`/threads/${first.threadId}/comments`, "POST", {
+        revision: 2,
+        body: "",
+        answer: { choices: ["no"] },
+      })
+    ).status,
   ).toBe(201);
   expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 2 })).status).toBe(201);
   expect(await takeClosed(f, id)).toMatchObject({
@@ -129,7 +159,8 @@ test("a bounded take accounts for client answer lines and leaves the whole Send 
   const body = "x".repeat(15600);
   const thread = await ask(id, "note", [], body);
   expect(
-    (await f.request(`/threads/${thread.threadId}/comments`, "POST", { body, answer: { choices: [] } })).status,
+    (await f.request(`/threads/${thread.threadId}/comments`, "POST", { revision: 1, body, answer: { choices: [] } }))
+      .status,
   ).toBe(201);
   expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
   await error(
@@ -154,7 +185,7 @@ test("answers require an owner session, valid choices and a single question thre
     [`/threads/${first.threadId}/comments`, "POST"],
     [`/comments/${first.commentId}`, "PATCH"],
   ] as const) {
-    const payload = { body: "", answer: { choices: ["no"] } };
+    const payload = { revision: 1, body: "", answer: { choices: ["no"] } };
     await error(await f.request(path, method, payload, "agent"), 403, "forbidden");
     await error(await f.request(path, method, payload, "foreign"), 404, "not_found");
     await error(await f.request(path, method, { body: "Just text." }), 400, "invalid_request");
@@ -191,15 +222,23 @@ test("new revisions carry drafts by ID, preserving notes, removed labels and dro
     placement: { status: "unplaced", reason: "block-gone" },
   });
   await error(
-    await f.request(`/comments/${note.commentId}`, "PATCH", { body: "", answer: { choices: ["a"] } }),
+    await f.request(`/comments/${note.commentId}`, "PATCH", { revision: 2, body: "", answer: { choices: ["a"] } }),
     400,
     "invalid_request",
   );
   expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 2 })).status).toBe(201);
   expect(await takeClosed(f, id)).toMatchObject({
     comments: [
-      { answer: { prompt: "Choose again.", note: "Keep my note.", choices: [], dropped: [options[0]] } },
-      { answer: { prompt: "What else?", type: "text", note: "Remember this." } },
+      {
+        answer: {
+          prompt: "Choose one.",
+          questionChanged: true,
+          note: "Keep my note.",
+          choices: [],
+          dropped: [options[0]],
+        },
+      },
+      { answer: { prompt: "What else?", questionChanged: true, type: "text", note: "Remember this." } },
     ],
   });
 });
@@ -231,6 +270,7 @@ test("deleting an Ask releases both blobs and the media route cannot serve eithe
 test("attach holds an Ask for an older hub and round-trips its source and answers to a questions-capable hub", async () => {
   const id = await publish();
   await ask(id, "confirm", ["yes"]);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
   const copy = (supported: boolean) =>
     f.db.transaction((q) =>
       snapshot(
@@ -266,6 +306,20 @@ test("attach holds an Ask for an older hub and round-trips its source and answer
         if (!bytes) throw new Error("Missing export blob");
         await hub.deps.blobs.put(hub.ownerId, bytes, "application/json", sha);
       }
+      const [thread] = data.threads,
+        [comment] = data.comments,
+        [send] = data.sends;
+      if (thread?.target.kind !== "question" || !comment?.answer || !send) throw new Error("Missing synthetic answer");
+      for (const patch of [
+        { threads: [{ ...thread, target: { ...thread.target, questionId: "missing" } }], comments: [], sends: [] },
+        { comments: [{ ...comment, answer: { ...comment.answer, fingerprint: "0".repeat(64) } }] },
+        { comments: [{ ...comment, answer: { ...comment.answer, choices: [{ id: "maybe", label: "Maybe" }] } }] },
+        { comments: [{ ...comment, answer: { ...comment.answer, choices: [{ id: "yes", label: "Wrong label" }] } }] },
+        { review: { ...data.review, state: "approved", approvedRevision: send.revisionId } },
+        { sends: [{ ...send, mode: "explain" }] },
+        { sends: [{ ...send, kind: "approve", mode: null }], comments: [{ ...comment, sendId: null }] },
+      ])
+        await error(await hub.importRequest("/import", { ...data, ...patch }), 400, "invalid_request");
       expect((await hub.importRequest("/import", data)).status).toBe(201);
       expect(await (await hub.request(`/reviews/${id}`, "GET")).json()).toMatchObject({
         kind: "ask",
@@ -273,6 +327,7 @@ test("attach holds an Ask for an older hub and round-trips its source and answer
       });
       const copied = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/1`, "GET")).json());
       expect(copied.files).toEqual([]);
+      expect(copied.writeup.sections).toEqual([]);
       expect(copied.threads[0]).toMatchObject({
         placement: { status: "placed", location: { kind: "question", questionId: "confirm" } },
         comments: [{ body: "", answer: { choices: [{ id: "yes", label: "Yes" }] } }],
@@ -285,4 +340,274 @@ test("attach holds an Ask for an older hub and round-trips its source and answer
       fingerprint: expect.any(String),
     });
   }
+});
+
+test("question rendering and placement allow another SQLite writer during publish", async () => {
+  const id = await publish();
+  await ask(id, "confirm", ["yes"]);
+  const other = new DatabaseSync(f.file);
+  const jobs = new Set<string>();
+  try {
+    f.deps.publishExecutor = async (job) => {
+      if (job.kind === "question-markdown" || job.kind === "place") {
+        other.exec("BEGIN IMMEDIATE");
+        other.exec("ROLLBACK");
+        jobs.add(job.kind);
+      }
+      return executeWork(job);
+    };
+    await publish();
+    expect(jobs).toEqual(new Set(["question-markdown", "place"]));
+  } finally {
+    other.close();
+  }
+});
+
+test("question topics require a review even when the slug is declared", async () => {
+  const topic = { slug: "plan", title: "Plan", importance: 10, summary: "Review the plan." };
+  const set: Question[] = [{ id: "why", prompt: "Why?", type: "text", topic: "plan" }];
+  for (const doc of [true, false]) {
+    const response = await requestPublish(set, "ask.json", doc, "", [topic]);
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("questions.0.topic");
+  }
+  expect((await requestPublish(set, "ask.json", false, "", [topic], "A review.")).status).toBe(200);
+});
+
+test("an Ask stores an empty writeup and sanitized Markdown in distinct question blocks", async () => {
+  const diagram = "graph TD; A-->B; click A callback";
+  const markdown = [
+    "Guard **bold**.",
+    "<script>sample</script>",
+    '<img src=x onerror="">',
+    "[bad](javascript:sample)",
+    '<section class="synthetic">Raw</section>',
+    "<svg><title>demo</title></svg>",
+    "```mermaid",
+    diagram,
+    "```",
+  ].join("\n\n");
+  const prompt = "Keep <script>sample</script>?",
+    label = "<b>Yes</b>";
+  const id = await publish(
+    [
+      {
+        id: "choose",
+        type: "one",
+        prompt,
+        context: markdown,
+        options: [
+          { id: "yes", label },
+          { id: "no", label: "No" },
+        ],
+      },
+    ],
+    "set.json",
+    false,
+    markdown,
+  );
+  const revision = await view(id, 1);
+  expect(revision.writeup.sections).toEqual([]);
+  const download = await f.request(`/reviews/${id}/revisions/1/download`, "GET");
+  expect(download.status).toBe(200);
+  expect(await download.text()).not.toContain("Decisions and drift");
+  const row = await f.db.read((q) =>
+    q
+      .select()
+      .from(questionSets)
+      .where(and(eq(questionSets.ownerId, f.ownerId), eq(questionSets.reviewId, id)))
+      .get(),
+  );
+  if (!row?.renderedBlob) throw new Error("Missing rendered set");
+  const bytes = await f.deps.blobs.get(f.ownerId, row.renderedBlob);
+  if (!bytes) throw new Error("Missing rendered bytes");
+  for (const set of [revision.questionSet, QuestionSetView.parse(JSON.parse(Buffer.from(bytes).toString()))]) {
+    expect(set?.questions[0]).toMatchObject({ prompt, options: [{ label }, { label: "No" }] });
+    for (const [prefix, blocks] of [
+      ["qs-", set?.intro],
+      ["q-choose-", set?.questions[0]?.context],
+    ] as const) {
+      expect(blocks?.length).toBeGreaterThan(1);
+      expect(blocks?.every((b) => b.id.startsWith(prefix))).toBe(true);
+      const html = blocks?.map((b) => b.html).join("");
+      expect(html).toContain("<strong>bold</strong>");
+      expect(html).toContain('<section class="user-content-synthetic">Raw</section>');
+      expect(html).not.toMatch(/<script|onerror|javascript:|<svg|click A callback/i);
+      expect(blocks?.find((b) => b.kind === "diagram")).toMatchObject({
+        html: "",
+        source: expect.stringContaining(diagram),
+      });
+    }
+  }
+});
+
+test("older-screen create, add and edit bind to the shown question and enforce the newest pick limit", async () => {
+  const id = await publish();
+  const original = await ask(id, "many", ["a", "b"]);
+  const revisedOptions = [
+    { id: "a", label: "First" },
+    { id: "b", label: "Second" },
+  ];
+  await publish([
+    { id: "many", type: "one", prompt: "Just one?", options: revisedOptions },
+    { id: "pick", type: "one", prompt: "Which?", options: revisedOptions },
+  ]);
+  expect((await view(id, 2)).threads.find((t) => t.id === original.threadId)).toMatchObject({
+    questionChanged: true,
+    comments: [{ answer: { choices: [], dropped: options } }],
+  });
+  const stale = await ask(id, "pick", ["a"]);
+  for (const [path, method] of [
+    [`/threads/${original.threadId}/comments`, "POST"],
+    [`/comments/${original.commentId}`, "PATCH"],
+  ] as const) {
+    await error(
+      await f.request(path, method, { revision: 3, body: "", answer: { choices: ["a"] } }),
+      400,
+      "invalid_request",
+    );
+    expect((await f.request(path, method, { revision: 1, body: "", answer: { choices: ["a", "b"] } })).status).toBe(
+      method === "POST" ? 201 : 204,
+    );
+  }
+  await error(
+    await f.request(`/reviews/${id}/threads`, "POST", { ...create("missing", [], "Note"), revision: 2 }),
+    400,
+    "invalid_request",
+  );
+  await error(
+    await f.request(`/reviews/${id}/threads`, "POST", { ...create("pick", ["a"]), revision: 3 }),
+    400,
+    "invalid_request",
+  );
+  const threads = (await view(id, 2)).threads;
+  expect(threads.find((t) => t.id === stale.threadId)).toMatchObject({
+    questionChanged: true,
+    comments: [{ answer: { choices: [options[0]] } }],
+  });
+  expect(threads.find((t) => t.id === original.threadId)).toMatchObject({
+    questionChanged: true,
+    comments: Array(2).fill({ answer: { choices: [], dropped: options } }),
+  });
+  const send = async (revision: number) =>
+    expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision })).status).toBe(201);
+  await send(2);
+  // A later publish must not change which version that Send compares against.
+  await publish();
+  const delivery = await takeClosed(f, id);
+  if (delivery.kind !== "go") throw new Error("Expected feedback");
+  expect(delivery.comments.find((c) => c.id === stale.commentId)?.answer).toMatchObject({
+    prompt: "Choose one.",
+    type: "one",
+    questionChanged: true,
+    choices: [options[0]],
+  });
+  expect(delivery.comments.find((c) => c.id === original.commentId)?.answer).toMatchObject({
+    prompt: "Choose any.",
+    type: "many",
+    questionChanged: true,
+    choices: [],
+    dropped: options,
+  });
+  await f.request(`/deliveries/${delivery.deliveryId}/confirm`, "POST", undefined, "agent");
+  await f.request(`/threads/${original.threadId}/comments`, "POST", {
+    revision: 3,
+    body: "",
+    answer: { choices: ["a"] },
+  });
+  await send(3);
+  const next = await takeClosed(f, id);
+  expect(next).toMatchObject({
+    comments: [{ history: Array(2).fill({ body: "", answer: { choices: [], dropped: options } }) }],
+  });
+});
+
+test("download and link reads preserve the full formatted note and escape the choice separately", async () => {
+  const id = await publish([
+    {
+      id: "pick",
+      type: "one",
+      prompt: "Which?",
+      options: [
+        { id: "a", label: "<selected>" },
+        { id: "b", label: "Other" },
+      ],
+    },
+  ]);
+  const note = `Intro **bold**.\n\n${"n".repeat(2200)}\n\nLast paragraph.`;
+  const thread = await ask(id, "pick", ["a"], note);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+  const download = await f.request(`/reviews/${id}/revisions/1/download?comments=1`, "GET");
+  expect(download.status).toBe(200);
+  const html = await download.text();
+  expect(html).toContain("Answer: &");
+  expect(html).not.toContain("<selected>");
+  expect(html).toContain("<strong>bold</strong>");
+  expect(html).toContain("Last paragraph.");
+  const link = await f.request(
+    `/reviews/${id}/read`,
+    "POST",
+    { search: { tab: "comments", from: 1 }, hash: `#thread-${thread.threadId}` },
+    "agent",
+  );
+  expect(link.status).toBe(200);
+  const { markdown } = LinkRead.parse(await link.json());
+  expect(markdown).toContain("Answer: \\<selected\\>.");
+  expect(markdown).toContain(`> Intro **bold**.\n>\n> ${"n".repeat(2200)}\n>\n> Last paragraph.`);
+});
+
+test("a full-cap take leaves enough space for every client answer line", async () => {
+  const id = await publish();
+  const thread = await ask(id, "confirm", ["yes"]);
+  // Thirty answers share the same history. It fits before client lines are added.
+  await seedComments(f, thread.threadId, 30, { author: "agent", reviewId: id, body: "h".repeat(18418) });
+  for (let i = 0; i < 30; i++) {
+    const added = await f.request(`/threads/${thread.threadId}/comments`, "POST", {
+      revision: 1,
+      body: "n".repeat(2000),
+      answer: { choices: ["no"] },
+    });
+    expect(added.status).toBe(201);
+  }
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { revision: 1, kind: "go" })).status).toBe(201);
+  const taken = await takeClosed(f, id);
+  if (taken.kind !== "go") throw new Error("Missing feedback");
+  expect(taken.comments).toHaveLength(31);
+  for (const comment of taken.comments) {
+    if (!comment.answer) throw new Error("Missing answer");
+    comment.answer.line = answerLine(comment.answer);
+  }
+  expect(taken.comments.some((c) => c.historyTrimmed)).toBe(true);
+  expect(Buffer.byteLength(JSON.stringify(taken))).toBeLessThanOrEqual(LIMITS.handoffBytes);
+});
+
+test("queued answers use their own Send revision even when a stored fingerprint has no match", async () => {
+  const id = await publish();
+  const { threadId } = await ask(id, "confirm", ["yes"]);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+  await publish([{ id: "confirm", type: "one", prompt: "Which route?", options }]);
+  const added = await f.request(`/threads/${threadId}/comments`, "POST", {
+    revision: 2,
+    answer: { choices: ["a"] },
+    body: "",
+  });
+  expect(added.status).toBe(201);
+  const { commentId } = CommentCreated.parse(await added.json());
+  // Simulate older stored data for which no revision has the answer's fingerprint.
+  await f.db.query((q) =>
+    q
+      .update(comments)
+      .set({ answer: { choices: [{ id: "a", label: "Alpha" }], fingerprint: "0".repeat(64) } })
+      .where(and(eq(comments.ownerId, f.ownerId), eq(comments.id, commentId))),
+  );
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 2 })).status).toBe(201);
+  await publish();
+  const taken = await takeClosed(f, id);
+  if (taken.kind !== "go") throw new Error("Missing feedback");
+  const answers = taken.comments.map((c) => c.answer);
+  expect(answers).toMatchObject([
+    { prompt: "Keep it?", type: "yes-no" },
+    { prompt: "Which route?", type: "one", questionChanged: true, choices: [options[0]] },
+  ]);
+  expect(answers[0]).not.toHaveProperty("questionChanged");
 });

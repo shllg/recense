@@ -44,6 +44,7 @@ import {
   repos,
   reviews,
   revisions,
+  sends,
   threads,
   topics,
   writeups,
@@ -322,11 +323,13 @@ async function revisionDownload(
         body: comments.body,
         answer: comments.answer,
         questionId: threads.questionId,
+        sendRevision: sends.revisionId,
         outcome: comments.outcome,
         sendId: comments.sendId,
         createdAt: comments.createdAt,
       })
       .from(comments)
+      .leftJoin(sends, and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, comments.sendId)))
       .innerJoin(
         threads,
         and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), eq(threads.id, comments.threadId)),
@@ -359,7 +362,7 @@ async function revisionDownload(
     const htmls = await commentHtml(
       deps,
       ownerId,
-      commentRows.map((row) => (row.answer ? "" : row.body)),
+      commentRows.map((row) => row.body),
       "repoUrl" in meta && meta.repoUrl ? meta.repoUrl : undefined,
     );
     const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
@@ -369,10 +372,11 @@ async function revisionDownload(
       list.push({
         author: row.author,
         sent: row.sendId !== null,
-        body:
-          row.answer && row.questionId
-            ? answerLine(await handoffAnswer(row.questionId, row.answer, row.body))
-            : row.body,
+        body: row.body,
+        choiceLine:
+          row.answer && row.questionId && row.sendRevision
+            ? answerLine(await handoffAnswer(row.questionId, row.answer, "", row.sendRevision))
+            : undefined,
         html: htmls[index] ?? null,
         createdAt: row.createdAt,
         ...(row.outcome === null ? {} : { outcome: row.outcome }),

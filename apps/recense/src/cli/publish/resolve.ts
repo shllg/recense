@@ -13,6 +13,7 @@ import {
   type PublishManifest,
   PublishRequest,
   parseQuestionSet,
+  publishItemKind,
   shownWriteupMarkdown,
   writeupMarkdown,
 } from "@recense/contract";
@@ -335,7 +336,7 @@ async function resolveWithWorker(
         throw error;
       }
       try {
-        parseQuestionSet(bytes, new Set(manifest.topics.map((t) => t.slug)));
+        parseQuestionSet(bytes, new Set(manifest.topics.map((t) => t.slug)), publishItemKind(manifest));
       } catch (error) {
         const issue =
           error instanceof Error && "issues" in error && Array.isArray(error.issues) ? error.issues[0] : undefined;

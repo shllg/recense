@@ -10,7 +10,7 @@ import { IssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { CheckedKind, NeedsYouKind, NewInRevisionSection, WriteupArea } from "./manifest.ts";
 import { Placement } from "./placement.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
-import { AnswerView, QuestionFields, QuestionSet, questionList } from "./questions.ts";
+import { AnswerView, QuestionFields, QuestionSet, QuestionSlug, questionList } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { ApprovedActiveHours, ApprovedActiveLimit } from "./settings.ts";
 import { RevisionSourceContent } from "./source-doc-changes.ts";
@@ -247,7 +247,12 @@ export type RenderedBlockKind = z.infer<typeof RenderedBlockKind>;
 /** Wire representation of core's server-rendered Markdown blocks. */
 export const RenderedBlock = z.object({
   id: BlockId,
-  section: z.union([sectionKey, z.string().regex(/^doc-[0-9a-f]{8}$/)]),
+  section: z.union([
+    sectionKey,
+    z.string().regex(/^doc-[0-9a-f]{8}$/),
+    z.literal("qs"),
+    z.templateLiteral(["q-", QuestionSlug]),
+  ]),
   kind: RenderedBlockKind,
   html: renderedText,
   text: renderedText,

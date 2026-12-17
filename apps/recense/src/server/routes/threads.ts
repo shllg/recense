@@ -27,6 +27,7 @@ export function threadRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       request.body,
       deps.now(),
       request.answer,
+      request.revision,
     );
     deps.events?.emit(c.get("principal").ownerId, { type: "thread", ...result });
     return c.json({ commentId: result.commentId }, 201);

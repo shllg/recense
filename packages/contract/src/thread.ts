@@ -43,8 +43,12 @@ export function validateAnswerComment(
 }
 
 export const AddCommentRequest = z
-  .object({ body: CommentText, answer: AnswerInput.optional() })
-  .superRefine(validateAnswerComment);
+  .object({ body: CommentText, answer: AnswerInput.optional(), revision: z.int().positive().optional() })
+  .superRefine(validateAnswerComment)
+  .refine(({ answer, revision }) => !answer || revision !== undefined, {
+    path: ["revision"],
+    message: "an answer requires its revision",
+  });
 export type AddCommentRequest = z.infer<typeof AddCommentRequest>;
 
 export const CreateThreadRequest = AddCommentRequest.safeExtend({

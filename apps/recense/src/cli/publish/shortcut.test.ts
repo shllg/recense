@@ -170,6 +170,33 @@ test("question validation checks bytes before parsing, and names an undeclared t
   expect([large.code, invalid.code]).toEqual([1, 1]);
 });
 
+test("manifest question topics require a review even when the topic is declared", async () => {
+  const f = await fixture();
+  await f.file(
+    "set.json",
+    JSON.stringify({
+      version: 1,
+      questions: [{ id: "keep", type: "text", prompt: "What should stay?", topic: "plan" }],
+    }),
+  );
+  await f.file("plan.md");
+  for (const docs of [[], [{ path: "plan.md", role: "doc" }]]) {
+    await f.file(
+      "review.json",
+      JSON.stringify({
+        version: 1,
+        title: "Plan",
+        topics: [{ slug: "plan", title: "Plan", summary: "The plan.", importance: 10 }],
+        files: [{ path: "set.json", role: "questions" }, ...docs],
+        writeup: { overview: "", tldr: "", decisions: null, topics: {} },
+      }),
+    );
+    const result = await f.publish("--manifest", f.manifest, "--key", "plan");
+    expect(result.code).toBe(1);
+    expect(result.stderr.join("")).toContain("invalid question set: questions.0.topic");
+  }
+});
+
 test("path-form publishing sends the trimmed explicit project", async () => {
   const f = await fixture();
   await f.file("plan.md");

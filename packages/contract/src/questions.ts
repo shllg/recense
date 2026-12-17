@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ItemKindKey } from "./items.ts";
 import { LIMITS } from "./limits.ts";
 import { WriteupInput } from "./manifest.ts";
 import { QuestionSlug, TopicSlug } from "./review.ts";
@@ -66,16 +67,23 @@ export const QuestionSet = z.strictObject({
 export type QuestionSet = z.infer<typeof QuestionSet>;
 
 /** The manifest references a separate JSON file. Validate its topics once that file is read. */
-export function parseQuestionSet(bytes: Uint8Array, topics: ReadonlySet<string>): QuestionSet {
+export function parseQuestionSet(
+  bytes: Uint8Array,
+  topics: ReadonlySet<string>,
+  kind: ItemKindKey = "review",
+): QuestionSet {
   if (bytes.byteLength > LIMITS.questionSetBytes) throw new RangeError("questions file exceeds the UTF-8 byte limit");
   const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   return QuestionSet.superRefine(({ questions }, ctx) => {
     for (const [index, question] of questions.entries()) {
-      if (question.topic !== undefined && !topics.has(question.topic))
+      if (question.topic !== undefined && (kind !== "review" || !topics.has(question.topic)))
         ctx.addIssue({
           code: "custom",
           path: ["questions", index, "topic"],
-          message: `question ${question.id} topic is not declared`,
+          message:
+            kind === "review"
+              ? `question ${question.id} topic is not declared`
+              : "only reviews accept a question topic",
         });
     }
   }).parse(JSON.parse(source));

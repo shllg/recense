@@ -14,6 +14,7 @@ export type DownloadComment = {
   sent: boolean;
   body: string;
   html: string | null;
+  choiceLine?: string;
   createdAt: number;
   outcome?: Outcome;
 };

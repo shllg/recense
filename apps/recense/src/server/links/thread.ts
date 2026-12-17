@@ -10,7 +10,7 @@ import { type LinkContent, threadCommentMarkdown, threadTargetMarkdown } from "@
 import { and, eq, gt } from "drizzle-orm";
 import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { commentOrder } from "../../db/repo/thread-access.ts";
-import { comments, placements, revisions, threads } from "../../db/schema.ts";
+import { comments, placements, revisions, sends, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
 import { type ReadContext, type Revision, readTopic, writeupBytes } from "./sources.ts";
 
@@ -99,9 +99,11 @@ export async function readThread(
         author: comments.author,
         outcome: comments.outcome,
         sendId: comments.sendId,
+        sendRevision: sends.revisionId,
         ord: commentOrder,
       })
       .from(comments)
+      .leftJoin(sends, and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, comments.sendId)))
       .where(
         and(
           eq(comments.ownerId, ownerId),
@@ -114,9 +116,11 @@ export async function readThread(
       .limit(32);
     for (const comment of page) {
       cursor = comment.ord;
-      if (comment.answer && thread.questionId)
-        comment.body = answerLine(await handoffAnswer(thread.questionId, comment.answer, comment.body));
-      markdown += `\n\n${threadCommentMarkdown(comment)}`;
+      const choiceLine =
+        comment.answer && thread.questionId
+          ? answerLine(await handoffAnswer(thread.questionId, comment.answer, "", comment.sendRevision ?? newest.id))
+          : undefined;
+      markdown += `\n\n${threadCommentMarkdown(comment, choiceLine)}`;
       if (markdown.length > LINK_READ_MARKDOWN_BYTES) break;
     }
     if (page.length < 32) break;

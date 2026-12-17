@@ -111,6 +111,12 @@ A signal after a hand-off is claimed leaves it unconfirmed, and it is offered ag
 State is one SQLite database and a content-addressed blob store with SHA-256 names. `RECENSE_HOME`
 overrides the platform data location: the XDG data directory on Linux, Application Support on
 macOS. It moves only state; set `XDG_CONFIG_HOME` too for a separate config.
+
+A `question_sets` row references a revision's source and rendered question blobs.
+`revision_questions` holds each question's prompt, options and fingerprint. `threads.question_id`
+identifies its single thread in the review. `comments.answer` stores the selected and dropped choices
+with their labels and the fingerprint of the question the reviewer answered. The comment body holds the note.
+
 Each instance has a stable id and a name, defaulting to the hostname.
 Both live in the state folder's `instance.json`, which recense creates once and never rewrites. If
 that file is deleted, the next server start or direct-mode command creates a new instance.
@@ -146,7 +152,7 @@ a new tab.
 
 ## Items
 
-An item is a review or a pub. Its id is the review id and its kind comes from the newest revision.
+An item is a review, a pub or an Ask. Its id is the review id and its kind comes from the newest revision.
 `apps/recense/src/db/repo/items.ts` reads items from `reviews`. A parent `items` table comes with
 the first kind that can exist without a review revision.
 

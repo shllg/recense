@@ -1,5 +1,5 @@
 import type { AnswerInput, HandoffAnswer, StoredAnswer } from "@recense/contract";
-import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, type SQL } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
 import { comments, questionSets, revisionQuestions, revisions, threads } from "../schema.ts";
@@ -17,7 +17,7 @@ export async function placementQuestions(ownerId: string, q: Queries, revisionId
   return new Map(rows.map((row) => [row.id, row.path]));
 }
 
-export function latestQuestion(ownerId: string, q: Queries, reviewId: string, questionId: string) {
+function findQuestion(ownerId: string, q: Queries, reviewId: string, questionId: string, version: SQL) {
   return q
     .select({
       questionId: revisionQuestions.questionId,
@@ -34,10 +34,26 @@ export function latestQuestion(ownerId: string, q: Queries, reviewId: string, qu
         eq(revisionQuestions.ownerId, ownerId),
         eq(revisionQuestions.reviewId, reviewId),
         eq(revisionQuestions.questionId, questionId),
+        version,
       ),
     )
     .orderBy(desc(revisions.seq))
     .get();
+}
+
+type QuestionVersion = Pick<typeof revisionQuestions.$inferSelect, "fingerprint" | "options" | "type">;
+
+function allowsChoices(type: QuestionVersion["type"], count: number) {
+  return type === "many" || count <= (type === "text" ? 0 : 1);
+}
+
+function carryAnswer(answer: StoredAnswer, current?: QuestionVersion): StoredAnswer {
+  if (!current || answer.fingerprint === current.fingerprint) return answer;
+  const ids = new Set(current.options.map((option) => option.id));
+  const remaining = answer.choices.filter((choice) => ids.has(choice.id));
+  const keep = allowsChoices(current.type, remaining.length) ? remaining : [];
+  const removed = answer.choices.filter((choice) => !keep.includes(choice));
+  return removed.length ? { ...answer, choices: keep, dropped: [...(answer.dropped ?? []), ...removed] } : answer;
 }
 
 export async function answerForWrite(
@@ -46,26 +62,21 @@ export async function answerForWrite(
   reviewId: string,
   questionId: string | null,
   input?: AnswerInput,
-  newestId?: string,
+  revision?: number,
 ): Promise<StoredAnswer | null> {
   if (!questionId && !input) return null;
-  if (!questionId || !input) throw new ApiError("invalid_request");
-  const question = await latestQuestion(ownerId, q, reviewId, questionId);
-  if (!question) throw new ApiError("not_found");
-  const current = newestId ?? (await newestRevision(ownerId, q, reviewId)).id;
-  if (
-    input.choices.length &&
-    (question.revisionId !== current ||
-      question.type === "text" ||
-      (question.type !== "many" && input.choices.length > 1))
-  )
-    throw new ApiError("invalid_request");
+  if (!questionId || !input || !revision) throw new ApiError("invalid_request");
+  const question = await findQuestion(ownerId, q, reviewId, questionId, eq(revisions.seq, revision));
+  if (!question || !allowsChoices(question.type, input.choices.length)) throw new ApiError("invalid_request");
   const choices = input.choices.map((id) => {
     const option = question.options.find((o) => o.id === id);
     if (!option) throw new ApiError("invalid_request");
     return { id, label: option.label };
   });
-  return { choices, fingerprint: question.fingerprint };
+  const answer = { choices, fingerprint: question.fingerprint };
+  const newest = await newestRevision(ownerId, q, reviewId);
+  if (newest.seq === revision) return answer;
+  return carryAnswer(answer, await findQuestion(ownerId, q, reviewId, questionId, eq(revisions.id, newest.id)));
 }
 
 export function publicAnswer({ choices, dropped }: StoredAnswer) {
@@ -73,14 +84,25 @@ export function publicAnswer({ choices, dropped }: StoredAnswer) {
 }
 
 export function readHandoffAnswers(ownerId: string, q: Queries, reviewId: string) {
-  const questions = new Map<string, Pick<HandoffAnswer, "prompt" | "type">>();
-  return async (questionId: string, stored: StoredAnswer, note: string): Promise<HandoffAnswer> => {
-    let question = questions.get(questionId);
+  const questions = new Map<string, Pick<HandoffAnswer, "prompt" | "type" | "questionChanged">>();
+  return async (questionId: string, stored: StoredAnswer, note: string, revisionId: string): Promise<HandoffAnswer> => {
+    const key = JSON.stringify([questionId, stored.fingerprint, revisionId]);
+    let question = questions.get(key);
     if (!question) {
-      const row = await latestQuestion(ownerId, q, reviewId, questionId);
+      const sent = await findQuestion(ownerId, q, reviewId, questionId, eq(revisionQuestions.revisionId, revisionId));
+      const changed = sent?.fingerprint !== stored.fingerprint;
+      const row = changed
+        ? ((await findQuestion(
+            ownerId,
+            q,
+            reviewId,
+            questionId,
+            eq(revisionQuestions.fingerprint, stored.fingerprint),
+          )) ?? sent)
+        : sent;
       if (!row) throw new Error("Missing question for stored answer");
-      question = { prompt: row.prompt, type: row.type };
-      questions.set(questionId, question);
+      question = { prompt: row.prompt, type: row.type, ...(changed && { questionChanged: true }) };
+      questions.set(key, question);
     }
     return { questionId, ...question, ...publicAnswer(stored), note };
   };
@@ -90,7 +112,7 @@ export async function pruneDraftChoices(
   ownerId: string,
   q: Queries,
   reviewId: string,
-  rows: Pick<typeof revisionQuestions.$inferSelect, "questionId" | "options" | "fingerprint">[],
+  rows: (QuestionVersion & { questionId: string })[],
 ) {
   const byId = new Map(rows.map((row) => [row.questionId, row]));
   const drafts = await q
@@ -109,18 +131,11 @@ export async function pruneDraftChoices(
   for (const { id, answer, questionId } of drafts) {
     const row = questionId && byId.get(questionId);
     if (!row || !answer || answer.fingerprint === row.fingerprint) continue;
-    const ids = new Set(row.options.map((o) => o.id));
-    const removed = answer.choices.filter((c) => !ids.has(c.id));
-    if (removed.length)
+    const carried = carryAnswer(answer, row);
+    if (carried !== answer)
       await q
         .update(comments)
-        .set({
-          answer: {
-            ...answer,
-            choices: answer.choices.filter((c) => ids.has(c.id)),
-            dropped: [...(answer.dropped ?? []), ...removed],
-          },
-        })
+        .set({ answer: carried })
         .where(and(eq(comments.ownerId, ownerId), eq(comments.id, id)));
   }
 }
