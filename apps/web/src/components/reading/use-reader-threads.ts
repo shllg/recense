@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, use, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerCommentRanges } from "../../lib/comment-highlights.ts";
 import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
@@ -38,7 +38,7 @@ export function useReaderThreads({
 }) {
   const [entries, setEntries] = useState<ReaderThread[]>([]);
   const blocked = useContext(ReviewBlocked);
-  const rendered = useContext(ReaderRendered);
+  const rendered = use(ReaderRendered);
   const [chips, setChips] = useState<ThreadChip[]>([]);
   const [openId, setOpenId] = useState<string>();
   const [handled, setHandled] = useState<object>();
