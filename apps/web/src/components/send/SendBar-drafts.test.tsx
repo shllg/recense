@@ -359,6 +359,30 @@ test("all pending saves must finish refreshing before either action unlocks", as
   expect(button(/^Approve/).disabled).toBe(false);
 });
 
+test("the header Send keeps the bar unfolded while a saved comment is refreshing", async () => {
+  const refresh = Promise.withResolvers<void>();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockReturnValue(refresh.promise);
+  mount(
+    <>
+      <SendBar headerActions={document.body} reviewId={id} revision={1} newestRevision={1} unsentCount={0} />
+      <Composer reviewId={id} revision={1} target={{ kind: "review" }} />
+    </>,
+  );
+  expect(screen.queryByRole("region", { name: "Send feedback" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "Save this draft" } });
+  const region = screen.getByRole("region", { name: "Send feedback" });
+  fireEvent.click(button("Save comment"));
+  try {
+    await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    expect(listDrafts(id)).toHaveLength(0);
+    expect(screen.getByRole("region", { name: "Send feedback" })).toBe(region);
+    expect(button("Send").disabled).toBe(true);
+    expect(button(/^Approve/).disabled).toBe(true);
+  } finally {
+    await act(async () => refresh.resolve());
+  }
+});
+
 test.each(["success", "failure"])(
   "a pending PATCH holds Send through settlement and cache refresh (%s)",
   async (outcome) => {

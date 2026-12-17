@@ -1028,6 +1028,33 @@ test("an unsaved comment keeps its reason in the disabled header Send's native t
   expect(send.hasAttribute("aria-keyshortcuts")).toBe(false);
 });
 
+test.each([false, true])("a kept draft shows the reason and a Show button in the bar (phone=%s)", (phone) => {
+  const onShowDrafts = vi.fn();
+  mount({ phone, withHeader: !phone, onShowDrafts });
+  const key = draftKey(reviewId, { kind: "review" });
+  act(() => saveDraft(key, "Kept comment"));
+  const bar = within(screen.getByRole("region", { name: phone ? "Send and approve" : "Send feedback" }));
+  const reason = bar.getByText("1 unsaved comment: save or discard it first.");
+  expect(reason.closest("[hidden]")).toBeNull();
+  const show = bar.getByRole("button", { name: "Show" });
+  const send = button("Send");
+  const approve = button(/^Approve/);
+  expect(send.disabled).toBe(true);
+  expect(approve.disabled).toBe(true);
+  expect(send.getAttribute("aria-describedby")).toBe(reason.id);
+  expect(approve.getAttribute("aria-describedby")).toBe(reason.id);
+  expect(show.getAttribute("aria-describedby")).toBe(reason.id);
+  expect(document.querySelectorAll(`[id="${reason.id}"]`)).toHaveLength(1);
+  expect(bar.queryByRole("button", { name: "Close" })).toBeNull();
+  fireEvent.click(show);
+  expect(onShowDrafts).toHaveBeenCalledOnce();
+  act(() => clearDraft(key));
+  expect(reason.isConnected).toBe(false);
+  if (!phone) expect(screen.queryByRole("region", { name: "Send feedback" })).toBeNull();
+  expect(button("Send").disabled).toBe(false);
+  expect(button(/^Approve/).disabled).toBe(false);
+});
+
 test("a header slot keeps the empty Send bar off screen, and restores focus on Close, Escape and Send", async () => {
   mount({ withHeader: true });
   const header = screen.getByRole("region", { name: "Review header" });
