@@ -367,16 +367,24 @@ test.each([false, true])("identical rename preserves line thread under the heade
   expect(within(header as HTMLElement).getByText("new.txt · line 2")).toBeTruthy();
   expect(screen.getAllByText("Rename comment")).toHaveLength(1);
 });
-test.each([{ path: "pnpm-lock.yaml" }, { path: "binary.txt", flag: "binary" as const }])(
-  "collapsed/flagged $path preserves line comments",
-  async (values) => {
-    await mount(revision([file(values)], [thread("Hidden diff comment", { ...target, path: values.path })]));
-    near(values.path);
-    expect(screen.getByText("Hidden diff comment").closest(".em-diff-discussion")).toBeTruthy();
-    expect(screen.getByText(`${values.path} · line 2`)).toBeTruthy();
-    expect(fetchMock).not.toHaveBeenCalled();
-  },
-);
+test.each([{ path: "pnpm-lock.yaml" }])("collapsed $path preserves line comments", async (values) => {
+  await mount(revision([file(values)], [thread("Hidden diff comment", { ...target, path: values.path })]));
+  near(values.path);
+  expect(screen.getByText("Hidden diff comment").closest(".em-diff-discussion")).toBeTruthy();
+  expect(screen.getByText(`${values.path} · line 2`)).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+test("a flagged file keeps a line comment on its shown text side", async () => {
+  const value = file({ path: "binary.txt", flag: "binary", hasOld: false, hasNew: true });
+  await mount(revision([value], [thread("Shown side comment", { ...target, path: value.path })]));
+  near(value.path);
+  const section = screen.getByRole("region", { name: "File binary.txt" });
+  await waitFor(() => expect(section.querySelector("diffs-container")).toBeTruthy());
+  expect(within(section).getByText("Shown side comment")).toBeTruthy();
+  expect(within(section).getByText("binary.txt · line 2")).toBeTruthy();
+  expect(within(section).getByText("Before not shown: binary file")).toBeTruthy();
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([`/api/v1/files/${value.id}/new`]);
+});
 test("placed threads with missing sections join the top list with target labels", async () => {
   const targets: Extract<Target, { kind: "lines" | "file" | "topic" }>[] = [
     { kind: "file", path: "gone.txt" },

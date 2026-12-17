@@ -96,8 +96,8 @@ const file = (path = "source.ts", values: Partial<FileView> = {}): FileView => (
   order: 0,
   mediaType: "text/plain",
   flag: null,
-  hasOld: true,
-  hasNew: true,
+  hasOld: !values.flag,
+  hasNew: !values.flag,
   ...values,
 });
 const revision = (files: FileView[], values: Partial<RevisionView> = {}): RevisionView => ({
@@ -306,7 +306,7 @@ test("topics sort ascending stably, Other last, files by order, empty headers an
   expect(document.querySelector("img")).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
 });
-test("flagged files never fetch and renamed paths and status stay visible", async () => {
+test("fully hidden files never fetch and renamed paths and status stay visible", async () => {
   await mount(
     revision([
       file("binary", { flag: "binary" }),
@@ -323,6 +323,22 @@ test("flagged files never fetch and renamed paths and status stay visible", asyn
   expect(fetchMock).not.toHaveBeenCalled();
   expect(parser).not.toHaveBeenCalled();
 });
+test.each([
+  ["binary", "new", "Before not shown: binary file"],
+  ["binary", "old", "After not shown: binary file"],
+  ["oversized", "new", "Before not shown: larger than 1 MiB"],
+  ["oversized", "old", "After not shown: larger than 1 MiB"],
+] as const)("a %s file renders its %s text side", async (flag, shown, summary) => {
+  const mixed = file("mixed.dat", { flag, hasOld: shown === "old", hasNew: shown === "new" });
+  await mount(revision([mixed]));
+  near(mixed.path);
+  expect(screen.getByText(summary)).toBeTruthy();
+  await screen.findByTestId("rendered-diff");
+  const parsed = renderer.props.at(-1)?.fileDiff;
+  expect(shown === "old" ? parsed?.deletionLines : parsed?.additionLines).toEqual(["one\n", "two\n", "three\n"]);
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([`/api/v1/files/${mixed.id}/${shown}`]);
+});
+
 test("renders an extensionless file's diff in the language of its new shebang", async () => {
   const script = file("bin/hello");
   fetchMock.mockImplementation(

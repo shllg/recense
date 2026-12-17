@@ -285,7 +285,7 @@ export function FileDiff({
   const [expanded, setExpanded] = useState(false);
   const [imageMode, setImageMode] = useState<DiffImageMode>({ comparison: "Side by side", format: "Pictures" });
   const pictures = !!file.image && imageMode.format === "Pictures";
-  const hasTextDiff = !file.flag && !pictures;
+  const hasTextDiff = (!file.flag || file.hasOld || file.hasNew) && !pictures;
   const [slotState, setSlots] = useState<SlotState>({ names: new Set(), rendered: false, failed: false });
   const slots = pictures ? noSlots : slotState.names;
   const [bodyState, setBodyState] = useState<BodyState>({ blocked: false });
@@ -459,18 +459,20 @@ export function FileDiff({
           />
         </div>
       )}
-      {(collapsed || topicCollapsed) && hasTextDiff && !lockfile && !context.counts.has(file.id) && (
+      {(collapsed || topicCollapsed) && !file.flag && !pictures && !lockfile && !context.counts.has(file.id) && (
         <FileCounts file={file} parser={context.parser} onParsed={context.onParsed} />
       )}
       {!collapsed && !topicCollapsed && (
         <div className="em-diff-body">
           {file.image && <DiffImages file={file} near={mounted} mode={imageMode} onModeChange={setImageMode} />}
-          {!pictures &&
-            (file.flag ? (
-              <p className="em-diff-summary">
-                {file.flag === "binary" ? "Not shown: binary file" : "Not shown: larger than 1 MiB"}
-              </p>
-            ) : lockfile && !expanded ? (
+          {!pictures && file.flag && (
+            <p className="em-diff-summary">
+              {file.hasNew ? "Before not shown" : file.hasOld ? "After not shown" : "Not shown"}:{" "}
+              {file.flag === "binary" ? "binary file" : "larger than 1 MiB"}
+            </p>
+          )}
+          {hasTextDiff &&
+            (lockfile && !expanded ? (
               <Summary text="Collapsed: lockfile" onExpand={() => setExpanded(true)} />
             ) : mounted ? (
               <FileBody

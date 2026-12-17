@@ -3,6 +3,7 @@ import {
   AGENT_NOTE_QUOTES_FEATURE,
   Capabilities,
   DIFF_IMAGES_FEATURE,
+  FLAGGED_TEXT_SIDE_FEATURE,
   NEWS_TARGETS_FEATURE,
   type PublishFile,
   PublishManifest,
@@ -63,6 +64,52 @@ test("legacy destinations receive text, docs and assets even when images share t
   const current = publishForDestination(request, blobs, [DIFF_IMAGES_FEATURE]);
   expect(current.request.files[0]?.image).toEqual(file.image);
   expect(current.blobs.has(only)).toBe(true);
+});
+
+test("destination support keeps flagged text blobs and fallback keeps only shared blobs", () => {
+  const oldText = "a".repeat(64);
+  const newText = "b".repeat(64);
+  const binary = "c".repeat(64);
+  const toBinary: PublishFile = {
+    path: "to-binary.dat",
+    role: "diff",
+    status: "modified",
+    oldPath: null,
+    flag: "binary",
+    oldBlob: oldText,
+    oldHash: null,
+    newBlob: null,
+    newHash: binary,
+  };
+  const toText = { ...toBinary, path: "to-text.dat", oldBlob: null, oldHash: binary, newBlob: newText, newHash: null };
+  const shared: PublishFile = {
+    path: "plan.md",
+    role: "doc",
+    oldPath: null,
+    flag: null,
+    oldBlob: null,
+    newBlob: oldText,
+  };
+  const request: PublishRequest = {
+    reviewKey: "a".repeat(64),
+    repo: null,
+    branch: null,
+    title: "Synthetic",
+    base: null,
+    head: null,
+    topics: [],
+    writeup: { overview: "", tldr: "", decisions: null, topics: {} },
+    files: [toBinary, toText, shared],
+  };
+  const blobs = new Map([oldText, newText].map((hash) => [hash, { size: 0, read: async () => Buffer.alloc(0) }]));
+  expect(publishForDestination(request, blobs, [FLAGGED_TEXT_SIDE_FEATURE])).toEqual({ request, blobs });
+  const legacy = publishForDestination(request, blobs, []);
+  expect(legacy.request.files).toEqual([
+    { ...toBinary, oldHash: oldText, oldBlob: null },
+    { ...toText, newBlob: null },
+    shared,
+  ]);
+  expect([...legacy.blobs.keys()]).toEqual([oldText]);
 });
 
 test("note quotes require destination support and retain the original request when supported", () => {

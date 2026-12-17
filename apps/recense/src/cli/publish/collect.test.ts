@@ -169,6 +169,58 @@ test.each(["large.dat", "large.png"])(
   },
 );
 
+test.each([
+  ["binary", "old"],
+  ["binary", "new"],
+  ["oversized", "old"],
+  ["oversized", "new"],
+] as const)("publish shows text opposite a %s %s side and matches the commit digest", async (flag, hidden) => {
+  const f = await repo();
+  try {
+    const path = "mixed.dat";
+    const text = Buffer.from("alpha\nbeta\n");
+    const hiddenBytes = flag === "binary" ? Buffer.from([1, 0, 2]) : Buffer.alloc(LIMITS.diffSideBytes + 1, 120);
+    const commit = async (bytes: Buffer) => {
+      await writeFile(join(f.root, path), bytes);
+      await f.run("add", path);
+      await f.run("commit", "-m", "synthetic edit");
+      return (await f.run("rev-parse", "HEAD")).stdout.trim();
+    };
+    const shown = hidden === "old" ? "new" : "old";
+    const base = await commit(hidden === "old" ? hiddenBytes : text);
+    const head = await commit(hidden === "new" ? hiddenBytes : text);
+    const { request, blobs } = await resolveImages(f, base, { head });
+    const [file] = request.files;
+    if (!file) throw new Error("Missing diff file");
+    expect(file).toMatchObject({
+      path,
+      flag,
+      [`${shown}Blob`]: digest(text),
+      [`${shown}Hash`]: null,
+      [`${hidden}Blob`]: null,
+      [`${hidden}Hash`]: digest(hiddenBytes),
+    });
+    expect([...blobs.keys()]).toEqual([digest(text)]);
+    expect(await blobs.get(digest(text))?.read()).toEqual(text);
+    const diff = await revisionDiff([
+      {
+        ...file,
+        status: file.status ?? null,
+        oldHash: file.oldHash ?? null,
+        newHash: file.newHash ?? null,
+        oldImageBlob: null,
+        newImageBlob: null,
+        oldImageFlag: null,
+        newImageFlag: null,
+      },
+    ]);
+    const lines = [`${path}\t${shown}\t${digest(text)}\n`, `${path}\t${hidden}\t${digest(hiddenBytes)}\n`];
+    expect(diff).toMatchObject({ hashDigest: digest(lines.sort().join("")), hashOnly: [{ path, side: hidden }] });
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("a committed image object is read once across paths, extensions and the SVG text view", async () => {
   const f = await repo();
   try {
@@ -522,9 +574,9 @@ test("committed flagged files hash their binary and oversized sides across statu
       oldHash: digest(moved),
       newHash: digest(moved),
     });
-    expect(file("to-text.dat")).toMatchObject({ flag: "binary", oldHash: digest(before), newHash: null });
-    expect(file("to-binary.dat")).toMatchObject({ flag: "binary", oldHash: digest("before"), newHash: digest(after) });
-    expect(blobs.size).toBe(0);
+    expect(file("to-text.dat")).toMatchObject({ flag: "binary", oldHash: digest(before), newBlob: digest("after") });
+    expect(file("to-binary.dat")).toMatchObject({ flag: "binary", oldBlob: digest("before"), newHash: digest(after) });
+    expect(blobs.size).toBe(2);
   } finally {
     await f.cleanup();
   }

@@ -132,10 +132,10 @@ test("oversized git sides stream within the hash budget without using the upload
   for (const path of ["over-cap.dat", "large.png", "copy.png"])
     expect(file(full, path)).toMatchObject({ flag: "oversized", newHash: overCapHash });
   expect(file(full, "large.txt")).toMatchObject({ flag: "oversized", newHash: digest(large) });
-  expect(file(full, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newHash: null });
-  for (const path of ["to-binary.dat", "mixed.png"])
-    expect(file(full, path)).toMatchObject({ flag: "binary", oldHash: digest(text), newHash: digest(binary) });
-  expect(full.blobs.size).toBe(0);
+  expect(file(full, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newBlob: digest(text) });
+  expect(file(full, "to-binary.dat")).toMatchObject({ flag: "binary", oldBlob: digest(text), newHash: digest(binary) });
+  expect(file(full, "mixed.png")).toMatchObject({ flag: "binary", oldHash: digest(text), newHash: digest(binary) });
+  expect([...full.blobs.keys()]).toEqual([digest(text)]);
   expect(reads).toEqual([5, 4, 5, 5, 4, 5, 4]);
   expect(streams).toEqual([1, 2, 3, 1]);
 
@@ -147,15 +147,21 @@ test("oversized git sides stream within the hash budget without using the upload
     const limited = await resolve(git);
     expect(file(limited, "large.txt")).toMatchObject({
       flag: "oversized",
-      oldHash: digest(text),
+      oldBlob: digest(text),
+      oldHash: null,
       newHash: digest(large),
     });
     for (const path of ["over-cap.dat", "over-budget.txt", "large.png", "copy.png"])
       expect(file(limited, path)).toMatchObject({ flag: "oversized", newHash: null });
-    expect(file(limited, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newHash: null });
-    expect(reads).toEqual([5, 4, 5, 4, 5, 4]);
+    expect(file(limited, "mixed.dat")).toMatchObject({
+      flag: "binary",
+      oldHash: digest(binary),
+      newBlob: digest(text),
+    });
+    // The exhausted hash budget still permits the text read for mixed.dat.
+    expect(reads).toEqual([5, 4, 5, 5, 4, 5, 4]);
     expect(streams).toEqual([2]);
-    expect(limited.blobs.size).toBe(0);
+    expect([...limited.blobs.keys()]).toEqual([digest(text)]);
   } finally {
     Object.assign(LIMITS, { revisionBytes: original });
   }

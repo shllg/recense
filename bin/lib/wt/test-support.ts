@@ -306,7 +306,7 @@ export function installFake(env: TestEnv, name: string, rules: FakeRule[]): void
 type FixtureSide = { path: string; side: "old" | "new" };
 
 /** Hash each side independently of the batch parser. Raster picture sides have image blobs even when the file is flagged. */
-export function fixtureReviewDiff(cwd: string, target: string, head: string) {
+export function fixtureReviewDiff(cwd: string, target: string, head: string, { legacy = false } = {}) {
   const base = gitIn(cwd, "merge-base", target, head);
   const raw = gitIn(
     cwd,
@@ -349,8 +349,9 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string) {
     }
     const raster = /[^/]\.(png|jpe?g|gif|webp|avif)$/i.test(path);
     for (const { side, hash, binaryOrLarge } of sides) {
-      const hashOnly = !raster && fileFlag !== null && (side === "old" || binaryOrLarge);
-      const plain = raster ? hash : (fileFlag ?? hash);
+      const hidden = !raster && fileFlag !== null && (binaryOrLarge || legacy);
+      const hashOnly = hidden && (side === "old" || binaryOrLarge);
+      const plain = hidden ? fileFlag : hash;
       plainLines.push(Buffer.from(`${path}\t${side}\t${plain}\n`));
       const value = hashOnly ? hash : plain;
       hashLines.push({

@@ -48,6 +48,27 @@ test.each(["oldHash", "newHash"])("%s is accepted only on flagged diff files", (
   }
 });
 
+test.each(["old", "new"] as const)("a flagged diff can show its %s side", (shown) => {
+  const hidden = shown === "old" ? "new" : "old";
+  const file = {
+    path: "mixed.dat",
+    oldPath: null,
+    role: "diff",
+    flag: "binary",
+    [`${shown}Blob`]: "b".repeat(64),
+    [`${hidden}Blob`]: null,
+    [`${hidden}Hash`]: "c".repeat(64),
+  };
+  const parse = (patch: object) => PublishRequest.safeParse({ ...request, files: [{ ...file, ...patch }] });
+  expect(parse({}).data?.files[0]).toMatchObject(file);
+  expect(parse({ [`${hidden}Blob`]: "c".repeat(64), [`${hidden}Hash`]: null }).error?.issues).toContainEqual(
+    expect.objectContaining({ message: "a flagged file hides at least one side" }),
+  );
+  expect(parse({ [`${shown}Hash`]: "b".repeat(64) }).error?.issues).toContainEqual(
+    expect.objectContaining({ message: "a side carries a blob or a hash, not both" }),
+  );
+});
+
 test("diff image sides follow the file status and each side's extension", () => {
   const old = { blob: "b".repeat(64) };
   const next = { flag: "oversized" };

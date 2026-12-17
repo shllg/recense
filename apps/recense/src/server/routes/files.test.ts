@@ -59,8 +59,8 @@ test("unknown, foreign, missing side/blob, flags, docs and assets are not_found"
   await error(await f.request(`/files/${randomUUID()}/new`, "GET"), 404, "not_found");
   for (const overrides of [
     {},
-    { flag: "binary" as const, newBlob: blob },
-    { flag: "oversized" as const, newBlob: blob },
+    { flag: "binary" as const },
+    { flag: "oversized" as const },
     { role: "doc" as const, newBlob: blob },
     { role: "asset" as const, newBlob: blob },
   ]) {
@@ -73,6 +73,17 @@ test("unknown, foreign, missing side/blob, flags, docs and assets are not_found"
   vi.spyOn(f.deps.blobs, "get").mockResolvedValue(null);
   await error(await f.request(`/files/${id}/new`, "GET"), 404, "not_found");
 });
+test.each(["old", "new"] as const)("a flagged diff serves its shown %s side", async (shown) => {
+  const hidden = shown === "old" ? "new" : "old";
+  const bytes = Buffer.from("alpha\nbeta\n");
+  const blob = await f.deps.blobs.put(f.ownerId, bytes, "text/plain");
+  const id = await seed({ flag: "binary", [`${shown}Blob`]: blob, [`${hidden}Hash`]: "b".repeat(64) });
+  const response = await f.request(`/files/${id}/${shown}`, "GET");
+  expect(response.status).toBe(200);
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  await error(await f.request(`/files/${id}/${hidden}`, "GET"), 404, "not_found");
+});
+
 test("side lookup uses two owner-filtered selects independent of revision size", async () => {
   const blob = await f.deps.blobs.put(f.ownerId, Buffer.from("synthetic"), "text/plain");
   const id = await seed({ newBlob: blob });

@@ -67,7 +67,7 @@ export async function computePlacements(
         texts.set(hash, Uint8Array.from(bytes).buffer);
       };
       const sides = async (file: typeof files.$inferSelect | undefined): Promise<SharedSides> => {
-        if ((target.kind !== "lines" && target.kind !== "source-lines") || file?.flag) return {};
+        if (target.kind !== "lines" && target.kind !== "source-lines") return {};
         const hash = target.kind === "lines" && target.side === "old" ? file?.oldBlob : file?.newBlob;
         if (!hash) return {};
         await read(hash);
