@@ -1830,12 +1830,14 @@ const roundNineteenExtraMutants: Record<string, [string, string][]> = {
 const roundNineteenMutantCache = new Map<string, ReturnType<typeof classifier>>();
 for (const { name, cases } of roundNineteen) {
   const assignments = roundNineteenCaseMutants[name];
+  assert.ok(assignments);
   assert.equal(assignments.length, cases.length, name);
   for (const [index, [command, expected, locations]] of cases.entries()) {
     const mutation = assignments[index];
     test(`R19 ${mutation === null ? 'control' : 'mutation'} ${name} ${index}`, () => {
       assert.equal(classify(command, locations), expected, command);
       if (mutation === null) return;
+      assert.ok(mutation !== undefined);
       let mutant = roundNineteenMutantCache.get(mutation);
       if (!mutant) {
         const disable = roundNineteenExtraMutants[mutation] ?? roundNineteen.find(group => group.name === mutation)?.disable;
@@ -2511,6 +2513,7 @@ for (const { name, cases, disable } of roundEighteen) {
   test(`R18 ${name}`, () => {
     for (const [command, expected, locations] of cases) assert.equal(classify(command, locations), currentExpected(command, expected), command);
     const mutant = classifier(mutate(hookSource, disable));
+    assert.ok(cases[0]);
     const [command, expected, locations] = cases[0];
     assert.notEqual(mutant(command, locations), expected, `removing ${name} must fail its witness`);
   });
@@ -2532,6 +2535,7 @@ test("R18 OP9 bound roots require actual bindings", () => {
       ["const configRoots = configBindingRoots(parsed, values, inherited?.locations);", "const configRoots = {};"],
     ]),
   );
+  assert.ok(cases[0]);
   assert.equal(mutant(cases[0][0]), undefined);
 });
 
@@ -2550,6 +2554,7 @@ test("OP9 findings is a HOME consumer like wt", () => {
       ['["git", "gh", "wt", "findings"].includes(command)', '["git", "gh", "wt"].includes(command)'],
     ]),
   );
+  assert.ok(cases[0]);
   assert.notEqual(mutant(cases[0][0]), "tamper");
 });
 
@@ -2610,6 +2615,7 @@ test("R18 CX5 stdin bodies have one identity", () => {
       ['inputIndex === inputs.length - 1 ? "stdin"', 'inputIndex === inputs.length - 1 ? "duplicate"'],
     ]),
   );
+  assert.ok(commands[1]);
   assert.equal(mutant(commands[1]), "tamper");
 });
 
@@ -2677,7 +2683,7 @@ test("R20 CX6 assignment scope timing", (t) => {
 
 test("R20 OP1 nested deep-path timing and charged work", (t) => {
   const measurements = [];
-  for (const [count, depth] of [[50, 100], [100, 100], [200, 120], [400, 200]]) {
+  for (const [count, depth] of [[50, 100], [100, 100], [200, 120], [400, 200]] as const) {
     const words = Array.from({ length: count }, (_, i) => `w${i}/${"q/".repeat(depth)}`).join(" ");
     const command = "cd a; cd b; cd c; for i in 1 2 3 4 5 6 7 8; do for j in 1 2 3 4 5 6 7 8; do touch " + words + "; done; done";
     const start = performance.now();
@@ -5644,6 +5650,14 @@ test("R14 14 reasons and complexity decisions in both contexts", () => {
 // R15 regression guard: synthetic reproduction literals, with findings frozen from both reviewed heads.
 // No reproduction module, inspected command or historical hook entry point is executed.
 type FrozenFinding = Finding | "none";
+
+function pinnedFinding(codes: Record<string, FrozenFinding>, pin: string | undefined, row: number) {
+  const key = pin?.[row];
+  assert.ok(key);
+  const finding = codes[key];
+  assert.ok(finding);
+  return finding;
+}
 type DifferentialCase = [
   command: string,
   d45: FrozenFinding,
@@ -6310,8 +6324,8 @@ function differentialTest(corpus: (typeof differentialCorpora)[number]): void {
     const lost: string[] = [];
     for (const [index, [command, d45, r14, exception, round16]] of corpus.cases.entries()) {
       const finding = classify(command, round16?.locations);
-      const head = codes[pins[0][index]];
-      const previous = codes[pins[1][index]];
+      const head = pinnedFinding(codes, pins[0], index);
+      const previous = pinnedFinding(codes, pins[1], index);
       counts.head += Number(head !== "none");
       counts.previous += Number(previous !== "none");
       // OP4 explicitly replaces the old read-only mention false positive.
@@ -7805,6 +7819,7 @@ const roundSixteen: { name: string; cases: RoundSixteenCase[]; disable: [string,
 for (const { name, cases, disable, witness = 0 } of roundSixteen) {
   test(`R16 ${name}`, () => {
     for (const [command, expected, locations] of cases) assert.equal(classify(command, locations), expected, command);
+    assert.ok(cases[witness]);
     const [command, expected, locations] = cases[witness];
     assert.notEqual(
       classifier(mutate(hookSource, disable))(command, locations),
@@ -8236,10 +8251,12 @@ const roundSixteenHistory: Record<string, [FrozenFinding, FrozenFinding, FrozenF
 };
 for (const { name, cases } of roundSixteen) {
   const history = roundSixteenHistory[name];
+  assert.ok(history);
   assert.equal(history.length, cases.length, name);
   differentialTest({
     name: `R16 ${name}`,
     cases: cases.map(([command, expected, locations], index): DifferentialCase => {
+      assert.ok(history[index]);
       const [d45, r14, r15, r15d] = history[index];
       const reason = `R16 ${name}`;
       return [
@@ -8996,6 +9013,7 @@ const roundSeventeen: typeof roundSixteen = [
 for (const { name, cases, disable, witness = 0 } of roundSeventeen) {
   test(`R17 ${name}`, () => {
     for (const [command, expected, locations] of cases) assert.equal(classify(command, locations), currentExpected(command, expected), command);
+    assert.ok(cases[witness]);
     const [command, expected, locations] = cases[witness];
     assert.notEqual(
       classifier(mutate(hookSource, disable))(command, locations),
@@ -9374,10 +9392,12 @@ const roundSeventeenHistory: Record<
 };
 for (const { name, cases } of roundSeventeen) {
   const history = roundSeventeenHistory[name];
+  assert.ok(history);
   assert.equal(history.length, cases.length, name);
   differentialTest({
     name: `R17 ${name}`,
     cases: cases.map(([command, expected, locations], index): DifferentialCase => {
+      assert.ok(history[index]);
       const [d45, r14, r15, r15d, r16] = history[index];
       const reason = `R17 ${name}`;
       return [
@@ -9420,14 +9440,14 @@ for (const group of [
     const changes: object[] = [];
     const counts = { cases: rows.length, cc01cdd: 0, d770761: 0, "80fe0bc": 0, now: 0 };
     for (const [i, [command, expected, locations]] of group.cases.entries()) {
-      const before = code[pins[0][i]];
+      const before = pinnedFinding(code, pins[0], i);
       const actual = classify(command, locations) ?? "none";
       const commissioned = group.name.startsWith("R19 ");
       assert.equal(actual, roundTwentyExpected(command, commissioned ? (expected ?? "none") : before), command);
       if (actual !== before) changes.push({ command, locations, before, after: actual, queueItem: group.name });
       counts.cc01cdd += Number(before !== "none");
-      counts.d770761 += Number(code[pins[1][i]] !== "none");
-      counts["80fe0bc"] += Number(code[pins[2][i]] !== "none");
+      counts.d770761 += Number(pinnedFinding(code, pins[1], i) !== "none");
+      counts["80fe0bc"] += Number(pinnedFinding(code, pins[2], i) !== "none");
       counts.now += Number(actual !== "none");
     }
     t.diagnostic(JSON.stringify({ group: group.name, ...counts, changes }));
@@ -12675,11 +12695,12 @@ test("R20 differential against 562287d 06fc8a8 cc01cdd d770761", (t) => {
     for (const [i, [command, , locations]] of group.cases.entries()) {
       const after = classify(command, locations) ?? "none";
       const key = JSON.stringify([command, locations]);
-      const round20 = roundTwentyChangedFindings[key] ?? code[pins[0][i]];
+      const round20: FrozenFinding = roundTwentyChangedFindings[key] ?? pinnedFinding(code, pins[0], i);
       assert.equal(after, roundTwentyOneSafe.has(command) ? "none" : round20, command);
       for (const [j, baseline] of baselines.entries()) {
-        const before = j === 0 ? round20 : code[pins[j - 1][i]];
+        const before = j === 0 ? round20 : pinnedFinding(code, pins[j - 1], i);
         const count = counts[j];
+        assert.ok(count);
         count.cases++; count.before += Number(before !== "none"); count.after += Number(after !== "none");
         count.changes += Number(before !== after);
         if (before !== "none" && after === "none") {
@@ -13429,13 +13450,15 @@ test("R21 differential and no lost-denial invariant against f11fa3b and 06fc8a8"
     for (const pin of pins.slice(0, -1)) assert.equal(pin.length, rows.length);
     for (const [row, [command, , locations]] of group.cases.entries()) {
       const after = classify(command, locations) ?? "none";
-      const base = code[pins[index === 0 ? 0 : 1][row]];
-      const head = index === 0
+      const base = pinnedFinding(code, pins[index === 0 ? 0 : 1], row);
+      const head: FrozenFinding = index === 0
         ? roundTwentyOneSafe.has(command) ? "none" : (roundTwentyChangedFindings[JSON.stringify([command, locations])] ?? base)
-        : code[pins[0][row]];
+        : pinnedFinding(code, pins[0], row);
       if (index === 0) assert.equal(after, head, `unchanged historical row: ${command}`);
-      for (const [j, before] of [head, base].entries()) {
+      const baselines: FrozenFinding[] = [head, base];
+      for (const [j, before] of baselines.entries()) {
         const count = counts[j];
+        assert.ok(count);
         count.rows++; count.before += Number(before !== "none"); count.after += Number(after !== "none");
         if (before !== after) {
           count.changes++;
@@ -13450,6 +13473,7 @@ test("R21 differential and no lost-denial invariant against f11fa3b and 06fc8a8"
     }
   }
   assert.equal(historical.reduce((sum, group) => sum + group.cases.length, 0), 1730);
+  assert.ok(counts[0]);
   assert.equal(counts[0].rows, 1888, "all historical and final-round rows remain");
   t.diagnostic(JSON.stringify({ roundTwentyOneDifferential: counts, changes }));
 });
@@ -13721,6 +13745,7 @@ function strictEventRunner(source: string) {
         assert.equal(program, "git");
         assert.equal(args[0], "-C");
         assert.equal(args[2], "rev-parse");
+        assert.ok(args[3]);
         assert.ok(["--show-toplevel", "--path-format=absolute"].includes(args[3]));
         return spawnSync(program, args, options);
       },

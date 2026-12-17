@@ -38,9 +38,10 @@ export function parseArgs(argv: string[]) {
   const options = { base: undefined as string | undefined, json: undefined as string | undefined };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
-    if (!["--base", "--json"].includes(flag) || !argv[i + 1] || argv[i + 1].startsWith("--"))
+    const value = argv[i + 1];
+    if ((flag !== "--base" && flag !== "--json") || !value || value.startsWith("--"))
       throw new Error(USAGE);
-    const value = argv[++i];
+    i++;
     if (flag === "--base") options.base = value;
     else options.json = resolve(value);
   }
@@ -49,7 +50,11 @@ export function parseArgs(argv: string[]) {
 
 const routes = (base: Record<string, number>, head: Record<string, number>) =>
   [...new Set([...Object.keys(head), ...Object.keys(base)])];
-const ownSize = (sizes: Record<string, number>, route: string) => Object.hasOwn(sizes, route) ? sizes[route] : null;
+function ownSize(sizes: Record<string, number>, route: string) {
+  if (!Object.hasOwn(sizes, route)) return null;
+  // An own entry in the size map holds a number, including zero.
+  return sizes[route]!;
+}
 
 export function compareBundles(base: BundleSizes, head: BundleSizes, thresholdBytes = THRESHOLD_BYTES) {
   const rows: BundleRow[] = routes(base.sizes, head.sizes).map((route) => {

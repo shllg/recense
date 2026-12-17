@@ -18,7 +18,10 @@ function tokens(source: string): string[] {
     /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+\/[a-z]*|[$\w]+|[^\s]/g,
   ) ?? []).filter((token) => !token.startsWith("//") && !token.startsWith("/*"));
 }
-const name = (token: string) => token.replace(/^["']|["']$/g, "");
+function name(token: string | undefined) {
+  assert.ok(token !== undefined);
+  return token.replace(/^["']|["']$/g, "");
+}
 
 function argumentsAt(parts: string[], opening: number): string[][] {
   const args: string[][] = [[]];
@@ -26,8 +29,12 @@ function argumentsAt(parts: string[], opening: number): string[][] {
   const close: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
   for (let i = opening + 1; i < parts.length; i++) {
     const token = parts[i];
-    if (Object.hasOwn(close, token)) stack.push(close[token]);
-    else if ([")", "]", "}"].includes(token)) {
+    assert.ok(token);
+    if (Object.hasOwn(close, token)) {
+      const closing = close[token];
+      assert.ok(closing);
+      stack.push(closing);
+    } else if ([")", "]", "}"].includes(token)) {
       assert.equal(token, stack.pop(), "unbalanced polling call; update the guard for this syntax");
       if (!stack.length) return args;
     }
@@ -44,15 +51,15 @@ function afterTypeArguments(parts: string[], index: number): number {
   for (let i = index; i < parts.length && i < index + 200; i++) {
     if (parts[i] === "<") depth++;
     else if (parts[i] === ">" && parts[i - 1] !== "=" && --depth === 0) return i + 1;
-    else if ([";", ")"].includes(parts[i]) && depth === 1) break;
+    else if ((parts[i] === ";" || parts[i] === ")") && depth === 1) break;
   }
   return index;
 }
 
 // Vitest runs one current test and Testing Library has one global config, so polling deadlines need serial tests.
 function checkSerial(path: string, parts: string[]): void {
-  for (let i = 0; i < parts.length; i++) {
-    if (name(parts[i]) !== "concurrent") continue;
+  for (const [i, token] of parts.entries()) {
+    if (name(token) !== "concurrent") continue;
     const where = `${path}: concurrent tests break the polling deadlines; run tests serially`;
     assert(parts[i - 1] !== ".", where);
     const inSequence = parts[i - 1] === "{" && parts[i - 2] === ":" && name(parts[i - 3]) === "sequence";
@@ -63,12 +70,12 @@ function checkSerial(path: string, parts: string[]): void {
 function check(path: string, source: string): void {
   const parts = tokens(source);
   checkSerial(path, parts);
-  const aliases = new Map<string, string>();
-  for (let i = 0; i < parts.length; i++) {
-    if (parts[i + 1] === "as") aliases.set(parts[i + 2], parts[i]);
+  const aliases = new Map<string | undefined, string>();
+  for (const [i, token] of parts.entries()) {
+    if (parts[i + 1] === "as") aliases.set(parts[i + 2], token);
   }
-  for (let i = 0; i < parts.length; i++) {
-    const identifier = aliases.get(name(parts[i])) ?? name(parts[i]);
+  for (const [i, token] of parts.entries()) {
+    const identifier = aliases.get(name(token)) ?? name(token);
     if (identifier === "asyncUtilTimeout") {
       assert.equal(path, webSetup, `${path}: only the web setup may configure asyncUtilTimeout`);
     }
@@ -78,7 +85,7 @@ function check(path: string, source: string): void {
     const owner = aliases.get(receiver) ?? receiver;
     // vi.waitFor, vi.waitUntil and expect.poll default to 1000 ms; only the helper may call them.
     const raw =
-      (["waitFor", "waitUntil"].includes(identifier) && ["vi", "vitest"].includes(owner)) ||
+      (["waitFor", "waitUntil"].includes(identifier) && (owner === "vi" || owner === "vitest")) ||
       (identifier === "poll" && owner === "expect");
     if (raw) {
       assert(rawWaitAllowed.has(path), `${path}: use an event or pollUntil instead of ${owner}.${identifier}`);
@@ -89,7 +96,7 @@ function check(path: string, source: string): void {
     if (parts[opening] !== "(") continue;
     const args = argumentsAt(parts, opening);
     // Standalone findBy queries take a container before the usual three arguments.
-    const options = args[identifier === "waitFor" ? 1 : args.length >= 4 && args[3].length ? 3 : 2];
+    const options = args[identifier === "waitFor" ? 1 : args.length >= 4 && args[3]?.length ? 3 : 2];
     if (!options?.length || options.join("") === "undefined") continue;
     assert(options[0] === "{" && options.at(-1) === "}", `${path}: polling options must be a literal object`);
     assert(!options.includes("["), `${path}: computed polling option keys are not allowed`);
@@ -150,7 +157,7 @@ test("the guard rejects multiline waits, aliases and hidden options", () => {
     "export default { test: { sequence: { concurrent: true } } };",
     "export default { test: { concurrent: true } };",
     "test('a', { concurrent: true }, async () => {});",
-  ]) assert.throws(() => check("apps/web/src/synthetic.test.tsx", source), undefined, source);
+  ]) assert.throws(() => check("apps/web/src/synthetic.test.tsx", source), source);
   assert.throws(() => check("apps/web/src/synthetic.test.tsx", "waitFor(() => ready(), { interval: 1 }"));
 });
 

@@ -25,6 +25,7 @@ test("static closure deduplicates shared chunks and excludes dynamic imports and
     css: { file: "style.css" },
   };
   const sizes = measureBundles(dist, manifest, { inbox: { roots: ["entry", "app"], gzipBytes: expected } });
+  assert.ok(sizes[0]);
   assert.equal(sizes[0].gzipBytes, expected);
   assert.match(checkBundles(sizes, { inbox: expected }), new RegExp(`inbox ${expected}/${expected}`));
   const over = measureBundles(dist, manifest, { inbox: { roots: ["entry", "app"], gzipBytes: expected - 1 } });
@@ -50,11 +51,13 @@ test("worker assets of imported chunks count once and their growth fails the rou
   const expected = Object.values(files).reduce((sum, content) => sum + gzipSync(content, { level: 9 }).length, 0);
   const budgets = { review: { roots: ["entry"], gzipBytes: expected } };
   const sizes = measureBundles(dist, manifest, budgets);
+  assert.ok(sizes[0]);
   assert.deepEqual(sizes[0].files, Object.keys(files).sort());
   assert.equal(sizes[0].gzipBytes, expected);
   assert.doesNotThrow(() => checkBundles(sizes, { review: expected }));
   writeFileSync(join(dist, "worker.js"), Array.from({ length: 1000 }, (_, i) => `postMessage("synthetic-${i}");`).join("\n"));
   const grown = measureBundles(dist, manifest, budgets);
+  assert.ok(grown[0]);
   assert(grown[0].gzipBytes > expected);
   assert.throws(
     () => checkBundles(grown, { review: expected }),
@@ -80,6 +83,7 @@ test("index roots count classic scripts, deduplicate files and exclude module an
     inbox: { roots: ["index.html"], gzipBytes: 1000 },
     entry: { roots: ["entry"], gzipBytes: 1000 },
   });
+  assert.ok(sizes[0] && sizes[1]);
   assert.deepEqual(sizes[0].files, ["entry.js", "theme-boot.js"]);
   assert.equal(sizes[0].gzipBytes, gzipSync(entry, { level: 9 }).length + gzipSync(boot, { level: 9 }).length);
   assert.deepEqual(sizes[1].files, ["entry.js"]);
@@ -101,6 +105,7 @@ test("commented-out scripts neither count nor require their files to exist", (t)
   const [size] = measureBundles(dist, { "index.html": { file: "entry.js" } }, {
     inbox: { roots: ["index.html"], gzipBytes: 1000 },
   });
+  assert.ok(size);
   assert.deepEqual(size.files, ["entry.js", "theme-boot.js"]);
   assert.equal(size.gzipBytes, gzipSync(entry, { level: 9 }).length + gzipSync(boot, { level: 9 }).length);
 });
@@ -126,6 +131,7 @@ test("all classic JavaScript MIME types count, ignoring case and parameters", (t
   const [size] = measureBundles(dist, { "index.html": { file: "entry.js" } }, {
     inbox: { roots: ["index.html"], gzipBytes: 10000 },
   });
+  assert.ok(size);
   assert.deepEqual(size.files, Object.keys(files).sort());
   assert.equal(size.gzipBytes, Object.values(files).reduce((sum, file) => sum + gzipSync(file, { level: 9 }).length, 0));
 });
@@ -302,7 +308,7 @@ for (const [description, contents] of [
   ["contains a short hex string", "abcd\n"],
   ["is a dangling symref", "ref: refs/remotes/origin/missing\n"],
   ["points to a missing object", `${"1".repeat(40)}\n`],
-]) {
+] as const) {
   test(`mainBudgets reports an origin/main ref that ${description}`, (t) => {
     const { root, commitBudget } = gitRepo(t);
     commitBudget('{"entry":{"gzipBytes":1000}}');

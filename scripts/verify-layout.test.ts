@@ -39,6 +39,7 @@ function block(source: string, key: string, indent = 0): string {
   const pattern = new RegExp(`^ {${indent}}${key}:\\n([\\s\\S]*?)(?=^ {0,${indent}}\\S|(?![\\s\\S]))`, "gm");
   const matches = [...source.matchAll(pattern)];
   assert.equal(matches.length, 1, `expected one ${key} block at indent ${indent}`);
+  assert.ok(matches[0]?.[1] !== undefined);
   return matches[0][1].trimEnd();
 }
 
@@ -49,7 +50,9 @@ function keys(source: string, indent: number): string[] {
     .map((line) => {
       const match = /^(?:"([^"]+)"|'([^']+)'|([\w-]+)):/.exec(line.slice(indent));
       assert(match, `expected a mapping key: ${line}`);
-      return match[1] ?? match[2] ?? match[3];
+      const name = match[1] ?? match[2] ?? match[3];
+      assert.ok(name);
+      return name;
     });
   assert.equal(new Set(names).size, names.length, `duplicate keys at indent ${indent}`);
   return names;
@@ -62,7 +65,10 @@ function allowKeys(actual: string[], required: string[], optional: string[] = []
 function jobs(source: string): Map<string, string> {
   const pattern = /^  ([\w-]+):\n([\s\S]*?)(?=^  [\w-]+:\n|(?![\s\S]))/gm;
   const entries = [...block(source, "jobs").matchAll(pattern)].map(
-    (match): [string, string] => [match[1], match[2]],
+    ([, name, body]): [string, string] => {
+      assert.ok(name && body !== undefined);
+      return [name, body];
+    },
   );
   assert(entries.length > 0, "expected jobs");
   assert.equal(new Set(entries.map(([name]) => name)).size, entries.length, "duplicate job names");
@@ -79,15 +85,20 @@ function runScripts(source: string): string[] {
   const lines = source.split("\n");
   const commands: string[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const match = /^(\s*)(?:- )?run:\s*(.*)$/.exec(lines[i]);
+    const line = lines[i];
+    assert.ok(line !== undefined);
+    const match = /^(\s*)(?:- )?run:\s*(.*)$/.exec(line);
     if (!match) continue;
+    assert.ok(match[1] !== undefined && match[2] !== undefined);
     const parts = [match[2]];
-    const indent = match[1].length + (lines[i].trimStart().startsWith("- ") ? 2 : 0);
+    const indent = match[1].length + (line.trimStart().startsWith("- ") ? 2 : 0);
     for (let j = i + 1; j < lines.length; j++) {
-      if (!lines[j].trim()) continue;
-      const nested = /^\s*/.exec(lines[j])?.[0].length ?? 0;
+      const nestedLine = lines[j];
+      assert.ok(nestedLine !== undefined);
+      if (!nestedLine.trim()) continue;
+      const nested = /^\s*/.exec(nestedLine)?.[0].length ?? 0;
       if (nested <= indent) break;
-      parts.push(lines[j].trim());
+      parts.push(nestedLine.trim());
     }
     commands.push(parts.join("\n"));
   }
@@ -97,11 +108,13 @@ function runScripts(source: string): string[] {
 function matrix(body: string, name: string): number[] {
   const matches = [...body.matchAll(new RegExp(`^        ${name}: \\[(\\d+(?:, \\d+)*)\\]$`, "gm"))];
   assert.equal(matches.length, 1, `expected one ${name} matrix`);
+  assert.ok(matches[0]?.[1]);
   return matches[0][1].split(", ").map(Number);
 }
 
 const verify = workflow("verify");
 const verifyJobs = jobs(verify);
+assert.ok(scripts.verify);
 const calls = scripts.verify.split(" && ");
 const chained = calls.map((call) => call.replace(/^pnpm /, ""));
 
@@ -138,11 +151,14 @@ test("bench is opt-in and stays outside verification and every CI job", () => {
   function outsideBench(command: string): void {
     assert.doesNotMatch(command, /\bbench\b|RECENSE_BENCH/);
     for (const [, name] of command.matchAll(/\bpnpm\s+(?:run\s+)?([\w:-]+)/g)) {
-      if (!scripts[name] || visited.has(name)) continue;
+      assert.ok(name);
+      const nested = scripts[name];
+      if (!nested || visited.has(name)) continue;
       visited.add(name);
-      outsideBench(scripts[name]);
+      outsideBench(nested);
     }
   }
+  assert.ok(scripts.verify);
   outsideBench(scripts.verify);
   for (const file of readdirSync(new URL("../.github/workflows/", import.meta.url))) {
     if (!/\.ya?ml$/.test(file)) continue;
@@ -184,9 +200,11 @@ function checkVitestConfig(source: string): void {
     /^      \.\.\.\(process\.env\.RECENSE_BENCH === "1"\n        \? \[\n([\s\S]*?)^          \]\n        : \[\]\),$/m,
   );
   assert(bench, "the bench project must exist only in the RECENSE_BENCH opt-in branch");
+  assert.ok(bench[1]);
   assert.match(bench[1], /^                name: "bench",$/m);
   const benchTest = bench[1].match(/^              test: \{\n([\s\S]*?)^              \},$/m);
   assert(benchTest, "expected the bench test block");
+  assert.ok(benchTest[1]);
   assert.equal([...benchTest[1].matchAll(/^                execArgv,$/gm)].length, 1, "bench must set execArgv");
   const remaining = source
     .replace(parallelism, "")
@@ -214,6 +232,7 @@ function checkVitestConfig(source: string): void {
   assert.equal(source.split(exclude).length - 1, 2);
   assert.equal([...source.matchAll(/\bexclude\s*:/g)].length, 2, "no overriding excludes");
   for (const [index, project] of projects.entries()) {
+    assert.ok(project[1]);
     assert.match(project[1], index === 0 ? /^          name: root,$/m : /^          name: "apps\/web",$/m);
     assert.equal([...project[1].matchAll(/^          execArgv,$/gm)].length, 1, "each ordinary project must set execArgv");
     assert.equal(project[1].split(exclude).length - 1, 1, "each ordinary project must exclude benches");
@@ -223,6 +242,7 @@ function checkVitestConfig(source: string): void {
   assert.equal([...source.matchAll(/\bprojects\s*:/g)].length, 1, "one projects array only");
   const projectArray = source.match(/^    projects: \[\n([\s\S]*?)^    \],$/m);
   assert(projectArray, "expected the explicit projects array");
+  assert.ok(projects[0] && projects[1]);
   assert.equal(
     projectArray[1],
     [
@@ -391,12 +411,13 @@ test("verification commands receive their required variables on the run step its
   for (const [name, variable, expression] of [
     ["static", "SYNC_BASE", "inputs.sync-base"],
     ["test", "SHARD", "matrix.shard"],
-  ]) {
+  ] as const) {
     const body = verifyJobs.get(name);
     assert(body, `missing ${name} job`);
     const args = name === "test" ? ` --shard="$SHARD/${matrix(body, "shard").length}"` : "";
     const matches = steps(body).filter((step) => runScripts(step)[0] === `pnpm verify:${name}${args}`);
     assert.equal(matches.length, 1, `expected one verify:${name} step`);
+    assert.ok(matches[0]);
     assert.equal(block(matches[0], "env", 8), `          ${variable}: \${{ ${expression} }}`);
   }
 });
@@ -436,10 +457,14 @@ test("the shared workflow is callable only, with read-only contents and no secre
 test("every job uses pinned setup actions without checkout credentials or package-manager caching", () => {
   const actions = [...verify.matchAll(/^\s*(?:- )?uses: (.+)$/gm)];
   assert.equal(actions.length, verifyJobs.size * 3);
-  for (const [, action] of actions) assert.match(action, /^[\w/-]+@[0-9a-f]{40} # v[\d.]+$/);
+  for (const [, action] of actions) {
+    assert.ok(action);
+    assert.match(action, /^[\w/-]+@[0-9a-f]{40} # v[\d.]+$/);
+  }
   for (const [name, body] of verifyJobs) {
     const jobSteps = steps(body);
     assert.equal(jobSteps.length, 5, name);
+    assert.ok(jobSteps[0] && jobSteps[1] && jobSteps[2]);
     assert.match(jobSteps[0], /^        uses: actions\/checkout@/m);
     allowKeys(keys(block(jobSteps[0], "with", 8), 10), ["ref", "fetch-depth", "fetch-tags", "persist-credentials"]);
     assert.match(jobSteps[0], /^          ref: \$\{\{ inputs.ref \}\}$/m);

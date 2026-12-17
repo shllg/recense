@@ -197,11 +197,13 @@ test("a later run removes killed and interrupted caches while preserving a runni
       for await (const path of createInterface({ input: child.stdout })) return path;
       throw new Error("child exited before reporting its compile cache");
     }));
+    assert.ok(killed && interrupted && running);
     assert(killed.child.kill("SIGKILL"));
     assert(interrupted.child.kill("SIGINT"));
     assert.deepEqual(await killed.exited, [null, "SIGKILL"]);
     assert.deepEqual(await interrupted.exited, [null, "SIGINT"]);
     const [killedCache, interruptedCache, runningCache] = paths;
+    assert.ok(killedCache && interruptedCache && runningCache);
     assert(existsSync(killedCache));
     assert(existsSync(interruptedCache));
     withCompileCache(() => {

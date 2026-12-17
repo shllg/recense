@@ -156,8 +156,9 @@ export async function installLocal(args: string[], options: InstallOptions = {})
     step = "read package";
     const version = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version;
     const tarballs = readdirSync(pack).filter((name) => name.endsWith(".tgz"));
-    if (tarballs.length !== 1 || typeof version !== "string") throw new Error("Invalid packed package");
-    const tarball = join(pack, tarballs[0]);
+    const [packed] = tarballs;
+    if (tarballs.length !== 1 || !packed || typeof version !== "string") throw new Error("Invalid packed package");
+    const tarball = join(pack, packed);
 
     let folder: string;
     const mise = findExecutable("mise", env, root);

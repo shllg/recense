@@ -538,6 +538,7 @@ test("the second screenshot revision links to the rendered plan and the pin-limi
   const docLines = news.filter((line) => line.doc);
   assert.equal(docLines.length, 1);
   const [line] = docLines;
+  assert.ok(line);
   assert.equal(line.doc, "docs/plans/review-pins.md");
   assert.equal(line.topic, "inbox");
   assert(line.quote);
@@ -546,6 +547,7 @@ test("the second screenshot revision links to the rendered plan and the pin-limi
 
   const threadLines = news.filter((item) => item.thread);
   assert.equal(threadLines.length, 1);
+  assert.ok(threadLines[0]);
   assert.equal(threadLines[0].thread, limitsThreadId);
   assert.equal(threadLines[0].topic, "inbox");
 });
@@ -1320,7 +1322,7 @@ test("continuing an allowed request that lost its interception id is harmless", 
   assert.equal(fake.browser.vanishedRequests, 0);
   assert.equal(Reflect.set(fake.browser, "vanishedRequests", 10), false, "the public count is read-only");
   for (message of ["Invalid InterceptionId.", "Invalid InterceptionId"]) {
-    const before = fake.browser.vanishedRequests;
+    const before: number = fake.browser.vanishedRequests;
     fake.emit("Fetch.requestPaused", { requestId: "cancelled", resourceType: "Script", request: { url: `${origin}/assets/app.js?synthetic=query#fragment` } }, "page");
     await fake.yieldOnce();
     assert.equal(fake.sent.at(-1)?.method, "Fetch.continueRequest");
@@ -1393,6 +1395,7 @@ test("request diagnostics are read-only and capped at 50 while per-kind totals k
   })));
   assert.equal(Reflect.set(fake.browser, "vanishedRequestEvents", []), false);
   assert.equal(Reflect.set(events, "0", {}), false);
+  assert.ok(events[0]);
   assert.equal(Reflect.set(events[0], "path", "/changed"), false);
   assert.equal(Reflect.set(fake.browser.vanishedRequestsByKind, "gone", 100), false);
 });
@@ -1633,7 +1636,7 @@ test("paused dedicated workers and other sealed targets that detach before resum
   assert.equal(fake.browser.vanishedTargets, 0);
   assert.equal(Reflect.set(fake.browser, "vanishedTargets", 10), false, "the count is read-only");
   for (const type of ["worker", "service_worker", "iframe"]) {
-    const before = fake.browser.vanishedTargets;
+    const before: number = fake.browser.vanishedTargets;
     fake.emit("Target.attachedToTarget", {
       sessionId: type, targetInfo: { targetId: `${type}-target`, type, url: `${origin}/` }, waitingForDebugger: true,
     });

@@ -717,7 +717,7 @@ export function demoCommand(args: string[]) {
   if (command === "start" && options.size === flags.length &&
       flags.every((flag) => flag === "--agent-tags" || flag === "--pdfs"))
     return { command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs") };
-  if (args.length === 1 && ["rebuild", "pair", "stop"].includes(command))
+  if (args.length === 1 && (command === "rebuild" || command === "pair" || command === "stop"))
     return { command, agentTags: false, pdfs: false };
   throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] | rebuild | pair | stop>");
 }

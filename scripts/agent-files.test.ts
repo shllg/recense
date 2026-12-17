@@ -24,6 +24,7 @@ function frontmatter(text: string) {
     const field = /^([\w-]+):\s*(.*)$/.exec(line);
     if (field) {
       key = field[1];
+      assert.ok(key && field[2] !== undefined);
       assert(!fields.has(key), `duplicate frontmatter field ${key}`);
       const value = field[2].trim();
       if (key === "mcpServers") {
@@ -36,6 +37,7 @@ function frontmatter(text: string) {
     if (key === "mcpServers" && servers) {
       const entry = /^  - ([\w-]+):$/.exec(line);
       if (entry) {
+        assert.ok(entry[1]);
         assert(!Object.hasOwn(servers, entry[1]), "duplicate inline server");
         server = {};
         servers[entry[1]] = server;
@@ -43,13 +45,14 @@ function frontmatter(text: string) {
         const property = /^      ([\w-]+): (.+)$/.exec(line);
         assert(property && server, `unexpected inline server field: ${line}`);
         const [, name, value] = property;
+        assert.ok(name && value);
         assert(!Object.hasOwn(server, name), "duplicate inline server field");
         server[name] = name === "args" ? JSON.parse(value) : unquote(value);
       }
       continue;
     }
     const item = /^\s+-\s+(.+?)\s*$/.exec(line);
-    if (item && key) fields.get(key)?.push(unquote(item[1]));
+    if (item?.[1] && key) fields.get(key)?.push(unquote(item[1]));
   }
   return { fields, servers };
 }
@@ -282,7 +285,7 @@ test("the finisher records into .wt/ui and the worker converts after the finish 
       "with their captions for that head"],
     ["e-merge-local", "publish the next revision with `head` at the new commit and the current " +
       "recordings with their captions"],
-  ]) {
+  ] as const) {
     const instructions = skill(name);
     assert.ok(instructions.includes(handoff), name);
     assert.ok(instructions.includes("The caption is data;"), name);

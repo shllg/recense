@@ -162,7 +162,7 @@ for (const [subject, body, expected] of [
   ["refactor(core)!: change shape", "", "0.2.0"],
   ["fix: change behavior", "BREAKING CHANGE: new behavior", "0.2.0"],
   ["Change behavior", "BREAKING CHANGE: new behavior", "0.2.0"],
-]) {
+] as const) {
   test(`${subject} selects ${expected}`, async (t) => {
     const root = fixture(t);
     commit(root, subject, undefined, body);
@@ -372,7 +372,7 @@ for (const [style, original, expected] of [
     '{"name":"e\\\"mend","other":true}',
     '{"name":"e\\\"mend","version": "0.3.0","other":true}',
   ],
-]) {
+] as const) {
   test(`manifest stamping preserves ${style}`, () => {
     assert.equal(versionedManifestText(original, PLUGIN_MANIFEST, "0.3.0"), expected);
   });
@@ -410,6 +410,7 @@ test("manifest stamping reads the given commit and leaves a different HEAD and d
   const out = join(root, "output/manifests");
   stampPluginManifests(root, source, "0.3.0", out);
   for (const [i, file] of [PLUGIN_MANIFEST, MARKETPLACE_MANIFEST].entries()) {
+    assert.ok(originals[i]);
     assert.equal(readFileSync(join(root, file), "utf8"), '{"name":"dirty"}\n');
     assert.deepEqual(JSON.parse(readFileSync(join(out, basename(file)), "utf8")), {
       ...JSON.parse(originals[i]),
@@ -822,7 +823,7 @@ for (const status of [200, 404, 302, 403, 429, 503]) {
     const { root, sha } = pendingRelease(t);
     if (status !== 404) git(root, "update-ref", "refs/remotes/origin/release", sha);
     const asked: string[] = [];
-    const query = t.mock.method(globalThis, "fetch", async (url, options) => {
+    const query = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
       asked.push(url);
       assert.equal(options.redirect, "manual");
       assert(options.signal instanceof AbortSignal);
@@ -984,7 +985,9 @@ for (const mode of ["new", "resume"] as const) {
     const released = git(root, "rev-parse", "refs/remotes/origin/release").trim();
     const original = childProcess.spawnSync;
     const calls: string[][] = [];
-    const spawn = t.mock.method(childProcess, "spawnSync", (program, args, options) => {
+    const spawn = t.mock.method(childProcess, "spawnSync", (
+      program: string, args: string[], options: childProcess.SpawnSyncOptions,
+    ) => {
       calls.push(args);
       if (calls.length === 2) return { status: 128 };
       return original(program, args, options);

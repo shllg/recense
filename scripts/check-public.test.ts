@@ -31,6 +31,10 @@ import {
   ScanBudget,
 } from "./check-public.ts";
 
+// The scanner calls the string and byte-array overloads of Buffer.from.
+type ScanBufferFrom = (value: string | ArrayLike<number>, encoding?: BufferEncoding) => Buffer;
+const scanBuffer: { from: ScanBufferFrom } = Buffer;
+
 const script = fileURLToPath(new URL("./check-public.ts", import.meta.url));
 const root = mkdtempSync(path.join(tmpdir(), "public-check-"));
 writeFileSync(path.join(root, ".gitconfig"), "[user]\nname = Fixture\nemail = fixture@example.com\n[commit]\ngpgsign = false\n");
@@ -2433,7 +2437,7 @@ test("G7: escaped base64 symbols count as single key-body characters", () => {
 });
 
 function fontFixture(kind: "woff" | "woff2", body: Buffer, tag = "cmap"): Buffer {
-  let compressed = kind === "woff" ? deflateSync(body) : brotliCompressSync(body);
+  let compressed: Buffer = kind === "woff" ? deflateSync(body) : brotliCompressSync(body);
   if (kind === "woff" && compressed.length >= body.length) compressed = body;
   const header = Buffer.alloc(kind === "woff" ? 64 : 49);
   header.write(kind === "woff" ? "wOFF" : "wOF2");
@@ -2458,7 +2462,9 @@ function fontFixture(kind: "woff" | "woff2", body: Buffer, tag = "cmap"): Buffer
 }
 
 test("G8: binary assets scan printable secrets and decompressed font tables", () => {
-  for (const [extension, magic] of [["png", ""], ["woff", "wOFF"], ["woff2", "wOF2"], ["ttf", "true"], ["otf", "OTTO"]]) {
+  for (const [extension, magic] of [
+    ["png", ""], ["woff", "wOFF"], ["woff2", "wOF2"], ["ttf", "true"], ["otf", "OTTO"],
+  ] as const) {
     const bytes = extension === "png" ? png(pngChunk("ruNs", Buffer.from(secret))) : Buffer.concat([Buffer.from(`${magic}\0`), Buffer.from(secret)]);
     assert.ok(checkBuffer(bytes, `asset.${extension}`, empty, false).some((hit) => hit.includes("secret shape")), extension);
   }
@@ -2611,7 +2617,7 @@ test("R2.7: LAN rules require host context or a distinctive host label", () => {
     assert.deepEqual(check(value), []);
   const name = ["fixture", "local"].join(".");
   for (const value of [`https://${name}/`, `ssh://${name}`, `user@${name}`, `${name}:3636`, `Host: ${name}`, `HostName${" ".repeat(128)}${name}`, `"${name}"`, `'${name}'`, ...["Host", "HostName", "ssh", "ping", "curl"].map((word) => `${word} ${name}`), ["fixture-host", "local"].join("."), ["nas2", "lan"].join(".")])
-    assert.ok(check(value).some((hit) => hit.includes("LAN host name")), value.split(":")[0]);
+    assert.ok(check(value).some((hit) => hit.includes("LAN host name")), value.split(":", 1).join(""));
   for (const value of [`"${name} is a property"`, `ghost ${name}`, `scheme://${["example", "local"].join(".")}/`])
     assert.deepEqual(check(value), []);
 });
@@ -3178,7 +3184,7 @@ test("R7.6: empty font name records consume a fixed budget per visit", () => {
 });
 
 test("R7.7/R8.4/R12.1/R13.1: long malformed base64 is refused while headers and valid bodies keep checks", (t) => {
-  const from = t.mock.method(Buffer, "from");
+  const from = t.mock.method(scanBuffer, "from");
   const allocate = t.mock.method(Buffer, "allocUnsafe");
   assert.deepEqual(check(String.raw`const re = /^data:text\/plain;base64,(.+)$/;`), []);
   for (const payload of ["A".repeat(17), `${"A".repeat(16)}===`])
@@ -3342,7 +3348,7 @@ for (const [kind, unit, count] of [
     if (/^[\n<>]$/.test(needle)) charge((from ?? this.length) - Math.max(0, found));
     return found;
   });
-  const decodes = kind !== "malformed" ? t.mock.method(Buffer, "from") : undefined;
+  const decodes = kind !== "malformed" ? t.mock.method(scanBuffer, "from") : undefined;
   try {
     assert.deepEqual(checkText(text, "fixture", empty, { budget }), []);
     assert.ok(budget.inlineTerminatorWork >= text.length);
@@ -3401,7 +3407,9 @@ test("round 13.1: documented data URL headers and placeholders are quiet in Mark
 test("round 13.1: documented prefixes still expose decoded private terms, home paths and secrets", () => {
   const terms: PrivateTerms = { terms: [{ value: "acmecorp", line: 1 }], allowed: [], notes: [] };
   const key = ["AK", "IA", "A".repeat(16)].join("");
-  for (const [value, label] of [[home("fixture-person"), "home path"], ["acmecorp", "private term"], [key, "secret shape"]]) {
+  for (const [value, label] of [
+    [home("fixture-person"), "home path"], ["acmecorp", "private term"], [key, "secret shape"],
+  ] as const) {
     // A truncated text chunk retains content checks without exempting malformed image structure.
     const body = Buffer.concat([png().subarray(0, 33), pngChunk("tEXt", Buffer.from(`Comment\0 ${value}`)).subarray(0, -2)]).toString("base64");
     assert.ok(body.length < 128);
@@ -3434,7 +3442,7 @@ test("round 14.1: a malformed PNG before prose is refused while a short header s
 
 for (const [name, body, refusal] of [
   ["PNG", round14PngBody, "invalid PNG"], ["unknown binary", round14Body, "binary file of unknown type"],
-]) test(`round 14.1: wrapping a complete ${name} does not suppress its refusal`, () => {
+] as const) test(`round 14.1: wrapping a complete ${name} does not suppress its refusal`, () => {
   for (const whitespace of ["\n ", "%0A%20"]) {
     const wrapped = body.slice(0, 40) + whitespace + body.slice(40);
     assert.ok(checkText(`<img src="data:image/png;base64,${wrapped}">`, "f.md", empty)
@@ -3467,7 +3475,7 @@ test("round 14.1: the short-body cutoff counts normalized data characters", () =
   }
 });
 
-for (const [name, value] of [["two", "acmecor"], ["three", "acmecorp"]])
+for (const [name, value] of [["two", "acmecor"], ["three", "acmecorp"]] as const)
   test(`round 14.2: a header prefix includes its final ${name}-character group`, () => {
     const terms: PrivateTerms = { terms: [{ value, line: 1 }], allowed: [], notes: [] };
     const body = Buffer.from(value).toString("base64").replace(/=+$/, "");
@@ -3609,7 +3617,7 @@ const round16Png = png(pngChunk("zTXt", Buffer.concat([Buffer.from("Comment\0\0"
 const round16Truncated = png(pngChunk("tEXt", Buffer.from(`Comment\0${"public".repeat(100)}`))).toString("base64").slice(0, 112);
 for (const kind of ["prose", "Markdown", "CSS", "YAML", "JS", "Python", "comma", "backslash"])
   test(`round 16.0: ${kind} wrapped PNG bodies retain compressed private-term hits`, () => {
-    for (const [body, label] of [[round16Png, "private term"], [round16Truncated, "quiet"]])
+    for (const [body, label] of [[round16Png, "private term"], [round16Truncated, "quiet"]] as const)
       for (const width of [76, 15]) {
         const chunks = [body.slice(0, width), ...body.slice(width).match(/.{1,76}/g) ?? []];
         const plain = chunks.join("\n");
@@ -3729,7 +3737,7 @@ test("round 16.6: DEL is a control in inline bodies while adjacent printable byt
 for (const [type, body] of [
   ["gif", "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"],
   ["webp", "UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="],
-]) test(`round 16.7: complete ${type} images are known and their text remains scanned`, () => {
+] as const) test(`round 16.7: complete ${type} images are known and their text remains scanned`, () => {
   const bytes = Buffer.from(body, "base64");
   assert.deepEqual(check(`data:image/${type};base64,${body}`), []);
   const metadata = Buffer.from("acmecorp");
@@ -3852,7 +3860,7 @@ test("round 17.4: metadata boundaries cannot split terms or secret shapes", () =
     const header = Buffer.alloc(8); header.write(kind); header.writeUInt32LE(bytes.length, 4);
     return Buffer.concat([header, bytes, Buffer.alloc(bytes.length % 2)]);
   };
-  for (const [value, label] of [["acmecorp", "private term"], [secret, "secret shape"]]) {
+  for (const [value, label] of [["acmecorp", "private term"], [secret, "secret shape"]] as const) {
     const data = Buffer.from(`${"x".repeat(251)}${value}`);
     const parts = [data.subarray(0, 255), data.subarray(255)];
     for (const kind of [254, 255]) {
@@ -3885,7 +3893,7 @@ test("round 17.5: MIME discovery counts nullable whitespace partitions", (t) => 
   const searches = t.mock.method(RegExp.prototype, "exec", function (this: RegExp, input: string) {
     // With a nullable MIME between two whitespace stars the engine tries every partition.
     if (this.source.includes("data:[ \\t]*(") && this.source.includes(")?[ \\t]*")) {
-      const spaces = /data:([ \t]+)/.exec(input)?.[1].length ?? 0;
+      const spaces = /data:([ \t]+)/.exec(input)?.[1]?.length ?? 0;
       hiddenWork += spaces * (spaces + 1) / 2;
     }
     return exec.call(this, input);
@@ -3931,7 +3939,7 @@ test("round 18.1: invalid joins never overrule R1 and both plus interpretations 
 test("round 18.1 / 18.3: metadata findings survive a later structural failure, including GIF plain text", () => {
   const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
   const webp = Buffer.from("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64");
-  for (const [value, label] of [["acmecorp", "private term"], [secret, "secret shape"]]) {
+  for (const [value, label] of [["acmecorp", "private term"], [secret, "secret shape"]] as const) {
     const parts = [Buffer.from(`padding ${value.slice(0, 4)}`), Buffer.from(value.slice(4))];
     const bodies: Buffer[] = [png(pngChunk("zTXt", Buffer.concat([Buffer.from("Comment\0\0"), deflateSync(value)])))];
     for (const kind of [1, 254, 255]) {
@@ -3982,8 +3990,10 @@ for (const kind of ["first", "join", "plus", "url", "whitespace", "bounded", "pa
       }
       const budget = new ScanBudget();
       let decodedCharacters = 0, decodes = 0;
-      const from = Buffer.from;
-      const allocations = t.mock.method(Buffer, "from", function (value: never, encoding: never) {
+      const from = scanBuffer.from;
+      const allocations = t.mock.method(scanBuffer, "from", function (
+        ...[value, encoding]: Parameters<ScanBufferFrom>
+      ) {
         if (typeof value === "string" && (encoding === "base64" || encoding === "base64url")) {
           decodedCharacters += value.length; decodes++;
         }
@@ -5102,7 +5112,7 @@ test("round 22.2 / 22.3: bounded prefixes and interior segments cannot retain si
       // keeps the body quiet, as on main and on 44aead6.
       [round22cGzip + "A", "refusal"], ["=\n" + round22cGzip, "quiet"],
       ["iVBORw0KGgoAAAANSUhEU", "refusal"], ["AAAA", "quiet"],
-    ]) {
+    ] as const) {
       const body = `"${round22cImagePrefix}${round22cPublic}\n${tail}"`;
       assert.equal(round22Outcome(checkText(body, "fixture.md", terms)), expected, `${tail.length}: ${expected}`);
     }
@@ -5122,8 +5132,10 @@ test("round 22.2: padded segment judgments reuse decoded bytes within the unchan
         malformed ? "AA===" : index % 2 ? "iVBORw0KGgo=" : "AA==").join("\n")}"`;
       const budget = new ScanBudget();
       let decodes = 0, decodedCharacters = 0;
-      const from = Buffer.from;
-      const allocations = t.mock.method(Buffer, "from", function (value: never, encoding: never) {
+      const from = scanBuffer.from;
+      const allocations = t.mock.method(scanBuffer, "from", function (
+        ...[value, encoding]: Parameters<ScanBufferFrom>
+      ) {
         if (typeof value === "string" && (encoding === "base64" || encoding === "base64url")) {
           decodes++; decodedCharacters += value.length;
         }
@@ -5261,8 +5273,10 @@ test("round 22.3 CX5: mixed bounded readings keep six decodes and the unchanged 
       const body = `"${round19Prefix}${plain}\n+${plain}\n.${padded}" +\n"${plain}" +\n"!"`;
       const budget = new ScanBudget();
       let decodes = 0, decodedCharacters = 0;
-      const from = Buffer.from;
-      const allocations = t.mock.method(Buffer, "from", function (value: never, encoding: never) {
+      const from = scanBuffer.from;
+      const allocations = t.mock.method(scanBuffer, "from", function (
+        ...[value, encoding]: Parameters<ScanBufferFrom>
+      ) {
         if (typeof value === "string" && (encoding === "base64" || encoding === "base64url")) { decodes++; decodedCharacters += value.length; }
         return from(value, encoding);
       });
@@ -5340,7 +5354,7 @@ test("final E: encoded line breaks never hide literal comment-leader terms", () 
   for (const [text, value] of [
     ["see https://chat.fixture.test/?msg=hello%0A#zorb-ops", "#zorb-ops"],
     ["args%0A--zorb-flag", "--zorb-flag"],
-  ]) {
+  ] as const) {
     const terms = { ...empty, terms: [{ value, line: 1 }] };
     for (const generic of [false, true])
       assert.deepEqual(checkText(text, "fixture", terms, { generic }), ["fixture: private term (file line 1)"]);

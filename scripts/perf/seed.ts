@@ -93,16 +93,19 @@ export function buildSeedPlan() {
     path: `images/image-${pad(i)}.png`,
     bytes: png(next() % 256, next() % 256, next() % 256),
   }));
-  const docs = Array.from({ length: SEED.pubDocs }, (_, i) => ({
-    path: `doc-${pad(i)}.md`,
-    text:
-      `# Handbook ${pad(i)}\n\nSynthetic document ${i}, prepared on ${FIXED_DATE}.\n\n` +
-      Array.from({ length: 12 }, (_, j) => `## Section ${j}\n\nA deterministic example: ${next() % 10000}.\n\n`).join(
-        "",
-      ) +
-      (i < images.length ? `![Synthetic image ${i}](${images[i].path})\n\n` : "") +
-      (i < SEED.pubMermaid ? "```mermaid\nflowchart LR\n  Draft --> Review --> Publish\n```\n" : ""),
-  }));
+  const docs = Array.from({ length: SEED.pubDocs }, (_, i) => {
+    const image = images[i];
+    return {
+      path: `doc-${pad(i)}.md`,
+      text:
+        `# Handbook ${pad(i)}\n\nSynthetic document ${i}, prepared on ${FIXED_DATE}.\n\n` +
+        Array.from({ length: 12 }, (_, j) => `## Section ${j}\n\nA deterministic example: ${next() % 10000}.\n\n`).join(
+          "",
+        ) +
+        (image ? `![Synthetic image ${i}](${image.path})\n\n` : "") +
+        (i < SEED.pubMermaid ? "```mermaid\nflowchart LR\n  Draft --> Review --> Publish\n```\n" : ""),
+    };
+  });
   return {
     identity: IDENTITY,
     date: FIXED_DATE,

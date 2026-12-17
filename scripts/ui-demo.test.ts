@@ -135,6 +135,7 @@ test("the process start tick count follows the complete command name", () => {
 const selfStat = `/proc/${process.pid}/stat`;
 test("the process identity uses field 22 from procfs", { skip: !existsSync(selfStat) }, () => {
   const fields = readFileSync(selfStat, "utf8").replace(/\([\s\S]*\)/, "(comm)").split(" ");
+  assert.ok(fields[21]);
   assert.match(fields[21], /^\d+$/);
   assert.equal(processStarted(process.pid), `ticks:${fields[21]}`);
 });
@@ -244,6 +245,7 @@ test("stop handles absent and stale state and refuses a live pid without ownersh
   });
   const log = t.mock.method(console, "log", () => {});
   await stop(top, port);
+  assert.ok(log.mock.calls[0]);
   assert.match(log.mock.calls[0].arguments.join(" "), /no UI demo runs/i);
   assert.deepEqual(calls, []);
   const stale = { phase: "starting", pid: 12345, started: "previous start", port };
@@ -251,6 +253,7 @@ test("stop handles absent and stale state and refuses a live pid without ownersh
   await stop(top, port);
   assert(!existsSync(file));
   assert.deepEqual(calls, [0]);
+  assert.ok(log.mock.calls[1]);
   assert.match(log.mock.calls[1].arguments.join(" "), /cleaned up a stale UI demo/i);
   probe.mock.mockImplementation((_pid: number, signal?: string | number) => {
     assert.equal(signal, 0);
@@ -488,7 +491,7 @@ test("the sealed demo seeds issue cards in the release checklist", { timeout: 60
       [' data-recense-issue="41"', ' href="https://git.example.test/example/field-notes/issues/41"'],
       [' data-recense-issue="38"', ' href="https://git.example.test/example/field-notes/issues/38"'],
       [' data-recense-issue="35"', ' href="https://git.example.test/example/field-notes/issues/35"'],
-    ]) {
+    ] as const) {
       assert(anchors.some((anchor) => anchor.includes(issue) && anchor.includes(href)), `Missing link with${issue}`);
     }
     assert(issueView.threads.some((thread) => thread.comments.some((comment) =>

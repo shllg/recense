@@ -60,6 +60,7 @@ test("an AGENTS.md over the limit fails", () => {
   const body = "# Rules\n`.claude/rules/cli.md`\n";
   const { errors } = checkBudget(makeTree({ agents: body + "x".repeat(16385 - body.length) }));
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /AGENTS\.md is 16385 bytes/);
 });
 
@@ -72,24 +73,28 @@ test("an AGENTS.md of exactly the limit passes", () => {
 test("a CLAUDE.md without the import fails", () => {
   const { errors } = checkBudget(makeTree({ claude: "Read AGENTS.md\n" }));
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /@AGENTS\.md/);
 });
 
 test("a rule without paths fails", () => {
   const { errors } = checkBudget(makeTree({ rule: "---\nname: x\n---\n\n# Rule\n" }));
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /cli\.md needs frontmatter with a paths: key/);
 });
 
 test("a rule with an empty paths list fails", () => {
   const { errors } = checkBudget(makeTree({ rule: "---\npaths: []\n---\n\n# Rule\n" }));
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /empty paths/);
 });
 
 test("a rule not named in AGENTS.md fails", () => {
   const { errors } = checkBudget(makeTree({ agents: "# Rules\n" }));
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /not named in AGENTS\.md/);
 });
 
@@ -101,6 +106,7 @@ test("an agent with model inherit fails", () => {
   );
   const { errors } = checkBudget(root);
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /worker\.md needs a pinned model/);
 });
 
@@ -135,18 +141,21 @@ test("a missing CLAUDE.md fails", () => {
 test("a CLAUDE.md over 1024 bytes fails", () => {
   const { errors } = checkBudget(makeTree({ claude: `@AGENTS.md\n${"x".repeat(1100)}\n` }));
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /CLAUDE\.md is \d+ bytes/);
 });
 
 test("a rule over 7168 bytes fails", () => {
   const { errors } = checkBudget(makeTree({ rule: `${VALID_RULE}${"x".repeat(7200)}\n` }));
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /cli\.md is \d+ bytes; the limit is 7168/);
 });
 
 test("a rule with unterminated frontmatter fails", () => {
   const { errors } = checkBudget(makeTree({ rule: '---\npaths:\n  - "cli/**"\n\n# Rule\n' }));
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /needs frontmatter with a paths: key/);
 });
 
@@ -163,6 +172,7 @@ test("an agent whose name differs from its file name fails", () => {
   );
   const { errors } = checkBudget(root);
   assert.equal(errors.length, 1);
+  assert.ok(errors[0]);
   assert.match(errors[0], /needs name: worker/);
 });
 
@@ -170,6 +180,7 @@ for (const file of ["writing.md", "manifest.md"]) {
   test(`the review reference ${file} one byte over its limit fails`, () => {
     const rel = `plugin/skills/recense-review/references/${file}`;
     const limit = SKILL_MAX_BYTES[rel];
+    assert.ok(limit !== undefined);
     const body = `é${"x".repeat(limit - 1)}`;
     const { errors } = checkBudget(makeTree({ skills: { [rel]: body } }));
     assert.deepEqual(errors, [`${rel} is ${limit + 1} bytes; the limit is ${limit}`]);
@@ -210,6 +221,7 @@ for (const rel of ["plugin/skills/notes.txt", "plugin/skills/recense-review/refe
     writeFileSync(path.join(root, rel), "Example\n");
     const { errors } = checkBudget(root);
     assert.equal(errors.length, 1);
+    assert.ok(errors[0]);
     assert.ok(errors[0].includes(`${rel} has no byte limit`));
   });
 }

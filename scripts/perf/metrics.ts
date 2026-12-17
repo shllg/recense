@@ -7,13 +7,16 @@ export const REPETITIONS = 5;
 export function distribution(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b);
   if (!sorted.length) throw new Error("No measurement samples");
-  const middle = Math.floor(sorted.length / 2);
+  // A nonempty list of measured numbers has both endpoints and a middle sample.
+  const min = sorted[0]!, max = sorted.at(-1)!, middle = sorted[Math.floor(sorted.length / 2)]!;
+  // An even, nonempty list also has a sample immediately below the midpoint.
+  const median = sorted.length % 2 ? middle : (sorted[sorted.length / 2 - 1]! + middle) / 2;
   return {
     count: sorted.length,
-    median: sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2,
-    min: sorted[0],
-    max: sorted.at(-1) as number,
-    spread: (sorted.at(-1) as number) - sorted[0],
+    median,
+    min,
+    max,
+    spread: max - min,
   };
 }
 export function routePattern(url: string): string {

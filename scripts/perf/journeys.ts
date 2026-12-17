@@ -284,7 +284,10 @@ export async function measureJourneys(
           readiness: READINESS[journey],
           samples,
           metrics: Object.fromEntries(
-            [...keys].map((key) => [key, distribution(metrics.flatMap((m) => (key in m ? [m[key]] : [])))]),
+            [...keys].map((key) => {
+              const values = metrics.map((m) => m[key]).filter((value) => value !== undefined);
+              return [key, distribution(values)];
+            }),
           ),
         });
       }

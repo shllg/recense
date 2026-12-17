@@ -123,7 +123,7 @@ export function versionedManifestText(text: string, file: string, version: strin
 
 export function stampPluginManifests(root: string, commit: string, version: string, outDir: string): void {
   if (!VERSION_PATTERN.test(version)) throw new ReleaseError("release: version must be plain x.y.z");
-  const [plugin, marketplace] = [PLUGIN_MANIFEST, MARKETPLACE_MANIFEST].map((file) => {
+  const stamp = (file: string) => {
     let text: string;
     try {
       text = git(root, ["show", `${commit}:${file}`]);
@@ -131,7 +131,9 @@ export function stampPluginManifests(root: string, commit: string, version: stri
       throw new ReleaseError(`release: could not read ${file} at ${commit}`);
     }
     return versionedManifestText(text, file, version);
-  });
+  };
+  const plugin = stamp(PLUGIN_MANIFEST);
+  const marketplace = stamp(MARKETPLACE_MANIFEST);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "plugin.json"), plugin);
   writeFileSync(join(outDir, "marketplace.json"), marketplace);
@@ -189,9 +191,11 @@ function countedCommits(root: string, previous: string, end = "HEAD"): Commit[] 
   const fields = log.split("\0");
   const commits: Commit[] = [];
   for (let i = 0; i + 2 < fields.length; i += 3) {
-    const sha = fields[i].trim();
+    const hash = fields[i];
     const subject = fields[i + 1];
     const body = fields[i + 2];
+    if (hash === undefined || subject === undefined || body === undefined) throw new Error("Incomplete git log record");
+    const sha = hash.trim();
     if (/^(test|ci)(?:\([^)]*\))?!?:/.test(subject)) continue;
     // Disable rename detection so moving a file out of a shipped path still counts.
     const paths = git(root, [
@@ -377,6 +381,7 @@ export async function plan(options: PlanOptions) {
     bump === "minor" ||
     (bump === "auto" && (breaking || commits.some(({ subject }) => /^feat(?:\([^)]*\))?!?:/.test(subject))));
   const [major, oldMinor, patch] = previous.slice(1).split(".").map(BigInt);
+  if (oldMinor === undefined || patch === undefined) throw new ReleaseError("release: incomplete previous version");
   const version = minor ? `${major}.${oldMinor + 1n}.0` : `${major}.${oldMinor}.${patch + 1n}`;
   if (git(root, ["tag", "--list", `v${version}`]).trim()) {
     throw new ReleaseError(`release: the tag v${version} already exists`);
@@ -411,20 +416,22 @@ const USAGE =
   "Usage: node scripts/release.ts plan [--bump auto|patch|minor] [--notes <file>] | stamp <x.y.z> | manifests <x.y.z> <commit> <dir>";
 
 export function parseArgs(args: string[]): Command {
-  if (args[0] === "stamp" && args.length === 2 && !args[1].startsWith("-")) {
-    return { command: "stamp", version: args[1] };
+  const [command, version, commit, outDir] = args;
+  if (command === "stamp" && args.length === 2 && version !== undefined && !version.startsWith("-")) {
+    return { command, version };
   }
-  if (args[0] === "manifests" && args.length === 4 && args.slice(1).every((arg) => !arg.startsWith("-"))) {
-    return { command: "manifests", version: args[1], commit: args[2], outDir: args[3] };
+  if (command === "manifests" && args.length === 4 && version !== undefined && commit !== undefined &&
+      outDir !== undefined && args.slice(1).every((arg) => !arg.startsWith("-"))) {
+    return { command, version, commit, outDir };
   }
-  if (args[0] !== "plan") throw new UsageError(USAGE);
+  if (command !== "plan") throw new UsageError(USAGE);
   let bump: Bump = "auto";
   let notes: string | undefined;
   const seen = new Set<string>();
   for (let i = 1; i < args.length; i += 2) {
     const flag = args[i];
     const value = args[i + 1];
-    if (!value || value.startsWith("-") || seen.has(flag)) throw new UsageError(USAGE);
+    if (flag === undefined || !value || value.startsWith("-") || seen.has(flag)) throw new UsageError(USAGE);
     seen.add(flag);
     if (flag === "--bump" && (value === "auto" || value === "patch" || value === "minor")) bump = value;
     else if (flag === "--notes") notes = value;
@@ -441,7 +448,7 @@ if (import.meta.main) {
     else if (args.command === "manifests") stampPluginManifests(root, args.commit, args.version, args.outDir);
     else await plan({ root, ...args, output: process.env.GITHUB_OUTPUT, stdout: console.log });
   } catch (error) {
-    const message = error instanceof Error ? error.message.split(/\r?\n/)[0] : String(error);
+    const message = error instanceof Error ? error.message.split(/\r?\n/, 1).join("") : String(error);
     console.error(error instanceof UsageError || message.startsWith("release:") ? message : `release: ${message}`);
     process.exitCode = error instanceof UsageError ? 2 : 1;
   }

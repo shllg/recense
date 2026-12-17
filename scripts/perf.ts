@@ -28,10 +28,11 @@ export function parseArgs(argv: string[], root = checkout) {
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
+    const value = argv[i + 1];
     if (flag === "--keep") options.keep = true;
     else if (flag === "--no-build") options.noBuild = true;
-    else if (["--ref", "--out", "--chromium"].includes(flag) && argv[i + 1] && !argv[i + 1].startsWith("--")) {
-      const value = argv[++i];
+    else if ((flag === "--ref" || flag === "--out" || flag === "--chromium") && value && !value.startsWith("--")) {
+      i++;
       if (flag === "--ref") options.ref = value;
       else if (flag === "--out") options.out = resolve(value);
       else options.chromium = resolve(value);
@@ -120,7 +121,7 @@ export function redactFailure(error: unknown, paths: FailurePaths = {}, diagnost
   for (const [path, replacement] of replacements.sort(([a], [b]) => b.length - a.length))
     if (path) text = text.replaceAll(path, replacement);
   text = text.replace(/emp_[A-Za-z0-9_-]*/g, "<redacted>").replace(/\r\n?/g, "\n");
-  return diagnostics ? text.split("\n").slice(-20).join("\n") : text.split("\n")[0].slice(0, 240);
+  return diagnostics ? text.split("\n").slice(-20).join("\n") : text.split("\n", 1).join("").slice(0, 240);
 }
 
 export function runExitCode(
@@ -241,6 +242,7 @@ async function main() {
       sealed.git(cwd, { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE }, ...args);
     const sha = resolveCommit(options.ref, (...args) => git(checkout, ...args));
     const [subject, date] = git(checkout, "show", "-s", "--format=%s%n%cI", sha).split("\n");
+    if (subject === undefined) throw new Error("Missing git subject");
     run = {
       schemaVersion: 1,
       // Exclude untracked files: the sealed git config omits the user's global excludes.

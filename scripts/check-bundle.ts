@@ -56,13 +56,19 @@ export function measureBundles(dist: string, manifest: Manifest, budgets: Budget
     if (budget.roots.includes("index.html")) {
       const html = readFileSync(buildPath("index.html"), "utf8").replace(/<!--[\s\S]*?-->/g, "");
       for (const script of html.matchAll(/<script\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi)) {
-        const attributes = new Map([...script[1].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)]
-          .map((match) => [match[1].toLowerCase(), match[2] ?? match[3] ?? match[4]]));
+        const attributes = new Map<string, string | undefined>();
+        const tag = script[1];
+        if (tag === undefined) throw new Error("Missing script attributes");
+        for (const match of tag.matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+          const name = match[1];
+          if (name === undefined) throw new Error("Missing attribute name");
+          attributes.set(name.toLowerCase(), match[2] ?? match[3] ?? match[4]);
+        }
         const type = (attributes.get("type") ?? "").trim().toLowerCase();
-        if (type && !CLASSIC_SCRIPT_TYPES.has(type.split(";", 1)[0].trim())) continue;
+        if (type && !CLASSIC_SCRIPT_TYPES.has(type.split(";", 1).join("").trim())) continue;
         const src = attributes.get("src");
         if (src?.startsWith("/") && !src.startsWith("//")) {
-          const path = decodeURIComponent(src.split(/[?#]/)[0]);
+          const path = decodeURIComponent(src.split(/[?#]/, 1).join(""));
           addFile(`.${path}`);
         }
       }

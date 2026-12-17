@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+const jobList = workflow.split("\njobs:\n")[1];
+assert.ok(jobList);
 const jobs = new Map(
-  [...workflow.split("\njobs:\n")[1].matchAll(/^  ([\w-]+):\n([\s\S]*?)(?=^  [\w-]+:\n|(?![\s\S]))/gm)].map((match) => [
-    match[1],
-    match[2],
-  ]),
+  [...jobList.matchAll(/^  ([\w-]+):\n([\s\S]*?)(?=^  [\w-]+:\n|(?![\s\S]))/gm)].map(([, name, body]) => {
+    assert.ok(name && body !== undefined);
+    return [name, body] as const;
+  }),
 );
 
 function needs(body: string): string[] {
@@ -57,6 +59,7 @@ test("every needs output reference names a declared output of a direct dependenc
   let references = 0;
   for (const [consumer, body] of jobs) {
     for (const [reference, job, output] of body.matchAll(/needs\.([\w-]+)\.outputs\.([\w-]+)/g)) {
+      assert.ok(job && output);
       references++;
       assert(outputs.get(job)?.has(output), `${consumer}: undeclared ${reference}`);
       assert(needs(body).includes(job), `${consumer}: ${job} is not a direct dependency`);
@@ -93,7 +96,10 @@ test("tarball, notes and manifests artifacts keep matching upload and download n
 test("release actions are pinned to full commit SHAs", () => {
   const uses = [...workflow.matchAll(/^\s*- uses: (.+)$/gm)];
   assert(uses.length > 0);
-  for (const [, action] of uses) assert.match(action, /^[\w/-]+@[0-9a-f]{40} # v[\d.]+$/);
+  for (const [, action] of uses) {
+    assert.ok(action);
+    assert.match(action, /^[\w/-]+@[0-9a-f]{40} # v[\d.]+$/);
+  }
   assert(workflow.includes("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"));
   assert(workflow.includes("actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2"));
 });
@@ -127,6 +133,7 @@ test("publish uses the npm environment on a hosted runner without checking out c
   assert.match(publish, /npm publish --ignore-scripts --access public "\$tarball"/);
   const setupNode = steps(publish).filter((step) => step.startsWith("uses: actions/setup-node@"));
   assert.equal(setupNode.length, 1);
+  assert.ok(setupNode[0]);
   assert(!setupNode[0].includes("registry-url:"), "npm OIDC must not get a placeholder registry token");
   assert(!/NODE_AUTH_TOKEN|NPM_TOKEN|secrets\./.test(workflow));
 });
@@ -135,16 +142,21 @@ test("run scripts receive expressions only through env", () => {
   const lines = workflow.split("\n");
   let scripts = 0;
   for (let i = 0; i < lines.length; i++) {
-    const match = /^(\s*)(?:- )?run:\s*(.*)$/.exec(lines[i]);
+    const line = lines[i];
+    assert.ok(line !== undefined);
+    const match = /^(\s*)(?:- )?run:\s*(.*)$/.exec(line);
     if (!match) continue;
+    assert.ok(match[1] !== undefined && match[2] !== undefined);
     scripts++;
-    assert(!match[2].includes("${{"), lines[i]);
-    const indent = match[1].length + (lines[i].trimStart().startsWith("- ") ? 2 : 0);
+    assert(!match[2].includes("${{"), line);
+    const indent = match[1].length + (line.trimStart().startsWith("- ") ? 2 : 0);
     for (let j = i + 1; j < lines.length; j++) {
-      if (!lines[j].trim()) continue;
-      const nested = /^\s*/.exec(lines[j])?.[0].length ?? 0;
+      const nestedLine = lines[j];
+      assert.ok(nestedLine !== undefined);
+      if (!nestedLine.trim()) continue;
+      const nested = /^\s*/.exec(nestedLine)?.[0].length ?? 0;
       if (nested <= indent) break;
-      assert(!lines[j].includes("${{"), lines[j]);
+      assert(!nestedLine.includes("${{"), nestedLine);
     }
   }
   assert(scripts > 0);
@@ -161,6 +173,7 @@ test("the workflow gates the selected SHA and keeps dry runs free of remote muta
     assert(!(jobs.get(name) ?? "").includes("actions/checkout"));
   }
   for (const match of workflow.matchAll(/uses: actions\/checkout@[^\n]+\n((?:        .*\n)+)/g)) {
+    assert.ok(match[1]);
     assert.match(match[1], /persist-credentials: false/);
     assert.match(match[1], /fetch-depth: 0/);
   }
@@ -169,6 +182,7 @@ test("the workflow gates the selected SHA and keeps dry runs free of remote muta
 test("plan fetches all branches and tags so origin/release can be checked", () => {
   const checkouts = steps(jobs.get("plan") ?? "").filter((step) => step.startsWith("uses: actions/checkout@"));
   assert.equal(checkouts.length, 1);
+  assert.ok(checkouts[0]);
   assert.match(checkouts[0], /^          fetch-depth: 0$/m);
   assert.match(checkouts[0], /^          fetch-tags: true$/m);
 });
@@ -217,11 +231,13 @@ test("plan stamps the planned commit and uploads manifests only when it plans a 
   const stamp = plan.findIndex((step) => step.startsWith('run: node scripts/release.ts manifests "$VERSION" "$SHA"'));
   const upload = plan.findIndex((step) => step.includes("name: release-manifests"));
   assert(planning >= 0 && stamp > planning && upload > stamp);
-  assert.match(plan[stamp], /^run: node scripts\/release.ts manifests "\$VERSION" "\$SHA" "\$RUNNER_TEMP\/manifests"\n/);
-  assert.match(plan[stamp], /^          VERSION: \$\{\{ steps.plan.outputs.version \}\}$/m);
-  assert.match(plan[stamp], /^          SHA: \$\{\{ steps.plan.outputs.sha \}\}$/m);
-  assert.match(plan[upload], /^uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 /);
-  for (const step of [plan[stamp], plan[upload]]) {
+  const stampStep = plan[stamp], uploadStep = plan[upload];
+  assert.ok(stampStep && uploadStep);
+  assert.match(stampStep, /^run: node scripts\/release.ts manifests "\$VERSION" "\$SHA" "\$RUNNER_TEMP\/manifests"\n/);
+  assert.match(stampStep, /^          VERSION: \$\{\{ steps.plan.outputs.version \}\}$/m);
+  assert.match(stampStep, /^          SHA: \$\{\{ steps.plan.outputs.sha \}\}$/m);
+  assert.match(uploadStep, /^uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 /);
+  for (const step of [stampStep, uploadStep]) {
     assert.match(step, /^        if: steps.plan.outputs.release == 'true'$/m);
   }
   assert(!(jobs.get("plan") ?? "").includes("pnpm"));

@@ -55,6 +55,7 @@ export function assertSealedPaths(paths: SealedPaths, canonicalize: (path: strin
   const all = [paths.root, paths.tmpDir, paths.recenseHome, ...paths.realStateDirs];
   if (all.some((path) => !isAbsolute(path))) throw new Error("Screenshot paths must be absolute");
   const [root, tmpDir, recenseHome, ...realStateDirs] = all.map((path) => canonicalize(path));
+  if (root === undefined || tmpDir === undefined || recenseHome === undefined) throw new Error("Missing sealed path");
   if (!inside(tmpDir, root)) throw new Error("The sealed root must resolve inside the temporary directory");
   if (!inside(root, recenseHome)) throw new Error("RECENSE_HOME must resolve inside the sealed root");
   for (const state of realStateDirs) {
@@ -98,7 +99,7 @@ export function maySignalGroup(child: { exitCode: number | null; signalCode: str
 }
 
 // Deliberately takes no parent environment. Keep every child, including git and Chromium, on this list.
-export function childEnvironment(root: string, platform: string): Record<string, string> {
+export function childEnvironment(root: string, platform: string) {
   if (!isAbsolute(root)) throw new Error("The sealed root must be absolute");
   return {
     PATH: platform === "darwin" ? "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" : "/usr/bin:/bin",
@@ -209,10 +210,12 @@ export function parsePairingLink(output: string, origin: string): string {
     link.includes("/pair"),
   );
   const links = [...new Set(matches)];
-  if (links.length !== 1) throw new Error("Expected exactly one pairing link from the sealed CLI");
+  const [link] = links;
+  if (links.length !== 1 || link === undefined)
+    throw new Error("Expected exactly one pairing link from the sealed CLI");
   let parsed: URL;
   try {
-    parsed = new URL(links[0]);
+    parsed = new URL(link);
   } catch {
     throw new Error("Invalid pairing link from the sealed CLI");
   }

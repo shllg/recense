@@ -155,12 +155,14 @@ function fixture(t: TestContext, options: FixtureOptions = {}) {
     if (label === "git rev-parse --git-common-dir") return `${git(...args)}\n`;
     if (label === "git status") return options.dirty ?? "";
     if (label === "git archive") {
+      assert.ok(args[2]);
       const archive = args[2].slice("--output=".length);
       work = dirname(archive);
       writeFileSync(archive, "synthetic archive");
     }
     if (label === "tar") {
       const source = args[3];
+      assert.ok(source);
       mkdirSync(join(source, "apps/recense/src"), { recursive: true });
       writeFileSync(join(source, "apps/recense/package.json"), '{"version":"1.2.3"}');
       writeFileSync(
@@ -178,11 +180,15 @@ function fixture(t: TestContext, options: FixtureOptions = {}) {
       assert.equal(manifest.recenseLocalBuild, archive?.args.at(-1), "packed local builds carry the archived commit");
       assert.equal(typeof manifest.recenseLocalBuild, "string");
       assert.equal(manifest.recenseLocalRepository, realpathSync(join(root, ".git")));
+      assert.ok(args[2]);
       writeFileSync(join(args[2], `shllg-recense-${installedVersion}.tgz`), "synthetic tarball");
     }
     if (label === "npm install") {
-      folder = args[2] === "--prefix" ? args[3] : prefix;
-      assert.equal(readFileSync(args[args.length - 1], "utf8"), "synthetic tarball");
+      const destination = args[2] === "--prefix" ? args[3] : prefix;
+      const tarball = args.at(-1);
+      assert.ok(destination && tarball);
+      folder = destination;
+      assert.equal(readFileSync(tarball, "utf8"), "synthetic tarball");
       const installed = join(folder, "bin/recense");
       executable(installed);
       if (options.path === "linked" || options.path === "relative") symlinkSync(installed, join(bin, "recense"));
@@ -280,6 +286,7 @@ for (const capture of [true, false]) {
     }
     assert.equal(output, capture ? query : "");
     assert.equal(terminal.mock.callCount(), 0);
+    assert.ok(spawn.mock.calls[0]);
     assert.deepEqual(spawn.mock.calls[0].arguments, [
       "synthetic-command",
       ["query"],
