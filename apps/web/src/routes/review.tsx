@@ -91,8 +91,8 @@ function LoadedReview({
   const holdDiffWorkers = useCallback((keeper: ReactElement) => {
     setDiffWorkers((current) => current ?? keeper);
   }, []);
-  // Resolving the lazy pane does not otherwise rerender this route's pending scroll effect.
-  const [, setDiffRendered] = useState(0);
+  // The render count wakes a pending diff jump when the lazy pane renders its target.
+  const [diffRendered, setDiffRendered] = useState(0);
   const onDiffRendered = useCallback(() => setDiffRendered((value) => value + 1), []);
   const navigateDiff = useRef<NavigateDiff | null>(null);
   const onDiffNavigator = useCallback((navigate: NavigateDiff | null) => {
@@ -154,6 +154,7 @@ function LoadedReview({
     layout,
     paneMode,
     diffFiles,
+    diffRendered,
     address,
     tabs,
     target,

@@ -17,7 +17,7 @@ export function useReadingTarget(
   paneMode: ReturnType<typeof usePaneMode>,
 ) {
   const docsVisible = readingTab === "docs" && (paneMode === "split" || tab !== "diff");
-  const currentIntent = readingIntent(search, landing.hash, seq);
+  const currentIntent = useMemo(() => readingIntent(search, landing.hash, seq), [search, landing.hash, seq]);
   const openDoc = revision
     ? resolveOpenDoc(
         revision,

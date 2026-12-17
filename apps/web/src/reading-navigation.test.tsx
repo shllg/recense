@@ -3367,6 +3367,18 @@ test("doc links push, Contents replaces, Back follows the real entry", async () 
   fireEvent.click(screen.getByRole("button", { name: "Back to Writeup" }));
   await screen.findByRole("link", { name: "Read seeds" });
 });
+
+test("a new history entry for the same heading scrolls to it again", async () => {
+  navigationDocs();
+  const { history } = mount("?tab=docs&doc=seed.md&rev=1#h-heading-third");
+  const heading = await screen.findByRole("heading", { name: "Section 2" });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+  const scroll = vi.spyOn(heading, "scrollIntoView");
+
+  await act(async () => history.push(history.location.href));
+  expect(scroll).toHaveBeenCalledWith({ block: "start" });
+});
+
 test.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }])(
   "modified doc link keeps shown rev: %j",
   async (modifier) => {
