@@ -6,3 +6,9 @@ export const mp4 = Buffer.concat([
 
 // EBML header with the WebM document type.
 export const webm = Buffer.from("1a45dfa3874282847765626d", "hex");
+
+// AVIF file-type box with major brand avif and compatible brand mif1.
+export const avifNamedMp4 = Buffer.from("\x00\x00\x00\x14ftypavif\x00\x00\x00\x00mif1", "latin1");
+
+// EBML header with the Matroska document type.
+export const matroska = Buffer.concat([Buffer.from("1a45dfa38b428288", "hex"), Buffer.from("matroska")]);

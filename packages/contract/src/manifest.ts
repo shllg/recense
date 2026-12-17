@@ -333,12 +333,96 @@ export function hasMediaExtension(path: string): boolean {
   return MEDIA_EXTENSIONS.has(mediaExtension(path)) && !isBareRecordingPath(path);
 }
 
-/** Recording signatures are checked against the first eight bytes of the stored file. */
-export function recordingSignatureError(extension: string, head: Uint8Array): string | undefined {
-  if (extension === "mp4" && String.fromCharCode(...head.subarray(4, 8)) !== "ftyp")
-    return "media is not an MP4 recording";
+export const RECORDING_HEAD_BYTES = 1024;
+const mp4MajorBrands = new Set([
+  "isom",
+  "iso2",
+  "iso3",
+  "iso4",
+  "iso5",
+  "iso6",
+  "iso7",
+  "iso8",
+  "iso9",
+  "mp41",
+  "mp42",
+  "avc1",
+  "M4V ",
+  "M4VH",
+  "M4VP",
+  "dash",
+]);
+
+/** An EBML ID keeps its width marker. A size drops it and reserves the all-ones value. */
+function ebmlVint(bytes: Uint8Array, offset: number, kind: "id" | "size") {
+  const first = bytes[offset];
+  if (!first) return;
+  let marker = 0x80;
+  let width = 1;
+  while (first < marker) {
+    marker /= 2;
+    width++;
+  }
+  const next = offset + width;
+  if (next > bytes.length || (kind === "id" && width > 4)) return;
+  let value = kind === "id" ? first : first - marker;
+  let unknownSize = kind === "size" && value === marker - 1;
+  for (const byte of bytes.subarray(offset + 1, next)) {
+    value = value * 256 + byte;
+    unknownSize &&= byte === 0xff;
+  }
+  if (!unknownSize) return { value, next };
+}
+
+function webmDocType(head: Uint8Array): string | undefined {
+  const headerSize = ebmlVint(head, 4, "size");
+  if (!headerSize || headerSize.value > head.length - headerSize.next) return;
+  const header = head.subarray(headerSize.next, headerSize.next + headerSize.value);
+  let offset = 0;
+  while (offset < header.length) {
+    const id = ebmlVint(header, offset, "id");
+    if (!id) return;
+    const size = ebmlVint(header, id.next, "size");
+    if (!size || size.value > header.length - size.next) return;
+    offset = size.next + size.value;
+    if (id.value === 0x4282) {
+      let end = offset;
+      while (end > size.next && header[end - 1] === 0) end--;
+      return String.fromCharCode(...header.subarray(size.next, end));
+    }
+  }
+}
+
+const mp4Error = "media is not an MP4 recording";
+const webmError = "media is not a WebM recording";
+
+/** Hub import keeps the container check for revisions published before the major brand and DocType rule. */
+export function recordingContainerError(extension: string, head: Uint8Array): string | undefined {
+  if (extension === "mp4" && String.fromCharCode(...head.subarray(4, 8)) !== "ftyp") return mp4Error;
   if (extension === "webm" && (head[0] !== 0x1a || head[1] !== 0x45 || head[2] !== 0xdf || head[3] !== 0xa3))
-    return "media is not a WebM recording";
+    return webmError;
+}
+
+/** Publish checks the container and the MP4 major brand or WebM DocType within the first 1024 bytes. */
+export function recordingSignatureError(extension: string, head: Uint8Array): string | undefined {
+  const bytes = head.subarray(0, RECORDING_HEAD_BYTES);
+  const containerError = recordingContainerError(extension, bytes);
+  if (containerError) return containerError;
+  if (extension === "mp4") {
+    const boxSize = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
+    const brandOffset = boxSize === 1 ? 16 : 8;
+    if (bytes.length < brandOffset + 4) return mp4Error;
+    const brand = String.fromCharCode(...bytes.subarray(brandOffset, brandOffset + 4));
+    if (mp4MajorBrands.has(brand)) return;
+    return /^[A-Za-z0-9 ]{4}$/.test(brand)
+      ? `${mp4Error} (major brand "${brand}")`
+      : `${mp4Error} (unknown major brand)`;
+  }
+  if (extension === "webm") {
+    const docType = webmDocType(bytes);
+    if (docType === "webm") return;
+    return docType && /^[A-Za-z0-9_-]{1,32}$/.test(docType) ? `${webmError} (DocType "${docType}")` : webmError;
+  }
 }
 
 export const PublishManifest = z

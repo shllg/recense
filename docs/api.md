@@ -342,7 +342,14 @@ These rules also apply to the bundled sample SVG at its fixed hash.
 
 Local and hub uploads share the 25 MiB per-file and 256 MiB per-revision limits. A revision
 can list up to 50 writeup media files. Parented Markdown doc assets count toward the revision's file limit.
-On publish and hub import, the server refuses a writeup or Markdown doc recording with `400 invalid_request` naming its path if an MP4 lacks `ftyp` at byte offset 4 or a WebM lacks the leading bytes `1A 45 DF A3`.
+On publish, the server checks the first 1024 bytes of each writeup or Markdown doc recording.
+An MP4 must have `ftyp` at byte offset 4. The allowed major brands are
+`isom`, `iso2`, `iso3`, `iso4`, `iso5`, `iso6`, `iso7`, `iso8`, `iso9`, `mp41`, `mp42`,
+`avc1`, `M4V ` (with a trailing space), `M4VH`, `M4VP` or `dash`. Brands are case-sensitive.
+A WebM must start with the EBML header (`1A 45 DF A3`) and declare DocType `webm` in that header.
+Hub import checks only the container signature (`ftyp` at offset 4 for MP4, leading bytes `1A 45 DF A3` for WebM)
+so revisions published before the major brand and DocType rule still import.
+A failed check returns `400 invalid_request` naming the recording's path.
 
 Markdown image syntax can reference an image or a recording. The renderer keeps a source only
 when it names a declared media path of the same revision.
@@ -2702,7 +2709,10 @@ has no segment starting with `.`, is unique among media, and never equals a doc'
 exactly like a doc source (the worktree or a `docRoots` folder, regular files only, no symlink
 out, none in the git folder), and reads at most `assetBytes` (25 MiB) from each. The real source's
 extension must equal the path's extension, ignoring case. For both writeup media and Markdown doc assets,
-the CLI checks for `ftyp` at offset 4 in MP4 and leading bytes `1A 45 DF A3` in WebM. Each writeup media file is
+the CLI checks the first 1024 bytes of the source. An MP4 must have `ftyp` at offset 4 and a major brand of
+`isom`, `iso2`, `iso3`, `iso4`, `iso5`, `iso6`, `iso7`, `iso8`, `iso9`, `mp41`, `mp42`,
+`avc1`, `M4V ` (with a trailing space), `M4VH`, `M4VP` or `dash`. A WebM must start with
+the EBML header (`1A 45 DF A3`) and declare DocType `webm` in that header. Each writeup media file is
 published as a parentless `asset` file and counts toward `filesPerRevision` and `revisionBytes`. A media path
 that equals an HTML doc's asset path is refused; a rendered Markdown doc may list that same
 media row as an asset. The writeup references it with

@@ -8,12 +8,108 @@ import {
   normalizeGlossaryForm,
   PublishManifest,
   PublishRequest,
+  RECORDING_HEAD_BYTES,
   ReviewVerdict,
+  recordingContainerError,
+  recordingSignatureError,
   WriteupArea,
   WriteupInput,
   writeupIsEmpty,
   writeupMarkdown,
 } from "./index.ts";
+
+describe("recording signatures", () => {
+  const mp4Error = "media is not an MP4 recording";
+  const webmError = "media is not a WebM recording";
+  const fileType = (brand: string) => Buffer.from(`\0\0\0\x14ftyp${brand}\0\0\0\0isom`, "latin1");
+  const hex = (bytes: string) => Buffer.from(bytes.replaceAll(" ", ""), "hex");
+  const ebml = (sizeAndChildren: string) => hex(`1a45dfa3 ${sizeAndChildren}`);
+  const webmElement = "4282 84 7765626d";
+  const matroskaElement = "4282 88 6d6174726f736b61";
+
+  test.each([
+    ["mp4", fileType("avif"), undefined],
+    ["webm", ebml(`8b ${matroskaElement}`), undefined],
+    ["mp4", ebml(`87 ${webmElement}`), mp4Error],
+    ["webm", fileType("isom"), webmError],
+    ["png", Buffer.alloc(0), undefined],
+  ] as const)("checks only the container for %s on import (case %#)", (extension, head, expected) => {
+    expect(recordingContainerError(extension, head)).toBe(expected);
+  });
+
+  const largeFileType = (brand: string) =>
+    Buffer.concat([hex("00000001 66747970 0000000000000018"), Buffer.from(brand), Buffer.alloc(4)]);
+  test.each([
+    ["isom", largeFileType("isom"), undefined],
+    ["avif", largeFileType("avif"), `${mp4Error} (major brand "avif")`],
+    ["a truncated brand", largeFileType("isom").subarray(0, 19), mp4Error],
+  ] as const)("reads %s after the 64-bit ftyp box size", (_label, head, expected) => {
+    expect(recordingSignatureError("mp4", head)).toBe(expected);
+  });
+
+  test.each(["isom", "mp42", "M4V ", "iso5"])("accepts MP4 major brand %j", (brand) => {
+    expect(recordingSignatureError("mp4", fileType(brand))).toBeUndefined();
+  });
+
+  test.each(["avif", "avis", "mif1", "heic", "qt  ", "ISOM"])("names refused MP4 major brand %j", (brand) => {
+    expect(recordingSignatureError("mp4", fileType(brand))).toBe(`${mp4Error} (major brand "${brand}")`);
+  });
+
+  test.each([
+    ["missing ftyp", Buffer.alloc(20), mp4Error],
+    ["truncated major brand", fileType("isom").subarray(0, 11), mp4Error],
+    ["non-printable major brand", fileType("qt\0 "), `${mp4Error} (unknown major brand)`],
+  ] as const)("refuses an MP4 with %s", (_label, head, error) => {
+    expect(recordingSignatureError("mp4", head)).toBe(error);
+  });
+
+  test.each([
+    ["one-byte sizes", `87 ${webmElement}`],
+    ["eight-byte sizes", "010000000000000e 4282 0100000000000004 7765626d"],
+    ["four version children before DocType", `97 4286 8101 42f7 8101 42f2 8104 42f3 8108 ${webmElement}`],
+    ["NUL padding in DocType", "89 4282 86 7765626d0000"],
+  ])("accepts WebM with %s", (_label, header) => {
+    expect(recordingSignatureError("webm", ebml(header))).toBeUndefined();
+  });
+
+  test.each([
+    ["no DocType", "84 4286 8101"],
+    ["DocType outside the header", `80 ${webmElement}`],
+    ["one-byte unknown header size", `ff ${webmElement}`],
+    ["eight-byte unknown header size", `01ffffffffffffff ${webmElement}`],
+    ["unknown child size", "87 4282 ff 7765626d"],
+    ["truncated header", `88 ${webmElement}`],
+    ["child extending past the header", `86 ${webmElement}`],
+    ["zero size marker", `00 ${webmElement}`],
+    ["zero ID marker", `89 00 80 ${webmElement}`],
+    ["five-byte ID", `8d 0800000000 80 ${webmElement}`],
+    ["child size over 32 bits", "8e 4282 0100000100000004 7765626d"],
+    ["control character in DocType", "88 4282 85 7765626d0a"],
+  ])("refuses WebM with %s", (_label, header) => {
+    expect(recordingSignatureError("webm", ebml(header))).toBe(webmError);
+  });
+
+  test.each([
+    ["8b", matroskaElement],
+    ["92", `${matroskaElement} ${webmElement}`],
+  ])("names the first DocType when it is matroska (header size %s)", (size, children) => {
+    expect(recordingSignatureError("webm", ebml(`${size} ${children}`))).toBe(`${webmError} (DocType "matroska")`);
+  });
+
+  test.each([
+    [0, "43fa ec 43f0", undefined],
+    [1, "43fb ec 43f1", webmError],
+  ] as const)("checks a DocType ending %i bytes past the head limit", (extra, sizes, expected) => {
+    // Two-byte sizes for the EBML header and its Void padding child.
+    const bytes = Buffer.concat([ebml(sizes), Buffer.alloc(1008 + extra), hex(webmElement)]);
+    expect(bytes.length).toBe(RECORDING_HEAD_BYTES + extra);
+    expect(recordingSignatureError("webm", bytes)).toBe(expected);
+  });
+
+  test.each(["png", "avif", ""])("skips signature checks for extension %j", (extension) => {
+    expect(recordingSignatureError(extension, new Uint8Array())).toBeUndefined();
+  });
+});
 
 const topic = { slug: "routing", title: "Routing", importance: 20, summary: "Simplify route lookup." };
 const manifest = {

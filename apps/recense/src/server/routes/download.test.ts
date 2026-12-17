@@ -714,8 +714,9 @@ test("embeds writeup images without server paths host instance or credentials", 
 });
 
 test("embeds a writeup image when a recording shares its blob", async () => {
-  const avif = Buffer.from("\0\0\0\x14ftypavif\0\0\0\0mif1");
-  const hash = await f.deps.blobs.put(f.ownerId, avif, "image/avif");
+  // The isom major brand passes the MP4 check, and the avif compatible brand identifies the image.
+  const sharedBytes = Buffer.from("\0\0\0\x18ftypisom\0\0\0\0isomavif");
+  const hash = await f.deps.blobs.put(f.ownerId, sharedBytes, "image/avif");
   const { reviewId } = await publish({
     writeup: { ...blank, overview: "![Still](media/still.avif)\n\n![Clip](media/demo.mp4)" },
     files: ["media/still.avif", "media/demo.mp4"].map((path) => ({
@@ -728,7 +729,7 @@ test("embeds a writeup image when a recording shares its blob", async () => {
     })),
   });
   const html = await (await get(reviewId)).text();
-  expect(html).toContain(`src="data:image/avif;base64,${avif.toString("base64")}"`);
+  expect(html).toContain(`src="data:image/avif;base64,${sharedBytes.toString("base64")}"`);
   expect(html).toContain("Recording not included in the download.");
 });
 

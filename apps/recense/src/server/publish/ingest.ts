@@ -11,6 +11,7 @@ import {
   PDF_HEAD_BYTES,
   type PublishRequest,
   type PublishResponseWire,
+  RECORDING_HEAD_BYTES,
   wireHtmlLook,
   writeupIsEmpty,
 } from "@recense/contract";
@@ -317,7 +318,7 @@ async function computePublish(
       if (!(await deps.blobs.hasContent(ownerId, hash, sizes.get(hash) ?? 0))) throw new ApiError("blob_missing");
     }
     if (!prepared) {
-      await checkRecordingSignatures(input.files, ownerHead(deps.blobs, ownerId, deps.signal, 8));
+      await checkRecordingSignatures(input.files, ownerHead(deps.blobs, ownerId, deps.signal, RECORDING_HEAD_BYTES));
       await checkPdfSignatures(input.files, ownerHead(deps.blobs, ownerId, deps.signal, PDF_HEAD_BYTES));
       for (const file of input.files) {
         if (file.role !== "doc" || docViewOf(file) !== "source" || !file.newBlob || checkedSources.has(file.newBlob))
