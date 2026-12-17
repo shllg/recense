@@ -47,9 +47,19 @@ function ownHeadings(root: ParentNode, doc: HeadingDoc): HTMLElement[] {
   });
 }
 
+/** Returns the declared heading a reading address names by HTML heading index or Markdown heading id. */
+export function declaredHeading(
+  doc: { kind: ReadingDoc["kind"]; headings?: readonly DocHeading[] },
+  id: string,
+): DocHeading | undefined {
+  if (doc.kind === "html") return /^(0|[1-9]\d*)$/.test(id) ? doc.headings?.[Number(id)] : undefined;
+  if (doc.kind === "markdown") return doc.headings?.find((heading) => heading.id === id);
+  return undefined;
+}
+
 /** Never interpret a declared heading as an app id or interpolate it into a selector. */
 export function docHeading(root: ParentNode, doc: HeadingDoc, id: string): HTMLElement | undefined {
-  const heading = doc.headings?.find((heading) => heading.id === id);
+  const heading = declaredHeading({ kind: "markdown", headings: doc.headings }, id);
   if (!heading) return;
   return ownHeadings(root, doc).find(
     (element) => element.id === id && element.tagName.toLowerCase() === `h${heading.level}`,

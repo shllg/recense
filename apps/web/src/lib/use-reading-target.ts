@@ -1,10 +1,9 @@
 import type { ReviewView, RevisionView } from "@recense/contract";
 import { useMemo, useState } from "react";
-import { docTitle } from "./doc-navigation.ts";
-import { docView } from "./doc-view.ts";
+import { declaredHeading, docTitle } from "./doc-navigation.ts";
 import type { usePaneMode } from "./layout.ts";
 import { readingIntent, resolveOpenDoc } from "./reading-intent.ts";
-import { readingPositionKey } from "./reading-position.ts";
+import { tabPositionKey } from "./reading-position.ts";
 import { useReadingTrail } from "./use-reading-trail.ts";
 import type { ReviewAddress } from "./use-review-address.ts";
 import type { ReviewTab } from "./use-review-tab.ts";
@@ -50,13 +49,7 @@ export function useReadingTarget(
     [review.id, seq, trail.entry],
   );
   const missingDoc = docsVisible && search.doc !== undefined && !openDoc && !landing.pendingDoc;
-  const positionKey = readingPositionKey(
-    review.id,
-    readingTab,
-    readingTab === "docs" ? (openDoc?.path ?? "") : "",
-    seq,
-    docView(openDoc, search.view) ?? (openDoc?.kind === "html" ? "original" : "reading"),
-  );
+  const positionKey = tabPositionKey(review.id, readingTab, seq, openDoc, search.view);
   const restoreEntry =
     !(readingTab === "docs" && openDoc?.kind === "source") && trail.returning && trail.entry.positions.has(positionKey);
   const [failedHeading, setFailedHeading] = useState<string>();
@@ -65,10 +58,7 @@ export function useReadingTarget(
     docsVisible &&
     !!openDoc &&
     currentIntent.headingId !== undefined &&
-    (failedHeading === currentIntent.navigation ||
-      !(openDoc.kind === "html"
-        ? /^(0|[1-9]\d*)$/.test(currentIntent.headingId) && openDoc.headings?.[Number(currentIntent.headingId)]
-        : openDoc.kind === "markdown" && openDoc.headings?.some((heading) => heading.id === currentIntent.headingId)));
+    (failedHeading === currentIntent.navigation || !declaredHeading(openDoc, currentIntent.headingId));
   return {
     docsVisible,
     currentIntent,

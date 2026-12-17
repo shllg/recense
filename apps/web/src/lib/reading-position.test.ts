@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { mockTextRows } from "../test/text-rows.ts";
+import type { ReadingDoc } from "./doc-view.ts";
 import {
   applyAnchor,
   captureTextAnchor,
@@ -9,12 +10,37 @@ import {
   readingKey,
   readingPositionKey,
   saveReadingPosition,
+  tabPositionKey,
 } from "./reading-position.ts";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => {
   vi.restoreAllMocks();
   document.body.replaceChildren();
+});
+
+test("only the Docs tab keys its reading position by open path, revision and effective view", () => {
+  const markdown: ReadingDoc = { kind: "markdown", path: "plan.md", blocks: [] };
+  const html: ReadingDoc = { kind: "html", path: "guide.html", contentUrl: "/content/guide/guide.html" };
+  const source: ReadingDoc = { kind: "source", path: "example.ts", language: "ts", lines: [] };
+
+  expect(tabPositionKey("r1", "docs", 3, markdown, undefined)).toBe("r1\ndocs\nplan.md\n3\nreading");
+  expect(tabPositionKey("r1", "docs", 3, html, undefined)).toBe(
+    readingPositionKey("r1", "docs", html.path, 3, "original"),
+  );
+  expect(tabPositionKey("r1", "docs", 3, html, "reading")).toBe(
+    readingPositionKey("r1", "docs", html.path, 3, "reading"),
+  );
+  expect(tabPositionKey("r1", "docs", 3, source, undefined)).toBe(
+    readingPositionKey("r1", "docs", source.path, 3, "source"),
+  );
+  expect(tabPositionKey("r1", "docs", 3, markdown, "source")).toBe(
+    readingPositionKey("r1", "docs", markdown.path, 3, "reading"),
+  );
+  expect(tabPositionKey("r1", "writeup", 3, html, "original")).toBe(readingPositionKey("r1", "writeup", "", 3));
+  expect(tabPositionKey("r1", "docs", 3, undefined, undefined)).toBe(
+    readingPositionKey("r1", "docs", "", 3, "reading"),
+  );
 });
 
 test("a saved anchor round-trips under review, tab and doc", () => {
