@@ -134,7 +134,12 @@ test("oversized git sides stream within the hash budget without using the upload
   expect(file(full, "large.txt")).toMatchObject({ flag: "oversized", newHash: digest(large) });
   expect(file(full, "mixed.dat")).toMatchObject({ flag: "binary", oldHash: digest(binary), newBlob: digest(text) });
   expect(file(full, "to-binary.dat")).toMatchObject({ flag: "binary", oldBlob: digest(text), newHash: digest(binary) });
-  expect(file(full, "mixed.png")).toMatchObject({ flag: "binary", oldHash: digest(text), newHash: digest(binary) });
+  expect(file(full, "mixed.png")).toMatchObject({
+    flag: "binary",
+    oldBlob: digest(text),
+    oldHash: null,
+    newHash: digest(binary),
+  });
   expect([...full.blobs.keys()]).toEqual([digest(text)]);
   expect(reads).toEqual([5, 4, 5, 5, 4, 5, 4]);
   expect(streams).toEqual([1, 2, 3, 1]);

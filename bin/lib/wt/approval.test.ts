@@ -592,6 +592,34 @@ test("a binary PNG passes with matching bytes and is named first on a mismatch e
     });
   }));
 
+test("approval matches mixed PNG and SVG text sides with only their hidden sides recorded", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    writeFileSync(join(cwd, "after.png"), "before\n");
+    writeFileSync(join(cwd, "before.png"), png);
+    gitIn(cwd, "add", "--", "before.png", "after.png");
+    const base = commitFile(cwd, "icon.svg", `<svg>${" ".repeat(1_048_576)}</svg>`);
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    writeFileSync(join(cwd, "after.png"), png);
+    writeFileSync(join(cwd, "before.png"), "after\n");
+    gitIn(cwd, "add", "--", "before.png", "after.png");
+    const head = commitFile(cwd, "icon.svg", "<svg/>");
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.deepEqual(diff.hashOnly, [
+      { path: "after.png", side: "new" },
+      { path: "before.png", side: "old" },
+      { path: "icon.svg", side: "old" },
+    ]);
+    const item = approvedReview(branch, head, diff);
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: true,
+      reviewId: item.id,
+      revision: 1,
+      hashOnlyNewPaths: ["after.png"],
+    });
+  }));
+
 test("a binary picture that publish pairs with a renamed text path still cannot match after a mismatch", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;

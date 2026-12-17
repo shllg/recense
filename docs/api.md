@@ -579,8 +579,10 @@ Hunks are unified plain text with old and new line numbers and four context line
 Code, including HTML and scripts, is escaped text. The same offline CSP and no-script rules apply.
 Within diff lines, carriage returns (except one trailing CR), U+2028, U+2029 and bidi controls
 (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) show as `[U+XXXX]`.
-Binary files say "Binary file. Its changes are not shown." Oversized files say "This file is too
-large to show." Lock files say "Lock file. Its changes are left out." Missing blobs say "This file
+When a flagged file has a text blob, the download names the hidden side and the reason before
+the shown text's hunks. With both text blobs absent, binary files say "Binary file. Its changes
+are not shown." Oversized files say "This file is too large to show."
+Lock files say "Lock file. Its changes are left out." Missing blobs say "This file
 could not be shown." Identical text says "No changes to the text."
 
 At most 100,000 diff hunk lines are shown per download, including no-newline markers. The worker
@@ -2589,13 +2591,14 @@ topic (importance 100, last); at most `filesPerRevision` files. Base and head ar
 `PublishFile = { path, oldPath: FilePath | null, role, status?, topic?, title?, view?: DocView, oldBlob: sha256 | null,
 newBlob: sha256 | null, oldHash?: sha256 | null, newHash?: sha256 | null, flag: FileFlag | null, parent?: FilePath, assets?: FilePath[], notes?: AgentNote[], image?: DiffImage }`.
 Only flagged diff files carry non-null `oldHash` or `newHash`. Each is the lowercase hex SHA-256
-of that side's bytes. A flagged diff hides at least one side and its flag gives the reason for
+of that side's bytes. A flagged diff hides at least one existing side and its flag gives the reason for
 the first hidden side. A binary side contains a NUL in its first 8000 bytes. Publish records the
 hash of a hidden binary or oversized side within the hash budget below. A worktree side over
 `diffSideBytes` has no side hash.
-On a diff file without recognised image sides, a text side of at most `diffSideBytes` next to a
-hidden side carries its blob when it fits the revision budget. Each side can carry a blob or a recorded hash, never both.
-For HTTP publish to a destination without `flagged-text-side`, the CLI hides the text side again,
+A text side of at most `diffSideBytes` next to a hidden side carries its blob when it fits
+the revision budget after all other files and diff pictures. Each text side carries at most one
+of a blob and a recorded hash.
+For HTTP publish or attach to a destination without `flagged-text-side`, the CLI hides the text side again,
 retaining the old side's hash and any hash of a binary or oversized new side.
 Publish streams git sides over `diffSideBytes` and git image sides over `assetBytes` into their
 hashes. Reads solely for hashing share a separate `revisionBytes` budget per revision. A side
@@ -3976,7 +3979,9 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 
 Binary and oversized diff sides show the file's flag in place of their text. A diff file with
 recognised image sides shows pictures. The CLI allocates the revision budget in topic
-importance order, with Other changes last. When text exceeds the remaining budget, the
+importance order, with Other changes last. Text sides of flagged files use the budget left
+after ordinary text, docs, assets, media and diff pictures, in file resolution order.
+When text exceeds the remaining budget, the
 CLI omits both text blobs and sets the flag to oversized if the file has no flag yet. When
 the pictures do not fit, the CLI omits the file’s image sides and the reviewer sees its usual
 text diff or flagged summary.

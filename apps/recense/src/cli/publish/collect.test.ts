@@ -170,16 +170,23 @@ test.each(["large.dat", "large.png"])(
 );
 
 test.each([
-  ["binary", "old"],
-  ["binary", "new"],
-  ["oversized", "old"],
-  ["oversized", "new"],
-] as const)("publish shows text opposite a %s %s side and matches the commit digest", async (flag, hidden) => {
+  ["mixed.dat", "binary", "old"],
+  ["mixed.dat", "binary", "new"],
+  ["mixed.dat", "oversized", "old"],
+  ["mixed.dat", "oversized", "new"],
+  ["mixed.png", "binary", "old"],
+  ["mixed.png", "binary", "new"],
+  ["mixed.svg", "oversized", "old"],
+] as const)("%s shows text opposite a %s %s side and matches the commit digest", async (path, flag, hidden) => {
   const f = await repo();
   try {
-    const path = "mixed.dat";
-    const text = Buffer.from("alpha\nbeta\n");
-    const hiddenBytes = flag === "binary" ? Buffer.from([1, 0, 2]) : Buffer.alloc(LIMITS.diffSideBytes + 1, 120);
+    const svg = path === "mixed.svg";
+    const text = Buffer.from(svg ? "<svg/>\n" : "alpha\nbeta\n");
+    const hiddenBytes = svg
+      ? Buffer.from(`<svg>${" ".repeat(LIMITS.diffSideBytes)}</svg>`)
+      : flag === "binary"
+        ? png(1)
+        : Buffer.alloc(LIMITS.diffSideBytes + 1, 120);
     const commit = async (bytes: Buffer) => {
       await writeFile(join(f.root, path), bytes);
       await f.run("add", path);
@@ -200,7 +207,9 @@ test.each([
       [`${hidden}Blob`]: null,
       [`${hidden}Hash`]: digest(hiddenBytes),
     });
-    expect([...blobs.keys()]).toEqual([digest(text)]);
+    if (svg) expect(file.image).toEqual({ old: { blob: digest(hiddenBytes) }, new: { blob: digest(text) } });
+    else expect(file.image).toBeUndefined();
+    expect(new Set(blobs.keys())).toEqual(new Set(svg ? [digest(hiddenBytes), digest(text)] : [digest(text)]));
     expect(await blobs.get(digest(text))?.read()).toEqual(text);
     const diff = await revisionDiff([
       {
@@ -208,8 +217,8 @@ test.each([
         status: file.status ?? null,
         oldHash: file.oldHash ?? null,
         newHash: file.newHash ?? null,
-        oldImageBlob: null,
-        newImageBlob: null,
+        oldImageBlob: file.image?.old && "blob" in file.image.old ? file.image.old.blob : null,
+        newImageBlob: file.image?.new && "blob" in file.image.new ? file.image.new.blob : null,
         oldImageFlag: null,
         newImageFlag: null,
       },
@@ -217,6 +226,48 @@ test.each([
     const lines = [`${path}\t${shown}\t${digest(text)}\n`, `${path}\t${hidden}\t${digest(hiddenBytes)}\n`];
     expect(diff).toMatchObject({ hashDigest: digest(lines.sort().join("")), hashOnly: [{ path, side: hidden }] });
   } finally {
+    await f.cleanup();
+  }
+});
+
+test("flagged text takes the remaining budget in file order after ordinary text and pictures", async () => {
+  const f = await repo();
+  const limit = LIMITS.revisionBytes;
+  try {
+    const write = (path: string, value: string | Buffer) => writeFile(join(f.root, path), value);
+    await write("a.png", "old text");
+    await write("b.dat", png(2));
+    await f.run("add", ".");
+    await f.run("commit", "-m", "synthetic base");
+    const base = (await f.run("rev-parse", "HEAD")).stdout.trim();
+    await write("a.png", png(1));
+    await write("b.dat", "new text");
+    await write("y.png", png(3));
+    await write("z.txt", "ordinary text");
+    const required =
+      Buffer.byteLength(JSON.stringify(imageWriteup)) + png(3).length + Buffer.byteLength("ordinary text");
+    for (const extra of [0, Buffer.byteLength("old text")]) {
+      Object.assign(LIMITS, { revisionBytes: required + extra });
+      const { request, blobs } = await resolveImages(f, base);
+      expect(request.files).toMatchObject([
+        {
+          path: "a.png",
+          flag: "binary",
+          oldBlob: extra ? digest("old text") : null,
+          oldHash: extra ? null : digest("old text"),
+          newBlob: null,
+          newHash: digest(png(1)),
+        },
+        { path: "b.dat", flag: "binary", oldBlob: null, oldHash: digest(png(2)), newBlob: null, newHash: null },
+        { path: "y.png", image: { old: null, new: { blob: digest(png(3)) } } },
+        { path: "z.txt", flag: null, newBlob: digest("ordinary text") },
+      ]);
+      expect(new Set(blobs.keys())).toEqual(
+        new Set([digest("ordinary text"), digest(png(3)), ...(extra ? [digest("old text")] : [])]),
+      );
+    }
+  } finally {
+    Object.assign(LIMITS, { revisionBytes: limit });
     await f.cleanup();
   }
 });

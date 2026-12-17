@@ -86,9 +86,10 @@ async function diffContent(
       let message: string | undefined;
       let hunks: DownloadDiffHunk[] = [];
       let shown = false;
-      if (file.flag === "binary") message = "Binary file. Its changes are not shown.";
-      else if (file.flag === "oversized") message = "This file is too large to show.";
-      else if (isLockfile(file.path)) message = "Lock file. Its changes are left out.";
+      if (file.flag && !file.hasOld && !file.hasNew) {
+        message =
+          file.flag === "binary" ? "Binary file. Its changes are not shown." : "This file is too large to show.";
+      } else if (isLockfile(file.path)) message = "Lock file. Its changes are left out.";
       else if (lineCount >= DOWNLOAD_DIFF_LINES || bytesLeft <= 0) message = leftOut();
       else {
         const result = await diff.hunks(index, DOWNLOAD_DIFF_LINES - lineCount, threads?.ranges ?? []);
@@ -199,6 +200,11 @@ async function diffContent(
         }),
       );
       if (ctx) content.push(...(await threadCards(threads?.whole, ctx)));
+      if (file.flag && (file.hasOld || file.hasNew)) {
+        const hidden = file.hasOld ? "After" : "Before";
+        const reason = file.flag === "binary" ? "binary file" : "larger than 1 MiB";
+        content.push(element("p", [text(`${hidden} not shown: ${reason}.`)]));
+      }
       if (message) content.push(element("p", [text(message)]));
       for (const part of body) {
         content.push(part.pre);

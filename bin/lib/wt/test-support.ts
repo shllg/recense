@@ -29,7 +29,8 @@ import {
 } from "node:fs";
 import net from "node:net";
 import os from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, extname, join } from "node:path";
+import { recognizesImage } from "../../../apps/recense/src/cli/publish/image-signature.ts";
 import { run, runBytes } from "./proc.ts";
 import { setPortRangeForTests } from "./registry.ts";
 
@@ -328,7 +329,15 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string, { l
     const [oldMode, newMode, oldOid, newOid] = (records[i] ?? "").slice(1).split(" ");
     const path = records[i + 1];
     if (!oldOid || !newOid || !path) throw new Error("missing fixture side");
-    const sides: { side: FixtureSide["side"]; hash: string; binaryOrLarge: boolean }[] = [];
+    const sides: {
+      side: FixtureSide["side"];
+      hash: string;
+      binaryOrLarge: boolean;
+      picture: "blob" | "oversized" | null;
+    }[] = [];
+    const ext = extname(path).slice(1).toLowerCase();
+    const raster = ["png", "jpg", "jpeg", "gif", "webp", "avif"].includes(ext);
+    const type = `image/${ext === "jpg" ? "jpeg" : ext}`;
     let fileFlag: "binary" | "oversized" | null = null;
     for (const [side, mode, oid] of [
       ["old", oldMode, oldOid],
@@ -345,13 +354,18 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string, { l
       const hash = createHash("sha256").update(bytes).digest("hex");
       const flag = bytes.length > 1_048_576 ? "oversized" : bytes.subarray(0, 8000).includes(0) ? "binary" : null;
       fileFlag ??= flag;
-      sides.push({ side, hash, binaryOrLarge: flag !== null });
+      let picture: "blob" | "oversized" | null = null;
+      if (raster && mode?.startsWith("100")) {
+        if (bytes.length > 25 * 1024 * 1024) picture = "oversized";
+        else if (recognizesImage(type, bytes)) picture = "blob";
+      }
+      sides.push({ side, hash, binaryOrLarge: flag !== null, picture });
     }
-    const raster = /[^/]\.(png|jpe?g|gif|webp|avif)$/i.test(path);
-    for (const { side, hash, binaryOrLarge } of sides) {
-      const hidden = !raster && fileFlag !== null && (binaryOrLarge || legacy);
+    const hasPictures = sides.every(({ picture }) => picture !== null);
+    for (const { side, hash, binaryOrLarge, picture } of sides) {
+      const hidden = !(hasPictures && picture === "blob") && fileFlag !== null && (binaryOrLarge || legacy);
       const hashOnly = hidden && (side === "old" || binaryOrLarge);
-      const plain = hidden ? fileFlag : hash;
+      const plain = hasPictures && picture === "oversized" ? picture : hidden ? fileFlag : hash;
       plainLines.push(Buffer.from(`${path}\t${side}\t${plain}\n`));
       const value = hashOnly ? hash : plain;
       hashLines.push({

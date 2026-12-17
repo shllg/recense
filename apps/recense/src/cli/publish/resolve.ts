@@ -256,6 +256,21 @@ async function resolveWithWorker(
   };
   const hashBudget = { remaining: LIMITS.revisionBytes };
   const images = createImageResolver(root, git, gitDirs, reserve, hashBudget);
+  const pendingText: { file: PublishFile; sources: DiffBlob[] }[] = [];
+  function hideText(file: PublishFile) {
+    file.flag ??= "oversized";
+    file.oldHash ??= file.oldBlob;
+    file.oldBlob = file.newBlob = null;
+  }
+  function finishText(file: PublishFile, sources: DiffBlob[], save: ReturnType<typeof reserve>) {
+    if (sources.length && !save) hideText(file);
+    else if (file.flag && sources.length) pendingText.push({ file, sources });
+    else save?.();
+    if (file.flag) {
+      file.oldHash ??= null;
+      file.newHash ??= null;
+    }
+  }
   const addRequired = (bytes: Buffer, read: BlobSource["read"]) => {
     const hash = add(bytes, read);
     if (!hash) throw new CliError("the docs pass the revision size limit");
@@ -313,7 +328,9 @@ async function resolveWithWorker(
         oldBlob: null,
         newBlob: null,
       };
-      if (await images.resolveFile(resolved, change, manifest.head)) {
+      const imageText = await images.resolveFile(resolved, change, manifest.head);
+      if (imageText) {
+        finishText(resolved, imageText, reserve(imageText));
         files.push(resolved);
         continue;
       }
@@ -345,14 +362,7 @@ async function resolveWithWorker(
           resolved.flag ??= "oversized";
         }
       }
-      if (overBudget) {
-        resolved.oldHash ??= resolved.oldBlob;
-        resolved.oldBlob = resolved.newBlob = null;
-      } else save?.();
-      if (resolved.flag) {
-        resolved.oldHash ??= null;
-        resolved.newHash ??= null;
-      }
+      finishText(resolved, sources, save);
       files.push(resolved);
       continue;
     }
@@ -594,8 +604,12 @@ async function resolveWithWorker(
     if (size > LIMITS.htmlDocWithAssetsBytes)
       throw new CliError(docAssetSizeError(isRenderedHtmlDoc(doc) ? "html" : "markdown"));
   }
-  // Diff pictures use only the budget left after text sides, docs, assets and writeup media.
   images.reservePictures();
+  for (const { file, sources } of pendingText) {
+    const save = reserve(sources);
+    if (save) save();
+    else hideText(file);
+  }
   const keyFor = (id: string) => {
     const name = typeof options.key === "function" ? options.key(id) : options.key;
     return name || !code || !branch ? docsKey(id, name ?? options.review ?? "") : reviewKey(id, root, branch);

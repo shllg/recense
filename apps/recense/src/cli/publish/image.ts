@@ -11,57 +11,13 @@ import {
 } from "@recense/contract";
 import type { GitRunner } from "../git.ts";
 import { CliError } from "../http.ts";
+import { recognizesImage } from "./image-signature.ts";
 import { readRegular } from "./read.ts";
 import { type ChangedPath, diffSideFlag, type HashBudget, readGitBlob } from "./sides.ts";
 import type { BlobSource } from "./upload.ts";
 import { statWorktree } from "./worktree.ts";
 
-const png = Buffer.from("89504e470d0a1a0a", "hex");
-const jpeg = Buffer.from("ffd8ff", "hex");
-const utf8 = new TextDecoder("utf-8", { fatal: true });
-
-function isAvif(bytes: Buffer): boolean {
-  if (bytes.length < 16 || bytes.toString("latin1", 4, 8) !== "ftyp") return false;
-  let end = bytes.readUInt32BE(0);
-  let payload = 8;
-  if (end === 0) end = bytes.length;
-  if (end === 1) {
-    end = Number(bytes.readBigUInt64BE(8));
-    payload = 16;
-  }
-  if (end > bytes.length || end < payload + 8 || (end - payload) % 4 !== 0) return false;
-  for (let offset = payload; offset < end; offset += 4) {
-    if (offset === payload + 4) continue; // Minor version, not a brand.
-    const brand = bytes.toString("latin1", offset, offset + 4);
-    if (brand === "avif" || brand === "avis") return true;
-  }
-  return false;
-}
-
-export function recognizesImage(type: DiffImageMediaType | undefined, bytes: Buffer): boolean {
-  switch (type) {
-    case "image/png":
-      return bytes.subarray(0, png.length).equals(png);
-    case "image/jpeg":
-      return bytes.subarray(0, jpeg.length).equals(jpeg);
-    case "image/gif":
-      return ["GIF87a", "GIF89a"].includes(bytes.toString("latin1", 0, 6));
-    case "image/webp":
-      return bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP";
-    case "image/avif":
-      return isAvif(bytes);
-    case "image/svg+xml": {
-      if (bytes.includes(0)) return false;
-      try {
-        return /<svg[\s>/]/u.test(utf8.decode(bytes));
-      } catch {
-        return false;
-      }
-    }
-    default:
-      return false;
-  }
-}
+export { recognizesImage } from "./image-signature.ts";
 
 export type DiffBlob = BlobSource & { hash: string };
 type ImageObject = {
@@ -143,21 +99,19 @@ export function createImageResolver(
     );
     const types = { old: diffImageType(change.oldPath ?? change.path), new: diffImageType(change.path) };
     if (!sides.every((side) => types[side] && (side === "old" ? change.oldMode : change.newMode)?.startsWith("100")))
-      return false;
+      return;
 
     const text: DiffBlob[] = [];
     const pictures: DiffBlob[] = [];
     const image: DiffImage = { old: null, new: null };
-    const hashes: Record<"oldHash" | "newHash", string | null> = { oldHash: null, newHash: null };
     for (const side of sides) {
       const object = await objectFor(change, head, side);
       const type = types[side];
       const flag = side === "new" && change.newOversized ? "oversized" : object.textFlag;
       file.flag ??= flag;
       const oversizedWorktree = side === "new" && head === "worktree" && !change.newFromIndex && flag === "oversized";
-      if (side === "old" || (object.textFlag && !oversizedWorktree))
-        hashes[side === "old" ? "oldHash" : "newHash"] = object.hash;
-      if (!file.flag && object.blob) {
+      if (flag) file[side === "old" ? "oldHash" : "newHash"] = oversizedWorktree ? null : object.hash;
+      else if (object.blob) {
         file[side === "old" ? "oldBlob" : "newBlob"] = object.blob.hash;
         text.push(object.blob);
       }
@@ -167,14 +121,8 @@ export function createImageResolver(
         pictures.push(object.blob);
       }
     }
-    const saveText = reserve(text);
-    if (!saveText) file.flag = "oversized";
-    if (file.flag) {
-      file.oldBlob = file.newBlob = null;
-      Object.assign(file, hashes);
-    } else saveText?.();
     if (sides.every((side) => image[side])) pending.push({ file, image, pictures });
-    return true;
+    return text;
   }
 
   function reservePictures() {

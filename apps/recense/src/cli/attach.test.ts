@@ -6,6 +6,7 @@ import {
   AGENT_TAGS_FEATURE,
   Capabilities,
   DIFF_IMAGES_FEATURE,
+  FLAGGED_TEXT_SIDE_FEATURE,
   InboxList,
   LIMITS,
   PairingCreated,
@@ -26,6 +27,7 @@ import {
   devices,
   diffImages,
   docAssets,
+  files,
   instances,
   itemTags,
   owners,
@@ -1157,6 +1159,71 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
         await hub.db.read((q) => q.select().from(diffImages).where(eq(diffImages.ownerId, hub.ownerId))),
       ).toHaveLength(supported ? 2 : 0);
       expect(await hub.blobs.hasWhole(hub.ownerId, blob)).toBe(supported);
+    },
+  );
+
+  test.each([true, false])(
+    "attach copies flagged text and its referenced blobs (hub support: %s)",
+    async (supported) => {
+      const f = await fixture();
+      const local = await f.reviewer();
+      const old = await local.blobs.put(local.ownerId, Buffer.from("shared old text\n"), "text/plain");
+      const next = await local.blobs.put(local.ownerId, Buffer.from("unique new text\n"), "text/plain");
+      const hidden = createHash("sha256")
+        .update(Buffer.from([0, 1]))
+        .digest("hex");
+      const diff = { role: "diff", status: "modified", oldPath: null, flag: "binary", oldBlob: null, newBlob: null };
+      await apiRequest(f.stateDir, await localTarget(f.stateDir, f.laptop.url), "/publish", {
+        method: "POST",
+        body: {
+          reviewKey: "a".repeat(64),
+          repo: null,
+          branch: null,
+          title: "Mixed files",
+          base: null,
+          head: null,
+          topics: [],
+          writeup: { overview: "Mixed files", tldr: "", decisions: null, topics: {} },
+          files: [
+            { ...diff, path: "from-text", oldBlob: old, newHash: hidden },
+            { ...diff, path: "to-text", oldHash: hidden, newBlob: next },
+            { ...diff, path: "shared", status: "added", flag: null, newBlob: old },
+          ],
+        },
+      });
+      const fetcher = globalThis.fetch;
+      const requests = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const response = await fetcher(input, init);
+        if (!supported && String(input) === `${f.hub.url}/api/v1/capabilities`) {
+          const caps = Capabilities.parse(await response.json());
+          return Response.json({
+            ...caps,
+            features: caps.features.filter((name) => name !== FLAGGED_TEXT_SIDE_FEATURE),
+          });
+        }
+        return response;
+      });
+      const out = await f.command(["attach", f.pairing.url]);
+      expect(out.code, out.text).toBe(0);
+      const hub = await initializeServerState(f.hubDir);
+      f.cleanup.push(() => hub.db.close());
+      const imported = await hub.db.read((q) =>
+        q.select().from(files).where(eq(files.ownerId, hub.ownerId)).orderBy(files.ord),
+      );
+      expect(imported).toMatchObject([
+        {
+          path: "from-text",
+          oldBlob: supported ? old : null,
+          oldHash: supported ? null : old,
+          newBlob: null,
+          newHash: hidden,
+        },
+        { path: "to-text", oldBlob: null, oldHash: hidden, newBlob: supported ? next : null, newHash: null },
+        { path: "shared", newBlob: old },
+      ]);
+      expect(await hub.blobs.hasWhole(hub.ownerId, old)).toBe(true);
+      expect(await hub.blobs.hasWhole(hub.ownerId, next)).toBe(supported);
+      expect(requests.mock.calls.some(([url]) => String(url).endsWith(`/blobs/${next}`))).toBe(supported);
     },
   );
 
