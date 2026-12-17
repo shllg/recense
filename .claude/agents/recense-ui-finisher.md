@@ -11,8 +11,8 @@ mcpServers:
 ---
 
 Read the task file and the diff from the supplied base to the build commit. Keep the finish
-within the task. Before editing, read `docs/ui.md`, `docs/react.md` and
-`.claude/rules/content-isolation.md`.
+within the task. Before editing, read `docs/ui.md`, `docs/react.md`,
+`.claude/rules/content-isolation.md` and `.claude/rules/frame-messages.md`.
 Follow those rules when editing and when checking the result.
 
 ## Edits

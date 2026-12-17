@@ -36,24 +36,7 @@ to it. Any change here needs `recense-security-reviewer`.
   block or diff target. A not-found line never echoes the request. Only a heading that is the
   direct child of one of the open doc's own heading blocks counts; nothing inside comment HTML, a
   thread or a form.
-- `recense:goto` carries only a declared heading and is posted only to a ready frame that has not
-  navigated away. `recense:position` is accepted only from the current trusted frame after its
-  ready, parsed with zod, with a declared heading and a fraction in [0, 1].
-- `recense:layout` goes first to each ready frame. `wide` is the app's 768px breakpoint boolean.
-  Only recense's look gets the View menu's `width` (`comfortable`, `wide`, `narrow`), `prose` (15 to 18)
-  and `code` (12 to 15). The bridge rejects the whole message, `wide` included, for partial or
-  invalid preferences. It sets only root `data-recense-layout` (`wide` or `narrow`), `data-recense-width`,
-  `data-recense-prose`, `data-recense-code` and their pre-rename `data-emend-*` twins.
-  On change, return to a live pin's heading and fraction. A `recense:goto` or layout return pins
-  only if the frame and heading are laid out after reveal. A clamped landing keeps the target.
-  With no live pin, hold reading-line text or an element only on a scrolled rendered path. If the
-  hold fails, return to the old heading and fraction. With no anchor, return only if the heading's
-  rendered path was scrolled before the change. An unpinned, unscrolled doc stays put.
-- `recense:theme` carries only `mode` and theme colours to a ready frame in recense's look that has not
-  navigated away; a light-only frame receives only `light`. The content path's `theme` query picks
-  one of two fixed start tags, never writes the raw query and never overrides a light-only doc.
-  The bridge validates every key and value and ignores the whole message on any invalid entry; it
-  sets only `data-theme` on the root and one constructed stylesheet in layer `recense`.
+- Frame messages, such as `recense:goto`, `recense:layout` and `recense:theme`: `frame-messages.md`.
 - With commenting on, the bridge may set `tabindex="0"` on one paragraph and `data-recense-picked`
   on its pick, and tracks both itself. It appends the app's plain-text hint to that paragraph's
   `aria-description`, after the doc's own description. Where an id in the doc's `aria-describedby`
@@ -61,27 +44,12 @@ to it. Any change here needs `recense-security-reviewer`.
   only recense's hint and change text; it only checks that ids exist and never reads their text.
   It restores each attribute exactly and removes its element afterwards. One constructed
   stylesheet in layer `recense` draws the pick's tint and focus ring.
-- Diagrams: after ready, the bridge sends `recense:diagrams` with only the text of HTML
-  `pre.mermaid` elements and of HTML `pre` elements whose only element child is a
-  `code.language-mermaid` (at most 50, each up to 50,000 characters, 1,000,000 in all), a mode and a
-  width each. An applied theme, a colour-scheme change, and the end or cancel of a transition or
-  animation on an element that holds a diagram check the modes again; only a changed mode sends a
-  new request.
-  The app takes it only from a ready frame that has not navigated away, draws one diagram at a
-  time in one hidden Mermaid frame, never puts the SVG into its own DOM, and relays it as
-  `recense:diagram` only to that frame generation. The bridge accepts only the current request and
-  a valid index, shows the SVG only as a `data:` image in a closed shadow root, and never changes
-  the source `pre`'s text. Comments anchor in that text as in any HTML doc, and it shows below the
-  image while a quote's range touches it.
 - The bridge never changes `location`, handles links to a fragment of the same doc itself, and
   calls DOM methods from their prototypes, so doc markup cannot replace them.
-- `recense:repo` carries only a checked repo URL and issue refs to a ready frame. The bridge wraps
-  `#123` text in its own links, never in code, pre, a or non-HTML elements. The parent opens only
-  its own `repoUrl` with a `recense:issue` number, never a URL from the frame. Issue cards and
-  thread frame messages: `api-and-auth.md`.
 - At ready the bridge reads the doc's own glossary (the first `dl` after a "Glossary" heading),
-  wraps each entry's first use in its own spans (never in the elements above, headings or the `dl`),
-  and draws the card as text in a closed shadow root. Nothing about the glossary crosses the frame.
+  wraps each entry's first use in its own spans (never in code, pre, a or non-HTML elements,
+  headings or the `dl`), and draws the card as text in a closed shadow root. Nothing about the
+  glossary crosses the frame.
 - Titles and Contents labels pass `cleanDocTitle` on the server and render as isolated text
   (`dir="auto"`). The filename always shows.
 - Position memory holds only the app's own block, thread and HTML-doc frame ids or declared

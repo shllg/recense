@@ -374,7 +374,8 @@ States. A part that can be in one of these states shows it:
   term or an issue or PR number opens one on hover, focus or tap, a term also on Enter or Space.
   A number without a recorded title stays a plain link.
 
-Agent content (detail in `.claude/rules/content-isolation.md` and `doc-navigation.md`):
+Agent content (detail in `.claude/rules/content-isolation.md`, `doc-navigation.md` and
+`frame-messages.md`):
 
 - Writeup, Markdown docs and comment bodies arrive as sanitized HTML; only `BlockView.tsx` puts
   them on the page. HTML docs show only in their sandboxed frame; Mermaid draws in its own
