@@ -13,10 +13,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pdfInfo } from "../apps/recense/src/server/publish/pdf-info.ts";
+import type { RevisionView } from "../packages/contract/src/views.ts";
 import { writePdfReview } from "./screenshots/pdf-resources.ts";
 import { childEnvironment } from "./screenshots/safety.ts";
 import {
-  agentTagRound, buildWeb, demoCommand, processStarted, procStartTicks, rebuild, startDemo, startRound, stop,
+  buildWeb, demoCommand, ISSUE_COMMENT, ISSUE_DOC_PATH, ISSUE_REFS, ISSUE_REPO_URL,
+  processStarted, procStartTicks, rebuild, startDemo, startRound, stop,
 } from "./ui-demo.ts";
 
 const recense = join(import.meta.dirname, "..", "apps", "recense");
@@ -29,8 +31,8 @@ test("only start accepts the agent tag and PDF seeds, separately or together", (
   assert.deepEqual(demoCommand(["start", "--pdfs"]), { command: "start", agentTags: false, pdfs: true });
   for (const flags of [["--pdfs", "--agent-tags"], ["--agent-tags", "--pdfs"]])
     assert.deepEqual(demoCommand(["start", ...flags]), { command: "start", agentTags: true, pdfs: true });
-  assert.equal(startRound(false), undefined);
-  assert.equal(startRound(true), agentTagRound);
+  assert.equal(typeof startRound(false), "function");
+  assert.equal(typeof startRound(true), "function");
   assert.equal(typeof startRound(false, true), "function");
   assert.equal(typeof startRound(true, true), "function");
   for (const args of [
@@ -364,7 +366,7 @@ test("the checkout build records its group before running and kills it on timeou
   }
 });
 
-test("the sealed demo seeds agent and shared tags", { timeout: 60_000 }, async () => {
+async function checkSealedSeed<T>(mode: string, verify: (demo: T & { root: string }) => void) {
   const top = mkdtempSync(join(realpathSync(tmpdir()), "recense-demo-test-"));
   let run: ReturnType<typeof forkController> | undefined;
   let phase = "setup";
@@ -375,14 +377,11 @@ test("the sealed demo seeds agent and shared tags", { timeout: 60_000 }, async (
     const listener = await listen();
     const { port } = listener;
     await listener.close();
-    run = forkController(top, port, "agent-tags");
+    run = forkController(top, port, mode);
     phase = "controller started";
     const [demo] = await run.ready;
-    assert.deepEqual(itemTags(demo.root, demo.agentItem), [{ name: "needs-docs", addedBy: ["agent"] }]);
-    assert.deepEqual(itemTags(demo.root, demo.sharedItem), [{ name: "follow-up", addedBy: ["reviewer", "agent"] }]);
-    assert.deepEqual(Object.fromEntries(demo.tagList.tags.map((tag: { name: string; createdBy: string }) =>
-      [tag.name, tag.createdBy])), { "needs-docs": "agent", "follow-up": "reviewer" });
-    phase = "tags verified";
+    verify(demo);
+    phase = `${mode} verified`;
     await stop(top, port);
     assert.deepEqual(await run.exited, [130, null]);
     assert(!existsSync(demo.root));
@@ -393,6 +392,36 @@ test("the sealed demo seeds agent and shared tags", { timeout: 60_000 }, async (
     clearTimeout(watchdog);
     rmSync(top, { recursive: true, force: true });
   }
+}
+
+test("the sealed demo seeds agent and shared tags", { timeout: 60_000 }, async () => {
+  await checkSealedSeed<{
+    agentItem: string; sharedItem: string; tagList: { tags: { name: string; createdBy: string }[] };
+  }>("agent-tags", (demo) => {
+    assert.deepEqual(itemTags(demo.root, demo.agentItem), [{ name: "needs-docs", addedBy: ["agent"] }]);
+    assert.deepEqual(itemTags(demo.root, demo.sharedItem), [{ name: "follow-up", addedBy: ["reviewer", "agent"] }]);
+    assert.deepEqual(Object.fromEntries(demo.tagList.tags.map((tag) => [tag.name, tag.createdBy])),
+      { "needs-docs": "agent", "follow-up": "reviewer" });
+  });
+});
+
+test("the sealed demo seeds issue cards in the release checklist", { timeout: 60_000 }, async () => {
+  await checkSealedSeed<{
+    issueReviewId: string; issueView: Pick<RevisionView, "repoUrl" | "issueRefs" | "docs" | "threads">;
+  }>("issue-cards", ({ issueReviewId, issueView }) => {
+    assert.equal(typeof issueReviewId, "string");
+    assert.equal(issueView.repoUrl, ISSUE_REPO_URL);
+    assert.deepEqual(issueView.issueRefs, ISSUE_REFS);
+    const doc = issueView.docs.find((doc) => doc.path === ISSUE_DOC_PATH);
+    assert(doc?.kind === "markdown");
+    const anchors = doc.blocks.flatMap((block) => block.html.match(/<a\b[^>]*>/g) ?? []);
+    for (const { number } of ISSUE_REFS) {
+      assert(anchors.some((anchor) => anchor.includes(` data-recense-issue="${number}"`) &&
+        anchor.includes(` href="${ISSUE_REPO_URL}/issues/${number}"`)), `Missing issue link for #${number}`);
+    }
+    assert(issueView.threads.some((thread) => thread.comments.some((comment) =>
+      comment.author === "user" && comment.body === ISSUE_COMMENT)));
+  });
 });
 
 test("the demo refuses unsafe ports, rebuilds and stops", { timeout: 120_000 }, async (t) => {

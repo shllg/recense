@@ -11,6 +11,7 @@ import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import type { RevisionView } from "../packages/contract/src/views.ts";
 import { type DemoRound, playRound, startSealedDemo } from "./screenshots/demo.ts";
 import { seedPdfReview } from "./screenshots/pdf-resources.ts";
 import {
@@ -242,9 +243,11 @@ async function cleanStale(top: string, state: DemoState, port?: number): Promise
   console.log("Cleaned up a stale UI demo.");
 }
 
+type Reviewer = (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>;
+
 export async function seedAgentTags(
   context: Parameters<DemoRound>[0],
-  reviewer: (method: string, path: string, body?: unknown) => Promise<Record<string, unknown>>,
+  reviewer: Reviewer,
 ): Promise<{ agentItem: string; sharedItem: string }> {
   const { sealed, sealedRoot, env, server } = context;
   const folder = join(sealedRoot, "agent-tags");
@@ -293,18 +296,81 @@ export async function seedAgentTags(
   return { agentItem, sharedItem };
 }
 
-export const agentTagRound: DemoRound = async (context) => {
-  const result = await playRound(context);
-  const agentTags = await seedAgentTags(context, (m, p, b) => api(result.desktop, m, p, b));
-  return { ...result, agentTags };
-};
+export const ISSUE_REPO_URL = "https://git.example.test/example/field-notes";
+export const ISSUE_REMOTE = `${ISSUE_REPO_URL}.git`;
+export const ISSUE_DOC_PATH = "release-checklist.md";
+export const ISSUE_DOC = `# Release checklist
 
-export function startRound(agentTags: boolean, pdfs = false): DemoRound | undefined {
-  if (!pdfs) return agentTags ? agentTagRound : undefined;
-  const round = agentTags ? agentTagRound : playRound;
+The download page waits for #41, which moves the installer links.
+
+The fix in #38 made the first review load faster. Check it on a phone before the release.
+
+The request in #35 was closed without a change, so the release notes keep the old date format.
+`;
+export const ISSUE_REFS = [
+  { number: 41, title: "Move the installer links to the download page", state: "open" },
+  { number: 38, title: "Load the first review before every doc is ready", state: "merged" },
+  { number: 35, title: "Show the release date beside each version", state: "closed" },
+];
+export const ISSUE_COMMENT = "Does #41 need to land before this release?";
+
+export async function seedIssueReview(
+  { sealed, sealedRoot, env, server }: Parameters<DemoRound>[0], reviewer: Reviewer,
+): Promise<string> {
+  const folder = join(sealedRoot, "issue-cards");
+  mkdirSync(folder, { mode: 0o700 });
+  sealed.git(folder, env, "init", "-q");
+  sealed.git(folder, env, "remote", "add", "origin", ISSUE_REMOTE);
+  writeFileSync(join(folder, ISSUE_DOC_PATH), ISSUE_DOC);
+  sealed.git(folder, env, "add", ISSUE_DOC_PATH);
+  sealed.git(folder, env, "commit", "-qm", "add the release checklist");
+
+  const manifestDir = join(sealedRoot, "issue-cards-manifest");
+  mkdirSync(manifestDir, { mode: 0o700 });
+  const manifest = join(manifestDir, "review.json");
+  writeJson(manifest, {
+    version: 1, title: "Release checklist", topics: [],
+    files: [{ path: ISSUE_DOC_PATH, role: "doc" }],
+    writeup: { overview: "", tldr: "", decisions: null, topics: {} },
+    issueRefs: ISSUE_REFS,
+  });
+  const out = await server.cli(["publish", "--manifest", manifest, "--key", "release-checklist-demo"], folder);
+  let reviewId: unknown;
+  try {
+    reviewId = JSON.parse(out.trim().split("\n").at(-1) as string)?.reviewId;
+  } catch {
+    throw new Error("Publishing the release checklist did not return JSON");
+  }
+  if (typeof reviewId !== "string" || !reviewId)
+    throw new Error("Publishing the release checklist did not return a review ID");
+
+  const review = `/api/v1/reviews/${reviewId}`;
+  const view = await reviewer("GET", `${review}/revisions/1`) as RevisionView;
+  if (view.repoUrl !== ISSUE_REPO_URL || !isDeepStrictEqual(view.issueRefs, ISSUE_REFS))
+    throw new Error("The release checklist revision is missing its expected repository URL or issue references");
+  const doc = view.docs.find((doc) => doc.path === ISSUE_DOC_PATH);
+  const quote = "The download page waits for";
+  const block = doc?.kind === "markdown" && doc.blocks.find((block) => block.text.startsWith(`${quote} #41`));
+  if (!block) throw new Error(`The #41 paragraph is missing from ${ISSUE_DOC_PATH}`);
+  await reviewer("POST", `${review}/threads`, {
+    revision: 1,
+    target: {
+      kind: "doc-span", path: ISSUE_DOC_PATH, blockId: block.id, quote,
+      prefix: "", suffix: block.text.slice(quote.length, quote.length + 32),
+    },
+    body: ISSUE_COMMENT,
+  });
+  return reviewId;
+}
+
+export function startRound(agentTags: boolean, pdfs = false): DemoRound {
   return async (context) => {
-    const result = await round(context);
-    return { ...result, pdfReviewId: await seedPdfReview(context) };
+    const result = await playRound(context);
+    const reviewer: Reviewer = (m, p, b) => api(result.desktop, m, p, b);
+    const tags = agentTags ? await seedAgentTags(context, reviewer) : undefined;
+    const issueReviewId = await seedIssueReview(context, reviewer);
+    const pdfReviewId = pdfs ? await seedPdfReview(context) : undefined;
+    return { ...result, agentTags: tags, issueReviewId, pdfReviewId };
   };
 }
 
@@ -423,6 +489,7 @@ export async function startDemo(top: string, round?: DemoRound, port = worktreeP
     return {
       root, origin, reviewId, stop,
       ...(demo.agentTags && { agentTags: demo.agentTags }),
+      ...(demo.issueReviewId && { issueReviewId: demo.issueReviewId }),
       ...(demo.pdfReviewId && { pdfReviewId: demo.pdfReviewId }),
     };
   } catch (error) {
@@ -654,6 +721,7 @@ if (import.meta.main) {
     if (command === "start") {
       const demo = await startDemo(checkout, startRound(agentTags, pdfs));
       console.log(`origin: ${demo.origin}\nreview: ${demo.origin}/r/${demo.reviewId}`);
+      if (demo.issueReviewId) console.log(`issue cards: ${demo.origin}/r/${demo.issueReviewId}`);
       if (demo.agentTags) {
         console.log(`agent tag: ${demo.origin}/r/${demo.agentTags.agentItem}`);
         console.log(`shared tag: ${demo.origin}/r/${demo.agentTags.sharedItem}`);
