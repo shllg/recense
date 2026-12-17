@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import {
   ItemBranchRequest,
   ItemBranchResult,
+  ItemProjectRequest,
+  ItemProjectResult,
   ItemQueryDefinition,
   type ItemQueryNode,
   ItemQueryRequest,
@@ -29,6 +31,24 @@ test("the items page and branch search bound their branch choices", () => {
     expect(schema.parse(branches)).toEqual(branches);
     expect(schema.safeParse([...branches, "feature/beta"]).success).toBe(false);
     expect(schema.safeParse([""]).success).toBe(false);
+  }
+});
+
+test("project search preserves whitespace and bounds the raw term by the project length", () => {
+  const q = ` ${"x".repeat(LIMITS.titleChars - 2)} `;
+  expect(ItemProjectRequest.parse({ q })).toEqual({ q });
+  for (const body of [{}, { q: "" }, { q: " \t\u00a0" }, { q: `${q} ` }, { q, extra: true }])
+    expect(ItemProjectRequest.safeParse(body).success).toBe(false);
+});
+
+test("the items page and project search bound their project choices", () => {
+  const projects = Array.from({ length: LIMITS.itemProjectChoices }, (_, i) => `atlas-${i}`);
+  expect(ItemProjectResult.safeParse({}).success).toBe(false);
+  for (const schema of [ItemQueryResult.shape.projects, ItemProjectResult.shape.projects]) {
+    expect(schema.parse(projects)).toEqual(projects);
+    expect(schema.safeParse([...projects, "harbor-docs"]).success).toBe(false);
+    expect(schema.safeParse([""]).success).toBe(false);
+    expect(schema.safeParse(["x".repeat(LIMITS.titleChars + 1)]).success).toBe(false);
   }
 });
 

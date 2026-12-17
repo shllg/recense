@@ -224,6 +224,7 @@ test("content requests ignore session cookies when checking for a missing Origin
 test("every documented API endpoint enforces its scope even before its handler exists", async () => {
   expect(ENDPOINTS).toContainEqual({ method: "POST", path: "/api/v1/items/search", scope: "read" });
   expect(ENDPOINTS).toContainEqual({ method: "POST", path: "/api/v1/items/branches", scope: "read" });
+  expect(ENDPOINTS).toContainEqual({ method: "POST", path: "/api/v1/items/projects", scope: "read" });
   expect(ENDPOINTS).toContainEqual({ method: "PUT", path: "/api/v1/reviews/:id/pin", scope: "send" });
   expect(ENDPOINTS).toContainEqual({ method: "PUT", path: "/api/v1/reviews/:id/pin/place", scope: "send" });
   const cookie = await login();
@@ -281,6 +282,7 @@ test("every documented API endpoint enforces its scope even before its handler e
         path === "/api/v1/items/query" ||
         path === "/api/v1/items/search" ||
         path === "/api/v1/items/branches" ||
+        path === "/api/v1/items/projects" ||
         path === "/api/v1/groups" ||
         path === "/api/v1/views" ||
         path === "/api/v1/tags" ||

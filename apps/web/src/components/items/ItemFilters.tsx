@@ -173,7 +173,11 @@ export function ItemFilters({
               );
               const form =
                 phone ||
-                ("field" in node && (node.field === "text" || node.field === "branch" || isTimeField(node.field)));
+                ("field" in node &&
+                  (node.field === "text" ||
+                    node.field === "branch" ||
+                    node.field === "project" ||
+                    isTimeField(node.field)));
               const chip = (
                 <Button
                   size="sm"
