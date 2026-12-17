@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkBudget } from "./check-budget.ts";
+import { checkBudget, SKILL_MAX_BYTES } from "./check-budget.ts";
 
 const temps: string[] = [];
 
@@ -16,6 +16,7 @@ interface TreeOptions {
   agents?: string;
   claude?: string;
   rule?: string;
+  skills?: Record<string, string | null>;
 }
 
 const VALID_RULE = '---\npaths:\n  - "cli/**"\n---\n\n# Rule\n';
@@ -35,13 +36,24 @@ function makeTree(options: TreeOptions = {}): string {
     path.join(root, ".claude", "agents", "worker.md"),
     "---\nname: worker\nmodel: sonnet\n---\n\nBody.\n",
   );
+  for (const rel of Object.keys(SKILL_MAX_BYTES)) {
+    const body = options.skills?.[rel];
+    if (body === null) continue;
+    const file = path.join(root, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, body ?? "# Skill\n");
+  }
   return root;
 }
 
 test("a valid tree passes", () => {
   const { errors, summary } = checkBudget(makeTree());
   assert.deepEqual(errors, []);
-  assert.match(summary, /^check:budget ok: AGENTS\.md \d+\/16384 bytes, 1 rules, 1 agents$/);
+  const count = Object.keys(SKILL_MAX_BYTES).length;
+  assert.match(
+    summary,
+    new RegExp(String.raw`^check:budget ok: AGENTS\.md \d+/16384 bytes, 1 rules, 1 agents, ${count} skill files$`),
+  );
 });
 
 test("an AGENTS.md over the limit fails", () => {
@@ -152,6 +164,66 @@ test("an agent whose name differs from its file name fails", () => {
   const { errors } = checkBudget(root);
   assert.equal(errors.length, 1);
   assert.match(errors[0], /needs name: worker/);
+});
+
+for (const file of ["writing.md", "manifest.md"]) {
+  test(`the review reference ${file} one byte over its limit fails`, () => {
+    const rel = `plugin/skills/recense-review/references/${file}`;
+    const limit = SKILL_MAX_BYTES[rel];
+    const body = `é${"x".repeat(limit - 1)}`;
+    const { errors } = checkBudget(makeTree({ skills: { [rel]: body } }));
+    assert.deepEqual(errors, [`${rel} is ${limit + 1} bytes; the limit is ${limit}`]);
+  });
+}
+
+test("all skill files at exactly their limits pass", () => {
+  const skills: Record<string, string> = {};
+  for (const [rel, limit] of Object.entries(SKILL_MAX_BYTES)) skills[rel] = "x".repeat(limit);
+  assert.deepEqual(checkBudget(makeTree({ skills })).errors, []);
+});
+
+for (const [rel, limit] of Object.entries(SKILL_MAX_BYTES)) {
+  test(`${rel} one byte over its limit fails`, () => {
+    const { errors } = checkBudget(makeTree({ skills: { [rel]: "x".repeat(limit + 1) } }));
+    assert.deepEqual(errors, [`${rel} is ${limit + 1} bytes; the limit is ${limit}`]);
+  });
+}
+
+test("a skill file without a byte limit fails", () => {
+  const root = makeTree();
+  const rel = "plugin/skills/recense-review/references/extra.md";
+  writeFileSync(path.join(root, rel), "# Extra\n");
+  assert.deepEqual(checkBudget(root).errors, [
+    `${rel} has no byte limit; add one to SKILL_MAX_BYTES in scripts/check-budget.ts`,
+  ]);
+});
+
+test("a missing skill file with a byte limit fails", () => {
+  const rel = "plugin/skills/recense-review/SKILL.md";
+  const { errors } = checkBudget(makeTree({ skills: { [rel]: null } }));
+  assert.deepEqual(errors, [`${rel} has a byte limit but is missing`]);
+});
+
+for (const rel of ["plugin/skills/notes.txt", "plugin/skills/recense-review/references/big.MD"]) {
+  test(`${rel} without a byte limit fails`, () => {
+    const root = makeTree();
+    writeFileSync(path.join(root, rel), "Example\n");
+    const { errors } = checkBudget(root);
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes(`${rel} has no byte limit`));
+  });
+}
+
+test("dot files and dot folders under plugin/skills are ignored", () => {
+  const root = makeTree();
+  writeFileSync(path.join(root, "plugin/skills/.DS_Store"), "");
+  mkdirSync(path.join(root, "plugin/skills/.cache"));
+  writeFileSync(path.join(root, "plugin/skills/.cache/x.md"), "# Example\n");
+  const skillDir = path.join(root, "plugin/skills/recense-review");
+  writeFileSync(path.join(skillDir, ".draft.md"), "# Draft\n");
+  mkdirSync(path.join(skillDir, ".notes"));
+  writeFileSync(path.join(skillDir, ".notes/x.md"), "# Example\n");
+  assert.deepEqual(checkBudget(root).errors, []);
 });
 
 test("the real repo passes", () => {

@@ -1,4 +1,4 @@
-// Keeps the agent instructions small and wired (AGENTS.md, "Who does what").
+// Keeps the agent instructions small and wired (AGENTS.md, "Who does what") and skill files small.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -9,6 +9,18 @@ import { fileURLToPath } from "node:url";
 const AGENTS_MAX_BYTES = 16384;
 const CLAUDE_MAX_BYTES = 1024;
 const RULE_MAX_BYTES = 7168;
+
+// Agents load these files on every review, feedback round or publish, so growth costs context
+// each time. The limits sit 10 to 15 percent above the 2026-12-17 sizes, rounded to whole KiB.
+// recense-publish keeps the bound from test/skills.test.ts. Raise a limit only on purpose.
+// Every file shipped from plugin/skills/ needs an entry. The build skips dot-named files and folders.
+export const SKILL_MAX_BYTES: Readonly<Record<string, number>> = {
+  "plugin/skills/recense-feedback/SKILL.md": 20480,
+  "plugin/skills/recense-publish/SKILL.md": 5375,
+  "plugin/skills/recense-review/SKILL.md": 36864,
+  "plugin/skills/recense-review/references/manifest.md": 30720,
+  "plugin/skills/recense-review/references/writing.md": 38912,
+};
 
 export interface BudgetResult {
   errors: string[];
@@ -49,6 +61,22 @@ function markdownFiles(dir: string): string[] {
     .filter((name) => name.endsWith(".md"))
     .sort()
     .map((name) => path.join(dir, name));
+}
+
+function skillFiles(root: string): string[] {
+  const dir = "plugin/skills";
+  if (!existsSync(path.join(root, dir))) return [];
+  const files: string[] = [];
+  function visit(relativeDir: string): void {
+    for (const entry of readdirSync(path.join(root, relativeDir), { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      const rel = path.posix.join(relativeDir, entry.name);
+      if (entry.isDirectory()) visit(rel);
+      else if (entry.isFile()) files.push(rel);
+    }
+  }
+  visit(dir);
+  return files.sort();
 }
 
 export function checkBudget(root: string): BudgetResult {
@@ -116,7 +144,21 @@ export function checkBudget(root: string): BudgetResult {
     }
   }
 
-  const summary = `check:budget ok: AGENTS.md ${agentsBytes}/${AGENTS_MAX_BYTES} bytes, ${rules.length} rules, ${agents.length} agents`;
+  const skills = skillFiles(root);
+  for (const rel of skills) {
+    const limit = SKILL_MAX_BYTES[rel];
+    if (limit === undefined) {
+      errors.push(`${rel} has no byte limit; add one to SKILL_MAX_BYTES in scripts/check-budget.ts`);
+      continue;
+    }
+    const bytes = statSync(path.join(root, rel)).size;
+    if (bytes > limit) errors.push(`${rel} is ${bytes} bytes; the limit is ${limit}`);
+  }
+  for (const rel of Object.keys(SKILL_MAX_BYTES)) {
+    if (!skills.includes(rel)) errors.push(`${rel} has a byte limit but is missing`);
+  }
+
+  const summary = `check:budget ok: AGENTS.md ${agentsBytes}/${AGENTS_MAX_BYTES} bytes, ${rules.length} rules, ${agents.length} agents, ${skills.length} skill files`;
   return { errors, summary };
 }
 
