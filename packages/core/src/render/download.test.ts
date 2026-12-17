@@ -55,7 +55,7 @@ function expectCssPassWork(source: string, written: string) {
   const characters = [...tokenize.mock.calls, ...check.mock.calls].reduce((total, [css]) => total + css.length, 0);
   // nestedImageSets and rewriting scan the source; checkDownloadCss scans the written output.
   expect(characters).toBeLessThanOrEqual(2 * source.length + written.length);
-  // Quadratic work within one tokenizer pass has no seam outside download.ts: download bench covers it (D4).
+  // Quadratic work within one tokenizer pass has no seam outside download-html.ts: download bench covers it (D4).
 }
 
 // Mirror the pacing thresholds in download.ts to count work without a clock.
