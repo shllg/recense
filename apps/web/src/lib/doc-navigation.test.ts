@@ -1,6 +1,6 @@
 import type { RevisionView } from "@recense/contract";
 import { afterEach, expect, test, vi } from "vitest";
-import { docFilename, docHeading, docTitle, findDocHeadings } from "./doc-navigation.ts";
+import { declaresHeading, docFilename, docHeading, docTitle, findDocHeadings } from "./doc-navigation.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -16,6 +16,28 @@ test("filenames use the shortest distinguishing suffix and old titles use the fi
   expect(docs.map((doc) => docFilename(doc, docs))).toEqual(["one/api/guide.md", "two/api/guide.md", "web/guide.md"]);
   expect(docTitle({ kind: "markdown", path: "dir/old.md", blocks: [] })).toBe("old.md");
 });
+test("HTML headings use indices and Markdown headings use declared ids", () => {
+  const headings = [
+    { level: 2, text: "Overview", id: "overview" },
+    { level: 3, text: "Details", id: "details" },
+  ] as const;
+  const html = { kind: "html", headings };
+  expect(declaresHeading(html, "0")).toBe(true);
+  expect(declaresHeading(html, "1")).toBe(true);
+  for (const id of ["2", "01", "-1", "1.0", "", "Overview"]) {
+    expect(declaresHeading(html, id), id).toBe(false);
+  }
+
+  const markdown = { kind: "markdown", headings };
+  expect(declaresHeading(markdown, "overview")).toBe(true);
+  expect(declaresHeading(markdown, "missing")).toBe(false);
+  expect(declaresHeading(markdown, "0")).toBe(false);
+  expect(declaresHeading({ kind: "html" }, "0")).toBe(false);
+  expect(declaresHeading({ kind: "markdown" }, "overview")).toBe(false);
+  expect(declaresHeading({ kind: "source", headings }, "overview")).toBe(false);
+  expect(declaresHeading({ kind: "pdf", headings }, "overview")).toBe(false);
+});
+
 test("heading lookup scans the open doc once and checks the declared tag and id", () => {
   const section = document.createElement("section");
   section.dataset.readingDoc = "doc.md";

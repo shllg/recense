@@ -47,6 +47,12 @@ function ownHeadings(root: ParentNode, doc: HeadingDoc): HTMLElement[] {
   });
 }
 
+/** A reading address names a declared heading of the doc: an HTML doc's heading index, a Markdown doc's heading id. */
+export function declaresHeading(doc: { kind: string; headings?: readonly DocHeading[] }, id: string): boolean {
+  if (doc.kind === "html") return /^(0|[1-9]\d*)$/.test(id) && !!doc.headings?.[Number(id)];
+  return doc.kind === "markdown" && !!doc.headings?.some((heading) => heading.id === id);
+}
+
 /** Never interpret a declared heading as an app id or interpolate it into a selector. */
 export function docHeading(root: ParentNode, doc: HeadingDoc, id: string): HTMLElement | undefined {
   const heading = doc.headings?.find((heading) => heading.id === id);

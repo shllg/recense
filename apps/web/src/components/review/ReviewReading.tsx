@@ -1,8 +1,8 @@
 import type { RevisionView } from "@recense/contract";
 import type { ComponentProps, ReactNode } from "react";
-import { docView, type ReadingDoc, readingDocs } from "../../lib/doc-view.ts";
+import { type ReadingDoc, readingDocs } from "../../lib/doc-view.ts";
 import type { SavedDraft } from "../../lib/drafts.ts";
-import { readingPositionKey } from "../../lib/reading-position.ts";
+import { tabPositionKey } from "../../lib/reading-position.ts";
 import type { PassageJump } from "../../lib/use-link-landing.ts";
 import { type IntentState, useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
@@ -79,13 +79,7 @@ export function ReviewReading({
   depthSlot?: HTMLElement | null;
 }) {
   useReadingPosition({
-    storageKey: readingPositionKey(
-      reviewId,
-      tab,
-      tab === "docs" ? (openDoc?.path ?? "") : "",
-      revision.seq,
-      docView(openDoc, search.view) ?? (openDoc?.kind === "html" ? "original" : "reading"),
-    ),
+    storageKey: tabPositionKey(reviewId, tab, revision.seq, openDoc, search.view),
     selector: tab === "comments" ? '[id^="thread-"]' : '[id^="block-"], [id^="html-doc-"]',
     active:
       visible &&

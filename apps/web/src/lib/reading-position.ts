@@ -1,5 +1,7 @@
 import { z } from "@recense/contract/browser";
+import type { ReviewSearch } from "../router.tsx";
 import { appElementId, docHeading, type HeadingDoc } from "./doc-navigation.ts";
+import { docView, type ReadingDoc } from "./doc-view.ts";
 import { revealReadingTarget } from "./reading-reveal.ts";
 
 export const readingKey = "recense.reading.v1";
@@ -28,6 +30,23 @@ export function readingPositionKey(
   view: "reading" | "original" | "source" = "reading",
 ) {
   return [reviewId, tab, doc, ...(tab === "docs" && revision !== undefined ? [revision, view] : [])].join("\n");
+}
+
+/** The position key of what a reading tab shows; only the Docs tab adds its open doc, revision and view. */
+export function tabPositionKey(
+  reviewId: string,
+  tab: string,
+  revision: number | undefined,
+  openDoc: ReadingDoc | undefined,
+  view: ReviewSearch["view"],
+) {
+  return readingPositionKey(
+    reviewId,
+    tab,
+    tab === "docs" ? (openDoc?.path ?? "") : "",
+    revision,
+    docView(openDoc, view) ?? (openDoc?.kind === "html" ? "original" : "reading"),
+  );
 }
 
 // Storage may be missing, full or hold anything; every failure leaves the reader at the top.

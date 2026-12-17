@@ -20,7 +20,7 @@ import { keepItemsOrigin } from "../../lib/item-query-url.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { focusReadingTarget } from "../../lib/reading-focus.ts";
-import { readingPositionKey } from "../../lib/reading-position.ts";
+import { tabPositionKey } from "../../lib/reading-position.ts";
 import { leaveReviewSpot } from "../../lib/review-link.ts";
 import type { PassageJump } from "../../lib/use-link-landing.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
@@ -134,13 +134,7 @@ export function DocView({
     () =>
       entry && openDoc?.kind === "html"
         ? {
-            key: readingPositionKey(
-              props.reviewId,
-              "docs",
-              openDoc.path,
-              props.revision,
-              docView(openDoc, search.view) ?? "original",
-            ),
+            key: tabPositionKey(props.reviewId, "docs", props.revision, openDoc, search.view),
             entry,
             returning,
             target: headingTarget,

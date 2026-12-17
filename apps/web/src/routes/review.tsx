@@ -38,6 +38,7 @@ import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
 import { useDiffCounts } from "../lib/diff-counts.ts";
 import type { NavigateDiff } from "../lib/diff-navigation.ts";
+import { declaresHeading } from "../lib/doc-navigation.ts";
 import { docsCount } from "../lib/doc-view.ts";
 import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib/download.ts";
 import { draftKey, hasDraft, type SavedDraft, saveDraft } from "../lib/drafts.ts";
@@ -178,13 +179,7 @@ function LoadedReview({
   const followLink = (event: MouseEvent) =>
     followReadingLink(event, { review, revision, address, target, focus, navigateReading });
   const onHeading = (id: string) => {
-    if (
-      !openDoc ||
-      !(openDoc.kind === "html"
-        ? /^(0|[1-9]\d*)$/.test(id) && openDoc.headings?.[Number(id)]
-        : openDoc.kind === "markdown" && openDoc.headings?.some((heading) => heading.id === id))
-    )
-      return;
+    if (!openDoc || !declaresHeading(openDoc, id)) return;
     navigateReading(
       { ...search, rev: seq, tab: "docs", doc: openDoc.path, thread: undefined },
       `h-${encodeURIComponent(id)}`,

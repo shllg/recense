@@ -4,7 +4,7 @@ import type { ThreadJump } from "../components/reading/BlockThreads.tsx";
 import type { HtmlNavigation } from "../components/reading/HtmlDocFrame.tsx";
 import type { ReviewSearch } from "../router.tsx";
 import { claimDraft } from "./composer-owner.ts";
-import { appElementId, docHeading } from "./doc-navigation.ts";
+import { appElementId, declaresHeading, docHeading } from "./doc-navigation.ts";
 import { docView } from "./doc-view.ts";
 import { draftKey } from "./drafts.ts";
 import { keepItemsOrigin } from "./item-query-url.ts";
@@ -254,7 +254,7 @@ function fulfilHeading(
   complete: CompleteIntent,
 ) {
   if (intent.headingId !== undefined && docsVisible && openDoc?.kind === "html") {
-    const valid = /^(0|[1-9]\d*)$/.test(intent.headingId) && openDoc.headings?.[Number(intent.headingId)];
+    const valid = declaresHeading(openDoc, intent.headingId);
     setFailedHeading(valid ? undefined : current.navigation);
     complete();
     return true;
