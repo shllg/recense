@@ -533,6 +533,19 @@ describe.each([
     expect(button(name)).toBeTruthy();
   });
 
+  test("only the Project picker searches for a whitespace-only term", async () => {
+    const q = "\u00a0";
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [q] }));
+    fireEvent.change(input, { target: { value: q } });
+    if (field === "project") await waitFor(() => expect(sent("POST", path)).toEqual({ q }));
+    else expect(fetchMock.mock.calls.some(([url]) => url === path)).toBe(false);
+  });
+
   test("the picker filters locally without a request or error for an over-length term", async () => {
     mount("/items");
     await findRow(1);

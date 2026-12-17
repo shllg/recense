@@ -3595,12 +3595,14 @@ of an item with that branch, then by name in ascending code-unit order. The resp
 ### Item project search
 
 `POST /api/v1/items/projects` requires `read` and takes `{ q }` as a JSON body. The required
-`q` takes 1 to `titleChars` (200) characters and must contain a non-whitespace character.
+`q` takes 1 to `titleChars` (200) characters. Project search accepts whitespace-only terms.
+Branch search requires a non-whitespace character.
 The server refuses unknown keys. An invalid body returns `400 invalid_request`.
 
 The search covers distinct non-null `InboxItem.project` values on the owner's unbinned items,
 excluding moved local copies. If the stored project is null, it uses the repository row's name
-unless that name is `.git`. The name matching `q` exactly as sent comes first. The next three tiers
+unless that name is `.git`. Typing a project name exactly as stored returns it first, even
+when the name consists entirely of whitespace. The next three tiers
 remove leading and trailing whitespace from `q` and ignore case. They rank names equal to
 that term first, then names that start with it, then names that contain it elsewhere.
 Within each tier, projects come newest first by the latest `updatedAt`

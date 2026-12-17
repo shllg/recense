@@ -437,10 +437,25 @@ describe.each([
   });
 
   test("search rejects invalid and oversized requests", async () => {
-    for (const body of [{ q: "" }, { q: "   " }, { q: "x".repeat(maxChars + 1) }, {}, { q: "alpha", extra: true }])
-      await error(await f.request(path, "POST", body), 400, "invalid_request");
+    const invalid = [{ q: "" }, { q: "x".repeat(maxChars + 1) }, {}, { q: "alpha", extra: true }];
+    if (field === "branch") invalid.push({ q: "   " });
+    for (const body of invalid) await error(await f.request(path, "POST", body), 400, "invalid_request");
     await error(await f.request(path, "POST", { q: "x".repeat(LIMITS.itemQueryRequestBytes) }), 413, "too_large");
   });
+});
+
+test("project search returns an older whitespace-only name first when typed exactly", async () => {
+  const project = "\u00a0";
+  const recent = Array.from({ length: LIMITS.itemProjectChoices }, (_, i) => `atlas-${i}`);
+  const now = f.deps.now();
+  await seed([
+    row({ project, updatedAt: now - recent.length }),
+    ...recent.map((name, i) => row({ project: name, updatedAt: now - i })),
+  ]);
+  expect((await list()).projects).toEqual(recent);
+  const response = await f.request("/items/projects", "POST", { q: project });
+  expect(response.status).toBe(200);
+  expect(ItemProjectResult.parse(await response.json()).projects).toEqual([project, ...recent.slice(0, -1)]);
 });
 
 test("project search finds an older repository-name fallback and the project filter matches its review", async () => {

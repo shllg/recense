@@ -36,8 +36,8 @@ test("the items page and branch search bound their branch choices", () => {
 
 test("project search preserves whitespace and bounds the raw term by the project length", () => {
   const q = ` ${"x".repeat(LIMITS.titleChars - 2)} `;
-  expect(ItemProjectRequest.parse({ q })).toEqual({ q });
-  for (const body of [{}, { q: "" }, { q: " \t\u00a0" }, { q: `${q} ` }, { q, extra: true }])
+  for (const term of [q, " ", " \t\u00a0"]) expect(ItemProjectRequest.parse({ q: term })).toEqual({ q: term });
+  for (const body of [{}, { q: "" }, { q: `${q} ` }, { q, extra: true }])
     expect(ItemProjectRequest.safeParse(body).success).toBe(false);
 });
 
