@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { blobs, files, reviews, revisions, writeups } from "../../db/schema.ts";
 import { classicPdf } from "../../test/pdf.ts";
-import { mp4, webm } from "../../test/recording.ts";
+import { avifNamedMp4, matroska, mp4, webm } from "../../test/recording.ts";
 import { mailboxFixture } from "../mailbox/test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
@@ -99,9 +99,11 @@ async function recordingAsset(path: string, bytes: Buffer): Promise<PublishFile>
 }
 
 test.each([
-  ["clip.MP4", mp4, webm],
-  ["clip.webm", webm, mp4],
-] as const)("direct publish checks the signature of writeup recording %s", async (path, valid, invalid) => {
+  ["WebM", "clip.MP4", mp4, webm],
+  ["MP4", "clip.webm", webm, mp4],
+  ["AVIF", "clip.mp4", mp4, avifNamedMp4],
+  ["Matroska", "clip.webm", webm, matroska],
+] as const)("direct publish refuses %s bytes in writeup recording %s", async (_format, path, valid, invalid) => {
   const overview = `![Clip](${path})`;
   const response = await publishFiles([await recordingAsset(path, invalid)], overview);
   expect(response.status).toBe(400);
@@ -109,6 +111,16 @@ test.each([
     error: { code: "invalid_request", message: `Invalid recording signature in ${path}.` },
   });
   expect((await publishFiles([await recordingAsset(path, valid)], overview)).status).toBe(200);
+});
+
+test("direct publish accepts a WebM DocType after the four EBML version children", async () => {
+  const header = Buffer.concat([
+    Buffer.from("1a45dfa3974286810142f7810142f2810442f38108", "hex"),
+    Buffer.from("428284", "hex"),
+    Buffer.from("webm"),
+  ]);
+  const asset = await recordingAsset("clip.webm", header);
+  expect((await publishFiles([asset], "![Clip](clip.webm)")).status).toBe(200);
 });
 
 test("direct publish checks recordings owned by a Markdown doc even without an asset list", async () => {

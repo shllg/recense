@@ -8,7 +8,7 @@ import { LIMITS, PublishRequest } from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
 import * as executor from "../../server/publish/executor.ts";
-import { mp4 } from "../../test/recording.ts";
+import { avifNamedMp4, matroska, mp4, webm } from "../../test/recording.ts";
 import * as direct from "../direct/index.ts";
 import * as http from "../http.ts";
 import { resolvePublish } from "../publish/resolve.ts";
@@ -249,7 +249,7 @@ test("publishes media as parentless assets read from the worktree and from a sou
 
 test.each([
   ["mp4", mp4, "an MP4"],
-  ["webm", Buffer.from("1a45dfa380", "hex"), "a WebM"],
+  ["webm", webm, "a WebM"],
 ] as const)("checks the %s signature on publish and on the upload read", async (ext, bytes, format) => {
   const f = await fixture();
   const source = `clip\ufe0f.${ext}`;
@@ -270,6 +270,21 @@ test.each([
   if (!blob) throw new Error("Missing recording blob");
   await writeFile(join(f.root, source), "fake");
   await expect(blob.read()).rejects.toThrow(message);
+});
+
+test.each([
+  ["mp4", avifNamedMp4, 'media is not an MP4 recording (major brand "avif")'],
+  ["webm", matroska, 'media is not a WebM recording (DocType "matroska")'],
+] as const)("refuses writeup media named .%s with a mismatched container type", async (ext, bytes, message) => {
+  const f = await fixture();
+  const source = `clip\ufe0f.${ext}`;
+  const path = `media/clip.${ext}`;
+  await writeFile(join(f.root, source), bytes);
+  await refused(
+    f,
+    { media: [{ path, source }], writeup: { overview: `![Clip](${path})`, tldr: "", decisions: null, topics: {} } },
+    `recense: ${message}: clip\\u{fe0f}.${ext}\n`,
+  );
 });
 
 test("a symlink inside the worktree that escapes it is refused", async () => {

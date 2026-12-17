@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ImportBundle, RevisionView } from "@recense/contract";
 import { expect, onTestFinished, test } from "vitest";
 import { classicPdf } from "../../test/pdf.ts";
-import { mp4, webm } from "../../test/recording.ts";
+import { avifNamedMp4, matroska, mp4, webm } from "../../test/recording.ts";
 import { bundle, importFixture, required } from "./import-test-support.ts";
 
 test("imports a historical revision with an extension-only media path", async () => {
@@ -29,9 +29,11 @@ test("imports a historical revision with an extension-only media path", async ()
 });
 
 test.each([
-  ["clip.mp4", mp4, webm],
-  ["clip.webm", webm, mp4],
-] as const)("hub import checks the signature of Markdown doc asset %s", async (path, valid, invalid) => {
+  ["WebM", "clip.mp4", mp4, webm],
+  ["MP4", "clip.webm", webm, mp4],
+  ["AVIF", "clip.mp4", mp4, avifNamedMp4],
+  ["Matroska", "clip.webm", webm, matroska],
+] as const)("hub import refuses %s bytes in Markdown doc asset %s", async (_format, path, valid, invalid) => {
   const f = await importFixture();
   onTestFinished(() => f.cleanup());
   const input = ImportBundle.parse(await bundle(f));

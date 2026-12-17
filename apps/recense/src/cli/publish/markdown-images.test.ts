@@ -1,10 +1,10 @@
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PublishManifest } from "@recense/contract";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import * as executors from "../../server/publish/executor.ts";
 import { executeWork } from "../../server/publish/work.ts";
-import { mp4 } from "../../test/recording.ts";
+import { avifNamedMp4, matroska, mp4 } from "../../test/recording.ts";
 import { directFixture } from "../direct-test-support.ts";
 import { publishContext, resolvePublish } from "./resolve.ts";
 import { shortcutManifest } from "./shortcut.ts";
@@ -63,6 +63,16 @@ test.each(["shortcut", "manifest"] as const)(
     await expect(f.publish()).rejects.toThrow("media is not an MP4 recording: clip.mp4");
   },
 );
+
+describe.each(["shortcut", "manifest"] as const)("%s Markdown doc recordings", (mode) => {
+  test.each([
+    ["clip.mp4", avifNamedMp4, 'media is not an MP4 recording (major brand "avif")'],
+    ["clip.webm", matroska, 'media is not a WebM recording (DocType "matroska")'],
+  ] as const)("refuses a mismatched container type in %s", async (path, bytes, message) => {
+    const f = await fixture(mode, { "plan.md": `![clip](${path})`, [path]: bytes }, ["plan.md"]);
+    await expect(f.publish()).rejects.toThrow(`${message}: ${path}`);
+  });
+});
 
 test.each(["shortcut", "manifest"] as const)(
   "%s does not create a worker executor for Markdown docs without image syntax",

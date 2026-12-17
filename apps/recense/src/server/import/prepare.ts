@@ -11,6 +11,7 @@ import {
   needsYouCount,
   PDF_HEAD_BYTES,
   PublishRequest,
+  RECORDING_HEAD_BYTES,
   writeupIsEmpty,
 } from "@recense/contract";
 import { decodeText } from "@recense/core";
@@ -234,7 +235,7 @@ export async function prepareImport(
           if (total > LIMITS.htmlDocWithAssetsBytes) throw new ApiError("too_large");
         }
       }
-      await checkRecordingSignatures(input.files, ownerHead(deps.blobs, ownerId, signal, 8));
+      await checkRecordingSignatures(input.files, ownerHead(deps.blobs, ownerId, signal, RECORDING_HEAD_BYTES));
       await checkPdfSignatures(input.files, ownerHead(deps.blobs, ownerId, signal, PDF_HEAD_BYTES));
       await resolveNoteRanges(input.files, read, execute);
       revisionsToCount.push({ id: revision.id, files: input.files });
