@@ -42,30 +42,14 @@ with the reviewer's session can send instructions to the waiting agent in the re
   `allow-same-origin`, `allow-top-navigation`, `allow-popups` or `allow-forms`.
 - The content path never reads cookies. Its key names one HTML doc of one revision, and it serves
   only that doc and its listed assets (one exception: `api-and-auth.md`).
-- Frame messages: the parent accepts a message only when `event.source` is that frame's
-  `contentWindow` and it parses with the contract's limits. After ready, `recense:commenting` enables
-  picks and names the comment key and the app's own plain-text paragraph hint. `recense:anchor` and
-  `recense:pick` propose anchors, shown to and saved only by the reviewer. `recense:ambiguous` asks
-  for a longer passage. `recense:comment` carries nothing and opens the composer only for the
-  parent's offer from that frame.
-  `recense:unpick` drops a pick; `recense:clear-selection` clears both. The parent posts only
-  that doc's quotes into the frame, never comment bodies. A link to another doc arrives as
-  `recense:navigate`; the parent opens only a doc of the same revision, in that doc's own section.
-  `recense:jump` (three bounded lengths, two hashes, exact keys, no text) goes only to its doc's
-  ready frame until it navigates away. A unique match only gets a `recense-jump` highlight
-  (constructed sheet, layer `recense`), its diagram source, a centring scroll, a position report
-  and `recense:jumped`; the parent takes only its `found` from the current trusted frame for its
-  pending jump. `recense:jump-clear` removes it.
-  No doc script runs, so only recense's code can send. After a load it did not cause, the parent takes
-  nothing from the frame until it reloads it. `doc-navigation.md` adds `recense:goto` and
-  `recense:position`.
+- Frame messages between the app and an HTML doc's frame: `frame-messages.md`.
 - A doc's own scripts never run: no inline script, event handler, `javascript:` URL or script
   file. Only recense's bridge runs, allowed by its hash. WebRTC reaches the network and no CSP stops
   it, so never allow a doc's own script.
 - Links: only `http:`, `https:` and `mailto:`, with `rel="noopener noreferrer nofollow"`. Relative
   links keep no `href`, except links between docs as `doc-navigation.md` defines them.
 - Mermaid: one frame per Markdown diagram, one hidden frame at a time per HTML doc
-  (`doc-navigation.md`), from `/mermaid-frame.html`, `sandbox="allow-scripts"` without
+  (`frame-messages.md`), from `/mermaid-frame.html`, `sandbox="allow-scripts"` without
   `allow-same-origin`, a bundled, pinned Mermaid, no CDN, `securityLevel: "strict"`,
   `startOnLoad: false`. The frame takes messages only from its parent; colors only `#rrggbb`. A
   Markdown diagram is commented on as one block.

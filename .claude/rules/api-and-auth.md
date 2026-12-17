@@ -56,24 +56,5 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
   hash to every session; every other hash keeps the owner-filtered lookup.
 - Serve stored content with a server-chosen `Content-Type` and `X-Content-Type-Options: nosniff`.
 - Errors use one shape: `{"error":{"code","message"}}`. No stack traces and no other owner's ids.
-- Frame messages are defined once, in `packages/contract/src/frame-*.ts` and the contract files
-  they import for field rules (such as `target.ts`, `doc.ts`, `views.ts`, `themes.ts`,
-  `path-rules.ts`); the bridge checks the same rules. Read `content-isolation.md` and
-  `doc-navigation.md` before changing a frame field's rule in any of them.
-- Thread frame messages (`content-isolation.md` has no room): `recense:thread-click` carries a
-  thread id or `null`, and the app opens only an id it sent that frame in its latest
-  `recense:highlight`. `recense:show-thread` names the open thread or none; with `reveal` and a
-  found quote, the bridge opens its `details`, scrolls it the least distance into view and sends
-  `recense:position` when the position changed. `recense:thread-rect` goes only for the shown
-  thread: its passage box in integers within `FRAME_LIMITS.rectPx`, or `null`, after a show or a
-  highlight, and at most once per animation frame after a scroll, resize, root resize, layout
-  event, or a layout, changed, diagram or theme message.
-- Issue frame messages (`doc-navigation.md` has no room): `recense:repo` carries only a checked
-  repo URL and optional issue refs that pass the contract's `IssueRef` rules to a ready frame; one
-  invalid entry refuses the whole message. The bridge wraps `#123` text in its own links, never in
-  code, pre, a or non-HTML elements, and draws a ref's card only as text in a closed shadow root,
-  as the glossary card. A click on its own link, or the card's button, posts `recense:issue` with
-  only the number; a touch tap with a collapsed selection and no modifier key on a link with a ref
-  opens the card and posts nothing. The parent opens only its own `repoUrl` with that number,
-  never a URL from the frame.
+- Frame messages, and the field rules their contract files import: `frame-messages.md`.
 - Every change here needs `recense-security-reviewer`.
