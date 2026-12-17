@@ -13,7 +13,11 @@ import {
 } from "@recense/contract";
 import { ApiError } from "../http/errors.ts";
 
-export async function checkRecordingSignatures(files: PublishFile[], readHead: (hash: string) => Promise<ArrayBuffer>) {
+export async function checkRecordingSignatures(
+  files: PublishFile[],
+  readHead: (hash: string) => Promise<ArrayBuffer>,
+  signatureError = recordingSignatureError,
+) {
   const markdown = files.filter(isRenderedMarkdownDoc);
   const parents = new Set(markdown.map((doc) => doc.path));
   const listed = new Set(markdown.flatMap((doc) => doc.assets ?? []));
@@ -27,7 +31,7 @@ export async function checkRecordingSignatures(files: PublishFile[], readHead: (
     const key = `${extension}:${file.newBlob}`;
     if (checked.has(key)) continue;
     const head = await readHead(file.newBlob);
-    if (recordingSignatureError(extension, new Uint8Array(head)))
+    if (signatureError(extension, new Uint8Array(head)))
       throw new ApiError("invalid_request", { kind: "recording_signature", path: file.path });
     checked.add(key);
   }

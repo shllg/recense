@@ -10,6 +10,7 @@ import {
   PublishRequest,
   RECORDING_HEAD_BYTES,
   ReviewVerdict,
+  recordingContainerError,
   recordingSignatureError,
   WriteupArea,
   WriteupInput,
@@ -25,6 +26,26 @@ describe("recording signatures", () => {
   const ebml = (sizeAndChildren: string) => hex(`1a45dfa3 ${sizeAndChildren}`);
   const webmElement = "4282 84 7765626d";
   const matroskaElement = "4282 88 6d6174726f736b61";
+
+  test.each([
+    ["mp4", fileType("avif"), undefined],
+    ["webm", ebml(`8b ${matroskaElement}`), undefined],
+    ["mp4", ebml(`87 ${webmElement}`), mp4Error],
+    ["webm", fileType("isom"), webmError],
+    ["png", Buffer.alloc(0), undefined],
+  ] as const)("checks only the container for %s on import (case %#)", (extension, head, expected) => {
+    expect(recordingContainerError(extension, head)).toBe(expected);
+  });
+
+  const largeFileType = (brand: string) =>
+    Buffer.concat([hex("00000001 66747970 0000000000000018"), Buffer.from(brand), Buffer.alloc(4)]);
+  test.each([
+    ["isom", largeFileType("isom"), undefined],
+    ["avif", largeFileType("avif"), `${mp4Error} (major brand "avif")`],
+    ["a truncated brand", largeFileType("isom").subarray(0, 19), mp4Error],
+  ] as const)("reads %s after the 64-bit ftyp box size", (_label, head, expected) => {
+    expect(recordingSignatureError("mp4", head)).toBe(expected);
+  });
 
   test.each(["isom", "mp42", "M4V ", "iso5"])("accepts MP4 major brand %j", (brand) => {
     expect(recordingSignatureError("mp4", fileType(brand))).toBeUndefined();

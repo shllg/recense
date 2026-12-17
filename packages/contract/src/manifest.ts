@@ -375,7 +375,6 @@ function ebmlVint(bytes: Uint8Array, offset: number, kind: "id" | "size") {
 }
 
 function webmDocType(head: Uint8Array): string | undefined {
-  if (head[0] !== 0x1a || head[1] !== 0x45 || head[2] !== 0xdf || head[3] !== 0xa3) return;
   const headerSize = ebmlVint(head, 4, "size");
   if (!headerSize || headerSize.value > head.length - headerSize.next) return;
   const header = head.subarray(headerSize.next, headerSize.next + headerSize.value);
@@ -394,21 +393,35 @@ function webmDocType(head: Uint8Array): string | undefined {
   }
 }
 
-/** Check the recording's MP4 major brand or WebM DocType within its first 1024 bytes. */
+const mp4Error = "media is not an MP4 recording";
+const webmError = "media is not a WebM recording";
+
+/** Hub import keeps the container check for revisions published before the major brand and DocType rule. */
+export function recordingContainerError(extension: string, head: Uint8Array): string | undefined {
+  if (extension === "mp4" && String.fromCharCode(...head.subarray(4, 8)) !== "ftyp") return mp4Error;
+  if (extension === "webm" && (head[0] !== 0x1a || head[1] !== 0x45 || head[2] !== 0xdf || head[3] !== 0xa3))
+    return webmError;
+}
+
+/** Publish checks the container and the MP4 major brand or WebM DocType within the first 1024 bytes. */
 export function recordingSignatureError(extension: string, head: Uint8Array): string | undefined {
   const bytes = head.subarray(0, RECORDING_HEAD_BYTES);
+  const containerError = recordingContainerError(extension, bytes);
+  if (containerError) return containerError;
   if (extension === "mp4") {
-    const error = "media is not an MP4 recording";
-    if (bytes.length < 12 || String.fromCharCode(...bytes.subarray(4, 8)) !== "ftyp") return error;
-    const brand = String.fromCharCode(...bytes.subarray(8, 12));
+    const boxSize = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0);
+    const brandOffset = boxSize === 1 ? 16 : 8;
+    if (bytes.length < brandOffset + 4) return mp4Error;
+    const brand = String.fromCharCode(...bytes.subarray(brandOffset, brandOffset + 4));
     if (mp4MajorBrands.has(brand)) return;
-    return /^[A-Za-z0-9 ]{4}$/.test(brand) ? `${error} (major brand "${brand}")` : `${error} (unknown major brand)`;
+    return /^[A-Za-z0-9 ]{4}$/.test(brand)
+      ? `${mp4Error} (major brand "${brand}")`
+      : `${mp4Error} (unknown major brand)`;
   }
   if (extension === "webm") {
-    const error = "media is not a WebM recording";
     const docType = webmDocType(bytes);
     if (docType === "webm") return;
-    return docType && /^[A-Za-z0-9_-]{1,32}$/.test(docType) ? `${error} (DocType "${docType}")` : error;
+    return docType && /^[A-Za-z0-9_-]{1,32}$/.test(docType) ? `${webmError} (DocType "${docType}")` : webmError;
   }
 }
 

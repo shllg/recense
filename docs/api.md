@@ -342,11 +342,13 @@ These rules also apply to the bundled sample SVG at its fixed hash.
 
 Local and hub uploads share the 25 MiB per-file and 256 MiB per-revision limits. A revision
 can list up to 50 writeup media files. Parented Markdown doc assets count toward the revision's file limit.
-On publish and hub import, the server checks the first 1024 bytes of each writeup or Markdown doc recording.
+On publish, the server checks the first 1024 bytes of each writeup or Markdown doc recording.
 An MP4 must have `ftyp` at byte offset 4. The allowed major brands are
 `isom`, `iso2`, `iso3`, `iso4`, `iso5`, `iso6`, `iso7`, `iso8`, `iso9`, `mp41`, `mp42`,
 `avc1`, `M4V ` (with a trailing space), `M4VH`, `M4VP` or `dash`. Brands are case-sensitive.
 A WebM must start with the EBML header (`1A 45 DF A3`) and declare DocType `webm` in that header.
+Hub import checks only the container signature (`ftyp` at offset 4 for MP4, leading bytes `1A 45 DF A3` for WebM)
+so revisions published before the major brand and DocType rule still import.
 A failed check returns `400 invalid_request` naming the recording's path.
 
 Markdown image syntax can reference an image or a recording. The renderer keeps a source only
