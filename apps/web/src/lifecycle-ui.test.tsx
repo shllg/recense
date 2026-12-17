@@ -651,7 +651,7 @@ test("an approval that expires while refetches fail joins Done in updatedAt and 
     ["Newer retired", "Same-time retired", "Recently approved", "Older retired"].map(row),
   );
   // The cache still has the old Active row: the displayed grouping and order handle expiry.
-  expect(client.getQueryData<InboxData>(["inbox"])?.items[0]).toEqual(approved);
+  expect(client.getQueryData<InboxData>(["inbox"])?.items[0]).toEqual({ ...approved, openQuestions: null });
 });
 
 async function failInboxRefetches() {

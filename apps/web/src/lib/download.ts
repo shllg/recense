@@ -1,8 +1,13 @@
 import type { RevisionView } from "@recense/contract";
 
+function revisionKind(revision: RevisionView) {
+  if (!revision.writeupEmpty || revision.base !== null) return "review";
+  return revision.questionSet && !revision.files.some((file) => file.role === "doc") ? "ask" : "publish";
+}
+
 function baseDoc(revision: RevisionView) {
   // The server builds docs in file order (ord, id), including both views of a path.
-  return revision.writeupEmpty && revision.base === null
+  return revisionKind(revision) === "publish"
     ? (revision.docs.find((doc) => doc.path === revision.main) ?? revision.docs[0])
     : undefined;
 }
@@ -50,5 +55,5 @@ export function downloadBaseIsHtml(revision: RevisionView): boolean {
 }
 
 export function downloadHasDiff(revision: RevisionView): boolean {
-  return !(revision.writeupEmpty && revision.base === null) && revision.files.some((file) => file.role === "diff");
+  return revisionKind(revision) === "review" && revision.files.some((file) => file.role === "diff");
 }

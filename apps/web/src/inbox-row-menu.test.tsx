@@ -262,6 +262,13 @@ test.each(["before", "after"] as const)(
   },
 );
 
+test.each([0, 1])("the inbox row shows %i open questions when a set is present", async (count) => {
+  target({ kind: "ask", openQuestions: count });
+  mount();
+  expect((await rowLink()).textContent).toContain(count === 1 ? "1 open question" : "0 open questions");
+  expect((await rowLink("Open review")).textContent).not.toContain("open question");
+});
+
 test("an inbox menu shows shortcut keys only on the open review's row", async () => {
   mount(`/r/${id}`);
   for (const title of ["Row review", "Open review"]) {

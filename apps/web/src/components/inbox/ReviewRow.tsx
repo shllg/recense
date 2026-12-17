@@ -1,6 +1,16 @@
 import type { InboxItem, KeyBinding } from "@recense/contract";
 import { Link } from "@tanstack/react-router";
-import { CircleAlert, CircleCheck, Ellipsis, GripVertical, MessageSquare, Pencil, Pin, Tag } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  Ellipsis,
+  GripVertical,
+  MessageCircleQuestion,
+  MessageSquare,
+  Pencil,
+  Pin,
+  Tag,
+} from "lucide-react";
 import { useRef } from "react";
 import { plural } from "../../lib/count.ts";
 import { decisionCountText } from "../../lib/needs-you.ts";
@@ -173,6 +183,13 @@ export function ReviewRow({
             <span data-needs-you-count className="inline-flex min-w-0 items-center gap-[3px]">
               <Icon icon={review.needsYouCount > 0 ? CircleAlert : CircleCheck} size={11} />
               <span className="min-w-0 truncate">{decisionCountText(review.needsYouCount)}</span>
+            </span>
+          )}
+          {review.openQuestions != null && (
+            <span className="inline-flex items-center gap-[3px]">
+              <Icon icon={MessageCircleQuestion} size={11} />
+              {review.openQuestions}
+              {plural(review.openQuestions, " open question")}
             </span>
           )}
           {review.openThreads > 0 && (
