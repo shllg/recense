@@ -509,6 +509,30 @@ describe.each([
     await waitFor(() => expect(requests.at(-1)?.definition.where).toEqual({ field, op: "is", values: [found] }));
   });
 
+  test("a Turkish locale keeps a matching page name visible after an empty server search", async () => {
+    const name = "Iris";
+    const term = "ıri";
+    if (field === "branch") branches.push(name);
+    else projects.push(name);
+    mount("/items");
+    await findRow(1);
+    fireEvent.keyDown(button("Add filter"), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    const input = await screen.findByRole("searchbox", { name: `Find a ${field}` });
+    expect(button(name)).toBeTruthy();
+
+    const original = String.prototype.toLocaleLowerCase;
+    const locale = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
+      return original.call(this, "tr");
+    });
+    onTestFinished(() => locale.mockRestore());
+    fetchMock.mockResolvedValueOnce(Response.json({ [plural]: [] }));
+    fireEvent.change(input, { target: { value: term } });
+    await waitFor(() => expect(sent("POST", path)).toEqual({ q: term }));
+    await waitFor(() => expect(screen.queryByText(`Loading ${plural}…`)).toBeNull());
+    expect(button(name)).toBeTruthy();
+  });
+
   test("the picker filters locally without a request or error for an over-length term", async () => {
     mount("/items");
     await findRow(1);

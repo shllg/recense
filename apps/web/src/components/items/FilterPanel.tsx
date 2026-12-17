@@ -363,8 +363,9 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
   const choose = `Choose a ${field}`;
   const find = `Find a ${field}`;
   const searchable = field === "branch" || field === "project";
-  const fold = searchable ? (value: string) => value.toLowerCase() : (value: string) => value.toLocaleLowerCase();
-  const search = fold(input.trim());
+  const trimmed = input.trim();
+  const localSearch = trimmed.toLocaleLowerCase();
+  const serverSearch = searchable ? trimmed.toLowerCase() : undefined;
   const schema = field === "project" ? ItemProjectRequest : ItemBranchRequest;
   const term = searchable && schema.safeParse({ q: input }).success ? input : "";
   const nameSearch = useQuery({
@@ -411,7 +412,13 @@ function ValueOrTextPanel(props: ConditionProps & { field: ValueField | "text" }
           />
           <div className="mt-2 flex max-h-[35dvh] flex-col overflow-y-auto">
             {pickerChoices(field, values, available)
-              .filter(({ name, key }) => fold(key ? `${name} ${key}` : name).includes(search))
+              .filter(({ name, key }) => {
+                const text = key ? `${name} ${key}` : name;
+                return (
+                  text.toLocaleLowerCase().includes(localSearch) ||
+                  (serverSearch !== undefined && text.toLowerCase().includes(serverSearch))
+                );
+              })
               .map(({ id, name, key }) =>
                 condition ? (
                   <Checkbox
