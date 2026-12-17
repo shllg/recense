@@ -1,13 +1,5 @@
-import {
-  ImportBundle,
-  importRowCount,
-  isPdfPath,
-  LIMITS,
-  NEWS_TARGETS_FEATURE,
-  REVIEW_BIN_FEATURE,
-  wireHtmlLook,
-} from "@recense/contract";
-import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { ImportBundle, importRowCount, isPdfPath, LIMITS, NEWS_TARGETS_FEATURE, wireHtmlLook } from "@recense/contract";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import {
   agentNotes,
@@ -80,42 +72,76 @@ function reviewRevisionIds(q: Queries, ownerId: string, reviewId: string) {
     .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId)));
 }
 
-/** Skip reviews the snapshot would skip as moved or binned. The transaction checks every source the scan missed. */
+interface CopyGateOptions {
+  ownerId: string;
+  instanceId: string;
+  reviewId: string;
+  movedToUrl: string;
+  hubHasBin: boolean;
+  hubHasAgentTags: boolean;
+  hubHasResources: boolean;
+}
+
+async function copyGate(
+  q: Queries,
+  { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources }: CopyGateOptions,
+  now: number,
+) {
+  const where = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId), eq(reviews.id, reviewId));
+  const review = await q.select().from(reviews).where(where).get();
+  if (!review || (review.movedToUrl && review.movedToUrl !== movedToUrl)) return { kind: "skipped" as const };
+  if (!hubHasBin && review.binnedAt !== null) return { kind: "skipped" as const };
+  const revisionIds = reviewRevisionIds(q, ownerId, reviewId);
+  const fileRows = await q
+    .select()
+    .from(files)
+    .where(and(eq(files.ownerId, ownerId), inArray(files.revisionId, revisionIds)))
+    .orderBy(sql`${files}.rowid`);
+  if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
+    return { kind: "unsupportedResources" as const };
+  const agentTags = await q
+    .select({ name: tags.name })
+    .from(itemTags)
+    .innerJoin(tags, and(eq(tags.ownerId, ownerId), eq(tags.id, itemTags.tagId)))
+    .where(and(eq(itemTags.ownerId, ownerId), eq(itemTags.itemId, reviewId), eq(itemTags.addedBy, "agent")))
+    .orderBy(asc(tags.nameKey));
+  if (agentTags.length && !hubHasAgentTags) return { kind: "unsupportedAgentTags" as const };
+  const live = await q
+    .select({ id: deliveries.id })
+    .from(deliveries)
+    .where(
+      and(
+        eq(deliveries.ownerId, ownerId),
+        eq(deliveries.reviewId, reviewId),
+        isNull(deliveries.confirmedAt),
+        gt(deliveries.leaseUntil, now),
+      ),
+    )
+    .get();
+  if (live) return { kind: "live" as const };
+  return { kind: "ready" as const, review, fileRows, agentTags, where, revisionIds };
+}
+
+/** The scan skips reviews the copy gate turns away. The transaction checks every source the scan missed. */
 export async function scanNewsTargets(
   db: Db,
-  ownerId: string,
-  reviewId: string,
-  movedToUrl: string,
+  options: CopyGateOptions,
   features: readonly string[],
   readBlob: (hash: string) => Promise<Uint8Array | null>,
   signal: AbortSignal,
 ): Promise<ReadonlyMap<string, number>> {
   const scanned = new Map<string, number>();
   if (features.includes(NEWS_TARGETS_FEATURE)) return scanned;
-  const hubHasBin = features.includes(REVIEW_BIN_FEATURE);
   signal.throwIfAborted();
   let rows: { sourceBlob: string }[];
   try {
     rows = await db.read(async (q) => {
-      const eligible = await q
-        .select({ id: reviews.id })
-        .from(reviews)
-        .where(
-          and(
-            eq(reviews.ownerId, ownerId),
-            eq(reviews.id, reviewId),
-            or(isNull(reviews.movedToUrl), eq(reviews.movedToUrl, movedToUrl)),
-            hubHasBin ? undefined : isNull(reviews.binnedAt),
-          ),
-        )
-        .get();
-      if (!eligible) return [];
+      const gate = await copyGate(q, options, Date.now());
+      if (gate.kind !== "ready") return [];
       return q
         .selectDistinct({ sourceBlob: writeups.sourceBlob })
         .from(writeups)
-        .where(
-          and(eq(writeups.ownerId, ownerId), inArray(writeups.revisionId, reviewRevisionIds(q, ownerId, reviewId))),
-        );
+        .where(and(eq(writeups.ownerId, options.ownerId), inArray(writeups.revisionId, gate.revisionIds)));
     });
   } catch {
     signal.throwIfAborted();
@@ -164,40 +190,15 @@ export async function snapshot(
   hubHasAgentTags = false,
   hubHasResources = false,
 ) {
-  const where = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId), eq(reviews.id, reviewId));
-  const review = await q.select().from(reviews).where(where).get();
-  if (!review || (review.movedToUrl && review.movedToUrl !== movedToUrl)) return { kind: "skipped" as const };
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
-  if (!hubHasBin && review.binnedAt !== null) return { kind: "skipped" as const };
-  const revisionIds = reviewRevisionIds(q, ownerId, reviewId);
-  const fileRows = await q
-    .select()
-    .from(files)
-    .where(and(eq(files.ownerId, ownerId), inArray(files.revisionId, revisionIds)))
-    .orderBy(sql`${files}.rowid`);
-  if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
-    return { kind: "unsupportedResources" as const };
+  const gate = await copyGate(
+    q,
+    { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources },
+    now,
+  );
+  if (gate.kind !== "ready") return gate;
+  const { review, fileRows, agentTags, where, revisionIds } = gate;
   const resend = review.movedToUrl === movedToUrl;
-  const agentTags = await q
-    .select({ name: tags.name })
-    .from(itemTags)
-    .innerJoin(tags, and(eq(tags.ownerId, ownerId), eq(tags.id, itemTags.tagId)))
-    .where(and(eq(itemTags.ownerId, ownerId), eq(itemTags.itemId, reviewId), eq(itemTags.addedBy, "agent")))
-    .orderBy(asc(tags.nameKey));
-  if (agentTags.length && !hubHasAgentTags) return { kind: "unsupportedAgentTags" as const };
-  const live = await q
-    .select({ id: deliveries.id })
-    .from(deliveries)
-    .where(
-      and(
-        eq(deliveries.ownerId, ownerId),
-        eq(deliveries.reviewId, reviewId),
-        isNull(deliveries.confirmedAt),
-        gt(deliveries.leaseUntil, now),
-      ),
-    )
-    .get();
-  if (live) return { kind: "live" as const };
   // The caller holds the writer transaction through the marker and snapshot.
   if (!resend) await q.update(reviews).set({ movedToUrl }).where(where);
   const repo = review.repoId

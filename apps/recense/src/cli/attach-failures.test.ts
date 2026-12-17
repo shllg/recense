@@ -4,10 +4,18 @@ import { once } from "node:events";
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type ImportBundle, importRowCount, LIMITS, NEWS_TARGETS_FEATURE, RESOURCES_FEATURE } from "@recense/contract";
+import {
+  type ImportBundle,
+  importRowCount,
+  LIMITS,
+  NEWS_TARGETS_FEATURE,
+  RESOURCES_FEATURE,
+  REVIEW_BIN_FEATURE,
+} from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import type { Db } from "../db/client.ts";
+import { changeAgentItemTags } from "../db/repo/agent-item-tags.ts";
 import { comments, reviews, revisions, writeups } from "../db/schema.ts";
 import { run } from "../main.ts";
 import * as executors from "../server/publish/executor.ts";
@@ -281,36 +289,69 @@ test.each([
   },
 );
 
-test.each(["moved to another hub", "binned", "moved to this hub"])(
-  "attach scans eligible writeups when the review is %s",
-  async (status) => {
-    const f = await fixture();
-    await writeNews(f.manifest, true);
-    const { reviewId } = (await f.publish()).result;
-    const { db, ownerId } = await f.reviewer();
-    const mark =
-      status === "binned"
-        ? { binnedAt: Date.now() }
-        : { movedToUrl: `${status === "moved to this hub" ? origin : "https://other.example.test"}/r/${reviewId}` };
+test.each([
+  "moved to another hub",
+  "binned",
+  "moved to this hub",
+  "binned on a hub with the bin",
+  "using a PDF asset",
+  "tagged by an agent",
+  "in a running wait",
+])("attach scans eligible writeups when the review is %s", async (status) => {
+  const f = await fixture();
+  await writeNews(f.manifest, true);
+  if (status === "using a PDF asset") {
+    await writeFile(join(f.source, "spec.pdf"), classicPdf());
+    await writeFile(join(f.source, "plan.md"), "Review this plan.\n\n[Spec](spec.pdf)");
+  }
+  const { reviewId } = (await f.publish()).result;
+  const { db, ownerId, instance, request } = await f.reviewer();
+  const where = and(eq(reviews.ownerId, ownerId), eq(reviews.id, reviewId));
+  if (status === "binned" || status === "binned on a hub with the bin") {
+    await db.query((q) => q.update(reviews).set({ binnedAt: Date.now() }).where(where));
+  } else if (status === "moved to this hub" || status === "moved to another hub") {
+    const url = status === "moved to this hub" ? origin : "https://other.example.test";
     await db.query((q) =>
       q
         .update(reviews)
-        .set(mark)
-        .where(and(eq(reviews.ownerId, ownerId), eq(reviews.id, reviewId))),
+        .set({ movedToUrl: `${url}/r/${reviewId}` })
+        .where(where),
     );
-    const copy = await copyTrackingWriteups(f, reviewId, []);
-    expect(copy.hashes).toHaveLength(1);
-    if (status === "moved to this hub") {
-      expect(copy.before).toEqual(copy.hashes);
-      expect(copy.inside).toEqual([]);
-      expectNewsRefusal(f, reviewId, copy);
-      await expect(takeDirect(f.stateDir, reviewId, 0)).rejects.toMatchObject({ code: "review_moved" });
-    } else {
-      expect(copy.result).toEqual({ copied: 0, failed: 0, skipped: 1 });
-      expect(copy.all).toEqual([]);
-    }
-  },
-);
+  } else if (status === "tagged by an agent") {
+    await db.transaction((q) =>
+      changeAgentItemTags(ownerId, q, instance.id, reviewId, { add: ["apple"], remove: [] }, Date.now()),
+    );
+  } else if (status === "in a running wait") {
+    const send = await request(`/reviews/${reviewId}/sends`, { revision: 1, kind: "approve" });
+    expect(send.status).toBe(201);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "approve" });
+  }
+  const features = status === "binned on a hub with the bin" ? [REVIEW_BIN_FEATURE] : [];
+  const copy = await copyTrackingWriteups(f, reviewId, features);
+  expect(copy.hashes).toHaveLength(1);
+  if (status === "moved to this hub" || status === "binned on a hub with the bin") {
+    expect(copy.before).toEqual(copy.hashes);
+    expect(copy.inside).toEqual([]);
+    expectNewsRefusal(f, reviewId, copy);
+    const row = await db.read((q) => q.select({ movedToUrl: reviews.movedToUrl }).from(reviews).where(where).get());
+    expect(row).toEqual({ movedToUrl: status === "moved to this hub" ? `${origin}/r/${reviewId}` : null });
+    return;
+  }
+  expect(copy.all).toEqual([]);
+  if (status === "in a running wait" || status === "tagged by an agent") {
+    expect(copy.result).toEqual({ copied: 0, failed: 1, skipped: 0 });
+    expect(copy.stderr).toContain(
+      status === "in a running wait"
+        ? `recense: review ${reviewId} has a running wait; run recense attach again when it ends.\n`
+        : `recense: could not copy review ${reviewId}: Update the hub and retry.\n`,
+    );
+  } else {
+    expect(copy.result).toEqual({ copied: 0, failed: 0, skipped: 1 });
+    if (status === "using a PDF asset")
+      expect(copy.stderr).toContain("recense: 1 review with PDFs left out: the hub needs an update\n");
+  }
+});
 
 test.each(["missing", "throws"])(
   "attach retries a failed writeup scan inside the transaction (%s)",
@@ -356,7 +397,7 @@ test("attach checks a writeup published after the scan inside the copy transacti
 
 test("attach reuses a scanned writeup when a revision published before the transaction keeps its source", async () => {
   const f = await fixture();
-  await writeNews(f.manifest, true);
+  await writeNews(f.manifest, false);
   const { reviewId } = (await f.publish()).result;
   const copy = await copyTrackingWriteups(f, reviewId, [], {
     beforeFirstTransaction: async () => {
@@ -369,8 +410,8 @@ test("attach reuses a scanned writeup when a revision published before the trans
   expect(copy.hashes[1]).toBe(copy.hashes[0]);
   expect(copy.before).toEqual([copy.hashes[0]]);
   expect(copy.inside).toEqual([]);
-  expectNewsRefusal(f, reviewId, copy);
-  expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "pending" });
+  expect(copy.result).toMatchObject({ copied: 1, failed: 0 });
+  expect(f.calls.some(({ url }) => url.endsWith("/import"))).toBe(true);
 });
 
 const legacyNews = { text: "Updated the plan.", quote: "**" };
