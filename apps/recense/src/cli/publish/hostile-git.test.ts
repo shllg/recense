@@ -63,6 +63,7 @@ test("hostile hooks and info attributes never run and worktree collection leaves
   }
 });
 
+// These rev-parse forms only read refs. This guards future fence or form changes, and the control proves the config is live.
 test("HEAD commit and branch lookups run no programs from repository config", async () => {
   const f = await fixture();
   try {
@@ -78,6 +79,20 @@ test("HEAD commit and branch lookups run no programs from repository config", as
     expect((await git(f.root, ["rev-parse", "--verify", "HEAD"])).toString().trim()).toBe(f.base);
     expect((await git(f.root, ["rev-parse", "--abbrev-ref", "HEAD"])).toString().trim()).toBe("main");
     await expect(access(f.marker)).rejects.toMatchObject({ code: "ENOENT" });
+    const control = exec("git", ["hook", "run", "post-index-change"], {
+      cwd: f.root,
+      env: {
+        PATH: process.env.PATH,
+        HOME: f.root,
+        LC_ALL: "C",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+      },
+      timeout: 2000,
+    });
+    control.child.stdin?.end();
+    await control;
+    await expect(access(f.marker)).resolves.toBeUndefined();
   } finally {
     await f.cleanup();
   }

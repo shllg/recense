@@ -80,12 +80,18 @@ async function lineFixture({ features = [AGENT_REVIEW_KEY_FEATURE], objectFormat
   return { ...f, repo, git, instanceId, item: published };
 }
 
-function mockHeadLookup(lookup: () => Promise<Buffer>) {
+function trackBranchLookups(mockHead?: () => Promise<Buffer>) {
+  const branchLookup = vi.fn();
   const createSession = gitModule.createGitSession;
   vi.spyOn(gitModule, "createGitSession").mockImplementation((options) => {
     const git = createSession(options);
-    return (cwd, call) => (call[0] === "rev-parse" && call[1] === "--verify" ? lookup() : git(cwd, call));
+    return (cwd, call) => {
+      if (call[0] === "rev-parse" && call[1] === "--abbrev-ref") branchLookup();
+      if (call[0] === "rev-parse" && call[1] === "--verify" && mockHead) return mockHead();
+      return git(cwd, call);
+    };
   });
+  return branchLookup;
 }
 
 test("status --line requests the publish key with the agent token and prints the reviewer's turn", async () => {
@@ -128,8 +134,10 @@ test.each([
   "status --line adds branch moved after a commit on the published $objectFormat branch",
   async ({ objectFormat, length }) => {
     const f = await lineFixture({ objectFormat });
+    const branchLookup = trackBranchLookups();
     expect(f.item.newest.head).toHaveLength(length);
     expect(await run(["status", "--line"], f.io)).toBe(0);
+    expect(branchLookup).toHaveBeenCalledOnce();
     expect(f.stdout).toEqual(["recense r3 · your turn\n"]);
     await f.git("commit", "--allow-empty", "-m", "synthetic change");
     expect(await run(["status", "--line"], f.io)).toBe(0);
@@ -162,7 +170,7 @@ test.each(["worktree", null])("status --line skips the commit lookup for head %s
   const f = await lineFixture();
   f.setResponse(async () => Response.json({ items: [{ ...f.item, newest: { ...f.item.newest, head } }] }));
   const lookup = vi.fn<() => Promise<Buffer>>();
-  mockHeadLookup(lookup);
+  trackBranchLookups(lookup);
   expect(await run(["status", "--line"], f.io)).toBe(0);
   expect(lookup).not.toHaveBeenCalled();
   expect(f.stdout).toEqual(["recense r3 · your turn\n"]);
@@ -205,9 +213,10 @@ test.each([null, "not a commit\n", "A".repeat(40), `${"a".repeat(64)}\n\n`])(
       if (output === null) throw new Error("synthetic git failure");
       return Buffer.from(output);
     });
-    mockHeadLookup(lookup);
+    const branchLookup = trackBranchLookups(lookup);
     expect(await run(["status", "--line"], f.io)).toBe(0);
     expect(lookup).toHaveBeenCalledOnce();
+    expect(branchLookup).toHaveBeenCalledOnce();
     expect(f.stdout).toEqual(["recense r3 · your turn\n"]);
     expect(f.stderr).toEqual([]);
   },
@@ -216,7 +225,7 @@ test.each([null, "not a commit\n", "A".repeat(40), `${"a".repeat(64)}\n\n`])(
 test("status --line stays silent when aborted during the HEAD lookup", async () => {
   const f = await lineFixture();
   const controller = new AbortController();
-  mockHeadLookup(async () => {
+  trackBranchLookups(async () => {
     controller.abort();
     return Buffer.from(f.item.newest.head);
   });

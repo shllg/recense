@@ -362,7 +362,8 @@ A revision published from the working tree never shows it.
 It needs a server or hub that lists `agent-review-key` (this recense version or newer) and prints nothing otherwise.
 
 It prints nothing when the branch has no review, when no server or hub answers, and on any other error.
-When only the branch's commit cannot be read, it prints the line without `· branch moved`.
+When the check for a moved branch fails, or the branch changes while the line is built, it prints
+the line without `· branch moved`.
 It always exits 0. It reads only, never starts a server and never prompts.
 It also prints nothing when the recense it runs is installed inside the repository.
 The command gives up after 2 seconds; `RECENSE_STATUS_LINE_DEADLINE_MS` (100 to 10000 milliseconds) changes that.
