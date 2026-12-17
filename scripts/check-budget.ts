@@ -13,7 +13,7 @@ const RULE_MAX_BYTES = 7168;
 // Agents load these files on every review, feedback round or publish, so growth costs context
 // each time. The limits sit 10 to 15 percent above the 2026-12-17 sizes, rounded to whole KiB.
 // recense-publish keeps the bound from test/skills.test.ts. Raise a limit only on purpose.
-// Each new skill file needs its own entry.
+// Every file shipped from plugin/skills/ needs an entry. The build skips dot-named files and folders.
 export const SKILL_MAX_BYTES: Readonly<Record<string, number>> = {
   "plugin/skills/recense-feedback/SKILL.md": 20480,
   "plugin/skills/recense-publish/SKILL.md": 5375,
@@ -69,9 +69,10 @@ function skillFiles(root: string): string[] {
   const files: string[] = [];
   function visit(relativeDir: string): void {
     for (const entry of readdirSync(path.join(root, relativeDir), { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
       const rel = path.posix.join(relativeDir, entry.name);
       if (entry.isDirectory()) visit(rel);
-      else if (entry.isFile() && entry.name.endsWith(".md")) files.push(rel);
+      else if (entry.isFile()) files.push(rel);
     }
   }
   visit(dir);

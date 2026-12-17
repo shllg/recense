@@ -204,9 +204,21 @@ test("a missing skill file with a byte limit fails", () => {
   assert.deepEqual(errors, [`${rel} has a byte limit but is missing`]);
 });
 
-test("a non-Markdown file under plugin/skills is ignored", () => {
+for (const rel of ["plugin/skills/notes.txt", "plugin/skills/recense-review/references/big.MD"]) {
+  test(`${rel} without a byte limit fails`, () => {
+    const root = makeTree();
+    writeFileSync(path.join(root, rel), "Example\n");
+    const { errors } = checkBudget(root);
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes(`${rel} has no byte limit`));
+  });
+}
+
+test("dot files and dot folders under plugin/skills are ignored", () => {
   const root = makeTree();
-  writeFileSync(path.join(root, "plugin/skills/notes.txt"), "Notes\n");
+  writeFileSync(path.join(root, "plugin/skills/.DS_Store"), "");
+  mkdirSync(path.join(root, "plugin/skills/.cache"));
+  writeFileSync(path.join(root, "plugin/skills/.cache/x.md"), "# Example\n");
   assert.deepEqual(checkBudget(root).errors, []);
 });
 
