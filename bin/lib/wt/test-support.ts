@@ -30,7 +30,6 @@ import {
 import net from "node:net";
 import os from "node:os";
 import { delimiter, extname, join } from "node:path";
-import { recognizesImage } from "../../../apps/recense/src/cli/publish/image-signature.ts";
 import { run, runBytes } from "./proc.ts";
 import { setPortRangeForTests } from "./registry.ts";
 
@@ -306,6 +305,43 @@ export function installFake(env: TestEnv, name: string, rules: FakeRule[]): void
 
 type FixtureSide = { path: string; side: "old" | "new" };
 
+function isAvif(bytes: Buffer): boolean {
+  if (bytes.length < 16 || bytes.toString("latin1", 4, 8) !== "ftyp") return false;
+  let end = bytes.readUInt32BE(0);
+  let payload = 8;
+  if (end === 0) end = bytes.length;
+  if (end === 1) {
+    end = Number(bytes.readBigUInt64BE(8));
+    payload = 16;
+  }
+  if (end > bytes.length || end < payload + 8 || (end - payload) % 4 !== 0) return false;
+  for (let offset = payload; offset < end; offset += 4) {
+    if (offset === payload + 4) continue; // Minor version, not a brand.
+    const brand = bytes.toString("latin1", offset, offset + 4);
+    if (brand === "avif" || brand === "avis") return true;
+  }
+  return false;
+}
+
+// Mirrors the raster signatures in recognizesImage in apps/recense/src/cli/publish/image.ts.
+function rasterSignature(ext: string, bytes: Buffer): boolean {
+  switch (ext) {
+    case "png":
+      return bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
+    case "jpg":
+    case "jpeg":
+      return bytes.subarray(0, 3).toString("hex") === "ffd8ff";
+    case "gif":
+      return ["GIF87a", "GIF89a"].includes(bytes.toString("latin1", 0, 6));
+    case "webp":
+      return bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP";
+    case "avif":
+      return isAvif(bytes);
+    default:
+      return false;
+  }
+}
+
 /** Hash each side independently of the batch parser. Raster picture sides have image blobs even when the file is flagged. */
 export function fixtureReviewDiff(cwd: string, target: string, head: string, { legacy = false } = {}) {
   const base = gitIn(cwd, "merge-base", target, head);
@@ -337,7 +373,6 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string, { l
     }[] = [];
     const ext = extname(path).slice(1).toLowerCase();
     const raster = ["png", "jpg", "jpeg", "gif", "webp", "avif"].includes(ext);
-    const type = `image/${ext === "jpg" ? "jpeg" : ext}`;
     let fileFlag: "binary" | "oversized" | null = null;
     for (const [side, mode, oid] of [
       ["old", oldMode, oldOid],
@@ -355,9 +390,9 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string, { l
       const flag = bytes.length > 1_048_576 ? "oversized" : bytes.subarray(0, 8000).includes(0) ? "binary" : null;
       fileFlag ??= flag;
       let picture: "blob" | "oversized" | null = null;
-      if (raster && mode?.startsWith("100")) {
+      if (flag && raster && mode?.startsWith("100")) {
         if (bytes.length > 25 * 1024 * 1024) picture = "oversized";
-        else if (recognizesImage(type, bytes)) picture = "blob";
+        else if (rasterSignature(ext, bytes)) picture = "blob";
       }
       sides.push({ side, hash, binaryOrLarge: flag !== null, picture });
     }

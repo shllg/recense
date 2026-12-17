@@ -305,8 +305,9 @@ so a direct navigation without a destination header downloads the file. Raster r
 `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:`
 and retains the other app headers including `X-Frame-Options: DENY`. This disables SVG
 scripts and event handlers even on direct navigation. `HEAD` returns the same status
-and headers with an empty body. For sides within the size limit the CLI checks raster
-signatures and accepts SVG only as valid UTF-8 with an SVG start tag and no NUL byte.
+and headers with an empty body. Within the image size limit, a raster picture requires a
+matching signature and either a NUL in the first 8000 bytes or a size over `diffSideBytes`.
+The CLI accepts SVG only as valid UTF-8 with an SVG start tag and no NUL byte.
 Symlinks, submodules and unrecognized sides cause the CLI to omit the image for the file.
 
 ### Writeup and Markdown doc media
@@ -2596,10 +2597,13 @@ the first hidden side. A binary side contains a NUL in its first 8000 bytes. Pub
 hash of a hidden binary or oversized side within the hash budget below. A worktree side over
 `diffSideBytes` has no side hash.
 A text side of at most `diffSideBytes` next to a hidden side carries its blob when it fits
-the revision budget after all other files and diff pictures. Each text side carries at most one
-of a blob and a recorded hash.
-For HTTP publish or attach to a destination without `flagged-text-side`, the CLI hides the text side again,
+the revision budget after ordinary text, docs, assets and media, and before diff pictures.
+Each text side carries at most one of a blob and a recorded hash. A flagged addition carries
+neither on its old side, and a flagged deletion carries neither on its new side.
+For HTTP publish to a destination without `flagged-text-side`, the CLI hides the text side again,
 retaining the old side's hash and any hash of a binary or oversized new side.
+Attach skips a review if any revision has a flagged diff with a text blob and the hub lacks
+`flagged-text-side`. It reports that the hub needs an update and continues copying other reviews.
 Publish streams git sides over `diffSideBytes` and git image sides over `assetBytes` into their
 hashes. Reads solely for hashing share a separate `revisionBytes` budget per revision. A side
 whose read would pass the remaining budget has a null hash, and so does a side whose streamed
@@ -3980,7 +3984,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 Binary and oversized diff sides show the file's flag in place of their text. A diff file with
 recognised image sides shows pictures. The CLI allocates the revision budget in topic
 importance order, with Other changes last. Text sides of flagged files use the budget left
-after ordinary text, docs, assets, media and diff pictures, in file resolution order.
+after ordinary text, docs, assets and media, in file resolution order. Diff pictures use the remaining budget.
 When text exceeds the remaining budget, the
 CLI omits both text blobs and sets the flag to oversized if the file has no flag yet. When
 the pictures do not fit, the CLI omits the file’s image sides and the reviewer sees its usual

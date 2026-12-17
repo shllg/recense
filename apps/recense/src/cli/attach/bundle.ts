@@ -20,7 +20,6 @@ import {
 } from "../../db/schema.ts";
 import { noteView } from "../../server/publish/notes.ts";
 import { CliError } from "../http.ts";
-import { withoutFlaggedTextSide } from "../publish/destination.ts";
 
 const iso = (time: number) => new Date(time).toISOString();
 const dates = <T extends { createdAt: number; updatedAt: number }>(row: T) => ({
@@ -81,11 +80,21 @@ interface CopyGateOptions {
   hubHasBin: boolean;
   hubHasAgentTags: boolean;
   hubHasResources: boolean;
+  hubHasFlaggedTextSide: boolean;
 }
 
 async function copyGate(
   q: Queries,
-  { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources }: CopyGateOptions,
+  {
+    ownerId,
+    instanceId,
+    reviewId,
+    movedToUrl,
+    hubHasBin,
+    hubHasAgentTags,
+    hubHasResources,
+    hubHasFlaggedTextSide,
+  }: CopyGateOptions,
   now: number,
 ) {
   const where = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId), eq(reviews.id, reviewId));
@@ -100,6 +109,13 @@ async function copyGate(
     .orderBy(sql`${files}.rowid`);
   if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
     return { kind: "unsupportedResources" as const };
+  if (
+    !hubHasFlaggedTextSide &&
+    fileRows.some(
+      (file) => file.role === "diff" && file.flag !== null && (file.oldBlob !== null || file.newBlob !== null),
+    )
+  )
+    return { kind: "unsupportedFlaggedTextSides" as const };
   const agentTags = await q
     .select({ name: tags.name })
     .from(itemTags)
@@ -195,7 +211,7 @@ export async function snapshot(
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   const gate = await copyGate(
     q,
-    { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources },
+    { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources, hubHasFlaggedTextSide },
     now,
   );
   if (gate.kind !== "ready") return gate;
@@ -284,21 +300,12 @@ export async function snapshot(
       blastRadius:
         t.blastScope === null || t.blastNote === null ? undefined : { scope: t.blastScope, note: t.blastNote },
     })),
-    files: fileRows.map((row) => {
-      const {
-        headings: _headings,
-        terms: _terms,
-        oldHash,
-        newHash,
-        ...file
-      } = hubHasFlaggedTextSide ? row : withoutFlaggedTextSide(row);
-      return {
-        ...file,
-        title: file.role === "doc" ? file.title : null,
-        ...(file.flag ? { oldHash, newHash } : {}),
-        ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" } : {}),
-      };
-    }),
+    files: fileRows.map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
+      ...file,
+      title: file.role === "doc" ? file.title : null,
+      ...(file.flag ? { oldHash, newHash } : {}),
+      ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" } : {}),
+    })),
     agentNotes: noteRows.map(({ note }) => ({ ...noteView(note), fileId: note.fileId, ord: note.ord })),
     docAssets: assetRows,
     ...(imageRows.length ? { diffImages: imageRows } : {}),

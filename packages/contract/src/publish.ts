@@ -184,6 +184,11 @@ export const PublishRequest = z
       if ((file.oldHash || file.newHash) && (file.role !== "diff" || file.flag === null))
         issue("only flagged diff files carry side hashes");
       if (file.flag !== null) {
+        if (
+          (file.status === "added" && (file.oldBlob || file.oldHash)) ||
+          (file.status === "deleted" && (file.newBlob || file.newHash))
+        )
+          issue("a flagged file carries nothing on a missing side");
         const hidesOld = file.status !== "added" && file.oldBlob === null;
         const hidesNew = file.status !== "deleted" && file.newBlob === null;
         if (!hidesOld && !hidesNew) issue("a flagged file hides at least one side");

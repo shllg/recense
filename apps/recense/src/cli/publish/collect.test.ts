@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, mkdir, mkdtemp, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { LIMITS, type PublishManifest } from "@recense/contract";
+import { FLAGGED_TEXT_SIDE_FEATURE, LIMITS, type PublishManifest } from "@recense/contract";
 import { expect, test, vi } from "vitest";
 import { revisionDiff } from "../../db/repo/agent-reviews.ts";
+import { publishCommand } from "../commands/publish.ts";
+import { commandFixture } from "../test-support.ts";
 import { collectChanges } from "./collect.ts";
 import { type PublishOptions, publishContext, resolvePublish } from "./resolve.ts";
 import { readSides } from "./sides.ts";
@@ -176,16 +178,18 @@ test.each([
   ["mixed.dat", "oversized", "new"],
   ["mixed.png", "binary", "old"],
   ["mixed.png", "binary", "new"],
+  ["mixed.gif", "binary", "old"],
   ["mixed.svg", "oversized", "old"],
 ] as const)("%s shows text opposite a %s %s side and matches the commit digest", async (path, flag, hidden) => {
   const f = await repo();
   try {
     const svg = path === "mixed.svg";
-    const text = Buffer.from(svg ? "<svg/>\n" : "alpha\nbeta\n");
+    const text = Buffer.from(svg ? "<svg/>\n" : path === "mixed.gif" ? "GIF89a is a signature\n" : "alpha\nbeta\n");
+    const binary = path === "mixed.gif" ? Buffer.from("GIF89a\0") : png(1);
     const hiddenBytes = svg
       ? Buffer.from(`<svg>${" ".repeat(LIMITS.diffSideBytes)}</svg>`)
       : flag === "binary"
-        ? png(1)
+        ? binary
         : Buffer.alloc(LIMITS.diffSideBytes + 1, 120);
     const commit = async (bytes: Buffer) => {
       await writeFile(join(f.root, path), bytes);
@@ -230,7 +234,65 @@ test.each([
   }
 });
 
-test("flagged text takes the remaining budget in file order after ordinary text and pictures", async () => {
+test("publish checks the JSON size of the flagged text sides its destination receives", async () => {
+  const features: string[] = [];
+  const server = await commandFixture(features);
+  const f = await repo();
+  const limit = LIMITS.publishJsonBytes;
+  try {
+    const path = "mixed.dat";
+    await writeFile(join(f.root, path), Buffer.from([0, 1]));
+    await f.run("add", path);
+    await f.run("commit", "-m", "synthetic base");
+    const base = (await f.run("rev-parse", "HEAD")).stdout.trim();
+    await writeFile(join(f.root, path), "new text");
+    const manifest = join(server.dir, "review.json");
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        version: 1,
+        title: "Images",
+        base,
+        head: "worktree",
+        files: [],
+        topics: [],
+        writeup: imageWriteup,
+      }),
+    );
+    await writeFile(join(server.dir, "instance.json"), JSON.stringify({ id: randomUUID(), name: "Synthetic" }));
+    const { request } = await resolveImages(f, base);
+    expect(request.files[0]?.newBlob).toBe(digest("new text"));
+    Object.assign(LIMITS, { publishJsonBytes: Buffer.byteLength(JSON.stringify(request)) - 1 });
+    const reviewId = randomUUID();
+    const post = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      expect(init?.method).toBe("POST");
+      const json = String(init?.body);
+      expect(Buffer.byteLength(json)).toBeLessThanOrEqual(LIMITS.publishJsonBytes);
+      expect(JSON.parse(json).files).toMatchObject([{ path, flag: "binary", newBlob: null }]);
+      return Response.json({
+        reviewId,
+        revision: 1,
+        placed: 0,
+        unplaced: 0,
+        unrendered: [],
+        url: `http://127.0.0.1:3636/r/${reviewId}`,
+      });
+    });
+    server.setResponse(post);
+    const publish = () => publishCommand(server.dir, server.configDir, ["--manifest", manifest], server.io, f.root);
+    await publish();
+    features.push(FLAGGED_TEXT_SIDE_FEATURE);
+    await expect(publish()).rejects.toThrow("publish request exceeds its size limit");
+    expect(post).toHaveBeenCalledTimes(1);
+    await rm(join(server.dir, "server.json"));
+    await expect(publish()).rejects.toThrow("publish request exceeds its size limit");
+  } finally {
+    Object.assign(LIMITS, { publishJsonBytes: limit });
+    await f.cleanup();
+  }
+});
+
+test("flagged text takes the remaining budget in file order after ordinary text and before pictures", async () => {
   const f = await repo();
   const limit = LIMITS.revisionBytes;
   try {
@@ -244,27 +306,41 @@ test("flagged text takes the remaining budget in file order after ordinary text 
     await write("b.dat", "new text");
     await write("y.png", png(3));
     await write("z.txt", "ordinary text");
-    const required =
-      Buffer.byteLength(JSON.stringify(imageWriteup)) + png(3).length + Buffer.byteLength("ordinary text");
-    for (const extra of [0, Buffer.byteLength("old text")]) {
+    const required = Buffer.byteLength(JSON.stringify(imageWriteup)) + Buffer.byteLength("ordinary text");
+    const first = Buffer.byteLength("old text");
+    const both = first + Buffer.byteLength("new text");
+    for (const extra of [0, png(3).length, first + png(3).length, both + png(3).length]) {
       Object.assign(LIMITS, { revisionBytes: required + extra });
       const { request, blobs } = await resolveImages(f, base);
+      const shownOld = extra >= first;
+      const shownNew = extra >= both;
+      const picture = extra >= both + png(3).length;
       expect(request.files).toMatchObject([
         {
           path: "a.png",
           flag: "binary",
-          oldBlob: extra ? digest("old text") : null,
-          oldHash: extra ? null : digest("old text"),
+          oldBlob: shownOld ? digest("old text") : null,
+          oldHash: shownOld ? null : digest("old text"),
           newBlob: null,
           newHash: digest(png(1)),
         },
-        { path: "b.dat", flag: "binary", oldBlob: null, oldHash: digest(png(2)), newBlob: null, newHash: null },
-        { path: "y.png", image: { old: null, new: { blob: digest(png(3)) } } },
+        {
+          path: "b.dat",
+          flag: "binary",
+          oldBlob: null,
+          oldHash: digest(png(2)),
+          newBlob: shownNew ? digest("new text") : null,
+          newHash: null,
+        },
+        { path: "y.png" },
         { path: "z.txt", flag: null, newBlob: digest("ordinary text") },
       ]);
-      expect(new Set(blobs.keys())).toEqual(
-        new Set([digest("ordinary text"), digest(png(3)), ...(extra ? [digest("old text")] : [])]),
-      );
+      expect(request.files[2]?.image).toEqual(picture ? { old: null, new: { blob: digest(png(3)) } } : undefined);
+      const expected = [digest("ordinary text")];
+      if (shownOld) expected.push(digest("old text"));
+      if (shownNew) expected.push(digest("new text"));
+      if (picture) expected.push(digest(png(3)));
+      expect(new Set(blobs.keys())).toEqual(new Set(expected));
     }
   } finally {
     Object.assign(LIMITS, { revisionBytes: limit });

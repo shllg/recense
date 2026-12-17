@@ -620,6 +620,25 @@ test("approval matches mixed PNG and SVG text sides with only their hidden sides
     });
   }));
 
+test("approval matches a binary GIF replaced by text starting with its signature", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    const path = "mixed.gif";
+    const base = commitFile(cwd, path, "GIF89a\0");
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    const head = commitFile(cwd, path, "GIF89a is a signature\n");
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.deepEqual(diff.hashOnly, [{ path, side: "old" }]);
+    const item = approvedReview(branch, head, diff);
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: true,
+      reviewId: item.id,
+      revision: 1,
+      hashOnlyNewPaths: [],
+    });
+  }));
+
 test("a binary picture that publish pairs with a renamed text path still cannot match after a mismatch", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;

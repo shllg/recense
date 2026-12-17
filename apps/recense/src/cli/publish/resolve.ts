@@ -81,6 +81,12 @@ export async function publishContext(cwd: string, stateDir: string) {
   const gitDirs = worktree ? await gitFolders(worktree, git) : [];
   return { git, worktree, root, gitDirs };
 }
+export function publishJson(request: PublishRequest): string {
+  const json = JSON.stringify(request);
+  if (Buffer.byteLength(json) > LIMITS.publishJsonBytes) throw new CliError("publish request exceeds its size limit");
+  return json;
+}
+
 export async function resolvePublish(
   manifest: PublishManifest,
   options: PublishOptions,
@@ -604,12 +610,12 @@ async function resolveWithWorker(
     if (size > LIMITS.htmlDocWithAssetsBytes)
       throw new CliError(docAssetSizeError(isRenderedHtmlDoc(doc) ? "html" : "markdown"));
   }
-  images.reservePictures();
   for (const { file, sources } of pendingText) {
     const save = reserve(sources);
     if (save) save();
     else hideText(file);
   }
+  images.reservePictures();
   const keyFor = (id: string) => {
     const name = typeof options.key === "function" ? options.key(id) : options.key;
     return name || !code || !branch ? docsKey(id, name ?? options.review ?? "") : reviewKey(id, root, branch);
@@ -637,7 +643,5 @@ async function resolveWithWorker(
     files,
   });
   if (!request.success) throw new CliError("invalid resolved publish request");
-  if (Buffer.byteLength(JSON.stringify(request.data)) > LIMITS.publishJsonBytes)
-    throw new CliError("publish request exceeds its size limit");
   return { request: request.data, blobs, forInstance: (id: string) => ({ ...request.data, reviewKey: keyFor(id) }) };
 }

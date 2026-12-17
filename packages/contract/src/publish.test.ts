@@ -71,6 +71,19 @@ test.each(["old", "new"] as const)("a flagged diff can show its %s side", (shown
 });
 
 test.each([
+  ["added", "oldBlob"],
+  ["deleted", "newBlob"],
+  ["added", "oldHash"],
+  ["deleted", "newHash"],
+] as const)("a flagged %s file refuses %s on its missing side", (status, field) => {
+  const file = { path: "mixed.dat", oldPath: null, role: "diff", status, flag: "binary", oldBlob: null, newBlob: null };
+  const parsed = PublishRequest.safeParse({ ...request, files: [{ ...file, [field]: "a".repeat(64) }] });
+  expect(parsed.error?.issues).toContainEqual(
+    expect.objectContaining({ message: "a flagged file carries nothing on a missing side" }),
+  );
+});
+
+test.each([
   ["added", "newBlob"],
   ["deleted", "oldBlob"],
 ] as const)("a flagged %s file must hide its existing side", (status, blob) => {

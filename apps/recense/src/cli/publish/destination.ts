@@ -19,9 +19,7 @@ export function newsTargetIndex(items: WriteupInput["newInRevision"]) {
   return items?.findIndex((item) => item.doc !== undefined || item.thread !== undefined) ?? -1;
 }
 
-type FileSides = Pick<PublishRequest["files"][number], "role" | "flag" | "oldBlob" | "newBlob" | "oldHash" | "newHash">;
-
-export function withoutFlaggedTextSide<T extends FileSides>(file: T): T {
+function withoutFlaggedTextSide(file: PublishRequest["files"][number]): PublishRequest["files"][number] {
   if (file.role !== "diff" || file.flag === null || (file.oldBlob === null && file.newBlob === null)) return file;
   return {
     ...file,

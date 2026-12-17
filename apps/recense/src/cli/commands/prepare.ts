@@ -14,7 +14,7 @@ import { GitFailed, type GitRunner } from "../git.ts";
 import { CliError, CliUsageError, printJson } from "../http.ts";
 import { collectChanges } from "../publish/collect.ts";
 import { inside, OversizedFile } from "../publish/read.ts";
-import { publishContext, resolvePublish, shortenRepoName } from "../publish/resolve.ts";
+import { publishContext, publishJson, resolvePublish, shortenRepoName } from "../publish/resolve.ts";
 import { worktreeRoot } from "../publish/root.ts";
 import { type ChangedPath, readSide } from "../publish/sides.ts";
 import { readBlob } from "../publish/upload.ts";
@@ -223,6 +223,7 @@ async function prepareDoc(
       if (oid !== change.newOid) return { doc: "differs-from-head" };
     }
     const { request, blobs } = await resolveDoc(change.path);
+    publishJson(request);
     const doc = request.files.find((file) => file.role === "doc");
     if (!doc) throw new Error("missing resolved doc");
     if (change.newOid) {

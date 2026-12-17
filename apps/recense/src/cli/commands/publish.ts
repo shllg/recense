@@ -21,7 +21,7 @@ import { publishForDestination } from "../publish/destination.ts";
 import { manifestError } from "../publish/manifest-error.ts";
 import { quoteNotices } from "../publish/quote-notice.ts";
 import { GitFolderRead, inside, NotRegularFile, OversizedFile, readRegular } from "../publish/read.ts";
-import { type PublishOptions, publishContext, resolvePublish } from "../publish/resolve.ts";
+import { type PublishOptions, publishContext, publishJson, resolvePublish } from "../publish/resolve.ts";
 import { type ShortcutOptions, shortcutManifest } from "../publish/shortcut.ts";
 import { SHORTCUT_LIMITS } from "../publish/shortcut-walk.ts";
 import { upload } from "../publish/upload.ts";
@@ -265,10 +265,11 @@ export async function publishCommand(
       );
       published = new Set(request.files.map((file) => file.path));
       if (localReviewId) request.reviewId = localReviewId;
+      const json = publishJson(request);
       await upload(stateDir, target, blobs);
       response = await apiRequest(stateDir, target, "/publish", {
         method: "POST",
-        body: request,
+        json,
         timeoutMs: publishTimeoutMs(request.files),
       });
     }

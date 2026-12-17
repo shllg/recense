@@ -91,7 +91,16 @@ async function copy(
       // Scan before taking the writer lock so only missed sources need a read during the copy transaction.
       const scanned = await scanNewsTargets(
         db,
-        { ownerId, instanceId: instance.id, reviewId: id, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources },
+        {
+          ownerId,
+          instanceId: instance.id,
+          reviewId: id,
+          movedToUrl,
+          hubHasBin,
+          hubHasAgentTags,
+          hubHasResources,
+          hubHasFlaggedTextSide,
+        },
         features,
         (hash) => blobs.get(ownerId, hash),
         signal,
@@ -132,7 +141,7 @@ async function copy(
         io.stderr(`recense: review ${id} has a running wait; run recense attach again when it ends.\n`);
         continue;
       }
-      if (result.kind === "unsupportedAgentTags") {
+      if (result.kind === "unsupportedAgentTags" || result.kind === "unsupportedFlaggedTextSides") {
         failed++;
         io.stderr(`recense: could not copy review ${id}: Update the hub and retry.\n`);
         continue;
