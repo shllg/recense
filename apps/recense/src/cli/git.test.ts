@@ -1,5 +1,6 @@
-import { type ChildProcess, type ExecFileOptionsWithBufferEncoding, execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { type ChildProcess, type ExecFileOptionsWithBufferEncoding, execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -7,7 +8,7 @@ import { LIMITS } from "@recense/contract";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { createGitSession, type GitCall, GitFailed, GitNotAllowed, git } from "./git.ts";
 
-vi.mock("node:child_process", () => ({ execFile: vi.fn() }));
+vi.mock("node:child_process", () => ({ execFile: vi.fn(), spawn: vi.fn() }));
 beforeEach(() => vi.clearAllMocks());
 test("git refuses non-allowlisted forms before spawning", async () => {
   for (const call of [
@@ -27,6 +28,10 @@ test("git refuses non-allowlisted forms before spawning", async () => {
   ]) {
     await expect(git("/tmp/synthetic", call as GitCall)).rejects.toBeInstanceOf(GitNotAllowed);
   }
+  const { hashBlob } = createGitSession();
+  if (!hashBlob) throw new Error("missing stream reader");
+  await expect(hashBlob("/tmp/synthetic", "HEAD:file", 0)).rejects.toBeInstanceOf(GitNotAllowed);
+  expect(spawn).not.toHaveBeenCalled();
   expect(execFile).not.toHaveBeenCalled();
 });
 test("git fences every call and rejects old versions", async () => {
@@ -57,6 +62,17 @@ test("git fences every call and rejects old versions", async () => {
   await run("/tmp/synthetic/nested", ["rev-parse", "--show-toplevel"]);
   await run("/tmp/synthetic", ["diff-tree", "-r", "-z", "--raw", "-M", hash, hash]);
   await run("/tmp/synthetic", ["cat-file", "blob", hash]);
+  const buffered = calls.at(-1);
+  if (!buffered || !run.hashBlob) throw new Error("missing blob reader");
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    throw Object.assign(new Error("synthetic spawn error"), { code: "ENOENT" });
+  });
+  await expect(run.hashBlob("/tmp/synthetic", hash, 0)).rejects.toMatchObject({ exitCode: "ENOENT" });
+  expect(spawn).toHaveBeenCalledWith(
+    expect.any(String),
+    buffered.args,
+    expect.objectContaining({ cwd: buffered.options.cwd, env: buffered.options.env }),
+  );
   await run("/tmp/synthetic", ["cat-file", "-s", hash]);
   await run("/tmp/synthetic", ["ls-tree", "-r", "-l", "-z", "--full-tree", hash]);
   await run("/tmp/synthetic", ["ls-files", "-z", "-t", "--stage"]);
@@ -123,6 +139,52 @@ test.each<GitCall>([
   const result = git("/tmp/synthetic", call);
   if (call[0] === "cat-file") await expect(result).rejects.toBeInstanceOf(GitFailed);
   else await expect(result).rejects.toThrow("the repository lists too many files");
+});
+
+test("the git session streams a large blob, checks its size and reaps an aborted reader", async () => {
+  const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+  vi.mocked(execFile).mockImplementation(actual.execFile);
+  vi.mocked(spawn).mockImplementation(actual.spawn);
+  const repo = await mkdtemp(join(tmpdir(), "recense-git-hash-"));
+  onTestFinished(() => rm(repo, { recursive: true, force: true }));
+  const setup = (...args: string[]) =>
+    promisify(actual.execFile)("git", args, {
+      cwd: repo,
+      env: { PATH: process.env.PATH, HOME: repo, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    });
+  await setup("init", "-b", "main");
+  const bytes = Buffer.alloc(LIMITS.assetBytes + 1, 42);
+  await writeFile(join(repo, "data"), bytes);
+  const oid = (await setup("hash-object", "-w", "--no-filters", "data")).stdout.trim();
+  const controller = new AbortController();
+  const run = createGitSession({ signal: controller.signal });
+  const { hashBlob } = run;
+  if (!hashBlob) throw new Error("missing stream reader");
+  expect(await hashBlob(repo, oid, bytes.length)).toBe(createHash("sha256").update(bytes).digest("hex"));
+  for (const delta of [-1, 1])
+    await expect(hashBlob(repo, oid, bytes.length + delta)).rejects.toThrow("git object size changed");
+  await expect(hashBlob(repo, "0".repeat(oid.length), 0)).rejects.toBeInstanceOf(GitFailed);
+  expect(execFile).toHaveBeenCalledTimes(2); // Version and object format, once per session.
+  expect(spawn).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.arrayContaining(["cat-file", "blob", oid]),
+    expect.objectContaining({
+      timeout: 14_000,
+      stdio: ["ignore", "pipe", "ignore"],
+      signal: controller.signal,
+    }),
+  );
+  let closed = false;
+  vi.mocked(spawn).mockImplementationOnce((...args: Parameters<typeof spawn>) => {
+    const child = actual.spawn(...args);
+    child.once("spawn", () => controller.abort());
+    child.once("close", () => {
+      closed = true;
+    });
+    return child;
+  });
+  await expect(hashBlob(repo, oid, bytes.length)).rejects.toMatchObject({ exitCode: "ABORT_ERR" });
+  expect(closed).toBe(true);
 });
 
 test.each(["already aborted", "bootstrap", "format", "listing"])(

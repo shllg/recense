@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { LIMITS, type PublishManifest } from "@recense/contract";
 import { expect, test, vi } from "vitest";
+import { revisionDiff } from "../../db/repo/agent-reviews.ts";
 import { collectChanges } from "./collect.ts";
 import { type PublishOptions, publishContext, resolvePublish } from "./resolve.ts";
 import { readSides } from "./sides.ts";
@@ -113,6 +114,61 @@ async function resolveImages(
 
 const png = (value: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, value]);
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+test.each(["large.dat", "large.png"])(
+  "publish streams both oversized sides of %s for the approval digest",
+  async (path) => {
+    const f = await repo();
+    try {
+      const bytes = Buffer.alloc(LIMITS.assetBytes + 1, 120);
+      const commit = async () => {
+        await writeFile(join(f.root, path), bytes);
+        await f.run("add", path);
+        await f.run("commit", "-m", "synthetic edit");
+        return (await f.run("rev-parse", "HEAD")).stdout.trim();
+      };
+      const oldHash = digest(bytes);
+      const base = await commit();
+      bytes[bytes.length - 1] = 121;
+      const newHash = digest(bytes);
+      const head = await commit();
+      const context = await publishContext(f.root, f.state);
+      const git = Object.assign(vi.fn(context.git), { hashBlob: context.git.hashBlob });
+      const { request, blobs } = await resolveImages(f, base, { head, context: { ...context, git } });
+      expect(git.mock.calls.filter(([, call]) => call[0] === "cat-file" && call[1] === "blob")).toEqual([]);
+      expect(blobs.size).toBe(0);
+      expect(request.files).toHaveLength(1);
+      const [file] = request.files;
+      if (!file) throw new Error("missing diff file");
+      expect(file).toMatchObject({ path, flag: "oversized", oldHash, newHash, oldBlob: null, newBlob: null });
+      if (path.endsWith(".png")) expect(file.image).toEqual({ old: { flag: "oversized" }, new: { flag: "oversized" } });
+      const oldImage = file.image?.old;
+      const newImage = file.image?.new;
+      const diff = await revisionDiff([
+        {
+          ...file,
+          status: file.status ?? null,
+          oldHash: file.oldHash ?? null,
+          newHash: file.newHash ?? null,
+          oldImageBlob: oldImage && "blob" in oldImage ? oldImage.blob : null,
+          newImageBlob: newImage && "blob" in newImage ? newImage.blob : null,
+          oldImageFlag: oldImage && "flag" in oldImage ? oldImage.flag : null,
+          newImageFlag: newImage && "flag" in newImage ? newImage.flag : null,
+        },
+      ]);
+      const lines = [`${path}\told\t${oldHash}\n`, `${path}\tnew\t${newHash}\n`];
+      expect(diff).toMatchObject({
+        hashDigest: digest(lines.sort().join("")),
+        hashOnly: [
+          { path, side: "new" },
+          { path, side: "old" },
+        ],
+      });
+    } finally {
+      await f.cleanup();
+    }
+  },
+);
+
 test("a committed image object is read once across paths, extensions and the SVG text view", async () => {
   const f = await repo();
   try {

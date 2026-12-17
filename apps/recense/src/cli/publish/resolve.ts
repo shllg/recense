@@ -254,8 +254,8 @@ async function resolveWithWorker(
       }
     };
   };
-  const images = createImageResolver(root, git, gitDirs, reserve);
   const hashBudget = { remaining: LIMITS.revisionBytes };
+  const images = createImageResolver(root, git, gitDirs, reserve, hashBudget);
   const addRequired = (bytes: Buffer, read: BlobSource["read"]) => {
     const hash = add(bytes, read);
     if (!hash) throw new CliError("the docs pass the revision size limit");

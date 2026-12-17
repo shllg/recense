@@ -12,7 +12,7 @@ import {
 import type { GitRunner } from "../git.ts";
 import { CliError } from "../http.ts";
 import { readRegular } from "./read.ts";
-import { type ChangedPath, diffSideFlag, readGitBlob } from "./sides.ts";
+import { type ChangedPath, diffSideFlag, type HashBudget, readGitBlob } from "./sides.ts";
 import type { BlobSource } from "./upload.ts";
 import { statWorktree } from "./worktree.ts";
 
@@ -65,24 +65,27 @@ export function recognizesImage(type: DiffImageMediaType | undefined, bytes: Buf
 
 export type DiffBlob = BlobSource & { hash: string };
 type ImageObject = {
+  hash: string | null;
   textFlag: FileFlag | null;
   types: DiffImageMediaType[];
   blob: DiffBlob | null;
 };
-const oversized: ImageObject = { textFlag: "oversized", types: [], blob: null };
-type ReadObject = (recheck?: boolean) => Promise<{ bytes: Buffer } | { flag: "oversized" }>;
+const oversized: ImageObject = { hash: null, textFlag: "oversized", types: [], blob: null };
+type ReadObject = (recheck?: boolean) => ReturnType<typeof readGitBlob>;
 
 async function inspectObject(read: ReadObject): Promise<ImageObject> {
   const value = await read();
-  if ("flag" in value) return oversized;
+  if ("flag" in value) return { ...oversized, hash: value.hash ?? null };
   const { bytes } = value;
   // One object may appear under several extensions. Cache signatures, never the bytes.
   const types = DiffImageMediaType.options.filter((type) => recognizesImage(type, bytes));
+  const hash = createHash("sha256").update(bytes).digest("hex");
   return {
+    hash,
     textFlag: diffSideFlag(bytes),
     types,
     blob: {
-      hash: createHash("sha256").update(bytes).digest("hex"),
+      hash,
       size: bytes.length,
       read: async () => {
         const next = await read(true);
@@ -104,6 +107,7 @@ export function createImageResolver(
   run: GitRunner,
   gitDirs: string[],
   reserve: (sources: DiffBlob[]) => (() => void) | undefined,
+  hashBudget: HashBudget,
 ) {
   const cache = new Map<string, ImageObject>();
   const pending: { file: PublishFile; image: DiffImage; pictures: DiffBlob[] }[] = [];
@@ -119,7 +123,7 @@ export function createImageResolver(
     if (side !== "new" || head !== "worktree" || change.newFromIndex) {
       const oid = side === "old" ? change.oldOid : change.newOid;
       if (!oid) throw new CliError("missing git object id");
-      return cached(oid, () => readGitBlob(root, run, oid, LIMITS.assetBytes));
+      return cached(oid, (recheck) => readGitBlob(root, run, oid, LIMITS.assetBytes, recheck ? undefined : hashBudget));
     }
     const info = await statWorktree(root, change.path, gitDirs);
     if (!info?.isFile()) throw new CliError("file changed while reading");
@@ -152,7 +156,7 @@ export function createImageResolver(
       file.flag ??= flag;
       const oversizedWorktree = side === "new" && head === "worktree" && !change.newFromIndex && flag === "oversized";
       if (side === "old" || (object.textFlag && !oversizedWorktree))
-        hashes[side === "old" ? "oldHash" : "newHash"] = object.blob?.hash ?? null;
+        hashes[side === "old" ? "oldHash" : "newHash"] = object.hash;
       if (!file.flag && object.blob) {
         file[side === "old" ? "oldBlob" : "newBlob"] = object.blob.hash;
         text.push(object.blob);
