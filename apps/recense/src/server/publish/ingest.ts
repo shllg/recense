@@ -227,7 +227,6 @@ async function computePublish(
                     eq(files.role, location.kind === "source-lines" ? "doc" : "diff"),
                     eq(files.mediaType, "text/plain"),
                     eq(files.path, location.path),
-                    isNull(files.flag),
                   ),
                 )
                 .get()
@@ -452,7 +451,7 @@ async function computePublish(
       const next = { ...start, path: mapped === undefined ? start.path : mapped };
       carriedRows.set(thread.id, next);
       if (thread.target.kind === "lines" && next.path !== null) {
-        const file = input.files.find((f) => f.role === "diff" && f.path === next.path && !f.flag);
+        const file = input.files.find((f) => f.role === "diff" && f.path === next.path);
         if (file)
           currentSides.set(file.path, {
             ...currentSides.get(file.path),

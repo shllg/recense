@@ -279,7 +279,7 @@ all other hashes retain the existing owner-filtered image lookup.
 unchanged, `Content-Type: text/plain; charset=utf-8`, the app response headers
 (including `X-Content-Type-Options: nosniff`), `Cache-Control: no-store`, and
 `Cross-Origin-Resource-Policy: same-origin`. Only role-`diff` files are served.
-An unknown or foreign file, a doc or asset, a flagged file, or an absent side
+An unknown or foreign file, a doc or asset, or a hidden or absent side
 (`hasOld`/`hasNew` false) returns `404 not_found`. A missing stored blob also
 returns `404 not_found`. `HEAD` applies the same authorization and headers, with
 no response body. File and blob lookups filter the authenticated owner's id;
@@ -305,8 +305,10 @@ so a direct navigation without a destination header downloads the file. Raster r
 `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:`
 and retains the other app headers including `X-Frame-Options: DENY`. This disables SVG
 scripts and event handlers even on direct navigation. `HEAD` returns the same status
-and headers with an empty body. For sides within the size limit the CLI checks raster
-signatures and accepts SVG only as valid UTF-8 with an SVG start tag and no NUL byte.
+and headers with an empty body. Within the image size limit, the CLI treats a side with a
+matching raster signature as a picture if it contains a NUL in the first 8000 bytes, exceeds
+`diffSideBytes`, or contains bytes that are not valid UTF-8.
+The CLI accepts SVG only as valid UTF-8 with an SVG start tag and no NUL byte.
 Symlinks, submodules and unrecognized sides cause the CLI to omit the image for the file.
 
 ### Writeup and Markdown doc media
@@ -579,8 +581,10 @@ Hunks are unified plain text with old and new line numbers and four context line
 Code, including HTML and scripts, is escaped text. The same offline CSP and no-script rules apply.
 Within diff lines, carriage returns (except one trailing CR), U+2028, U+2029 and bidi controls
 (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) show as `[U+XXXX]`.
-Binary files say "Binary file. Its changes are not shown." Oversized files say "This file is too
-large to show." Lock files say "Lock file. Its changes are left out." Missing blobs say "This file
+When a flagged file has a text blob, the download names the hidden side and the reason before
+the shown text's hunks. With both text blobs absent, binary files say "Binary file. Its changes
+are not shown." Oversized files say "This file is too large to show."
+Lock files say "Lock file. Its changes are left out." Missing blobs say "This file
 could not be shown." Identical text says "No changes to the text."
 
 At most 100,000 diff hunk lines are shown per download, including no-newline markers. The worker
@@ -1351,6 +1355,7 @@ it opens Writeup if it has text, the first doc in manifest order, the Docs list 
 `diff`, or Writeup when there is nothing. A main doc opens Docs scrolled to that document.
 `FileView = { id, path, oldPath, role, status, topic, order, mediaType, flag, hasOld, hasNew, counts?, viewed?, viewedOn?, notes?, image?, view?: "source" }`.
 
+On a flagged diff file, `hasOld` and `hasNew` indicate which text side is shown, if any.
 On a diff file, `image` contains `old` and `new`. Each present side has its own
 `mediaType` and a `flag` of null or `"oversized"`. An absent side is null.
 `image.unchanged: true` appears only when both sides share a stored blob.
@@ -2130,8 +2135,8 @@ list and check each entry against its own copy. A `new` side must contain a NUL 
 8000 bytes or exceed `diffSideBytes` (1 MiB). An `old` side passes if it meets either condition
 or if the `new` side at the same path does. bin/wt also refuses an unshown `new` side at
 `.box.conf` or under `.claude/`, `.codex/`, `.github/`, `bin/` or `scripts/`.
-When the old side is binary or exceeds `diffSideBytes` and the new side is text of at most
-1 MiB, neither digest can match because publish hides the new text and records no hash for it.
+When a binary or oversized side has a recorded hash and the other side has a text blob,
+`hashDigest` includes the SHA-256 of both sides and only the hidden side appears in `hashOnly`.
 
 To compute the expected digest from a commit, use the SHA-256 of each side's bytes as its value.
 Enumerate the sides with `git diff-tree -r -z --no-renames <base> <head>`. A rename contributes
@@ -2200,9 +2205,10 @@ replies alone, such as an `explain` Go, leaves it in place.
 The server checks each stored blob's hash on upload. A matching digest binds the stored blobs
 to the commit. A checked `hashDigest` match also binds the recorded side hashes to the commit.
 The reviewer can inspect the content stored with the revision. The digest does not prove the reviewer read a side.
-An image side appears as a picture, lockfiles start collapsed, and a side represented by a flag
-shows no content. Recense neither stores nor shows file modes or types. A mode-only change
-contributes two lines with the same value, and a regular file and a symlink with the same path and
+An image side appears as a picture and lockfiles start collapsed. A flagged diff shows the reason
+for its hidden side and displays the other side when it has a text blob. Recense neither stores
+nor shows file modes or types. A mode-only change contributes two lines with the same value,
+and a regular file and a symlink with the same path and
 bytes give the same lines. The publisher still chooses `base`, and a base that
 yields different sides yields a different digest. With `newest.head === sha` and `approved: null`,
 the commit is published but has no approval on this review.
@@ -2283,7 +2289,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "pdf-resources", "note-quotes", "news-targets", "link-read", "agent-tags"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "agent-tags"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2587,11 +2593,19 @@ topic (importance 100, last); at most `filesPerRevision` files. Base and head ar
 `PublishFile = { path, oldPath: FilePath | null, role, status?, topic?, title?, view?: DocView, oldBlob: sha256 | null,
 newBlob: sha256 | null, oldHash?: sha256 | null, newHash?: sha256 | null, flag: FileFlag | null, parent?: FilePath, assets?: FilePath[], notes?: AgentNote[], image?: DiffImage }`.
 Only flagged diff files carry non-null `oldHash` or `newHash`. Each is the lowercase hex SHA-256
-of that side's bytes. Within the hash budget below, publish records the old side's hash whenever a
-flagged file has an old side. It records the new side's hash only if that side contains a NUL
-in its first 8000 bytes or exceeds `diffSideBytes`. A worktree side over `diffSideBytes` has no side hash.
-If the old side is binary or exceeds `diffSideBytes`, publish hides a new text side of at most
-1 MiB and records no hash for it, so the file cannot match the commit.
+of that side's bytes. A flagged diff hides at least one existing side and its flag gives the reason for
+the first hidden side. A binary side contains a NUL in its first 8000 bytes. Publish records the
+hash of a hidden binary or oversized side within the hash budget below. A worktree side over
+`diffSideBytes` has no side hash.
+A text side of at most `diffSideBytes` next to a hidden side carries its blob when it fits
+the revision budget after ordinary text, docs, assets and media, and before diff pictures.
+Each text side carries at most one of a blob and a recorded hash. A flagged addition carries
+neither on its old side, and a flagged deletion carries neither on its new side.
+For HTTP publish to a destination without `flagged-text-side`, the CLI hides these text sides
+before reserving diff pictures, so they take no revision budget. It retains the old side's hash
+and any hash of a binary or oversized new side.
+Attach skips a review if any revision has a flagged diff with a text blob and the hub lacks
+`flagged-text-side`. It reports that the hub needs an update and continues copying other reviews.
 Publish streams git sides over `diffSideBytes` and git image sides over `assetBytes` into their
 hashes. Reads solely for hashing share a separate `revisionBytes` budget per revision. A side
 whose read would pass the remaining budget has a null hash, and so does a side whose streamed
@@ -2631,8 +2645,8 @@ Every other asset with no `parent` is writeup media. Its extension is png, jpg, 
 HTML doc lists it in `assets`; Markdown docs may list the same row without duplicating it.
 A request holds at most `mediaPerRevision` (50) of them. Media have
 no `FileRole` of their own; they use `role: "asset"` and never appear in file lists, counts or
-viewed progress. Only assets have parents. Docs and assets have a new blob, no old side and no flag; flagged
-diffs have null text blobs. Source filenames never leave the CLI.
+viewed progress. Only assets have parents. Docs and assets have a new blob, no old side and no flag.
+A flagged diff can carry one text blob. Source filenames never leave the CLI.
 
 `HEAD /api/v1/blobs/:sha256` returns 204 for an owner's blob whose content is stored at the recorded
 size, otherwise 404 `not_found` (a row without its file counts as missing, so the client uploads it again).
@@ -3969,13 +3983,18 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `publishJsonBytes` | 8388608 bytes per publish or import JSON request body |
 | `requestJsonBytes` | 1048576 bytes per other JSON request body |
 
-Binary and oversized text diffs show their reason in place of the text. A diff file with
+Binary and oversized diff sides show the file's flag in place of their text. A diff file with
 recognised image sides shows pictures. The CLI allocates the revision budget in topic
-importance order, with Other changes last. When text exceeds the remaining budget, the
-file is marked oversized and its text blobs are omitted. When the pictures do not fit,
-the CLI omits the file’s image sides and the reviewer sees its usual text diff or flagged summary.
-On flagged files, publish records the old side's hash within the hash budget. A new side
-can carry a side hash only when its own bytes are binary or oversized.
+importance order, with Other changes last. Text sides of flagged files use the budget left
+after ordinary text, docs, assets and media, in file resolution order. For a destination without
+`flagged-text-side`, the CLI hides those text sides without reserving any bytes for them.
+Diff pictures use the remaining budget.
+When text exceeds the remaining budget, the
+CLI omits both text blobs and sets the flag to oversized if the file has no flag yet. When
+the pictures do not fit, the CLI omits the file’s image sides and the reviewer sees its usual
+text diff or flagged summary.
+When the revision budget hides a text pair, publish records the old text side's hash if present.
+A hidden new side can carry a recorded hash only when its own bytes are binary or oversized.
 Worktree sides over `diffSideBytes` have no side hash.
 Publish streams git image sides over `assetBytes` into their hashes within the revision’s
 `revisionBytes` hash budget, as `PublishFile` describes.

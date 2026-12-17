@@ -27,7 +27,7 @@ import { StateFolderWriteError, stateAccessError } from "../../state/files.ts";
 import { CliApiError } from "../http.ts";
 import { pause } from "../pause.ts";
 import { readRegular } from "../publish/read.ts";
-import type { resolvePublish } from "../publish/resolve.ts";
+import { publishJson, type resolvePublish } from "../publish/resolve.ts";
 import { readBlob } from "../publish/upload.ts";
 
 type State = Awaited<ReturnType<typeof initializeServerState>>;
@@ -88,21 +88,18 @@ async function savedBaseUrl(stateDir: string): Promise<string> {
 
 export function publishDirect(stateDir: string, collected: Awaited<ReturnType<typeof resolvePublish>>) {
   return withState(stateDir, async (state, principal) => {
+    const request = collected.forInstance(state.instance.id);
+    publishJson(request);
     for (const [hash, source] of collected.blobs) {
       if (await state.blobs.has(principal.ownerId, hash)) continue;
       const bytes = await readBlob(hash, source);
       await state.blobs.put(principal.ownerId, bytes, "application/octet-stream", hash);
     }
-    return ingest(
-      principal.ownerId,
-      state.instance.id,
-      PublishRequest.parse(collected.forInstance(state.instance.id)),
-      {
-        db: state.db,
-        blobs: state.blobs,
-        baseUrl: await savedBaseUrl(stateDir),
-      },
-    );
+    return ingest(principal.ownerId, state.instance.id, PublishRequest.parse(request), {
+      db: state.db,
+      blobs: state.blobs,
+      baseUrl: await savedBaseUrl(stateDir),
+    });
   });
 }
 

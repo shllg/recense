@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { join } from "node:path";
@@ -78,11 +79,15 @@ async function inspectObject(read: ReadObject): Promise<ImageObject> {
   if ("flag" in value) return { ...oversized, hash: value.hash ?? null };
   const { bytes } = value;
   // One object may appear under several extensions. Cache signatures, never the bytes.
-  const types = DiffImageMediaType.options.filter((type) => recognizesImage(type, bytes));
+  const textFlag = diffSideFlag(bytes);
+  const raster = textFlag !== null || !isUtf8(bytes);
+  const types = DiffImageMediaType.options.filter(
+    (type) => (type === "image/svg+xml" || raster) && recognizesImage(type, bytes),
+  );
   const hash = createHash("sha256").update(bytes).digest("hex");
   return {
     hash,
-    textFlag: diffSideFlag(bytes),
+    textFlag,
     types,
     blob: {
       hash,
@@ -143,21 +148,19 @@ export function createImageResolver(
     );
     const types = { old: diffImageType(change.oldPath ?? change.path), new: diffImageType(change.path) };
     if (!sides.every((side) => types[side] && (side === "old" ? change.oldMode : change.newMode)?.startsWith("100")))
-      return false;
+      return;
 
     const text: DiffBlob[] = [];
     const pictures: DiffBlob[] = [];
     const image: DiffImage = { old: null, new: null };
-    const hashes: Record<"oldHash" | "newHash", string | null> = { oldHash: null, newHash: null };
     for (const side of sides) {
       const object = await objectFor(change, head, side);
       const type = types[side];
       const flag = side === "new" && change.newOversized ? "oversized" : object.textFlag;
       file.flag ??= flag;
       const oversizedWorktree = side === "new" && head === "worktree" && !change.newFromIndex && flag === "oversized";
-      if (side === "old" || (object.textFlag && !oversizedWorktree))
-        hashes[side === "old" ? "oldHash" : "newHash"] = object.hash;
-      if (!file.flag && object.blob) {
+      if (flag) file[side === "old" ? "oldHash" : "newHash"] = oversizedWorktree ? null : object.hash;
+      else if (object.blob) {
         file[side === "old" ? "oldBlob" : "newBlob"] = object.blob.hash;
         text.push(object.blob);
       }
@@ -167,14 +170,8 @@ export function createImageResolver(
         pictures.push(object.blob);
       }
     }
-    const saveText = reserve(text);
-    if (!saveText) file.flag = "oversized";
-    if (file.flag) {
-      file.oldBlob = file.newBlob = null;
-      Object.assign(file, hashes);
-    } else saveText?.();
     if (sides.every((side) => image[side])) pending.push({ file, image, pictures });
-    return true;
+    return text;
   }
 
   function reservePictures() {

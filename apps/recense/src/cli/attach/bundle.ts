@@ -80,11 +80,21 @@ interface CopyGateOptions {
   hubHasBin: boolean;
   hubHasAgentTags: boolean;
   hubHasResources: boolean;
+  hubHasFlaggedTextSide: boolean;
 }
 
 async function copyGate(
   q: Queries,
-  { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources }: CopyGateOptions,
+  {
+    ownerId,
+    instanceId,
+    reviewId,
+    movedToUrl,
+    hubHasBin,
+    hubHasAgentTags,
+    hubHasResources,
+    hubHasFlaggedTextSide,
+  }: CopyGateOptions,
   now: number,
 ) {
   const where = and(eq(reviews.ownerId, ownerId), eq(reviews.originInstanceId, instanceId), eq(reviews.id, reviewId));
@@ -99,6 +109,13 @@ async function copyGate(
     .orderBy(sql`${files}.rowid`);
   if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
     return { kind: "unsupportedResources" as const };
+  if (
+    !hubHasFlaggedTextSide &&
+    fileRows.some(
+      (file) => file.role === "diff" && file.flag !== null && (file.oldBlob !== null || file.newBlob !== null),
+    )
+  )
+    return { kind: "unsupportedFlaggedTextSides" as const };
   const agentTags = await q
     .select({ name: tags.name })
     .from(itemTags)
@@ -189,11 +206,12 @@ export async function snapshot(
   hubHasImages = false,
   hubHasAgentTags = false,
   hubHasResources = false,
+  hubHasFlaggedTextSide = false,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   const gate = await copyGate(
     q,
-    { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources },
+    { ownerId, instanceId, reviewId, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources, hubHasFlaggedTextSide },
     now,
   );
   if (gate.kind !== "ready") return gate;

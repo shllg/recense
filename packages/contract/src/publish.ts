@@ -26,6 +26,8 @@ export const Sha256 = z
   .string()
   .length(64)
   .regex(/^[0-9a-f]{64}$/);
+export const FLAGGED_TEXT_SIDE_FEATURE = "flagged-text-side";
+
 export const PublishFile = z
   .object({
     path: FilePath,
@@ -181,7 +183,18 @@ export const PublishRequest = z
         issue("docs and assets require one unflagged new blob");
       if ((file.oldHash || file.newHash) && (file.role !== "diff" || file.flag === null))
         issue("only flagged diff files carry side hashes");
-      if (file.flag !== null && (file.oldBlob !== null || file.newBlob !== null)) issue("flagged files have no blobs");
+      if (file.flag !== null) {
+        if (
+          (file.status === "added" && (file.oldBlob || file.oldHash)) ||
+          (file.status === "deleted" && (file.newBlob || file.newHash))
+        )
+          issue("a flagged file carries nothing on a missing side");
+        const hidesOld = file.status !== "added" && file.oldBlob === null;
+        const hidesNew = file.status !== "deleted" && file.newBlob === null;
+        if (!hidesOld && !hidesNew) issue("a flagged file hides at least one side");
+        if ((file.oldBlob && file.oldHash) || (file.newBlob && file.newHash))
+          issue("a side carries a blob or a hash, not both");
+      }
     }
     if (resourceCount > LIMITS.resourcesPerRevision) issue("too many resources");
     if (mediaCount > LIMITS.mediaPerRevision) issue("too many media files");

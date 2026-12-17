@@ -2,6 +2,7 @@ import {
   AGENT_NOTE_QUOTES_FEATURE,
   DIFF_IMAGES_FEATURE,
   diffImageBlobs,
+  FLAGGED_TEXT_SIDE_FEATURE,
   isPdfPath,
   NEWS_TARGETS_FEATURE,
   type PublishRequest,
@@ -16,6 +17,17 @@ import type { BlobSource } from "./upload.ts";
 
 export function newsTargetIndex(items: WriteupInput["newInRevision"]) {
   return items?.findIndex((item) => item.doc !== undefined || item.thread !== undefined) ?? -1;
+}
+
+function withoutFlaggedTextSide(file: PublishRequest["files"][number]): PublishRequest["files"][number] {
+  if (file.role !== "diff" || file.flag === null || (file.oldBlob === null && file.newBlob === null)) return file;
+  return {
+    ...file,
+    oldHash: file.oldHash ?? file.oldBlob,
+    newHash: file.newHash ?? null,
+    oldBlob: null,
+    newBlob: null,
+  };
 }
 
 export function publishForDestination(
@@ -50,6 +62,10 @@ export function publishForDestination(
   }
   if (!features.includes(DIFF_IMAGES_FEATURE) && files.some((f) => f.image))
     files = files.map(({ image: _image, ...file }) => file);
+  if (!features.includes(FLAGGED_TEXT_SIDE_FEATURE)) {
+    const compatible = files.map(withoutFlaggedTextSide);
+    if (compatible.some((file, i) => file !== files[i])) files = compatible;
+  }
   if (files === request.files) return { request, blobs };
   const referenced = new Set(files.flatMap((file) => [file.oldBlob, file.newBlob, ...diffImageBlobs(file.image)]));
   return { request: { ...request, files }, blobs: new Map([...blobs].filter(([hash]) => referenced.has(hash))) };

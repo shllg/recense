@@ -220,6 +220,35 @@ async function file(revisionId: string, path: string, text: string, oldPath: str
     }),
   );
 }
+test("a lines comment on a flagged file's shown side reaches the agent", async () => {
+  const newBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("needle\n"), "text/plain");
+  await f.db.query((q) =>
+    q.insert(files).values({
+      ownerId: f.ownerId,
+      revisionId: f.revisionId,
+      path: "a.ts",
+      role: "diff",
+      ord: 0,
+      mediaType: "text/plain",
+      flag: "binary",
+      oldHash: "a".repeat(64),
+      newBlob,
+    }),
+  );
+  const target = line();
+  await f.thread("Check this line", target);
+  await f.send({ revision: 1, kind: "go" });
+  expect(await f.take()).toMatchObject({
+    kind: "go",
+    comments: [
+      {
+        target,
+        placement: { status: "placed", location: { kind: "lines", path: "a.ts", side: "new", start: 1, end: 1 } },
+      },
+    ],
+  });
+});
+
 test("places a thread made on an older revision on every newer revision, including unplaced renames", async () => {
   await file(f.revisionId, "a.ts", "needle\n");
   await file(await f.revision(2), "a.ts", "absent\n");

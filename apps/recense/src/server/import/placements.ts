@@ -149,8 +149,7 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
       if (countText) charge(sideTextBytes.get(hash) ?? 0);
       return hash;
     };
-    const sideHash = (file: File | undefined, side: "old" | "new") =>
-      file?.flag ? null : side === "old" ? file?.oldBlob : file?.newBlob;
+    const sideHash = (file: File | undefined, side: "old" | "new") => (side === "old" ? file?.oldBlob : file?.newBlob);
     const sides = async (
       hash: string | null | undefined,
       side: "old" | "new",

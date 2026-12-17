@@ -6,6 +6,7 @@ import {
   AGENT_TAGS_FEATURE,
   Capabilities,
   DIFF_IMAGES_FEATURE,
+  FLAGGED_TEXT_SIDE_FEATURE,
   InboxList,
   LIMITS,
   PairingCreated,
@@ -1159,6 +1160,69 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       expect(await hub.blobs.hasWhole(hub.ownerId, blob)).toBe(supported);
     },
   );
+
+  test("attach copies a flagged line thread only when the hub supports its shown text side", async () => {
+    const f = await fixture();
+    const local = await f.reviewer();
+    const target = await localTarget(f.stateDir, f.laptop.url);
+    const line = "unique new text";
+    const text = await local.blobs.put(local.ownerId, Buffer.from(`${line}\n`), "text/plain");
+    const file = {
+      path: "mixed.dat",
+      role: "diff",
+      status: "modified",
+      oldPath: null,
+      flag: "binary",
+      oldHash: "b".repeat(64),
+      oldBlob: null,
+      newBlob: text,
+    };
+    const body = {
+      reviewKey: "a".repeat(64),
+      repo: null,
+      branch: null,
+      base: null,
+      head: null,
+      title: "Mixed file",
+      topics: [],
+      writeup: { overview: "Mixed file", tldr: "", decisions: null, topics: {} },
+    };
+    const { reviewId } = PublishResponse.parse(
+      await apiRequest(f.stateDir, target, "/publish", {
+        method: "POST",
+        body: { ...body, files: [file] },
+      }),
+    );
+    const location = { kind: "lines", path: file.path, side: "new", start: 1, end: 1 } as const;
+    await feedback(f, reviewId, { ...location, lines: [line], before: [], after: [] });
+    // The shown side is present only in the first revision.
+    await apiRequest(f.stateDir, target, "/publish", { method: "POST", body: { ...body, reviewId, files: [] } });
+    const ordinary = await f.publish("ordinary");
+    const fetcher = globalThis.fetch;
+    const olderHub = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (String(input) !== `${f.hub.url}/api/v1/capabilities`) return response;
+      const caps = Capabilities.parse(await response.json());
+      return Response.json({ ...caps, features: caps.features.filter((name) => name !== FLAGGED_TEXT_SIDE_FEATURE) });
+    });
+    const first = await f.command(["attach", f.pairing.url]);
+    expect(first.code, first.text).toBe(1);
+    expect(first.stderr).toContain(`recense: could not copy review ${reviewId}: Update the hub and retry.\n`);
+    const imports = olderHub.mock.calls.filter(([url]) => String(url) === `${f.hub.url}/api/v1/import`);
+    expect(imports.map(([, init]) => JSON.parse(String(init?.body)).review.id)).toEqual([ordinary.result.reviewId]);
+    expect(olderHub.mock.calls.some(([url]) => String(url).endsWith(`/blobs/${text}`))).toBe(false);
+    olderHub.mockRestore();
+
+    const second = await f.command(["attach", f.pairing.url]);
+    expect(second.code, second.text).toBe(0);
+    expect(second.text).toContain("copied 1 reviews, skipped 1.");
+    const response = await fetch(`${f.hub.url}/api/v1/reviews/${reviewId}/revisions/1`, {
+      headers: await hubReviewerHeaders(f),
+    });
+    expect(response.status).toBe(200);
+    const imported = RevisionView.parse(await response.json());
+    expect(imported.threads).toMatchObject([{ placement: { status: "placed", location } }]);
+  });
 
   test("copy preserves HTML asset associations and ignores other origins", async () => {
     const f = await fixture();

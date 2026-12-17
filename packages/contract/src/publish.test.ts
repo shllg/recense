@@ -48,6 +48,53 @@ test.each(["oldHash", "newHash"])("%s is accepted only on flagged diff files", (
   }
 });
 
+test.each(["old", "new"] as const)("a flagged diff can show its %s side", (shown) => {
+  const hidden = shown === "old" ? "new" : "old";
+  const file = {
+    path: "mixed.dat",
+    oldPath: null,
+    role: "diff",
+    flag: "binary",
+    [`${shown}Blob`]: "b".repeat(64),
+    [`${hidden}Blob`]: null,
+    [`${hidden}Hash`]: "c".repeat(64),
+  };
+  const parse = (patch: object) => PublishRequest.safeParse({ ...request, files: [{ ...file, ...patch }] });
+  expect(parse({}).data?.files[0]).toMatchObject(file);
+  expect(parse({ status: "modified" }).success).toBe(true);
+  expect(parse({ [`${hidden}Blob`]: "c".repeat(64), [`${hidden}Hash`]: null }).error?.issues).toContainEqual(
+    expect.objectContaining({ message: "a flagged file hides at least one side" }),
+  );
+  expect(parse({ [`${shown}Hash`]: "b".repeat(64) }).error?.issues).toContainEqual(
+    expect.objectContaining({ message: "a side carries a blob or a hash, not both" }),
+  );
+});
+
+test.each([
+  ["added", "oldBlob"],
+  ["deleted", "newBlob"],
+  ["added", "oldHash"],
+  ["deleted", "newHash"],
+] as const)("a flagged %s file refuses %s on its missing side", (status, field) => {
+  const file = { path: "mixed.dat", oldPath: null, role: "diff", status, flag: "binary", oldBlob: null, newBlob: null };
+  const parsed = PublishRequest.safeParse({ ...request, files: [{ ...file, [field]: "a".repeat(64) }] });
+  expect(parsed.error?.issues).toContainEqual(
+    expect.objectContaining({ message: "a flagged file carries nothing on a missing side" }),
+  );
+});
+
+test.each([
+  ["added", "newBlob"],
+  ["deleted", "oldBlob"],
+] as const)("a flagged %s file must hide its existing side", (status, blob) => {
+  const file = { path: "mixed.dat", oldPath: null, role: "diff", status, flag: "binary", oldBlob: null, newBlob: null };
+  expect(PublishRequest.safeParse({ ...request, files: [file] }).success).toBe(true);
+  const shown = PublishRequest.safeParse({ ...request, files: [{ ...file, [blob]: "a".repeat(64) }] });
+  expect(shown.error?.issues).toContainEqual(
+    expect.objectContaining({ message: "a flagged file hides at least one side" }),
+  );
+});
+
 test("diff image sides follow the file status and each side's extension", () => {
   const old = { blob: "b".repeat(64) };
   const next = { flag: "oversized" };

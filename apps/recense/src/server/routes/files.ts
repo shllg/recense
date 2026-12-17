@@ -1,5 +1,5 @@
 import { diffImageType } from "@recense/contract";
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import type { Hono } from "hono";
 import { diffImages, files, reviews, revisions } from "../../db/schema.ts";
 import type { AppDeps } from "../app.ts";
@@ -72,14 +72,7 @@ export function fileRoutes(app: Hono<AppEnv>, deps: AppDeps) {
           .from(files)
           .innerJoin(revisions, and(eq(revisions.ownerId, ownerId), eq(revisions.id, files.revisionId)))
           .innerJoin(reviews, and(eq(reviews.ownerId, ownerId), eq(reviews.id, revisions.reviewId)))
-          .where(
-            and(
-              eq(files.ownerId, ownerId),
-              eq(files.id, c.req.param("fileId")),
-              eq(files.role, "diff"),
-              isNull(files.flag),
-            ),
-          )
+          .where(and(eq(files.ownerId, ownerId), eq(files.id, c.req.param("fileId")), eq(files.role, "diff")))
           .get();
         if (file && file.binnedAt !== null && file.movedToUrl === null) throw new ApiError("review_in_bin");
         if (!file?.hash) throw new ApiError("not_found");

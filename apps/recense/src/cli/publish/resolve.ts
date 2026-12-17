@@ -51,6 +51,7 @@ export type PublishOptions = {
   review?: string;
   project?: string;
   key?: string | ((instanceId: string) => string);
+  keepsFlaggedText?: () => Promise<boolean>;
   skipNodeModules?: boolean;
   titleFromMain?: (bytes: Uint8Array, execute: Executor) => string | Promise<string>;
   /** Observe the existing source read without retaining or re-reading doc bytes for diagnostics. */
@@ -81,6 +82,12 @@ export async function publishContext(cwd: string, stateDir: string) {
   const gitDirs = worktree ? await gitFolders(worktree, git) : [];
   return { git, worktree, root, gitDirs };
 }
+export function publishJson(request: PublishRequest): string {
+  const json = JSON.stringify(request);
+  if (Buffer.byteLength(json) > LIMITS.publishJsonBytes) throw new CliError("publish request exceeds its size limit");
+  return json;
+}
+
 export async function resolvePublish(
   manifest: PublishManifest,
   options: PublishOptions,
@@ -256,6 +263,21 @@ async function resolveWithWorker(
   };
   const hashBudget = { remaining: LIMITS.revisionBytes };
   const images = createImageResolver(root, git, gitDirs, reserve, hashBudget);
+  const pendingText: { file: PublishFile; sources: DiffBlob[] }[] = [];
+  function hideText(file: PublishFile) {
+    file.flag ??= "oversized";
+    file.oldHash ??= file.oldBlob;
+    file.oldBlob = file.newBlob = null;
+  }
+  function finishText(file: PublishFile, sources: DiffBlob[], save: ReturnType<typeof reserve>) {
+    if (sources.length && !save) hideText(file);
+    else if (file.flag && sources.length) pendingText.push({ file, sources });
+    else save?.();
+    if (file.flag) {
+      file.oldHash ??= null;
+      file.newHash ??= null;
+    }
+  }
   const addRequired = (bytes: Buffer, read: BlobSource["read"]) => {
     const hash = add(bytes, read);
     if (!hash) throw new CliError("the docs pass the revision size limit");
@@ -313,24 +335,28 @@ async function resolveWithWorker(
         oldBlob: null,
         newBlob: null,
       };
-      if (await images.resolveFile(resolved, change, manifest.head)) {
+      const imageText = await images.resolveFile(resolved, change, manifest.head);
+      if (imageText) {
+        finishText(resolved, imageText, reserve(imageText));
         files.push(resolved);
         continue;
       }
       const sources: DiffBlob[] = [];
       let save: ReturnType<typeof reserve>;
+      // The revision budget hides every text side of the pair.
+      let overBudget = false;
       for (const side of ["old", "new"] as const) {
         const head = manifest.head;
-        const value = await readSide(root, head, change, side, git, gitDirs, hashBudget, resolved.flag !== null);
+        const value = await readSide(root, head, change, side, git, gitDirs, hashBudget, overBudget);
         if (!value) continue;
         if ("flag" in value) {
           resolved.flag ??= value.flag;
           resolved[side === "old" ? "oldHash" : "newHash"] = value.hash ?? null;
           continue;
         }
-        if (resolved.flag) continue;
         const hash = sha256(value.bytes);
         resolved[side === "old" ? "oldBlob" : "newBlob"] = hash;
+        if (overBudget) continue;
         const read = async () => {
           const next = await readSide(root, head, change, side, git, gitDirs);
           if (!next || !("bytes" in next)) throw new CliError("diff changed before upload");
@@ -338,13 +364,12 @@ async function resolveWithWorker(
         };
         sources.push({ hash, size: value.bytes.length, read });
         save = reserve(sources);
-        if (!save) resolved.flag = "oversized";
+        if (!save) {
+          overBudget = true;
+          resolved.flag ??= "oversized";
+        }
       }
-      if (resolved.flag) {
-        resolved.oldHash ??= resolved.oldBlob;
-        resolved.oldBlob = resolved.newBlob = null;
-        resolved.newHash ??= null;
-      } else save?.();
+      finishText(resolved, sources, save);
       files.push(resolved);
       continue;
     }
@@ -586,7 +611,12 @@ async function resolveWithWorker(
     if (size > LIMITS.htmlDocWithAssetsBytes)
       throw new CliError(docAssetSizeError(isRenderedHtmlDoc(doc) ? "html" : "markdown"));
   }
-  // Diff pictures use only the budget left after text sides, docs, assets and writeup media.
+  const keepText = pendingText.length > 0 && ((await options.keepsFlaggedText?.()) ?? true);
+  for (const { file, sources } of pendingText) {
+    const save = keepText && reserve(sources);
+    if (save) save();
+    else hideText(file);
+  }
   images.reservePictures();
   const keyFor = (id: string) => {
     const name = typeof options.key === "function" ? options.key(id) : options.key;
@@ -615,7 +645,5 @@ async function resolveWithWorker(
     files,
   });
   if (!request.success) throw new CliError("invalid resolved publish request");
-  if (Buffer.byteLength(JSON.stringify(request.data)) > LIMITS.publishJsonBytes)
-    throw new CliError("publish request exceeds its size limit");
   return { request: request.data, blobs, forInstance: (id: string) => ({ ...request.data, reviewKey: keyFor(id) }) };
 }

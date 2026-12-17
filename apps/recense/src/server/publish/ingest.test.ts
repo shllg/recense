@@ -961,6 +961,41 @@ test.each([
   },
 );
 
+test("a lines thread follows the shown new side of a flagged file across revisions", async () => {
+  const path = "mixed.dat";
+  const body = async (text: string): Promise<PublishRequest> => ({
+    ...input(),
+    files: [
+      {
+        role: "diff",
+        path,
+        status: "modified",
+        oldPath: null,
+        oldBlob: null,
+        oldHash: "a".repeat(64),
+        flag: "binary",
+        newBlob: await blobs.put(f.ownerId, Buffer.from(text), "text/plain"),
+        newHash: null,
+      },
+    ],
+  });
+  const first = await publish(await body("needle\nbetween\nneedle\n"));
+  const revision = await f.db.query((q) => q.select().from(revisions).where(eq(revisions.ownerId, f.ownerId)).get());
+  if (!revision) throw new Error("Missing revision");
+  await f.db.query((q) =>
+    q.insert(threads).values({
+      ownerId: f.ownerId,
+      reviewId: first.reviewId,
+      createdRevisionId: revision.id,
+      target: { kind: "lines", path, side: "new", start: 3, end: 3, lines: ["needle"], before: [], after: [] },
+    }),
+  );
+  const second = await publish(await body("intro\nneedle\nbetween\nneedle\n"));
+  expect(second).toMatchObject({ revision: 2, placed: 1, unplaced: 0 });
+  const row = await f.db.query((q) => q.select().from(placements).where(eq(placements.ownerId, f.ownerId)).get());
+  expect(row?.location).toEqual({ kind: "lines", path, side: "new", start: 4, end: 4 });
+});
+
 test("diff rows always use text/plain and may share a path with a doc or asset", async () => {
   const hash = await blobs.put(f.ownerId, Buffer.from("# Plan"), "text/plain");
   const base = { oldPath: null, oldBlob: null, newBlob: hash, flag: null };

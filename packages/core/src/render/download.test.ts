@@ -2485,8 +2485,8 @@ const diffFile = (over: Partial<DownloadDiffFile> = {}): DownloadDiffFile => ({
   flag: null,
   topic: null,
   order: 0,
-  hasOld: true,
-  hasNew: true,
+  hasOld: !over.flag,
+  hasNew: !over.flag,
   additions: 90,
   deletions: 80,
   ...over,
@@ -2736,6 +2736,48 @@ test("identical text shows zero counts, and hidden files with incomplete stored 
   expect(diffNodes(html, "em-diff-file").map(hastText)).toEqual([
     "src/Example.ts · Modified · +0 −0",
     "Gone.ts · Deleted",
+  ]);
+});
+
+test.each([
+  ["new", "binary", "Before not shown: binary file."],
+  ["old", "oversized", "After not shown: larger than 1 MiB."],
+] as const)("a flagged file downloads its %s text with its line comment", async (side, flag, summary) => {
+  const lines = "first\n<script>example</script>\nlast\n";
+  const hasOld = side === "old";
+  const threads = emptyThreads({
+    diff: new Map([
+      [
+        0,
+        {
+          whole: [],
+          ranges: [{ side, start: 2, end: 2 }],
+          old: new Map(),
+          new: new Map(),
+          [side]: new Map([[2, [sampleThread("Shown line remark")]]]),
+        },
+      ],
+    ]),
+  });
+  const html = await buildWriteupDownload({
+    ...diffInput,
+    threads,
+    diff: {
+      files: [diffFile({ flag, hasOld, hasNew: !hasOld })],
+      hunks: async (_index, maxLines, reveal) =>
+        downloadDiffHunks(hasOld ? lines : "", hasOld ? "" : lines, 1000, maxLines, reveal) ?? [],
+    },
+  });
+  const prefix = hasOld ? "-" : "+";
+  expect(indexOfText(html, summary)).toBeLessThan(indexOfText(html, `${prefix}first`));
+  expect(html).not.toContain("<script>example</script>");
+  const parts = parsed(html).filter(
+    (node) => node.tagName === "aside" || (node.properties.className as string[] | undefined)?.includes("em-diff"),
+  );
+  expect(parts.map(hastText)).toEqual([
+    expect.stringContaining(`${prefix}<script>example</script>`),
+    expect.stringContaining("Shown line remark"),
+    expect.stringContaining(`${prefix}last`),
   ]);
 });
 

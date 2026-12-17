@@ -129,8 +129,9 @@ async function gitDiffSides(base: string, head: string, fileFlag?: "binary" | "o
       if (/^0+$/.test(oid)) continue;
       const bytes = await gitBytes("cat-file", "blob", oid);
       const hash = createHash("sha256").update(bytes).digest("hex");
-      if (fileFlag) sides.push({ path: file, side });
-      plainLines.push(Buffer.from(`${file}\t${side}\t${fileFlag ?? hash}\n`));
+      const hidden = fileFlag && (bytes.length > LIMITS.diffSideBytes || bytes.subarray(0, 8000).includes(0));
+      if (hidden) sides.push({ path: file, side });
+      plainLines.push(Buffer.from(`${file}\t${side}\t${hidden ? fileFlag : hash}\n`));
       hashLines.push(Buffer.from(`${file}\t${side}\t${hash}\n`));
     }
   }
@@ -164,7 +165,9 @@ test.each([
       root,
       () => {},
     );
-    expect(blobs.size).toBe(0);
+    expect(blobs.size).toBe(before === null ? 0 : 1);
+    for (const [hash, source] of blobs)
+      await server.deps.blobs.put(server.ownerId, await source.read(), "text/plain", hash);
     const response = await server.request("/publish", "POST", request, "agent");
     expect(response.status).toBe(200);
     const { reviewId, revision } = PublishResponse.parse(await response.json());

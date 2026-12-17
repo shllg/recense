@@ -416,18 +416,18 @@ test("a rename to a binary file cannot justify hiding the text at the old path",
     });
   }));
 
-for (const [flag, oldBytes] of [
+for (const [flag, hiddenBytes] of [
   ["binary", "old\0data"],
   ["oversized", "x".repeat(1_048_577)],
 ] as const) {
   test(`approval refuses a ${flag} file whose new side is unshown text of exactly 1 MiB`, () =>
     scenario((env, repo) => {
       const cwd = repo.mainRoot;
-      const base = commitFile(cwd, "data.dat", oldBytes);
+      const base = commitFile(cwd, "data.dat", hiddenBytes);
       gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
       const head = commitFile(cwd, "data.dat", "x".repeat(1_048_576));
-      const diff = fixtureReviewDiff(cwd, base, head);
-      const oldHash = createHash("sha256").update(oldBytes).digest("hex");
+      const diff = fixtureReviewDiff(cwd, base, head, { legacy: true });
+      const oldHash = createHash("sha256").update(hiddenBytes).digest("hex");
       assert.deepEqual(diff, {
         files: 1,
         digest: createHash("sha256").update(`data.dat\tnew\t${flag}\ndata.dat\told\t${flag}\n`).digest("hex"),
@@ -439,6 +439,35 @@ for (const [flag, oldBytes] of [
         ok: false,
         reason:
           'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "data.dat" matches only when recense recorded a hash for each of its unshown sides',
+      });
+      const shown = fixtureReviewDiff(cwd, base, head);
+      assert.deepEqual(shown.hashOnly, [{ path: "data.dat", side: "old" }]);
+      const item = approvedReview(branch, head, shown);
+      installFakeRecense(env, head, [item]);
+      assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+        ok: true,
+        reviewId: item.id,
+        revision: 1,
+        hashOnlyNewPaths: [],
+      });
+    }));
+
+  test(`approval accepts a shown old text side next to a ${flag} new side`, () =>
+    scenario((env, repo) => {
+      const cwd = repo.mainRoot;
+      const path = "data.dat";
+      const base = commitFile(cwd, path, "before\n");
+      gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+      const head = commitFile(cwd, path, hiddenBytes);
+      const diff = fixtureReviewDiff(cwd, base, head);
+      assert.deepEqual(diff.hashOnly, [{ path, side: "new" }]);
+      const item = approvedReview(branch, head, diff);
+      installFakeRecense(env, head, [item]);
+      assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+        ok: true,
+        reviewId: item.id,
+        revision: 1,
+        hashOnlyNewPaths: [path],
       });
     }));
 }
@@ -453,7 +482,7 @@ test("approval accepts both hashes for text growing past 1 MiB at the same path 
     gitIn(cwd, "add", "-A");
     gitIn(cwd, "commit", "-qm", "change both files");
     const head = gitIn(cwd, "rev-parse", "HEAD");
-    const diff = fixtureReviewDiff(cwd, base, head);
+    const diff = fixtureReviewDiff(cwd, base, head, { legacy: true });
     assert.deepEqual(diff.hashOnly, [
       { path: "large.txt", side: "new" },
       { path: "large.txt", side: "old" },
@@ -560,6 +589,79 @@ test("a binary PNG passes with matching bytes and is named first on a mismatch e
       ok: false,
       reason:
         'the approved revision shows a different diff than this commit has against origin/main; a binary or large file such as "a.PNG" matches only when recense recorded a hash for each of its unshown sides',
+    });
+  }));
+
+test("approval matches mixed PNG and SVG text sides with only their hidden sides recorded", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    writeFileSync(join(cwd, "after.png"), "before\n");
+    writeFileSync(join(cwd, "before.png"), png);
+    gitIn(cwd, "add", "--", "before.png", "after.png");
+    const base = commitFile(cwd, "icon.svg", `<svg>${" ".repeat(1_048_576)}</svg>`);
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    writeFileSync(join(cwd, "after.png"), png);
+    writeFileSync(join(cwd, "before.png"), "after\n");
+    gitIn(cwd, "add", "--", "before.png", "after.png");
+    const head = commitFile(cwd, "icon.svg", "<svg/>");
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.deepEqual(diff.hashOnly, [
+      { path: "after.png", side: "new" },
+      { path: "before.png", side: "old" },
+      { path: "icon.svg", side: "old" },
+    ]);
+    const item = approvedReview(branch, head, diff);
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: true,
+      reviewId: item.id,
+      revision: 1,
+      hashOnlyNewPaths: ["after.png"],
+    });
+  }));
+
+test("approval matches a NUL-free JPEG changed to one with a binary side without hash-only sides", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    const path = "photo.jpg";
+    // SOI, a comment with 257 payload bytes, and EOI.
+    const bytes = Buffer.concat([
+      Buffer.from("ffd8fffe0103", "hex"),
+      Buffer.alloc(257, 65),
+      Buffer.from("ffd9", "hex"),
+    ]);
+    const base = commitFile(cwd, path, bytes);
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    bytes[6] = 0;
+    const head = commitFile(cwd, path, bytes);
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.deepEqual(diff.hashOnly, []);
+    const item = approvedReview(branch, head, diff);
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: true,
+      reviewId: item.id,
+      revision: 1,
+      hashOnlyNewPaths: [],
+    });
+  }));
+
+test("approval matches a binary GIF replaced by text starting with its signature", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    const path = "mixed.gif";
+    const base = commitFile(cwd, path, "GIF89a\0");
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    const head = commitFile(cwd, path, "GIF89a is a signature\n");
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.deepEqual(diff.hashOnly, [{ path, side: "old" }]);
+    const item = approvedReview(branch, head, diff);
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: true,
+      reviewId: item.id,
+      revision: 1,
+      hashOnlyNewPaths: [],
     });
   }));
 

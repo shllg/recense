@@ -1,6 +1,7 @@
 import {
   AGENT_TAGS_FEATURE,
   DIFF_IMAGES_FEATURE,
+  FLAGGED_TEXT_SIDE_FEATURE,
   ImportResult,
   plural,
   RESOURCES_FEATURE,
@@ -67,6 +68,7 @@ async function copy(
   const hubHasImages = features.includes(DIFF_IMAGES_FEATURE);
   const hubHasAgentTags = features.includes(AGENT_TAGS_FEATURE);
   const hubHasResources = features.includes(RESOURCES_FEATURE);
+  const hubHasFlaggedTextSide = features.includes(FLAGGED_TEXT_SIDE_FEATURE);
   const candidates = await db.read((q) =>
     q
       .select({ id: reviews.id })
@@ -89,7 +91,16 @@ async function copy(
       // Scan before taking the writer lock so only missed sources need a read during the copy transaction.
       const scanned = await scanNewsTargets(
         db,
-        { ownerId, instanceId: instance.id, reviewId: id, movedToUrl, hubHasBin, hubHasAgentTags, hubHasResources },
+        {
+          ownerId,
+          instanceId: instance.id,
+          reviewId: id,
+          movedToUrl,
+          hubHasBin,
+          hubHasAgentTags,
+          hubHasResources,
+          hubHasFlaggedTextSide,
+        },
         features,
         (hash) => blobs.get(ownerId, hash),
         signal,
@@ -107,6 +118,7 @@ async function copy(
             hubHasImages,
             hubHasAgentTags,
             hubHasResources,
+            hubHasFlaggedTextSide,
           );
           // A refusal rolls back a new move marker and preserves one from an earlier copy.
           if (snap.kind === "bundle")
@@ -129,7 +141,7 @@ async function copy(
         io.stderr(`recense: review ${id} has a running wait; run recense attach again when it ends.\n`);
         continue;
       }
-      if (result.kind === "unsupportedAgentTags") {
+      if (result.kind === "unsupportedAgentTags" || result.kind === "unsupportedFlaggedTextSides") {
         failed++;
         io.stderr(`recense: could not copy review ${id}: Update the hub and retry.\n`);
         continue;
