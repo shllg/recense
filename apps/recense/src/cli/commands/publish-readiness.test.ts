@@ -5,9 +5,11 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
+import { DIFF_IMAGES_FEATURE, LIMITS } from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
 import * as roots from "../publish/root.ts";
+import * as targets from "../target.ts";
 import { commandFixture } from "../test-support.ts";
 
 vi.mock("node:fs/promises", async (original) => {
@@ -24,20 +26,37 @@ const manifest = () => ({
   writeup: { overview: "", tldr: "", decisions: null, topics: {} },
 });
 
-async function fixture(inGit = true) {
-  const f = await commandFixture();
+async function fixture(inGit = true, features: string[] = []) {
+  const f = await commandFixture(features);
   const root = await mkdtemp(join(tmpdir(), "recense-readiness-repo-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
-  if (inGit)
-    await promisify(execFile)("git", ["-c", "init.templateDir=", "init", root], {
-      env: {
-        PATH: process.env.PATH,
-        HOME: root,
-        LC_ALL: "C",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
+  const git = (args: string[]) =>
+    promisify(execFile)(
+      "git",
+      [
+        "-C",
+        root,
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "user.name=Synthetic",
+        "-c",
+        "user.email=synthetic@example.com",
+        ...args,
+      ],
+      {
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          LC_ALL: "C",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+        },
       },
-    });
+    );
+  if (inGit) await git(["-c", "init.templateDir=", "init"]);
   // Ignore unrelated repositories above the temporary folder.
   else vi.spyOn(roots, "worktreeRoot").mockResolvedValue(null);
   vi.spyOn(process, "cwd").mockReturnValue(root);
@@ -46,6 +65,7 @@ async function fixture(inGit = true) {
     ...f,
     root,
     path,
+    git,
     publish: () => run(["publish", "--manifest", path, "--key", "synthetic"], f.io),
   };
 }
@@ -376,6 +396,48 @@ test.each(["local", "hub"])("publish through a %s server prints no stopped-serve
   expect(f.stderr).toEqual([`recense: published revision 1: ${url}\n`]);
 });
 
+test("publish resolves an older server once and spends the remaining budget on a diff picture", async () => {
+  const f = await fixture(true, [DIFF_IMAGES_FEATURE]);
+  const review = manifest();
+  const png = Buffer.from("89504e470d0a1a0a0001", "hex");
+  await writeFile(join(f.root, "mixed.dat"), "old text");
+  await f.git(["add", "mixed.dat"]);
+  await f.git(["commit", "-m", "synthetic base"]);
+  const base = (await f.git(["rev-parse", "HEAD"])).stdout.trim();
+  await writeFile(join(f.root, "mixed.dat"), Buffer.from([0]));
+  await writeFile(join(f.root, "picture.png"), png);
+  await writeFile(f.path, JSON.stringify({ ...review, base, head: "worktree" }));
+  await writeFile(join(f.dir, "instance.json"), JSON.stringify({ id: randomUUID() }));
+  const limit = LIMITS.revisionBytes;
+  onTestFinished(() => {
+    Object.assign(LIMITS, { revisionBytes: limit });
+  });
+  Object.assign(LIMITS, { revisionBytes: Buffer.byteLength(JSON.stringify(review.writeup)) + png.length });
+  const reviewId = randomUUID();
+  f.setResponse(async (_url, init) => {
+    if (init?.method === "HEAD") return new Response(null, { status: 204 });
+    expect(init?.method).toBe("POST");
+    const request = JSON.parse(String(init?.body));
+    expect(request.files).toMatchObject([
+      { path: "mixed.dat", flag: "binary", oldBlob: null, oldHash: expect.any(String), newBlob: null },
+      { path: "picture.png", image: { old: null, new: { blob: expect.any(String) } } },
+    ]);
+    return Response.json({
+      reviewId,
+      revision: 1,
+      placed: 0,
+      unplaced: 0,
+      unrendered: [],
+      url: `http://127.0.0.1:3636/r/${reviewId}`,
+    });
+  });
+  const pair = vi.spyOn(targets, "readAttachmentPair");
+  const target = vi.spyOn(targets, "resolveTarget");
+  expect(await f.publish()).toBe(0);
+  expect(pair).toHaveBeenCalledOnce();
+  expect(target).toHaveBeenCalledOnce();
+});
+
 test.each(
   [false, true].flatMap((shortcut) => ["file", "folder link", "file link"].map((kind) => ({ shortcut, kind }))),
 )("publish ignores committed repository config ($kind, shortcut=$shortcut)", async ({ shortcut, kind }) => {
@@ -401,28 +463,8 @@ test.each(
       await symlink(relative(configDir, join(outside, "recense", "config.json")), configFile);
     }
   }
-  const git = (args: string[]) =>
-    promisify(execFile)(
-      "git",
-      [
-        "-C",
-        f.root,
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "user.name=Synthetic",
-        "-c",
-        "user.email=synthetic@example.com",
-        ...args,
-      ],
-      {
-        env: { PATH: process.env.PATH, HOME: f.root, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
-      },
-    );
-  await git(["add", kind === "folder link" ? ".config" : ".config/recense/config.json"]);
-  await git(["commit", "-m", "synthetic config"]);
+  await f.git(["add", kind === "folder link" ? ".config" : ".config/recense/config.json"]);
+  await f.git(["commit", "-m", "synthetic config"]);
   await writeFile(join(f.dir, "config.json"), '{"approvedActiveHours":24}');
   f.io.env.XDG_CONFIG_HOME = configHome;
   await writeFile(f.path, JSON.stringify({ ...manifest(), files: [{ path: "plan.md", role: "doc", source }] }));

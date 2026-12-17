@@ -12,6 +12,7 @@
  *
  * A spawned bin/wt is the real launcher, with the same fake bin directory as its whole PATH.
  */
+import { isUtf8 } from "node:buffer";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -323,7 +324,8 @@ function isAvif(bytes: Buffer): boolean {
   return false;
 }
 
-// Mirrors the raster signatures in recognizesImage in apps/recense/src/cli/publish/image.ts.
+// Mirrors apps/recense/src/cli/publish/image.ts. A raster signature counts on flagged sides
+// and on sides whose bytes are invalid UTF-8.
 function rasterSignature(ext: string, bytes: Buffer): boolean {
   switch (ext) {
     case "png":
@@ -390,7 +392,7 @@ export function fixtureReviewDiff(cwd: string, target: string, head: string, { l
       const flag = bytes.length > 1_048_576 ? "oversized" : bytes.subarray(0, 8000).includes(0) ? "binary" : null;
       fileFlag ??= flag;
       let picture: "blob" | "oversized" | null = null;
-      if (flag && raster && mode?.startsWith("100")) {
+      if (raster && mode?.startsWith("100") && (flag !== null || !isUtf8(bytes))) {
         if (bytes.length > 25 * 1024 * 1024) picture = "oversized";
         else if (rasterSignature(ext, bytes)) picture = "blob";
       }
@@ -629,7 +631,7 @@ export function gitIn(cwd: string, ...args: string[]): string {
 }
 
 /** Writes a file, stages it by path and makes a signed commit. Returns the commit id. */
-export function commitFile(cwd: string, rel: string, content: string, message = `change ${rel}`): string {
+export function commitFile(cwd: string, rel: string, content: string | Buffer, message = `change ${rel}`): string {
   const full = join(cwd, rel);
   mkdirSync(join(full, ".."), { recursive: true });
   writeFileSync(full, content);

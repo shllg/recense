@@ -4,7 +4,7 @@ import { access, chmod, mkdir, mkdtemp, rename, rm, symlink, truncate, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { FLAGGED_TEXT_SIDE_FEATURE, LIMITS, type PublishManifest } from "@recense/contract";
+import { FLAGGED_TEXT_SIDE_FEATURE, LIMITS, type PublishFile, type PublishManifest } from "@recense/contract";
 import { expect, test, vi } from "vitest";
 import { revisionDiff } from "../../db/repo/agent-reviews.ts";
 import { publishCommand } from "../commands/publish.ts";
@@ -86,11 +86,13 @@ async function resolveImages(
     context,
     docFolders,
     media,
+    keepsFlaggedText,
   }: {
     head?: string;
     context?: Awaited<ReturnType<typeof publishContext>>;
     docFolders?: PublishOptions["docFolders"];
     media?: PublishManifest["media"];
+    keepsFlaggedText?: PublishOptions["keepsFlaggedText"];
   } = {},
 ) {
   return resolvePublish(
@@ -104,7 +106,7 @@ async function resolveImages(
       writeup: imageWriteup,
       media,
     },
-    { manifest: "synthetic", docFolders },
+    { manifest: "synthetic", docFolders, keepsFlaggedText },
     f.state,
     f.configDir,
     "instance",
@@ -116,6 +118,58 @@ async function resolveImages(
 
 const png = (value: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, value]);
 const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+
+function fileDiff(file: PublishFile) {
+  const old = file.image?.old;
+  const next = file.image?.new;
+  return revisionDiff([
+    {
+      ...file,
+      status: file.status ?? null,
+      oldHash: file.oldHash ?? null,
+      newHash: file.newHash ?? null,
+      oldImageBlob: old && "blob" in old ? old.blob : null,
+      newImageBlob: next && "blob" in next ? next.blob : null,
+      oldImageFlag: old && "flag" in old ? old.flag : null,
+      newImageFlag: next && "flag" in next ? next.flag : null,
+    },
+  ]);
+}
+
+test("a changed NUL-free JPEG shows both pictures and matches the commit digest", async () => {
+  const f = await repo();
+  try {
+    const path = "photo.jpg";
+    // SOI, a comment with 8192 payload bytes, and EOI.
+    const jpeg = (byte: number) =>
+      Buffer.concat([Buffer.from("ffd8fffe2002", "hex"), Buffer.alloc(8192, byte), Buffer.from("ffd9", "hex")]);
+    const before = jpeg(65);
+    const after = jpeg(66);
+    const commit = async (bytes: Buffer) => {
+      await writeFile(join(f.root, path), bytes);
+      await f.run("add", path);
+      await f.run("commit", "-m", "synthetic photo");
+      return (await f.run("rev-parse", "HEAD")).stdout.trim();
+    };
+    const base = await commit(before);
+    const head = await commit(after);
+    const keepsFlaggedText = vi.fn(async () => false);
+    const { request, blobs } = await resolveImages(f, base, { head, keepsFlaggedText });
+    expect(keepsFlaggedText).not.toHaveBeenCalled();
+    const [file] = request.files;
+    if (!file) throw new Error("Missing diff file");
+    const oldHash = digest(before);
+    const newHash = digest(after);
+    expect(file.image).toEqual({ old: { blob: oldHash }, new: { blob: newHash } });
+    expect(await blobs.get(oldHash)?.read()).toEqual(before);
+    expect(await blobs.get(newHash)?.read()).toEqual(after);
+    const expected = digest(`${path}\tnew\t${newHash}\n${path}\told\t${oldHash}\n`);
+    expect(await fileDiff(file)).toEqual({ files: 1, digest: expected, hashDigest: expected, hashOnly: [] });
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test.each(["large.dat", "large.png"])(
   "publish streams both oversized sides of %s for the approval digest",
   async (path) => {
@@ -143,20 +197,7 @@ test.each(["large.dat", "large.png"])(
       if (!file) throw new Error("missing diff file");
       expect(file).toMatchObject({ path, flag: "oversized", oldHash, newHash, oldBlob: null, newBlob: null });
       if (path.endsWith(".png")) expect(file.image).toEqual({ old: { flag: "oversized" }, new: { flag: "oversized" } });
-      const oldImage = file.image?.old;
-      const newImage = file.image?.new;
-      const diff = await revisionDiff([
-        {
-          ...file,
-          status: file.status ?? null,
-          oldHash: file.oldHash ?? null,
-          newHash: file.newHash ?? null,
-          oldImageBlob: oldImage && "blob" in oldImage ? oldImage.blob : null,
-          newImageBlob: newImage && "blob" in newImage ? newImage.blob : null,
-          oldImageFlag: oldImage && "flag" in oldImage ? oldImage.flag : null,
-          newImageFlag: newImage && "flag" in newImage ? newImage.flag : null,
-        },
-      ]);
+      const diff = await fileDiff(file);
       const lines = [`${path}\told\t${oldHash}\n`, `${path}\tnew\t${newHash}\n`];
       expect(diff).toMatchObject({
         hashDigest: digest(lines.sort().join("")),
@@ -215,18 +256,7 @@ test.each([
     else expect(file.image).toBeUndefined();
     expect(new Set(blobs.keys())).toEqual(new Set(svg ? [digest(hiddenBytes), digest(text)] : [digest(text)]));
     expect(await blobs.get(digest(text))?.read()).toEqual(text);
-    const diff = await revisionDiff([
-      {
-        ...file,
-        status: file.status ?? null,
-        oldHash: file.oldHash ?? null,
-        newHash: file.newHash ?? null,
-        oldImageBlob: file.image?.old && "blob" in file.image.old ? file.image.old.blob : null,
-        newImageBlob: file.image?.new && "blob" in file.image.new ? file.image.new.blob : null,
-        oldImageFlag: null,
-        newImageFlag: null,
-      },
-    ]);
+    const diff = await fileDiff(file);
     const lines = [`${path}\t${shown}\t${digest(text)}\n`, `${path}\t${hidden}\t${digest(hiddenBytes)}\n`];
     expect(diff).toMatchObject({ hashDigest: digest(lines.sort().join("")), hashOnly: [{ path, side: hidden }] });
   } finally {
@@ -309,12 +339,20 @@ test("flagged text takes the remaining budget in file order after ordinary text 
     const required = Buffer.byteLength(JSON.stringify(imageWriteup)) + Buffer.byteLength("ordinary text");
     const first = Buffer.byteLength("old text");
     const both = first + Buffer.byteLength("new text");
-    for (const extra of [0, png(3).length, first + png(3).length, both + png(3).length]) {
+    for (const [extra, supported] of [
+      [0],
+      [png(3).length],
+      [png(3).length, false],
+      [first + png(3).length, true],
+      [both + png(3).length],
+    ] as const) {
       Object.assign(LIMITS, { revisionBytes: required + extra });
-      const { request, blobs } = await resolveImages(f, base);
-      const shownOld = extra >= first;
-      const shownNew = extra >= both;
-      const picture = extra >= both + png(3).length;
+      const keepsFlaggedText = supported === undefined ? undefined : vi.fn(async () => supported);
+      const { request, blobs } = await resolveImages(f, base, { keepsFlaggedText });
+      if (keepsFlaggedText) expect(keepsFlaggedText).toHaveBeenCalledOnce();
+      const shownOld = supported !== false && extra >= first;
+      const shownNew = supported !== false && extra >= both;
+      const picture = extra >= (supported === false ? 0 : both) + png(3).length;
       expect(request.files).toMatchObject([
         {
           path: "a.png",

@@ -51,6 +51,7 @@ export type PublishOptions = {
   review?: string;
   project?: string;
   key?: string | ((instanceId: string) => string);
+  keepsFlaggedText?: () => Promise<boolean>;
   skipNodeModules?: boolean;
   titleFromMain?: (bytes: Uint8Array, execute: Executor) => string | Promise<string>;
   /** Observe the existing source read without retaining or re-reading doc bytes for diagnostics. */
@@ -610,8 +611,9 @@ async function resolveWithWorker(
     if (size > LIMITS.htmlDocWithAssetsBytes)
       throw new CliError(docAssetSizeError(isRenderedHtmlDoc(doc) ? "html" : "markdown"));
   }
+  const keepText = pendingText.length > 0 && ((await options.keepsFlaggedText?.()) ?? true);
   for (const { file, sources } of pendingText) {
-    const save = reserve(sources);
+    const save = keepText && reserve(sources);
     if (save) save();
     else hideText(file);
   }

@@ -2,6 +2,7 @@ import { lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   type DocView,
+  FLAGGED_TEXT_SIDE_FEATURE,
   isPdfPath,
   isRenderedHtmlDoc,
   LIMITS,
@@ -194,6 +195,10 @@ export async function publishCommand(
   }
   // Keep only bounded diagnostics from source bytes already read for upload; print them only after success.
   const htmlLooks = new Map<string, ReturnType<typeof htmlLook>>();
+  let pairPromise: ReturnType<typeof readAttachmentPair> | undefined;
+  const getPair = () => (pairPromise ??= readAttachmentPair(stateDir));
+  let targetPromise: ReturnType<typeof resolveTarget> | undefined;
+  const getTarget = () => (targetPromise ??= getPair().then((pair) => resolveTarget(stateDir, pair)));
   const options: PublishOptions = {
     manifest: parsed.manifest,
     key: shortcut?.key ?? parsed.key,
@@ -208,6 +213,10 @@ export async function publishCommand(
     folderRoots: shortcut?.folderRoots,
     namedFiles: shortcut?.namedFiles,
     docArguments: shortcut?.docArguments,
+    keepsFlaggedText: async () => {
+      const target = await getTarget();
+      return target.via === "direct" || target.features.includes(FLAGGED_TEXT_SIDE_FEATURE);
+    },
     onHtmlDoc: (path, bytes) => {
       try {
         htmlLooks.set(path, htmlLook(bytes.toString()));
@@ -231,7 +240,7 @@ export async function publishCommand(
   let published = new Set(collected.request.files.map((file) => file.path));
   for (const { path, reason, referencedByMarkdown } of shortcut?.skipped ?? [])
     if (!published.has(path) || referencedByMarkdown) warn(`recense: skipped ${escapeReference(path)}: ${reason}\n`);
-  const pair = await readAttachmentPair(stateDir);
+  const pair = await getPair();
   const localReviewId = pair
     ? await refuseUncopiedReview(
         stateDir,
@@ -242,7 +251,7 @@ export async function publishCommand(
         pair.attachment.hubUrl,
       )
     : undefined;
-  const target = await resolveTarget(stateDir, pair);
+  const target = await getTarget();
   let response: unknown;
   try {
     if (target.via === "direct") response = await publishDirect(stateDir, collected);

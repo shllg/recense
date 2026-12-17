@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { join } from "node:path";
@@ -79,8 +80,9 @@ async function inspectObject(read: ReadObject): Promise<ImageObject> {
   const { bytes } = value;
   // One object may appear under several extensions. Cache signatures, never the bytes.
   const textFlag = diffSideFlag(bytes);
+  const raster = textFlag !== null || !isUtf8(bytes);
   const types = DiffImageMediaType.options.filter(
-    (type) => (type === "image/svg+xml" || textFlag !== null) && recognizesImage(type, bytes),
+    (type) => (type === "image/svg+xml" || raster) && recognizesImage(type, bytes),
   );
   const hash = createHash("sha256").update(bytes).digest("hex");
   return {

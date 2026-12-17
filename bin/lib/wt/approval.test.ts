@@ -620,6 +620,32 @@ test("approval matches mixed PNG and SVG text sides with only their hidden sides
     });
   }));
 
+test("approval matches a NUL-free JPEG changed to one with a binary side without hash-only sides", () =>
+  scenario((env, repo) => {
+    const cwd = repo.mainRoot;
+    const path = "photo.jpg";
+    // SOI, a comment with 257 payload bytes, and EOI.
+    const bytes = Buffer.concat([
+      Buffer.from("ffd8fffe0103", "hex"),
+      Buffer.alloc(257, 65),
+      Buffer.from("ffd9", "hex"),
+    ]);
+    const base = commitFile(cwd, path, bytes);
+    gitIn(cwd, "update-ref", "refs/remotes/origin/main", base);
+    bytes[6] = 0;
+    const head = commitFile(cwd, path, bytes);
+    const diff = fixtureReviewDiff(cwd, base, head);
+    assert.deepEqual(diff.hashOnly, []);
+    const item = approvedReview(branch, head, diff);
+    installFakeRecense(env, head, [item]);
+    assert.deepEqual(readApproval(repo, branch, head, "origin/main"), {
+      ok: true,
+      reviewId: item.id,
+      revision: 1,
+      hashOnlyNewPaths: [],
+    });
+  }));
+
 test("approval matches a binary GIF replaced by text starting with its signature", () =>
   scenario((env, repo) => {
     const cwd = repo.mainRoot;
