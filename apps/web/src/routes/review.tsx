@@ -23,6 +23,7 @@ import { PaneFrame, Panes } from "../components/layout/Panes.tsx";
 import { PhoneTabs } from "../components/layout/PhoneTabs.tsx";
 import { ReviewInbox } from "../components/layout/ReviewInbox.tsx";
 import { ReviewTabs } from "../components/layout/ReviewTabs.tsx";
+import { ReaderRendered } from "../components/reading/reader-rendered.ts";
 import { ReviewCodeSheet } from "../components/review/ReviewCodeSheet.tsx";
 import { type ReviewDialog, ReviewDialogs } from "../components/review/ReviewDialogs.tsx";
 import { ReviewDiffPane } from "../components/review/ReviewDiffPane.tsx";
@@ -91,9 +92,9 @@ function LoadedReview({
   const holdDiffWorkers = useCallback((keeper: ReactElement) => {
     setDiffWorkers((current) => current ?? keeper);
   }, []);
-  // The render count wakes a pending diff jump when the lazy pane renders its target.
-  const [diffRendered, setDiffRendered] = useState(0);
-  const onDiffRendered = useCallback(() => setDiffRendered((value) => value + 1), []);
+  // A pane's render count wakes a pending jump whose target mounts in that pane's own commit.
+  const [paneRendered, setPaneRendered] = useState(0);
+  const onPaneRendered = useCallback(() => setPaneRendered((value) => value + 1), []);
   const navigateDiff = useRef<NavigateDiff | null>(null);
   const onDiffNavigator = useCallback((navigate: NavigateDiff | null) => {
     navigateDiff.current = navigate;
@@ -154,7 +155,7 @@ function LoadedReview({
     layout,
     paneMode,
     diffFiles,
-    diffRendered,
+    paneRendered,
     address,
     tabs,
     target,
@@ -295,18 +296,20 @@ function LoadedReview({
             />
           }
           reading={
-            <ReviewReadingPane
-              {...paneProps}
-              diffCounts={diffCounts}
-              onHeading={onHeading}
-              depthSlot={depthSlot}
-              target={target}
-              navigation={navigation}
-              setCurrentTopic={setCurrentTopic}
-              code={focus.code}
-              onNote={onNote}
-              resume={resume}
-            />
+            <ReaderRendered value={onPaneRendered}>
+              <ReviewReadingPane
+                {...paneProps}
+                diffCounts={diffCounts}
+                onHeading={onHeading}
+                depthSlot={depthSlot}
+                target={target}
+                navigation={navigation}
+                setCurrentTopic={setCurrentTopic}
+                code={focus.code}
+                onNote={onNote}
+                resume={resume}
+              />
+            </ReaderRendered>
           }
           diff={
             <ReviewDiffPane
@@ -314,7 +317,7 @@ function LoadedReview({
               focus={focus}
               ref={focus.codePane}
               diffChrome={diffChrome}
-              onDiffRendered={onDiffRendered}
+              onDiffRendered={onPaneRendered}
               onDiffNavigator={onDiffNavigator}
               currentTopic={currentTopic}
             />

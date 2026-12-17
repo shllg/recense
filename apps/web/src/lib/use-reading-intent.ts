@@ -329,7 +329,7 @@ function fulfilTarget(
 }
 
 export function useReadingIntent(context: ReadingIntentContext) {
-  const { routeId, review, revision, layout, paneMode, diffFiles, diffRendered, navigateDiff, navigate } = context;
+  const { routeId, review, revision, layout, paneMode, diffFiles, paneRendered, navigateDiff, navigate } = context;
   const { router, isOwnLocation, ownsAddress, hash, seq, search, landing, initialRevision } = context.address;
   const { currentIntent, restoreEntry, trail, docsVisible, openDoc, missingDoc, setFailedHeading } = context.target;
   const { hasDiff, tab } = context.tabs;
@@ -398,7 +398,7 @@ export function useReadingIntent(context: ReadingIntentContext) {
   const contentDoc = openDoc?.kind === "pdf" ? undefined : openDoc;
   const reviewId = review.id;
   // Data/DOM changes may fulfill an existing intent, but only navigation creates one.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: The diff's render count wakes a pending diff jump.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A pane's render count wakes a pending jump whose target mounts in that pane's own commit.
   useEffect(() => {
     // The router exposes the next page's address before this review unmounts.
     // Replacing here would overwrite that page's history entry.
@@ -450,7 +450,7 @@ export function useReadingIntent(context: ReadingIntentContext) {
     hasDiff,
     tab,
     navigateDiff,
-    diffRendered,
+    paneRendered,
   ]);
   return { requested, threadJump, htmlNavigation, intentState, navigateReading };
 }

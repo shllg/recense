@@ -3068,6 +3068,26 @@ test("obsolete reading preferences do not affect comment marks", async () => {
   expect(document.getElementById(`thread-${id}`)).toBeNull();
 });
 
+test("a thread jump captures the revealed passage when a refetch supplies the thread", async () => {
+  const queryKey = ["revision", id, 1];
+  client.setQueryData(queryKey, currentRevision);
+  await client.invalidateQueries({ queryKey, refetchType: "none" });
+  const reply = Promise.withResolvers<Response>();
+  revisionReply = reply.promise;
+  mount(`?tab=writeup&rev=1#thread-${id}`);
+  await screen.findByRole("heading", { name: "Topic 1: Plant a seed" });
+  expect(document.getElementById(`thread-${id}`)).toBeNull();
+  const capture = vi.fn();
+  screen.getByTestId("reading-pane").addEventListener("recense:capture-reading-position", capture);
+  const scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+
+  await act(async () => reply.resolve(Response.json({ ...currentRevision, threads: [placedWriteupThread()] })));
+  const card = await screen.findByRole("dialog", { name: "Comment thread" });
+  expect(within(card).getByText("A synthetic question")).toBeTruthy();
+  expect(scroll.mock.instances).toContain(document.getElementById("block-t-seed-body-12345678"));
+  expect(capture).toHaveBeenCalledTimes(1);
+});
+
 test.each(["hash", "Show in place", "initial hash"])(
   "%s opens a popover and reveals its folded passage without scrolling the card",
   async (navigation) => {

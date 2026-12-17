@@ -4,6 +4,7 @@ import { hasOpenOverlay } from "../../lib/shortcuts.ts";
 import { consumeEscape, keyAlreadyHandled } from "../../lib/tooltip-escape.ts";
 import { ReviewBlocked, useShortcut } from "../../lib/use-shortcut.tsx";
 import type { ThreadJump } from "./BlockThreads.tsx";
+import { ReaderRendered } from "./reader-rendered.ts";
 import {
   type PlacedThreads,
   passageTop,
@@ -37,6 +38,7 @@ export function useReaderThreads({
 }) {
   const [entries, setEntries] = useState<ReaderThread[]>([]);
   const blocked = useContext(ReviewBlocked);
+  const rendered = useContext(ReaderRendered);
   const [chips, setChips] = useState<ThreadChip[]>([]);
   const [openId, setOpenId] = useState<string>();
   const [handled, setHandled] = useState<object>();
@@ -67,6 +69,10 @@ export function useReaderThreads({
       registration.current = undefined;
     };
   }, [root, blockThreads, topicThreads, reviewId, revision]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new thread entry can mount the card a pending route jump waits for.
+  useEffect(() => {
+    rendered?.();
+  }, [entries, rendered]);
   useLayoutEffect(() => registration.current?.setActiveThread(activeThreadId, openId));
   useLayoutEffect(() => {
     if (!root.current) return;
