@@ -170,6 +170,14 @@ export async function binnedError(
   throw new CliError(`review ${escapeReference(reviewId ?? "")} is in the bin`);
 }
 
+export function retiredError(error: unknown, reviewId?: string): never {
+  if (!(error instanceof CliApiError) || error.code !== "review_retired") throw error;
+  const review = reviewId ? `review ${escapeReference(reviewId)}` : "the review this publish would update";
+  throw new CliError(
+    `${review} is retired, so nothing was published. Publishing without --keep-retired reopens it; do that only if the reviewer asks.`,
+  );
+}
+
 /** Refuse an attached publish before any request can create a competing hub review. */
 export async function refuseUncopiedReview(
   stateDir: string,

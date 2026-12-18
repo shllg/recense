@@ -17,7 +17,7 @@ import { readDocRoots } from "../config.ts";
 import { publishDirect } from "../direct/index.ts";
 import { escapeReference } from "../escape.ts";
 import { apiRequest, CliError, printJson, publishAnswerIncomplete } from "../http.ts";
-import { binnedError, movedError, refuseUncopiedReview } from "../moved.ts";
+import { binnedError, movedError, refuseUncopiedReview, retiredError } from "../moved.ts";
 import { publishForDestination } from "../publish/destination.ts";
 import { manifestError } from "../publish/manifest-error.ts";
 import { quoteNotices } from "../publish/quote-notice.ts";
@@ -29,9 +29,15 @@ import { upload } from "../publish/upload.ts";
 import { tagArgument } from "../tag-options.ts";
 import { readAttachmentPair, resolveTarget } from "../target.ts";
 
-type PublishArgs = ShortcutOptions & { manifest?: string; tags?: string[]; json?: boolean; project?: string };
+type PublishArgs = ShortcutOptions & {
+  manifest?: string;
+  tags?: string[];
+  json?: boolean;
+  project?: string;
+  keepRetired?: true;
+};
 const publishUsage =
-  "usage: recense publish [<path>...] [--questions FILE] [--title T] [--key K | --new] [--review ID] [--main PATH] [--source] [--json] [--project NAME] [--tag NAME]..., or recense publish --manifest <file> [--review <id>] [--key <name>] [--project NAME] [--tag NAME]...";
+  "usage: recense publish [<path>...] [--questions FILE] [--title T] [--key K | --new] [--review ID] [--keep-retired] [--main PATH] [--source] [--json] [--project NAME] [--tag NAME]..., or recense publish --manifest <file> [--review <id>] [--keep-retired] [--key <name>] [--project NAME] [--tag NAME]...";
 
 export function parsePublishArgs(args: string[]): PublishArgs {
   const opts: PublishArgs = { paths: [] };
@@ -53,8 +59,8 @@ export function parsePublishArgs(args: string[]): PublishArgs {
       opts.paths.push(name);
       continue;
     }
-    if (name === "--new" || name === "--json" || name === "--source") {
-      const key = name === "--new" ? "new" : name === "--source" ? "source" : "json";
+    if (name === "--new" || name === "--json" || name === "--source" || name === "--keep-retired") {
+      const key = name === "--keep-retired" ? "keepRetired" : (name.slice(2) as "new" | "source" | "json");
       if (opts[key]) throw new CliError("duplicate publish option");
       opts[key] = true;
       continue;
@@ -210,6 +216,7 @@ export async function publishCommand(
     manifest: parsed.manifest,
     key: shortcut?.key ?? parsed.key,
     review: parsed.review,
+    keepRetired: parsed.keepRetired,
     project: parsed.project,
     skipNodeModules: shortcut !== undefined,
     titleFromMain: shortcut?.titleFromMain,
@@ -295,13 +302,15 @@ export async function publishCommand(
       error,
       { reviewId: options.review, keyFor: (id) => collected.forInstance(id).reviewKey },
       true,
-    ).catch((next) =>
-      binnedError(stateDir, next, {
-        reviewId: options.review,
-        publish: true,
-        shortcut: options.manifest === undefined,
-      }),
-    );
+    )
+      .catch((next) =>
+        binnedError(stateDir, next, {
+          reviewId: options.review,
+          publish: true,
+          shortcut: options.manifest === undefined,
+        }),
+      )
+      .catch((next) => retiredError(next, localReviewId ?? options.review));
   }
   const result = PublishResponse.safeParse(response);
   if (!result.success) throw new CliError(publishAnswerIncomplete);

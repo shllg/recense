@@ -23,6 +23,15 @@ const doc = {
   flag: null,
 };
 
+test("publish accepts keepRetired only when omitted or true", () => {
+  expect(PublishRequest.parse(request)).toEqual(request);
+  const guarded = { ...request, keepRetired: true };
+  expect(PublishRequest.parse(guarded)).toEqual(guarded);
+  for (const keepRetired of [false, null, 1, "true", {}]) {
+    expect(PublishRequest.safeParse({ ...request, keepRetired }).success).toBe(false);
+  }
+});
+
 test.each([{}, { tags: ["Evening"] }])("publish strips top-level tag provenance with %j", (fields) => {
   const input = { ...request, ...fields };
   expect(

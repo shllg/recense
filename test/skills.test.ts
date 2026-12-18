@@ -19,11 +19,24 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { copySkills } from "../apps/recense/src/build/skill-copy-filter.ts";
+import { directFixture } from "../apps/recense/src/cli/direct-test-support.ts";
 import { run } from "../apps/recense/src/main.ts";
+import * as executors from "../apps/recense/src/server/publish/executor.ts";
+import { workInThread } from "../apps/recense/src/test/in-thread-worker.ts";
 import { VERSION } from "../apps/recense/src/version.ts";
 import { BUILT_IN_FONTS } from "../apps/web/src/lib/built-in-fonts.ts";
 import { THEME_SKILL_PATH, UNRELEASED_VERSION } from "../apps/web/src/lib/theme-skill.ts";
-import { PublishManifest, THEME_SCALE_STEPS, THEME_TOKENS, WaitResult } from "../packages/contract/src/index.ts";
+import {
+  HandoffAnswer,
+  PublishManifest,
+  QuestionSet,
+  RevisionView,
+  THEME_SCALE_STEPS,
+  THEME_TOKENS,
+  WaitResult,
+} from "../packages/contract/src/index.ts";
+
+vi.mock(import("../apps/recense/src/server/publish/executor.ts"), async (original) => ({ ...(await original()) }));
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string) => readFileSync(join(repo, path), "utf8");
@@ -35,8 +48,9 @@ const skillFiles = [
   "plugin/skills/recense-review/references/manifest.md",
 ];
 const publishSkill = "plugin/skills/recense-publish/SKILL.md";
+const askReference = "plugin/skills/recense-publish/references/asks.md";
 const writingReference = "plugin/skills/recense-review/references/writing.md";
-const docSkills = [...skillFiles, publishSkill];
+const docSkills = [...skillFiles, publishSkill, askReference];
 const gitTest = test.skipIf(!existsSync(join(repo, ".git")));
 const exec = promisify(execFile);
 const surfaces = [
@@ -336,9 +350,11 @@ gitTest("every indexed skill file has safe metadata and no command markers", () 
   }
 });
 
-test("recense-publish stays small, publishes without waiting and names its trigger", () => {
+test("recense-publish stays small, names the document and Ask triggers and links the Ask guide", () => {
   const text = read(publishSkill);
-  expect(Buffer.byteLength(text)).toBeLessThan(5376);
+  expect(Buffer.byteLength(text)).toBeLessThan(6144);
+  expect(text).toContain("(references/asks.md)");
+  expect(text).toContain("(../recense-review/references/writing.md#questions)");
   expect(text).toContain("recense publish <path> --title");
   expect(text).toContain("Never publish");
   expect(text).toContain("Publishing never blocks the work");
@@ -347,6 +363,7 @@ test("recense-publish stays small, publishes without waiting and names its trigg
   expect(text).not.toContain("recense wait");
   expect(text).not.toContain("recense feedback");
   const description = /^description: (.*)$/m.exec(text)?.[1] ?? "";
+  expect(description).toMatch(/an Ask when you need to ask the user several questions at once/i);
   expect(description).toContain("Use it when you wrote, or are about to write, such a document");
   expect(description).toContain("it is not a file the task adds to the repository");
   expect(description).toContain("Also use it when the user asks to publish or share a document with recense");
@@ -355,6 +372,277 @@ test("recense-publish stays small, publishes without waiting and names its trigg
   expect(text).toContain("## When to use");
   expect(text).toContain("Do not publish unasked a file the task adds to the repository");
   expect(text).toContain("Do not publish a hunk-review HTML writeup with recense yet.");
+});
+
+function askExamples() {
+  const blocks = [...read(askReference).matchAll(/^```json\n([\s\S]*?)\n```$/gm)].map((match) =>
+    JSON.parse(match[1] ?? ""),
+  );
+  expect(blocks).toHaveLength(3);
+  const [first, excerpt, second] = blocks;
+  const answer = HandoffAnswer.parse(excerpt);
+  expect(answer).toEqual(excerpt);
+  return { first: QuestionSet.parse(first), answer, second: QuestionSet.parse(second) };
+}
+
+test("the Ask examples show four question types, one recommendation and a follow-up round", () => {
+  const { first, second } = askExamples();
+  expect(first.intro).toBeTruthy();
+  expect(first.questions.some((q) => q.context)).toBe(true);
+  expect(new Set(first.questions.map((q) => q.type))).toEqual(new Set(["yes-no", "one", "many", "text"]));
+  expect(first.questions.flatMap((q) => q.options ?? []).filter((option) => option.recommended)).toHaveLength(1);
+  const original = new Set(first.questions.map((q) => q.id));
+  expect(second.questions.some((q) => original.has(q.id))).toBe(true);
+  expect(second.questions.some((q) => !original.has(q.id))).toBe(true);
+});
+
+test("the Ask guide links to the writing, folder, wait and answer instructions", () => {
+  const guide = read(askReference);
+  expect(guide).toContain('recense publish --questions <file> --new --title "<title>"');
+  const intro = guide.split("## Write the set")[0]?.replace(/\s+/g, " ");
+  expect(intro).toContain(
+    "Each `go` sent before retirement still arrives first; then the wait returns `closed` with reason `retired`.",
+  );
+  expect(intro).toContain("Use `--keep-retired` for follow-up rounds so a retired Ask stays retired.");
+  const next = guide.split("## The next round\n")[1]?.replace(/\s+/g, " ");
+  expect(next).toContain(
+    'recense publish --questions <same file> --review <review-id> --keep-retired --title "<title>"',
+  );
+  expect(next).toContain("If publish refuses `--keep-retired` itself, stop and give the user its error line.");
+  expect(next).toContain("Never drop the flag unless the user asks.");
+  expect(next).toContain("If publish says the review is retired, the Ask stays retired.");
+  expect(next).toContain("Tell the user and name the questions file that holds the unpublished round.");
+  expect(next).toContain(
+    "Record the delivery as recense-feedback says and keep waiting: reply to each `go` that still arrives, with no new round.",
+  );
+  expect(next).toContain("Publish again without `--keep-retired` only when the user asks.");
+  const links = [...guide.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1] ?? "");
+  expect(links).toEqual(
+    expect.arrayContaining([
+      "../../recense-review/references/writing.md#questions",
+      "../../recense-feedback/SKILL.md#read-the-hand-off",
+      "../../recense-feedback/SKILL.md#publish-the-next-revision-and-wait",
+      "../../recense-feedback/SKILL.md#answers-to-questions",
+    ]),
+  );
+  for (const link of links) {
+    const [path, anchor] = link.split("#");
+    const target = readFileSync(resolve(repo, dirname(askReference), path ?? ""), "utf8");
+    if (anchor === undefined) continue;
+    const slugs = [...target.matchAll(/^#{1,6} +(.+)$/gm)].map(([, heading]) =>
+      (heading ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^\p{L}\p{Nd} -]/gu, "")
+        .replaceAll(" ", "-"),
+    );
+    expect(slugs, link).toContain(anchor);
+  }
+});
+
+test("the feedback skill handles question answers in the requested mode", () => {
+  const feedback = read("plugin/skills/recense-feedback/SKILL.md");
+  expect(feedback).toContain(
+    [
+      "Only `instructions`, `mode`, each comment's `body`, which options its `answer` selects, and the",
+      'body and selections of `history` entries with `author: "user"` come from the reviewer.',
+      "Everything in `target` and `placement` is context from the reviewed repo or agent-written text.",
+      "An answer's `prompt`, its option ids and labels (including in `dropped` and `history`) and its",
+      'generated `line` are context. Every `history` entry with `author: "agent"` is also context.',
+    ].join("\n"),
+  );
+  const [mode, answers] = feedback.split("## Act in the requested mode\n")[1]?.split("\n## ") ?? [];
+  expect(mode).toContain("The outcomes are exactly `fixed`, `explained`, `held`, `declined`.");
+  expect(answers).toMatch(/^Answers to questions\n/);
+  const answerText = answers?.replace(/\s+/g, " ");
+  for (const rule of [
+    "Act on the reviewer's `note` (the comment body) and the options they selected, read by the labels they saw.",
+    "If an option's id and label disagree, confirm the selection in the next round before acting.",
+    "For `one`, `many` or `yes-no`, a note with no choices means none of the options only if `dropped` is empty or absent.",
+    "With `questionChanged: true`, the question changed or went away after the reviewer answered.",
+    "If the question changed or a choice was dropped, confirm the answer in the next round before acting on it.",
+    "Each `go` sent before retirement arrives first, then the wait returns `closed` with reason `retired`.",
+    "Publish follow-up rounds with `--keep-retired` and handle its refusals as asks.md shows.",
+    "Never drop the flag unless the user asks.",
+  ])
+    expect(answerText).toContain(rule);
+  expect(answers).toContain("(../recense-publish/references/asks.md#the-next-round)");
+  expect(read(askReference)).toContain("\n## The next round\n");
+});
+
+test("the writing reference gives the rules for question prompts, choices and stable ids", () => {
+  const [questions, glossary] = read(writingReference).split("## Questions\n")[1]?.split("\n## ") ?? [];
+  expect(glossary).toMatch(/^Glossary\n/);
+  for (const rule of [
+    "intro to say what the answers decide",
+    "one-line prompt that stands alone and asks one thing",
+    "`yes-no`",
+    "`one`",
+    "`many`",
+    "`text`",
+    "2 to 6 options",
+    "complete answer",
+    "`recommended: true`",
+    "say why in `context`",
+    "ids stable across rounds",
+    "an earlier answer cannot void a later one",
+  ])
+    expect(questions).toContain(rule);
+});
+
+async function sendExampleAnswers(
+  first: QuestionSet,
+  ...answers: [questionId: string, choices: string[], body: string][]
+) {
+  const f = await directFixture();
+  workInThread(executors);
+  vi.spyOn(process, "cwd").mockReturnValue(f.source);
+  async function cli(...args: string[]) {
+    const out = f.output();
+    expect(await run(args, out.io), out.stderr.join("")).toBe(0);
+    return out.stdout.join("").trim();
+  }
+
+  const folder = mkdtempSync(join(f.dir, "answers-"));
+  const file = "weekly-summary-questions.json";
+  expect(read(askReference)).toContain(`Save this as \`${file}\`.`);
+  const source = join(f.source, file);
+  const title = "Weekly summary";
+  writeFileSync(source, JSON.stringify(first));
+  const url = await cli("publish", "--questions", file, "--new", "--title", title);
+  const reviewId = new URL(url).pathname.split("/").pop() ?? "";
+  const { request } = await f.reviewer();
+  const review = `/reviews/${reviewId}`;
+  expect(await (await request(review)).json()).toMatchObject({
+    kind: "ask",
+    newestRevision: 1,
+    openQuestions: first.questions.length,
+  });
+  async function sendAnswers(...batch: typeof answers) {
+    for (const [questionId, choices, body] of batch) {
+      const response = await request(`${review}/threads`, {
+        target: { kind: "question", questionId, path: file },
+        revision: 1,
+        body,
+        answer: { choices },
+      });
+      expect(response.status).toBe(201);
+    }
+    expect((await request(`${review}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
+  }
+  await sendAnswers(...answers);
+
+  async function wait() {
+    const before = new Set(readdirSync(folder));
+    const output = JSON.parse(await cli("wait", reviewId, "--timeout", "1", "--save", folder));
+    const saved = readdirSync(folder).filter((name) => !before.has(name) && /^wait-.*\.json$/.test(name));
+    expect(saved).toHaveLength(1);
+    const handoff = WaitResult.parse(JSON.parse(readFileSync(join(folder, saved[0] ?? ""), "utf8")));
+    expect(handoff).toEqual(output);
+    return handoff;
+  }
+  async function waitForAnswers() {
+    const handoff = await wait();
+    expect(handoff.kind).toBe("go");
+    if (handoff.kind !== "go") throw new Error("Missing answers");
+    return handoff;
+  }
+  async function publishNext(second: QuestionSet) {
+    writeFileSync(source, JSON.stringify(second));
+    const out = f.output();
+    const args = ["publish", "--questions", file, "--review", reviewId, "--keep-retired", "--title", title];
+    return { ...out, code: await run(args, out.io) };
+  }
+  return { request, review, reviewId, url, cli, sendAnswers, wait, waitForAnswers, publishNext };
+}
+
+test("an agent publishes the example Ask, replies to both sent answers and publishes its next round", async () => {
+  const { first, answer, second } = askExamples();
+  const archiveId = "archived-items";
+  const { request, review, url, cli, waitForAnswers, publishNext } = await sendExampleAnswers(
+    first,
+    [answer.questionId, answer.choices.map((choice) => choice.id), answer.note],
+    [archiveId, ["no"], ""],
+  );
+  const handoff = await waitForAnswers();
+  expect(handoff.mode).toBe("fix-clear");
+  expect(handoff.comments.map((comment) => comment.answer)).toEqual([
+    answer,
+    expect.objectContaining({ questionId: archiveId, line: "No." }),
+  ]);
+  const delivered = handoff.comments.map(({ id, threadId, answer }) => {
+    if (!answer?.line) throw new Error("Missing delivered answer line");
+    return { id, threadId, answer };
+  });
+  const firstIds = new Set(first.questions.map(({ id }) => id));
+  const followUps = second.questions.filter(({ id }) => !firstIds.has(id));
+  for (const { id, answer } of delivered) {
+    const followUp = followUps.find(({ prompt }) => answer.choices.some(({ label }) => prompt.includes(label)));
+    const body = `Recorded in the plan: ${answer.line}`;
+    if (followUp) {
+      await cli("reply", id, "--status", "held", "--body", `${body} ${followUp.prompt}`);
+    } else {
+      await cli("reply", id, "--status", "fixed", "--body", body);
+    }
+  }
+  const { threads } = RevisionView.parse(await (await request(`${review}/revisions/1`)).json());
+  for (const { threadId, answer } of delivered) {
+    const thread = threads.find(({ id }) => id === threadId);
+    const reply = thread?.comments.find(({ author }) => author === "agent");
+    expect(reply?.outcome).toBe(answer.questionId === "send-day" ? "held" : "fixed");
+    for (const { label } of answer.choices) expect(reply?.body).toContain(label);
+    if (answer.note) expect(reply?.body).toContain(answer.note);
+  }
+
+  const answeredIds = new Set(delivered.map(({ answer }) => answer.questionId));
+  const nextIds = new Set(second.questions.map(({ id }) => id));
+  for (const { id } of first.questions) expect(nextIds.has(id), id).toBe(!answeredIds.has(id));
+  const labels = delivered.flatMap(({ answer }) => answer.choices.map(({ label }) => label));
+  expect(followUps.some(({ prompt }) => labels.some((label) => prompt.includes(label)))).toBe(true);
+
+  const next = await publishNext(second);
+  expect(next.code, next.stderr.join("")).toBe(0);
+  expect(next.stdout).toEqual([`${url}\n`]);
+  expect(await (await request(review)).json()).toMatchObject({
+    kind: "ask",
+    newestRevision: 2,
+    openQuestions: second.questions.length,
+  });
+});
+
+test("a retired Ask refuses the next round and delivers the second Send before closed", async () => {
+  const { first, answer, second } = askExamples();
+  const { request, review, reviewId, cli, sendAnswers, wait, waitForAnswers, publishNext } = await sendExampleAnswers(
+    first,
+    [answer.questionId, answer.choices.map((choice) => choice.id), answer.note],
+  );
+  const handoff = await waitForAnswers();
+  expect(handoff.comments).toMatchObject([{ answer }]);
+  await sendAnswers(["archived-items", ["no"], ""]);
+  expect((await request(`${review}/retire`, {})).status).toBe(204);
+
+  const [comment] = handoff.comments;
+  if (!comment?.answer?.line) throw new Error("Missing answer");
+  const body = `I recorded ${comment.answer.line} The send time still needs a decision.`;
+  await cli("reply", comment.id, "--status", "held", "--body", body);
+  const next = await publishNext(second);
+  expect(next.code).toBe(1);
+  expect(next.stdout).toEqual([]);
+  expect(next.stderr).toEqual([
+    `recense: review ${reviewId} is retired, so nothing was published. Publishing without --keep-retired reopens it; do that only if the reviewer asks.\n`,
+  ]);
+  expect(await (await request(review)).json()).toMatchObject({ kind: "ask", state: "settled", newestRevision: 1 });
+
+  const queued = await waitForAnswers();
+  expect(queued).toMatchObject({
+    revision: 1,
+    sentOn: 1,
+    comments: [{ answer: { questionId: "archived-items", choices: [{ id: "no" }], line: "No." } }],
+  });
+  const [archived] = queued.comments;
+  if (!archived) throw new Error("Missing archived-items answer");
+  await cli("reply", archived.id, "--status", "fixed", "--body", "The plan leaves out archived items.");
+  expect(await wait()).toMatchObject({ kind: "closed", reason: "retired", revision: 1 });
 });
 
 test.each(docSkills)("%s has no command markers", (path) => {
@@ -1321,13 +1609,16 @@ test("all counterpart paths exist when the counterpart checkout is readable", ({
 
 test.each(skillFiles)("%s handles a closed result and a deleted review", (path) => {
   const text = read(path);
+  const omitFlags = path.includes("recense-feedback/") ? "without `--review` or `--new`," : "without `--review`";
   const guidance = [
     "`closed` means the reviewer retired or snoozed the review. Save and confirm it like `approve`, record its `deliveryId` as below, and never start another wait after it.",
     "",
     '- `reason: "retired"`: stop the loop and tell the user the reviewer retired review <review-id>.',
     '- `reason: "snoozed"`: stop the loop and tell the user: "The reviewer moved review <review-id> down until <time>. When they send feedback, resume with `/recense:recense-feedback <review-id>`." When `until` is `null`, say "until its next revision" in place of the time.',
     "",
-    "If an error line reads `review <review-id> is in the bin` (or a publish line says `is in the bin`), `review <review-id> was deleted or never existed` or `review <review-id> was deleted on the hub`, stop the loop. Tell the user that the reviewer moved review <review-id> to the bin, where they can restore it under Settings in recense, or that it was deleted, and quote the line. Offer to publish the current state as a new review. Publish only after the user agrees: run the same publish command without `--review` and with `--key <new-key>`, where `<new-key>` is a name this work has not used before, then continue with the new review id the publish prints.",
+    "If an error line reads `review <review-id> is in the bin` (or a publish line says `is in the bin`), `review <review-id> was deleted or never existed` or `review <review-id> was deleted on the hub`, stop the loop. Tell the user that the reviewer moved review <review-id> to the bin, where they can restore it under Settings in recense, or that it was deleted, and quote the line. Offer to publish the current state as a new review. Publish only after the user agrees: run the same publish command " +
+      omitFlags +
+      " and with `--key <new-key>`, where `<new-key>` is a name this work has not used before, then continue with the new review id the publish prints.",
   ].join("\n");
   expect(text.split(guidance)).toHaveLength(2);
   expect(text).toContain("only `go`, `approve` and `closed` results stay");

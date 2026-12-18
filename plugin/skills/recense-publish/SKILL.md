@@ -1,6 +1,6 @@
 ---
 name: recense-publish
-description: Publish a standalone Markdown or HTML document for the user to read (report, plan, analysis, cheatsheet) with `recense publish <path>` and return its review URL. Use it when you wrote, or are about to write, such a document and it is not a file the task adds to the repository. Also use it when the user asks to publish or share a document with recense, or to read one on a phone or another device. Not for source code, a hunk-review HTML writeup, or anything the user wants kept out of recense. Use recense-review for code review.
+description: Publish a standalone Markdown or HTML document for the user to read (report, plan, analysis, cheatsheet) with `recense publish <path>` and return its review URL. Use it when you wrote, or are about to write, such a document and it is not a file the task adds to the repository. Also use it when the user asks to publish or share a document with recense, or to read one on a phone or another device. Publish an Ask when you need to ask the user several questions at once. Not for source code, a hunk-review HTML writeup, or anything the user wants kept out of recense. Use recense-review for code review.
 ---
 
 # Publish a document with recense
@@ -79,6 +79,15 @@ When the server is stopped, publish still saves the review and prints its URL.
 Do not publish a hunk-review HTML writeup with recense yet.
 Its Markdown sits in script elements that recense does not run, so its sections show empty.
 
+## Ask the user questions
+
+An Ask holds only questions. The user answers with a tap, a swipe or a short text.
+Publish one when you need more decisions than a review's four Needs you items hold,
+in a grill-me or planning session, or to let the user pick which issue comes next.
+Ask in the conversation when one or two quick questions do.
+Write each prompt as [Questions](../recense-review/references/writing.md#questions) says.
+Follow [the Ask guide](references/asks.md) to publish the set.
+
 ## Never publish
 
 Do not publish secrets, credentials, API keys, tokens or `.env` content.
@@ -87,6 +96,7 @@ Ask the user first before publishing anything they marked confidential.
 
 ## Feedback
 
-No agent waits on this review.
+No agent waits on a document review.
 The reviewer's comments reach an agent later through the recense-feedback skill, with the review id.
 The review id is the last segment of the URL, `/r/<review-id>`.
+For an Ask, wait for the answers as [the Ask guide](references/asks.md#wait) says.

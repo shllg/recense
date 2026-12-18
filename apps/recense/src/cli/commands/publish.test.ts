@@ -304,7 +304,7 @@ test("source HTML and Markdown publish without look diagnostics", async () => {
   expect(f.stdout).toEqual(["http://127.0.0.1:3636/r/synthetic\n"]);
 });
 
-test("help lists the project and repeatable tag options for both publish forms", async () => {
+test("help lists the shared options for both publish forms", async () => {
   const stdout: string[] = [];
   const stderr = vi.fn();
   expect(await run(["--help"], { stdout: (line) => stdout.push(line), stderr, env: {} })).toBe(0);
@@ -314,10 +314,48 @@ test("help lists the project and repeatable tag options for both publish forms",
     .filter((line) => line.includes("recense publish"));
   expect(forms).toHaveLength(2);
   for (const form of forms) {
+    expect(form).toContain("[--keep-retired]");
     expect(form).toContain("[--project NAME]");
     expect(form).toContain("[--tag NAME]...");
   }
   expect(stderr).not.toHaveBeenCalled();
+});
+
+test.each([["plan.md"], ["--questions", "set.json"], ["--manifest", "review.json"]])(
+  "--keep-retired works once with %j",
+  (...args) => {
+    expect(parsePublishArgs(args).keepRetired).toBeUndefined();
+    expect(parsePublishArgs([...args, "--keep-retired"]).keepRetired).toBe(true);
+    expect(() => parsePublishArgs([...args, "--keep-retired", "--keep-retired"])).toThrow("duplicate publish option");
+  },
+);
+
+test("a manifest publish sends keepRetired and reports a retired review in one line", async () => {
+  const f = await commandFixture(["keep-retired"]);
+  const reviewId = randomUUID();
+  const manifest = join(f.dir, "manifest.json");
+  await writeFile(join(f.dir, "instance.json"), JSON.stringify({ id: randomUUID() }));
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      version: 1,
+      title: "Synthetic follow-up",
+      topics: [],
+      files: [],
+      writeup: { overview: "Synthetic", tldr: "", decisions: null, topics: {} },
+    }),
+  );
+  const requests: PublishRequest[] = [];
+  f.setResponse(async (_url, init) => {
+    requests.push(PublishRequest.parse(JSON.parse(String(init?.body))));
+    return Response.json({ error: { code: "review_retired", message: "Untrusted\nmessage" } }, { status: 409 });
+  });
+  expect(await run(["publish", "--manifest", manifest, "--review", reviewId, "--keep-retired"], f.io)).toBe(1);
+  expect(requests).toMatchObject([{ reviewId, keepRetired: true }]);
+  expect(f.stdout).toEqual([]);
+  expect(f.stderr).toEqual([
+    `recense: review ${reviewId} is retired, so nothing was published. Publishing without --keep-retired reopens it; do that only if the reviewer asks.\n`,
+  ]);
 });
 
 test.each([["plan.md"], ["--manifest", "review.json"]])("project option works with %j", (...args) => {

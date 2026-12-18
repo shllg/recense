@@ -28,6 +28,7 @@ export const Sha256 = z
   .length(64)
   .regex(/^[0-9a-f]{64}$/);
 export const FLAGGED_TEXT_SIDE_FEATURE = "flagged-text-side";
+export const KEEP_RETIRED_FEATURE = "keep-retired";
 
 export const PublishFile = z
   .object({
@@ -81,6 +82,7 @@ export const PublishRequest = z
   .object({
     tags: PublishManifest.shape.tags,
     reviewId: z.uuid().optional(),
+    keepRetired: z.literal(true).optional(),
     reviewKey: Sha256,
     repo: z.object({ key: Sha256, name: z.string().min(1).max(LIMITS.titleChars) }).nullable(),
     branch: z.string().min(1).max(LIMITS.pathChars).nullable(),

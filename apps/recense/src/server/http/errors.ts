@@ -22,6 +22,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   instance_attached: "This machine is already attached. Revoke it in the hub's devices, or run recense detach on it.",
   review_moved: "The review has moved.",
   review_in_bin: "The review is in the bin.",
+  review_retired: "The review is retired.",
   review_closed: "This review was retired or snoozed. Update recense to receive that result.",
   invalid_state: "The review is not in a state that allows this.",
   publish_conflict: "The review changed during publish. Try again.",

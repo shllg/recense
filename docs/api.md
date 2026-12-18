@@ -2322,7 +2322,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "agent-tags", "questions"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "agent-tags", "questions", "keep-retired"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2620,7 +2620,7 @@ and sign-out; loopback HTTP on the same server receives cookies without `Secure`
 
 ### Manifest and topics
 
-`PublishRequest = { reviewId?, reviewKey, repo: { key, name } | null, branch: string | null,
+`PublishRequest = { reviewId?, keepRetired?: true, reviewKey, repo: { key, name } | null, branch: string | null,
 title, base: commit | null, head: commit | "worktree" | null, main?, topics, writeup, links?, repoUrl?, issueRefs?,
 intentReview?, tags?, files }`.
 The CLI sends `repo` for pubs too: the repository holding the working directory, or the
@@ -2703,6 +2703,12 @@ Publish resolves an explicit id only for the authenticated owner and origin inst
 atomically finds or creates by owner, token instance and review key. Missing referenced blobs
 return 400 `blob_missing`. Each successful publish adds a revision, reopens the review, and
 reports placement counts for that revision. Media types and role size limits are server enforced.
+
+With `keepRetired: true`, a publish to a retired review returns 409 `review_retired`, adds no
+revision and leaves the review retired; blobs uploaded before it stay unreferenced, as after any
+failed publish. Without it, a publish reopens a retired review. The CLI sets this request field with
+`--keep-retired` and checks for the server's `keep-retired` feature before uploading.
+
 Publish refuses a writeup image path that normalizes (see Writeup and Markdown doc media) but is not listed under
 `media` (a parentless asset in the request), with 400 `invalid_request` and "A writeup image path
 is not listed under media."
@@ -3314,7 +3320,8 @@ Capabilities lists the features `review-lifecycle` and `review-bin`.
   `{}`). Only an `open` review may be retired. Unsent user comments give `409 unsent_comments`
   unless `discardUnsent` is true; then they are deleted, with every thread left without comments.
   It sets `state` to `settled` and clears the snooze. It does not set `releasedAt`. A Send or
-  Approve on a retired review is `409 invalid_state`. A publish adds a revision and reopens it.
+  Approve on a retired review is `409 invalid_state`. A publish adds a revision and reopens it
+  unless `keepRetired` is set.
   Returns 204; emits `retire`.
 - `POST /reviews/:id/reopen` sets a `settled` review to `open`; any other state is `invalid_state`.
   Returns 204; emits `reopen`.
@@ -4190,6 +4197,7 @@ prints the note message as one escaped line on stderr.
 | `instance_attached` | 409 | The instance already has a live machine device; the pairing remains usable. |
 | `review_moved` | 409 | A mutation targets a local review moved to a hub. |
 | `review_in_bin` | 409 | The review is in the bin and the operation is not restore, delete for good or the settling of a delivery claimed before. |
+| `review_retired` | 409 | A publish with `keepRetired: true` targets a retired review. |
 | `review_closed` | 409 | A take finds the review retired or snoozed and the client did not list `closed` in `accepts`. |
 | `invalid_state` | 409 | A lifecycle action does not fit the review's state, or a Send targets a retired review. |
 | `publish_conflict` | 409 | The revision or thread set changed during publish computation on three attempts; retry publishing. |

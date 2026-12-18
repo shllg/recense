@@ -51,6 +51,7 @@ import { type BlobSource, readBlob } from "./upload.ts";
 export type PublishOptions = {
   manifest?: string;
   review?: string;
+  keepRetired?: true;
   project?: string;
   key?: string | ((instanceId: string) => string);
   keepsFlaggedText?: () => Promise<boolean>;
@@ -658,6 +659,7 @@ async function resolveWithWorker(
   const requestRepoUrl = manifest.repoUrl === null ? undefined : (manifest.repoUrl ?? repoUrl);
   const request = PublishRequest.safeParse({
     reviewId: options.review,
+    keepRetired: options.keepRetired,
     reviewKey: keyFor(instanceId ?? ""),
     repo,
     branch,
