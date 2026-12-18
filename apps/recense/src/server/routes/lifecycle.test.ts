@@ -5,6 +5,7 @@ import {
   InboxList,
   LIMITS,
   MAX_SNOOZE_DAYS,
+  PublishResponse,
   ReviewView,
 } from "@recense/contract";
 import { and, eq, sql } from "drizzle-orm";
@@ -292,6 +293,71 @@ test("reopen needs a retired review, and a Send on a retired review is refused",
   expect((await row(reviewId))?.state).toBe("open");
   expect((await f.request(`/reviews/${reviewId}/sends`, "POST", { kind: "approve", revision: 1 })).status).toBe(201);
   await error(await post(reviewId, "reopen"), 409, "invalid_state");
+});
+
+function publishKeepingRetired(reviewId?: string) {
+  return f.request(
+    "/publish",
+    "POST",
+    {
+      reviewId,
+      reviewKey: "b".repeat(64),
+      keepRetired: true,
+      repo: null,
+      branch: null,
+      title: "Synthetic follow-up",
+      base: null,
+      head: null,
+      topics: [],
+      writeup: { overview: "Synthetic", tldr: "", decisions: null, topics: {} },
+      files: [],
+    },
+    "agent",
+  );
+}
+
+test("keepRetired creates a new review but refuses a retired one by id or key before inserting a revision", async () => {
+  const first = await publishKeepingRetired();
+  expect(first.status).toBe(200);
+  const { reviewId } = PublishResponse.parse(await first.json());
+  expect((await post(reviewId, "retire", {})).status).toBe(204);
+  const retired = await row(reviewId);
+  await f.db.query((q) =>
+    q.exec(`CREATE TRIGGER reject_revision BEFORE INSERT ON revisions
+      BEGIN SELECT RAISE(ABORT, 'unexpected revision insert'); END`),
+  );
+  await error(await publishKeepingRetired(reviewId), 409, "review_retired");
+  await error(await publishKeepingRetired(), 409, "review_retired");
+  expect(await row(reviewId)).toEqual(retired);
+  await expectBoth(reviewId, { state: "settled", newestRevision: 1 });
+});
+
+test("keepRetired rolls back the revision if the review becomes settled before the final update", async () => {
+  const { reviewId } = await publishReview(f);
+  // Simulate retirement after the initial state check. The trigger's write rolls back with the publish.
+  await f.db.query((q) =>
+    q.exec(`CREATE TRIGGER retire_during_publish AFTER INSERT ON revisions BEGIN
+      UPDATE reviews SET state = 'settled' WHERE owner_id = NEW.owner_id AND id = NEW.review_id;
+    END`),
+  );
+  await error(await publishKeepingRetired(reviewId), 409, "review_retired");
+  await expectBoth(reviewId, { state: "open", newestRevision: 1 });
+});
+
+test.each(["open", "snoozed", "approved"])("keepRetired publishes to a %s review", async (state) => {
+  const { reviewId } = await publishReview(f);
+  if (state === "snoozed") expect((await post(reviewId, "snooze", { untilRevision: true })).status).toBe(204);
+  if (state === "approved") await approve(reviewId);
+  const response = await publishKeepingRetired(reviewId);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ reviewId, revision: 2 });
+  await expectBoth(reviewId, { state: "open", snoozed: false, newestRevision: 2 });
+  expect(await row(reviewId)).toMatchObject({
+    snoozedAt: null,
+    snoozedUntil: null,
+    approvedRevision: null,
+    approvedAt: null,
+  });
 });
 
 test("a publish reopens a retired review and keeps the release record", async () => {

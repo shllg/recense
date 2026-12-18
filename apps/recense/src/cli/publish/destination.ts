@@ -4,6 +4,7 @@ import {
   diffImageBlobs,
   FLAGGED_TEXT_SIDE_FEATURE,
   isPdfPath,
+  KEEP_RETIRED_FEATURE,
   NEWS_TARGETS_FEATURE,
   type PublishRequest,
   plural,
@@ -38,6 +39,8 @@ export function publishForDestination(
   features: readonly string[],
   warn: (line: string) => void = (line) => process.stderr.write(line),
 ): { request: PublishRequest; blobs: Map<string, BlobSource> } {
+  if (request.keepRetired && !features.includes(KEEP_RETIRED_FEATURE))
+    throw new CliError(`Update the recense server to ${VERSION} to publish with --keep-retired.`);
   if (request.files.some((f) => f.role === "questions") && !features.includes(QUESTIONS_FEATURE))
     throw new CliError(`Update the recense server to ${VERSION} to publish questions.`);
   if (request.tags?.length) requireAgentTags(features);

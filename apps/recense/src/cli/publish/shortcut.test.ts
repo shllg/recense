@@ -135,6 +135,32 @@ test("an older destination refuses a question set before uploading it", async ()
   expect(capture.fetcher.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
 });
 
+test("--keep-retired refuses an older destination before any upload or publish", async () => {
+  const f = await fixture();
+  await f.file("plan.md");
+  const capture = await f.capture();
+  const result = await f.publish("plan.md", "--review", randomUUID(), "--keep-retired");
+  expect(result.code).toBe(1);
+  expect(result.stdout).toEqual([]);
+  expect(result.stderr).toEqual([`recense: Update the recense server to ${VERSION} to publish with --keep-retired.\n`]);
+  expect(capture.fetcher.mock.calls.every(([url]) => String(url).endsWith("/capabilities"))).toBe(true);
+});
+
+test("--keep-retired also protects a direct publish that finds the review by key", async () => {
+  const f = await fixture();
+  await f.file("plan.md");
+  const first = await f.publish("plan.md", "--json");
+  const { reviewId } = PublishResponse.parse(JSON.parse(first.stdout.join("")));
+  const { request } = await f.reviewer();
+  expect((await request(`/reviews/${reviewId}/retire`, {})).status).toBe(204);
+  const result = await f.publish("plan.md", "--keep-retired");
+  expect(result.code).toBe(1);
+  expect(result.stdout).toEqual([]);
+  expect(result.stderr).toEqual([
+    "recense: the review this publish would update is retired, so nothing was published. Publish without --keep-retired only to reopen it.\n",
+  ]);
+});
+
 test("a folder publish reads its questions file once as a set and keeps the doc as main", async () => {
   const f = await fixture();
   await f.file("packet/plan.md");

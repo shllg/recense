@@ -239,6 +239,9 @@ With `--manifest`, declare the file with role `questions`.
 {"version":1,"questions":[{"id":"keep-summary","type":"yes-no","prompt":"Keep the summary?"}]}
 ```
 
+Agents use `--keep-retired` for an Ask's follow-up rounds. If the reviewer retired the review,
+the command refuses to publish a new revision and leaves the review retired.
+
 `--main <path>` selects the opening doc, using its bundled path or its path from the current
 directory. Otherwise recense picks the only doc, `index.html`, the only HTML doc, `index.md`,
 `README.md`, the only Markdown doc, then the first doc in path order. The title comes from

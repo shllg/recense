@@ -16,7 +16,7 @@ import {
   writeupIsEmpty,
 } from "@recense/contract";
 import { composeRenames, decodeText, type PlaceContext } from "@recense/core";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import { writeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
 import { pruneDraftChoices } from "../../db/repo/questions.ts";
@@ -526,6 +526,7 @@ async function computePublish(
         checkPublishSignal(deps.signal);
         const review = await findReview(ownerId, instanceId, input, q);
         if (!review) throw new Error("Missing review");
+        if (input.keepRetired && review.state === "settled") throw new ApiError("review_retired");
         if (input.intentReview !== undefined) {
           const intent = await q
             .select({ id: reviews.id })
@@ -726,7 +727,7 @@ async function computePublish(
           if (++inserted % 100 === 0) await yieldToLoop("publish-placements");
         }
         // A new revision reopens the review and ends any snooze; released_at stays as history.
-        await q
+        const reopened = await q
           .update(reviews)
           .set({
             state: "open",
@@ -740,7 +741,16 @@ async function computePublish(
             project: input.repo?.name ?? review.project,
             updatedAt: Date.now(),
           })
-          .where(and(eq(reviews.ownerId, ownerId), eq(reviews.id, review.id)));
+          .where(
+            and(
+              eq(reviews.ownerId, ownerId),
+              eq(reviews.id, review.id),
+              input.keepRetired ? ne(reviews.state, "settled") : undefined,
+            ),
+          )
+          .returning({ id: reviews.id })
+          .get();
+        if (input.keepRetired && !reopened) throw new ApiError("review_retired");
         await yieldToLoop("publish-finalize");
         checkPublishSignal(deps.signal);
         return {
