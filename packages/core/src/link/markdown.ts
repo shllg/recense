@@ -21,6 +21,7 @@ export function codeFence(code: string, language = "") {
 
 function escapeBlockMarkers(text: string) {
   return text
+    .replace(/^( {0,3})~(?=~~)/gm, "$1\\~")
     .replace(/^( {0,3})([-*_])(?=(?:[ \t]*\2){2,}[ \t]*$)/gm, "$1\\$2")
     .replace(/^([ \t]*)(#{1,6}(?=[ \t]|$)|[-+](?=[ \t]|$)|=+(?=[ \t]*$)|-+(?=[ \t]*$)|\|)/gm, "$1\\$2")
     .replace(/^([ \t]*\d{1,9})([.)])(?=[ \t]|$)/gm, "$1\\$2");
@@ -54,12 +55,23 @@ function textOf(node: HtmlNode): string {
   return parts.join("");
 }
 
-function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
+function render(node: HtmlNode, depth: number, block: RenderedBlock, inDel = false): string {
   if (node.type === "text") return literal(node.value);
   if (!("children" in node)) return "";
   if (depth >= 64) return literal(textOf(node));
-  const child = (n: HtmlNode) => render(n, depth + 1, block);
-  const children = () => node.children.map(child).join("");
+  const insideDel = inDel || (node.type === "element" && node.tagName === "del");
+  const child = (n: HtmlNode) => render(n, depth + 1, block, insideDel);
+  const children = () => {
+    const rendered = node.children.map(child);
+    if (rendered.length < 2 || (node.type === "element" && node.tagName === "p")) return rendered.join("");
+    // Headings and tight list items can join inline nodes without a paragraph.
+    // Guard the join itself so tilde lines inside a sibling pre stay verbatim.
+    const parts = rendered.filter(Boolean);
+    for (const [i, part] of parts.entries()) {
+      if (part.endsWith("~~") && parts[i + 1]?.startsWith("~~")) parts[i] = part.replace(/(\n {0,3})~~$/, "$1\\~~");
+    }
+    return parts.join("");
+  };
   if (node.type === "root") return children();
   const tag = node.tagName;
   if (/^h[1-6]$/.test(tag)) return `${"#".repeat(Number(tag[1]))} ${children()}`;
@@ -73,8 +85,10 @@ function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
     case "em":
     case "i":
       return `*${children()}*`;
-    case "del":
-      return `~~${children()}~~`;
+    case "del": {
+      const content = children();
+      return inDel || !content ? content : `~~${content}~~`;
+    }
     case "br":
       return "  \n";
     case "hr":

@@ -80,6 +80,23 @@ test("escapes a marker split across inline nodes and keeps a literal marker insi
   expect(blocksToMarkdown([block("<p><span>10</span>. item <code>a\n# b</code></p>")])).toBe("10\\. item `a # b`");
 });
 
+test("only the outer nonempty deletion contributes strikethrough markers", () => {
+  const html = "<p><del></del><del><del>x</del> <em><del>y</del></em></del> <del><del></del></del>end</p>";
+  expect(blocksToMarkdown([block(html)])).toBe("~~x *y*~~ end");
+});
+
+test.each(["", " ", "  ", "   "])("escapes tilde fences formed by adjacent deletions after %j", (indent) => {
+  const html = `<p><del>first\n${indent}</del><del>second</del></p>`;
+  expect(blocksToMarkdown([block(html)])).toBe(`~~first\n${indent}\\~~~~second~~`);
+});
+
+test("bare inline deletions cannot open a fence and preformatted tildes stay intact", () => {
+  const inline = "<del>first<br></del><del></del><del>second</del>";
+  const html = `<ul><li>${inline}\n<pre><code>~~~\n</code></pre></li></ul>`;
+  expect(blocksToMarkdown([block(html)])).toBe("- ~~first  \n  \\~~~~second~~\n  ```\n  ~~~\n  ```");
+  expect(blocksToMarkdown([block(`<h2>${inline}</h2>`)])).toBe("## ~~first  \n\\~~~~second~~");
+});
+
 test.each([
   ['<ol start="4"><li><input type="checkbox" checked> Done</li></ol>', "4. [x] Done"],
   ['<ul><li>  <p>  <input type="checkbox"> Waiting</p></li></ul>', "- [ ] Waiting"],

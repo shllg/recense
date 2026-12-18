@@ -40,10 +40,10 @@ test("shows only visible writeup sections, with one marker per block and safe la
     .map(itemUnitMarkdown)
     .join("\n\n");
   expect(content).not.toContain("Hidden");
-  expect(content).toContain("### First \\*step\\*\nTopic: `seeds`\n\n[block overview-00000001]\n\nGrow *seeds*.");
+  expect(content).toContain("### First \\*step\\*\nTopic: `seeds`\n\n[block overview-00000001]\n\n> Grow *seeds*.");
   expect(itemWriteup({ sections: [] }, 1)).toEqual([]);
   const topic = itemTopic({ slug: "seeds", title: "Care", summary: "## Threads" }, ["a.ts", "b`c.ts"]);
-  expect(itemUnitMarkdown(topic)).toBe('### Care\n\nTopic: `seeds`. Files: "a.ts", "b`c.ts".\n\\## Threads');
+  expect(itemUnitMarkdown(topic)).toBe('### Care\n\nTopic: `seeds`. Files: "a.ts", "b`c.ts".\n\n> ## Threads');
 });
 
 test("block text cannot create a fake threads heading and HTML uses passage text", () => {
@@ -52,7 +52,7 @@ test("block text cannot create a fake threads heading and HTML uses passage text
     .join("\n\n");
   expect(markdown).toContain("### read\\_me.md (Markdown)");
   expect(markdown).toContain(
-    'Path: "read_me.md"\nComment on a block: `doc-span` with `path` and `blockId`.\n\n[block doc-00000001-12345678]\n\n\\## Threads',
+    'Path: "read_me.md"\nComment on a block: `doc-span` with `path` and `blockId`.\n\n[block doc-00000001-12345678]\n\n> \\## Threads',
   );
   const html = itemHtmlDoc("plan.html", "<p>dry <b>seeds</b> grow ``` &lt;/script&gt;</p><script>hidden</script>").join(
     "\n\n",
@@ -158,11 +158,11 @@ test("question sets give intro, context and choice ids separately from live stat
     .map(itemUnitMarkdown)
     .join("\n\n");
   expect(questions).toContain('Path: "ask.json"\nComment on a question: `question` with `path` and `questionId`.');
-  expect(questions).toContain("[block qs-00000001]\n\nGrow *seeds*.");
+  expect(questions).toContain("[block qs-00000001]\n\n> Grow *seeds*.");
   expect(questions).toContain(
     "### `pick`: Choose \\*one\\*\n\nType: one.\n- `a`: \\[Alpha\\] (recommended)\n- `b`: Beta",
   );
-  expect(questions).toContain("[block q-pick-00000001]\n\nGrow *seeds*.");
+  expect(questions).toContain("[block q-pick-00000001]\n\n> Grow *seeds*.");
   expect(questions).not.toMatch(/Open|Answered/);
   expect(
     itemQuestionStatus([
@@ -194,7 +194,7 @@ test("writeup block markers distinguish kinds even when the text is identical", 
   )
     .map(itemUnitMarkdown)
     .join("\n\n");
-  expect(markdown).toContain("[block checked-00000001] (ran)");
+  expect(markdown).toContain("[block checked-00000001] (ran)\n\n> Grow *seeds*.");
   expect(markdown).toContain("[block checked-00000002] (ran)");
   expect(markdown).toContain("[block checked-00000003] (reasoned)");
   expect(markdown).toContain("[block needsYou-00000001] (decide)");

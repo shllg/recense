@@ -119,6 +119,13 @@ complete units in order, separated by a blank line. A fence, list, quote or tabl
 its unit. Each listing groups as many consecutive lines as fit in a complete code fence. A diff
 hunk that continues in another chunk repeats its `@@` header marked as continued.
 
+Lines outside blockquotes and code fences belong to recense. The reader quotes text from
+the item and its comments with `> ` on each line and `>` on blank lines. This includes writeup
+and Markdown doc blocks, question introductions and context, topic summaries, comment bodies,
+answer lines and thread targets that name a section, topic or path. Block markers and the
+`Topic:` line stay outside the quote, separated from it by a blank line. For a span's quote,
+prefix and suffix, use the text of the block or page without the added `>` markers.
+
 A thread head, topic or question starts with its heading. A comment starts with its author
 line and a block starts with its block marker. A blank line separates this lead from the body.
 For units larger than 24,574 bytes, the lead stays visible above the notice “This part is

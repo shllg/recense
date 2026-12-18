@@ -49,10 +49,9 @@ test("the block label leaves an ordered list starting at 3 and its code fence in
   const list = writeup('<ol start="3"><li><pre><code>## Threads\n</code></pre></li></ol>', "item");
   const [page] = pages(itemUnits(list));
   const tree = parser.parse(page);
-  expect(tree.children.map((node) => node.type)).toEqual(["paragraph", "list"]);
+  expect(tree.children.map((node) => node.type)).toEqual(["paragraph", "blockquote"]);
   expect(tree.children[1]).toMatchObject({
-    start: 3,
-    children: [{ children: [{ type: "code", value: "## Threads" }] }],
+    children: [{ type: "list", start: 3, children: [{ children: [{ type: "code", value: "## Threads" }] }] }],
   });
 });
 
@@ -62,13 +61,14 @@ test("a list marker, a quoted fence and a table stay with their whole containers
   const list = writeup(`<ul><li>${pre}</li></ul>`, "item");
   const quote = writeup(`<blockquote>${pre}</blockquote>`, "quote");
   const table = writeup(`<table><tr><th>Title</th></tr><tr><td>${"a".repeat(12000)}</td></tr></table>`, "table");
-  expect(list.body).toContain("- ```\n  ## Threads");
-  expect(quote.body).toContain("> ```\n> ## Threads");
+  expect(list.body).toContain("> - ```\n>   ## Threads");
+  expect(quote.body).toContain("> > ```\n> > ## Threads");
   const rendered = pages([list, quote, table].map(itemUnitMarkdown));
   expect(rendered).toHaveLength(3);
   for (const [index, page] of rendered.entries()) {
     const tree = parser.parse(page);
-    expect(tree.children.map((node) => node.type)).toEqual(["paragraph", ["list", "blockquote", "table"][index]]);
+    expect(tree.children.map((node) => node.type)).toEqual(["paragraph", "blockquote"]);
+    expect(tree.children[1]).toMatchObject({ children: [{ type: ["list", "blockquote", "table"][index] }] });
     if (index < 2) {
       expect(page.endsWith("```")).toBe(true);
       expect(JSON.stringify(tree)).toContain('"type":"code"');

@@ -81,7 +81,7 @@ test("a plain pub link returns the same Markdown and block ids directly and over
   const direct = await read();
   expect(direct).toMatchObject({ reviewId, kind: "publish", spot: "item", linkedRevision: 1, revision: 1, page: 1 });
   expect(direct.markdown).toMatch(
-    /\[block doc-[0-9a-f-]+\]\n\n# Synthetic plan\n\n\[block doc-[0-9a-f-]+\]\n\nReview this plan\./,
+    /\[block doc-[0-9a-f-]+\]\n\n> # Synthetic plan\n\n\[block doc-[0-9a-f-]+\]\n\n> Review this plan\./,
   );
   if (!direct.next) throw new Error("Missing cursor");
   const second = await read("--next", direct.next);

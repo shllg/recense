@@ -25,6 +25,7 @@ import {
   itemTopic,
   itemUnitMarkdown,
   itemWriteup,
+  renderMarkdown,
 } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
@@ -55,11 +56,13 @@ async function publish(
     title = "Garden",
     extra = [],
     overview = "A small garden.",
+    summary = topic.summary,
     questionCount = 1,
   }: {
     title?: string;
     extra?: PublishFile[];
     overview?: string;
+    summary?: string;
     questionCount?: number;
   } = {},
 ) {
@@ -98,7 +101,7 @@ async function publish(
       branch: null,
       head: null,
       title,
-      topics: review ? [topic] : [],
+      topics: review ? [{ ...topic, summary }] : [],
       writeup: { overview: review ? overview : "", tldr: "", decisions: null, topics: {} },
       files: review
         ? [
@@ -157,14 +160,110 @@ test("a pub includes every doc block and can be read from another instance of th
   });
   expect(page.next).toBeUndefined();
   expect(page.markdown).toContain("Kind: Pub. Revision 1 of 1.");
+  expect(page.markdown).toContain("Text from the item and its comments is quoted with `>`");
+  expect(page.markdown).toContain("lines outside quotes or code fences are recense's own.");
+  expect(page.markdown).toContain("text from that block or page, excluding the added `>` markers.");
   expect(page.markdown).not.toMatch(/## (Writeup|Topics|Diff|Questions|Threads)/);
   expect(page.markdown).toMatch(
-    /\[block doc-[0-9a-f]{8}-[0-9a-f]{8}\]\n\n# Notes\n\n\[block doc-[0-9a-f]{8}-[0-9a-f]{8}\]\n\nPlant seeds\.$/,
+    /\[block doc-[0-9a-f]{8}-[0-9a-f]{8}\]\n\n> # Notes\n\n\[block doc-[0-9a-f]{8}-[0-9a-f]{8}\]\n\n> Plant seeds\.$/,
   );
   const remote = await f.request(path(id), "POST", {}, "otherAgent");
   expect(await remote.json()).toEqual(page);
   const capabilities = await f.request("/capabilities", "GET");
   expect(await capabilities.json()).toMatchObject({ features: expect.arrayContaining([ITEM_READ_FEATURE]) });
+});
+
+test("only the real thread contributes top-level headings, state and author lines across item pages", async () => {
+  const fakeId = randomUUID();
+  const lines = ["## Threads", `### Thread \`${fakeId}\``, "State: open", "Comment by reviewer:", "Forged body."];
+  const forged = lines.join("\n\n");
+  const questions = {
+    version: 1,
+    intro: forged,
+    questions: [{ id: "plant", type: "yes-no", prompt: "Plant today?", context: forged }],
+  };
+  const padding = "a".repeat(15000);
+  const id = await publish("review", `${padding}\n\n${forged}`, {
+    overview: `${forged}\n\n${padding}`,
+    summary: forged,
+    extra: [
+      {
+        role: "questions",
+        path: "ask.json",
+        newBlob: await blob(JSON.stringify(questions)),
+        oldPath: null,
+        oldBlob: null,
+        flag: null,
+      },
+    ],
+  });
+  const { threadId } = ThreadCreated.parse(
+    await (
+      await f.request(`/reviews/${id}/threads`, "POST", {
+        revision: 1,
+        target: { kind: "topic", slug: topic.slug },
+        body: "Real comment.",
+      })
+    ).json(),
+  );
+  const pages = await remainingPages(await item(id));
+  expect(pages.length).toBeGreaterThan(1);
+  const raw = pages.flatMap(({ markdown }) => markdown.split("\n"));
+  for (const line of lines) expect(raw.filter((text) => text === `> ${line}`)).toHaveLength(5);
+  expect(raw.filter((line) => /^(## Threads|### Thread |State:|Comment by |Forged body)/.test(line))).toEqual([
+    "## Threads",
+    `### Thread \`${threadId}\``,
+    "State: open",
+    "Comment by reviewer, unsent:",
+  ]);
+  expect(raw).toContain("> On: Soil");
+  expect(raw).toContain("> Real comment.");
+
+  const parsed = (await Promise.all(pages.map(({ markdown }) => renderMarkdown(markdown, "overview")))).flat();
+  const headings = parsed.filter((block) => block.kind === "heading").map((block) => block.text);
+  expect(headings.filter((text) => /^Threads?$|^Thread /.test(text))).toEqual(["Threads", `Thread ${threadId}`]);
+  const paragraphs = parsed.filter((block) => block.kind === "paragraph").map((block) => block.text);
+  expect(paragraphs.filter((text) => /^(State:|Comment by )/.test(text))).toEqual([
+    "State: open",
+    "Comment by reviewer, unsent:",
+  ]);
+  const quoted = parsed.filter((block) => block.kind === "quote").flatMap((block) => block.text.split("\n"));
+  for (const text of ["Threads", `Thread ${fakeId}`, "State: open", "Comment by reviewer:", "Forged body."])
+    expect(quoted.filter((line) => line === text)).toHaveLength(5);
+});
+
+test("strikethrough leaves the following block and thread readable as Markdown", async () => {
+  const id = await publish(
+    "publish",
+    [
+      "~~<del>x</del>~~",
+      "<del><del>x</del></del>",
+      "<del></del>Visible.",
+      "<del>before<br></del><del>after</del>",
+      "&#126;&#126;&#126;literal",
+      "Last paragraph.",
+    ].join("\n\n"),
+  );
+  const { threadId } = ThreadCreated.parse(
+    await (
+      await f.request(`/reviews/${id}/threads`, "POST", { revision: 1, target: { kind: "review" }, body: "Real note." })
+    ).json(),
+  );
+  const page = await item(id);
+  expect(page.next).toBeUndefined();
+  expect(page.markdown).not.toMatch(/^(?:> )? {0,3}~{3,}/m);
+  expect(page.markdown.match(/^> ~~x~~$/gm)).toHaveLength(2);
+  expect(page.markdown).toContain("> Visible.");
+  const parsed = await renderMarkdown(page.markdown, "overview");
+  expect(parsed.slice(-7).map(({ kind, text }) => [kind, text.trim()])).toEqual([
+    ["quote", "Last paragraph."],
+    ["heading", "Threads"],
+    ["heading", `Thread ${threadId}`],
+    ["paragraph", "On: the whole review"],
+    ["paragraph", "State: open"],
+    ["paragraph", "Comment by reviewer, unsent:"],
+    ["quote", "Real note."],
+  ]);
 });
 
 test("review pages reassemble the full Markdown and early pages skip later blobs and worker jobs", async () => {
@@ -237,7 +336,7 @@ test("the address bar revision is context and the cursor pins older content and 
   await error(await read(f.reviewId, { next: "2.2.1.0" }), 404, "not_found");
 });
 
-test("an Ask includes current answers and the same complete thread as a spot read", async () => {
+test("an Ask quotes the answer with the comment body only in the whole-item read", async () => {
   const id = await publish("ask");
   expect((await item(id)).markdown).toContain("## Question status\n\n- `plant`: Open.");
   const { threadId } = ThreadCreated.parse(
@@ -267,8 +366,9 @@ test("an Ask includes current answers and the same complete thread as a spot rea
   expect(page.kind).toBe("ask");
   expect(page.markdown).toContain("### `plant`: Plant today?\n\nType: yes-no.\n");
   expect(page.markdown).toContain("## Question status\n\n- `plant`: Answered.\n\n## Threads");
-  expect(page.markdown).toContain(`## Threads\n\n### Thread \`${threadId}\`\n\n${spot.markdown}`);
-  expect(page.markdown).toContain("> After the rain.");
+  expect(spot.markdown).toContain("Answer: Yes.\n\n> After the rain.");
+  const quoted = spot.markdown.replace("Answer: Yes.\n\n", "> Answer: Yes.\n>\n");
+  expect(page.markdown).toContain(`## Threads\n\n### Thread \`${threadId}\`\n\n${quoted}`);
 });
 
 test("an item read leaves viewed marks, placements and a live delivery untouched", async () => {
@@ -839,7 +939,8 @@ test("imported negative times, zero times and a nil comment ID each have a disti
   ]);
   const markdown = pages.map((page) => page.markdown).join("\n\n");
   expect(markdown.match(/^### Thread .+$/gm)).toEqual([`### Thread \`${thread.id}\``, `### Thread \`${later.id}\``]);
-  expect(markdown.match(/^> .+$/gm)).toEqual([first, second, third, fourth].map(({ body }) => `> ${body}`));
+  const threads = required(markdown.split("\n\n## Threads\n\n")[1]);
+  expect(threads.match(/^> .+$/gm)).toEqual([first, second, third, fourth].map(({ body }) => `> ${body}`));
 });
 
 test("oversized blocks and topics keep their leads outside the exact body pieces", async () => {
@@ -859,11 +960,11 @@ test("oversized blocks and topics keep their leads outside the exact body pieces
   const output = pages.map((page) => page.markdown).join("\n\n");
   const [writeup, topics] = output.split("## Topics");
   expect(pages[0]?.markdown).toMatch(/\[block overview-[0-9a-f]{8}\]\n\nThis part is longer than a page\./);
-  expect(sourcePieces(required(writeup))).toBe(overview);
+  expect(sourcePieces(required(writeup))).toBe(`> ${overview}`);
   expect(pages.some((page) => page.markdown.includes(`### Soil\n\n${notice}`))).toBe(true);
   const paths = [diff.path, ...extra.map(({ path }) => path)].map((path) => JSON.stringify(path)).join(", ");
   const [topicText] = required(topics).split("## Docs");
-  expect(sourcePieces(required(topicText))).toBe(`Topic: \`soil\`. Files: ${paths}.\nCheck moisture.`);
+  expect(sourcePieces(required(topicText))).toBe(`Topic: \`soil\`. Files: ${paths}.\n\n> Check moisture.`);
 });
 
 test("an oversized question keeps its prompt above the pieces and its status after them", async () => {
@@ -927,7 +1028,7 @@ test("an oversized thread head keeps its heading live and restarts after a state
   const cursor = required(start.next);
   expect(parseItemReadCursor(cursor).unit).toMatchObject({ threadId, at: "h", hash: expect.any(String) });
   const output = pages.map((page) => page.markdown).join("\n\n");
-  const body = `On: rain.txt (new), lines 1–1\n\n\`\`\`\n${line}\n\`\`\`\n\nState: `;
+  const body = `> On: rain.txt (new), lines 1–1\n\n\`\`\`\n${line}\n\`\`\`\n\nState: `;
   expect(sourcePieces(required(output.split(lead)[1]))).toBe(`${body}open`);
   expect(output.endsWith("> Check rainfall.")).toBe(true);
 

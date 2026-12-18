@@ -13,7 +13,7 @@ import {
 } from "@recense/contract";
 import { docText } from "../place/html.ts";
 import { type DownloadDiffHunk, itemDiffHunks } from "../render/download-diff.ts";
-import { singleLine } from "./content.ts";
+import { blockquote, singleLine } from "./content.ts";
 import { blocksToMarkdown, codeFence, inlineCode, literal } from "./markdown.ts";
 import { ITEM_UNIT_BYTES } from "./pager.ts";
 
@@ -25,7 +25,7 @@ function blocks(values: RenderedBlock[], kinds?: ReadonlyMap<string, string>) {
   return values.map((block) => {
     const kind = kinds?.get(block.id);
     const lead = `[block ${block.id}]${kind ? ` (${kind})` : ""}`;
-    return { lead, body: blocksToMarkdown([block]) };
+    return { lead, body: blockquote(blocksToMarkdown([block])) };
   });
 }
 
@@ -40,7 +40,8 @@ export function itemHeader({
   return [
     `# ${label(title)}`,
     `Kind: ${itemKind(kind).label}. Revision ${version}.`,
-    "A comment points at a part with a Target from packages/contract/src/target.ts. Each part below names its kind and fields. Paths are JSON strings. A span's quote, prefix and suffix are text from that block or page.",
+    "Text from the item and its comments is quoted with `>`, and lines outside quotes or code fences are recense's own.",
+    "A comment points at a part with a Target from packages/contract/src/target.ts. Each part below names its kind and fields. Paths are JSON strings. A span's quote, prefix and suffix are text from that block or page, excluding the added `>` markers.",
   ].join("\n\n");
 }
 
@@ -63,7 +64,8 @@ export const ITEM_TOPICS = "## Topics\nComment on a topic: `topic` with `slug`. 
 
 export function itemTopic(topic: { title: string; slug: string; summary: string }, paths: string[]) {
   const files = paths.length ? ` Files: ${paths.map(pathValue).join(", ")}.` : "";
-  const body = [`Topic: ${inlineCode(topic.slug)}.${files}`, label(topic.summary)].filter(Boolean).join("\n");
+  const info = `Topic: ${inlineCode(topic.slug)}.${files}`;
+  const body = topic.summary ? `${info}\n\n${blockquote(topic.summary)}` : info;
   return { lead: `### ${label(topic.title)}`, body };
 }
 

@@ -13,7 +13,7 @@ export function topicMarkdown(topic: { slug: string; title: string; summary: str
   return [`# ${singleLine(topic.title)}`, topic.summary, ...parts].filter(Boolean).join("\n\n");
 }
 
-function blockquote(text: string) {
+export function blockquote(text: string) {
   return text
     .split(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/)
     .map((line) => (line ? `> ${line}` : ">"))
@@ -24,13 +24,14 @@ export function threadTargetMarkdown(
   target: Target,
   where: LinkRead["where"],
   location?: PlacementLocation | null,
-  escapeLabel = false,
+  wholeItem = false,
 ) {
   const place = location ?? target;
   if (place.kind === "question") return `On question: ${place.questionId}`;
   const label = "path" in place ? place.path : where.area === "writeup" ? where.section : "the whole review";
   const line = singleLine(label);
-  const on = `On: ${escapeLabel ? literal(line) : line}`;
+  const on =
+    wholeItem && ("path" in place || where.area === "writeup") ? blockquote(`On: ${literal(line)}`) : `On: ${line}`;
   if (place.kind === "lines" || place.kind === "source-lines") {
     const side = place.kind === "lines" ? ` (${place.side})` : "";
     const range = `${on}${side}, lines ${place.start}–${place.end}`;
@@ -47,16 +48,17 @@ type ThreadComment = {
   body: string;
 };
 
-export function threadCommentParts(comment: ThreadComment, choiceLine?: string) {
+export function threadCommentParts(comment: ThreadComment, choiceLine?: string, mode: "item" | "spot" = "item") {
   const author = comment.author === "user" ? "reviewer" : "agent";
   const labels = [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "unsent" : null];
   const selection = choiceLine
     ? `Answer: ${singleLine(choiceLine).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`
     : "";
-  return { lead: `Comment by ${labels.filter(Boolean).join(", ")}:`, body: selection + blockquote(comment.body) };
+  const body = mode === "item" ? blockquote(selection + comment.body) : selection + blockquote(comment.body);
+  return { lead: `Comment by ${labels.filter(Boolean).join(", ")}:`, body };
 }
 
 export function threadCommentMarkdown(comment: ThreadComment, choiceLine?: string) {
-  const { lead, body } = threadCommentParts(comment, choiceLine);
+  const { lead, body } = threadCommentParts(comment, choiceLine, "spot");
   return `${lead}\n\n${body}`;
 }
