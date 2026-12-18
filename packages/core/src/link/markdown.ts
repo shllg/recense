@@ -2,9 +2,6 @@ import type { RenderedBlock } from "@recense/contract";
 import { fromHtml } from "hast-util-from-html";
 import type { HtmlElement, HtmlNode } from "../render/blocks.ts";
 
-export const CODE_INDENT = "    ";
-const longRun = "`".repeat(256);
-
 function backticks(value: string, minimum: number) {
   let length = minimum;
   for (const match of value.matchAll(/`+/g)) length = Math.max(length, match[0].length + 1);
@@ -18,8 +15,6 @@ export function inlineCode(value: string) {
 }
 
 export function codeFence(code: string, language = "") {
-  // A delimiter longer than the content's longest run can exhaust a page.
-  if (code.includes(longRun)) return CODE_INDENT + code.replace(/\r\n|[\r\n\u2028\u2029]/g, `$&${CODE_INDENT}`);
   const fence = backticks(code, 3);
   return `${fence}${language}\n${code}${code.endsWith("\n") ? "" : "\n"}${fence}`;
 }
@@ -172,8 +167,7 @@ export function blocksToMarkdown(blocks: RenderedBlock[]): string {
       if (block.source !== undefined && (block.kind === "diagram" || block.kind === "chart"))
         return codeFence(block.source, block.kind === "diagram" ? "mermaid" : "chart");
       try {
-        const markdown = render(fromHtml(block.html, { fragment: true }), 0, block);
-        return markdown.startsWith(CODE_INDENT) ? markdown : markdown.trim();
+        return render(fromHtml(block.html, { fragment: true }), 0, block).trim();
       } catch (error) {
         // The HTML fragment parser can exhaust its stack before the bounded writer runs.
         if (!(error instanceof RangeError)) throw error;

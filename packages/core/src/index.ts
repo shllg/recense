@@ -24,7 +24,7 @@ export { HTML_PART_TAGS, htmlPartHashes, htmlPartTexts } from "./html-parts.ts";
 export { threadCommentMarkdown, threadTargetMarkdown, topicMarkdown } from "./link/content.ts";
 export * from "./link/item.ts";
 export { blocksToMarkdown } from "./link/markdown.ts";
-export { ItemPager } from "./link/pager.ts";
+export { ItemPager, itemUnits } from "./link/pager.ts";
 export {
   type BlockSource,
   baseDocPath,

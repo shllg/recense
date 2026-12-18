@@ -15,6 +15,7 @@ import {
   itemMarkdownDoc,
   itemQuestions,
   itemSourceDoc,
+  itemUnits,
   itemWriteup,
   type LinkContent,
   linkedPassage,
@@ -35,13 +36,13 @@ export type LinkWork =
   | { kind: "link-read"; link: ReviewLink; latest: number; original: LinkSource; newest?: LinkSource }
   | { kind: "thread-section"; bytes: ArrayBuffer; blockId: string; seq: number };
 export type LinkResult =
-  | { kind: "item-markdown"; markdown: string }
+  | { kind: "item-markdown"; units: string[] }
   | { kind: "link-read"; content?: LinkContent }
   | { kind: "thread-section"; label?: string };
 
 const decode = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
 
-function itemMarkdown(work: ItemWork): string {
+function itemMarkdown(work: ItemWork): string[] {
   switch (work.kind) {
     case "item-writeup":
       return itemWriteup(RenderedWriteup.parse(JSON.parse(decode(work.bytes))), work.seq);
@@ -132,7 +133,7 @@ export function executeLinkWork(work: LinkWork): LinkResult {
     );
     return { kind: work.kind, label: section?.label };
   }
-  if (work.kind !== "link-read") return { kind: "item-markdown", markdown: itemMarkdown(work) };
+  if (work.kind !== "link-read") return { kind: "item-markdown", units: itemMarkdown(work).flatMap(itemUnits) };
   const content = resolveSpot(work);
   return { kind: work.kind, content: content && limitMarkdown(content) };
 }

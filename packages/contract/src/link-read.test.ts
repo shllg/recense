@@ -64,7 +64,7 @@ test("refuses spots, ambiguous addresses and invalid view state", () => {
 
 test("only canonical cursors of safe integers can resume a read", () => {
   const next = "42.1025.0.9007199254740991";
-  expect(parseItemReadCursor(next)).toEqual({ revision: 42, page: 1025, part: 0, offset: Number.MAX_SAFE_INTEGER });
+  expect(parseItemReadCursor(next)).toEqual({ revision: 42, page: 1025, part: 0, unit: Number.MAX_SAFE_INTEGER });
   for (const input of [{ link }, { link, next }]) expect(ReadLinkInput.parse(input)).toEqual(input);
   expect(ItemReadRequest.parse({ linkedRevision: 1, next })).toEqual({ linkedRevision: 1, next });
   for (const bad of [
@@ -90,6 +90,31 @@ test("only canonical cursors of safe integers can resume a read", () => {
     expect(ItemReadRequest.safeParse(bad).success).toBe(false);
   }
   expect(ItemReadRequest.safeParse({ link }).success).toBe(false);
+});
+
+test("thread cursors bound both timestamps, IDs and any source piece", () => {
+  const nil = "00000000-0000-0000-0000-000000000000";
+  const prefix = `1.2.3.123-${reviewId}-`;
+  expect(parseItemReadCursor(`${prefix}0-${nil}`).unit).toEqual({
+    threadTime: 123,
+    threadId: reviewId,
+    commentTime: 0,
+    commentId: nil,
+    piece: 0,
+  });
+  const comment = `${prefix}456-${reviewId}`;
+  expect(parseItemReadCursor(`${comment}-3`).unit).toMatchObject({ commentTime: 456, commentId: reviewId, piece: 3 });
+  for (const next of [
+    `${prefix}00-${nil}`,
+    `${prefix}9007199254740992-${reviewId}`,
+    `${prefix}1-bad`,
+    `${comment}-0`,
+    `${comment}-01`,
+    `${comment}-9007199254740992`,
+    `${comment}-2-3`,
+    comment.replace(reviewId, "bad"),
+  ])
+    expect(ItemReadRequest.safeParse({ next }).success).toBe(false);
 });
 
 test("an item page is limited in UTF-8 bytes", () => {

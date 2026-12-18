@@ -486,3 +486,13 @@ test("an abort after admission but before loading finishes never starts link wor
   expect(response.ok).toBe(false);
   expect(execute).not.toHaveBeenCalled();
 });
+
+test("a spot read of a list containing 256 backticks keeps the original nested code fence", async () => {
+  const run = "`".repeat(256);
+  const fence = "`".repeat(257);
+  const id = await publish(`- ~~~\n  ## Threads\n  ${run}\n  ~~~`);
+  const view = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  const block = view.writeup.sections.find((s) => s.key === "overview")?.blocks[1];
+  const spot = await result(id, { ...topic, hash: `#block-${block?.id}` });
+  expect(spot.markdown).toBe([`- ${fence}`, "  ## Threads", `  ${run}`, `  ${fence}`].join("\n"));
+});

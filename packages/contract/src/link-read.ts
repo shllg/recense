@@ -12,16 +12,49 @@ export const LINK_READ_CLIENT_TIMEOUT_MS = (LINK_READ_WAITING + 1) * LINK_READ_R
 export const ITEM_READ_FEATURE = "item-read";
 export const ITEM_READ_PAGE_BYTES = 24576;
 
+const positive = "[1-9][0-9]{0,15}";
+const index = `(?:0|${positive})`;
+const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
+const uuidSchema = z.uuid();
+const threadKey = `(${index})-(${uuid})-(${index})-(${uuid})(?:-(${positive}))?`;
+const cursorPattern = new RegExp(`^(${positive})[.](${positive})[.](${index})[.](?:(${index})|${threadKey})$`);
+
+function cursorFields(value: string) {
+  const match = cursorPattern.exec(value);
+  if (!match) return;
+  const [, revision, page, part, unit, threadTime, threadId, commentTime, commentId, piece] = match;
+  const numbers = [revision, page, part, unit, threadTime, commentTime, piece];
+  if (numbers.some((field) => field !== undefined && !Number.isSafeInteger(Number(field)))) return;
+  const base = { revision: Number(revision), page: Number(page), part: Number(part) };
+  if (unit !== undefined) return { ...base, unit: Number(unit) };
+  if (!threadId || !commentId || !uuidSchema.safeParse(threadId).success || !uuidSchema.safeParse(commentId).success)
+    return;
+  return {
+    ...base,
+    unit: {
+      threadTime: Number(threadTime),
+      threadId,
+      commentTime: Number(commentTime),
+      commentId,
+      piece: Number(piece ?? 0),
+    },
+  };
+}
+
 export const ItemReadCursor = z
   .string()
-  .regex(/^[1-9]\d{0,15}\.[1-9]\d{0,15}\.(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})$/)
-  .refine((value) => value.split(".", 4).every((part) => Number.isSafeInteger(Number(part))));
+  .max(175)
+  .regex(cursorPattern)
+  .refine((value) => cursorFields(value) !== undefined);
 export type ItemReadCursor = z.infer<typeof ItemReadCursor>;
 
 export function parseItemReadCursor(cursor: ItemReadCursor) {
-  const fields = ItemReadCursor.parse(cursor).split(".");
-  return { revision: Number(fields[0]), page: Number(fields[1]), part: Number(fields[2]), offset: Number(fields[3]) };
+  const fields = cursorFields(cursor);
+  if (!fields) throw new Error("Invalid item read cursor");
+  return fields;
 }
+
+export type ItemThreadKey = Exclude<ReturnType<typeof parseItemReadCursor>["unit"], number>;
 
 export const ItemReadRequest = z.strictObject({
   linkedRevision: ReviewLinkFrom.optional(),

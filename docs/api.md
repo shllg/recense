@@ -64,8 +64,6 @@ comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 
 Clipping stops at a code point boundary and sets `truncated: true`.
 Thread Markdown starts with `On question: <questionId>` for a question thread and `On: <label>`
 for other targets. Any blockquoted target text or target lines in a code block follow, then `State: <state>`.
-For code containing 256 or more consecutive backticks, the reader indents every line by four
-spaces and omits the fence and language label.
 Each comment starts with
 `Comment by <reviewer|agent>[, <outcome>][, unsent]:`. When a question answer has a choice summary,
 the next paragraph is `Answer: <summary>`, with the summary escaped as Markdown text. The blockquoted
@@ -109,43 +107,56 @@ A spot link rejects `next`.
 The strict `ItemReadRequest` takes two optional fields. The link's `rev` becomes `linkedRevision`
 for context. Without `next`, reading starts at page 1 of the newest revision. While a result has
 `next`, repeat the same link with that opaque cursor string. It pins the revision and resumes at
-the first unread byte. The last page omits `next`.
+the next complete unit. The last page omits `next`.
 
 The strict `ItemRead` result holds `reviewId`, `title`, `kind` (`review`, `publish` or `ask`),
 `spot: "item"`, the optional `linkedRevision`, `latestRevision`, `revision`, the positive page
 counter `page`, `markdown` and the optional `next`. The title and latest revision are current.
 A `note` identifies a newer revision when reading an older one.
 
-Read each page on its own. Each holds at most 24,576 UTF-8 bytes of Markdown and breaks
-between lines, splitting a longer line only at a code point boundary. A page that ends inside a
-code fence closes it. The next page reopens it with the same indentation, backticks and info
-string, so concatenating pages would duplicate fence lines.
-For code containing 256 or more consecutive backticks, the reader indents every line by four
-spaces and omits the fence and language label.
+Read each page on its own. It holds at most 24,576 UTF-8 bytes of Markdown. The reader packs
+complete units in order, separated by a blank line. A fence, list, quote or table stays within
+its unit. Each listing groups as many consecutive lines as fit in a complete code fence. A diff
+hunk that continues in another chunk repeats its `@@` header marked as continued.
 
-Page 1 starts with the title, kind and revision. The nonempty sections follow in order.
-Writeup and Markdown docs identify each block. Writeup markers include the kind of each
-`checked` or `needsYou` item, such as `(ran)` or `(decide)`. Topics list their files. HTML docs give
-passage text, which can include hidden text. Source docs show line numbers. Each diff file gives
-the exact path in a `Path:` line and the previous path in `Old path:` for a rename. Hunks show
-old and new numbers. Added and deleted files list every line up to the hunk limit, and a changed
-file whose edit exceeds 4,096 lines or whose hunks exceed 100,000 lines reads “The diff is too
-long to show.” A flagged file lists its retained text side, if any, and explains why the other
-side is hidden.
+A unit larger than 24,574 bytes, even a single listing line, becomes the notice “This part is
+longer than a page. Its Markdown source follows in pieces.” Each following unit fences up to
+6,144 UTF-8 bytes of that unit's original Markdown, breaking at the last available newline or
+between code points on a longer line. Remove the enclosing fences and their single framing
+newlines to recover the exact pieces.
 
-Each section describes its comment targets. Both `source-lines` and `lines` require `path`,
-`start`, `end`, `lines` (the exact text of the inclusive range), `before` and `after` (up to three
-lines immediately before and after the range, with empty arrays allowed). Diff `lines` targets
-also require `side` (`old` or `new`). Questions include question and option IDs. A separate
-question status section lists each ID as open or answered just before the threads. Threads
-appear in creation order with the same targets, state, comments and notes as thread reads.
-Question status and threads are live and can change between pages.
+Page 1 starts with the title, kind and revision. Section headings give comment guidance.
+Writeup sections and docs have heading units, followed by one unit per Markdown block or
+listing chunk. Writeup markers include the kind of each `checked` or `needsYou` item, such as
+`(ran)` or `(decide)`. Each topic lists its files. HTML docs give passage text, which can include
+hidden text. Source docs show line numbers. Target paths are JSON strings, including topic
+file lists and question set paths. U+2028 and U+2029 appear as `\u2028` and `\u2029`.
+Docs and diff files give the exact path in `Path:` and renames also give `Old path:`.
+Diff hunks show old and new numbers. Added and deleted files list every line up to the hunk
+limit, and a changed file whose edit exceeds 4,096 lines or whose hunks exceed 100,000 lines
+reads “The diff is too long to show.” A flagged file lists its retained text side, if any, and
+explains why the other side is hidden.
+
+Both `source-lines` and `lines` require `path`, `start`, `end`, `lines` (the exact text of the
+inclusive range), `before` and `after` (up to three lines immediately before and after the
+range, with empty arrays allowed). Diff `lines` targets also require `side` (`old` or `new`).
+Questions include question and option IDs, with separate introduction and context blocks.
+Live question status follows, one unit per question. Threads come last. Each thread has a head
+with the target and state, one unit per comment and an optional note. Whole-item reads order
+both threads and comments by creation time in milliseconds, breaking ties by ID.
+
+The cursor has the form `<revision>.<page>.<part>.<unit>`. Parts and units start at zero.
+For pinned content the unit is an index within the part. For live question status it is the
+question position in the pinned set. For the threads part it is
+`<thread-created-ms>-<thread-id>-<comment-created-ms>-<comment-id>`. A thread head uses zero
+and the nil UUID for the comment, and a trailing note uses the maximum safe integer and the
+all-ones UUID. Only continuations within oversized thread units append `-<piece>`.
+If a draft or thread disappears, reading resumes at the first key at or after the cursor.
 
 A missing or foreign review returns `404 unknown_review` and a binned review returns
 `409 review_in_bin`. A malformed cursor returns `400 invalid_request`. A future `linkedRevision`,
-a missing or future cursor revision, a part past the end, a header on a later page or an offset
-outside the part's UTF-8 code point boundaries returns `404 not_found`. If a thread has shortened
-past the offset, reading continues with the next part.
+a missing or future cursor revision, a part or unit index past the end, a unit of the wrong type
+for its part or a header on a later page returns `404 not_found`.
 
 Whole-item and spot reads share the per-owner queue (`429 rate_limited` when full) and the
 35,000 ms client timeout. All work for one page shares one 10,000 ms run budget. Exceeding it

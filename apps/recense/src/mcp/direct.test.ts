@@ -131,14 +131,13 @@ test("read_link and the CLI return identical pages for the same item link and cu
   const first = await compare();
   expect(first.next).toEqual(expect.any(String));
   let page = first;
-  let markdown = first.markdown;
+  expect(first.markdown).toContain("This part is longer than a page.");
   while (page.next) {
     const next = await compare(page.next);
     expect(next.page).toBe(page.page + 1);
-    markdown += next.markdown;
     page = next;
   }
-  expect(markdown.endsWith(text)).toBe(true);
+  expect(page.markdown).toContain("water done");
   expect(
     (
       await client.callTool({

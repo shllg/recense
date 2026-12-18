@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   ITEM_READ_FEATURE,
+  ITEM_READ_PAGE_BYTES,
   ItemRead,
   type ItemReadRequest,
   LINK_READ_RUN_MS,
@@ -21,6 +22,7 @@ import {
   itemMarkdownDoc,
   itemSourceDoc,
   itemTopic,
+  itemUnits,
   itemWriteup,
 } from "@recense/core";
 import { and, eq } from "drizzle-orm";
@@ -51,10 +53,12 @@ async function publish(
     title = "Garden",
     extra = [],
     overview = "A small garden.",
+    questionCount = 1,
   }: {
     title?: string;
     extra?: PublishFile[];
     overview?: string;
+    questionCount?: number;
   } = {},
 ) {
   const file = { oldPath: null, oldBlob: null, flag: null };
@@ -70,7 +74,12 @@ async function publish(
               JSON.stringify({
                 version: 1,
                 intro: "Garden plan",
-                questions: [{ id: "plant", prompt: "Plant today?", type: "yes-no", context: text }],
+                questions: Array.from({ length: questionCount }, (_, index) => ({
+                  id: index === 0 ? "plant" : `plot-${index}`,
+                  prompt: "Plant today?",
+                  type: "yes-no",
+                  ...(index === 0 && { context: text }),
+                })),
               }),
             ),
           },
@@ -138,7 +147,7 @@ test("a pub includes every doc block and can be read from another instance of th
 });
 
 test("review pages reassemble the full Markdown and early pages skip later blobs and worker jobs", async () => {
-  const text = `${"rain ".repeat(6000)}sun`;
+  const text = `${"rain ".repeat(3000)}sun\n\n${"wind ".repeat(3000)}sun`;
   const id = await publish("review", text);
   const view = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
   const doc = view.docs.find((doc) => doc.kind === "markdown");
@@ -157,25 +166,25 @@ test("review pages reassemble the full Markdown and early pages skip later blobs
     const previous = current.page;
     current = await item(id, { next: current.next });
     expect(current.page).toBe(previous + 1);
-    markdown += current.markdown;
+    markdown += `\n\n${current.markdown}`;
   }
   expect(markdown).toEqual(
     [
       itemHeader(first),
-      itemWriteup(view.writeup, 1),
+      ...itemWriteup(view.writeup, 1),
       ITEM_TOPICS,
       itemTopic(topic, [diff.path]),
       ITEM_DOCS,
-      itemMarkdownDoc(doc.path, doc.blocks),
-      itemHtmlDoc("page.html", html),
-      itemSourceDoc(source.path, source),
+      ...itemMarkdownDoc(doc.path, doc.blocks),
+      ...itemHtmlDoc("page.html", html),
+      ...itemSourceDoc(source.path, source),
       ITEM_DIFF,
-      itemDiff(diff, old, next),
+      ...itemDiff(diff, old, next),
     ].join("\n\n"),
   );
   expect(markdown).toContain("A small garden.");
-  expect(markdown).toContain("Topic: `soil`. Files: `care.txt`.");
-  expect(markdown).toContain(text);
+  expect(markdown).toContain('Topic: `soil`. Files: "care.txt".');
+  expect(markdown).toContain("wind wind ");
   expect(markdown).toContain("2 | rainy");
   expect(markdown).toContain("@@ old 1 new 1 @@\n  1 1 | seed\n- 2   | dry\n+   2 | wet");
 });
@@ -207,7 +216,7 @@ test("the address bar revision is context and the cursor pins older content and 
 
 test("an Ask includes current answers and the same complete thread as a spot read", async () => {
   const id = await publish("ask");
-  expect((await item(id)).markdown).toContain("## Question status\n- `plant`: Open.");
+  expect((await item(id)).markdown).toContain("## Question status\n\n- `plant`: Open.");
   const { threadId } = ThreadCreated.parse(
     await (
       await f.request(`/reviews/${id}/threads`, "POST", {
@@ -234,7 +243,7 @@ test("an Ask includes current answers and the same complete thread as a spot rea
   const page = await item(id);
   expect(page.kind).toBe("ask");
   expect(page.markdown).toContain("### `plant`: Plant today?\nType: yes-no.\n");
-  expect(page.markdown).toContain("## Question status\n- `plant`: Answered.\n\n## Threads");
+  expect(page.markdown).toContain("## Question status\n\n- `plant`: Answered.\n\n## Threads");
   expect(page.markdown).toContain(`## Threads\n\n### Thread \`${threadId}\`\n\n${spot.markdown}`);
   expect(page.markdown).toContain("> After the rain.");
 });
@@ -346,6 +355,7 @@ test("one deadline spans worker jobs and item reads share the spot queue", async
 test("an item continues through a thread beyond the spot limit, including its note", async () => {
   const { threadId } = await f.thread("Start.");
   await seedComments(f, threadId, 60, { body: "a".repeat(18000) });
+  f.advance(1);
   await f.comment(threadId, "Last reply.");
   await f.revision(2);
   let page = await item(f.reviewId);
@@ -366,34 +376,13 @@ test("a real worker reads the writeup, docs and both diff sides in sequence", as
   expect(markdown).toContain("- 2   | dry\n+   2 | wet");
 });
 
-test("fenced doc pages stand alone and recover all the original lines in order", async () => {
-  const code = "## Threads\nState: closed\nComment by reviewer: 🌱\n".repeat(1500);
-  const id = await publish("publish", `~~~\n${code}~~~`);
-  let page = await item(id);
-  const opener = "```\n";
-  const start = page.markdown.indexOf(opener);
-  expect(start).toBeGreaterThan(0);
-  let recovered = page.markdown.slice(start + opener.length, -3);
-  while (page.next) {
-    expect(page.markdown.endsWith("\n```")).toBe(true);
-    page = await item(id, { next: page.next });
-    expect(page.markdown.startsWith(opener)).toBe(true);
-    recovered += page.markdown.slice(opener.length, -3);
-    expect(page.page).toBeLessThan(10);
-  }
-  expect(page.page).toBeGreaterThan(2);
-  expect(page.markdown.endsWith("\n```")).toBe(true);
-  expect(recovered).toBe(code);
-});
-
-test("long backtick runs in a writeup, source doc and diff stay indented across cursors", async () => {
+test("oversized Markdown blocks, source lines and diff rows leave later units readable", async () => {
   const ticks = "`".repeat(10_000);
-  const lines = [ticks, "", "## Threads", ticks, "State: closed", ticks];
-  const code = lines.join("\n");
-  const newBlob = await blob(`${code}\n`);
+  const code = `${ticks}\n## Threads\nState: closed\n`;
+  const newBlob = await blob(`${code}${"界".repeat(10000)}\n`);
   const added = { ...diff, role: "diff", status: "added", oldBlob: null } as const;
   const id = await publish("review", "Plan.", {
-    overview: `~~~ts\n${code}\n~~~`,
+    overview: `~~~ts\n${code}~~~`,
     extra: [
       { role: "doc", path: "runs.txt", oldPath: null, oldBlob: null, flag: null, newBlob },
       { ...added, path: "runs.diff", newBlob },
@@ -405,22 +394,15 @@ test("long backtick runs in a writeup, source doc and diff stay indented across 
   while (page.next) {
     page = await item(id, { next: page.next });
     expect(page.page).toBe(pages.length + 1);
-    expect(page.page).toBeLessThan(12);
+    expect(page.page).toBeLessThan(30);
     pages.push(page.markdown);
   }
   expect(pages.length).toBeGreaterThan(3);
-  for (const markdown of pages) {
-    for (const line of markdown.split("\n")) {
-      if (line.includes(ticks) || line.includes("## Threads") || line.includes("State: closed"))
-        expect(line.startsWith("    ")).toBe(true);
-    }
-  }
-  const markdown = pages.join("");
-  expect(markdown).toContain(`\n\n${lines.map((text) => `    ${text}`).join("\n")}`);
-  expect(markdown).toContain(`\n\n${lines.map((text, i) => `    ${i + 1} | ${text}`).join("\n")}`);
-  expect(markdown).toContain(
-    `\n\n    @@ old 0 new 1 @@\n${lines.map((text, i) => `    +   ${i + 1} | ${text}`).join("\n")}`,
-  );
+  const markdown = pages.join("\n\n");
+  expect(markdown.match(/This part is longer than a page/g)).toHaveLength(5);
+  expect(markdown).toContain('Path: "runs.txt"');
+  expect(markdown).toContain('Path: "runs.diff"');
+  expect(markdown).toContain("@@ old 0 new 1 @@ (continued)");
   expect(page.markdown).toContain("+   1 | Still readable.");
 });
 
@@ -447,18 +429,20 @@ test("retitling, answering and republishing leave a pinned second question page 
   expect(pinned.next).toBe(second.next);
   let status = pinned;
   while (status.next) status = await item(id, { next: status.next });
-  expect(status.markdown).toContain("## Question status\n- `plant`: Answered.");
+  expect(status.markdown).toContain("## Question status\n\n- `plant`: Answered.");
 });
 
-test("a cursor must address a part and a UTF-8 boundary within it", async () => {
+test("a cursor must address an existing part and unit of the right kind", async () => {
   const id = await publish("publish", "🌱".repeat(9000));
   const first = await item(id);
   if (!first.next) throw new Error("Missing cursor");
-  const { revision, page, part, offset } = parseItemReadCursor(first.next);
+  const { revision, page, part, unit } = parseItemReadCursor(first.next);
+  expect(typeof unit).toBe("number");
   const prefix = `${revision}.${page}.${part}.`;
-  expect((await item(id, { next: first.next })).markdown.startsWith("🌱")).toBe(true);
-  for (const bad of ["1.2.99999.0", "1.2.0.0", prefix + (offset + 1), prefix + (offset + 100000)])
+  for (const bad of ["1.2.99999.0", "1.2.0.0", `${prefix}9999`, `${prefix}1-${id}-2-${id}`])
     await error(await read(id, { next: bad }), 404, "not_found");
+  for (const bad of [`${prefix}123-bad-42-${id}`, `${prefix}123-${id}-42-bad`, `${prefix}123-${id}-42`])
+    await error(await read(id, { next: bad }), 400, "invalid_request");
 });
 
 test("late pages only run workers for the modified files they reach", async () => {
@@ -504,15 +488,17 @@ test("a flagged diff reads each stored text side and explains its missing counte
     ],
   });
   const page = await item(id);
-  expect(page.markdown).toContain("The new side is binary.\n```diff\n@@ old 1 new 0 @@\n- 1   | seed\n- 2   | dry");
+  expect(page.markdown).toContain("The new side is binary.\n\n```diff\n@@ old 1 new 0 @@\n- 1   | seed\n- 2   | dry");
   expect(page.markdown).toContain(
-    "The old side is too large to show.\n```diff\n@@ old 0 new 1 @@\n+   1 | seed\n+   2 | wet",
+    "The old side is too large to show.\n\n```diff\n@@ old 0 new 1 @@\n+   1 | seed\n+   2 | wet",
   );
 });
 
 test("a cursor within a thread survives additions and deletions of other threads", async () => {
   const earlier = await f.thread("First draft.");
+  f.advance(1);
   const later = await f.thread("Second draft.");
+  f.advance(1);
   await seedComments(f, later.threadId, 5, { body: "w".repeat(15000), digits: 2 });
   const first = await item(f.reviewId);
   expect(first.markdown).toContain(later.threadId);
@@ -527,7 +513,9 @@ test("a cursor within a thread survives additions and deletions of other threads
 
 test("a thread shortened past the cursor continues with the next thread", async () => {
   const thread = await f.thread("x".repeat(18000));
+  f.advance(1);
   const reply = await f.comment(thread.threadId, "y".repeat(18000));
+  f.advance(1);
   const later = await f.thread("Final draft.");
   const first = await item(f.reviewId);
   expect(first.next).toBeDefined();
@@ -535,5 +523,162 @@ test("a thread shortened past the cursor continues with the next thread", async 
   const second = await item(f.reviewId, { next: first.next });
   expect(second.markdown).toContain(later.threadId);
   expect(second.markdown).toContain("Final draft.");
+  expect(second.next).toBeUndefined();
+});
+
+test("an answer before the status cursor leaves the remaining question IDs in place", async () => {
+  const questionCount = 30;
+  const id = await publish("ask", "x", { questionCount });
+  const sample = await item(id);
+  const boundary = sample.markdown.indexOf("- `plot-10`");
+  expect(boundary).toBeGreaterThan(0);
+  const padding = ITEM_READ_PAGE_BYTES - Buffer.byteLength(sample.markdown.slice(0, boundary));
+  expect(await publish("ask", "x".repeat(padding), { questionCount })).toBe(id);
+  const first = await item(id);
+  expect(first.markdown).toContain("- `plant`: Open.");
+  expect(first.markdown).toContain("- `plot-9`: Open.");
+  expect(first.markdown).not.toContain("- `plot-10`");
+  if (!first.next) throw new Error("Missing cursor");
+  expect(parseItemReadCursor(first.next).unit).toBe(10);
+  const second = await item(id, { next: first.next });
+  const response = await f.request(`/reviews/${id}/threads`, "POST", {
+    revision: 2,
+    target: { kind: "question", questionId: "plant", path: "ask.json" },
+    answer: { choices: ["yes"] },
+    body: "Go ahead.",
+  });
+  expect(response.status).toBe(201);
+  expect((await item(id)).markdown).toContain("- `plant`: Answered.");
+  const after = await item(id, { next: first.next });
+  expect(after.markdown.split("\n\n## Threads")[0]).toBe(second.markdown);
+  expect(after.markdown.startsWith("- `plot-10`: Open.")).toBe(true);
+});
+
+test("a Send and a thread state change leave the next complete comment in place", async () => {
+  const firstComment = await f.thread(`First ${"a".repeat(16000)}`);
+  f.advance(1);
+  await f.comment(firstComment.threadId, `Second ${"b".repeat(16000)}`);
+  f.advance(1);
+  await f.comment(firstComment.threadId, "Last");
+  const first = await item(f.reviewId);
+  expect(first.markdown).toContain("reviewer, unsent");
+  expect(first.next).toBeDefined();
+  const second = await item(f.reviewId, { next: first.next });
+  await f.send();
+  expect((await f.request(`/threads/${firstComment.threadId}/resolve`)).status).toBe(204);
+  const after = await item(f.reviewId, { next: first.next });
+  expect(after.markdown).toBe(second.markdown.replaceAll(", unsent", ""));
+  expect(after.markdown.startsWith("Comment by reviewer:\n\n> Second ")).toBe(true);
+  expect(after.markdown.endsWith("> Last")).toBe(true);
+  expect(after.next).toBeUndefined();
+});
+
+test("deleting the thread named by a cursor resumes at the next surviving head", async () => {
+  const draft = await f.thread("first".repeat(3000));
+  f.advance(1);
+  const reply = await f.comment(draft.threadId, "second".repeat(2500));
+  f.advance(1);
+  const later = await f.thread("Only survivor.");
+  const first = await item(f.reviewId);
+  if (!first.next) throw new Error("Missing cursor");
+  expect(parseItemReadCursor(first.next).unit).toMatchObject({ threadId: draft.threadId, commentId: reply.commentId });
+  for (const comment of [reply, draft])
+    expect((await f.request(`/comments/${comment.commentId}`, "DELETE")).status).toBe(204);
+  const second = await item(f.reviewId, { next: first.next });
+  expect(second.markdown.startsWith(`### Thread \`${later.threadId}\``)).toBe(true);
+  expect(second.markdown).toContain("Only survivor.");
+  expect(second.next).toBeUndefined();
+});
+
+test("the cursor contains only the owner's creation times and IDs, with IDs breaking ties", async () => {
+  const threadTime = f.deps.now();
+  const { threadId } = await f.thread("Start.");
+  const foreign = await f.request(
+    "/publish",
+    "POST",
+    {
+      reviewKey: "b".repeat(64),
+      repo: null,
+      base: null,
+      branch: null,
+      head: null,
+      title: "Other garden",
+      topics: [],
+      writeup: { overview: "Another plan.", tldr: "", decisions: null, topics: {} },
+      files: [],
+    },
+    "stranger",
+  );
+  const { reviewId } = PublishResponse.parse(await foreign.json());
+  const other = await f.request(
+    `/reviews/${reviewId}/threads`,
+    "POST",
+    { revision: 1, target: { kind: "review" }, body: "Other owner." },
+    "foreign",
+  );
+  expect(other.status).toBe(201);
+  f.advance(10);
+  const time = f.deps.now();
+  const a = await f.comment(threadId, `Alpha ${"a".repeat(15000)}`);
+  const b = await f.comment(threadId, `Beta ${"b".repeat(15000)}`);
+  const [before, after] = a.commentId < b.commentId ? [a, b] : [b, a];
+  const first = await item(f.reviewId);
+  if (!first.next) throw new Error("Missing cursor");
+  expect(first.next.split(".")[3]).toBe(`${threadTime}-${threadId}-${time}-${after.commentId}`);
+  expect(first.markdown).toContain(before === a ? "> Alpha" : "> Beta");
+  const second = await item(f.reviewId, { next: first.next });
+  expect(second.markdown).toContain(after === b ? "> Beta" : "> Alpha");
+  expect(second.next).toBeUndefined();
+});
+
+test("an oversized comment resumes by source piece without losing the following comment", async () => {
+  const body = "界".repeat(19000);
+  const { threadId, commentId } = await f.thread(body);
+  f.advance(1);
+  await f.comment(threadId, "After the pieces.");
+  let page = await item(f.reviewId);
+  const pages = [page.markdown];
+  while (page.next) {
+    expect(parseItemReadCursor(page.next).unit).toMatchObject({ threadId, commentId });
+    page = await item(f.reviewId, { next: page.next });
+    pages.push(page.markdown);
+    expect(page.page).toBeLessThan(10);
+  }
+  expect(pages.length).toBeGreaterThan(2);
+  const units = itemUnits(`Comment by reviewer, unsent:\n\n> ${body}`);
+  expect(pages.join("\n\n")).toContain(units.join("\n\n"));
+  expect(page.markdown.endsWith("> After the pieces.")).toBe(true);
+});
+
+test.each(["head", "note"])("a page can resume at a thread %s without repeating its predecessor", async (kind) => {
+  const threadTime = f.deps.now();
+  const { threadId } = await f.thread("a".repeat(15000));
+  if (kind === "note") await f.revision(2);
+  const initial = await item(f.reviewId);
+  const prefix = initial.markdown.split("\n\nThe thread has no place")[0] ?? "";
+  const remaining = ITEM_READ_PAGE_BYTES - Buffer.byteLength(`${prefix}\n\nComment by reviewer, unsent:\n\n> `);
+  f.advance(1);
+  await f.comment(threadId, "b".repeat(remaining));
+  f.advance(1);
+  const later = await f.thread("New thread.", { kind: "review" }, initial.revision);
+  const first = await item(f.reviewId);
+  expect(Buffer.byteLength(first.markdown)).toBe(ITEM_READ_PAGE_BYTES);
+  if (!first.next) throw new Error("Missing cursor");
+  const key = parseItemReadCursor(first.next).unit;
+  const second = await item(f.reviewId, { next: first.next });
+  if (kind === "head") {
+    expect(key).toMatchObject({
+      threadTime: f.deps.now(),
+      threadId: later.threadId,
+      commentTime: 0,
+      commentId: "00000000-0000-0000-0000-000000000000",
+    });
+    expect(second.markdown.startsWith(`### Thread \`${later.threadId}\``)).toBe(true);
+  } else {
+    expect(key).toMatchObject({ threadTime, threadId, commentTime: Number.MAX_SAFE_INTEGER });
+    expect(second.markdown.startsWith("The thread has no place in revision 2.")).toBe(true);
+  }
+  expect(second.markdown).not.toContain("bbb");
+  expect(second.markdown.endsWith("> New thread.")).toBe(true);
   expect(second.next).toBeUndefined();
 });

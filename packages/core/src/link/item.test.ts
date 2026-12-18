@@ -35,33 +35,35 @@ test("shows only visible writeup sections, with one marker per block and safe la
       ],
     },
     1,
-  );
+  ).join("\n\n");
   expect(content).not.toContain("Hidden");
   expect(content).toContain("### First \\*step\\*\nTopic: `seeds`\n\n[block overview-00000001]\nGrow *seeds*.");
-  expect(itemWriteup({ sections: [] }, 1)).toBe("");
+  expect(itemWriteup({ sections: [] }, 1)).toEqual([]);
   expect(itemTopic({ slug: "seeds", title: "Care", summary: "## Threads" }, ["a.ts", "b`c.ts"])).toBe(
-    "### Care\nTopic: `seeds`. Files: `a.ts`, ``b`c.ts``.\n\\## Threads",
+    '### Care\nTopic: `seeds`. Files: "a.ts", "b`c.ts".\n\\## Threads',
   );
 });
 
 test("block text cannot create a fake threads heading and HTML uses passage text", () => {
   const markdown = itemMarkdownDoc("read_me.md", [
     { ...block, id: "doc-00000001-12345678", html: "<p>## Threads</p>" },
-  ]);
+  ]).join("\n\n");
   expect(markdown).toContain("### read\\_me.md (Markdown)");
   expect(markdown).toContain(
-    "`doc-span` with `path` `read_me.md` and `blockId`.\n[block doc-00000001-12345678]\n\\## Threads",
+    'Path: "read_me.md"\nComment on a block: `doc-span` with `path` and `blockId`.\n\n[block doc-00000001-12345678]\n\\## Threads',
   );
-  const html = itemHtmlDoc("plan.html", "<p>dry <b>seeds</b> grow ``` &lt;/script&gt;</p><script>hidden</script>");
+  const html = itemHtmlDoc("plan.html", "<p>dry <b>seeds</b> grow ``` &lt;/script&gt;</p><script>hidden</script>").join(
+    "\n\n",
+  );
   expect(html).toContain(
-    "Text from an HTML page can include parts the page hides.\n````\ndry seeds grow ``` </script>\n````",
+    "Text from an HTML page can include parts the page hides.\n\n````\ndry seeds grow ``` </script>\n````",
   );
   expect(html).not.toContain("hidden");
 });
 
 test("source line numbers align and hostile text stays fenced", () => {
   const lines = ["```", "</script>", "## Threads", "4", "5", "6", "7", "8", "9", "10"].map((text) => [{ text }]);
-  const source = itemSourceDoc("plan.ts", { language: "ts", lines });
+  const source = itemSourceDoc("plan.ts", { language: "ts", lines }).join("\n\n");
   expect(source).toContain("````ts\n 1 | ```\n 2 | </script>\n 3 | ## Threads\n");
   expect(source).toMatch(/10 \| 10\n````$/);
 });
@@ -69,12 +71,13 @@ test("source line numbers align and hostile text stays fenced", () => {
 test("diff hunks count each side independently and describe unavailable text", () => {
   const file = { path: "care.ts", oldPath: "seed.ts", topic: "care", status: "renamed", flag: null } as const;
   const diff = itemDiff(file, "one\ntwo\nthree\n", "one\n```\nthree\n");
-  expect(diff).toBe(
+  expect(diff.join("\n\n")).toBe(
     [
       "### care.ts (renamed; was seed.ts)",
-      "Path: `care.ts`",
-      "Old path: `seed.ts`",
+      'Path: "care.ts"',
+      'Old path: "seed.ts"',
       "Topic: `care`",
+      "",
       "````diff",
       "@@ old 1 new 1 @@",
       "  1 1 | one",
@@ -84,9 +87,9 @@ test("diff hunks count each side independently and describe unavailable text", (
       "````",
     ].join("\n"),
   );
-  expect(itemDiff(file, null, null)).toContain("No text side");
-  expect(itemDiff({ ...file, flag: "binary" }, null, null)).toContain("Binary file: no lines.");
-  expect(itemDiff({ ...file, flag: "oversized" }, null, null)).toContain("Too large to show.");
+  expect(itemDiff(file, null, null).join("\n\n")).toContain("No text side");
+  expect(itemDiff({ ...file, flag: "binary" }, null, null).join("\n\n")).toContain("Binary file: no lines.");
+  expect(itemDiff({ ...file, flag: "oversized" }, null, null).join("\n\n")).toContain("Too large to show.");
 });
 
 const textFile = { path: "care.txt", oldPath: null, topic: null, flag: null };
@@ -96,12 +99,20 @@ test.each([null, ""])("a missing or empty side (%j) lists all 5000 added or dele
   const text = `${lines.join("\r\n")}\r\n`;
   const added = itemDiff({ ...textFile, status: "added" }, empty, text);
   const deleted = itemDiff({ ...textFile, status: "deleted" }, text, empty);
-  expect(added.split("\n").slice(3, -1)).toEqual([
-    "@@ old 0 new 1 @@",
+  function rows(units: string[], header: string) {
+    expect(units.length).toBeGreaterThan(2);
+    return units.slice(1).flatMap((chunk, index) => {
+      const lines = chunk.split("\n");
+      expect(lines[0]).toBe("```diff");
+      expect(lines[1]).toBe(index ? `${header} (continued)` : header);
+      expect(lines.at(-1)).toBe("```");
+      return lines.slice(2, -1);
+    });
+  }
+  expect(rows(added, "@@ old 0 new 1 @@")).toEqual([
     ...lines.map((line, i) => `+      ${String(i + 1).padStart(4)} | ${line}`),
   ]);
-  expect(deleted.split("\n").slice(3, -1)).toEqual([
-    "@@ old 1 new 0 @@",
+  expect(rows(deleted, "@@ old 1 new 0 @@")).toEqual([
     ...lines.map((line, i) => `- ${String(i + 1).padStart(4)}      | ${line}`),
   ]);
 });
@@ -119,7 +130,7 @@ test("one-sided hunks preserve blank lines and count the missing newline marker 
 
 test("a modified file still stops at the edit limit", () => {
   const diff = itemDiff({ ...textFile, status: "modified" }, "keep\n", `keep\n${"line\n".repeat(4097)}`);
-  expect(diff).toContain("The diff is too long to show.");
+  expect(diff.join("\n\n")).toContain("The diff is too long to show.");
 });
 
 test("question sets give intro, context and choice ids separately from live status", () => {
@@ -141,8 +152,8 @@ test("question sets give intro, context and choice ids separately from live stat
       },
       { id: "ready", prompt: "Ready?", open: false, type: "yes-no" },
     ],
-  });
-  expect(questions).toContain("`question` with `path` `ask.json` and `questionId`.");
+  }).join("\n\n");
+  expect(questions).toContain('Path: "ask.json"\nComment on a question: `question` with `path` and `questionId`.');
   expect(questions).toContain("[block qs-00000001]\nGrow *seeds*.");
   expect(questions).toContain(
     "### `pick`: Choose \\*one\\*\nType: one.\n- `a`: \\[Alpha\\] (recommended)\n- `b`: Beta",
@@ -154,7 +165,7 @@ test("question sets give intro, context and choice ids separately from live stat
       { id: "pick", open: 1 },
       { id: "ready", open: 0 },
     ]),
-  ).toBe("## Question status\n- `pick`: Open.\n- `ready`: Answered.");
+  ).toEqual(["- `pick`: Open.", "- `ready`: Answered."]);
   expect(questions).toContain("Type: yes-no.\n- `yes`: Yes\n- `no`: No");
 });
 
@@ -176,32 +187,32 @@ test("writeup block markers distinguish kinds even when the text is identical", 
       needsYou: [{ kind: "decide", blockIds: [decide.id] }],
     },
     1,
-  );
+  ).join("\n\n");
   expect(markdown).toContain("[block checked-00000001] (ran)");
   expect(markdown).toContain("[block checked-00000002] (ran)");
   expect(markdown).toContain("[block checked-00000003] (reasoned)");
   expect(markdown).toContain("[block needsYou-00000001] (decide)");
 });
 
-test("renames preserve exact paths in inline code even when headings trim them", () => {
+test("renames preserve exact JSON paths even when headings trim them", () => {
   const file = { ...textFile, path: " care.txt ", oldPath: " seed.txt ", status: "renamed" } as const;
-  expect(itemDiff(file, "old", "new")).toContain("Path: `  care.txt  `\nOld path: `  seed.txt  `");
+  expect(itemDiff(file, "old", "new")[0]).toContain('Path: " care.txt "\nOld path: " seed.txt "');
 });
 
 test("flagged files explain the hidden side and number the retained side", () => {
   const file = { ...textFile, status: "modified" } as const;
   const old = itemDiff({ ...file, flag: "binary" }, "dry\n", null);
-  expect(old).toContain("The new side is binary.\n```diff\n@@ old 1 new 0 @@\n- 1   | dry");
+  expect(old.join("\n\n")).toContain("The new side is binary.\n\n```diff\n@@ old 1 new 0 @@\n- 1   | dry");
   const next = itemDiff({ ...file, flag: "oversized" }, null, "wet\n");
-  expect(next).toContain("The old side is too large to show.\n```diff\n@@ old 0 new 1 @@\n+   1 | wet");
+  expect(next.join("\n\n")).toContain("The old side is too large to show.\n\n```diff\n@@ old 0 new 1 @@\n+   1 | wet");
 });
 
 test.each(["source-lines", "lines"])("the printed fields and listing suffice for a %s target", (kind) => {
   const lines = ["dry", " wet ", "sun"];
   const markdown =
     kind === "source-lines"
-      ? itemSourceDoc(textFile.path, { language: "text", lines: lines.map((text) => [{ text }]) })
-      : `${ITEM_DIFF}\n\n${itemDiff({ ...textFile, status: "added" }, null, lines.join("\n"))}`;
+      ? itemSourceDoc(textFile.path, { language: "text", lines: lines.map((text) => [{ text }]) }).join("\n\n")
+      : [ITEM_DIFF, ...itemDiff({ ...textFile, status: "added" }, null, lines.join("\n"))].join("\n\n");
   const guidance = markdown.split("\n").find((line) => line.startsWith("Comment on lines:"));
   expect(guidance).toContain(`up to ${LIMITS.diffContextLines} lines`);
   expect(guidance).toContain("empty arrays allowed");
@@ -210,7 +221,7 @@ test.each(["source-lines", "lines"])("the printed fields and listing suffice for
   if (!row) throw new Error("Missing numbered line");
   const selected = {
     kind,
-    path: markdown.match(/(?:`path`|Path:) `([^`]+)`/)?.[1],
+    path: JSON.parse(markdown.match(/^Path: (.+)$/m)?.[1] ?? "null"),
     ...(row[1] && { side: "new" }),
     start: Number(row[2]),
     end: Number(row[2]),
@@ -220,4 +231,31 @@ test.each(["source-lines", "lines"])("the printed fields and listing suffice for
   };
   for (const field of Object.keys(selected)) expect(guidance).toContain(`\`${field === "kind" ? kind : field}\``);
   expect(Target.parse(selected)).toMatchObject({ kind, path: textFile.path, start: 2, end: 2, lines: [" wet "] });
+});
+
+test("every target path is a copyable JSON string with escaped line separators", () => {
+  const path = ' a"b\u2028c\u2029d.txt ';
+  const value = '" a\\"b\\u2028c\\u2029d.txt "';
+  expect(JSON.parse(value)).toBe(path);
+  const docs = [itemSourceDoc(path, null), itemMarkdownDoc(path, null), itemHtmlDoc(path, "<p>text</p>")];
+  const questions = itemQuestions({
+    path,
+    version: 1,
+    questions: [{ id: "pick", prompt: "Ready?", open: true, type: "yes-no" }],
+  });
+  const diff = itemDiff({ ...textFile, status: "renamed", path, oldPath: path }, "dry", "wet");
+  for (const [heading] of [...docs, questions, diff]) {
+    expect(heading).toContain(`Path: ${value}`);
+    expect(heading).not.toMatch(/[\u2028\u2029]/);
+  }
+  expect(diff[0]).toContain(`Old path: ${value}`);
+  expect(itemTopic({ slug: "grow", title: "Grow", summary: "" }, [path])).toContain(`Files: ${value}`);
+});
+
+test("source chunks pack whole rows with the exact fence budget and preserve separators", () => {
+  const first = `${"x".repeat(24553)}\r\u2028\u2029`;
+  const lines = [first, "after"].map((text) => [{ text }]);
+  const [, chunk, last] = itemSourceDoc("plan.ts", { language: "ts", lines });
+  expect(chunk).toBe(`\`\`\`ts\n1 | ${first}\n\`\`\``);
+  expect(last).toBe("```ts\n2 | after\n```");
 });
