@@ -49,9 +49,10 @@ change here needs `recense-security-reviewer`.
   open declarative shadow roots): `a` and `area` `href`, SVG `a` `href` or `xlink:href`. Not
   carried: a link with a query, or any PDF link of an HTML doc with a `<base href>`, which the
   bridge may resolve elsewhere. Two names for one real file are one PDF.
-- `recense publish` takes a named PDF, or one its folder walk finds, with the same guards; a named
-  `.pdf` whose real file is not one is refused. A pub of only PDFs takes its title from the first
-  PDF's reader title, else its file name, and the app opens that PDF first.
+- `recense publish` takes a PDF its folder walk finds with the walk's guards, and a named PDF as it
+  takes a named doc: real path, roots, Git and signature checks, whatever its name. A named `.pdf`
+  whose real file is not one is refused. A pub of only PDFs takes its title from the first PDF's
+  reader title, else its file name, and the app opens that PDF first.
 - The server reads only a title and a page count, with its own bounded reader in the publish
   worker: every byte it scans counts against a work budget, and inflation, sections,
   object-stream reads and depth are capped; any limit ends with `null`s, never a throw. It never
