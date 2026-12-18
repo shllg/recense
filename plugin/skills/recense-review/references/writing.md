@@ -423,6 +423,28 @@ This section applies to a code review whose manifest names its intent review in 
 - A deviation the reviewer must accept also goes into `needsYou` as a `confirm-drift` item.
 - When the code follows the intent, write "None." It is never empty.
 
+## Questions
+
+Use the intro to say what the answers decide. "Choose when the weekly summary goes out and what it includes"
+gives the reader a reason to answer. Give each question a one-line prompt that stands alone and asks one thing.
+"Which day should the weekly summary go out?" still makes sense when the reader sees it in a thread.
+
+Pick the type that fits the decision.
+
+- Use `yes-no` for a yes or no call.
+- Use `one` when the options are mutually exclusive.
+- Use `many` when any subset is useful.
+- Use `text` when you cannot list the possible answers.
+
+For `one` and `many`, offer 2 to 6 options. Each label should give a complete answer to the prompt.
+Mark the option you recommend with `recommended: true` and say why in `context`.
+Add context only when it helps the reader decide, such as why the timing matters or what a choice costs.
+
+Name each id for its subject. `send-day` still identifies the question if you move it above another one.
+Keep question and option ids stable across rounds. A position like `q1` loses its meaning when the order changes.
+Order questions so an earlier answer cannot void a later one. If you still need a decision on whether
+to send a summary at all, ask that first. Save the choice of day for the next round.
+
 ## Glossary
 
 Give brief definitions of the domain terms the text uses.

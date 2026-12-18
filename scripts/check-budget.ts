@@ -16,7 +16,8 @@ const RULE_MAX_BYTES = 7168;
 // Every file shipped from plugin/skills/ needs an entry. The build skips dot-named files and folders.
 export const SKILL_MAX_BYTES: Readonly<Record<string, number>> = {
   "plugin/skills/recense-feedback/SKILL.md": 20480,
-  "plugin/skills/recense-publish/SKILL.md": 5375,
+  "plugin/skills/recense-publish/SKILL.md": 6143,
+  "plugin/skills/recense-publish/references/asks.md": 7168,
   "plugin/skills/recense-review/SKILL.md": 36864,
   "plugin/skills/recense-review/references/manifest.md": 30720,
   "plugin/skills/recense-review/references/writing.md": 38912,

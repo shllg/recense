@@ -19,11 +19,23 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { copySkills } from "../apps/recense/src/build/skill-copy-filter.ts";
+import { directFixture } from "../apps/recense/src/cli/direct-test-support.ts";
 import { run } from "../apps/recense/src/main.ts";
+import * as executors from "../apps/recense/src/server/publish/executor.ts";
+import { workInThread } from "../apps/recense/src/test/in-thread-worker.ts";
 import { VERSION } from "../apps/recense/src/version.ts";
 import { BUILT_IN_FONTS } from "../apps/web/src/lib/built-in-fonts.ts";
 import { THEME_SKILL_PATH, UNRELEASED_VERSION } from "../apps/web/src/lib/theme-skill.ts";
-import { PublishManifest, THEME_SCALE_STEPS, THEME_TOKENS, WaitResult } from "../packages/contract/src/index.ts";
+import {
+  HandoffAnswer,
+  PublishManifest,
+  QuestionSet,
+  THEME_SCALE_STEPS,
+  THEME_TOKENS,
+  WaitResult,
+} from "../packages/contract/src/index.ts";
+
+vi.mock(import("../apps/recense/src/server/publish/executor.ts"), async (original) => ({ ...(await original()) }));
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string) => readFileSync(join(repo, path), "utf8");
@@ -35,6 +47,7 @@ const skillFiles = [
   "plugin/skills/recense-review/references/manifest.md",
 ];
 const publishSkill = "plugin/skills/recense-publish/SKILL.md";
+const askReference = "plugin/skills/recense-publish/references/asks.md";
 const writingReference = "plugin/skills/recense-review/references/writing.md";
 const docSkills = [...skillFiles, publishSkill];
 const gitTest = test.skipIf(!existsSync(join(repo, ".git")));
@@ -336,9 +349,11 @@ gitTest("every indexed skill file has safe metadata and no command markers", () 
   }
 });
 
-test("recense-publish stays small, publishes without waiting and names its trigger", () => {
+test("recense-publish stays small, names the document and Ask triggers and links the Ask guide", () => {
   const text = read(publishSkill);
-  expect(Buffer.byteLength(text)).toBeLessThan(5376);
+  expect(Buffer.byteLength(text)).toBeLessThan(6144);
+  expect(text).toContain("(references/asks.md)");
+  expect(text).toContain("(../recense-review/references/writing.md#questions)");
   expect(text).toContain("recense publish <path> --title");
   expect(text).toContain("Never publish");
   expect(text).toContain("Publishing never blocks the work");
@@ -347,6 +362,7 @@ test("recense-publish stays small, publishes without waiting and names its trigg
   expect(text).not.toContain("recense wait");
   expect(text).not.toContain("recense feedback");
   const description = /^description: (.*)$/m.exec(text)?.[1] ?? "";
+  expect(description).toMatch(/an Ask when you need to ask the user several questions at once/i);
   expect(description).toContain("Use it when you wrote, or are about to write, such a document");
   expect(description).toContain("it is not a file the task adds to the repository");
   expect(description).toContain("Also use it when the user asks to publish or share a document with recense");
@@ -355,6 +371,157 @@ test("recense-publish stays small, publishes without waiting and names its trigg
   expect(text).toContain("## When to use");
   expect(text).toContain("Do not publish unasked a file the task adds to the repository");
   expect(text).toContain("Do not publish a hunk-review HTML writeup with recense yet.");
+});
+
+function askExamples() {
+  const blocks = [...read(askReference).matchAll(/^```json\n([\s\S]*?)\n```$/gm)].map((match) =>
+    JSON.parse(match[1] ?? ""),
+  );
+  expect(blocks).toHaveLength(3);
+  const [first, excerpt, second] = blocks;
+  const answer = HandoffAnswer.parse(excerpt);
+  expect(answer).toEqual(excerpt);
+  return { first: QuestionSet.parse(first), answer, second: QuestionSet.parse(second) };
+}
+
+test("the Ask examples show four question types, one recommendation and a follow-up round", () => {
+  const { first, second } = askExamples();
+  expect(first.intro).toBeTruthy();
+  expect(first.questions.some((q) => q.context)).toBe(true);
+  expect(new Set(first.questions.map((q) => q.type))).toEqual(new Set(["yes-no", "one", "many", "text"]));
+  expect(first.questions.flatMap((q) => q.options ?? []).filter((option) => option.recommended)).toHaveLength(1);
+  const original = new Set(first.questions.map((q) => q.id));
+  expect(second.questions.some((q) => original.has(q.id))).toBe(true);
+  expect(second.questions.some((q) => !original.has(q.id))).toBe(true);
+});
+
+test("the Ask guide links to the writing, folder, wait and answer instructions", () => {
+  const guide = read(askReference);
+  expect(guide).toContain('recense publish --questions <file> --title "<title>"');
+  expect(guide).toContain('recense publish --questions <same file> --review <review-id> --title "<title>"');
+  const links = [...guide.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1] ?? "");
+  expect(links).toEqual(
+    expect.arrayContaining([
+      "../../recense-review/references/writing.md#questions",
+      "../../recense-feedback/SKILL.md#read-the-hand-off",
+      "../../recense-feedback/SKILL.md#publish-the-next-revision-and-wait",
+      "../../recense-feedback/SKILL.md#answers-to-questions",
+    ]),
+  );
+  for (const link of links) {
+    const [path, anchor] = link.split("#");
+    const target = readFileSync(resolve(repo, dirname(askReference), path ?? ""), "utf8");
+    if (anchor === undefined) continue;
+    const slugs = [...target.matchAll(/^#{1,6} +(.+)$/gm)].map(([, heading]) =>
+      (heading ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^\p{L}\p{Nd} -]/gu, "")
+        .replaceAll(" ", "-"),
+    );
+    expect(slugs, link).toContain(anchor);
+  }
+});
+
+test("the feedback skill handles question answers in the requested mode", () => {
+  const feedback = read("plugin/skills/recense-feedback/SKILL.md");
+  const [mode, answers] = feedback.split("## Act in the requested mode\n")[1]?.split("\n## ") ?? [];
+  expect(mode).toContain("The outcomes are exactly `fixed`, `explained`, `held`, `declined`.");
+  expect(answers).toMatch(/^Answers to questions\n/);
+  expect(answers).toContain("`questionChanged: true`");
+  expect(answers).toContain("`dropped`");
+  expect(answers).toContain("(../recense-publish/references/asks.md#the-next-round)");
+  expect(read(askReference)).toContain("\n## The next round\n");
+});
+
+test("the writing reference gives the rules for question prompts, choices and stable ids", () => {
+  const [questions, glossary] = read(writingReference).split("## Questions\n")[1]?.split("\n## ") ?? [];
+  expect(glossary).toMatch(/^Glossary\n/);
+  for (const rule of [
+    "intro to say what the answers decide",
+    "one-line prompt that stands alone and asks one thing",
+    "`yes-no`",
+    "`one`",
+    "`many`",
+    "`text`",
+    "2 to 6 options",
+    "complete answer",
+    "`recommended: true`",
+    "say why in `context`",
+    "ids stable across rounds",
+    "an earlier answer cannot void a later one",
+  ])
+    expect(questions).toContain(rule);
+});
+
+test("an agent publishes the example Ask, replies to both sent answers and publishes its next round", async () => {
+  const { first, answer, second } = askExamples();
+  const f = await directFixture();
+  workInThread(executors);
+  vi.spyOn(process, "cwd").mockReturnValue(f.source);
+  async function cli(...args: string[]) {
+    const out = f.output();
+    expect(await run(args, out.io), out.stderr.join("")).toBe(0);
+    return out.stdout.join("").trim();
+  }
+
+  const folder = mkdtempSync(join(f.dir, "answers-"));
+  const file = "questions.json";
+  const source = join(f.source, file);
+  const title = "Weekly summary";
+  writeFileSync(source, JSON.stringify(first));
+  const url = await cli("publish", "--questions", file, "--title", title);
+  const reviewId = new URL(url).pathname.split("/").pop() ?? "";
+  const { request } = await f.reviewer();
+  const review = `/reviews/${reviewId}`;
+  expect(await (await request(review)).json()).toMatchObject({
+    kind: "ask",
+    newestRevision: 1,
+    openQuestions: first.questions.length,
+  });
+  const archiveId = "archived-items";
+  for (const [questionId, choices, body] of [
+    [answer.questionId, answer.choices.map((choice) => choice.id), answer.note],
+    [archiveId, ["no"], ""],
+  ] as const) {
+    const response = await request(`${review}/threads`, {
+      target: { kind: "question", questionId, path: file },
+      revision: 1,
+      body,
+      answer: { choices },
+    });
+    expect(response.status).toBe(201);
+  }
+  expect((await request(`${review}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
+
+  const output = JSON.parse(await cli("wait", reviewId, "--timeout", "1", "--save", folder));
+  const saved = readdirSync(folder).filter((name) => /^wait-.*\.json$/.test(name));
+  expect(saved).toHaveLength(1);
+  const handoff = WaitResult.parse(JSON.parse(readFileSync(join(folder, saved[0] ?? ""), "utf8")));
+  expect(handoff).toEqual(output);
+  expect(handoff.kind).toBe("go");
+  if (handoff.kind !== "go") throw new Error("Missing answers");
+  expect(handoff.mode).toBe("fix-clear");
+  expect(handoff.comments.map((comment) => comment.answer)).toEqual([
+    answer,
+    expect.objectContaining({ questionId: archiveId, line: "No." }),
+  ]);
+  for (const comment of handoff.comments) {
+    const reply =
+      comment.answer?.questionId === archiveId
+        ? "Archived items are out of the plan."
+        : "The plan uses Friday in the reader's local time.";
+    await cli("reply", comment.id, "--status", "fixed", "--body", reply);
+    expect(second.questions.map((q) => q.id)).not.toContain(comment.answer?.questionId);
+  }
+
+  writeFileSync(source, JSON.stringify(second));
+  expect(await cli("publish", "--questions", file, "--review", reviewId, "--title", title)).toBe(url);
+  expect(await (await request(review)).json()).toMatchObject({
+    kind: "ask",
+    newestRevision: 2,
+    openQuestions: second.questions.length,
+  });
 });
 
 test.each(docSkills)("%s has no command markers", (path) => {
