@@ -4,8 +4,8 @@
 
 An Ask holds only questions. The user can answer each in turn or skip one to come back to it.
 When they press Send, their answers reach the waiting agent as comments in a `go` hand-off.
-An Ask has no Approve. Only the user ends it, by retiring it. A `go` sent before retirement
-still arrives first. The next wait returns `closed` with reason `retired`.
+An Ask has no Approve. Only the user ends it, by retiring it. Each `go` sent before retirement
+still arrives first; then the wait returns `closed` with reason `retired`.
 Use `--keep-retired` for follow-up rounds so a retired Ask stays retired.
 
 ## Write the set
@@ -163,9 +163,13 @@ Publish the revision to the same Ask.
 recense publish --questions <same file> --review <review-id> --keep-retired --title "<title>"
 ```
 
-If publish says the review is retired, stop and tell the user. The Ask stays retired.
-Name the questions file that holds the unpublished round. Record the delivery as recense-feedback
-says. Publish again without `--keep-retired` only when the user asks.
+If publish refuses `--keep-retired` itself, stop and give the user its error line. Never drop
+the flag unless the user asks.
+
+If publish says the review is retired, the Ask stays retired. Record the delivery as
+recense-feedback says and keep waiting: reply to each `go` that still arrives, with no new round.
+When the wait returns `closed`, tell the user and name the questions file that holds the
+unpublished round. Publish again without `--keep-retired` only when the user asks.
 
 Give the user the URL and continue the wait. When the topic changes, name a new file for that
 topic and publish a fresh Ask with `--new`. Never reuse an id for a different question.

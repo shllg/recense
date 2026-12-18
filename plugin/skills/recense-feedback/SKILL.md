@@ -207,10 +207,10 @@ it or `held` when it raises a follow-up. For a review or pub, follow its request
 Publish follow-ups as [the next revision of the same Ask](../recense-publish/references/asks.md#the-next-round).
 Drop settled questions, keep the remaining ids and start a fresh Ask when the topic changes.
 An Ask has no writeup or `newInRevision`. Skip the manifest steps. After replies and any new
-round, record the delivery and wait as below. Only the reviewer retires an Ask. A `go` sent
-before retirement arrives first. The next wait returns `closed` with reason `retired`.
-Publish follow-up rounds with `--keep-retired` as asks.md shows. If publish says the Ask is
-retired, stop and tell the user.
+round, record the delivery and wait as below. Only the reviewer retires an Ask. Each `go` sent
+before retirement arrives first, then the wait returns `closed` with reason `retired`.
+Publish follow-up rounds with `--keep-retired` and handle its refusals as asks.md shows. Never
+drop the flag unless the user asks.
 
 ## Publish the next revision and wait
 

@@ -399,16 +399,24 @@ test("the Ask examples show four question types, one recommendation and a follow
 test("the Ask guide links to the writing, folder, wait and answer instructions", () => {
   const guide = read(askReference);
   expect(guide).toContain('recense publish --questions <file> --new --title "<title>"');
-  expect(guide.split("## Write the set")[0]).toContain(
-    "Use `--keep-retired` for follow-up rounds so a retired Ask stays retired.",
+  const intro = guide.split("## Write the set")[0]?.replace(/\s+/g, " ");
+  expect(intro).toContain(
+    "Each `go` sent before retirement still arrives first; then the wait returns `closed` with reason `retired`.",
   );
+  expect(intro).toContain("Use `--keep-retired` for follow-up rounds so a retired Ask stays retired.");
   const next = guide.split("## The next round\n")[1]?.replace(/\s+/g, " ");
   expect(next).toContain(
     'recense publish --questions <same file> --review <review-id> --keep-retired --title "<title>"',
   );
-  expect(next).toContain("If publish says the review is retired, stop and tell the user. The Ask stays retired.");
-  expect(next).toContain("Name the questions file that holds the unpublished round.");
-  expect(next).toContain("Record the delivery as recense-feedback says.");
+  expect(next).toContain("If publish refuses `--keep-retired` itself, stop and give the user its error line.");
+  expect(next).toContain("Never drop the flag unless the user asks.");
+  expect(next).toContain("If publish says the review is retired, the Ask stays retired.");
+  expect(next).toContain(
+    "Record the delivery as recense-feedback says and keep waiting: reply to each `go` that still arrives, with no new round.",
+  );
+  expect(next).toContain(
+    "When the wait returns `closed`, tell the user and name the questions file that holds the unpublished round.",
+  );
   expect(next).toContain("Publish again without `--keep-retired` only when the user asks.");
   const links = [...guide.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1] ?? "");
   expect(links).toEqual(
@@ -455,8 +463,9 @@ test("the feedback skill handles question answers in the requested mode", () => 
     "For `one`, `many` or `yes-no`, a note with no choices means none of the options only if `dropped` is empty or absent.",
     "With `questionChanged: true`, the question changed or went away after the reviewer answered.",
     "If the question changed or a choice was dropped, confirm the answer in the next round before acting on it.",
-    "Publish follow-up rounds with `--keep-retired` as asks.md shows.",
-    "If publish says the Ask is retired, stop and tell the user.",
+    "Each `go` sent before retirement arrives first, then the wait returns `closed` with reason `retired`.",
+    "Publish follow-up rounds with `--keep-retired` and handle its refusals as asks.md shows.",
+    "Never drop the flag unless the user asks.",
   ])
     expect(answerText).toContain(rule);
   expect(answers).toContain("(../recense-publish/references/asks.md#the-next-round)");
@@ -511,23 +520,31 @@ async function sendExampleAnswers(
     newestRevision: 1,
     openQuestions: first.questions.length,
   });
-  for (const [questionId, choices, body] of answers) {
-    const response = await request(`${review}/threads`, {
-      target: { kind: "question", questionId, path: file },
-      revision: 1,
-      body,
-      answer: { choices },
-    });
-    expect(response.status).toBe(201);
+  async function sendAnswers(...batch: typeof answers) {
+    for (const [questionId, choices, body] of batch) {
+      const response = await request(`${review}/threads`, {
+        target: { kind: "question", questionId, path: file },
+        revision: 1,
+        body,
+        answer: { choices },
+      });
+      expect(response.status).toBe(201);
+    }
+    expect((await request(`${review}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
   }
-  expect((await request(`${review}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
+  await sendAnswers(...answers);
 
-  async function waitForAnswers() {
+  async function wait() {
+    const before = new Set(readdirSync(folder));
     const output = JSON.parse(await cli("wait", reviewId, "--timeout", "1", "--save", folder));
-    const saved = readdirSync(folder).filter((name) => /^wait-.*\.json$/.test(name));
+    const saved = readdirSync(folder).filter((name) => !before.has(name) && /^wait-.*\.json$/.test(name));
     expect(saved).toHaveLength(1);
     const handoff = WaitResult.parse(JSON.parse(readFileSync(join(folder, saved[0] ?? ""), "utf8")));
     expect(handoff).toEqual(output);
+    return handoff;
+  }
+  async function waitForAnswers() {
+    const handoff = await wait();
     expect(handoff.kind).toBe("go");
     if (handoff.kind !== "go") throw new Error("Missing answers");
     return handoff;
@@ -538,7 +555,7 @@ async function sendExampleAnswers(
     const args = ["publish", "--questions", file, "--review", reviewId, "--keep-retired", "--title", title];
     return { ...out, code: await run(args, out.io) };
   }
-  return { request, review, reviewId, url, cli, waitForAnswers, publishNext };
+  return { request, review, reviewId, url, cli, sendAnswers, wait, waitForAnswers, publishNext };
 }
 
 test("an agent publishes the example Ask, replies to both sent answers and publishes its next round", async () => {
@@ -595,16 +612,17 @@ test("an agent publishes the example Ask, replies to both sent answers and publi
   });
 });
 
-test("an Ask retired after Send delivers the answer and refuses the next round after the reply", async () => {
+test("a retired Ask refuses the next round and delivers the second Send before closed", async () => {
   const { first, answer, second } = askExamples();
-  const { request, review, reviewId, cli, waitForAnswers, publishNext } = await sendExampleAnswers(first, [
-    answer.questionId,
-    answer.choices.map((choice) => choice.id),
-    answer.note,
-  ]);
-  expect((await request(`${review}/retire`, {})).status).toBe(204);
+  const { request, review, reviewId, cli, sendAnswers, wait, waitForAnswers, publishNext } = await sendExampleAnswers(
+    first,
+    [answer.questionId, answer.choices.map((choice) => choice.id), answer.note],
+  );
   const handoff = await waitForAnswers();
   expect(handoff.comments).toMatchObject([{ answer }]);
+  await sendAnswers(["archived-items", ["no"], ""]);
+  expect((await request(`${review}/retire`, {})).status).toBe(204);
+
   const [comment] = handoff.comments;
   if (!comment?.answer?.line) throw new Error("Missing answer");
   const body = `I recorded ${comment.answer.line} The send time still needs a decision.`;
@@ -616,6 +634,17 @@ test("an Ask retired after Send delivers the answer and refuses the next round a
     `recense: review ${reviewId} is retired, so nothing was published. Publish without --keep-retired only to reopen it.\n`,
   ]);
   expect(await (await request(review)).json()).toMatchObject({ kind: "ask", state: "settled", newestRevision: 1 });
+
+  const queued = await waitForAnswers();
+  expect(queued).toMatchObject({
+    revision: 1,
+    sentOn: 1,
+    comments: [{ answer: { questionId: "archived-items", choices: [{ id: "no" }], line: "No." } }],
+  });
+  const [archived] = queued.comments;
+  if (!archived) throw new Error("Missing archived-items answer");
+  await cli("reply", archived.id, "--status", "fixed", "--body", "The plan leaves out archived items.");
+  expect(await wait()).toMatchObject({ kind: "closed", reason: "retired", revision: 1 });
 });
 
 test.each(docSkills)("%s has no command markers", (path) => {
