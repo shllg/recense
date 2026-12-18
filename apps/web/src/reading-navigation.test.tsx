@@ -5495,15 +5495,17 @@ test("a same-revision PDF path advertised to an HTML doc opens from its navigate
   expect(history.location.hash).toBe("");
 });
 
-test.each(["", "?tab=docs"])(
-  "a sole PDF opens from the Resources list and All docs returns there (%s)",
-  async (search) => {
+describe("a revision with a sole PDF", () => {
+  beforeEach(() => {
     currentRevision.main = null;
     currentRevision.writeupEmpty = true;
     currentRevision.docs = [];
     currentRevision.files = [];
     currentRevision.resources = [pdfResource];
-    const { history } = mount(search);
+  });
+
+  test("?tab=docs opens the Resources list and All docs returns there", async () => {
+    const { history } = mount("?tab=docs");
     const list = await screen.findByRole("region", { name: "Resources" });
     expect(screen.getByRole("tab", { name: /Docs/ }).getAttribute("aria-selected")).toBe("true");
     expect(searchParams(history).get("doc")).toBeNull();
@@ -5512,8 +5514,18 @@ test.each(["", "?tab=docs"])(
     expect((await screen.findByTitle(pdfResource.title)).getAttribute("src")).toBe("/pdf-frame.html");
     fireEvent.click(screen.getByRole("link", { name: "All docs" }));
     await screen.findByRole("region", { name: "Resources" });
-  },
-);
+  });
+
+  test("without a search the PDF opens directly and All docs shows the Resources list", async () => {
+    mount("");
+    const frame = await screen.findByTitle("Garden specification");
+    expect(screen.getByRole("tab", { name: /Docs/ }).getAttribute("aria-selected")).toBe("true");
+    expect(frame.getAttribute("src")).toBe("/pdf-frame.html");
+    expect(screen.queryByRole("region", { name: "Resources" })).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "All docs" }));
+    await screen.findByRole("region", { name: "Resources" });
+  });
+});
 
 test("a writeup resource link opens the PDF in the revision being read", async () => {
   currentReview.newestRevision = 2;
