@@ -46,6 +46,11 @@ import { agentStatusText, HandOverNote, ResumeDialog, type SendAgent, SentNotice
 import { ModePicker } from "./ModePicker.tsx";
 import { ReviewActions, type ReviewLifecycle } from "./ReviewActions.tsx";
 
+const linkButtonClass = cn(
+  "border-0 bg-transparent p-0 text-(--fg-link) underline decoration-1 underline-offset-2 [font:inherit] enabled:hover:text-(--fg-link-hover) disabled:cursor-not-allowed disabled:opacity-48",
+  focusRing,
+);
+
 export function SendBar({
   reviewId,
   revision,
@@ -60,6 +65,7 @@ export function SendBar({
   headerActions,
   leadingItems,
   actionsTrigger,
+  onShowDrafts,
 }: {
   reviewId: string;
   revision: number | undefined;
@@ -76,6 +82,7 @@ export function SendBar({
   leadingItems?: MenuItem[];
   actionsTrigger?: RefObject<HTMLButtonElement | null>;
   noticeContainer?: HTMLElement | null;
+  onShowDrafts?: () => void;
 }) {
   const readOnly = useReadOnlyReview();
   const [mode, setMode] = useState<GoMode>(DEFAULT_MODE);
@@ -132,7 +139,7 @@ export function SendBar({
   const {
     state: { offer },
   } = useCommentOffers();
-  const empty = unsentCount === 0 && instruction.length === 0;
+  const empty = unsentCount === 0 && instruction.length === 0 && unsavedCount === 0 && !commentSaving;
   const showBar = !slot || !empty || opened || !!mutation.error;
   const canClose = !!slot && empty && (opened || !!mutation.error);
   const sending = mutation.isPending || reviewSending;
@@ -234,6 +241,7 @@ export function SendBar({
       : `${unsavedCount} unsaved comments: save or discard them first.`
     : undefined;
   const retiredReason = retired ? "This review is retired. Reopen it to send or approve." : undefined;
+  const showBarReason = phone ? !!(unsavedReason || retiredReason) : !!unsavedReason && !retiredReason && !offer;
   const sendReason =
     (readOnly ? "This is a sample. Nothing is sent." : undefined) ??
     retiredReason ??
@@ -405,15 +413,7 @@ export function SendBar({
             {canResume && (
               <>
                 {" · "}
-                <button
-                  type="button"
-                  disabled={sending}
-                  className={cn(
-                    "border-0 bg-transparent p-0 text-(--fg-link) underline decoration-1 underline-offset-2 [font:inherit] enabled:hover:text-(--fg-link-hover) disabled:cursor-not-allowed disabled:opacity-48",
-                    focusRing,
-                  )}
-                  onClick={() => setResume({})}
-                >
+                <button type="button" disabled={sending} className={linkButtonClass} onClick={() => setResume({})}>
                   How to resume
                 </button>
               </>
@@ -468,7 +468,7 @@ export function SendBar({
       </div>
       <div hidden>
         {approveBlocked && approvalReason}
-        {reason}
+        {!showBarReason && reason}
         {olderMessage}
         {slot && unavailable && <span id={revisionStatus}>{unavailable}</span>}
       </div>
@@ -521,7 +521,7 @@ export function SendBar({
               }
               footer={
                 <div className="flex w-full flex-col gap-2">
-                  {reason}
+                  {(!showBarReason || sheetOpen) && reason}
                   {olderReason && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{olderMessage}</p>}
                   {unavailable && (
                     <p
@@ -642,7 +642,8 @@ export function SendBar({
       )}
       {(!phone || !sheetOpen) &&
         ((!slot && unavailable) ||
-          (phone && (approveBlocked || olderReason || unsavedReason || retiredReason)) ||
+          showBarReason ||
+          (phone && (approveBlocked || olderReason)) ||
           (mutation.error && !confirmApprove)) && (
           <div className="space-y-1 px-4 pb-2">
             {!slot && unavailable && (
@@ -655,7 +656,24 @@ export function SendBar({
               </p>
             )}
             {phone && approveBlocked && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{approvalReason}</p>}
-            {phone && (unsavedReason || retiredReason) && reason}
+            {showBarReason && (
+              <p className="m-0 flex flex-wrap items-center gap-x-2 text-fg-3 [font:var(--type-meta)]">
+                {reason}
+                {unsavedReason && !retiredReason && onShowDrafts && (
+                  <button
+                    type="button"
+                    className={cn(
+                      linkButtonClass,
+                      "[@media(any-pointer:coarse)]:min-h-(--touch-min) [@media(any-pointer:coarse)]:px-2",
+                    )}
+                    aria-describedby={sendReasonId}
+                    onClick={onShowDrafts}
+                  >
+                    Show
+                  </button>
+                )}
+              </p>
+            )}
             {phone && olderReason && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{olderMessage}</p>}
             {!confirmApprove && feedback}
           </div>

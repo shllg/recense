@@ -41,6 +41,7 @@ import type { NavigateDiff } from "../lib/diff-navigation.ts";
 import { declaredHeading } from "../lib/doc-navigation.ts";
 import { docsCount } from "../lib/doc-view.ts";
 import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib/download.ts";
+import { requestDraftList } from "../lib/draft-list-request.ts";
 import { draftKey, hasDraft, type SavedDraft, saveDraft } from "../lib/drafts.ts";
 import { usePublishedRevision } from "../lib/events.tsx";
 import { getHandoffNotice, useHasHandoffNotice } from "../lib/handoff-notices.ts";
@@ -188,6 +189,10 @@ function LoadedReview({
   };
   const resume = (draftToResume: SavedDraft) =>
     resumeDraft(draftToResume, { revision, search, readingTab, setResumed: draft.setResumed, navigateReading });
+  const showDrafts = () => {
+    requestDraftList(review.id);
+    navigateReading({ ...search, tab: "comments", thread: undefined });
+  };
   const commentOnReview = () => {
     const target = { kind: "review" } as const;
     const key = draftKey(review.id, target);
@@ -268,6 +273,7 @@ function LoadedReview({
               headerActions={headerActions}
               actionsTrigger={actionsTrigger}
               commentOnReview={commentOnReview}
+              onShowDrafts={showDrafts}
               openDownload={openDownload}
               downloadHref={downloadHref}
               setDialog={setDialog}

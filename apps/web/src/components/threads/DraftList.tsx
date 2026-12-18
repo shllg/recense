@@ -1,6 +1,7 @@
 import type { TopicMeta } from "@recense/contract";
 import { MessageSquare, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { pendingDraftList, subscribeDraftListRequests, takeDraftListRequest } from "../../lib/draft-list-request.ts";
 import { clearDraft, listDrafts, loadDraft, type SavedDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import { targetLabel } from "../diff/targets.ts";
 import { Button } from "../ui/Button.tsx";
@@ -16,15 +17,24 @@ export function DraftList({
   onResume: (draft: SavedDraft) => void;
 }) {
   const [drafts, setDrafts] = useState(() => listDrafts(reviewId));
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const requested = useSyncExternalStore(subscribeDraftListRequests, () => pendingDraftList(reviewId));
   useEffect(() => {
     const refresh = () => setDrafts(listDrafts(reviewId));
     refresh();
     return subscribeDrafts(refresh);
   }, [reviewId]);
+  // A parent can reveal the list without changing its props. Focus after its layout scroll restore.
+  useEffect(() => {
+    if (!requested) return;
+    const heading = headingRef.current;
+    if (heading?.closest("[hidden], [inert]")) return;
+    if (takeDraftListRequest(reviewId)) heading?.focus();
+  });
   if (!drafts.length) return null;
   return (
     <section aria-label="Unsaved comments" className="space-y-3">
-      <h2 className="em-comment-group">
+      <h2 ref={headingRef} tabIndex={-1} className="em-comment-group outline-none">
         Unsaved comments<span>{drafts.length}</span>
       </h2>
       {drafts.map((draft) => {

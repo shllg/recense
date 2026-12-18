@@ -20,6 +20,7 @@ interface ReviewSendBarProps {
   headerActions: HTMLElement | null;
   actionsTrigger: RefObject<HTMLButtonElement | null>;
   commentOnReview: () => void;
+  onShowDrafts: () => void;
   openDownload: ((origin?: MenuOrigin) => void) | undefined;
   downloadHref: string;
   setDialog: (dialog: ReviewDialog | null) => void;
@@ -37,6 +38,7 @@ export function ReviewSendBar({
   headerActions,
   actionsTrigger,
   commentOnReview,
+  onShowDrafts,
   openDownload,
   downloadHref,
   setDialog,
@@ -46,6 +48,7 @@ export function ReviewSendBar({
   return (
     <SendBar
       key={review.id}
+      onShowDrafts={onShowDrafts}
       noticeContainer={noticeSlot}
       headerActions={layout !== "phone" ? headerActions : undefined}
       actionsTrigger={layout !== "phone" ? actionsTrigger : undefined}

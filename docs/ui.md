@@ -123,8 +123,10 @@ differs from a principle, that rule describes today's code and stays until an is
   status and badges would leave the title less than 7.5rem, the revision picker and actions move to
   a second row. The ⋯ menu starts with Comment on review, Download… and Review details…, followed
   by the review's existing actions.
-- On desktop and tablet the bottom Send bar shows when there are unsent comments or an instruction
-  draft. When the bar is hidden, pressing Send in the header opens it and focuses Instructions.
+- On desktop and tablet the bottom Send bar shows for unsent comments, an instruction draft or an
+  unsaved comment draft. When a draft blocks Send and Approve, all three layouts show the reason
+  with **Show**, which opens Comments and focuses Unsaved comments.
+  When the bar is hidden, pressing Send in the header opens it and focuses Instructions.
   The instructions shortcut also opens and focuses the field. An opened empty bar closes with
   Close or Escape in the field. With feedback ready, the header’s Send submits it.
 

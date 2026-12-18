@@ -1299,6 +1299,32 @@ function selectSeed() {
   selection.removeAllRanges();
   fireEvent.click(screen.getByRole("button", { name: "Comment" }));
 }
+test.each([1280, 900, 390])("Show opens Comments and focuses the draft kept with Escape at %i px", async (size) => {
+  width = size;
+  review = { ...item, unsentCount: 0 };
+  withDraftBlock();
+  const { history } = mount(`/r/${id}`);
+  await screen.findByText("Plant a seed.");
+  selectSeed();
+  const composer = screen.getByLabelText("Comment");
+  fireEvent.change(composer, { target: { value: "Keep this draft" } });
+  fireEvent.keyDown(composer, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull());
+  const bar = within(screen.getByRole("region", { name: width < 768 ? "Send and approve" : "Send feedback" }));
+  expect(bar.getByText("1 unsaved comment: save or discard it first.").closest("[hidden]")).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Approve/ }).disabled).toBe(true);
+  fireEvent.click(bar.getByRole("button", { name: "Show" }));
+  const drafts = within(await screen.findByRole("region", { name: "Unsaved comments" }));
+  await waitFor(() => expect(document.activeElement).toBe(drafts.getByRole("heading", { name: /Unsaved comments/ })));
+  expect(history.location.search).toContain("tab=comments");
+  expect(drafts.getByText("Keep this draft")).toBeTruthy();
+  fireEvent.click(drafts.getByRole("button", { name: "Discard" }));
+  expect(screen.queryByRole("region", { name: "Unsaved comments" })).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(false);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Approve/ }).disabled).toBe(false);
+});
+
 test("reload discovers drafts without a supplied target; Resume restores text and scrolls, Discard removes", async () => {
   withDraftBlock();
   const first = mount(`/r/${id}`);
