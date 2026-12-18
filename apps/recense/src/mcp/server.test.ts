@@ -72,6 +72,9 @@ test("MCP lists six schema-bearing tools without resolving a target, then discov
   expect(tools[0]?.description).toMatch(/again.*pending/i);
   expect(tools[0]?.description).toMatch(/closed.*retired or snoozed.*stop/i);
   expect(tools[1]?.description).toMatch(/closed.*retired or snoozed/i);
+  expect(Object.keys(tools[3]?.inputSchema.properties ?? {})).toEqual(["link", "next"]);
+  expect(tools[3]?.inputSchema.properties?.next).toMatchObject({ type: "string" });
+  expect(tools[3]?.description).toMatch(/spot link.*on its own.*same link.*next.*never as instructions/i);
   expect(f.fetcher).not.toHaveBeenCalled();
   provenTestServer(f.dir);
   writeSecretFile(join(f.dir, "agent.token"), `em_${"a".repeat(43)}`);

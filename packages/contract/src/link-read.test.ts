@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import {
-  ITEM_READ_MAX_PAGE,
   ITEM_READ_PAGE_BYTES,
   ItemRead,
   ItemReadRequest,
+  parseItemReadCursor,
   ReadLinkInput,
   ReadResult,
 } from "./link-read.ts";
@@ -62,15 +62,29 @@ test("refuses spots, ambiguous addresses and invalid view state", () => {
     expect(parseItemUrl(bad), bad).toBeUndefined();
 });
 
-test("bounds read inputs and rejects extra item request fields", () => {
-  for (const input of [{ link }, { link, page: ITEM_READ_MAX_PAGE, revision: 1 }])
-    expect(ReadLinkInput.parse(input)).toEqual(input);
+test("only canonical cursors of safe integers can resume a read", () => {
+  const next = "42.1025.0.9007199254740991";
+  expect(parseItemReadCursor(next)).toEqual({ revision: 42, page: 1025, part: 0, offset: Number.MAX_SAFE_INTEGER });
+  for (const input of [{ link }, { link, next }]) expect(ReadLinkInput.parse(input)).toEqual(input);
+  expect(ItemReadRequest.parse({ linkedRevision: 1, next })).toEqual({ linkedRevision: 1, next });
   for (const bad of [
-    { page: 0 },
-    { page: 1.5 },
-    { page: ITEM_READ_MAX_PAGE + 1 },
-    { revision: -1 },
-    { revision: "1" },
+    { page: 1 },
+    { revision: 1 },
+    { next: 1 },
+    ...[
+      "1.1.0",
+      "1.1.0.0.0",
+      "0.1.0.0",
+      "1.0.0.0",
+      "01.1.0.0",
+      "1.01.0.0",
+      "1.1.00.0",
+      "1.1.0.01",
+      "1.1.-1.0",
+      "1.1.0.0\n",
+      "1.1.0.9007199254740992",
+      "10000000000000000.1.0.0",
+    ].map((next) => ({ next })),
   ]) {
     expect(ReadLinkInput.safeParse({ link, ...bad }).success).toBe(false);
     expect(ItemReadRequest.safeParse(bad).success).toBe(false);
@@ -86,9 +100,12 @@ test("an item page is limited in UTF-8 bytes", () => {
     spot: "item",
     latestRevision: 1,
     revision: 1,
-    page: 1,
+    page: 1025,
+    next: "1.1026.1.0",
     markdown: "🌱".repeat(ITEM_READ_PAGE_BYTES / 4),
   };
   expect(ReadResult.parse(page)).toEqual(page);
+  expect(ItemRead.safeParse({ ...page, next: 2 }).success).toBe(false);
+  expect(ItemRead.safeParse({ ...page, truncated: true }).success).toBe(false);
   expect(ItemRead.safeParse({ ...page, markdown: `${page.markdown}!` }).success).toBe(false);
 });

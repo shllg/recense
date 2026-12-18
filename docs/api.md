@@ -63,7 +63,9 @@ writeup sections, HTML passage text, or thread target, state and ordered comment
 comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 UTF-8 bytes.
 Clipping stops at a code point boundary and sets `truncated: true`.
 Thread Markdown starts with `On question: <questionId>` for a question thread and `On: <label>`
-for other targets. Any blockquoted target text or fenced target lines follow, then `State: <state>`.
+for other targets. Any blockquoted target text or target lines in a code block follow, then `State: <state>`.
+For code containing 256 or more consecutive backticks, the reader indents every line by four
+spaces and omits the fence and language label.
 Each comment starts with
 `Comment by <reviewer|agent>[, <outcome>][, unsent]:`. When a question answer has a choice summary,
 the next paragraph is `Answer: <summary>`, with the summary escaped as Markdown text. The blockquoted
@@ -99,39 +101,55 @@ Servers advertise `item-read` (`ITEM_READ_FEATURE`) for
 review, pub or Ask of its owner across origin instances. Reviewer and admin credentials receive
 `403 forbidden`. Reading leaves viewed marks, threads, placements and deliveries unchanged.
 
-`recense read <link> [--page <n>] [--revision <n>]` and MCP `read_link({ link, page?, revision? })`
-accept a plain `/r/<reviewId>` link. The origin is ignored. The hash must be empty. Each of the
-optional view fields `rev`, `tab`, `doc`, `view` and `thread` may occur once. No other query fields
-are allowed. A spot link accepts neither paging nor revision options.
+`recense read <link> [--next <cursor>]` and MCP `read_link({ link, next? })` accept a plain
+`/r/<reviewId>` link. The origin is ignored. The hash must be empty. Each of the optional view
+fields `rev`, `tab`, `doc`, `view` and `thread` may occur once. No other query fields are allowed.
+A spot link rejects `next`.
 
-The request is a strict `ItemReadRequest` with three optional positive integers. The link's
-`rev` becomes `linkedRevision` for context. The separate `revision` selects the content and
-defaults to the newest revision. The `page` defaults to 1 and can be at most 1024.
+The strict `ItemReadRequest` takes two optional fields. The link's `rev` becomes `linkedRevision`
+for context. Without `next`, reading starts at page 1 of the newest revision. While a result has
+`next`, repeat the same link with that opaque cursor string. It pins the revision and resumes at
+the first unread byte. The last page omits `next`.
+
 The strict `ItemRead` result holds `reviewId`, `title`, `kind` (`review`, `publish` or `ask`),
-`spot: "item"`, the optional `linkedRevision`, `latestRevision`, `revision`, `page` and `markdown`.
+`spot: "item"`, the optional `linkedRevision`, `latestRevision`, `revision`, the positive page
+counter `page`, `markdown` and the optional `next`. The title and latest revision are current.
 A `note` identifies a newer revision when reading an older one.
 
-When `next` is present, repeat the same link with that number as `page` and the returned
-`revision`. Concatenate the Markdown strings without separators. Pages hold at most 24,576
-UTF-8 bytes and break between lines, splitting a longer line only at a code point boundary.
-The 16 MiB total includes the final line “The rest of this item is left out: it passes 16 MiB.”
-when content is omitted. If line breaks use all 1024 pages first, the final line instead
-reports the page limit. Only the last page of a shortened item has `truncated: true`.
+Read each page on its own. Each holds at most 24,576 UTF-8 bytes of Markdown and breaks
+between lines, splitting a longer line only at a code point boundary. A page that ends inside a
+code fence closes it. The next page reopens it with the same indentation, backticks and info
+string, so concatenating pages would duplicate fence lines.
+For code containing 256 or more consecutive backticks, the reader indents every line by four
+spaces and omits the fence and language label.
 
-Markdown starts with the title, kind and revision, then gives the nonempty sections in order.
-Writeup and Markdown docs identify each block. Topics list their files. HTML docs give passage
-text, which can include hidden text. Source docs show line numbers and diff hunks show old
-and new numbers. Added and deleted files list every line up to the hunk limit, and a changed file
-whose edit exceeds 4,096 lines or whose hunks exceed 100,000 lines reads “The diff is too long
-to show.” Questions include question and option IDs and answer status. Each section
-describes its comment targets. Threads come last, in creation order, with the same targets,
-state, comments and notes as thread reads. Thread state can change between requests.
+Page 1 starts with the title, kind and revision. The nonempty sections follow in order.
+Writeup and Markdown docs identify each block. Writeup markers include the kind of each
+`checked` or `needsYou` item, such as `(ran)` or `(decide)`. Topics list their files. HTML docs give
+passage text, which can include hidden text. Source docs show line numbers. Each diff file gives
+the exact path in a `Path:` line and the previous path in `Old path:` for a rename. Hunks show
+old and new numbers. Added and deleted files list every line up to the hunk limit, and a changed
+file whose edit exceeds 4,096 lines or whose hunks exceed 100,000 lines reads “The diff is too
+long to show.” A flagged file lists its retained text side, if any, and explains why the other
+side is hidden.
+
+Each section describes its comment targets. Both `source-lines` and `lines` require `path`,
+`start`, `end`, `lines` (the exact text of the inclusive range), `before` and `after` (up to three
+lines immediately before and after the range, with empty arrays allowed). Diff `lines` targets
+also require `side` (`old` or `new`). Questions include question and option IDs. A separate
+question status section lists each ID as open or answered just before the threads. Threads
+appear in creation order with the same targets, state, comments and notes as thread reads.
+Question status and threads are live and can change between pages.
 
 A missing or foreign review returns `404 unknown_review` and a binned review returns
-`409 review_in_bin`. A future `linkedRevision` or `revision`, a missing requested `revision` or a
-page past the end returns `404 not_found`. Whole-item and spot reads share the per-owner queue
-and the 35,000 ms client timeout. All work for one page shares one 10,000 ms run budget.
-Exceeding it returns `413 too_large`.
+`409 review_in_bin`. A malformed cursor returns `400 invalid_request`. A future `linkedRevision`,
+a missing or future cursor revision, a part past the end, a header on a later page or an offset
+outside the part's UTF-8 code point boundaries returns `404 not_found`. If a thread has shortened
+past the offset, reading continues with the next part.
+
+Whole-item and spot reads share the per-owner queue (`429 rate_limited` when full) and the
+35,000 ms client timeout. All work for one page shares one 10,000 ms run budget. Exceeding it
+returns `413 too_large`.
 
 ## Credentials and headers
 

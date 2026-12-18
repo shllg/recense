@@ -11,19 +11,26 @@ export const LINK_READ_WAITING = 2;
 export const LINK_READ_CLIENT_TIMEOUT_MS = (LINK_READ_WAITING + 1) * LINK_READ_RUN_MS + 5_000;
 export const ITEM_READ_FEATURE = "item-read";
 export const ITEM_READ_PAGE_BYTES = 24576;
-export const ITEM_READ_TOTAL_BYTES = 16777216;
-export const ITEM_READ_MAX_PAGE = 1024;
-const page = z.int().min(1).max(ITEM_READ_MAX_PAGE);
+
+export const ItemReadCursor = z
+  .string()
+  .regex(/^[1-9]\d{0,15}\.[1-9]\d{0,15}\.(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})$/)
+  .refine((value) => value.split(".", 4).every((part) => Number.isSafeInteger(Number(part))));
+export type ItemReadCursor = z.infer<typeof ItemReadCursor>;
+
+export function parseItemReadCursor(cursor: ItemReadCursor) {
+  const fields = ItemReadCursor.parse(cursor).split(".");
+  return { revision: Number(fields[0]), page: Number(fields[1]), part: Number(fields[2]), offset: Number(fields[3]) };
+}
+
 export const ItemReadRequest = z.strictObject({
   linkedRevision: ReviewLinkFrom.optional(),
-  revision: ReviewLinkFrom.optional(),
-  page: page.optional(),
+  next: ItemReadCursor.optional(),
 });
 export type ItemReadRequest = z.infer<typeof ItemReadRequest>;
-export const ReadLinkInput = z.object({
+export const ReadLinkInput = z.strictObject({
   link: z.string().max(MAX_REVIEW_LINK_HREF_LENGTH + 2048),
-  page: page.optional(),
-  revision: ReviewLinkFrom.optional(),
+  next: ItemReadCursor.optional(),
 });
 export type ReadLinkInput = z.infer<typeof ReadLinkInput>;
 export const LinkReadRequest = ReviewLink;
@@ -61,11 +68,10 @@ export const ItemRead = z.strictObject({
   linkedRevision: ReviewLinkFrom.optional(),
   latestRevision: ReviewLinkFrom,
   revision: ReviewLinkFrom,
-  page,
-  next: page.optional(),
+  page: z.int().positive(),
+  next: ItemReadCursor.optional(),
   note: z.string().optional(),
   markdown: z.string().refine((value) => new TextEncoder().encode(value).length <= ITEM_READ_PAGE_BYTES),
-  truncated: z.literal(true).optional(),
 });
 export type ItemRead = z.infer<typeof ItemRead>;
 export const ReadResult = z.union([LinkRead, ItemRead]);

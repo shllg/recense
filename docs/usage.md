@@ -291,11 +291,12 @@ recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111?tab=w
 
 A link to a whole item, as the address bar shows it, returns its newest revision: the writeup,
 topics, docs, the diff with line numbers, questions and comment threads, each with the ids a
-comment would point at. Paste it into the agent the same way. A large item comes in pages. When the JSON has `next`, read that page with the same link and the
-returned `revision`.
+comment would point at. Paste it into the agent the same way. A large item comes in pages, each
+readable on its own. When the JSON has `next`, read the next page with the same link and that
+value.
 
 ```sh
-recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111' --page 2 --revision 3
+recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111' --next 3.2.14.1024
 ```
 
 An attached machine reads from its configured hub, even when the link names localhost.

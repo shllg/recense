@@ -104,7 +104,7 @@ test("an MCP tool on a newer database returns the exact diagnostic", async () =>
   });
 });
 
-test("read_link and the CLI return identical pages for the same item link and revision", async () => {
+test("read_link and the CLI return identical pages for the same item link and cursor", async () => {
   const f = await directFixture();
   const text = `${"water ".repeat(5000)}done`;
   await writeFile(join(f.source, "plan.md"), text);
@@ -118,22 +118,22 @@ test("read_link and the CLI return identical pages for the same item link and re
   await client.connect(clientTransport);
   f.cleanup.push(() => client.close());
   const link = `/r/${reviewId}`;
-  const compare = async (page?: number, revision?: number) => {
+  const compare = async (next?: string) => {
     const cli = f.output();
-    const flags = page && revision ? ["--page", String(page), "--revision", String(revision)] : [];
+    const flags = next ? ["--next", next] : [];
     expect(await run(["read", link, ...flags], cli.io)).toBe(0);
     const expected = ItemRead.parse(JSON.parse(cli.stdout.join("")));
-    const response = await client.callTool({ name: "read_link", arguments: { link, page, revision } });
+    const response = await client.callTool({ name: "read_link", arguments: { link, next } });
     expect(response.structuredContent).toEqual(expected);
     expect(response.content).toEqual([{ type: "text", text: JSON.stringify(expected) }]);
     return expected;
   };
   const first = await compare();
-  expect(first.next).toBe(2);
+  expect(first.next).toEqual(expect.any(String));
   let page = first;
   let markdown = first.markdown;
   while (page.next) {
-    const next = await compare(page.next, first.revision);
+    const next = await compare(page.next);
     expect(next.page).toBe(page.page + 1);
     markdown += next.markdown;
     page = next;
@@ -143,7 +143,7 @@ test("read_link and the CLI return identical pages for the same item link and re
     (
       await client.callTool({
         name: "read_link",
-        arguments: { link: `${link}?tab=writeup&from=1#topic-soil`, page: 1 },
+        arguments: { link: `${link}?tab=writeup&from=1#topic-soil`, next: first.next },
       })
     ).isError,
   ).toBe(true);

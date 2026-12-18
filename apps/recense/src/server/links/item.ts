@@ -1,4 +1,4 @@
-import { type ItemRead, type ItemReadRequest, LINK_READ_RUN_MS } from "@recense/contract";
+import { type ItemRead, type ItemReadRequest, LINK_READ_RUN_MS, parseItemReadCursor } from "@recense/contract";
 import {
   ITEM_DIFF,
   ITEM_DOCS,
@@ -6,6 +6,7 @@ import {
   ITEM_TOPICS,
   ItemPager,
   itemHeader,
+  itemQuestionStatus,
   itemThread,
   itemTopic,
 } from "@recense/core";
@@ -19,43 +20,17 @@ import { blobBytes, type ReadContext, type Revision, writeupBytes } from "./sour
 import { readThread } from "./thread.ts";
 import type { ItemWork } from "./work.ts";
 
-type AddPart = (markdown: string) => boolean;
+type Part = () => string | Promise<string>;
 
-async function readThreads(ctx: ReadContext, reviewId: string, revision: Revision, add: AddPart) {
-  const { q, ownerId } = ctx;
-  const order = sql<number>`${threads}.rowid`;
-  let cursor = 0;
-  for (;;) {
-    const rows = await q
-      .select({ id: threads.id, ord: order })
-      .from(threads)
-      .where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), gt(order, cursor)))
-      .orderBy(order)
-      .limit(32);
-    if (!cursor && rows.length && add(ITEM_THREADS)) return;
-    for (const row of rows) {
-      cursor = row.ord;
-      if (add(itemThread(row.id))) return;
-      let complete = false;
-      const content = await readThread(ctx, reviewId, revision, row.id, (part) => {
-        complete = add(part);
-        return complete;
-      });
-      if (complete || (content.note && add(content.note))) return;
-    }
-    if (rows.length < 32) return;
-  }
-}
-
-async function readParts(
+async function itemParts(
   ctx: ReadContext,
   reviewId: string,
   revision: Revision & Pick<ItemRead, "kind">,
-  write: AddPart,
+  header: Part,
 ) {
+  const parts: Part[] = [header];
   const { q, ownerId } = ctx;
   const { id, seq, kind } = revision;
-  const add = (part: string) => part !== "" && (write("\n\n") || write(part));
   const format = async (work: ItemWork) => {
     const result = await ctx.run(work);
     if (result.kind !== "item-markdown") throw new ApiError("internal");
@@ -63,8 +38,10 @@ async function readParts(
   };
 
   if (kind === "review") {
-    const bytes = await writeupBytes(ctx, id);
-    if (bytes && add(await format({ kind: "item-writeup", bytes, seq }))) return;
+    parts.push(async () => {
+      const bytes = await writeupBytes(ctx, id);
+      return bytes ? format({ kind: "item-writeup", bytes, seq }) : "";
+    });
   }
 
   // The revision id comes from the owner's review. Load only file metadata here,
@@ -90,32 +67,34 @@ async function readParts(
     .from(topics)
     .where(and(eq(topics.ownerId, ownerId), eq(topics.revisionId, id)))
     .orderBy(topics.importance, sql`${topics}.rowid`);
-  if (ranked.length && add(ITEM_TOPICS)) return;
+  if (ranked.length) parts.push(() => ITEM_TOPICS);
   for (const topic of ranked) {
-    const paths = rows.filter((file) => file.topic === topic.slug).map((file) => file.path);
-    if (add(itemTopic(topic, paths))) return;
+    parts.push(() => {
+      const paths = rows.filter((file) => file.topic === topic.slug).map((file) => file.path);
+      return itemTopic(topic, paths);
+    });
   }
 
   const docs = rows.filter((file) => file.role === "doc");
-  if (docs.length && add(ITEM_DOCS)) return;
+  if (docs.length) parts.push(() => ITEM_DOCS);
   for (const doc of docs) {
-    // Every file and question set has a heading. Its separator alone can
-    // establish that another page exists before we read the blob.
-    if (write("\n\n")) return;
-    const formatName = doc.media === "text/html" ? "html" : doc.media === "text/plain" ? "source" : "markdown";
-    const hash = formatName === "html" ? doc.next : doc.rendered;
-    if (formatName === "html" && !hash) throw new ApiError("not_found");
-    const bytes = hash ? await blobBytes(ctx, hash) : null;
-    if (write(await format({ kind: "item-doc", path: doc.path, format: formatName, bytes }))) return;
+    parts.push(async () => {
+      const kind = doc.media === "text/html" ? "html" : doc.media === "text/plain" ? "source" : "markdown";
+      const hash = kind === "html" ? doc.next : doc.rendered;
+      if (kind === "html" && !hash) throw new ApiError("not_found");
+      const bytes = hash ? await blobBytes(ctx, hash) : null;
+      return format({ kind: "item-doc", path: doc.path, format: kind, bytes });
+    });
   }
 
   const diffs = kind === "review" ? rows.filter((file) => file.role === "diff") : [];
-  if (diffs.length && add(ITEM_DIFF)) return;
+  if (diffs.length) parts.push(() => ITEM_DIFF);
   for (const file of diffs) {
-    if (write("\n\n")) return;
-    const old = !file.flag && file.old ? await blobBytes(ctx, file.old) : null;
-    const next = !file.flag && file.next ? await blobBytes(ctx, file.next) : null;
-    if (write(await format({ kind: "item-diff", file, old, next }))) return;
+    parts.push(async () => {
+      const old = file.old ? await blobBytes(ctx, file.old) : null;
+      const next = file.next ? await blobBytes(ctx, file.next) : null;
+      return format({ kind: "item-diff", file, old, next });
+    });
   }
 
   const set = await q
@@ -124,21 +103,82 @@ async function readParts(
     .where(and(eq(questionSets.ownerId, ownerId), eq(questionSets.reviewId, reviewId), eq(questionSets.revisionId, id)))
     .get();
   if (set?.hash) {
-    if (write("\n\n")) return;
-    const states = await q
-      .select({ id: revisionQuestions.questionId, open: isQuestionOpen })
-      .from(revisionQuestions)
-      .where(
-        and(
-          eq(revisionQuestions.ownerId, ownerId),
-          eq(revisionQuestions.reviewId, reviewId),
-          eq(revisionQuestions.revisionId, id),
-        ),
-      )
-      .orderBy(revisionQuestions.position);
-    if (write(await format({ kind: "item-questions", bytes: await blobBytes(ctx, set.hash), states }))) return;
+    const hash = set.hash;
+    parts.push(async () => format({ kind: "item-questions", bytes: await blobBytes(ctx, hash) }));
+    parts.push(async () => {
+      const states = await q
+        .select({ id: revisionQuestions.questionId, open: isQuestionOpen })
+        .from(revisionQuestions)
+        .where(
+          and(
+            eq(revisionQuestions.ownerId, ownerId),
+            eq(revisionQuestions.reviewId, reviewId),
+            eq(revisionQuestions.revisionId, id),
+          ),
+        )
+        .orderBy(revisionQuestions.position);
+      return itemQuestionStatus(states);
+    });
   }
-  await readThreads(ctx, reviewId, revision, add);
+  return parts;
+}
+
+async function readParts(
+  ctx: ReadContext,
+  reviewId: string,
+  revision: Revision,
+  parts: Part[],
+  start: number,
+  pager: ItemPager,
+  checkTime: () => void,
+) {
+  for (let part = start; part < parts.length; part++) {
+    checkTime();
+    const format = parts[part];
+    if (!format) throw new ApiError("not_found");
+    // All parts after the optional writeup have a heading. Their separator
+    // can fill the page before we open the next file or start another job.
+    if (part > 1 && pager.add(part, "\n\n", true)) return;
+    const markdown = await format();
+    if (pager.add(part, part === 1 && markdown ? `\n\n${markdown}` : markdown)) return;
+  }
+
+  // The pinned revision fixes indices 0..parts.length-1. Reserve parts.length
+  // for the threads heading, then add each thread's rowid to that base. A
+  // deleted row leaves a gap, so later threads keep their cursor positions.
+  const heading = parts.length;
+  const { q, ownerId } = ctx;
+  const order = sql<number>`${threads}.rowid`;
+  let cursor = Math.max(0, start - heading - 1);
+  let first = true;
+  for (;;) {
+    checkTime();
+    const rows = await q
+      .select({ id: threads.id, ord: order })
+      .from(threads)
+      .where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId), gt(order, cursor)))
+      .orderBy(order)
+      .limit(32);
+    if (first) {
+      if (!rows.length && start >= heading) throw new ApiError("not_found");
+      if (rows.length && start <= heading && pager.add(heading, `\n\n${ITEM_THREADS}`)) return;
+      first = false;
+    }
+    for (const row of rows) {
+      cursor = row.ord;
+      const part = heading + row.ord;
+      let complete = false;
+      const add = (paragraph: string) => {
+        checkTime();
+        complete = pager.add(part, `\n\n${paragraph}`, true);
+        return complete;
+      };
+      if (add(itemThread(row.id))) return;
+      const content = await readThread(ctx, reviewId, revision, row.id, add);
+      if (complete || (content.note && add(content.note))) return;
+    }
+    if (rows.length < 32) return;
+  }
 }
 
 export async function readReviewItem(
@@ -157,33 +197,37 @@ export async function readReviewItem(
   const owned = and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId));
   const fields = { id: revisions.id, seq: revisions.seq, base: revisions.base, kind: revisionKind };
   const latest = await q.select(fields).from(revisions).where(owned).orderBy(desc(revisions.seq)).limit(1).get();
-  if (!latest || (request.linkedRevision ?? 0) > latest.seq || (request.revision ?? 0) > latest.seq)
+  const cursor = request.next ? parseItemReadCursor(request.next) : undefined;
+  if (!latest || (request.linkedRevision ?? 0) > latest.seq || (cursor?.revision ?? 0) > latest.seq)
     throw new ApiError("not_found");
   const shown =
-    request.revision === undefined || request.revision === latest.seq
+    !cursor || cursor.revision === latest.seq
       ? latest
       : await q
           .select(fields)
           .from(revisions)
-          .where(and(owned, eq(revisions.seq, request.revision)))
+          .where(and(owned, eq(revisions.seq, cursor.revision)))
           .get();
   if (!shown) throw new ApiError("not_found");
 
   const info = { title, kind: shown.kind, revision: shown.seq, latestRevision: latest.seq };
-  const pager = new ItemPager(request.page ?? 1);
-  pager.add(itemHeader(info));
-  await readParts(ctx, reviewId, shown, (part) => {
-    checkTime();
-    return pager.add(part);
-  });
+  const start = cursor ?? { page: 1, part: 0, offset: 0 };
+  if (start.part === 0 && start.page !== 1) throw new ApiError("not_found");
+  const parts = await itemParts(ctx, reviewId, shown, () => itemHeader(info));
+  const pager = new ItemPager(start);
+  await readParts(ctx, reviewId, shown, parts, start.part, pager, checkTime);
   checkTime();
-  const page = pager.finish();
-  if (!page) throw new ApiError("not_found");
+  const result = pager.finish();
+  if ("error" in result) throw new ApiError(result.error);
+  const { markdown, next } = result;
+  if (next && !Number.isSafeInteger(start.page + 1)) throw new ApiError("not_found");
   return {
     reviewId,
     spot: "item",
     ...info,
-    ...page,
+    page: start.page,
+    markdown,
+    ...(next && { next: `${shown.seq}.${start.page + 1}.${next.part}.${next.offset}` }),
     ...(request.linkedRevision !== undefined && { linkedRevision: request.linkedRevision }),
     ...(shown.seq < latest.seq && { note: `Revision ${latest.seq} is newer than revision ${shown.seq} shown here.` }),
   };

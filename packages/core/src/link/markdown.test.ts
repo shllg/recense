@@ -1,6 +1,6 @@
 import type { RenderedBlock } from "@recense/contract";
 import { expect, test } from "vitest";
-import { blocksToMarkdown } from "./markdown.ts";
+import { blocksToMarkdown, codeFence } from "./markdown.ts";
 
 function block(html: string, extra: Partial<RenderedBlock> = {}): RenderedBlock {
   return { id: "overview-00000001", section: "overview", kind: "paragraph", text: "", html, ...extra };
@@ -26,6 +26,18 @@ test("chooses fences outside source runs and keeps highlighted code and diagram 
   );
   expect(blocksToMarkdown([block("", { kind: "chart", source: "{}" })])).toBe("```chart\n{}\n```");
 });
+
+test("255 backticks keep a language fence and 256 indent every line, including blank lines", () => {
+  const ticks = "`".repeat(255);
+  const fence = "`".repeat(256);
+  expect(codeFence(ticks, "ts")).toBe(`${fence}ts\n${ticks}\n${fence}`);
+  const text = `${fence}\n\n## Threads\n`;
+  const indented = `    ${fence}\n    \n    ## Threads\n    `;
+  expect(codeFence(text, "ts")).toBe(indented);
+  const pre = block('<pre><code class="language-ts"></code></pre>', { kind: "code", text });
+  expect(blocksToMarkdown([pre])).toBe(indented);
+});
+
 test("numbers nested lists, quotes lines and preserves table cells", () => {
   expect(blocksToMarkdown([block('<ol start="4"><li>Outer<ul><li>inner</li></ul></li><li>next</li></ol>')])).toBe(
     "4. Outer\n   - inner\n5. next",

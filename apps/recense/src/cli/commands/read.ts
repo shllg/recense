@@ -1,6 +1,6 @@
 import {
   ITEM_READ_FEATURE,
-  ItemReadRequest,
+  ItemReadCursor,
   LINK_READ_CLIENT_TIMEOUT_MS,
   LINK_READ_FEATURE,
   parseItemUrl,
@@ -13,7 +13,7 @@ import { readItemDirect, readLinkDirect } from "../direct/index.ts";
 import { apiRequest, CliError, CliUsageError, printTerminalJson } from "../http.ts";
 import { resolveTarget } from "../target.ts";
 
-const USAGE = "Usage: recense read <link> [--page <n>] [--revision <n>]";
+const USAGE = "Usage: recense read <link> [--next <cursor>]";
 
 export async function readLink(
   stateDir: string,
@@ -24,7 +24,7 @@ export async function readLink(
   if (!parsed) throw new CliError("not a recense review link");
   const { reviewId } = parsed;
   const spot = "link" in parsed;
-  if (spot && (options.page !== undefined || options.revision !== undefined)) throw new CliUsageError(USAGE);
+  if (spot && options.next !== undefined) throw new CliUsageError(USAGE);
   const target = await resolveTarget(stateDir);
   signal?.throwIfAborted();
   const request = spot ? parsed.link : { ...options, linkedRevision: parsed.linkedRevision };
@@ -53,17 +53,9 @@ export async function readLink(
 }
 
 export async function readCommand(stateDir: string, args: string[], io: Io) {
-  const [link] = args;
+  const [link, flag, next] = args;
   if (link === undefined) throw new CliUsageError(USAGE);
-  const options: Pick<ReadLinkInput, "page" | "revision"> = {};
-  for (let i = 1; i < args.length; i += 2) {
-    const flag = args[i];
-    const value = args[i + 1];
-    if (!value || !/^\d+$/.test(value)) throw new CliUsageError(USAGE);
-    if (flag === "--page" && options.page === undefined) options.page = Number(value);
-    else if (flag === "--revision" && options.revision === undefined) options.revision = Number(value);
-    else throw new CliUsageError(USAGE);
-  }
-  if (!ItemReadRequest.safeParse(options).success) throw new CliUsageError(USAGE);
-  await printTerminalJson(io, await readLink(stateDir, { link, ...options }));
+  if (args.length !== 1 && (args.length !== 3 || flag !== "--next" || !ItemReadCursor.safeParse(next).success))
+    throw new CliUsageError(USAGE);
+  await printTerminalJson(io, await readLink(stateDir, { link, next }));
 }

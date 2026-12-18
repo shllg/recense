@@ -56,6 +56,7 @@ test("the same copied URL works directly, through a proven local server and from
 test("a plain pub link returns the same Markdown and block ids directly and over HTTP", async () => {
   const f = await directFixture();
   workInThread(executors);
+  await writeFile(join(f.source, "plan.md"), `# Synthetic plan\n\nReview this plan.\n\n${"water ".repeat(5000)}done`);
   await writeFile(
     f.manifest,
     JSON.stringify({
@@ -80,8 +81,11 @@ test("a plain pub link returns the same Markdown and block ids directly and over
   const direct = await read();
   expect(direct).toMatchObject({ reviewId, kind: "publish", spot: "item", linkedRevision: 1, revision: 1, page: 1 });
   expect(direct.markdown).toMatch(
-    /\[block doc-[0-9a-f-]+\]\n# Synthetic plan\n\n\[block doc-[0-9a-f-]+\]\nReview this plan\.$/,
+    /\[block doc-[0-9a-f-]+\]\n# Synthetic plan\n\n\[block doc-[0-9a-f-]+\]\nReview this plan\./,
   );
+  if (!direct.next) throw new Error("Missing cursor");
+  const second = await read("--next", direct.next);
+  expect(second.page).toBe(2);
   const server = await f.reviewer();
   const proof = provenTestServer(f.stateDir, ["item-read"]);
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
@@ -90,11 +94,11 @@ test("a plain pub link returns the same Markdown and block ids directly and over
     expect(url.origin).toBe("http://127.0.0.1:3636");
     if (request.headers.has("X-Recense-Challenge")) return proof(url, init);
     expect(url.pathname).toBe(`/api/v1/reviews/${reviewId}/read-item`);
-    expect(await request.clone().json()).toEqual({ linkedRevision: 1, page: 1, revision: 1 });
+    expect(await request.clone().json()).toEqual({ linkedRevision: 1, next: direct.next });
     request.headers.set("Host", url.host);
     return server.app.fetch(request);
   });
-  expect(await read("--revision", "1", "--page", "1")).toEqual(direct);
+  expect(await read("--next", direct.next)).toEqual(second);
 });
 
 const plain = "/r/11111111-1111-4111-8111-111111111111";
@@ -102,17 +106,17 @@ const spot = `${plain}?tab=writeup&from=1#topic-seeds`;
 test.each([
   { args: [] },
   { args: ["one", "two"] },
-  { args: [spot, "--page", "1"] },
-  { args: [spot, "--revision", "1"] },
-  { args: [plain, "--page", "0"] },
-  { args: [plain, "--page", "1025"] },
-  { args: [plain, "--revision", "1.5"] },
-  { args: [plain, "--page", "1", "--page", "2"] },
-  { args: [plain, "--revision"] },
+  { args: [spot, "--next", "1.2.3.4"] },
+  { args: [plain, "--page", "1"] },
+  { args: [plain, "--revision", "1"] },
+  { args: [plain, "--next"] },
+  { args: [plain, "--next", "1.2.0"] },
+  { args: [plain, "--next", "0.1.0.0"] },
+  { args: [plain, "--next", "1.2.3.4", "--next", "1.2.3.4"] },
 ])("read with arguments $args exits 2", async ({ args }) => {
   const f = await commandFixture();
   expect(await run(["read", ...args], f.io)).toBe(2);
-  expect(f.stderr).toEqual(["recense: Usage: recense read <link> [--page <n>] [--revision <n>]\n"]);
+  expect(f.stderr).toEqual(["recense: Usage: recense read <link> [--next <cursor>]\n"]);
   expect(f.stdout).toEqual([]);
   expect(f.fetcher).not.toHaveBeenCalled();
 });

@@ -1,11 +1,13 @@
-import type { RenderedBlock } from "@recense/contract";
+import { LIMITS, type RenderedBlock, Target } from "@recense/contract";
 import { expect, test } from "vitest";
 import { DOWNLOAD_DIFF_LINES, itemDiffHunks } from "../render/download-diff.ts";
 import {
+  ITEM_DIFF,
   itemDiff,
   itemHeader,
   itemHtmlDoc,
   itemMarkdownDoc,
+  itemQuestionStatus,
   itemQuestions,
   itemSourceDoc,
   itemTopic,
@@ -70,6 +72,8 @@ test("diff hunks count each side independently and describe unavailable text", (
   expect(diff).toBe(
     [
       "### care.ts (renamed; was seed.ts)",
+      "Path: `care.ts`",
+      "Old path: `seed.ts`",
       "Topic: `care`",
       "````diff",
       "@@ old 1 new 1 @@",
@@ -92,11 +96,11 @@ test.each([null, ""])("a missing or empty side (%j) lists all 5000 added or dele
   const text = `${lines.join("\r\n")}\r\n`;
   const added = itemDiff({ ...textFile, status: "added" }, empty, text);
   const deleted = itemDiff({ ...textFile, status: "deleted" }, text, empty);
-  expect(added.split("\n").slice(2, -1)).toEqual([
+  expect(added.split("\n").slice(3, -1)).toEqual([
     "@@ old 0 new 1 @@",
     ...lines.map((line, i) => `+      ${String(i + 1).padStart(4)} | ${line}`),
   ]);
-  expect(deleted.split("\n").slice(2, -1)).toEqual([
+  expect(deleted.split("\n").slice(3, -1)).toEqual([
     "@@ old 1 new 0 @@",
     ...lines.map((line, i) => `- ${String(i + 1).padStart(4)}      | ${line}`),
   ]);
@@ -118,7 +122,7 @@ test("a modified file still stops at the edit limit", () => {
   expect(diff).toContain("The diff is too long to show.");
 });
 
-test("question sets give intro, context, status, explicit and built-in choice ids", () => {
+test("question sets give intro, context and choice ids separately from live status", () => {
   const questions = itemQuestions({
     path: "ask.json",
     version: 1,
@@ -141,8 +145,79 @@ test("question sets give intro, context, status, explicit and built-in choice id
   expect(questions).toContain("`question` with `path` `ask.json` and `questionId`.");
   expect(questions).toContain("[block qs-00000001]\nGrow *seeds*.");
   expect(questions).toContain(
-    "### `pick`: Choose \\*one\\*\nType: one. Open.\n- `a`: \\[Alpha\\] (recommended)\n- `b`: Beta",
+    "### `pick`: Choose \\*one\\*\nType: one.\n- `a`: \\[Alpha\\] (recommended)\n- `b`: Beta",
   );
   expect(questions).toContain("[block q-pick-00000001]");
-  expect(questions).toContain("Type: yes-no. Answered.\n- `yes`: Yes\n- `no`: No");
+  expect(questions).not.toMatch(/Open|Answered/);
+  expect(
+    itemQuestionStatus([
+      { id: "pick", open: 1 },
+      { id: "ready", open: 0 },
+    ]),
+  ).toBe("## Question status\n- `pick`: Open.\n- `ready`: Answered.");
+  expect(questions).toContain("Type: yes-no.\n- `yes`: Yes\n- `no`: No");
+});
+
+test("writeup block markers distinguish kinds even when the text is identical", () => {
+  const ran = { ...block, id: "checked-00000001" };
+  const alsoRan = { ...block, id: "checked-00000002" };
+  const reasoned = { ...block, id: "checked-00000003" };
+  const decide = { ...block, id: "needsYou-00000001" };
+  const markdown = itemWriteup(
+    {
+      sections: [
+        { key: "checked", label: "Checked", topic: null, blocks: [ran, alsoRan, reasoned] },
+        { key: "needsYou", label: "Needs you", topic: null, blocks: [decide] },
+      ],
+      checked: [
+        { kind: "ran", blockIds: [ran.id, alsoRan.id] },
+        { kind: "reasoned", blockIds: [reasoned.id] },
+      ],
+      needsYou: [{ kind: "decide", blockIds: [decide.id] }],
+    },
+    1,
+  );
+  expect(markdown).toContain("[block checked-00000001] (ran)");
+  expect(markdown).toContain("[block checked-00000002] (ran)");
+  expect(markdown).toContain("[block checked-00000003] (reasoned)");
+  expect(markdown).toContain("[block needsYou-00000001] (decide)");
+});
+
+test("renames preserve exact paths in inline code even when headings trim them", () => {
+  const file = { ...textFile, path: " care.txt ", oldPath: " seed.txt ", status: "renamed" } as const;
+  expect(itemDiff(file, "old", "new")).toContain("Path: `  care.txt  `\nOld path: `  seed.txt  `");
+});
+
+test("flagged files explain the hidden side and number the retained side", () => {
+  const file = { ...textFile, status: "modified" } as const;
+  const old = itemDiff({ ...file, flag: "binary" }, "dry\n", null);
+  expect(old).toContain("The new side is binary.\n```diff\n@@ old 1 new 0 @@\n- 1   | dry");
+  const next = itemDiff({ ...file, flag: "oversized" }, null, "wet\n");
+  expect(next).toContain("The old side is too large to show.\n```diff\n@@ old 0 new 1 @@\n+   1 | wet");
+});
+
+test.each(["source-lines", "lines"])("the printed fields and listing suffice for a %s target", (kind) => {
+  const lines = ["dry", " wet ", "sun"];
+  const markdown =
+    kind === "source-lines"
+      ? itemSourceDoc(textFile.path, { language: "text", lines: lines.map((text) => [{ text }]) })
+      : `${ITEM_DIFF}\n\n${itemDiff({ ...textFile, status: "added" }, null, lines.join("\n"))}`;
+  const guidance = markdown.split("\n").find((line) => line.startsWith("Comment on lines:"));
+  expect(guidance).toContain(`up to ${LIMITS.diffContextLines} lines`);
+  expect(guidance).toContain("empty arrays allowed");
+  expect(guidance).toContain("exact text of lines start through end, inclusive");
+  const row = markdown.match(/^([+]?)[ ]*(\d+) \| ( wet )$/m);
+  if (!row) throw new Error("Missing numbered line");
+  const selected = {
+    kind,
+    path: markdown.match(/(?:`path`|Path:) `([^`]+)`/)?.[1],
+    ...(row[1] && { side: "new" }),
+    start: Number(row[2]),
+    end: Number(row[2]),
+    lines: [row[3]],
+    before: [],
+    after: [],
+  };
+  for (const field of Object.keys(selected)) expect(guidance).toContain(`\`${field === "kind" ? kind : field}\``);
+  expect(Target.parse(selected)).toMatchObject({ kind, path: textFile.path, start: 2, end: 2, lines: [" wet "] });
 });

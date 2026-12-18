@@ -4,6 +4,7 @@ import {
   type FileStatus,
   type ItemRead,
   itemKind,
+  LIMITS,
   type QuestionSetView,
   type RenderedBlock,
   type RenderedWriteup,
@@ -13,13 +14,23 @@ import {
 import { docText } from "../place/html.ts";
 import { type DownloadDiffHunk, itemDiffHunks } from "../render/download-diff.ts";
 import { singleLine } from "./content.ts";
-import { blocksToMarkdown, codeFence, inlineCode, literal } from "./markdown.ts";
+import { blocksToMarkdown, CODE_INDENT, codeFence, inlineCode, literal } from "./markdown.ts";
 
 const label = (value: string) => literal(singleLine(value));
 const field = (value: string) => inlineCode(value.replace(/[\r\n\u2028\u2029]/gu, " "));
 
-function blocks(values: RenderedBlock[]) {
-  return values.map((block) => `[block ${block.id}]\n${blocksToMarkdown([block])}`).join("\n\n");
+// An indented code block needs a blank line after the preceding paragraph.
+function afterLabel(markdown: string) {
+  return markdown.startsWith(CODE_INDENT) ? `\n${markdown}` : markdown;
+}
+
+function blocks(values: RenderedBlock[], kinds?: ReadonlyMap<string, string>) {
+  return values
+    .map((block) => {
+      const kind = kinds?.get(block.id);
+      return `[block ${block.id}]${kind ? ` (${kind})` : ""}\n${afterLabel(blocksToMarkdown([block]))}`;
+    })
+    .join("\n\n");
 }
 
 export function itemHeader({
@@ -40,11 +51,14 @@ export function itemHeader({
 export function itemWriteup(writeup: RenderedWriteup, seq: number) {
   const sections = writeup.sections.filter(({ key, blocks }) => shownWriteupSection(key, seq) && blocks.length);
   if (!sections.length) return "";
+  const kinds = new Map<string, string>();
+  for (const item of [...(writeup.checked ?? []), ...(writeup.needsYou ?? [])])
+    for (const id of item.blockIds) kinds.set(id, item.kind);
   return [
     "## Writeup\nComment on a block: `writeup-span` with `blockId`.",
     ...sections.map((section) => {
       const topic = section.topic ? `\nTopic: ${field(section.topic)}` : "";
-      return `### ${label(section.label)}${topic}\n\n${blocks(section.blocks)}`;
+      return `### ${label(section.label)}${topic}\n\n${blocks(section.blocks, kinds)}`;
     }),
   ].join("\n\n");
 }
@@ -74,25 +88,33 @@ export function itemHtmlDoc(path: string, html: string) {
     `### ${label(path)} (HTML)`,
     `Comment on a passage: \`html-span\` with \`path\` ${field(path)}, and quote, prefix and suffix from this text.`,
     "Text from an HTML page can include parts the page hides.",
-    text === null ? "The page text is unavailable." : codeFence(text),
+    text === null ? "The page text is unavailable." : afterLabel(codeFence(text)),
   ].join("\n");
 }
+
+const lineFields = [
+  "`start`, `end`, `lines` (the exact text of lines start through end, inclusive),",
+  `\`before\` and \`after\` (up to ${LIMITS.diffContextLines} lines immediately before and after the range, empty arrays allowed).`,
+].join(" ");
 
 export function itemSourceDoc(path: string, content: SourceContent | null) {
   const heading = [
     `### ${label(path)} (source)`,
-    `Comment on lines: \`source-lines\` with \`path\` ${field(path)}, \`start\`, \`end\` and those \`lines\`.`,
+    `Comment on lines: \`source-lines\` with \`path\` ${field(path)}, ${lineFields}`,
   ].join("\n");
   if (!content) return `${heading}\nThis document was not rendered.`;
   const width = String(content.lines.length).length;
   const lines = content.lines.map(
     (tokens, i) => `${String(i + 1).padStart(width)} | ${tokens.map((t) => t.text).join("")}`,
   );
-  return `${heading}\n${codeFence(lines.join("\n"), content.language)}`;
+  return `${heading}\n${afterLabel(codeFence(lines.join("\n"), content.language))}`;
 }
 
-export const ITEM_DIFF =
-  "## Diff\nComment on lines: `lines` with `side` (`old` or `new`), `path`, `start`, `end` and those `lines`.\nOn a whole file: `file` with `path`.";
+export const ITEM_DIFF = [
+  "## Diff",
+  `Comment on lines: \`lines\` with \`side\` (\`old\` or \`new\`), \`path\`, ${lineFields}`,
+  "On a whole file: `file` with `path`.",
+].join("\n");
 
 export type ItemDiffFile = {
   path: string;
@@ -123,15 +145,22 @@ function numberedHunk({ oldStart, newStart, lines }: DownloadDiffHunk) {
 export function itemDiff(file: ItemDiffFile, old: string | null, next: string | null) {
   const was = file.oldPath ? `; was ${label(file.oldPath)}` : "";
   const heading = [`### ${label(file.path)} (${file.status ?? "modified"}${was})`];
+  heading.push(`Path: ${inlineCode(file.path)}`);
+  if (file.oldPath) heading.push(`Old path: ${inlineCode(file.oldPath)}`);
   if (file.topic) heading.push(`Topic: ${field(file.topic)}`);
-  if (file.flag === "binary") heading.push("Binary file: no lines.");
-  else if (file.flag === "oversized") heading.push("Too large to show.");
-  else if (old === null && next === null) heading.push("No text side is available.");
-  else {
+  if (old === null && next === null) {
+    if (file.flag === "binary") heading.push("Binary file: no lines.");
+    else if (file.flag === "oversized") heading.push("Too large to show.");
+    else heading.push("No text side is available.");
+  } else {
+    if (file.flag) {
+      const side = old === null ? "old" : "new";
+      heading.push(`The ${side} side is ${file.flag === "binary" ? "binary" : "too large to show"}.`);
+    }
     const hunks = itemDiffHunks(old, next);
     if (!hunks) heading.push("The diff is too long to show.");
     else if (!hunks.length) heading.push("No text changes.");
-    else heading.push(codeFence(hunks.map(numberedHunk).join("\n"), "diff"));
+    else heading.push(afterLabel(codeFence(hunks.map(numberedHunk).join("\n"), "diff")));
   }
   return heading.join("\n");
 }
@@ -142,10 +171,7 @@ export function itemQuestions(set: QuestionSetView) {
   ];
   if (set.intro?.length) parts.push(blocks(set.intro));
   for (const question of set.questions) {
-    const lines = [
-      `### ${field(question.id)}: ${label(question.prompt)}`,
-      `Type: ${question.type}. ${question.open ? "Open" : "Answered"}.`,
-    ];
+    const lines = [`### ${field(question.id)}: ${label(question.prompt)}`, `Type: ${question.type}.`];
     if (question.topic) lines.push(`Topic: ${field(question.topic)}`);
     for (const option of effectiveQuestionOptions(question))
       lines.push(`- ${field(option.id)}: ${label(option.label)}${option.recommended ? " (recommended)" : ""}`);
@@ -153,6 +179,12 @@ export function itemQuestions(set: QuestionSetView) {
     if (question.context?.length) parts.push(blocks(question.context));
   }
   return parts.join("\n\n");
+}
+
+export function itemQuestionStatus(states: { id: string; open: number }[]) {
+  return ["## Question status", ...states.map(({ id, open }) => `- ${field(id)}: ${open ? "Open" : "Answered"}.`)].join(
+    "\n",
+  );
 }
 
 export const ITEM_THREADS = "## Threads";

@@ -5,7 +5,9 @@ import {
   type ItemReadRequest,
   LINK_READ_RUN_MS,
   LinkRead,
+  type PublishFile,
   PublishResponse,
+  parseItemReadCursor,
   RevisionView,
   ThreadCreated,
 } from "@recense/contract";
@@ -40,8 +42,21 @@ const next = "seed\nwet\n";
 const html = "<p>Use <em>water</em>.</p>";
 const diff = { path: "care.txt", oldPath: null, flag: null, topic: topic.slug, status: "modified" } as const;
 
-async function publish(kind: "review" | "publish" | "ask", text = "Plant seeds.") {
-  const blob = (value: string) => f.deps.blobs.put(f.ownerId, Buffer.from(value), "text/plain");
+const blob = (value: string) => f.deps.blobs.put(f.ownerId, Buffer.from(value), "text/plain");
+
+async function publish(
+  kind: "review" | "publish" | "ask",
+  text = "Plant seeds.",
+  {
+    title = "Garden",
+    extra = [],
+    overview = "A small garden.",
+  }: {
+    title?: string;
+    extra?: PublishFile[];
+    overview?: string;
+  } = {},
+) {
   const file = { oldPath: null, oldBlob: null, flag: null };
   const doc = { ...file, role: "doc" };
   const files =
@@ -55,7 +70,7 @@ async function publish(kind: "review" | "publish" | "ask", text = "Plant seeds."
               JSON.stringify({
                 version: 1,
                 intro: "Garden plan",
-                questions: [{ id: "plant", prompt: "Plant today?", type: "yes-no" }],
+                questions: [{ id: "plant", prompt: "Plant today?", type: "yes-no", context: text }],
               }),
             ),
           },
@@ -71,15 +86,16 @@ async function publish(kind: "review" | "publish" | "ask", text = "Plant seeds."
       base: null,
       branch: null,
       head: null,
-      title: "Garden",
+      title,
       topics: review ? [topic] : [],
-      writeup: { overview: review ? "A small garden." : "", tldr: "", decisions: null, topics: {} },
+      writeup: { overview: review ? overview : "", tldr: "", decisions: null, topics: {} },
       files: review
         ? [
             ...files,
             { ...doc, path: "page.html", assets: [], newBlob: await blob(html) },
             { ...doc, path: "weather.txt", newBlob: await blob("sunny\nrainy\n") },
             { ...diff, role: "diff", oldBlob: await blob(old), newBlob: await blob(next) },
+            ...extra,
           ]
         : files,
     },
@@ -132,14 +148,15 @@ test("review pages reassemble the full Markdown and early pages skip later blobs
   const run = vi.fn(executeWork);
   f.deps.publishExecutor = run;
   const first = await item(id);
-  expect(first.next).toBe(2);
+  expect(first.next).toEqual(expect.any(String));
   expect(get).toHaveBeenCalledTimes(2);
   expect(run.mock.calls.map(([work]) => work.kind)).toEqual(["item-writeup", "item-doc"]);
   let current = first;
   let markdown = current.markdown;
   while (current.next) {
-    expect(current.next).toBe(current.page + 1);
-    current = await item(id, { page: current.next, revision: first.revision });
+    const previous = current.page;
+    current = await item(id, { next: current.next });
+    expect(current.page).toBe(previous + 1);
     markdown += current.markdown;
   }
   expect(markdown).toEqual(
@@ -161,35 +178,36 @@ test("review pages reassemble the full Markdown and early pages skip later blobs
   expect(markdown).toContain(text);
   expect(markdown).toContain("2 | rainy");
   expect(markdown).toContain("@@ old 1 new 1 @@\n  1 1 | seed\n- 2   | dry\n+   2 | wet");
-  await error(await read(id, { page: current.page + 1 }), 404, "not_found");
 });
 
-test("the address bar revision is context and an explicit revision pins the older content and kind", async () => {
-  const id = await publish("publish");
+test("the address bar revision is context and the cursor pins older content and kind", async () => {
+  const id = await publish("publish", "Plant seeds.".repeat(3000));
+  const first = await item(id);
+  expect(first.next).toBeDefined();
   expect(await publish("review", "New plan.")).toBe(id);
   const newest = await item(id, { linkedRevision: 1 });
   expect(newest).toMatchObject({ kind: "review", linkedRevision: 1, revision: 2, latestRevision: 2 });
   expect(newest.note).toBeUndefined();
   expect(newest.markdown).toContain("New plan.");
-  const pinned = await item(id, { revision: 1 });
+  const pinned = await item(id, { next: first.next });
   expect(pinned).toMatchObject({
     kind: "publish",
     revision: 1,
     latestRevision: 2,
     note: "Revision 2 is newer than revision 1 shown here.",
   });
-  expect(pinned.markdown).toContain("Kind: Pub. Revision 1; the newest is 2.");
+  expect(pinned.markdown).not.toContain("Kind:");
   expect(pinned.markdown).toContain("Plant seeds.");
   expect(pinned.markdown).not.toContain("New plan.");
-  await error(await read(id, { revision: 3 }), 404, "not_found");
+  await error(await read(id, { next: "3.2.1.0" }), 404, "not_found");
   await error(await read(id, { linkedRevision: 3 }), 404, "not_found");
   await f.revision(3);
-  await error(await read(f.reviewId, { revision: 2 }), 404, "not_found");
+  await error(await read(f.reviewId, { next: "2.2.1.0" }), 404, "not_found");
 });
 
 test("an Ask includes current answers and the same complete thread as a spot read", async () => {
   const id = await publish("ask");
-  expect((await item(id)).markdown).toContain("Type: yes-no. Open.");
+  expect((await item(id)).markdown).toContain("## Question status\n- `plant`: Open.");
   const { threadId } = ThreadCreated.parse(
     await (
       await f.request(`/reviews/${id}/threads`, "POST", {
@@ -215,7 +233,8 @@ test("an Ask includes current answers and the same complete thread as a spot rea
   );
   const page = await item(id);
   expect(page.kind).toBe("ask");
-  expect(page.markdown).toContain("### `plant`: Plant today?\nType: yes-no. Answered.");
+  expect(page.markdown).toContain("### `plant`: Plant today?\nType: yes-no.\n");
+  expect(page.markdown).toContain("## Question status\n- `plant`: Answered.\n\n## Threads");
   expect(page.markdown).toContain(`## Threads\n\n### Thread \`${threadId}\`\n\n${spot.markdown}`);
   expect(page.markdown).toContain("> After the rain.");
 });
@@ -278,7 +297,7 @@ test("only owner agent credentials can request an unbinned item with a valid bod
     403,
     "forbidden",
   );
-  for (const bad of [{ page: 0 }, { page: 1025 }, { revision: 0 }, { extra: true }])
+  for (const bad of [{ page: 1 }, { next: "1.02.1.0" }, { next: 2 }, { revision: 1 }, { extra: true }])
     await error(await f.request(path(id), "POST", bad, "agent"), 400, "invalid_request");
   expect((await f.request(`/reviews/${id}/bin`, "POST", {})).status).toBe(204);
   await error(await read(id), 409, "review_in_bin");
@@ -329,8 +348,9 @@ test("an item continues through a thread beyond the spot limit, including its no
   await seedComments(f, threadId, 60, { body: "a".repeat(18000) });
   await f.comment(threadId, "Last reply.");
   await f.revision(2);
-  // One 18k comment fits on each page. The last reply still fits after the 60th.
-  const page = await item(f.reviewId, { page: 60 });
+  let page = await item(f.reviewId);
+  while (page.next) page = await item(f.reviewId, { next: page.next });
+  expect(page.page).toBe(60);
   expect(page.markdown).toContain("> Last reply.");
   expect(page.markdown).toContain("The thread has no place in revision 2. Showing its original target.");
   expect(page.next).toBeUndefined();
@@ -344,4 +364,176 @@ test("a real worker reads the writeup, docs and both diff sides in sequence", as
   expect(markdown).toContain("Use water.");
   expect(markdown).toContain("2 | rainy");
   expect(markdown).toContain("- 2   | dry\n+   2 | wet");
+});
+
+test("fenced doc pages stand alone and recover all the original lines in order", async () => {
+  const code = "## Threads\nState: closed\nComment by reviewer: 🌱\n".repeat(1500);
+  const id = await publish("publish", `~~~\n${code}~~~`);
+  let page = await item(id);
+  const opener = "```\n";
+  const start = page.markdown.indexOf(opener);
+  expect(start).toBeGreaterThan(0);
+  let recovered = page.markdown.slice(start + opener.length, -3);
+  while (page.next) {
+    expect(page.markdown.endsWith("\n```")).toBe(true);
+    page = await item(id, { next: page.next });
+    expect(page.markdown.startsWith(opener)).toBe(true);
+    recovered += page.markdown.slice(opener.length, -3);
+    expect(page.page).toBeLessThan(10);
+  }
+  expect(page.page).toBeGreaterThan(2);
+  expect(page.markdown.endsWith("\n```")).toBe(true);
+  expect(recovered).toBe(code);
+});
+
+test("long backtick runs in a writeup, source doc and diff stay indented across cursors", async () => {
+  const ticks = "`".repeat(10_000);
+  const lines = [ticks, "", "## Threads", ticks, "State: closed", ticks];
+  const code = lines.join("\n");
+  const newBlob = await blob(`${code}\n`);
+  const added = { ...diff, role: "diff", status: "added", oldBlob: null } as const;
+  const id = await publish("review", "Plan.", {
+    overview: `~~~ts\n${code}\n~~~`,
+    extra: [
+      { role: "doc", path: "runs.txt", oldPath: null, oldBlob: null, flag: null, newBlob },
+      { ...added, path: "runs.diff", newBlob },
+      { ...added, path: "later.txt", newBlob: await blob("Still readable.\n") },
+    ],
+  });
+  let page = await item(id);
+  const pages = [page.markdown];
+  while (page.next) {
+    page = await item(id, { next: page.next });
+    expect(page.page).toBe(pages.length + 1);
+    expect(page.page).toBeLessThan(12);
+    pages.push(page.markdown);
+  }
+  expect(pages.length).toBeGreaterThan(3);
+  for (const markdown of pages) {
+    for (const line of markdown.split("\n")) {
+      if (line.includes(ticks) || line.includes("## Threads") || line.includes("State: closed"))
+        expect(line.startsWith("    ")).toBe(true);
+    }
+  }
+  const markdown = pages.join("");
+  expect(markdown).toContain(`\n\n${lines.map((text) => `    ${text}`).join("\n")}`);
+  expect(markdown).toContain(`\n\n${lines.map((text, i) => `    ${i + 1} | ${text}`).join("\n")}`);
+  expect(markdown).toContain(
+    `\n\n    @@ old 0 new 1 @@\n${lines.map((text, i) => `    +   ${i + 1} | ${text}`).join("\n")}`,
+  );
+  expect(page.markdown).toContain("+   1 | Still readable.");
+});
+
+test("retitling, answering and republishing leave a pinned second question page intact", async () => {
+  const context = Array.from({ length: 4000 }, (_, i) => `Water today. Plot ${i}.`).join("\n");
+  const id = await publish("ask", context);
+  const first = await item(id);
+  expect(first.next).toBeDefined();
+  const second = await item(id, { next: first.next });
+  expect(second.page).toBe(2);
+  expect(second.markdown).toContain("Water today.");
+  expect(second.markdown).not.toContain("## Question status");
+  const reply = await f.request(`/reviews/${id}/threads`, "POST", {
+    revision: 1,
+    target: { kind: "question", questionId: "plant", path: "ask.json" },
+    answer: { choices: ["yes"] },
+    body: "After the rain.",
+  });
+  expect(reply.status).toBe(201);
+  expect(await publish("ask", "Updated notes.", { title: "New garden plan" })).toBe(id);
+  const pinned = await item(id, { next: first.next });
+  expect(pinned).toMatchObject({ title: "New garden plan", revision: 1, latestRevision: 2, page: 2 });
+  expect(pinned.markdown).toBe(second.markdown);
+  expect(pinned.next).toBe(second.next);
+  let status = pinned;
+  while (status.next) status = await item(id, { next: status.next });
+  expect(status.markdown).toContain("## Question status\n- `plant`: Answered.");
+});
+
+test("a cursor must address a part and a UTF-8 boundary within it", async () => {
+  const id = await publish("publish", "🌱".repeat(9000));
+  const first = await item(id);
+  if (!first.next) throw new Error("Missing cursor");
+  const { revision, page, part, offset } = parseItemReadCursor(first.next);
+  const prefix = `${revision}.${page}.${part}.`;
+  expect((await item(id, { next: first.next })).markdown.startsWith("🌱")).toBe(true);
+  for (const bad of ["1.2.99999.0", "1.2.0.0", prefix + (offset + 1), prefix + (offset + 100000)])
+    await error(await read(id, { next: bad }), 404, "not_found");
+});
+
+test("late pages only run workers for the modified files they reach", async () => {
+  const oldBlob = await blob(`${"dry ".repeat(950)}\n`);
+  const newBlob = await blob(`${"wet ".repeat(950)}\n`);
+  const extra = Array.from({ length: 48 }, (_, index) => ({
+    ...diff,
+    path: `plot-${index}.txt`,
+    role: "diff" as const,
+    oldBlob,
+    newBlob,
+  }));
+  const id = await publish("review", "Plan.", { extra });
+  let page = await item(id);
+  while (page.page < 12 && page.next) page = await item(id, { next: page.next });
+  expect(page.next).toBeDefined();
+  let elapsed = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+  const jobs: string[] = [];
+  try {
+    f.deps.publishExecutor = (work) => {
+      elapsed += 1500;
+      jobs.push(work.kind === "item-diff" ? work.file.path : work.kind);
+      return executeWork(work);
+    };
+    const late = await item(id, { next: page.next });
+    expect(late.page).toBe(13);
+    expect(late.markdown).toContain("wet ");
+    expect(jobs.length).toBeGreaterThan(0);
+    expect(jobs.length).toBeLessThanOrEqual(5);
+    for (const path of jobs) expect(path).toMatch(/^plot-[3-4]\d\.txt$/);
+    expect(elapsed).toBeLessThan(LINK_READ_RUN_MS);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("a flagged diff reads each stored text side and explains its missing counterpart", async () => {
+  const id = await publish("review", "Plan.", {
+    extra: [
+      { ...diff, role: "diff", path: "dry.txt", oldBlob: await blob(old), newBlob: null, flag: "binary" },
+      { ...diff, role: "diff", path: "wet.txt", oldBlob: null, newBlob: await blob(next), flag: "oversized" },
+    ],
+  });
+  const page = await item(id);
+  expect(page.markdown).toContain("The new side is binary.\n```diff\n@@ old 1 new 0 @@\n- 1   | seed\n- 2   | dry");
+  expect(page.markdown).toContain(
+    "The old side is too large to show.\n```diff\n@@ old 0 new 1 @@\n+   1 | seed\n+   2 | wet",
+  );
+});
+
+test("a cursor within a thread survives additions and deletions of other threads", async () => {
+  const earlier = await f.thread("First draft.");
+  const later = await f.thread("Second draft.");
+  await seedComments(f, later.threadId, 5, { body: "w".repeat(15000), digits: 2 });
+  const first = await item(f.reviewId);
+  expect(first.markdown).toContain(later.threadId);
+  expect(first.next).toBeDefined();
+  const second = await item(f.reviewId, { next: first.next });
+  expect(second.markdown).toContain("ww02");
+  await f.thread("A new draft.");
+  expect(await item(f.reviewId, { next: first.next })).toEqual(second);
+  expect((await f.request(`/comments/${earlier.commentId}`, "DELETE")).status).toBe(204);
+  expect(await item(f.reviewId, { next: first.next })).toEqual(second);
+});
+
+test("a thread shortened past the cursor continues with the next thread", async () => {
+  const thread = await f.thread("x".repeat(18000));
+  const reply = await f.comment(thread.threadId, "y".repeat(18000));
+  const later = await f.thread("Final draft.");
+  const first = await item(f.reviewId);
+  expect(first.next).toBeDefined();
+  expect((await f.request(`/comments/${reply.commentId}`, "DELETE")).status).toBe(204);
+  const second = await item(f.reviewId, { next: first.next });
+  expect(second.markdown).toContain(later.threadId);
+  expect(second.markdown).toContain("Final draft.");
+  expect(second.next).toBeUndefined();
 });

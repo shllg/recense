@@ -29,7 +29,7 @@ export type ItemWork =
   | { kind: "item-writeup"; bytes: ArrayBuffer; seq: number }
   | { kind: "item-doc"; path: string; format: "markdown" | "html" | "source"; bytes: ArrayBuffer | null }
   | { kind: "item-diff"; file: ItemDiffFile; old: ArrayBuffer | null; next: ArrayBuffer | null }
-  | { kind: "item-questions"; bytes: ArrayBuffer; states: { id: string; open: number }[] };
+  | { kind: "item-questions"; bytes: ArrayBuffer };
 export type LinkWork =
   | ItemWork
   | { kind: "link-read"; link: ReviewLink; latest: number; original: LinkSource; newest?: LinkSource }
@@ -55,16 +55,8 @@ function itemMarkdown(work: ItemWork): string {
     }
     case "item-diff":
       return itemDiff(work.file, work.old && decode(work.old), work.next && decode(work.next));
-    case "item-questions": {
-      const set = QuestionSetView.parse(JSON.parse(decode(work.bytes)));
-      const questions = new Map(set.questions.map((question) => [question.id, question]));
-      set.questions = work.states.map(({ id, open }) => {
-        const question = questions.get(id);
-        if (!question) throw new Error("Missing rendered question");
-        return { ...question, open: Boolean(open) };
-      });
-      return itemQuestions(set);
-    }
+    case "item-questions":
+      return itemQuestions(QuestionSetView.parse(JSON.parse(decode(work.bytes))));
   }
 }
 
