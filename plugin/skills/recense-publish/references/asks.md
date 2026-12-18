@@ -4,14 +4,15 @@
 
 An Ask holds only questions. The user can answer each in turn or skip one to come back to it.
 When they press Send, their answers reach the waiting agent as comments in a `go` hand-off.
-An Ask has no Approve. Only the user ends it, by retiring it. The wait then returns
-`closed` with reason `retired`.
+An Ask has no Approve. Only the user ends it, by retiring it. A `go` sent before retirement
+still arrives first. The next wait returns `closed` with reason `retired`. Publishing another
+round reopens a retired Ask.
 
 ## Write the set
 
-Write one JSON file. Put it in the repository when it belongs there, otherwise in a folder the
-user allowed as a doc root. Publish refuses other folders. Keep the same path for every round
-of one Ask. The private folder for hand-offs serves a different purpose.
+Give each Ask one JSON file named for its topic. Choose a name no other Ask uses and keep its
+path for every round. Put it in the repository when it belongs there, otherwise in a folder
+the user allowed as a doc root. Publish refuses other folders. The private folder holds hand-offs.
 
 - Set `version` to `1`. The optional `intro` says what the answers decide.
   Put 1 to 50 questions in `questions`, in the order the user should see them.
@@ -31,7 +32,7 @@ in 2 MiB. For help choosing a type and wording the prompts, read
 
 ## A synthetic example
 
-In the first round, the user is planning a weekly summary email. Save this as `questions.json`.
+In the first round, the user is planning a weekly summary email. Save this as `weekly-summary-questions.json`.
 
 ```json
 {
@@ -78,14 +79,18 @@ First create a private review folder as [Read the hand-off](../../recense-feedba
 says. Keep its literal path. Publish the questions file from its allowed location.
 
 ```sh
-recense publish --questions <file> --title "<title>"
+recense publish --questions <file> --new --title "<title>"
 ```
+
+`--new` keeps Asks that share a path apart, and later rounds name the review with `--review`.
+When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never run `recense config` or edit recense's configuration yourself.
 
 Stdout is the review URL alone. The review id is its last segment. Give the user the URL on its
 own line. Pass every `recense:` note on stderr to the user.
 
 A dispatched sub-agent, or an agent told "publish only", stops here. Return the review id,
-the URL and the literal private folder path to the caller. Leave the wait to the caller.
+the URL and the literal paths of both the private review folder and the questions file.
+The caller waits for answers and writes the next round over that file.
 
 ## Wait
 
@@ -157,5 +162,5 @@ Publish the revision to the same Ask.
 recense publish --questions <same file> --review <review-id> --title "<title>"
 ```
 
-Give the user the URL and continue the wait. When the topic changes, write a new file and
-publish a fresh Ask with `--new`. Never reuse an id for a different question.
+Give the user the URL and continue the wait. When the topic changes, name a new file for that
+topic and publish a fresh Ask with `--new`. Never reuse an id for a different question.
