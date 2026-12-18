@@ -67,7 +67,7 @@ export function publishForDestination(
     if (dropped) {
       if (!files.some((f) => f.role === "doc" || f.role === "questions"))
         throw new CliError(`Update the recense server to ${VERSION} to publish a PDF.`);
-      warn(`${dropped} ${plural(dropped, "PDF")} left out: the recense server needs an update\n`);
+      warn(`${dropped} ${plural(dropped, "PDF")} left out: the recense server needs an update`.concat("\n"));
     } else files = request.files;
   }
   if (!features.includes(DIFF_IMAGES_FEATURE) && files.some((f) => f.image))
