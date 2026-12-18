@@ -92,6 +92,47 @@ credentials receive `403 forbidden`. The CLI command `recense read <link>` and M
 resolve the review on their configured hub, proven local server or local state directory. They
 ignore the origin in the copied link.
 
+### Reading a whole item
+
+Servers advertise `item-read` (`ITEM_READ_FEATURE`) for
+`POST /api/v1/reviews/:id/read-item`. An agent or machine token with `links:read` can read any
+review, pub or Ask of its owner across origin instances. Reviewer and admin credentials receive
+`403 forbidden`. Reading leaves viewed marks, threads, placements and deliveries unchanged.
+
+`recense read <link> [--page <n>] [--revision <n>]` and MCP `read_link({ link, page?, revision? })`
+accept a plain `/r/<reviewId>` link. The origin is ignored. The hash must be empty. Each of the
+optional view fields `rev`, `tab`, `doc`, `view` and `thread` may occur once. No other query fields
+are allowed. A spot link accepts neither paging nor revision options.
+
+The request is a strict `ItemReadRequest` with three optional positive integers. The link's
+`rev` becomes `linkedRevision` for context. The separate `revision` selects the content and
+defaults to the newest revision. The `page` defaults to 1 and can be at most 1024.
+The strict `ItemRead` result holds `reviewId`, `title`, `kind` (`review`, `publish` or `ask`),
+`spot: "item"`, the optional `linkedRevision`, `latestRevision`, `revision`, `page` and `markdown`.
+A `note` identifies a newer revision when reading an older one.
+
+When `next` is present, repeat the same link with that number as `page` and the returned
+`revision`. Concatenate the Markdown strings without separators. Pages hold at most 24,576
+UTF-8 bytes and break between lines, splitting a longer line only at a code point boundary.
+The 16 MiB total includes the final line “The rest of this item is left out: it passes 16 MiB.”
+when content is omitted. If line breaks use all 1024 pages first, the final line instead
+reports the page limit. Only the last page of a shortened item has `truncated: true`.
+
+Markdown starts with the title, kind and revision, then gives the nonempty sections in order.
+Writeup and Markdown docs identify each block. Topics list their files. HTML docs give passage
+text, which can include hidden text. Source docs show line numbers and diff hunks show old
+and new numbers. Added and deleted files list every line up to the hunk limit, and a changed file
+whose edit exceeds 4,096 lines or whose hunks exceed 100,000 lines reads “The diff is too long
+to show.” Questions include question and option IDs and answer status. Each section
+describes its comment targets. Threads come last, in creation order, with the same targets,
+state, comments and notes as thread reads. Thread state can change between requests.
+
+A missing or foreign review returns `404 unknown_review` and a binned review returns
+`409 review_in_bin`. A future `linkedRevision` or `revision`, a missing requested `revision` or a
+page past the end returns `404 not_found`. Whole-item and spot reads share the per-owner queue
+and the 35,000 ms client timeout. All work for one page shares one 10,000 ms run budget.
+Exceeding it returns `413 too_large`.
+
 ## Credentials and headers
 
 - CLI and MCP requests carry `Authorization: Bearer <token>`. Admin and agent tokens have separate
@@ -247,6 +288,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | DELETE | `/api/v1/bin` | Reviewer | Delete the confirmed bin if its version matches `EmptyBinRequest.version` (204). |
 | DELETE | `/api/v1/bin/:id` | Reviewer | Delete a review for good only while it is still in the bin (204). |
 | POST | `/api/v1/reviews/:id/read` | Agent | Read a linked spot as `LinkRead`. |
+| POST | `/api/v1/reviews/:id/read-item` | Agent | Read a page of a whole item as `ItemRead`. |
 | POST | `/api/v1/reviews/:id/take` | Agent | Claim a delivery with `{waitSeconds?: 0..25, maxBytes?: 65536..16777216, accepts?: ["closed"]}`. |
 | POST | `/api/v1/deliveries/:id/confirm` | Agent | Confirm receipt of a claimed delivery. |
 | POST | `/api/v1/comments/:id/reply` | Agent | Answer a comment with an outcome. |
@@ -2322,7 +2364,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "agent-tags", "questions", "keep-retired"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.

@@ -1,5 +1,6 @@
 import { type FileFlag, type FileStatus, OTHER_TOPIC, type TopicMeta } from "@recense/contract";
 import { structuredPatch } from "diff";
+import { splitLines } from "../place/linemap.ts";
 
 export const DOWNLOAD_DIFF_CONTEXT = 4;
 export const DOWNLOAD_DIFF_REVEAL_CONTEXT = 3;
@@ -28,6 +29,29 @@ export function downloadDiffGroups(topics: TopicMeta[], files: DownloadDiffFile[
   const ordered = files.map((file, index) => ({ file, index })).sort((a, b) => a.file.order - b.file.order);
   for (const { file, index } of ordered) (groups.get(file.topic ?? "") ?? other).files.push(index);
   return [...groups.values(), other].filter((group) => group.files.length > 0);
+}
+
+/** Page boundaries must be repeatable across reads, even under different worker loads. */
+export function itemDiffHunks(old: string | null, next: string | null): DownloadDiffHunk[] | null {
+  // With only one side there is nothing to match. Count the EOF marker toward the hunk limit.
+  if (!old || !next) {
+    const text = old || next;
+    if (!text) return [];
+    const lines = splitLines(text);
+    const terminated = text.endsWith("\n");
+    if (lines.length + (terminated ? 0 : 1) > DOWNLOAD_DIFF_LINES) return null;
+    const marker = old ? "-" : "+";
+    const marked = lines.map((line) => `${marker}${line}`);
+    if (!terminated) marked.push("\\ No newline at end of file");
+    return [{ oldStart: old ? 1 : 0, newStart: next ? 1 : 0, lines: marked }];
+  }
+  const patch = structuredPatch("", "", old, next, undefined, undefined, {
+    context: DOWNLOAD_DIFF_CONTEXT,
+    maxEditLength: 4096,
+    stripTrailingCr: true,
+  });
+  if (!patch || patch.hunks.reduce((count, hunk) => count + hunk.lines.length, 0) > DOWNLOAD_DIFF_LINES) return null;
+  return patch.hunks;
 }
 
 export function downloadDiffHunks(

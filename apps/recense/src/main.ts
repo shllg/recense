@@ -46,7 +46,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   recense publish --manifest <file> [--review <id>] [--keep-retired] [--key <name>] [--project NAME] [--tag NAME]...
   recense look <file.html>... [--theme <name> | --no-theme]  Give HTML files recense's look
   recense wait <review> [--timeout <seconds>] [--save <folder>]
-  recense read <link>
+  recense read <link> [--page <n>] [--revision <n>]
   recense feedback <review> [--save <folder>]
   recense reply <comment> --status <outcome> (--body <text> | --body-file <path | ->)
   recense ls [--json] [--head <sha>] [--tag NAME]

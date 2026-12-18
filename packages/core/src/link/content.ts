@@ -1,7 +1,7 @@
 import type { LinkRead, Outcome, PlacementLocation, RenderedWriteup, Target } from "@recense/contract";
-import { blocksToMarkdown, codeFence } from "./markdown.ts";
+import { blocksToMarkdown, codeFence, literal } from "./markdown.ts";
 
-function singleLine(text: string) {
+export function singleLine(text: string) {
   return text.replace(/[\s\p{Cc}]+/gu, (run) => (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(run) ? " " : run)).trim();
 }
 
@@ -20,11 +20,17 @@ function blockquote(text: string) {
     .join("\n");
 }
 
-export function threadTargetMarkdown(target: Target, where: LinkRead["where"], location?: PlacementLocation | null) {
+export function threadTargetMarkdown(
+  target: Target,
+  where: LinkRead["where"],
+  location?: PlacementLocation | null,
+  escapeLabel = false,
+) {
   const place = location ?? target;
   if (place.kind === "question") return `On question: ${place.questionId}`;
   const label = "path" in place ? place.path : where.area === "writeup" ? where.section : "the whole review";
-  const on = `On: ${singleLine(label)}`;
+  const line = singleLine(label);
+  const on = `On: ${escapeLabel ? literal(line) : line}`;
   if (place.kind === "lines" || place.kind === "source-lines") {
     const side = place.kind === "lines" ? ` (${place.side})` : "";
     const range = `${on}${side}, lines ${place.start}–${place.end}`;

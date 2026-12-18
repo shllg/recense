@@ -1,6 +1,8 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { LinkRead, ThreadCreated } from "@recense/contract";
+import { ItemRead, LinkRead, ThreadCreated } from "@recense/contract";
 import { sql } from "drizzle-orm";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { directFixture } from "../cli/direct-test-support.ts";
@@ -100,4 +102,49 @@ test("an MCP tool on a newer database returns the exact diagnostic", async () =>
       { type: "text", text: "The recense database is newer than this recense. Update recense, then try again.\n" },
     ],
   });
+});
+
+test("read_link and the CLI return identical pages for the same item link and revision", async () => {
+  const f = await directFixture();
+  const text = `${"water ".repeat(5000)}done`;
+  await writeFile(join(f.source, "plan.md"), text);
+  const {
+    result: { reviewId },
+  } = await f.publish();
+  const client = new Client({ name: "synthetic", version: "1.0.0" });
+  const [clientTransport, transport] = InMemoryTransport.createLinkedPair();
+  const mcp = createMcpServer(f.stateDir, f.output().io.stderr);
+  await mcp.connect(transport);
+  await client.connect(clientTransport);
+  f.cleanup.push(() => client.close());
+  const link = `/r/${reviewId}`;
+  const compare = async (page?: number, revision?: number) => {
+    const cli = f.output();
+    const flags = page && revision ? ["--page", String(page), "--revision", String(revision)] : [];
+    expect(await run(["read", link, ...flags], cli.io)).toBe(0);
+    const expected = ItemRead.parse(JSON.parse(cli.stdout.join("")));
+    const response = await client.callTool({ name: "read_link", arguments: { link, page, revision } });
+    expect(response.structuredContent).toEqual(expected);
+    expect(response.content).toEqual([{ type: "text", text: JSON.stringify(expected) }]);
+    return expected;
+  };
+  const first = await compare();
+  expect(first.next).toBe(2);
+  let page = first;
+  let markdown = first.markdown;
+  while (page.next) {
+    const next = await compare(page.next, first.revision);
+    expect(next.page).toBe(page.page + 1);
+    markdown += next.markdown;
+    page = next;
+  }
+  expect(markdown.endsWith(text)).toBe(true);
+  expect(
+    (
+      await client.callTool({
+        name: "read_link",
+        arguments: { link: `${link}?tab=writeup&from=1#topic-soil`, page: 1 },
+      })
+    ).isError,
+  ).toBe(true);
 });

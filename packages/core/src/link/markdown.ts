@@ -8,6 +8,12 @@ function backticks(value: string, minimum: number) {
   return "`".repeat(length);
 }
 
+export function inlineCode(value: string) {
+  const fence = backticks(value, 1);
+  const pad = /^`|`$/.test(value) || (/^ .* $/s.test(value) && value.trim()) ? " " : "";
+  return fence + pad + value + pad + fence;
+}
+
 export function codeFence(code: string, language = "") {
   const fence = backticks(code, 3);
   return `${fence}${language}\n${code}${code.endsWith("\n") ? "" : "\n"}${fence}`;
@@ -20,7 +26,7 @@ function escapeBlockMarkers(text: string) {
     .replace(/^([ \t]*\d{1,9})([.)])(?=[ \t]|$)/gm, "$1\\$2");
 }
 
-function literal(text: string) {
+export function literal(text: string) {
   return escapeBlockMarkers(text.replace(/[\\`*_[\]<>~]/g, "\\$&"));
 }
 
@@ -101,9 +107,7 @@ function render(node: HtmlNode, depth: number, block: RenderedBlock): string {
     }
     case "code": {
       const value = textOf(node).replace(/\r\n|[\r\n]/g, " ");
-      const fence = backticks(value, 1);
-      const pad = /^`|`$/.test(value) || (/^ .* $/s.test(value) && value.trim()) ? " " : "";
-      return fence + pad + value + pad + fence;
+      return inlineCode(value);
     }
     case "ul":
     case "ol": {

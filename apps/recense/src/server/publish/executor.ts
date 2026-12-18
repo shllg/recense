@@ -75,7 +75,7 @@ export function workerExecutor(timeouts = { render: 10000, place: 30000 }): Work
       current.ref();
       try {
         const buffers =
-          work.kind === "diff-counts" || work.kind === "diff-hunks"
+          work.kind === "diff-counts" || work.kind === "diff-hunks" || work.kind === "item-diff"
             ? [work.old, work.next].filter((buffer): buffer is ArrayBuffer => buffer !== null)
             : work.kind === "doc" || work.kind === "source"
               ? [work.source]
@@ -104,7 +104,9 @@ export function workerExecutor(timeouts = { render: 10000, place: 30000 }): Work
           buffers.push(work.original.bytes);
           if (work.newest) buffers.push(work.newest.bytes);
         }
-        if (work.kind === "thread-section") buffers.push(work.bytes);
+        if (work.kind === "thread-section" || work.kind === "item-writeup" || work.kind === "item-questions")
+          buffers.push(work.bytes);
+        if (work.kind === "item-doc" && work.bytes) buffers.push(work.bytes);
         if (work.kind === "changed") {
           if (work.previousWriteup) buffers.push(work.previousWriteup);
           for (const doc of work.docs) {

@@ -4,6 +4,7 @@ import {
   AgentReviewList,
   type AgentReviewQuery,
   diffImageType,
+  type ItemKindKey,
   LIMITS,
   tagNameKey,
 } from "@recense/contract";
@@ -15,6 +16,22 @@ import type { Db } from "../client.ts";
 import { deliveries, diffImages, files, itemTags, reviews, revisions, sends, tags } from "../schema.ts";
 
 import { listItemTags } from "./item-tags.ts";
+
+// Shared by the agent reader and inbox. Both expressions are correlated with
+// the selected revision, including when a reader pins an older revision.
+const hasQuestionSet = sql`exists(select 1 from question_sets qs where qs.owner_id=revisions.owner_id and qs.revision_id=revisions.id)`;
+const hasDoc = sql`exists(select 1 from files f where f.owner_id=revisions.owner_id and f.revision_id=revisions.id and f.role='doc')`;
+const publicationKind = sql`case when ${hasQuestionSet} and not ${hasDoc} then 'ask' else 'publish' end`;
+export const revisionKind =
+  sql<ItemKindKey>`case when ${revisions.writeupEmpty} and ${revisions.base} is null then ${publicationKind} else 'review' end`.as(
+    "kind",
+  );
+
+const threadComments = sql`threads t join comments c on c.owner_id=t.owner_id and c.review_id=t.review_id and c.thread_id=t.id`;
+const commentSend = sql`left join sends s on s.owner_id=c.owner_id and s.review_id=c.review_id and s.id=c.send_id`;
+const sameReview = sql`t.owner_id=revision_questions.owner_id and t.review_id=revision_questions.review_id`;
+const answer = sql`t.question_id=revision_questions.question_id and c.author='user' and (c.send_id is null or s.revision_id=revision_questions.revision_id)`;
+export const isQuestionOpen = sql<number>`not exists(select 1 from ${threadComments} ${commentSend} where ${sameReview} and ${answer})`;
 
 type DiffRow = Pick<
   typeof files.$inferSelect,

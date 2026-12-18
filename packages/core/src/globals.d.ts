@@ -10,6 +10,7 @@ declare global {
 
   class TextEncoder {
     encode(input: string): Uint8Array<ArrayBuffer>;
+    encodeInto(input: string, destination: Uint8Array): { read: number; written: number };
   }
 
   class TextDecoder {

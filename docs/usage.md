@@ -289,6 +289,15 @@ recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111?tab=w
 {"reviewId":"11111111-1111-4111-8111-111111111111","title":"Search tests","linkedRevision":1,"latestRevision":2,"revision":2,"spot":"paragraph","where":{"area":"writeup","section":"Checked"},"markdown":"Search still needs a test for an empty query."}
 ```
 
+A link to a whole item, as the address bar shows it, returns its newest revision: the writeup,
+topics, docs, the diff with line numbers, questions and comment threads, each with the ids a
+comment would point at. Paste it into the agent the same way. A large item comes in pages. When the JSON has `next`, read that page with the same link and the
+returned `revision`.
+
+```sh
+recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111' --page 2 --revision 3
+```
+
 An attached machine reads from its configured hub, even when the link names localhost.
 If the spot moved or disappeared, the JSON includes a `note` explaining which content you received.
 

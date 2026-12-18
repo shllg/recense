@@ -47,6 +47,7 @@ export async function readThread(
   reviewId: string,
   newest: Revision,
   id: string,
+  addPart?: (markdown: string) => boolean,
 ): Promise<LinkContent> {
   const { q, ownerId } = ctx;
   const row = await q
@@ -86,12 +87,14 @@ export async function readThread(
       );
   const on = hidden
     ? threadTargetMarkdown({ kind: "review" }, where)
-    : threadTargetMarkdown(thread.target, where, location);
+    : threadTargetMarkdown(thread.target, where, location, addPart !== undefined);
   let markdown = `${on}\n\nState: ${thread.state}`;
-  // Stop loading bodies once even their UTF-16 length exceeds the UTF-8 output budget.
+  // Whole items stream the same paragraphs directly to their pager. A spot
+  // stops once even its UTF-16 length exceeds the UTF-8 output budget.
+  let done = addPart?.(markdown);
   const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
   let cursor = 0;
-  while (markdown.length <= LINK_READ_MARKDOWN_BYTES) {
+  while (!done && markdown.length <= LINK_READ_MARKDOWN_BYTES) {
     const page = await q
       .select({
         body: comments.body,
@@ -118,8 +121,10 @@ export async function readThread(
         comment.answer && thread.questionId
           ? answerLine(await handoffAnswer(thread.questionId, comment.answer, "", newest.id))
           : undefined;
-      markdown += `\n\n${threadCommentMarkdown(comment, choiceLine)}`;
-      if (markdown.length > LINK_READ_MARKDOWN_BYTES) break;
+      const part = threadCommentMarkdown(comment, choiceLine);
+      if (addPart) done = addPart(part);
+      else markdown += `\n\n${part}`;
+      if (done || markdown.length > LINK_READ_MARKDOWN_BYTES) break;
     }
     if (page.length < 32) break;
   }
