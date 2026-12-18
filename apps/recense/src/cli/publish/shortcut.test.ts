@@ -388,7 +388,7 @@ test("a skipped PDF cannot supply the title or leave an empty pub", async () => 
   expect(empty.code).toBe(1);
   expect(empty.stdout).toEqual([]);
   expect(empty.stderr).toEqual([
-    "recense: no text docs to publish; skipped bundle/a.pdf: invalid PDF signature, bundle/b.png: binary file\n",
+    "recense: no text docs or PDFs to publish; skipped bundle/a.pdf: invalid PDF signature, bundle/b.png: binary file\n",
   ]);
   await f.file("bundle/c.pdf", classicPdf({ title: "(First valid PDF)" }));
   const out = await f.publish("bundle", "--json");
@@ -2152,7 +2152,7 @@ test("an entirely skipped walk reports escaped paths and reasons in its one capp
   expect(out.stdout).toEqual([]);
   expect(out.stderr).toHaveLength(1);
   const line = out.stderr[0] ?? "";
-  expect(line).toContain("no text docs to publish; skipped ");
+  expect(line).toContain("no text docs or PDFs to publish; skipped ");
   expect(line).toContain("bundle/00-password-\\u{202e}.json: may hold a secret");
   expect(line).toContain("bundle/01.png: binary file");
   expect(line).toContain("bundle/02.txt: not a text file");

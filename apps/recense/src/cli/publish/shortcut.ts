@@ -213,7 +213,7 @@ export async function shortcutManifest(
     const names = skips.slice(0, SHORTCUT_LIMITS.warnings).join(", ");
     const more = skips.length - SHORTCUT_LIMITS.warnings;
     return new CliError(
-      `no text docs to publish${names ? `; skipped ${names}${more > 0 ? ` and ${more} more files` : ""}` : ""}`,
+      `no text docs or PDFs to publish${names ? `; skipped ${names}${more > 0 ? ` and ${more} more files` : ""}` : ""}`,
     );
   }
   if ((!questionPath || options.paths.length) && !docs.size) throw emptyShortcutError();
