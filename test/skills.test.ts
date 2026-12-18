@@ -399,7 +399,17 @@ test("the Ask examples show four question types, one recommendation and a follow
 test("the Ask guide links to the writing, folder, wait and answer instructions", () => {
   const guide = read(askReference);
   expect(guide).toContain('recense publish --questions <file> --new --title "<title>"');
-  expect(guide).toContain('recense publish --questions <same file> --review <review-id> --title "<title>"');
+  expect(guide.split("## Write the set")[0]).toContain(
+    "Use `--keep-retired` for follow-up rounds so a retired Ask stays retired.",
+  );
+  const next = guide.split("## The next round\n")[1]?.replace(/\s+/g, " ");
+  expect(next).toContain(
+    'recense publish --questions <same file> --review <review-id> --keep-retired --title "<title>"',
+  );
+  expect(next).toContain("If publish says the review is retired, stop and tell the user. The Ask stays retired.");
+  expect(next).toContain("Name the questions file that holds the unpublished round.");
+  expect(next).toContain("Record the delivery as recense-feedback says.");
+  expect(next).toContain("Publish again without `--keep-retired` only when the user asks.");
   const links = [...guide.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1] ?? "");
   expect(links).toEqual(
     expect.arrayContaining([
@@ -438,7 +448,6 @@ test("the feedback skill handles question answers in the requested mode", () => 
   const [mode, answers] = feedback.split("## Act in the requested mode\n")[1]?.split("\n## ") ?? [];
   expect(mode).toContain("The outcomes are exactly `fixed`, `explained`, `held`, `declined`.");
   expect(answers).toMatch(/^Answers to questions\n/);
-  const reopenRule = "A new round reopens a retired Ask. After `closed`, publish one only when the user asks.";
   const answerText = answers?.replace(/\s+/g, " ");
   for (const rule of [
     "Act on the reviewer's `note` (the comment body) and the options they selected, read by the labels they saw.",
@@ -446,10 +455,10 @@ test("the feedback skill handles question answers in the requested mode", () => 
     "For `one`, `many` or `yes-no`, a note with no choices means none of the options only if `dropped` is empty or absent.",
     "With `questionChanged: true`, the question changed or went away after the reviewer answered.",
     "If the question changed or a choice was dropped, confirm the answer in the next round before acting on it.",
-    reopenRule,
+    "Publish follow-up rounds with `--keep-retired` as asks.md shows.",
+    "If publish says the Ask is retired, stop and tell the user.",
   ])
     expect(answerText).toContain(rule);
-  expect(read(askReference).split("## Write the set")[0]).toContain(reopenRule);
   expect(answers).toContain("(../recense-publish/references/asks.md#the-next-round)");
   expect(read(askReference)).toContain("\n## The next round\n");
 });
@@ -474,8 +483,10 @@ test("the writing reference gives the rules for question prompts, choices and st
     expect(questions).toContain(rule);
 });
 
-test("an agent publishes the example Ask, replies to both sent answers and publishes its next round", async () => {
-  const { first, answer, second } = askExamples();
+async function sendExampleAnswers(
+  first: QuestionSet,
+  ...answers: [questionId: string, choices: string[], body: string][]
+) {
   const f = await directFixture();
   workInThread(executors);
   vi.spyOn(process, "cwd").mockReturnValue(f.source);
@@ -500,11 +511,7 @@ test("an agent publishes the example Ask, replies to both sent answers and publi
     newestRevision: 1,
     openQuestions: first.questions.length,
   });
-  const archiveId = "archived-items";
-  for (const [questionId, choices, body] of [
-    [answer.questionId, answer.choices.map((choice) => choice.id), answer.note],
-    [archiveId, ["no"], ""],
-  ] as const) {
+  for (const [questionId, choices, body] of answers) {
     const response = await request(`${review}/threads`, {
       target: { kind: "question", questionId, path: file },
       revision: 1,
@@ -515,13 +522,34 @@ test("an agent publishes the example Ask, replies to both sent answers and publi
   }
   expect((await request(`${review}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
 
-  const output = JSON.parse(await cli("wait", reviewId, "--timeout", "1", "--save", folder));
-  const saved = readdirSync(folder).filter((name) => /^wait-.*\.json$/.test(name));
-  expect(saved).toHaveLength(1);
-  const handoff = WaitResult.parse(JSON.parse(readFileSync(join(folder, saved[0] ?? ""), "utf8")));
-  expect(handoff).toEqual(output);
-  expect(handoff.kind).toBe("go");
-  if (handoff.kind !== "go") throw new Error("Missing answers");
+  async function waitForAnswers() {
+    const output = JSON.parse(await cli("wait", reviewId, "--timeout", "1", "--save", folder));
+    const saved = readdirSync(folder).filter((name) => /^wait-.*\.json$/.test(name));
+    expect(saved).toHaveLength(1);
+    const handoff = WaitResult.parse(JSON.parse(readFileSync(join(folder, saved[0] ?? ""), "utf8")));
+    expect(handoff).toEqual(output);
+    expect(handoff.kind).toBe("go");
+    if (handoff.kind !== "go") throw new Error("Missing answers");
+    return handoff;
+  }
+  async function publishNext(second: QuestionSet) {
+    writeFileSync(source, JSON.stringify(second));
+    const out = f.output();
+    const args = ["publish", "--questions", file, "--review", reviewId, "--keep-retired", "--title", title];
+    return { ...out, code: await run(args, out.io) };
+  }
+  return { request, review, reviewId, url, cli, waitForAnswers, publishNext };
+}
+
+test("an agent publishes the example Ask, replies to both sent answers and publishes its next round", async () => {
+  const { first, answer, second } = askExamples();
+  const archiveId = "archived-items";
+  const { request, review, url, cli, waitForAnswers, publishNext } = await sendExampleAnswers(
+    first,
+    [answer.questionId, answer.choices.map((choice) => choice.id), answer.note],
+    [archiveId, ["no"], ""],
+  );
+  const handoff = await waitForAnswers();
   expect(handoff.mode).toBe("fix-clear");
   expect(handoff.comments.map((comment) => comment.answer)).toEqual([
     answer,
@@ -557,13 +585,37 @@ test("an agent publishes the example Ask, replies to both sent answers and publi
   const labels = delivered.flatMap(({ answer }) => answer.choices.map(({ label }) => label));
   expect(followUps.some(({ prompt }) => labels.some((label) => prompt.includes(label)))).toBe(true);
 
-  writeFileSync(source, JSON.stringify(second));
-  expect(await cli("publish", "--questions", file, "--review", reviewId, "--title", title)).toBe(url);
+  const next = await publishNext(second);
+  expect(next.code, next.stderr.join("")).toBe(0);
+  expect(next.stdout).toEqual([`${url}\n`]);
   expect(await (await request(review)).json()).toMatchObject({
     kind: "ask",
     newestRevision: 2,
     openQuestions: second.questions.length,
   });
+});
+
+test("an Ask retired after Send delivers the answer and refuses the next round after the reply", async () => {
+  const { first, answer, second } = askExamples();
+  const { request, review, reviewId, cli, waitForAnswers, publishNext } = await sendExampleAnswers(first, [
+    answer.questionId,
+    answer.choices.map((choice) => choice.id),
+    answer.note,
+  ]);
+  expect((await request(`${review}/retire`, {})).status).toBe(204);
+  const handoff = await waitForAnswers();
+  expect(handoff.comments).toMatchObject([{ answer }]);
+  const [comment] = handoff.comments;
+  if (!comment?.answer?.line) throw new Error("Missing answer");
+  const body = `I recorded ${comment.answer.line} The send time still needs a decision.`;
+  await cli("reply", comment.id, "--status", "held", "--body", body);
+  const next = await publishNext(second);
+  expect(next.code).toBe(1);
+  expect(next.stdout).toEqual([]);
+  expect(next.stderr).toEqual([
+    `recense: review ${reviewId} is retired, so nothing was published. Publish without --keep-retired only to reopen it.\n`,
+  ]);
+  expect(await (await request(review)).json()).toMatchObject({ kind: "ask", state: "settled", newestRevision: 1 });
 });
 
 test.each(docSkills)("%s has no command markers", (path) => {

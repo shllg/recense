@@ -209,7 +209,8 @@ Drop settled questions, keep the remaining ids and start a fresh Ask when the to
 An Ask has no writeup or `newInRevision`. Skip the manifest steps. After replies and any new
 round, record the delivery and wait as below. Only the reviewer retires an Ask. A `go` sent
 before retirement arrives first. The next wait returns `closed` with reason `retired`.
-A new round reopens a retired Ask. After `closed`, publish one only when the user asks.
+Publish follow-up rounds with `--keep-retired` as asks.md shows. If publish says the Ask is
+retired, stop and tell the user.
 
 ## Publish the next revision and wait
 

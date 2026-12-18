@@ -6,7 +6,7 @@ An Ask holds only questions. The user can answer each in turn or skip one to com
 When they press Send, their answers reach the waiting agent as comments in a `go` hand-off.
 An Ask has no Approve. Only the user ends it, by retiring it. A `go` sent before retirement
 still arrives first. The next wait returns `closed` with reason `retired`.
-A new round reopens a retired Ask. After `closed`, publish one only when the user asks.
+Use `--keep-retired` for follow-up rounds so a retired Ask stays retired.
 
 ## Write the set
 
@@ -160,8 +160,12 @@ original ids. Give the follow-up about Friday a new id.
 Publish the revision to the same Ask.
 
 ```sh
-recense publish --questions <same file> --review <review-id> --title "<title>"
+recense publish --questions <same file> --review <review-id> --keep-retired --title "<title>"
 ```
+
+If publish says the review is retired, stop and tell the user. The Ask stays retired.
+Name the questions file that holds the unpublished round. Record the delivery as recense-feedback
+says. Publish again without `--keep-retired` only when the user asks.
 
 Give the user the URL and continue the wait. When the topic changes, name a new file for that
 topic and publish a fresh Ask with `--new`. Never reuse an id for a different question.
