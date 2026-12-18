@@ -1,4 +1,4 @@
-import type { Target } from "@recense/contract";
+import { answerLine, type Target } from "@recense/contract";
 import { expect, test, vi } from "vitest";
 import * as payload from "./payload.ts";
 import { mailboxFixture } from "./test-support.ts";
@@ -64,4 +64,24 @@ test("breaker: Send reserves each thread target once and resets for the next Sen
     vi.restoreAllMocks();
     await f.cleanup();
   }
+});
+
+test("ordinary comments have zero answer reserve", () => {
+  expect(payload.answerReserve("Ordinary comment", null)).toBe(0);
+  expect(payload.answerReserve("Ordinary comment", undefined)).toBe(0);
+});
+
+test.each(["short", "long"])("the %s answer reserve covers stored bytes and the JSON client line", (size) => {
+  const note = size === "short" ? 'A "choice".' : "界".repeat(12000);
+  const answer = {
+    choices: [{ id: "a", label: "Alpha" }],
+    dropped: [{ id: "b", label: '"Beta"' }],
+    fingerprint: "a".repeat(64),
+  };
+  const line = answerLine({ ...answer, note, questionId: "pick", prompt: "Which?", type: "many" });
+  const stored = payload.jsonBytes(note) + payload.jsonBytes(answer);
+  const reserve = payload.answerReserve(note, answer);
+  expect(reserve).toBeGreaterThanOrEqual(stored + payload.jsonBytes({ line }) - 1);
+  // A short note grows both the stored and line allowances. A long note has reached the line cap.
+  expect(payload.answerReserve(`${note}x`, answer) - reserve).toBe(size === "short" ? 2 : 1);
 });

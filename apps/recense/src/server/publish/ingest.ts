@@ -137,7 +137,8 @@ async function computePublish(
   deps.signal?.addEventListener("abort", stop, { once: true });
   let prepared: Awaited<ReturnType<typeof renderRevision>> | undefined;
   let resolvedNotes: Awaited<ReturnType<typeof resolveNoteRanges>> | undefined;
-  const questionHolds: string[] = [];
+  let questionRender: ReturnType<typeof renderQuestionSet> | undefined;
+  let stagedQuestion: (ReturnType<BlobStore["stage"]> & { blockCount: number }) | undefined;
   let counted: Awaited<ReturnType<typeof countDiffFiles>> | undefined;
   const attempt = async () => {
     checkPublishSignal(deps.signal);
@@ -350,19 +351,25 @@ async function computePublish(
       undefined,
       { refuseUnlistedMedia: true },
     );
-    let stagedQuestion: ReturnType<BlobStore["stage"]> | undefined;
-    const questionSet = await renderQuestionSet(
+    questionRender ??= renderQuestionSet(
       input,
       execute,
       read,
-      async (bytes) => {
-        stagedQuestion = deps.blobs.stage(bytes);
-        questionHolds.push(stagedQuestion.sha256);
+      async (bytes, blockCount) => {
+        stagedQuestion = { ...deps.blobs.stage(bytes), blockCount };
         return stagedQuestion.sha256;
       },
       prepared,
       deps.signal,
     );
+    const questionSet = await questionRender;
+    // A foreign-key retry may have rendered the writeup and docs again while the question blob was pinned.
+    if (
+      stagedQuestion &&
+      (prepared.count + stagedQuestion.blockCount > LIMITS.blocksPerRevision ||
+        prepared.bytes + stagedQuestion.size > LIMITS.renderedBytesPerRevision)
+    )
+      throw new ApiError("too_large");
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
     const { unrendered, unmatchedQuotes, missedDocs, threadLines } = prepared;
@@ -569,7 +576,12 @@ async function computePublish(
         if (stagedQuestion)
           await q
             .insert(blobRows)
-            .values({ ownerId, ...stagedQuestion, mediaType: "application/json" })
+            .values({
+              ownerId,
+              sha256: stagedQuestion.sha256,
+              size: stagedQuestion.size,
+              mediaType: "application/json",
+            })
             .onConflictDoNothing();
         if (questionSet) {
           const { rows, ...set } = questionSet;
@@ -768,7 +780,7 @@ async function computePublish(
     }
     throw new ApiError("publish_conflict");
   } finally {
-    deps.blobs.release(questionHolds);
+    if (stagedQuestion) deps.blobs.release([stagedQuestion.sha256]);
     deps.signal?.removeEventListener("abort", stop);
     await worker?.close();
   }

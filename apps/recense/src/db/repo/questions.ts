@@ -48,7 +48,12 @@ function allowsChoices(type: QuestionVersion["type"], count: number) {
 }
 
 function carryAnswer(answer: StoredAnswer, current?: QuestionVersion): StoredAnswer {
-  if (!current || answer.fingerprint === current.fingerprint) return answer;
+  if (!current) return answer;
+  if (answer.fingerprint === current.fingerprint) {
+    if (!answer.dropped?.length) return answer;
+    const restored = answer.dropped.filter((choice) => current.options.some((option) => option.id === choice.id));
+    return { fingerprint: answer.fingerprint, choices: [...answer.choices, ...restored] };
+  }
   const ids = new Set(current.options.map((option) => option.id));
   const remaining = answer.choices.filter((choice) => ids.has(choice.id));
   const keep = allowsChoices(current.type, remaining.length) ? remaining : [];
@@ -130,7 +135,7 @@ export async function pruneDraftChoices(
     );
   for (const { id, answer, questionId } of drafts) {
     const row = questionId && byId.get(questionId);
-    if (!row || !answer || answer.fingerprint === row.fingerprint) continue;
+    if (!row || !answer) continue;
     const carried = carryAnswer(answer, row);
     if (carried !== answer)
       await q

@@ -144,7 +144,7 @@ export async function prepareImport(
     > & { questionSet?: Awaited<ReturnType<typeof renderQuestionSet>> }
   >();
   type QuestionRow = NonNullable<Awaited<ReturnType<typeof renderQuestionSet>>>["rows"][number];
-  const versions = new Map<string, QuestionRow>();
+  const versions = new Map<string, QuestionRow & { firstSeq: number }>();
   const askRevisions = new Set<string>();
   const empty = new Map<string, boolean>();
   const decisionCounts = new Map<string, number | null>();
@@ -296,9 +296,10 @@ export async function prepareImport(
       }
       if (questionSet) {
         if (publishItemKind(input) === "ask") askRevisions.add(revision.id);
-        for (const row of questionSet.rows) versions.set(`${row.questionId}:${row.fingerprint}`, row);
         addRows(questionSet.rows.length);
-        for (const row of questionSet.rows)
+        for (const row of questionSet.rows) {
+          const key = `${row.questionId}:${row.fingerprint}`;
+          if (!versions.has(key)) versions.set(key, { ...row, firstSeq: revision.seq });
           addDerivedBytes(
             derivedRowBytes(revisionQuestions, {
               ownerId,
@@ -307,6 +308,7 @@ export async function prepareImport(
               ...row,
             }),
           );
+        }
       }
       rendered.set(revision.id, {
         questionSet,
@@ -322,6 +324,13 @@ export async function prepareImport(
       decisionCounts.set(revision.id, needsYouCount(input.writeup));
     }
     if (bundle.review.approvedRevision && askRevisions.has(bundle.review.approvedRevision))
+      throw new ApiError("invalid_request");
+    const newest = bundle.revisions.at(-1);
+    if (
+      newest &&
+      askRevisions.has(newest.id) &&
+      (bundle.review.state === "approved" || bundle.review.approvedRevision !== null)
+    )
       throw new ApiError("invalid_request");
     for (const send of bundle.sends)
       if (askRevisions.has(send.revisionId) && (send.kind !== "go" || send.mode !== DEFAULT_MODE))
@@ -341,6 +350,11 @@ export async function prepareImport(
         )
       )
         throw new ApiError("invalid_request");
+      if (comment.sendId !== null) {
+        const send = index.sends.get(comment.sendId);
+        const sentOn = send && index.revisions.get(send.revisionId)?.row.seq;
+        if (sentOn === undefined || question.firstSeq > sentOn) throw new ApiError("invalid_request");
+      }
     }
     // Spend the shared counting budget on the revision the reviewer opens first.
     for (const revision of revisionsToCount.reverse())

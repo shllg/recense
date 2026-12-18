@@ -126,7 +126,8 @@ export function answerLine(answer: HandoffAnswer): string {
   const parts: string[] = [];
   if (answer.choices.length) parts.push(`${answer.choices.map(({ label }) => label).join(", ")}.`);
   else if (answer.type !== "text" && !answer.dropped?.length) parts.push("None of the options.");
-  for (const choice of answer.dropped ?? []) parts.push(`Chose a removed option: ${choice.label}.`);
+  if (answer.dropped?.length)
+    parts.push(`Set aside after the question changed: ${answer.dropped.map(({ label }) => label).join(", ")}.`);
   if (answer.note) parts.push(parts.length ? `Note: ${answer.note}` : answer.note);
   const line = parts.join(" ").replace(/\s+/gu, " ").trim();
   if (line.length <= ANSWER_LINE_CHARS) return line;

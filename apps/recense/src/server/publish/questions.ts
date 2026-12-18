@@ -16,7 +16,7 @@ export async function renderQuestionSet(
   input: PublishRequest,
   execute: Executor,
   read: (hash: string) => Promise<ArrayBuffer | Uint8Array>,
-  put: (bytes: Buffer) => Promise<string>,
+  put: (bytes: Buffer, blockCount: number) => Promise<string>,
   budget: { count: number; bytes: number },
   signal?: AbortSignal,
   onRendered?: (bytes: number) => void,
@@ -73,5 +73,10 @@ export async function renderQuestionSet(
   // Section bytes were charged while rendering to bound peak memory.
   bytes = beforeQuestions + encoded.length;
   if (bytes > LIMITS.renderedBytesPerRevision) throw new ApiError("too_large");
-  return { path: setFile.path, sourceBlob: setFile.newBlob, renderedBlob: await put(encoded), rows };
+  return {
+    path: setFile.path,
+    sourceBlob: setFile.newBlob,
+    renderedBlob: await put(encoded, count - budget.count),
+    rows,
+  };
 }

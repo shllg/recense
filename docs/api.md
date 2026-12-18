@@ -64,7 +64,9 @@ comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 
 Clipping stops at a code point boundary and sets `truncated: true`.
 Thread Markdown starts with `On: <label>`, followed by any blockquoted target text or fenced
 target lines and then `State: <state>`. Each comment starts with
-`Comment by <reviewer|agent>[, <outcome>][, unsent]:` followed by a blockquoted body.
+`Comment by <reviewer|agent>[, <outcome>][, unsent]:`. When a question answer has a choice summary,
+the next paragraph is `Answer: <summary>`, with the summary escaped as Markdown text. The blockquoted
+comment body follows, preserving the reviewer's full note.
 Only reviewer comments awaiting a Send carry `unsent`. Target labels and topic and section
 headings occupy one line each. A placed thread uses its newest location. A thread targeting
 or placed in a hidden writeup section reads at review level with its quote omitted.
@@ -2058,7 +2060,8 @@ sentOn: number | null }[] }`.
 A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
 Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
 keeps its note and moves that choice to `dropped` with its original label. If the remaining selection exceeds
-the new type's limit, every selected choice moves to `dropped`. A question thread
+the new type's limit, every selected choice moves to `dropped`. If a later revision restores the question's
+original fingerprint, its unsent drafts recover their dropped choices and clear `dropped`. A question thread
 carries `questionChanged: true` when its newest answer's fingerprint differs from the current
 question. The fingerprint covers the prompt, type and ordered effective option ids and labels.
 Changes to context, topic or the recommendation alone leave it unchanged. Editing an answer
@@ -2520,7 +2523,8 @@ lowercase hex SHA-256 of the UTF-8 compact JSON array `[prompt, type, [[id, labe
 using effective options in order. The bundle carries the set in `files` with role `questions`.
 The hub derives revision questions from the source blob and checks each imported thread against its creation
 revision. It validates stored answer fingerprints and choices against those questions and applies the Ask Send
-rules.
+rules. A sent answer's question version must appear at or before its Send's revision. If the newest
+revision is an Ask, an approved state or an `approvedRevision` returns `400 invalid_request`.
 
 A hub advertising `agent-tags` accepts `agentTags`. Attach includes each name the agent
 added, in name-key order. Reviewer contributions stay local. Attach omits the field when the
@@ -3927,6 +3931,8 @@ supplies them if there is no match. `questionChanged: true` means the Send’s r
 question. Each chosen or dropped option is an `{ id, label }`
 pair with the stored label, and `note` is the comment body. Only CLI and MCP output adds `line`,
 a single-line summary of at most 2000 characters, such as “CSV. Note: Include headers.”
+Dropped choices appear together as `Set aside after the question changed: <labels>.`, with labels
+separated by commas.
 History entries are `{ author: "user" | "agent", body, outcome?: Outcome, answer?: { choices, dropped? } }`.
 A user answer in history carries the stored chosen and dropped pairs. Both a delivered answer and an answer
 in history may have an empty body. Every body has the

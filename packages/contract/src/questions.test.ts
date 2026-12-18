@@ -346,9 +346,10 @@ test("client answer lines preserve labels and dropped choices and bound the one-
   expect(line({ note: "Use XML." })).toBe("None of the options. Note: Use XML.");
   expect(line({ type: "text", note: "Keep\r\nheaders." })).toBe("Keep headers.");
   expect(line({ choices: [json], dropped: [csv], note: "Keep it." })).toBe(
-    "JSON. Chose a removed option: CSV. Note: Keep it.",
+    "JSON. Set aside after the question changed: CSV. Note: Keep it.",
   );
-  expect(line({ ...picked })).toBe("Chose a removed option: CSV.");
+  expect(line({ ...picked })).toBe("Set aside after the question changed: CSV.");
+  expect(line({ type: "many", dropped: [csv, json] })).toBe("Set aside after the question changed: CSV, JSON.");
   const long = line({ type: "text", note: "🍏".repeat(1500) });
   expect(long.length).toBeLessThanOrEqual(ANSWER_LINE_CHARS);
   expect(long.isWellFormed() && long.endsWith("…")).toBe(true);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   answerLine,
@@ -8,18 +9,21 @@ import {
   PublishResponse,
   type Question,
   QuestionSetView,
+  questionFingerprint,
   RevisionView,
+  type Target,
   ThreadCreated,
   type TopicMeta,
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { snapshot } from "../../cli/attach/bundle.ts";
-import { comments, questionSets } from "../../db/schema.ts";
+import { blobs, comments, questionSets } from "../../db/schema.ts";
 import { takeClosed } from "../mailbox/lifecycle-support.ts";
+import { answerReserve, commentReserve, envelopeBytes, jsonBytes } from "../mailbox/payload.ts";
 import { error, mailboxFixture, seedComments } from "../mailbox/test-support.ts";
 import { executeWork } from "../publish/work.ts";
-import { importFixture } from "./import-test-support.ts";
+import { importFixture, required } from "./import-test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
 beforeEach(async () => {
@@ -267,79 +271,80 @@ test("deleting an Ask releases both blobs and the media route cannot serve eithe
   await f.blobCleanup();
   for (const hash of [row.sourceBlob, row.renderedBlob]) expect(await f.deps.blobs.get(f.ownerId, hash)).toBeNull();
 });
+const copy = (id: string, supported: boolean) =>
+  f.db.transaction((q) =>
+    snapshot(
+      q,
+      f.ownerId,
+      f.instanceId,
+      id,
+      `https://hub.example/r/${id}`,
+      Date.now(),
+      true,
+      true,
+      true,
+      true,
+      true,
+      supported,
+    ),
+  );
+
+async function bundleForHub(id: string) {
+  const result = await copy(id, true);
+  if (result.kind !== "bundle") throw new Error("Missing export bundle");
+  const hub = await importFixture();
+  onTestFinished(() => hub.cleanup());
+  const data = result.bundle;
+  data.review.originInstanceId = hub.origin;
+  for (const sha of new Set([
+    ...data.files.flatMap((row) => [row.oldBlob, row.newBlob, row.renderedBlob]),
+    ...data.writeups.flatMap((row) => [row.sourceBlob, row.renderedBlob]),
+  ])) {
+    if (!sha) continue;
+    const bytes = await f.deps.blobs.get(f.ownerId, sha);
+    if (!bytes) throw new Error("Missing export blob");
+    await hub.deps.blobs.put(hub.ownerId, bytes, "application/json", sha);
+  }
+  return { hub, data };
+}
+
 test("attach holds an Ask for an older hub and round-trips its source and answers to a questions-capable hub", async () => {
   const id = await publish();
   await ask(id, "confirm", ["yes"]);
   expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
-  const copy = (supported: boolean) =>
-    f.db.transaction((q) =>
-      snapshot(
-        q,
-        f.ownerId,
-        f.instanceId,
-        id,
-        `https://hub.example/r/${id}`,
-        Date.now(),
-        true,
-        true,
-        true,
-        true,
-        true,
-        supported,
-      ),
-    );
-  expect(await copy(false)).toEqual({ kind: "unsupportedQuestions" });
-  const result = await copy(true);
-  expect(result.kind).toBe("bundle");
-  if (result.kind === "bundle") {
-    expect(result.bundle.files).toMatchObject([{ role: "questions", path: "set.json" }]);
-    const hub = await importFixture();
-    try {
-      const data = result.bundle;
-      data.review.originInstanceId = hub.origin;
-      for (const sha of new Set([
-        ...data.files.map((row) => row.newBlob),
-        ...data.writeups.flatMap((row) => [row.sourceBlob, row.renderedBlob]),
-      ])) {
-        if (!sha) continue;
-        const bytes = await f.deps.blobs.get(f.ownerId, sha);
-        if (!bytes) throw new Error("Missing export blob");
-        await hub.deps.blobs.put(hub.ownerId, bytes, "application/json", sha);
-      }
-      const [thread] = data.threads,
-        [comment] = data.comments,
-        [send] = data.sends;
-      if (thread?.target.kind !== "question" || !comment?.answer || !send) throw new Error("Missing synthetic answer");
-      for (const patch of [
-        { threads: [{ ...thread, target: { ...thread.target, questionId: "missing" } }], comments: [], sends: [] },
-        { comments: [{ ...comment, answer: { ...comment.answer, fingerprint: "0".repeat(64) } }] },
-        { comments: [{ ...comment, answer: { ...comment.answer, choices: [{ id: "maybe", label: "Maybe" }] } }] },
-        { comments: [{ ...comment, answer: { ...comment.answer, choices: [{ id: "yes", label: "Wrong label" }] } }] },
-        { review: { ...data.review, state: "approved", approvedRevision: send.revisionId } },
-        { sends: [{ ...send, mode: "explain" }] },
-        { sends: [{ ...send, kind: "approve", mode: null }], comments: [{ ...comment, sendId: null }] },
-      ])
-        await error(await hub.importRequest("/import", { ...data, ...patch }), 400, "invalid_request");
-      expect((await hub.importRequest("/import", data)).status).toBe(201);
-      expect(await (await hub.request(`/reviews/${id}`, "GET")).json()).toMatchObject({
-        kind: "ask",
-        openQuestions: 3,
-      });
-      const copied = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/1`, "GET")).json());
-      expect(copied.files).toEqual([]);
-      expect(copied.writeup.sections).toEqual([]);
-      expect(copied.threads[0]).toMatchObject({
-        placement: { status: "placed", location: { kind: "question", questionId: "confirm" } },
-        comments: [{ body: "", answer: { choices: [{ id: "yes", label: "Yes" }] } }],
-      });
-    } finally {
-      await hub.cleanup();
-    }
-    expect(result.bundle.comments[0]?.answer).toMatchObject({
-      choices: [{ id: "yes", label: "Yes" }],
-      fingerprint: expect.any(String),
-    });
-  }
+  expect(await copy(id, false)).toEqual({ kind: "unsupportedQuestions" });
+  const { hub, data } = await bundleForHub(id);
+  expect(data.files).toMatchObject([{ role: "questions", path: "set.json" }]);
+  const [thread] = data.threads,
+    [comment] = data.comments,
+    [send] = data.sends;
+  if (thread?.target.kind !== "question" || !comment?.answer || !send) throw new Error("Missing synthetic answer");
+  for (const patch of [
+    { threads: [{ ...thread, target: { ...thread.target, questionId: "missing" } }], comments: [], sends: [] },
+    { comments: [{ ...comment, answer: { ...comment.answer, fingerprint: "0".repeat(64) } }] },
+    { comments: [{ ...comment, answer: { ...comment.answer, choices: [{ id: "maybe", label: "Maybe" }] } }] },
+    { comments: [{ ...comment, answer: { ...comment.answer, choices: [{ id: "yes", label: "Wrong label" }] } }] },
+    { review: { ...data.review, state: "approved", approvedRevision: send.revisionId } },
+    { sends: [{ ...send, mode: "explain" }] },
+    { sends: [{ ...send, kind: "approve", mode: null }], comments: [{ ...comment, sendId: null }] },
+  ])
+    await error(await hub.importRequest("/import", { ...data, ...patch }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+  expect(await (await hub.request(`/reviews/${id}`, "GET")).json()).toMatchObject({
+    kind: "ask",
+    openQuestions: 3,
+  });
+  const copied = RevisionView.parse(await (await hub.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  expect(copied.files).toEqual([]);
+  expect(copied.writeup.sections).toEqual([]);
+  expect(copied.threads[0]).toMatchObject({
+    placement: { status: "placed", location: { kind: "question", questionId: "confirm" } },
+    comments: [{ body: "", answer: { choices: [{ id: "yes", label: "Yes" }] } }],
+  });
+  expect(data.comments[0]?.answer).toMatchObject({
+    choices: [{ id: "yes", label: "Yes" }],
+    fingerprint: expect.any(String),
+  });
 });
 
 test("question rendering and placement allow another SQLite writer during publish", async () => {
@@ -552,8 +557,9 @@ test("download and link reads preserve the full formatted note and escape the ch
   );
   expect(link.status).toBe(200);
   const { markdown } = LinkRead.parse(await link.json());
-  expect(markdown).toContain("Answer: \\<selected\\>.");
-  expect(markdown).toContain(`> Intro **bold**.\n>\n> ${"n".repeat(2200)}\n>\n> Last paragraph.`);
+  expect(markdown).toContain(
+    `Comment by reviewer:\n\nAnswer: \\<selected\\>.\n\n> Intro **bold**.\n>\n> ${"n".repeat(2200)}\n>\n> Last paragraph.`,
+  );
 });
 
 test("a full-cap take leaves enough space for every client answer line", async () => {
@@ -610,4 +616,183 @@ test("queued answers use their own Send revision even when a stored fingerprint 
     { prompt: "Which route?", type: "one", questionChanged: true, choices: [options[0]] },
   ]);
   expect(answers[0]).not.toHaveProperty("questionChanged");
+});
+
+test.each(["ask", "review", "publish"] as const)(
+  "import of a newest %s checks an approval on an earlier review",
+  async (kind) => {
+    const id = await publish(questions, "set.json", false, "", [], "Initial review.");
+    expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "approve", revision: 1 })).status).toBe(201);
+    await publish(questions, "set.json", kind === "publish", "", [], kind === "review" ? "Revised review." : "");
+    expect(await inbox(id)).toMatchObject({ kind });
+    const { hub, data } = await bundleForHub(id);
+    data.review.state = "approved";
+    data.review.approvedRevision = required(data.revisions[0]).id;
+    const response = await hub.importRequest("/import", data);
+    if (kind === "ask") await error(response, 400, "invalid_request");
+    else expect(response.status).toBe(201);
+  },
+);
+
+test("import checks the first revision asking a sent answer's question version", async () => {
+  const original: Question = { id: "confirm", type: "yes-no", prompt: "Keep it?" };
+  const revised: Question = { ...original, prompt: "Keep both?" };
+  const id = await publish([original]);
+  await ask(id, "confirm", ["yes"]);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 1 })).status).toBe(201);
+  await publish([revised]);
+  await publish([original]);
+  const { hub, data } = await bundleForHub(id);
+  const comment = required(data.comments[0]);
+  const answer = required(comment.answer);
+  const future = { ...comment, answer: { ...answer, fingerprint: await questionFingerprint(revised) } };
+  await error(await hub.importRequest("/import", { ...data, comments: [future] }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+});
+
+test.each(["type", "options"])(
+  "restoring the answered question recovers draft choices set aside by changed %s",
+  async (change) => {
+    const initial: Question = { id: "many", type: "many", prompt: "Which items?", options };
+    const id = await publish([initial]);
+    const thread = await ask(id, "many", ["a", "b"], "Both items.");
+    await publish([
+      change === "type"
+        ? { ...initial, type: "one" }
+        : { ...initial, options: [required(options[0]), { id: "c", label: "Gamma" }] },
+    ]);
+    const carried =
+      change === "type" ? { choices: [], dropped: options } : { choices: [options[0]], dropped: [options[1]] };
+    expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 2 })).status).toBe(201);
+    expect(
+      (
+        await f.request(`/threads/${thread.threadId}/comments`, "POST", {
+          revision: 1,
+          body: "Still both.",
+          answer: { choices: ["a", "b"] },
+        })
+      ).status,
+    ).toBe(201);
+    expect(required((await view(id, 2)).threads[0]).comments.map((c) => c.answer)).toEqual([carried, carried]);
+    await publish([initial]);
+    const restored = required((await view(id, 3)).threads[0]);
+    expect(restored).not.toHaveProperty("questionChanged");
+    expect(restored.comments.map((c) => ({ body: c.body, answer: c.answer, sent: c.sent }))).toEqual([
+      { body: "Both items.", answer: carried, sent: true },
+      { body: "Still both.", answer: { choices: options }, sent: false },
+    ]);
+  },
+);
+
+test("a conflicting publish renders and stages its question set once and retries placement", async () => {
+  const id = await publish();
+  const sections: string[] = [];
+  const stage = vi.spyOn(f.deps.blobs, "stage");
+  const release = vi.spyOn(f.deps.blobs, "release");
+  f.deps.publishExecutor = async (job) => {
+    if (job.kind === "question-markdown") {
+      sections.push(job.section);
+      // The new thread invalidates the first snapshot and must appear on the retried revision.
+      if (sections.length === 1) await ask(id, "confirm", ["yes"]);
+    }
+    return executeWork(job);
+  };
+  const response = await requestPublish(questions, "revised.json");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ reviewId: id, revision: 2, placed: 1 });
+  expect(sections).toEqual(["qs", "q-confirm"]);
+  expect(stage).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledWith([stage.mock.results[0]?.value.sha256]);
+  const read = await view(id, 2);
+  expect(read.questionSet?.questions[0]?.context?.[0]?.html).toContain("<strong>synthetic</strong>");
+  expect(read.threads[0]?.placement).toMatchObject({ location: { kind: "question", path: "revised.json" } });
+});
+
+test.each(["blocks", "bytes"])(
+  "a re-rendered writeup and the cached question set share the %s limit",
+  async (limit) => {
+    const byteLimit = LIMITS.renderedBytesPerRevision;
+    Object.assign(LIMITS, { renderedBytesPerRevision: 8192 });
+    onTestFinished(() => {
+      Object.assign(LIMITS, { renderedBytesPerRevision: byteLimit });
+    });
+    let writeups = 0;
+    let obsoleteBlob: string | undefined;
+    const stage = vi.spyOn(f.deps.blobs, "stage");
+    f.deps.publishExecutor = async (job) => {
+      const result = await executeWork(job);
+      if (result.kind === "writeup") {
+        writeups++;
+        if (writeups === 1) obsoleteBlob = createHash("sha256").update(new Uint8Array(result.bytes)).digest("hex");
+        else if (limit === "blocks") return { ...result, count: LIMITS.blocksPerRevision };
+        else
+          return {
+            ...result,
+            bytes: new TextEncoder().encode(
+              new TextDecoder().decode(result.bytes).padEnd(LIMITS.renderedBytesPerRevision),
+            ).buffer,
+          };
+      }
+      if (result.kind === "question-markdown" && obsoleteBlob) {
+        // The writeup blob has been stored but its revision has not committed. Simulate cleanup in that window.
+        const hash = obsoleteBlob;
+        obsoleteBlob = undefined;
+        const removed = await f.db.query((q) =>
+          q
+            .delete(blobs)
+            .where(and(eq(blobs.ownerId, f.ownerId), eq(blobs.sha256, hash)))
+            .returning({ hash: blobs.sha256 })
+            .get(),
+        );
+        expect(removed?.hash).toBe(hash);
+      }
+      return result;
+    };
+    await error(await requestPublish(), 413, "too_large");
+    expect(writeups).toBe(2);
+    expect(stage).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("Send and import accept the answer-line reserve at handoffBytes and refuse one byte more", async () => {
+  const question: Question = { id: "confirm", type: "yes-no", prompt: "Keep it?" };
+  const id = await publish([question]);
+  const body = "Keep.";
+  const { threadId } = await ask(id, question.id, ["yes"], body);
+  const target: Target = { kind: "question", questionId: question.id, path: "set.json" };
+  const answer = { choices: [{ id: "yes", label: "Yes" }], fingerprint: await questionFingerprint(question) };
+  const paddingTarget: Target = { kind: "review" };
+  // Fill the budget with identical answers, then tune the last ordinary comment one ASCII byte at a time.
+  const available = LIMITS.handoffBytes - envelopeBytes - commentReserve(paddingTarget, "");
+  const perAnswer = commentReserve(target, body) + answerReserve(body, answer);
+  const count = Math.floor((available - 1) / perAnswer);
+  const padding = "p".repeat(available - count * perAnswer);
+  const withoutLine = commentReserve(target, body) + jsonBytes(body) + jsonBytes(answer);
+  expect(envelopeBytes + count * withoutLine + commentReserve(paddingTarget, `${padding}x`)).toBeLessThan(
+    LIMITS.handoffBytes,
+  );
+  await seedComments(f, threadId, count - 1, { reviewId: id, body });
+  await f.db.query((q) =>
+    q
+      .update(comments)
+      .set({ answer })
+      .where(and(eq(comments.ownerId, f.ownerId), eq(comments.threadId, threadId))),
+  );
+  const pad = await f.request(`/reviews/${id}/threads`, "POST", {
+    revision: 1,
+    target: paddingTarget,
+    body: `${padding}x`,
+  });
+  expect(pad.status).toBe(201);
+  const { commentId } = ThreadCreated.parse(await pad.json());
+  const send = () => f.request(`/reviews/${id}/sends`, "POST", { revision: 1, kind: "go" });
+  await error(await send(), 413, "too_large");
+  expect((await f.request(`/comments/${commentId}`, "PATCH", { body: padding })).status).toBe(204);
+  expect((await send()).status).toBe(201);
+  const { hub, data } = await bundleForHub(id);
+  const last = required(data.comments.find((c) => c.id === commentId));
+  last.body = `${padding}x`;
+  await error(await hub.importRequest("/import", data), 413, "too_large");
+  last.body = padding;
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
 });
