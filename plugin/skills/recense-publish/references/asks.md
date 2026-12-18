@@ -5,8 +5,8 @@
 An Ask holds only questions. The user can answer each in turn or skip one to come back to it.
 When they press Send, their answers reach the waiting agent as comments in a `go` hand-off.
 An Ask has no Approve. Only the user ends it, by retiring it. A `go` sent before retirement
-still arrives first. The next wait returns `closed` with reason `retired`. Publishing another
-round reopens a retired Ask.
+still arrives first. The next wait returns `closed` with reason `retired`.
+A new round reopens a retired Ask. After `closed`, publish one only when the user asks.
 
 ## Write the set
 
@@ -118,8 +118,9 @@ The first comment's `answer` looks like this.
 }
 ```
 
-Record Friday and the choice to leave out archived items in the plan. Reply to both comment ids.
-The note settles whose clock to use. The send time still needs a decision.
+Record Friday in the plan. The note settles whose clock to use. Reply to the `send-day` comment
+with `held` because the send time still needs a decision in round two. Once the plan records
+that the summary leaves out archived items, reply to the `archived-items` comment with `fixed`.
 
 ## The next round
 
