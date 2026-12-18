@@ -11,6 +11,7 @@ import {
   QUESTIONS_FEATURE,
   RESOURCES_FEATURE,
   type WriteupInput,
+  writeupIsEmpty,
 } from "@recense/contract";
 import { VERSION } from "../../version.ts";
 import { escapeReference } from "../escape.ts";
@@ -65,7 +66,7 @@ export function publishForDestination(
     files = files.filter((f) => !(f.role === "asset" && f.parent === undefined && isPdfPath(f.path)));
     const dropped = request.files.length - files.length;
     if (dropped) {
-      if (!files.some((f) => f.role === "doc" || f.role === "questions"))
+      if (!files.length && writeupIsEmpty(request.writeup))
         throw new CliError(`Update the recense server to ${VERSION} to publish a PDF.`);
       warn(`${dropped} ${plural(dropped, "PDF")} left out: the recense server needs an update`.concat("\n"));
     } else files = request.files;

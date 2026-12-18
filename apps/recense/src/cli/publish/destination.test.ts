@@ -19,7 +19,7 @@ import { directFixture } from "../direct-test-support.ts";
 import { CliError } from "../http.ts";
 import { publishForDestination } from "./destination.ts";
 
-test("older servers refuse a PDF alone and warn when a doc or questions can still publish", () => {
+test("older servers refuse a PDF alone and warn when files or a writeup can still publish", () => {
   const bytes = classicPdf();
   const hash = createHash("sha256").update(bytes).digest("hex");
   const pdf: PublishFile = {
@@ -46,14 +46,24 @@ test("older servers refuse a PDF alone and warn when a doc or questions can stil
   const legacy = () => publishForDestination(request, blobs, [QUESTIONS_FEATURE], (line) => warnings.push(line));
   expect(legacy).toThrow(new CliError(`Update the recense server to ${VERSION} to publish a PDF.`));
   expect(warnings).toEqual([]);
-  for (const role of ["doc", "questions"] as const) {
-    const other = { ...pdf, role, path: role === "doc" ? "plan.md" : "set.json", newBlob: "b".repeat(64) };
+  for (const file of [
+    { role: "doc", path: "plan.md" },
+    { role: "questions", path: "set.json" },
+    { role: "diff", path: "code.ts", status: "added" },
+  ] as const) {
+    const other = { ...pdf, ...file, newBlob: "b".repeat(64) };
     request.files = [pdf, other];
     const result = legacy();
     expect(result.request.files).toEqual([other]);
     expect(result.blobs.has(hash)).toBe(false);
     expect(warnings.splice(0)).toEqual(["1 PDF left out: the recense server needs an update\n"]);
   }
+  request.files = [pdf];
+  request.writeup.overview = "See the spec.";
+  const result = legacy();
+  expect(result.request).toEqual({ ...request, files: [] });
+  expect(result.blobs.has(hash)).toBe(false);
+  expect(warnings).toEqual(["1 PDF left out: the recense server needs an update\n"]);
 });
 
 test("legacy destinations receive text, docs and assets even when images share their hashes", () => {
