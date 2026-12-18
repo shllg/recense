@@ -253,6 +253,27 @@ test("a symlink without a PDF suffix publishes the PDF under its real file name"
   expect(request.files).toMatchObject([{ role: "asset", path: "paper.pdf" }]);
 });
 
+test("a PDF with a private-key marker publishes only outside folder arguments", async () => {
+  const f = await setup();
+  const kind = "OPENSSH PRIVATE KEY";
+  const marker = Buffer.from(`-----BEGIN ${kind}-----\n${"A".repeat(64)}\n-----END ${kind}-----\n`);
+  await mkdir(join(f.source, "folder"));
+  await writeFile(join(f.source, "folder/spec.pdf"), Buffer.concat([classicPdf(), marker]));
+  await writeFile(join(f.source, "folder/plan.md"), "# Plan");
+
+  const named = await f.publishShortcut(await f.shortcut(["./folder/spec.pdf"]));
+  expect(named.request.files).toMatchObject([{ role: "asset", path: "spec.pdf" }]);
+
+  const both = await f.shortcut(["./folder/spec.pdf", "folder"]);
+  await expect(f.publishShortcut(both)).rejects.toMatchObject({
+    message: "./folder/spec.pdf: may hold a secret",
+  });
+
+  const walked = await f.publishShortcut(await f.shortcut(["folder"]));
+  expect(walked.request.files).toMatchObject([{ role: "doc", path: "plan.md" }]);
+  expect(f.warnings).toEqual(["recense: skipped spec.pdf: may hold a secret\n"]);
+});
+
 test("a folder skips oversized PDFs while a named PDF reports the argument and limit", async () => {
   const f = await setup();
   await mkdir(join(f.source, "folder"));
