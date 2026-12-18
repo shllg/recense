@@ -175,7 +175,7 @@ uses the base of its held version for that name, or passes no theme if none is h
 
 ## Publish a doc
 
-Publish any UTF-8 text file and get its review URL:
+Publish a PDF or any UTF-8 text file to get a review URL.
 
 ```sh
 recense publish docs/plan.html
@@ -183,31 +183,40 @@ recense publish docs/plan.html
 
 It prints the review URL, such as `http://127.0.0.1:3636/r/<review-id>`.
 
-Run the same command after editing the file to add a revision at the same URL. Use `--key plan`
+`recense publish paper.pdf` publishes the PDF on its own. The pub opens in the built-in viewer.
+If you name a PDF over 25 MiB, recense refuses it and reports the file name and the limit.
+
+After editing a PDF or text file, publish the same path to add a revision at the same URL. Use `--key plan`
 to keep one review when the generated file's path changes, or `--new` to start a separate review.
 `--review <id>` updates a review directly. Add `--json` for the full result; the `--manifest` form
 continues to print JSON. Markdown and HTML render by default; other text files show their whole
-source with line numbers and syntax highlighting where available. `--source` shows every doc as
+source with line numbers and syntax highlighting where available. `--source` shows every text doc as
 source, including Markdown and HTML, in the path shortcut only. It cannot combine with
 `--manifest`; a manifest sets `view: "source"` per doc instead. For example,
 `recense publish --source notes.md` keeps Markdown syntax literal. Source docs must be valid UTF-8
-without NUL and at most 1 MiB; explicitly named binary files are refused. A folder walk skips names
-that look like secrets (Markdown and HTML files publish whatever their name), folders named exactly
-`secret`, `secrets`, `credential` or `credentials` in any case below the folder argument, binary
-files other than PDFs, files that are too large or unreadable, and files shown as source that hold a private key
-(walked Markdown and HTML that render are not scanned). Below a folder argument, a doc asset
-inside such a folder or holding a private key is not uploaded either. A file or folder named
-explicitly is published as named, so never name a credential file or a secrets folder explicitly.
-Name a public file the walk skipped, such as `passwords.ts`, to publish it. Skip warnings stop
-after 20 (`SHORTCUT_LIMITS.warnings`), followed by a count of additional skips. Each folder argument still gets a summary line counting the published files.
-CSS and JavaScript files in a folder also appear as source docs, even when an HTML doc
-uses them as assets.
+without NUL and at most 1 MiB. PDF is the only binary format you can publish directly.
+
+A folder walk skips names that look like secrets (Markdown and HTML files publish whatever their
+name), folders named exactly `secret`, `secrets`, `credential` or `credentials` in any case below
+the folder argument, binary files other than PDFs, files that are too large or unreadable, and files
+shown as source that hold a private key (walked Markdown and HTML that render are not scanned).
+Below a folder argument, a doc asset inside such a folder or holding a private key is not uploaded
+either. A file or folder named explicitly is published as named, so never name a credential file or
+a secrets folder explicitly. Name a public file the walk skipped, such as `passwords.ts`, to publish
+it. Skip warnings stop after 20 (`SHORTCUT_LIMITS.warnings`), followed by a count of additional
+skips. Each folder argument still gets a summary line counting the published files. CSS and
+JavaScript files in a folder also appear as source docs, even when an HTML doc uses them as assets.
 
 A review can carry up to 50 PDFs of up to 25 MiB each. List a PDF in the manifest with
 `"resources": [{ "path": "spec.pdf" }]`, or link to it with `[Read the spec](spec.pdf)`.
 For writeup links, keep the PDF inside the repository or published root and use a path from that root.
 For Markdown and HTML links, keep it inside the linking document's folder and use a path from there.
-Publishing folders includes their PDFs and requires at least one text document among the inputs.
+
+The files and folders you name must include at least one text document or PDF.
+You can publish a folder of PDFs on its own. With only PDFs, recense opens the first PDF in
+review path order. Use `--title` to name the pub. Otherwise recense uses that PDF's title
+from its metadata or, if unavailable, its file name.
+
 In the Docs tab, open a PDF under
 **Resources** to read it in the built-in viewer. Pages fit the pane width when you open the PDF.
 Use the − and + buttons to zoom, or select the percentage between them to fit the width again.
@@ -242,7 +251,7 @@ With `--manifest`, declare the file with role `questions`.
 Agents use `--keep-retired` for an Ask's follow-up rounds. If the reviewer retired the review,
 the command refuses to publish a new revision and leaves the review retired.
 
-`--main <path>` selects the opening doc, using its bundled path or its path from the current
+`--main <path>` selects the opening text doc, using its bundled path or its path from the current
 directory. Otherwise recense picks the only doc, `index.html`, the only HTML doc, `index.md`,
 `README.md`, the only Markdown doc, then the first doc in path order. The title comes from
 `--title`, that doc's HTML title or first Markdown `#` heading, then its filename, capped at 200

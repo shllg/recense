@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import {
   AGENT_NOTE_QUOTES_FEATURE,
@@ -8,12 +9,52 @@ import {
   type PublishFile,
   PublishManifest,
   type PublishRequest,
+  QUESTIONS_FEATURE,
   RevisionView,
 } from "@recense/contract";
 import { expect, test } from "vitest";
+import { classicPdf } from "../../test/pdf.ts";
+import { VERSION } from "../../version.ts";
 import { directFixture } from "../direct-test-support.ts";
 import { CliError } from "../http.ts";
 import { publishForDestination } from "./destination.ts";
+
+test("older servers refuse a PDF alone and warn when a doc or questions can still publish", () => {
+  const bytes = classicPdf();
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const pdf: PublishFile = {
+    path: "paper.pdf",
+    role: "asset",
+    flag: null,
+    oldPath: null,
+    oldBlob: null,
+    newBlob: hash,
+  };
+  const request: PublishRequest = {
+    reviewKey: "a".repeat(64),
+    repo: null,
+    branch: null,
+    title: "Synthetic",
+    base: null,
+    head: null,
+    topics: [],
+    writeup: { overview: "", tldr: "", decisions: null, topics: {} },
+    files: [pdf],
+  };
+  const blobs = new Map([[hash, { size: bytes.length, read: async () => bytes }]]);
+  const warnings: string[] = [];
+  const legacy = () => publishForDestination(request, blobs, [QUESTIONS_FEATURE], (line) => warnings.push(line));
+  expect(legacy).toThrow(new CliError(`Update the recense server to ${VERSION} to publish a PDF.`));
+  expect(warnings).toEqual([]);
+  for (const role of ["doc", "questions"] as const) {
+    const other = { ...pdf, role, path: role === "doc" ? "plan.md" : "set.json", newBlob: "b".repeat(64) };
+    request.files = [pdf, other];
+    const result = legacy();
+    expect(result.request.files).toEqual([other]);
+    expect(result.blobs.has(hash)).toBe(false);
+    expect(warnings.splice(0)).toEqual(["1 PDF left out: the recense server needs an update\n"]);
+  }
+});
 
 test("legacy destinations receive text, docs and assets even when images share their hashes", () => {
   const only = "a".repeat(64);

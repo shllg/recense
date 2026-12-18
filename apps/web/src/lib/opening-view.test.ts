@@ -46,6 +46,19 @@ test.each<{ name: string; change: Partial<RevisionView>; view: ReturnType<typeof
   },
   { name: "writeup text", change: { writeupEmpty: false, docs, files }, view: { tab: "writeup" } },
   { name: "docs before diff in manifest order", change: { docs, files }, view: { tab: "docs", doc: "z-plan.md" } },
+  {
+    name: "first PDF when the writeup and docs are empty",
+    change: {
+      resources: ["paper.pdf", "spec.pdf"].map((path) => ({
+        path,
+        title: null,
+        bytes: 256,
+        pages: null,
+        url: `/api/v1/media/${"a".repeat(64)}`,
+      })),
+    },
+    view: { tab: "docs", doc: "paper.pdf" },
+  },
   { name: "diff only", change: { files }, view: { tab: "diff" } },
   { name: "nothing", change: {}, view: { tab: "writeup" } },
   {

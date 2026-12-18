@@ -5,7 +5,7 @@ import * as fs from "node:fs/promises";
 import { mkdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { LIMITS, PublishRequest, PublishResponse } from "@recense/contract";
+import { InboxList, LIMITS, PublishRequest, PublishResponse, RevisionView } from "@recense/contract";
 import { cleanDocTitle } from "@recense/core";
 import { expect, test, vi } from "vitest";
 import { reviews, revisions } from "../../db/schema.ts";
@@ -308,6 +308,94 @@ test("one doc publishes directly, prints only its URL, and republishes to one re
   const server = await f.reviewer();
   expect(await server.db.read((q) => q.select().from(reviews).all())).toHaveLength(1);
   expect(await server.db.read((q) => q.select().from(revisions).all())).toHaveLength(2);
+});
+
+test("a PDF prints just its URL, appears in Pubs and updates the same review unless given --new", async () => {
+  const f = await fixture();
+  await f.file("paper.pdf", classicPdf({ title: "(Field   notes)" }));
+  const first = await f.publish("paper.pdf");
+  expect(first.code, first.stderr.join("")).toBe(0);
+  expect(first.stdout).toEqual([expect.stringMatching(/^http:\/\/127\.0\.0\.1:3636\/r\/[a-f0-9-]{36}\n$/)]);
+
+  await f.file("paper.pdf", classicPdf({ title: "(Field notes)", count: 4 }));
+  const second = await f.publish("./paper.pdf", "--json");
+  expect(second.code, second.stderr.join("")).toBe(0);
+  const { reviewId, revision, url } = PublishResponse.parse(JSON.parse(second.stdout.join("")));
+  expect(first.stdout).toEqual([`${url}\n`]);
+  expect(revision).toBe(2);
+  const separate = await f.publish("paper.pdf", "--new", "--title", "New edition", "--json");
+  expect(separate.code, separate.stderr.join("")).toBe(0);
+  const next = PublishResponse.parse(JSON.parse(separate.stdout.join("")));
+  expect(next.reviewId).not.toBe(reviewId);
+  expect(next.revision).toBe(1);
+
+  const { request } = await f.reviewer();
+  const { items } = InboxList.parse(await (await request("/reviews")).json());
+  expect(items).toHaveLength(2);
+  expect(items.find((row) => row.id === reviewId)).toMatchObject({ kind: "publish", title: "Field notes" });
+  expect(items.find((row) => row.id === next.reviewId)).toMatchObject({ kind: "publish", title: "New edition" });
+  for (const [seq, pages] of [
+    [1, 3],
+    [2, 4],
+  ]) {
+    const view = RevisionView.parse(await (await request(`/reviews/${reviewId}/revisions/${seq}`)).json());
+    expect(view).toMatchObject({
+      main: null,
+      writeupEmpty: true,
+      docs: [],
+      resources: [{ path: "paper.pdf", title: "Field notes", pages }],
+    });
+  }
+});
+
+test("the first PDF by review path supplies the title or its file name, unless a text doc is present", async () => {
+  const f = await fixture();
+  await f.file("papers/z.pdf", classicPdf({ title: "(Last)" }));
+  await f.file("papers/a.pdf", classicPdf({ title: "()" }));
+  await f.file("plan.md", "# Reading plan");
+  for (const [extra, expected] of [
+    [[], "a.pdf"],
+    [["plan.md"], "Reading plan"],
+  ] as const) {
+    const out = await f.publish("papers/z.pdf", "papers/a.pdf", ...extra, "--json");
+    expect(out.code, out.stderr.join("")).toBe(0);
+    const { reviewId } = PublishResponse.parse(JSON.parse(out.stdout.join("")));
+    const { request } = await f.reviewer();
+    expect(await (await request(`/reviews/${reviewId}`)).json()).toMatchObject({ title: expected });
+  }
+});
+
+test("a PDF metadata timeout falls back to the file name and closes the worker", async () => {
+  const f = await fixture();
+  await f.file("paper.pdf", classicPdf());
+  const close = vi.fn(async () => {});
+  const execute = Object.assign(vi.fn().mockRejectedValue(new executors.WorkTimeout()), { close });
+  vi.spyOn(executors, "workerExecutor").mockReturnValueOnce(execute);
+  const out = await f.publish("paper.pdf", "--json");
+  expect(out.code, out.stderr.join("")).toBe(0);
+  expect(execute).toHaveBeenCalledExactlyOnceWith({ kind: "pdf-info", bytes: expect.any(ArrayBuffer) });
+  expect(close).toHaveBeenCalledOnce();
+  const { reviewId } = PublishResponse.parse(JSON.parse(out.stdout.join("")));
+  const { request } = await f.reviewer();
+  expect(await (await request(`/reviews/${reviewId}`)).json()).toMatchObject({ title: "paper.pdf" });
+});
+
+test("a skipped PDF cannot supply the title or leave an empty pub", async () => {
+  const f = await fixture();
+  await f.file("bundle/a.pdf", "Missing signature");
+  await f.file("bundle/b.png", "Skipped image");
+  const empty = await f.publish("bundle");
+  expect(empty.code).toBe(1);
+  expect(empty.stdout).toEqual([]);
+  expect(empty.stderr).toEqual([
+    "recense: no text docs to publish; skipped bundle/a.pdf: invalid PDF signature, bundle/b.png: binary file\n",
+  ]);
+  await f.file("bundle/c.pdf", classicPdf({ title: "(First valid PDF)" }));
+  const out = await f.publish("bundle", "--json");
+  expect(out.code, out.stderr.join("")).toBe(0);
+  const { reviewId } = PublishResponse.parse(JSON.parse(out.stdout.join("")));
+  const { request } = await f.reviewer();
+  expect(await (await request(`/reviews/${reviewId}`)).json()).toMatchObject({ title: "First valid PDF" });
 });
 
 test("--new creates separate reviews and --key keeps a review across regenerated paths", async () => {

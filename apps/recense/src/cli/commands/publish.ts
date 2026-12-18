@@ -220,6 +220,7 @@ export async function publishCommand(
     project: parsed.project,
     skipNodeModules: shortcut !== undefined,
     titleFromMain: shortcut?.titleFromMain,
+    emptyShortcutError: shortcut?.emptyShortcutError,
     docFolders: shortcut?.docFolders,
     excludedAssets: shortcut?.excludedAssets,
     walkedSecretPaths: shortcut?.walkedSecretPaths,

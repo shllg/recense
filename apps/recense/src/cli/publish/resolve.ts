@@ -56,7 +56,8 @@ export type PublishOptions = {
   key?: string | ((instanceId: string) => string);
   keepsFlaggedText?: () => Promise<boolean>;
   skipNodeModules?: boolean;
-  titleFromMain?: (bytes: Uint8Array, execute: Executor) => string | Promise<string>;
+  titleFromMain?: (bytes: Uint8Array, execute: Executor, path: string) => string | Promise<string>;
+  emptyShortcutError?: (skippedPdfs: ReadonlyMap<string, string>) => CliError;
   /** Observe the existing source read without retaining or re-reading doc bytes for diagnostics. */
   onHtmlDoc?: (path: string, bytes: Buffer) => void;
   docFolders?: ReadonlyMap<string, readonly PublishedFolder[]>;
@@ -293,6 +294,9 @@ async function resolveWithWorker(
   });
   let files: PublishFile[] = [];
   let title = manifest.title;
+  const inferTitle = async (path: string, bytes: Uint8Array) => {
+    if (options.titleFromMain) title = await options.titleFromMain(bytes, execute, path);
+  };
   let assetCount = 0;
   // An HTML doc can own an asset that a later Markdown doc also lists.
   const assetPaths = new Map<string, string | undefined>();
@@ -463,7 +467,7 @@ async function resolveWithWorker(
       if (file.source !== undefined) checkExtension(file.source);
       checkExtension(source);
     }
-    if (file.path === manifest.main && options.titleFromMain) title = await options.titleFromMain(bytes, execute);
+    if (file.path === manifest.main) await inferTitle(file.path, bytes);
     const resolvedDoc: PublishFile = {
       path: file.path,
       oldPath: null,
@@ -625,7 +629,7 @@ async function resolveWithWorker(
       flag: null,
     });
   }
-  await resources.append(files, addRequired);
+  await resources.append(files, addRequired, manifest.main ? undefined : inferTitle);
   // Shared assets and writeup-media overlaps count at their final stored size for every doc.
   const resolvedAssets = new Map(files.filter((file) => file.role === "asset").map((file) => [file.path, file]));
   for (const doc of files) {

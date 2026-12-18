@@ -42,6 +42,23 @@ export interface ShortcutOptions {
 
 const isHtml = (path: string) => isRenderedHtmlDoc({ role: "doc", path });
 const isMarkdown = (path: string) => docViewOf({ path }) === "rendered" && !isHtml(path);
+const fileTitle = (path: string) => cleanDocTitle(basename(path)) || "Document";
+
+async function titleFromMain(bytes: Uint8Array, execute: Executor, path: string) {
+  try {
+    const data = Uint8Array.from(bytes).buffer;
+    if (isPdfPath(path)) {
+      const info = await execute({ kind: "pdf-info", bytes: data });
+      if (info.kind === "pdf-info") return cleanDocTitle(info.title ?? "") || fileTitle(path);
+    } else {
+      const result = await execute({ kind: "doc-metadata", format: isHtml(path) ? "html" : "markdown", bytes: data });
+      if (result.kind === "doc-metadata" && result.title) return result.title;
+    }
+  } catch {
+    // Missing or unreadable metadata never prevents publishing.
+  }
+  return fileTitle(path);
+}
 
 function entry(paths: string[]): string {
   return (
@@ -111,6 +128,8 @@ export async function shortcutManifest(
     });
     const info = await lstat(actual);
     if (info.isDirectory()) folderArguments.push({ root: actual, argument: path });
+    if (info.isFile() && isPdfPath(source) && !isPdfPath(actual))
+      throw new CliError(`a named PDF must be a .pdf file: ${escapeReference(path)}`);
     if (info.isFile() && !visible(basename(actual))) {
       skippedArguments.push(path);
       inputs.add(actual);
@@ -134,8 +153,6 @@ export async function shortcutManifest(
         budget,
       );
     } else if (info.isFile()) {
-      if (isPdfPath(source) || isPdfPath(actual))
-        throw new CliError(`cannot publish a named PDF: ${escapeReference(path)}`);
       explicit.set(actual, path);
       bases.push(dirname(actual));
       // A walked file keeps its regular source and merged boundaries when an alias names it too.
@@ -186,33 +203,35 @@ export async function shortcutManifest(
     }
     if (argument === undefined) retainedSources.keep(actual, bytes);
   }
-  if ((!questionPath || options.paths.length) && ![...docs.keys()].some((path) => !isPdfPath(path))) {
+  function emptyShortcutError(skippedPdfs: ReadonlyMap<string, string> = new Map()) {
     const skips = [
       ...skippedArguments.map((path) => `${escapeReference(path)}: not a visible text doc`),
-      ...[...skipped]
+      ...[...skipped, ...skippedPdfs]
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
         .map(([file, reason]) => `${escapeReference(relative(cwd, file))}: ${reason}`),
     ];
     const names = skips.slice(0, SHORTCUT_LIMITS.warnings).join(", ");
     const more = skips.length - SHORTCUT_LIMITS.warnings;
-    throw new CliError(
+    return new CliError(
       `no text docs to publish${names ? `; skipped ${names}${more > 0 ? ` and ${more} more files` : ""}` : ""}`,
     );
   }
+  if ((!questionPath || options.paths.length) && !docs.size) throw emptyShortcutError();
   let base = bases[0] ?? cwd;
   for (const folder of bases) while (!inside(base, folder)) base = dirname(base);
   const reviewPath = (file: string) => relative(base, file).split(sep).join("/");
-  const resources = [...docs]
-    .filter(([actual]) => isPdfPath(actual))
-    .map(([actual, source]) => ({ path: reviewPath(actual), source }));
-  const files = [...docs]
-    .filter(([actual]) => !isPdfPath(actual))
-    .map(([actual, source]) => ({
-      path: reviewPath(actual),
-      source,
-      role: "doc" as const,
-      ...(options.source ? { view: "source" as const } : {}),
-    }));
+  const resources = [];
+  const files = [];
+  for (const [actual, source] of docs) {
+    const path = reviewPath(actual);
+    if (isPdfPath(actual)) {
+      resources.push({ path, source: actual });
+    } else {
+      files.push({ path, source, role: "doc" as const, ...(options.source ? { view: "source" as const } : {}) });
+    }
+  }
+  // Match the revision view's SQLite path order, including for non-BMP characters.
+  resources.sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   let main = entry(files.map((file) => file.path));
   if (options.main !== undefined) {
@@ -225,26 +244,11 @@ export async function shortcutManifest(
     }
   }
   const givenTitle = cleanDocTitle(options.title ?? "");
-  const fallbackTitle = cleanDocTitle(basename(main || questionPath || "")) || "Document";
-  const titleFromMain =
-    givenTitle || docViewOf({ path: main, ...(options.source ? { view: "source" } : {}) }) === "source"
-      ? undefined
-      : async (bytes: Uint8Array, execute: Executor) => {
-          try {
-            const result = await execute({
-              kind: "doc-metadata",
-              format: isHtml(main) ? "html" : "markdown",
-              bytes: Uint8Array.from(bytes).buffer,
-            });
-            return (result.kind === "doc-metadata" && result.title) || fallbackTitle;
-          } catch {
-            return fallbackTitle;
-          }
-        };
+  const inferTitle = main ? !options.source && docViewOf({ path: main }) === "rendered" : resources.length > 0;
   const parsed = PublishManifest.safeParse(
     {
       version: 1,
-      title: givenTitle || fallbackTitle,
+      title: givenTitle || fileTitle(main || resources[0]?.path || questionPath || ""),
       ...(main && { main }),
       ...(resources.length ? { resources } : {}),
       topics: [],
@@ -273,7 +277,8 @@ export async function shortcutManifest(
   return {
     manifest: parsed.data,
     key,
-    titleFromMain,
+    titleFromMain: !givenTitle && inferTitle ? titleFromMain : undefined,
+    emptyShortcutError: !main && resources.length ? emptyShortcutError : undefined,
     docFolders,
     excludedAssets,
     walkedSecretPaths: new Map(skips.filter(([, skip]) => skip.reason === "may hold a secret")),
