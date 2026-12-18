@@ -166,10 +166,10 @@ recense publish --questions <same file> --review <review-id> --keep-retired --ti
 If publish refuses `--keep-retired` itself, stop and give the user its error line. Never drop
 the flag unless the user asks.
 
-If publish says the review is retired, the Ask stays retired. Record the delivery as
-recense-feedback says and keep waiting: reply to each `go` that still arrives, with no new round.
-When the wait returns `closed`, tell the user and name the questions file that holds the
-unpublished round. Publish again without `--keep-retired` only when the user asks.
+If publish says the review is retired, the Ask stays retired. Tell the user and name the
+questions file that holds the unpublished round. Record the delivery as recense-feedback says and
+keep waiting: reply to each `go` that still arrives, with no new round. Publish again without
+`--keep-retired` only when the user asks.
 
 Give the user the URL and continue the wait. When the topic changes, name a new file for that
 topic and publish a fresh Ask with `--new`. Never reuse an id for a different question.

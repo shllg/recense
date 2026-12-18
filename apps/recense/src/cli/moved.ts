@@ -174,7 +174,7 @@ export function retiredError(error: unknown, reviewId?: string): never {
   if (!(error instanceof CliApiError) || error.code !== "review_retired") throw error;
   const review = reviewId ? `review ${escapeReference(reviewId)}` : "the review this publish would update";
   throw new CliError(
-    `${review} is retired, so nothing was published. Publish without --keep-retired only to reopen it.`,
+    `${review} is retired, so nothing was published. Publishing without --keep-retired reopens it; do that only if the reviewer asks.`,
   );
 }
 

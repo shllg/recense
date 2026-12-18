@@ -411,11 +411,9 @@ test("the Ask guide links to the writing, folder, wait and answer instructions",
   expect(next).toContain("If publish refuses `--keep-retired` itself, stop and give the user its error line.");
   expect(next).toContain("Never drop the flag unless the user asks.");
   expect(next).toContain("If publish says the review is retired, the Ask stays retired.");
+  expect(next).toContain("Tell the user and name the questions file that holds the unpublished round.");
   expect(next).toContain(
     "Record the delivery as recense-feedback says and keep waiting: reply to each `go` that still arrives, with no new round.",
-  );
-  expect(next).toContain(
-    "When the wait returns `closed`, tell the user and name the questions file that holds the unpublished round.",
   );
   expect(next).toContain("Publish again without `--keep-retired` only when the user asks.");
   const links = [...guide.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1] ?? "");
@@ -631,7 +629,7 @@ test("a retired Ask refuses the next round and delivers the second Send before c
   expect(next.code).toBe(1);
   expect(next.stdout).toEqual([]);
   expect(next.stderr).toEqual([
-    `recense: review ${reviewId} is retired, so nothing was published. Publish without --keep-retired only to reopen it.\n`,
+    `recense: review ${reviewId} is retired, so nothing was published. Publishing without --keep-retired reopens it; do that only if the reviewer asks.\n`,
   ]);
   expect(await (await request(review)).json()).toMatchObject({ kind: "ask", state: "settled", newestRevision: 1 });
 

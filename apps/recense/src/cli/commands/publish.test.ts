@@ -354,7 +354,7 @@ test("a manifest publish sends keepRetired and reports a retired review in one l
   expect(requests).toMatchObject([{ reviewId, keepRetired: true }]);
   expect(f.stdout).toEqual([]);
   expect(f.stderr).toEqual([
-    `recense: review ${reviewId} is retired, so nothing was published. Publish without --keep-retired only to reopen it.\n`,
+    `recense: review ${reviewId} is retired, so nothing was published. Publishing without --keep-retired reopens it; do that only if the reviewer asks.\n`,
   ]);
 });
 

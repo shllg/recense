@@ -157,7 +157,7 @@ test("--keep-retired also protects a direct publish that finds the review by key
   expect(result.code).toBe(1);
   expect(result.stdout).toEqual([]);
   expect(result.stderr).toEqual([
-    "recense: the review this publish would update is retired, so nothing was published. Publish without --keep-retired only to reopen it.\n",
+    "recense: the review this publish would update is retired, so nothing was published. Publishing without --keep-retired reopens it; do that only if the reviewer asks.\n",
   ]);
 });
 
