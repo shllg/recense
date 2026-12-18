@@ -15,6 +15,7 @@ import {
   ItemQueryDefinition,
   itemKind,
   LIMITS,
+  MODE_LABELS,
   PublishFile,
   PublishManifest,
   PublishRequest,
@@ -28,8 +29,10 @@ import {
   questionFingerprint,
   ReplyRequest,
   RevisionView,
+  StoredAnswer,
   Target,
   ThreadView,
+  WaitResult,
   YES_NO_OPTIONS,
 } from "./index.ts";
 
@@ -231,6 +234,8 @@ test("the revision serves rendered blocks, plain labels and a per-question open 
   const question = { ...pick, context: [block], open: true };
   const view = { version: 1, path: target.path, intro: [block], questions: [question, { ...free, open: false }] };
   expect(RevisionView.shape.questionSet.parse(view)).toEqual(view);
+  const futureQuestion = { ...question, extra: true, options: [{ ...csv, extra: true }, json] };
+  expect(RevisionView.shape.questionSet.parse({ ...view, questions: [futureQuestion] })?.questions).toEqual([question]);
   expect(RevisionView.shape.questionSet.parse(undefined)).toBeUndefined();
   for (const patch of [
     { intro: "raw Markdown" },
@@ -310,6 +315,44 @@ test("answer writes require a choice or a note and ordinary comments and replies
 const placement = { status: "unplaced", reason: "block-gone" };
 const picked = { choices: [], dropped: [csv] };
 const handoff = { questionChanged: true, questionId: pick.id, prompt, type: pick.type, ...picked, note: "" };
+
+test("thread and wait responses ignore additive fields on answers and their choices", () => {
+  const answer = { choices: [csv], dropped: [json] };
+  const future = { choices: [{ ...csv, extra: true }], dropped: [{ ...json, extra: true }], extra: true };
+  const comment = { id, author: "user", body: "", sent: true, sentOn: 1 };
+  const thread = { id, createdOn: 1, target, state: "sent", placement, comments: [{ ...comment, answer: future }] };
+  expect(ThreadView.parse(thread).comments[0]?.answer).toEqual(answer);
+
+  const history = [{ author: "user", body: "", answer: future }];
+  const sent = { id, threadId: id, target, placement, body: "", answer: { ...handoff, ...future }, history };
+  const go = {
+    kind: "go",
+    reviewId: id,
+    deliveryId: id,
+    revision: 1,
+    sentOn: 1,
+    mode: "fix-clear",
+    modeLabel: MODE_LABELS["fix-clear"],
+    instructions: [],
+    approvalSetAside: false,
+    comments: [sent],
+  };
+  expect(WaitResult.parse(go)).toEqual({
+    ...go,
+    comments: [{ ...sent, answer: { ...handoff, ...answer }, history: [{ author: "user", body: "", answer }] }],
+  });
+});
+
+test("stored answers reject unknown fields on the answer and on selected or dropped choices", () => {
+  const stored = { choices: [csv], dropped: [json], fingerprint: "a".repeat(64) };
+  expect(StoredAnswer.parse(stored)).toEqual(stored);
+  for (const patch of [
+    { extra: true },
+    { choices: [{ ...csv, extra: true }] },
+    { dropped: [{ ...json, extra: true }] },
+  ])
+    expect(StoredAnswer.safeParse({ ...stored, ...patch }).success).toBe(false);
+});
 
 test("a carried answer with only dropped choices survives thread and hand-off reads", () => {
   const comment = { id, author: "user", body: "", answer: picked, sent: true, sentOn: 1 };

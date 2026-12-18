@@ -64,7 +64,10 @@ export async function createThread(
               .where(and(eq(writeups.ownerId, ownerId), eq(writeups.revisionId, revision.id)))
               .get(),
           });
-        if (request.target.kind === "question" && !snapshots[0]?.questions?.has(request.target.questionId))
+        if (
+          request.target.kind === "question" &&
+          snapshots[0]?.questions?.get(request.target.questionId) !== request.target.path
+        )
           throw new ApiError("invalid_request");
         return snapshots;
       });

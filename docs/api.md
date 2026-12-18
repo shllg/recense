@@ -62,8 +62,9 @@ label, or `{ area: "doc", path }`. A thread can also have `{ area: "diff", path 
 writeup sections, HTML passage text, or thread target, state and ordered comments including unsent
 comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 UTF-8 bytes.
 Clipping stops at a code point boundary and sets `truncated: true`.
-Thread Markdown starts with `On: <label>`, followed by any blockquoted target text or fenced
-target lines and then `State: <state>`. Each comment starts with
+Thread Markdown starts with `On question: <questionId>` for a question thread and `On: <label>`
+for other targets. Any blockquoted target text or fenced target lines follow, then `State: <state>`.
+Each comment starts with
 `Comment by <reviewer|agent>[, <outcome>][, unsent]:`. When a question answer has a choice summary,
 the next paragraph is `Answer: <summary>`, with the summary escaped as Markdown text. The blockquoted
 comment body follows, preserving the reviewer's full note.
@@ -1267,7 +1268,8 @@ The intro uses block IDs `qs-<hash8>` and contexts use `q-<question-id>-<hash8>`
 repeated blocks. An Ask's rendered writeup has an empty `sections` array.
 Prompts and option labels are plain strings. The path and question id form the comment target.
 The set appears only in `questionSet`. Entries in `RevisionView.files` have role `diff`, `doc` or `asset`.
-Revisions without a set omit the field.
+Revisions without a set omit the field. Clients ignore unknown fields in the rendered set, its
+questions and options, and in answers and choices returned on threads and hand-offs.
 
 An HTML doc optionally includes `changes: { parts: number, marks: { index: number, revision: number }[] }`.
 `parts` is the number of parts found by the server, at most `htmlPartsPerDoc` (10000).
@@ -3020,6 +3022,7 @@ source blob and rendered blob in one `question_sets` row per owner and revision.
 ```
 
 `QuestionSet = { version: 1, intro?, questions }` contains 1–50 questions in display order.
+The source file rejects unknown keys on the set, its questions and their options.
 A question has `{ id, prompt, context?, type, options?, topic? }`. Question ids are unique in
 the set and stable across revisions. Question and option ids match `^[a-z0-9][a-z0-9-]{0,63}$`.
 The prompt and option labels are nonblank, well-formed, single-line text, up to 300 and 120
@@ -3226,7 +3229,7 @@ same way; an absent field imports as null.
 | `lines` | `path`, `side: "old" | "new"`, `start`, `end`, `lines`, `before`, `after` |
 | `source-lines` | `path`, `start`, `end`, `lines`, `before`, `after` |
 | `file` | `path` |
-| `question` | `path` of the questions file, `questionId` |
+| `question` | `path` of the questions file on the revision named on screen, `questionId` from that set. A path mismatch returns `400 invalid_request`. |
 | `topic` | `slug`; for a quote on the title or summary also `part: "title" \| "summary"`, `quote`, `prefix`, `suffix` (all four or none) |
 | `review` | No additional fields. |
 

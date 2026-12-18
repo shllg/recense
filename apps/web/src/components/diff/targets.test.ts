@@ -1,5 +1,5 @@
 import { OTHER_TOPIC, type Target, type TopicMeta } from "@recense/contract";
-import { FileCode, FileText, ListTree, MessageSquare, TextSelect } from "lucide-react";
+import { FileCode, FileText, ListTree, MessageCircleQuestion, MessageSquare, TextSelect } from "lucide-react";
 import { expect, test } from "vitest";
 import { targetLabel } from "./targets.ts";
 
@@ -43,6 +43,7 @@ const cases: [Target, string, unknown][] = [
   [{ kind: "topic", slug: OTHER_TOPIC.slug }, `Topic · ${OTHER_TOPIC.title}`, ListTree],
   [{ kind: "topic", slug: "missing" }, "Topic · missing", ListTree],
   [{ kind: "review" }, "Whole review", MessageSquare],
+  [{ kind: "question", path: "garden.json", questionId: "season" }, "Question · season", MessageCircleQuestion],
 ];
 test.each(cases)("labels %j as %s", (target, label, icon) => {
   expect(targetLabel(target, topics)).toEqual({ label, icon });

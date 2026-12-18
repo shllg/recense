@@ -7,7 +7,7 @@ import {
   type ThreadView,
 } from "@recense/contract";
 import { expect, test } from "vitest";
-import { threadPlaces } from "./thread-places.ts";
+import { threadPlaceDestination, threadPlaces } from "./thread-places.ts";
 
 const topic = (slug: string, importance = 1) => ({
   slug,
@@ -127,6 +127,23 @@ test("groups follow the full reading order, with remaining topics in input order
     "file:other.ts",
     "unplaced",
   ]);
+});
+
+test("Questions follows Whole review and a placed question has no jump destination", () => {
+  const target = { kind: "question", path: "garden.json", questionId: "season" } as const;
+  const question = { ...thread("season", target), target };
+  const groups = places([
+    thread("file", { kind: "file", path: "garden.ts" }),
+    question,
+    thread("review", { kind: "review" }),
+  ]);
+  expect(groups.map(({ key, label }) => [key, label])).toEqual([
+    ["review", "Whole review"],
+    ["questions", "Questions"],
+    ["file:garden.ts", "garden.ts"],
+  ]);
+  expect(groups[1]?.threads).toEqual([question]);
+  expect(threadPlaceDestination(question, { tab: "comments" }, { phone: false, hasDiff: true })).toBeUndefined();
 });
 
 test("unknown places follow known places in their category, in first-appearance order; empty groups disappear", () => {

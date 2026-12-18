@@ -195,6 +195,28 @@ test("answers require an owner session, valid choices and a single question thre
     await error(await f.request(path, method, { body: "Just text." }), 400, "invalid_request");
   }
 });
+test("a question thread requires the set path from the revision on screen", async () => {
+  const id = await publish();
+  await publish(questions, "renamed.json");
+  const request = create("confirm", ["yes"]);
+  await error(
+    await f.request(`/reviews/${id}/threads`, "POST", {
+      ...request,
+      target: { ...request.target, path: "renamed.json" },
+    }),
+    400,
+    "invalid_request",
+  );
+  const { threadId } = await ask(id, "confirm", ["yes"]);
+  expect((await view(id, 2)).threads).toMatchObject([
+    {
+      id: threadId,
+      createdOn: 1,
+      target: request.target,
+      placement: { status: "placed", location: { ...request.target, path: "renamed.json" } },
+    },
+  ]);
+});
 test("new revisions carry drafts by ID, preserving notes, removed labels and dropped questions", async () => {
   const id = await publish();
   const pick = await ask(id, "pick", ["a"], "Keep my note.");

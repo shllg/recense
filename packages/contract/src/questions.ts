@@ -20,8 +20,9 @@ function plainLine(max: number) {
     .refine((text) => !/[\r\n\u2028\u2029]/u.test(text), "must be one line");
 }
 
-export const AnswerChoice = z.strictObject({ id: QuestionSlug, label: plainLine(LIMITS.questionOptionLabelChars) });
-export const QuestionOption = AnswerChoice.extend({ recommended: z.literal(true).optional() });
+export const AnswerChoice = z.object({ id: QuestionSlug, label: plainLine(LIMITS.questionOptionLabelChars) });
+const optionView = AnswerChoice.extend({ recommended: z.literal(true).optional() });
+export const QuestionOption = optionView.strict();
 export type QuestionOption = z.infer<typeof QuestionOption>;
 
 function uniqueIds(entries: { id: string }[], ctx: z.RefinementCtx) {
@@ -32,19 +33,22 @@ function uniqueIds(entries: { id: string }[], ctx: z.RefinementCtx) {
   }
 }
 
-// Shared by the source set and its rendered read view.
+function questionOptions<T extends z.ZodType<QuestionOption>>(option: T) {
+  return z
+    .array(option)
+    .min(2)
+    .max(LIMITS.questionOptions)
+    .superRefine(uniqueIds)
+    .refine((options) => options.filter((option) => option.recommended).length <= 1, "at most one recommended option")
+    .optional();
+}
+
 export const QuestionFields = z
-  .strictObject({
+  .object({
     id: QuestionSlug,
     prompt: plainLine(LIMITS.questionPromptChars),
     type: QuestionType,
-    options: z
-      .array(QuestionOption)
-      .min(2)
-      .max(LIMITS.questionOptions)
-      .superRefine(uniqueIds)
-      .refine((options) => options.filter((option) => option.recommended).length <= 1, "at most one recommended option")
-      .optional(),
+    options: questionOptions(optionView),
     topic: TopicSlug.optional(),
   })
   .refine((q) => (q.type === "one" || q.type === "many") === (q.options !== undefined), {
@@ -52,7 +56,10 @@ export const QuestionFields = z
     message: "one and many require options; yes-no and text take none",
   });
 
-export const Question = QuestionFields.safeExtend({ context: WriteupInput.shape.overview.optional() });
+export const Question = QuestionFields.safeExtend({
+  options: questionOptions(QuestionOption),
+  context: WriteupInput.shape.overview.optional(),
+}).strict();
 export type Question = z.infer<typeof Question>;
 
 export function questionList<T extends z.ZodType<{ id: string }>>(question: T) {
@@ -115,10 +122,16 @@ export const AnswerInput = z.strictObject({
 });
 export type AnswerInput = z.infer<typeof AnswerInput>;
 
-const choices = z.array(AnswerChoice).max(LIMITS.questionOptions).superRefine(uniqueIds);
-export const AnswerView = z.strictObject({ choices, dropped: choices.optional() });
+function answerFields<T extends z.ZodType<z.infer<typeof AnswerChoice>>>(choice: T) {
+  const choices = z.array(choice).max(LIMITS.questionOptions).superRefine(uniqueIds);
+  return { choices, dropped: choices.optional() };
+}
+export const AnswerView = z.object(answerFields(AnswerChoice));
 export type AnswerView = z.infer<typeof AnswerView>;
-export const StoredAnswer = AnswerView.extend({ fingerprint: z.string().regex(/^[0-9a-f]{64}$/) });
+export const StoredAnswer = z.strictObject({
+  ...answerFields(AnswerChoice.strict()),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+});
 export type StoredAnswer = z.infer<typeof StoredAnswer>;
 
 export const ANSWER_LINE_CHARS = 2000;
