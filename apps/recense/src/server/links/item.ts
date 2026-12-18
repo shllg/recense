@@ -21,6 +21,8 @@ import { readThread } from "./thread.ts";
 import type { ItemWork } from "./work.ts";
 
 type Part = () => string | Promise<string>;
+// A plain string keeps the agent graph scan free of multiline templates.
+const GAP = "\n\n";
 
 async function itemParts(
   ctx: ReadContext,
@@ -138,9 +140,9 @@ async function readParts(
     if (!format) throw new ApiError("not_found");
     // All parts after the optional writeup have a heading. Their separator
     // can fill the page before we open the next file or start another job.
-    if (part > 1 && pager.add(part, "\n\n", true)) return;
+    if (part > 1 && pager.add(part, GAP, true)) return;
     const markdown = await format();
-    if (pager.add(part, part === 1 && markdown ? `\n\n${markdown}` : markdown)) return;
+    if (pager.add(part, part === 1 && markdown ? `${GAP}${markdown}` : markdown)) return;
   }
 
   // The pinned revision fixes indices 0..parts.length-1. Reserve parts.length
@@ -161,7 +163,7 @@ async function readParts(
       .limit(32);
     if (first) {
       if (!rows.length && start >= heading) throw new ApiError("not_found");
-      if (rows.length && start <= heading && pager.add(heading, `\n\n${ITEM_THREADS}`)) return;
+      if (rows.length && start <= heading && pager.add(heading, `${GAP}${ITEM_THREADS}`)) return;
       first = false;
     }
     for (const row of rows) {
@@ -170,7 +172,7 @@ async function readParts(
       let complete = false;
       const add = (paragraph: string) => {
         checkTime();
-        complete = pager.add(part, `\n\n${paragraph}`, true);
+        complete = pager.add(part, `${GAP}${paragraph}`, true);
         return complete;
       };
       if (add(itemThread(row.id))) return;
