@@ -22,6 +22,7 @@ function blockquote(text: string) {
 
 export function threadTargetMarkdown(target: Target, where: LinkRead["where"], location?: PlacementLocation | null) {
   const place = location ?? target;
+  if (place.kind === "question") return `On question: ${place.questionId}`;
   const label = "path" in place ? place.path : where.area === "writeup" ? where.section : "the whole review";
   const on = `On: ${singleLine(label)}`;
   if (place.kind === "lines" || place.kind === "source-lines") {
@@ -33,13 +34,19 @@ export function threadTargetMarkdown(target: Target, where: LinkRead["where"], l
   return quote ? `${on}\n\n${blockquote(quote)}` : on;
 }
 
-export function threadCommentMarkdown(comment: {
-  author: "user" | "agent";
-  outcome: Outcome | null;
-  sendId: string | null;
-  body: string;
-}) {
+export function threadCommentMarkdown(
+  comment: {
+    author: "user" | "agent";
+    outcome: Outcome | null;
+    sendId: string | null;
+    body: string;
+  },
+  choiceLine?: string,
+) {
   const author = comment.author === "user" ? "reviewer" : "agent";
   const labels = [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "unsent" : null];
-  return `Comment by ${labels.filter(Boolean).join(", ")}:\n\n${blockquote(comment.body)}`;
+  const selection = choiceLine
+    ? `Answer: ${singleLine(choiceLine).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`
+    : "";
+  return `Comment by ${labels.filter(Boolean).join(", ")}:\n\n${selection}${blockquote(comment.body)}`;
 }

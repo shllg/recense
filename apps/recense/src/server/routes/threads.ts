@@ -19,12 +19,15 @@ export function threadRoutes(app: Hono<AppEnv>, deps: AppDeps) {
     return c.json({ threadId: result.threadId, commentId: result.commentId }, 201);
   });
   app.post("/api/v1/threads/:id/comments", async (c) => {
+    const request = parseBody(c, AddCommentRequest);
     const result = await addComment(
       c.get("principal").ownerId,
       deps.db,
       c.req.param("id"),
-      parseBody(c, AddCommentRequest).body,
+      request.body,
       deps.now(),
+      request.answer,
+      request.revision,
     );
     deps.events?.emit(c.get("principal").ownerId, { type: "thread", ...result });
     return c.json({ commentId: result.commentId }, 201);

@@ -78,12 +78,14 @@ test("migrations apply to an empty file and a second run applies nothing", async
       "owners",
       "pairings",
       "placements",
+      "question_sets",
       "repos",
       "review_group_members",
       "review_groups",
       "review_pins",
       "review_tombstones",
       "reviews",
+      "revision_questions",
       "revisions",
       "sends",
       "settings",
@@ -95,6 +97,47 @@ test("migrations apply to an empty file and a second run applies nothing", async
       "viewed_topics",
       "writeups",
     ]);
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the questions migration preserves existing threads and comments", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "recense-question-migration-"));
+  const db = openDb(join(dir, "state.db"));
+  try {
+    await db.transaction(async (q) => {
+      await q.exec(
+        "create table __recense_migrations (hash text primary key, tag text not null, applied_at integer not null)",
+      );
+      for (const migration of MIGRATIONS.filter((m) => m.tag < "0039")) {
+        for (const statement of migration.statements) await q.exec(statement);
+        await q.run(sql`insert into __recense_migrations values (${migration.hash},${migration.tag},1)`);
+      }
+      await q.exec(`insert into owners(id) values ('owner');
+        insert into instances(id,name) values ('origin','Synthetic');
+        insert into reviews(id,owner_id,origin_instance_id,review_key,title,created_at,updated_at) values ('review','owner','origin','key','Synthetic',1,1);
+        insert into revisions(id,owner_id,review_id,seq,content_key,created_at) values ('rev','owner','review',1,'key',1);
+        insert into threads(id,owner_id,review_id,created_revision_id,target,created_at,updated_at) values ('thread','owner','review','rev','{"kind":"review"}',1,1);
+        insert into comments(id,owner_id,review_id,thread_id,author,body,created_at,updated_at) values ('comment','owner','review','thread','user','Keep this note.',1,1)`);
+    });
+    await migrate(db);
+    expect(
+      await db.read((q) =>
+        q.values(
+          sql`select c.body,c.answer,t.question_id from comments c join threads t on t.owner_id=c.owner_id and t.id=c.thread_id where c.owner_id='owner'`,
+        ),
+      ),
+    ).toEqual([["Keep this note.", null, null]]);
+    expect(
+      await db.read((q) =>
+        q.values(
+          sql`select (select count(*) from question_sets where owner_id='owner'),(select count(*) from revision_questions where owner_id='owner')`,
+        ),
+      ),
+    ).toEqual([[0, 0]]);
+    expect(await db.read((q) => q.values(sql`pragma foreign_key_check`))).toEqual([]);
   } finally {
     await db.close();
     await rm(dir, { recursive: true, force: true });

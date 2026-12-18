@@ -31,7 +31,7 @@ import { readAttachmentPair, resolveTarget } from "../target.ts";
 
 type PublishArgs = ShortcutOptions & { manifest?: string; tags?: string[]; json?: boolean; project?: string };
 const publishUsage =
-  "usage: recense publish <path>... [--title T] [--key K | --new] [--review ID] [--main PATH] [--source] [--json] [--project NAME] [--tag NAME]..., or recense publish --manifest <file> [--review <id>] [--key <name>] [--project NAME] [--tag NAME]...";
+  "usage: recense publish [<path>...] [--questions FILE] [--title T] [--key K | --new] [--review ID] [--main PATH] [--source] [--json] [--project NAME] [--tag NAME]..., or recense publish --manifest <file> [--review <id>] [--key <name>] [--project NAME] [--tag NAME]...";
 
 export function parsePublishArgs(args: string[]): PublishArgs {
   const opts: PublishArgs = { paths: [] };
@@ -78,20 +78,27 @@ export function parsePublishArgs(args: string[]): PublishArgs {
       opts.project = project;
       continue;
     }
-    if (!["--manifest", "--review", "--key", "--title", "--main"].includes(name)) throw new CliError(publishUsage);
+    if (!["--questions", "--manifest", "--review", "--key", "--title", "--main"].includes(name))
+      throw new CliError(publishUsage);
     const value = args[++i];
     if (value === undefined || value.startsWith("--") || !validValue(value, name === "--title"))
       throw new CliError(publishUsage);
-    const key = name.slice(2) as "manifest" | "review" | "key" | "title" | "main";
+    const key = name.slice(2) as "questions" | "manifest" | "review" | "key" | "title" | "main";
     if (opts[key] !== undefined) throw new CliError("duplicate publish option");
     opts[key] = value;
   }
   if (
     opts.manifest &&
-    (opts.paths.length || opts.title !== undefined || opts.main !== undefined || opts.new || opts.json || opts.source)
+    (opts.questions ||
+      opts.paths.length ||
+      opts.title !== undefined ||
+      opts.main !== undefined ||
+      opts.new ||
+      opts.json ||
+      opts.source)
   )
     throw new CliError(publishUsage);
-  if (!opts.manifest && !opts.paths.length) throw new CliError(publishUsage);
+  if (!opts.manifest && !opts.paths.length && !opts.questions) throw new CliError(publishUsage);
   if (opts.new && (opts.key || opts.review)) throw new CliError(publishUsage);
   if (opts.review && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(opts.review))
     throw new CliError("invalid review id");

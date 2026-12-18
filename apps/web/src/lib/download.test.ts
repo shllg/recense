@@ -53,6 +53,22 @@ test.each([
   expect(downloadDocChoices(pub).map((doc) => doc.path)).toEqual([choice]);
 });
 
+test("a question set with an empty writeup uses a doc as its download base only when it has a doc file", () => {
+  const withSet: RevisionView = {
+    ...revision,
+    writeupEmpty: true,
+    questionSet: {
+      version: 1,
+      path: "garden.json",
+      questions: [{ id: "season", type: "text", prompt: "Which season?", open: true }],
+    },
+  };
+  const ask = { ...withSet, files: [] };
+  expect(downloadBaseLabel(ask)).toBeNull();
+  expect(downloadDocChoices(ask)).toEqual([]);
+  expect(downloadBaseLabel(withSet)).toEqual({ path: "z.md", title: "The plan" });
+});
+
 test("an empty writeup with a diff base remains the base file, and a docless pub falls back to it", () => {
   const code = { ...revision, writeupEmpty: true, base: "a".repeat(40) };
   expect(downloadBaseLabel(code)).toBeNull();

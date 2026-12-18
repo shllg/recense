@@ -1,5 +1,18 @@
 import type { ItemKindInfo, ItemKindKey } from "./items.ts";
 
+import { type WriteupInput, writeupIsEmpty } from "./manifest.ts";
+
+export function publishItemKind(input: {
+  base?: string | null;
+  writeup: WriteupInput;
+  files: readonly { role: string }[];
+}): ItemKindKey {
+  if (input.base || !writeupIsEmpty(input.writeup)) return "review";
+  return input.files.some((f) => f.role === "questions") && !input.files.some((f) => f.role === "doc")
+    ? "ask"
+    : "publish";
+}
+
 export const ITEM_KINDS = [
   {
     key: "review",
@@ -15,8 +28,17 @@ export const ITEM_KINDS = [
     icon: "file-text",
     capabilities: { approve: true, diff: false, send: true },
   },
+  {
+    key: "ask",
+    label: "Ask",
+    pluralLabel: "Asks",
+    icon: "message-circle-question",
+    capabilities: { approve: false, diff: false, send: true },
+  },
 ] as const satisfies readonly ItemKindInfo[];
 
 export function itemKind(key: ItemKindKey) {
-  return key === "review" ? ITEM_KINDS[0] : ITEM_KINDS[1];
+  const kind = ITEM_KINDS.find((kind) => kind.key === key);
+  if (!kind) throw new Error(`Unknown item kind: ${key}`);
+  return kind;
 }

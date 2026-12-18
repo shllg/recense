@@ -39,7 +39,7 @@ export function threadPlaceDestination(
 ) {
   if (thread.placement.status !== "placed") return;
   const location = thread.placement.location;
-  if (location.kind === "review") return;
+  if (location.kind === "review" || location.kind === "question") return;
   const next: ReviewSearch = { rev: search.rev };
   let hash = `thread-${thread.id}`;
   if (location.kind === "writeup-span" || (location.kind === "topic" && writtenTopics?.has(location.slug)))
@@ -74,6 +74,8 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
   );
   const placeKey = (location: PlacementLocation): string => {
     switch (location.kind) {
+      case "question":
+        return "questions";
       case "review":
         return "review";
       case "topic":
@@ -109,6 +111,7 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
         return [0];
       case "lines":
         return [1, location.start, location.end];
+      case "question":
       case "review":
         return [];
     }
@@ -121,7 +124,7 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
     group.push({ thread, position: location ? position(location) : [] });
     groups.set(key, group);
   }
-  const order = new Set(["review"]);
+  const order = new Set(["review", "questions"]);
   for (const section of writeup.sections) order.add(sectionKey(section));
   for (const topic of topics) if (topic.slug !== OTHER_TOPIC.slug) order.add(`topic:${topic.slug}`);
   order.add(`topic:${OTHER_TOPIC.slug}`);
@@ -135,6 +138,7 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
   order.add("unplaced");
 
   const label = (key: string) => {
+    if (key === "questions") return "Questions";
     if (key === "review") return "Whole review";
     if (key === "unplaced") return "Unplaced";
     if (key.startsWith("topic:")) return topicLabel(key.slice(6), topics);

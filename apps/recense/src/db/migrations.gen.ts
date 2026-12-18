@@ -459,5 +459,21 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
     "statements": [
       "ALTER TABLE `files` ADD `pages` integer;"
     ]
+  },
+  {
+    "tag": "0039_questions",
+    "when": 1797545035544,
+    "hash": "7c4bb670b30e903eaf2381f83cf84493bbe7f73f24a0187d776d9a225861dbcc",
+    "statements": [
+      "CREATE TABLE `question_sets` (\n\t`owner_id` text NOT NULL,\n\t`review_id` text NOT NULL,\n\t`revision_id` text NOT NULL,\n\t`path` text NOT NULL,\n\t`source_blob` text NOT NULL,\n\t`rendered_blob` text,\n\t`created_at` integer NOT NULL,\n\tPRIMARY KEY(`owner_id`, `revision_id`),\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`,`revision_id`) REFERENCES `revisions`(`owner_id`,`review_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`source_blob`) REFERENCES `blobs`(`owner_id`,`sha256`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`rendered_blob`) REFERENCES `blobs`(`owner_id`,`sha256`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE INDEX `question_sets_owner_review_idx` ON `question_sets` (`owner_id`,`review_id`);",
+      "CREATE INDEX `question_sets_owner_source_blob_idx` ON `question_sets` (`owner_id`,`source_blob`);",
+      "CREATE INDEX `question_sets_owner_rendered_blob_idx` ON `question_sets` (`owner_id`,`rendered_blob`);",
+      "CREATE TABLE `revision_questions` (\n\t`owner_id` text NOT NULL,\n\t`review_id` text NOT NULL,\n\t`revision_id` text NOT NULL,\n\t`question_id` text NOT NULL,\n\t`position` integer NOT NULL,\n\t`fingerprint` text NOT NULL,\n\t`prompt` text NOT NULL,\n\t`type` text NOT NULL,\n\t`options` text NOT NULL,\n\tPRIMARY KEY(`owner_id`, `revision_id`, `question_id`),\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`,`revision_id`) REFERENCES `revisions`(`owner_id`,`review_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tCONSTRAINT \"revision_questions_type_check\" CHECK(\"revision_questions\".\"type\" in ('yes-no', 'one', 'many', 'text'))\n);",
+      "CREATE INDEX `revision_questions_owner_review_position_idx` ON `revision_questions` (`owner_id`,`review_id`,`revision_id`,`position`);",
+      "ALTER TABLE `comments` ADD `answer` text;",
+      "ALTER TABLE `threads` ADD `question_id` text;",
+      "CREATE UNIQUE INDEX `threads_owner_review_question_unique` ON `threads` (`owner_id`,`review_id`,`question_id`) WHERE \"threads\".\"question_id\" is not null;"
+    ]
   }
 ];

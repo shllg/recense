@@ -605,7 +605,7 @@ test("items, counts, choices and every referenced ID are scoped to the session o
   );
 });
 
-test("the routes require a reviewer session before looking up ids and list both kinds in order", async () => {
+test("the routes require a reviewer session before looking up ids and list the item kinds in order", async () => {
   const request = { definition: withFilter(condition("tag", randomUUID())) };
   for (const [path, method] of [
     ["/item-kinds", "GET"],
@@ -624,6 +624,7 @@ test("the routes require a reviewer session before looking up ids and list both 
   expect(ItemKindList.parse(await response.json()).kinds).toMatchObject([
     { key: "review", capabilities: { approve: true, diff: true, send: true } },
     { key: "publish", capabilities: { approve: true, diff: false, send: true } },
+    { key: "ask", capabilities: { approve: false, diff: false, send: true } },
   ]);
 });
 

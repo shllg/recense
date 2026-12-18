@@ -8,12 +8,15 @@ import { parseBody } from "../http/body.ts";
 
 export function commentRoutes(app: Hono<AppEnv>, deps: AppDeps) {
   app.patch("/api/v1/comments/:id", async (c) => {
+    const request = parseBody(c, EditCommentRequest);
     const result = await editComment(
       c.get("principal").ownerId,
       deps.db,
       c.req.param("id"),
-      parseBody(c, EditCommentRequest).body,
+      request.body,
       deps.now(),
+      request.answer,
+      request.revision,
     );
     deps.events?.emit(c.get("principal").ownerId, { type: "thread", ...result });
     return c.body(null, 204);

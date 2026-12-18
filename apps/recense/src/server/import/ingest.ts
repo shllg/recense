@@ -5,6 +5,7 @@ import { and, eq, type InferInsertModel, sql } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Queries } from "../../db/client.ts";
 import { writeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
+import { pruneDraftChoices } from "../../db/repo/questions.ts";
 import * as t from "../../db/schema.ts";
 import type { AppDeps } from "../app.ts";
 import { machineDevice } from "../auth/machines.ts";
@@ -204,10 +205,19 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
           if (!rendered) throw new Error("Missing rendering");
           return { ...r, ownerId, sourceBlob: rendered.sourceBlob, renderedBlob: rendered.renderedBlob };
         });
+        for (const [revisionId, { questionSet }] of prepared.rendered) {
+          if (!questionSet) continue;
+          const { rows, ...set } = questionSet;
+          const scope = { ownerId, reviewId: bundle.review.id, revisionId };
+          await q.insert(t.questionSets).values({ ...scope, ...set });
+          await insert(t.revisionQuestions, rows, (row) => ({ ...scope, ...row }));
+        }
         // Parent documents precede assets even across batch boundaries.
         await insert(
           t.files,
-          [...bundle.files].sort((a, b) => Number(a.role === "asset") - Number(b.role === "asset")),
+          bundle.files
+            .flatMap((file) => (file.role === "questions" ? [] : [{ ...file, role: file.role }]))
+            .sort((a, b) => Number(a.role === "asset") - Number(b.role === "asset")),
           (r) => {
             const pdf =
               r.role === "asset" && r.parentDocId === null && isPdfPath(r.path)
@@ -268,6 +278,7 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
         await insert(t.docAssets, bundle.docAssets, (r) => ({ ...r, ownerId }));
         await insert(t.changedBlocks, prepared.changedBlocks, (r) => ({ ...r, ownerId }));
         await insert(t.threads, bundle.threads, (r) => ({
+          questionId: r.target.kind === "question" ? r.target.questionId : null,
           ...r,
           ownerId,
           createdAt: at(r.createdAt),
@@ -302,6 +313,9 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
           createdAt: at(r.createdAt),
           updatedAt: at(r.updatedAt),
         }));
+        const newest = bundle.revisions.reduce((a, b) => (a.seq > b.seq ? a : b));
+        const latestSet = prepared.rendered.get(newest.id)?.questionSet;
+        if (latestSet) await pruneDraftChoices(ownerId, q, bundle.review.id, latestSet.rows);
         await q
           .update(t.reviews)
           .set({ approvedRevision: bundle.review.approvedRevision })

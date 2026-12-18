@@ -4,6 +4,7 @@ import {
   FLAGGED_TEXT_SIDE_FEATURE,
   ImportResult,
   plural,
+  QUESTIONS_FEATURE,
   RESOURCES_FEATURE,
   REVIEW_BIN_FEATURE,
 } from "@recense/contract";
@@ -11,6 +12,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { reviews } from "../../db/schema.ts";
 import type { Io } from "../../main.ts";
 import type { initializeServerState } from "../../server/state.ts";
+import { VERSION } from "../../version.ts";
 import { apiRequest, CliApiError, CliConnectionError, CliError } from "../http.ts";
 import { pause } from "../pause.ts";
 import type { HttpTarget } from "../target.ts";
@@ -67,6 +69,7 @@ async function copy(
   const hubHasBin = features.includes(REVIEW_BIN_FEATURE);
   const hubHasImages = features.includes(DIFF_IMAGES_FEATURE);
   const hubHasAgentTags = features.includes(AGENT_TAGS_FEATURE);
+  const hubHasQuestions = features.includes(QUESTIONS_FEATURE);
   const hubHasResources = features.includes(RESOURCES_FEATURE);
   const hubHasFlaggedTextSide = features.includes(FLAGGED_TEXT_SIDE_FEATURE);
   const candidates = await db.read((q) =>
@@ -79,6 +82,7 @@ async function copy(
   let copied = 0,
     skipped = 0,
     reviewsWithPdfs = 0,
+    reviewsWithQuestions = 0,
     failed = 0;
   for (const { id } of candidates) {
     signal.throwIfAborted();
@@ -99,6 +103,7 @@ async function copy(
           hubHasBin,
           hubHasAgentTags,
           hubHasResources,
+          hubHasQuestions,
           hubHasFlaggedTextSide,
         },
         features,
@@ -119,6 +124,7 @@ async function copy(
             hubHasAgentTags,
             hubHasResources,
             hubHasFlaggedTextSide,
+            hubHasQuestions,
           );
           // A refusal rolls back a new move marker and preserves one from an earlier copy.
           if (snap.kind === "bundle")
@@ -127,6 +133,11 @@ async function copy(
         },
         { offThread: true },
       );
+      if (result.kind === "unsupportedQuestions") {
+        reviewsWithQuestions++;
+        skipped++;
+        continue;
+      }
       if (result.kind === "unsupportedResources") {
         reviewsWithPdfs++;
         skipped++;
@@ -268,6 +279,10 @@ async function copy(
     }
   }
   signal.throwIfAborted();
+  if (reviewsWithQuestions)
+    io.stderr(
+      `recense: ${reviewsWithQuestions} ${plural(reviewsWithQuestions, "item")} with questions held. Update the hub to ${VERSION} and retry.\n`,
+    );
   if (reviewsWithPdfs)
     io.stderr(
       `recense: ${reviewsWithPdfs} ${plural(reviewsWithPdfs, "review")} with PDFs left out: the hub needs an update\n`,

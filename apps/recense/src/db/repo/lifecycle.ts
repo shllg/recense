@@ -22,11 +22,13 @@ import {
   instances,
   itemTags,
   placements,
+  questionSets,
   repos,
   reviewGroupMembers,
   reviewPins,
   reviews,
   reviewTombstones,
+  revisionQuestions,
   revisions,
   sends,
   threads,
@@ -228,6 +230,12 @@ export function deleteReview(ownerId: string, db: Db, reviewId: string, now: num
       .from(writeups)
       .where(and(eq(writeups.ownerId, ownerId), inArray(writeups.revisionId, revisionIds))))
       note(writeup.s, writeup.r);
+    const setFilter = and(eq(questionSets.ownerId, ownerId), eq(questionSets.reviewId, reviewId));
+    for (const set of await q.select().from(questionSets).where(setFilter)) note(set.sourceBlob, set.renderedBlob);
+    await q
+      .delete(revisionQuestions)
+      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.reviewId, reviewId)));
+    await q.delete(questionSets).where(setFilter);
     for (const mark of await q
       .select({ o: viewedFiles.oldBlob, n: viewedFiles.newBlob })
       .from(viewedFiles)

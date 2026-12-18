@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AgentNotes, validateAgentNotes } from "./agent-note.ts";
 import { DiffImage, diffImageType } from "./diff-image.ts";
-import { DocTitle, DocView, docViewOf, isRenderedHtmlDoc, isRenderedMarkdownDoc, validateDocView } from "./doc.ts";
+import { DocTitle, DocView, fileNamespace, isRenderedHtmlDoc, isRenderedMarkdownDoc, validateDocView } from "./doc.ts";
 import { LIMITS } from "./limits.ts";
 import { PublishMeta } from "./links.ts";
 import {
@@ -11,6 +11,7 @@ import {
   mediaExtension,
   PublishManifest,
   validateNewInRevisionTargets,
+  validateQuestionFileCount,
   WriteupInput,
 } from "./manifest.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
@@ -48,6 +49,25 @@ export const PublishFile = z
     image: DiffImage.optional(),
   })
   .superRefine(validateDocView)
+  .superRefine((file, ctx) => {
+    if (file.role !== "questions") return;
+    for (const field of [
+      "parent",
+      "assets",
+      "image",
+      "flag",
+      "status",
+      "oldPath",
+      "oldBlob",
+      "oldHash",
+      "newHash",
+    ] as const) {
+      if (file[field] != null)
+        ctx.addIssue({ code: "custom", path: [field], message: `questions files cannot have ${field}` });
+    }
+    if (!file.newBlob)
+      ctx.addIssue({ code: "custom", path: ["newBlob"], message: "questions files require a new blob" });
+  })
   .refine((file) => file.role === "doc" || file.title === undefined, {
     path: ["title"],
     message: "only doc files have titles",
@@ -87,6 +107,7 @@ export const PublishRequest = z
     if (request.reviewId !== undefined && request.reviewId === request.intentReview) {
       ctx.addIssue({ code: "custom", path: ["intentReview"], message: "a review cannot be its own intent review" });
     }
+    validateQuestionFileCount(request.files, ctx);
     validateAgentNotes(request.files, ctx);
     if (
       request.main !== undefined &&
@@ -104,16 +125,9 @@ export const PublishRequest = z
     const other = request.topics.find((t) => t.slug === OTHER_TOPIC.slug);
     if (other && (other.importance !== 100 || other.title !== OTHER_TOPIC.title || request.topics.at(-1) !== other))
       issue("Other changes must rank last");
-    const keys = new Set(
-      request.files.map(
-        (file) =>
-          `${file.role === "diff" ? "diff" : file.role === "doc" && docViewOf(file) === "source" ? "source" : "doc"}:${file.path}`,
-      ),
-    );
+    const keys = new Set(request.files.map((file) => `${fileNamespace(file)}:${file.path}`));
     const paths = new Map(
-      request.files
-        .filter((file) => file.role !== "diff" && !(file.role === "doc" && docViewOf(file) === "source"))
-        .map((file) => [file.path, file]),
+      request.files.filter((file) => fileNamespace(file) === "doc").map((file) => [file.path, file]),
     );
     if (keys.size !== request.files.length) issue("duplicate file path in namespace");
     const htmlAssets = new Set(request.files.filter(isRenderedHtmlDoc).flatMap((file) => file.assets ?? []));
@@ -180,7 +194,7 @@ export const PublishRequest = z
         file.role !== "diff" &&
         (file.oldBlob !== null || file.oldPath !== null || file.newBlob === null || file.flag !== null)
       )
-        issue("docs and assets require one unflagged new blob");
+        issue("non-diff files require one unflagged new blob");
       if ((file.oldHash || file.newHash) && (file.role !== "diff" || file.flag === null))
         issue("only flagged diff files carry side hashes");
       if (file.flag !== null) {

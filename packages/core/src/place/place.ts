@@ -17,6 +17,7 @@ export type PlaceContext = {
   sources?: Map<string, { text: string; hash?: string }>;
   files: Map<string, FileSides>;
   renamedFrom: Map<string, string | null>;
+  questions?: ReadonlyMap<string, string>;
   topics: ReadonlySet<string>;
   topicText?: ReadonlyMap<string, { title: string; summary: string }>;
   /** Text at the last placed revision, or the creation revision before the first placement. */
@@ -27,6 +28,10 @@ export type PlaceContext = {
 export function placeThread(target: Target, ctx: PlaceContext): Placement {
   const last = ctx.last?.location;
   switch (target.kind) {
+    case "question": {
+      const path = ctx.questions?.get(target.questionId);
+      return path ? { status: "placed", location: { ...target, path } } : { status: "unplaced", reason: "block-gone" };
+    }
     case "review":
       return { status: "placed", location: { kind: "review" } };
     case "topic": {

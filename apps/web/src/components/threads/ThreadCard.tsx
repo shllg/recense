@@ -256,7 +256,9 @@ export function ThreadCard({
             <div className="flex items-start gap-2 border-b border-line-1 bg-warning-bg px-3 py-2 text-warning-fg [font:var(--type-meta)]">
               <Icon icon={Unlink} size={14} className="mt-px" />
               <span>
-                {reasons[thread.placement.reason]}
+                {thread.target.kind === "question" && thread.placement.reason === "block-gone"
+                  ? "No longer asked"
+                  : reasons[thread.placement.reason]}
                 {!readOnly && thread.createdOn !== revision && (
                   <>
                     {" "}

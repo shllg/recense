@@ -7,11 +7,12 @@ import { LIMITS } from "./limits.ts";
 import { filledPublishMeta, type PublishMeta } from "./links.ts";
 import { hasMediaExtension, isBareRecordingPath } from "./manifest.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
+import { StoredAnswer } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { GoMode, SendRequest } from "./send.ts";
 import { PublishTags } from "./tags.ts";
 import { Target } from "./target.ts";
-import { CommentBody, Outcome, ThreadState } from "./thread.ts";
+import { CommentText, Outcome, ThreadState, validateAnswerComment } from "./thread.ts";
 
 const id = z.uuid();
 const time = z.iso.datetime();
@@ -111,11 +112,13 @@ const ImportRows = z.object({
         ...reviewRow,
         threadId: id,
         author: z.enum(["user", "agent"]),
-        body: CommentBody,
+        body: CommentText,
+        answer: StoredAnswer.optional(),
         outcome: Outcome.nullable(),
         sendId: id.nullable(),
         ...dates,
       })
+      .superRefine(validateAnswerComment)
       .refine((c) => (c.author === "user" ? c.outcome === null : c.outcome !== null && c.sendId === null)),
   ),
   sends: z.array(
@@ -176,9 +179,21 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
     if (r.reviewId !== bundle.review.id) issue("foreign review reference");
   for (const r of [...bundle.files, ...bundle.topics, ...bundle.writeups, ...bundle.sends, ...bundle.docAssets])
     if (!revisions.has(r.revisionId)) issue("missing revision");
-  for (const t of bundle.threads) if (!revisions.has(t.createdRevisionId)) issue("missing thread creation revision");
+  const asked = new Set<string>();
+  for (const thread of bundle.threads) {
+    const revision = revisions.get(thread.createdRevisionId);
+    if (!revision) issue("missing thread creation revision");
+    if (thread.target.kind === "question") {
+      if (!revision?.questionPaths.has(thread.target.path)) issue("missing thread questions file");
+      if (asked.has(thread.target.questionId)) issue("duplicate question thread");
+      asked.add(thread.target.questionId);
+    }
+  }
   for (const c of bundle.comments) {
-    if (!threads.has(c.threadId)) issue("missing comment thread");
+    const thread = threads.get(c.threadId);
+    if (!thread) issue("missing comment thread");
+    else if ((thread.target.kind === "question" && c.author === "user") !== (c.answer !== undefined))
+      issue("only user comments on question threads require answers");
     if (c.sendId !== null && (!sends.has(c.sendId) || sends.get(c.sendId)?.kind !== "go")) issue("missing comment Go");
   }
   for (const s of bundle.sends) {
@@ -244,6 +259,8 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
       ctx,
     );
     unique(rows.files.map((f) => String(f.ord)));
+    if (rows.files.filter((file) => file.role === "questions").length > 1)
+      issue("at most one questions file per revision");
     if (rows.files.length > LIMITS.filesPerRevision) issue("too many files");
     if (rows.topics.length > LIMITS.topicsPerReview + 1) issue("too many topics");
     if (rows.writeups.length !== 1) issue("revision requires one writeup");

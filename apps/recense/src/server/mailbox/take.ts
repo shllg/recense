@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  answerLine,
   DEFAULT_MODE,
   type HandoffComment,
   LEASE_SECONDS,
@@ -11,12 +12,20 @@ import {
 } from "@recense/contract";
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
+import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { snoozeInEffect } from "../../db/repo/snooze.ts";
 import { commentOrder, newestRevision, requireReview } from "../../db/repo/thread-access.ts";
 import { comments, deliveries, placements, reviews, revisions, sends, threads } from "../../db/schema.ts";
 import type { Principal } from "../auth/principal.ts";
 import { ApiError } from "../http/errors.ts";
-import { envelopeBytes, loadHistory, pendingCommentSizes, placementOrMissing, sendSizes } from "./payload.ts";
+import {
+  envelopeBytes,
+  jsonBytes,
+  loadHistory,
+  pendingCommentSizes,
+  placementOrMissing,
+  sendSizes,
+} from "./payload.ts";
 
 async function reopen(ownerId: string, q: Queries, reviewId: string, now: number, approvedRevisions: string[]) {
   if (!approvedRevisions.length) return;
@@ -184,9 +193,20 @@ async function claimSends(
     }
     // Positional rows avoid decoding and mapping unused table columns for large Sends.
     const sentComments = await q.values<
-      [string, string, string, number, string, "placed" | "unplaced" | null, string | null, UnplacedReason | null]
+      [
+        string,
+        string,
+        string,
+        number,
+        string,
+        "placed" | "unplaced" | null,
+        string | null,
+        UnplacedReason | null,
+        string | null,
+        string,
+      ]
     >(sql`select ${comments.id}, ${comments.threadId}, ${comments.body}, ${commentOrder},
-        ${threads.target}, ${placements.status}, ${placements.location}, ${placements.reason}
+        ${threads.target}, ${placements.status}, ${placements.location}, ${placements.reason}, ${comments.answer}, ${sends.revisionId}
       from ${sends} cross join ${comments} indexed by comments_owner_review_send_idx
       join ${threads} on ${threads.ownerId} = ${ownerId} and ${threads.reviewId} = ${reviewId}
         and ${threads.id} = ${comments.threadId}
@@ -198,9 +218,11 @@ async function claimSends(
       order by +${commentOrder}`);
     const commentOrders = new Map<string, number>();
     const output: HandoffComment[] = [];
+    const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
     const contexts = new Map<string, Pick<HandoffComment, "target" | "placement">>();
     let missingPlacement = false;
-    for (const [id, threadId, body, order, target, status, location, reason] of sentComments) {
+    let clientLineBytes = 0;
+    for (const [id, threadId, body, order, target, status, location, reason, stored, sendRevision] of sentComments) {
       let context = contexts.get(threadId);
       if (!context) {
         const placement = placementOrMissing(
@@ -211,7 +233,20 @@ async function claimSends(
         contexts.set(threadId, context);
       }
       commentOrders.set(id, order);
-      output.push({ id, threadId, target: context.target, body, placement: context.placement, history: [] });
+      const answer =
+        stored && context.target.kind === "question"
+          ? await handoffAnswer(context.target.questionId, JSON.parse(stored), body, sendRevision)
+          : undefined;
+      if (answer) clientLineBytes += jsonBytes({ line: answerLine(answer) }) - 1;
+      output.push({
+        ...(answer && { answer }),
+        id,
+        threadId,
+        target: context.target,
+        body,
+        placement: context.placement,
+        history: [],
+      });
     }
     const mode = latest.send.mode ?? DEFAULT_MODE;
     if (missingPlacement) console.error("recense: missing placement during handoff");
@@ -233,7 +268,7 @@ async function claimSends(
         comments: output,
       },
       commentOrders,
-      byteLimit,
+      byteLimit - clientLineBytes,
     );
   });
 }

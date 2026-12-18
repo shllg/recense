@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DocHeading, GlossaryTerm } from "@recense/contract";
+import type { DocHeading, GlossaryTerm, QuestionOption, StoredAnswer } from "@recense/contract";
 import {
   FileFlag,
   FileRole,
@@ -8,6 +8,7 @@ import {
   Outcome,
   PairingPurpose,
   type PlacementLocation,
+  QuestionType,
   type Target,
   ThreadState,
   TokenKind,
@@ -347,6 +348,60 @@ export const topics = sqliteTable(
   ],
 );
 
+export const questionSets = sqliteTable(
+  "question_sets",
+  {
+    ownerId: ownerId(),
+    reviewId: text("review_id").notNull(),
+    revisionId: text("revision_id").notNull(),
+    path: text("path").notNull(),
+    sourceBlob: text("source_blob").notNull(),
+    renderedBlob: text("rendered_blob"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.revisionId] }),
+    index("question_sets_owner_review_idx").on(t.ownerId, t.reviewId),
+    index("question_sets_owner_source_blob_idx").on(t.ownerId, t.sourceBlob),
+    index("question_sets_owner_rendered_blob_idx").on(t.ownerId, t.renderedBlob),
+    foreignKey({
+      columns: [t.ownerId, t.reviewId, t.revisionId],
+      foreignColumns: [revisions.ownerId, revisions.reviewId, revisions.id],
+    }),
+    ...[t.sourceBlob, t.renderedBlob].map((blob) =>
+      foreignKey({ columns: [t.ownerId, blob], foreignColumns: [blobs.ownerId, blobs.sha256] }),
+    ),
+  ],
+);
+
+/** Derived from the revision's questions file in publish order. */
+export const revisionQuestions = sqliteTable(
+  "revision_questions",
+  {
+    ownerId: ownerId(),
+    reviewId: text("review_id").notNull(),
+    revisionId: text("revision_id").notNull(),
+    questionId: text("question_id").notNull(),
+    position: integer("position").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    prompt: text("prompt").notNull(),
+    type: text("type", { enum: enumValues(QuestionType.options) }).notNull(),
+    options: text("options", { mode: "json" }).$type<QuestionOption[]>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerId, t.revisionId, t.questionId] }),
+    index("revision_questions_owner_review_position_idx").on(t.ownerId, t.reviewId, t.revisionId, t.position),
+    foreignKey({
+      columns: [t.ownerId, t.reviewId, t.revisionId],
+      foreignColumns: [revisions.ownerId, revisions.reviewId, revisions.id],
+    }),
+    enumCheck("revision_questions_type_check", t.type, QuestionType.options),
+  ],
+);
+
+// Question sets are stored in question_sets.
+const storedFileRoles = FileRole.options.filter((role) => role !== "questions");
+
 export const files = sqliteTable(
   "files",
   {
@@ -355,7 +410,7 @@ export const files = sqliteTable(
     revisionId: text("revision_id").notNull(),
     path: text("path").notNull(),
     oldPath: text("old_path"),
-    role: text("role", { enum: enumValues(FileRole.options) }).notNull(),
+    role: text("role", { enum: enumValues(storedFileRoles) }).notNull(),
     status: text("status", { enum: enumValues(FileStatus.options) }),
     topicSlug: text("topic_slug"),
     ord: integer("ord").notNull(),
@@ -396,7 +451,7 @@ export const files = sqliteTable(
     ...[t.oldBlob, t.newBlob, t.renderedBlob].map((blob) =>
       foreignKey({ columns: [t.ownerId, blob], foreignColumns: [blobs.ownerId, blobs.sha256] }),
     ),
-    enumCheck("files_role_check", t.role, FileRole.options),
+    enumCheck("files_role_check", t.role, storedFileRoles),
     enumCheck("files_status_check", t.status, FileStatus.options),
     enumCheck("files_flag_check", t.flag, FileFlag.options),
   ],
@@ -556,6 +611,7 @@ export const threads = sqliteTable(
     ownerId: ownerId(),
     reviewId: text("review_id").notNull(),
     target: text("target", { mode: "json" }).$type<Target>().notNull(),
+    questionId: text("question_id"),
     state: text("state", { enum: enumValues(ThreadState.options) })
       .notNull()
       .default("open"),
@@ -565,6 +621,9 @@ export const threads = sqliteTable(
   },
   (t) => [
     ...owned("threads", t),
+    uniqueIndex("threads_owner_review_question_unique")
+      .on(t.ownerId, t.reviewId, t.questionId)
+      .where(sql`${t.questionId} is not null`),
     unique("threads_owner_review_id_unique").on(t.ownerId, t.reviewId, t.id),
     foreignKey({ columns: [t.ownerId, t.reviewId], foreignColumns: [reviews.ownerId, reviews.id] }),
     foreignKey({
@@ -669,6 +728,7 @@ export const comments = sqliteTable(
     threadId: text("thread_id").notNull(),
     author: text("author", { enum: ["user", "agent"] }).notNull(),
     body: text("body").notNull(),
+    answer: text("answer", { mode: "json" }).$type<StoredAnswer>(),
     outcome: text("outcome", { enum: enumValues(Outcome.options) }),
     sendId: text("send_id"),
     createdAt: createdAt(),

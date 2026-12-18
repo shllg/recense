@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sql } from "drizzle-orm";
 import { openDb } from "./client.ts";
 import { migrate } from "./migrate.ts";
 import { instances, owners } from "./schema.ts";
@@ -31,3 +32,11 @@ export async function testDb() {
     },
   };
 }
+
+// Compare older DDL across migrate() while accounting for the additions in 0039.
+export const schemaBeforeQuestions = sql`(select name, tbl_name,
+  case name when 'comments' then replace(sql, ', \`answer\` text', '')
+    when 'threads' then replace(sql, ', \`question_id\` text', '')
+    else sql end as sql
+  from sqlite_master where tbl_name not in ('revision_questions', 'question_sets')
+    and name <> 'threads_owner_review_question_unique')`;

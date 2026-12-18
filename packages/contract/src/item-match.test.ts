@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { compileItemQuery, type ItemFacts } from "./item-match.ts";
+import { BUILT_IN_VIEWS } from "./item-views.ts";
 import type { ItemQueryNode } from "./items.ts";
 
 const day = 86_400_000;
@@ -149,4 +150,16 @@ test("compilation collects every lookup and relative window inside negated group
   ]);
   expect(usesSnooze).toBe(true);
   expect(usesWaiting).toBe(true);
+});
+
+test("Asks appear in All and in Reviews while an agent waits", () => {
+  const matches = (waiting: boolean) =>
+    BUILT_IN_VIEWS.filter((view) =>
+      compileItemQuery("where" in view.definition ? view.definition.where : undefined).matches(
+        { ...item, kind: "ask", waiting },
+        now,
+      ),
+    ).map((view) => view.key);
+  expect(matches(false)).toEqual(["all"]);
+  expect(matches(true)).toEqual(["all", "reviews"]);
 });

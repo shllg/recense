@@ -31,6 +31,7 @@ import {
 
 export interface ShortcutOptions {
   paths: string[];
+  questions?: string;
   title?: string;
   main?: string;
   key?: string;
@@ -88,7 +89,11 @@ export async function shortcutManifest(
   const excludedAssets = new Set<string>();
   const retainedSources = new RetainedSources();
   const skippedArguments: string[] = [];
+  const questionSource = options.questions && resolve(cwd, options.questions);
+  const questionPath = questionSource ? await checked(questionSource) : undefined;
+  if (questionPath) inputs.add(questionPath);
   const add = (actual: string, source: string) => {
+    if (actual === questionPath) return;
     if (!visible(basename(actual))) {
       skipped.set(actual, "not a doc or referenced HTML asset");
       return;
@@ -181,7 +186,7 @@ export async function shortcutManifest(
     }
     if (argument === undefined) retainedSources.keep(actual, bytes);
   }
-  if (![...docs.keys()].some((path) => !isPdfPath(path))) {
+  if ((!questionPath || options.paths.length) && ![...docs.keys()].some((path) => !isPdfPath(path))) {
     const skips = [
       ...skippedArguments.map((path) => `${escapeReference(path)}: not a visible text doc`),
       ...[...skipped]
@@ -220,7 +225,7 @@ export async function shortcutManifest(
     }
   }
   const givenTitle = cleanDocTitle(options.title ?? "");
-  const fallbackTitle = cleanDocTitle(basename(main)) || "Document";
+  const fallbackTitle = cleanDocTitle(basename(main || questionPath || "")) || "Document";
   const titleFromMain =
     givenTitle || docViewOf({ path: main, ...(options.source ? { view: "source" } : {}) }) === "source"
       ? undefined
@@ -240,10 +245,12 @@ export async function shortcutManifest(
     {
       version: 1,
       title: givenTitle || fallbackTitle,
-      main: main || "writeup",
+      ...(main && { main }),
       ...(resources.length ? { resources } : {}),
       topics: [],
-      files,
+      files: questionPath
+        ? [...files, { role: "questions", path: basename(questionPath), source: questionSource }]
+        : files,
       writeup: { overview: "", tldr: "", decisions: null, topics: {} },
     },
     { reportInput: true },

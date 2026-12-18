@@ -1,5 +1,5 @@
 import type { Target, TopicMeta } from "@recense/contract";
-import { FileCode, FileText, ListTree, MessageSquare, TextSelect } from "lucide-react";
+import { FileCode, FileText, ListTree, MessageCircleQuestion, MessageSquare, TextSelect } from "lucide-react";
 import { plural } from "../../lib/count.ts";
 import { topicLabel } from "../../lib/topics.ts";
 import { topicSlugFromBlockId, writeupSectionName } from "../../lib/writeup-sections.ts";
@@ -28,6 +28,8 @@ export function targetLabel(target: Target, topics: TopicMeta[] = []) {
       return { label: target.path, icon: FileText };
     case "topic":
       return { label: topicLabel(target.slug, topics), icon: ListTree };
+    case "question":
+      return { label: `Question · ${target.questionId}`, icon: MessageCircleQuestion };
     case "review":
       return { label: "Whole review", icon: MessageSquare };
   }

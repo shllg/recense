@@ -59,6 +59,7 @@ const surfaces = [
     name: "wait-result",
     self: [
       "packages/contract/src/wait.ts",
+      "packages/contract/src/questions.ts",
       "apps/recense/src/cli/commands/wait.ts",
       "apps/recense/src/cli/commands/feedback.ts",
       "apps/recense/src/cli/save-feedback.ts",

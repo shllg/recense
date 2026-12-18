@@ -44,6 +44,7 @@ import {
   type RenderedWriteup,
   renderCommentHtml,
   renderDoc,
+  renderMarkdown,
   renderMetadataBlocks,
   renderWriteup,
   resectionBlocks,
@@ -73,6 +74,7 @@ export type ChangeDoc = {
 };
 
 export type Work =
+  | { kind: "question-markdown"; source: string; section: string; repoUrl?: string }
   | LinkWork
   | { kind: "diff-counts"; old: ArrayBuffer | null; next: ArrayBuffer | null }
   | {
@@ -100,6 +102,7 @@ export type Work =
   | { kind: "placement-doc"; format: "html" | "markdown" | "writeup"; bytes: ArrayBuffer }
   | {
       kind: "writeup";
+      ask?: boolean;
       source: WriteupInput;
       topics: TopicMeta[];
       diffTopics?: string[];
@@ -139,6 +142,7 @@ export type Work =
       originalVerdict?: true;
       texts: Map<string, ArrayBuffer>;
       files: Map<string, SharedSides>;
+      questions?: PlaceContext["questions"];
       topics: Set<string>;
       topicText?: ReadonlyMap<string, { title: string; summary: string }>;
       threads: {
@@ -162,6 +166,7 @@ export type DocMetadata = {
   colorScheme?: "light";
 };
 export type WorkResult =
+  | ({ kind: "question-markdown" } & RenderedBytes)
   | LinkResult
   | { kind: "diff-counts"; counts: { additions: number; deletions: number } | null }
   | { kind: "diff-hunks"; hunks: DownloadDiffHunk[] | null | "too-long" }
@@ -294,6 +299,8 @@ export const executeWork: Executor = async (work) => {
         work.reveal,
       ),
     };
+  if (work.kind === "question-markdown")
+    return { kind: work.kind, ...serializeRendered(await renderMarkdown(work.source, work.section, work.repoUrl)) };
   if (work.kind === "diff-counts")
     return {
       kind: "diff-counts",
@@ -365,14 +372,16 @@ export const executeWork: Executor = async (work) => {
   if (work.kind === "writeup") {
     const effects: RenderEffects = {};
     const mediaSizes = readImageSizes(work.mediaHeads);
-    const rendered = await renderWriteup(work.source, work.topics, {
-      ...work.meta,
-      diffTopics: new Set(work.diffTopics ?? []),
-      media: new Map(work.media),
-      mediaSizes,
-      docs: work.docs,
-      effects,
-    });
+    const rendered = work.ask
+      ? { ...work.meta, sections: [] }
+      : await renderWriteup(work.source, work.topics, {
+          ...work.meta,
+          diffTopics: new Set(work.diffTopics ?? []),
+          media: new Map(work.media),
+          mediaSizes,
+          docs: work.docs,
+          effects,
+        });
     const unlistedMedia = [...(effects.unlistedMedia ?? [])];
     return {
       kind: "writeup",
@@ -496,7 +505,7 @@ export const executeWork: Executor = async (work) => {
             : { status: "unplaced", reason: "block-gone" };
         return { id: thread.id, placement };
       }
-      if ("path" in thread.target && thread.carried?.path === null)
+      if (thread.target.kind !== "question" && "path" in thread.target && thread.carried?.path === null)
         return { id: thread.id, placement: { status: "unplaced" as const, reason: "file-gone" as const } };
       const target =
         "path" in thread.target && thread.carried?.path
@@ -513,6 +522,7 @@ export const executeWork: Executor = async (work) => {
           sources,
           files,
           topics: work.topics,
+          questions: work.questions,
           topicText: work.topicText,
           topicAnchor: thread.topicAnchor,
           last:

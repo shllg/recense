@@ -19,6 +19,7 @@ import { composeRenames, decodeText, type PlaceContext } from "@recense/core";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import { writeAgentItemTags } from "../../db/repo/agent-item-tags.ts";
+import { pruneDraftChoices } from "../../db/repo/questions.ts";
 import { DuplicateReviewKeyError } from "../../db/repo/reviews.ts";
 import {
   agentNotes,
@@ -27,8 +28,10 @@ import {
   docAssets,
   files,
   placements,
+  questionSets,
   repos,
   reviews,
+  revisionQuestions,
   revisions,
   threads,
   topics,
@@ -44,6 +47,7 @@ import { abortable, checkPublishSignal, PublishAborted, publishSlots } from "./l
 import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "./media.ts";
 import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
+import { renderQuestionSet } from "./questions.ts";
 import { renderRevision } from "./render.ts";
 import { revisionTransition } from "./transitions.ts";
 import type { Executor, SharedSides, Work, WorkLast } from "./work.ts";
@@ -133,6 +137,8 @@ async function computePublish(
   deps.signal?.addEventListener("abort", stop, { once: true });
   let prepared: Awaited<ReturnType<typeof renderRevision>> | undefined;
   let resolvedNotes: Awaited<ReturnType<typeof resolveNoteRanges>> | undefined;
+  let questionRender: ReturnType<typeof renderQuestionSet> | undefined;
+  let stagedQuestion: (ReturnType<BlobStore["stage"]> & { blockCount: number }) | undefined;
   let counted: Awaited<ReturnType<typeof countDiffFiles>> | undefined;
   const attempt = async () => {
     checkPublishSignal(deps.signal);
@@ -286,13 +292,15 @@ async function computePublish(
       }
       const type = fileMediaType(file);
       const limit =
-        file.role === "diff"
-          ? LIMITS.diffSideBytes
-          : file.role === "asset"
-            ? LIMITS.assetBytes
-            : type === "text/html"
-              ? LIMITS.htmlDocBytes
-              : LIMITS.markdownDocBytes;
+        file.role === "questions"
+          ? LIMITS.questionSetBytes
+          : file.role === "diff"
+            ? LIMITS.diffSideBytes
+            : file.role === "asset"
+              ? LIMITS.assetBytes
+              : type === "text/html"
+                ? LIMITS.htmlDocBytes
+                : LIMITS.markdownDocBytes;
       for (const sha of [file.oldBlob, file.newBlob])
         if (sha) {
           const size = sizes.get(sha);
@@ -343,6 +351,25 @@ async function computePublish(
       undefined,
       { refuseUnlistedMedia: true },
     );
+    questionRender ??= renderQuestionSet(
+      input,
+      execute,
+      read,
+      async (bytes, blockCount) => {
+        stagedQuestion = { ...deps.blobs.stage(bytes), blockCount };
+        return stagedQuestion.sha256;
+      },
+      prepared,
+      deps.signal,
+    );
+    const questionSet = await questionRender;
+    // A foreign-key retry may have rendered the writeup and docs again while the question blob was pinned.
+    if (
+      stagedQuestion &&
+      (prepared.count + stagedQuestion.blockCount > LIMITS.blocksPerRevision ||
+        prepared.bytes + stagedQuestion.size > LIMITS.renderedBytesPerRevision)
+    )
+      throw new ApiError("too_large");
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
     const { unrendered, unmatchedQuotes, missedDocs, threadLines } = prepared;
@@ -404,7 +431,7 @@ async function computePublish(
       return side === "old" ? { oldHash: hash } : { newHash: hash };
     };
     const currentSides = new Map<string, SharedSides>();
-    for (const file of input.files) currentSides.set(file.path, {});
+    for (const file of input.files) if (file.role !== "questions") currentSides.set(file.path, {});
     const workThreads: Extract<Work, { kind: "place" }>["threads"] = [];
     // Build each revision transition once. Only pre-carried rows need the legacy walk.
     const transitions = new Map<string, Map<string, string | null>>();
@@ -477,6 +504,7 @@ async function computePublish(
           ...(needsTopicText
             ? { topicText: new Map(input.topics.map((t) => [t.slug, { title: t.title, summary: t.summary }])) }
             : {}),
+          questions: new Map(questionSet?.rows.map((row) => [row.questionId, questionSet.path])),
           threads: workThreads,
         });
         if (result.kind !== "place") throw new Error("wrong result");
@@ -545,6 +573,23 @@ async function computePublish(
           contentKey: randomBytes(32).toString("base64url"),
         };
         await q.insert(revisions).values(revision);
+        if (stagedQuestion)
+          await q
+            .insert(blobRows)
+            .values({
+              ownerId,
+              sha256: stagedQuestion.sha256,
+              size: stagedQuestion.size,
+              mediaType: "application/json",
+            })
+            .onConflictDoNothing();
+        if (questionSet) {
+          const { rows, ...set } = questionSet;
+          const scope = { ownerId, reviewId: review.id, revisionId: revision.id };
+          await q.insert(questionSets).values({ ...scope, ...set });
+          await q.insert(revisionQuestions).values(rows.map((row) => ({ ...scope, ...row })));
+          await pruneDraftChoices(ownerId, q, review.id, rows);
+        }
         if (input.tags?.length)
           await writeAgentItemTags(ownerId, q, instanceId, review.id, { add: input.tags, remove: [] }, Date.now());
         for (const topic of input.topics)
@@ -568,13 +613,16 @@ async function computePublish(
         });
         const fileKey = (file: { role: string; path: string; view?: DocView }) =>
           `${file.role === "diff" ? "diff" : file.role === "doc" && docViewOf(file) === "source" ? "source" : "doc"}:${file.path}`;
-        const ids = new Map(input.files.map((file) => [fileKey(file), randomUUID()]));
+        const ids = new Map(
+          input.files.filter((file) => file.role !== "questions").map((file) => [fileKey(file), randomUUID()]),
+        );
         const ordered = input.files
           .map((file, ord) => ({ file, ord }))
           .sort((a, b) => Number(a.file.role === "asset") - Number(b.file.role === "asset"));
         const htmlLooks: NonNullable<PublishResponseWire["htmlLooks"]> = [];
         let inserted = 0;
         for (const { file, ord } of ordered) {
+          if (file.role === "questions") continue;
           checkPublishSignal(deps.signal);
           const fileId = ids.get(fileKey(file));
           if (!fileId) throw new Error("Missing file id");
@@ -732,6 +780,7 @@ async function computePublish(
     }
     throw new ApiError("publish_conflict");
   } finally {
+    if (stagedQuestion) deps.blobs.release([stagedQuestion.sha256]);
     deps.signal?.removeEventListener("abort", stop);
     await worker?.close();
   }

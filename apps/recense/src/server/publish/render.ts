@@ -10,6 +10,7 @@ import {
   mediaExtension,
   OTHER_TOPIC,
   type PublishRequest,
+  publishItemKind,
 } from "@recense/contract";
 import {
   cleanDocTitle,
@@ -233,6 +234,7 @@ export async function renderRevision(
   try {
     const result = await execute({
       kind: "writeup",
+      ask: publishItemKind(input) === "ask",
       source: input.writeup,
       topics: input.topics,
       diffTopics: [...diffTopics],
@@ -520,6 +522,7 @@ export async function renderRevision(
     return thread === undefined ? [] : [{ index, thread, jump: newsJumps[entryIndex] ?? "none" }];
   });
   return {
+    bytes: bytes + writeupBytes.length - renderedBytes.length,
     pdfMetadata,
     writeupIds: rendered.ids,
     markdownBlocks,

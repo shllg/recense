@@ -1,4 +1,5 @@
 import {
+  answerLine,
   hidesWriteupBlock,
   LINK_READ_MARKDOWN_BYTES,
   type LinkRead,
@@ -7,6 +8,7 @@ import {
 } from "@recense/contract";
 import { type LinkContent, threadCommentMarkdown, threadTargetMarkdown } from "@recense/core";
 import { and, eq, gt } from "drizzle-orm";
+import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { commentOrder } from "../../db/repo/thread-access.ts";
 import { comments, placements, revisions, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
@@ -18,6 +20,7 @@ async function threadWhere(
   place: PlacementLocation | Target,
 ): Promise<LinkRead["where"]> {
   switch (place.kind) {
+    case "question":
     case "review":
       return { area: "review" };
     case "file":
@@ -86,11 +89,13 @@ export async function readThread(
     : threadTargetMarkdown(thread.target, where, location);
   let markdown = `${on}\n\nState: ${thread.state}`;
   // Stop loading bodies once even their UTF-16 length exceeds the UTF-8 output budget.
+  const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
   let cursor = 0;
   while (markdown.length <= LINK_READ_MARKDOWN_BYTES) {
     const page = await q
       .select({
         body: comments.body,
+        answer: comments.answer,
         author: comments.author,
         outcome: comments.outcome,
         sendId: comments.sendId,
@@ -109,7 +114,11 @@ export async function readThread(
       .limit(32);
     for (const comment of page) {
       cursor = comment.ord;
-      markdown += `\n\n${threadCommentMarkdown(comment)}`;
+      const choiceLine =
+        comment.answer && thread.questionId
+          ? answerLine(await handoffAnswer(thread.questionId, comment.answer, "", newest.id))
+          : undefined;
+      markdown += `\n\n${threadCommentMarkdown(comment, choiceLine)}`;
       if (markdown.length > LINK_READ_MARKDOWN_BYTES) break;
     }
     if (page.length < 32) break;

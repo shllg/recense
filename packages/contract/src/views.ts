@@ -10,12 +10,13 @@ import { IssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { CheckedKind, NeedsYouKind, NewInRevisionSection, WriteupArea } from "./manifest.ts";
 import { Placement } from "./placement.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
+import { AnswerView, QuestionFields, QuestionSet, QuestionSlug, questionList } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
 import { ApprovedActiveHours, ApprovedActiveLimit } from "./settings.ts";
 import { RevisionSourceContent } from "./source-doc-changes.ts";
 import { AgentItemTags, ItemTag, TagName } from "./tags.ts";
 import { BlockId, Target } from "./target.ts";
-import { CommentBody, Outcome, ThreadState } from "./thread.ts";
+import { CommentText, Outcome, ThreadState, validateAnswerComment } from "./thread.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
 
 export const AGENT_REVIEW_KEY_FEATURE = "agent-review-key";
@@ -98,6 +99,8 @@ export const InboxItem = z.object({
   state: ReviewState,
   newestRevision: z.int().positive(),
   needsYouCount: z.int().nonnegative().max(LIMITS.needsYouItems).nullable().default(null).catch(null),
+  // Older callers also construct inbox rows in memory. An omitted count parses to null.
+  openQuestions: z.int().nonnegative().max(LIMITS.questionsPerSet).nullable().default(null).catch(null).optional(),
   unsentCount: z.int().nonnegative(),
   openThreads: z.int().nonnegative(),
   agentWaiting: z.boolean(),
@@ -115,7 +118,7 @@ export const InboxItem = z.object({
   activeUntil: z.iso.datetime().nullable(),
   releasedAt: z.iso.datetime().nullable(),
   pickedUpAt: z.iso.datetime().nullable(),
-  kind: z.enum(["review", "publish"]),
+  kind: z.enum(["review", "publish", "ask"]),
 });
 export type InboxItem = z.infer<typeof InboxItem>;
 export const RelatedReview = z.object({
@@ -244,13 +247,27 @@ export type RenderedBlockKind = z.infer<typeof RenderedBlockKind>;
 /** Wire representation of core's server-rendered Markdown blocks. */
 export const RenderedBlock = z.object({
   id: BlockId,
-  section: z.union([sectionKey, z.string().regex(/^doc-[0-9a-f]{8}$/)]),
+  section: z.union([
+    sectionKey,
+    z.string().regex(/^doc-[0-9a-f]{8}$/),
+    z.literal("qs"),
+    z.templateLiteral(["q-", QuestionSlug]),
+  ]),
   kind: RenderedBlockKind,
   html: renderedText,
   text: renderedText,
   source: renderedText.optional(),
 });
 export type RenderedBlock = z.infer<typeof RenderedBlock>;
+const questionBlocks = z.array(RenderedBlock).max(LIMITS.blocksPerRevision);
+export const QuestionSetView = z.object({
+  path: FilePath,
+  version: QuestionSet.shape.version,
+  intro: questionBlocks.optional(),
+  questions: questionList(QuestionFields.safeExtend({ context: questionBlocks.optional(), open: z.boolean() })),
+});
+export type QuestionSetView = z.infer<typeof QuestionSetView>;
+
 export const GlossaryTerm = z.object({
   term: z.string().min(1).max(LIMITS.glossaryTermChars),
   definition: z.string().max(LIMITS.glossaryDefinitionChars),
@@ -324,7 +341,7 @@ export const FileView = z
     id: z.uuid(),
     path: FilePath,
     oldPath: FilePath.nullable(),
-    role: FileRole,
+    role: FileRole.exclude(["questions"]),
     status: FileStatus.nullable(),
     topic: TopicSlug.nullable(),
     order: z
@@ -352,25 +369,47 @@ export const FileView = z
     "only source doc rows have a view",
   );
 export type FileView = z.infer<typeof FileView>;
-export const ThreadView = z.object({
-  id: z.uuid(),
-  target: Target,
-  state: ThreadState,
-  placement: Placement,
-  createdOn: z.int().positive(),
-  comments: z.array(
-    z.object({
-      id: z.uuid(),
-      author: z.enum(["user", "agent"]),
-      body: CommentBody,
-      // The body as server-rendered, sanitized HTML; null (or absent) means show `body` as plain text.
-      html: z.string().nullable().optional(),
-      outcome: Outcome.optional(),
-      sent: z.boolean(),
-      sentOn: z.int().positive().nullable(),
-    }),
-  ),
-});
+export const ThreadView = z
+  .object({
+    id: z.uuid(),
+    target: Target,
+    state: ThreadState,
+    placement: Placement,
+    createdOn: z.int().positive(),
+    questionChanged: z.literal(true).optional(),
+    comments: z.array(
+      z
+        .object({
+          id: z.uuid(),
+          author: z.enum(["user", "agent"]),
+          body: CommentText,
+          answer: AnswerView.optional(),
+          // The body as server-rendered, sanitized HTML; null (or absent) means show `body` as plain text.
+          html: z.string().nullable().optional(),
+          outcome: Outcome.optional(),
+          sent: z.boolean(),
+          sentOn: z.int().positive().nullable(),
+        })
+        .superRefine(validateAnswerComment),
+    ),
+  })
+  .superRefine((thread, ctx) => {
+    const isQuestion = thread.target.kind === "question";
+    if (!isQuestion && thread.questionChanged)
+      ctx.addIssue({
+        code: "custom",
+        path: ["questionChanged"],
+        message: "only question threads can mark a changed question",
+      });
+    for (const [index, comment] of thread.comments.entries()) {
+      if (comment.author === "user" && isQuestion !== (comment.answer !== undefined))
+        ctx.addIssue({
+          code: "custom",
+          path: ["comments", index, "answer"],
+          message: "answers belong to question threads",
+        });
+    }
+  });
 export type ThreadView = z.infer<typeof ThreadView>;
 const contentUrl = z.string().refine((url) => {
   const match = /^\/content\/[A-Za-z0-9_-]+\/(.+)$/.exec(url);
@@ -423,6 +462,7 @@ export const RevisionView = z
     topics: z.array(TopicMeta).max(LIMITS.topicsPerReview + 1),
     files: z.array(FileView).max(LIMITS.filesPerRevision),
     writeup: RenderedWriteup,
+    questionSet: QuestionSetView.optional(),
     // Absent on revisions published before these fields existed.
     links: PublishLinks.optional(),
     issueRefs: IssueRefs.optional(),
@@ -485,13 +525,16 @@ export const RevisionView = z
   })
   .refine(
     (view) =>
-      view.writeup.sections.reduce((total, section) => total + section.blocks.length, 0) +
+      (view.questionSet?.intro?.length ?? 0) +
+        (view.questionSet?.questions.reduce((sum, question) => sum + (question.context?.length ?? 0), 0) ?? 0) +
+        view.writeup.sections.reduce((total, section) => total + section.blocks.length, 0) +
         view.docs.reduce((total, doc) => total + (doc.kind === "markdown" ? doc.blocks.length : 0), 0) <=
       LIMITS.blocksPerRevision,
     "revision exceeds the rendered block count budget",
   )
   .refine((view) => {
     let bytes = renderedBytes(view.writeup);
+    if (view.questionSet) bytes += renderedBytes(view.questionSet);
     for (const doc of view.docs) {
       if (doc.title !== undefined || ("headings" in doc && doc.headings !== undefined))
         bytes += renderedBytes({ title: doc.title, headings: "headings" in doc ? doc.headings : undefined });

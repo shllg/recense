@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { LIMITS } from "./limits.ts";
-import { FilePath, TopicSlug } from "./review.ts";
+import { FilePath, QuestionSlug, TopicSlug } from "./review.ts";
 import { WRITEUP_SECTION_KEYS } from "./writeup-sections.ts";
 
 export const BlockId = z
@@ -8,7 +8,7 @@ export const BlockId = z
   .max(LIMITS.pathChars)
   .regex(
     new RegExp(
-      `^(?:${WRITEUP_SECTION_KEYS.join("|")}|t-[a-z0-9][a-z0-9-]{0,63}-(?:why|example|body)|doc-[0-9a-f]{8})-[0-9a-f]{8}(?:-(?:[2-9]|[1-9][0-9]+))?$`,
+      `^(?:${WRITEUP_SECTION_KEYS.join("|")}|t-[a-z0-9][a-z0-9-]{0,63}-(?:why|example|body)|qs|q-[a-z0-9][a-z0-9-]{0,63}|doc-[0-9a-f]{8})-[0-9a-f]{8}(?:-(?:[2-9]|[1-9][0-9]+))?$`,
     ),
   );
 export type BlockId = z.infer<typeof BlockId>;
@@ -58,6 +58,9 @@ export type LinesTarget = z.infer<typeof LinesTarget>;
 export const SourceLinesTarget = z.object({ kind: z.literal("source-lines"), ...lineFields }).superRefine(refineLines);
 export type SourceLinesTarget = z.infer<typeof SourceLinesTarget>;
 
+export const QuestionTarget = z.object({ kind: z.literal("question"), path: FilePath, questionId: QuestionSlug });
+export type QuestionTarget = z.infer<typeof QuestionTarget>;
+
 export const FileTarget = z.object({ kind: z.literal("file"), path: FilePath });
 export type FileTarget = z.infer<typeof FileTarget>;
 
@@ -91,6 +94,7 @@ export const Target = z.discriminatedUnion("kind", [
   LinesTarget,
   SourceLinesTarget,
   FileTarget,
+  QuestionTarget,
   TopicTarget,
   ReviewTarget,
 ]);

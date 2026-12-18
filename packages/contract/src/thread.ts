@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LIMITS } from "./limits.ts";
+import { AnswerInput } from "./questions.ts";
 import { Target } from "./target.ts";
 
 export const ThreadState = z.enum(["open", "sent", "answered", "resolved"]);
@@ -19,10 +20,45 @@ export type CommentBody = z.infer<typeof CommentBody>;
 export const ReplyRequest = z.object({ outcome: Outcome, body: CommentBody });
 export type ReplyRequest = z.infer<typeof ReplyRequest>;
 
-export const CreateThreadRequest = z.object({ revision: z.int().positive(), target: Target, body: CommentBody });
-export type CreateThreadRequest = z.infer<typeof CreateThreadRequest>;
-export const AddCommentRequest = z.object({ body: CommentBody });
+export const CommentText = z.union([CommentBody, z.literal("")]);
+
+export function validateCommentText(
+  comment: { body: string; author?: string; answer?: unknown },
+  ctx: z.RefinementCtx,
+) {
+  if (comment.body === "" && comment.answer === undefined)
+    ctx.addIssue({ code: "custom", path: ["body"], message: "comment body must not be blank" });
+  if (comment.answer !== undefined && comment.author === "agent")
+    ctx.addIssue({ code: "custom", path: ["answer"], message: "only user comments can carry answers" });
+}
+
+export function validateAnswerComment(
+  comment: { body: string; author?: string; answer?: { choices: readonly unknown[]; dropped?: readonly unknown[] } },
+  ctx: z.RefinementCtx,
+) {
+  validateCommentText(comment, ctx);
+  const { answer, body } = comment;
+  if (answer && !answer.choices.length && !answer.dropped?.length && !body.trim())
+    ctx.addIssue({ code: "custom", path: ["answer"], message: "an answer requires a choice or a note" });
+}
+
+export const AddCommentRequest = z
+  .object({ body: CommentText, answer: AnswerInput.optional(), revision: z.int().positive().optional() })
+  .superRefine(validateAnswerComment)
+  .refine(({ answer, revision }) => !answer || revision !== undefined, {
+    path: ["revision"],
+    message: "an answer requires its revision",
+  });
 export type AddCommentRequest = z.infer<typeof AddCommentRequest>;
+
+export const CreateThreadRequest = AddCommentRequest.safeExtend({
+  revision: z.int().positive(),
+  target: Target,
+}).refine(({ target, answer }) => (target.kind === "question") === (answer !== undefined), {
+  path: ["answer"],
+  message: "only question targets require an answer",
+});
+export type CreateThreadRequest = z.infer<typeof CreateThreadRequest>;
 export const EditCommentRequest = AddCommentRequest;
 export type EditCommentRequest = z.infer<typeof EditCommentRequest>;
 export const ThreadCreated = z.object({ threadId: z.uuid(), commentId: z.uuid() });

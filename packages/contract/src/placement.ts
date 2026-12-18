@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { FilePath, TopicSlug } from "./review.ts";
-import { BlockId, FileTarget, ReviewTarget, TopicPart } from "./target.ts";
+import { BlockId, FileTarget, QuestionTarget, ReviewTarget, TopicPart } from "./target.ts";
 
 export const UnplacedReason = z.enum([
   "block-gone",
@@ -33,6 +33,7 @@ export const PlacementLocation = z.discriminatedUnion("kind", [
     .object({ kind: z.literal("source-lines"), path: FilePath, start: z.int().positive(), end: z.int().positive() })
     .refine((range) => range.end >= range.start, { path: ["end"], message: "line end must be at least start" }),
   FileTarget,
+  QuestionTarget,
   z
     .object({
       kind: z.literal("topic"),

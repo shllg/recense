@@ -472,6 +472,17 @@ test.each(reasons)("unplaced %s explains its reason and links only across revisi
   expect(screen.getByText(sentence)).toBeTruthy();
   expect(screen.queryByRole("link")).toBeNull();
 });
+test("a question thread unplaced with block-gone says No longer asked", () => {
+  mount(
+    card({
+      ...base,
+      target: { kind: "question", path: "garden.json", questionId: "season" },
+      placement: { status: "unplaced", reason: "block-gone" },
+      comments: base.comments.map((comment) => ({ ...comment, answer: { choices: [] } })),
+    }),
+  );
+  expect(screen.getByText(/^No longer asked\b/)).toBeTruthy();
+});
 test("Comments groups follow place order, retain state badges, hide empties and keep drafts first", () => {
   const threads: ThreadView[] = (["resolved", "open", "answered", "sent"] as const).map((state, index) => ({
     ...base,
