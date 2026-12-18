@@ -2704,8 +2704,9 @@ atomically finds or creates by owner, token instance and review key. Missing ref
 return 400 `blob_missing`. Each successful publish adds a revision, reopens the review, and
 reports placement counts for that revision. Media types and role size limits are server enforced.
 
-With `keepRetired: true`, a publish to a retired review returns 409 `review_retired` and changes
-nothing. Without it, a publish reopens a retired review. The CLI sets this request field with
+With `keepRetired: true`, a publish to a retired review returns 409 `review_retired`, adds no
+revision and leaves the review retired; blobs uploaded before it stay unreferenced, as after any
+failed publish. Without it, a publish reopens a retired review. The CLI sets this request field with
 `--keep-retired` and checks for the server's `keep-retired` feature before uploading.
 
 Publish refuses a writeup image path that normalizes (see Writeup and Markdown doc media) but is not listed under
