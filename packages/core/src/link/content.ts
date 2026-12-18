@@ -40,19 +40,23 @@ export function threadTargetMarkdown(
   return quote ? `${on}\n\n${blockquote(quote)}` : on;
 }
 
-export function threadCommentMarkdown(
-  comment: {
-    author: "user" | "agent";
-    outcome: Outcome | null;
-    sendId: string | null;
-    body: string;
-  },
-  choiceLine?: string,
-) {
+type ThreadComment = {
+  author: "user" | "agent";
+  outcome: Outcome | null;
+  sendId: string | null;
+  body: string;
+};
+
+export function threadCommentParts(comment: ThreadComment, choiceLine?: string) {
   const author = comment.author === "user" ? "reviewer" : "agent";
   const labels = [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "unsent" : null];
   const selection = choiceLine
     ? `Answer: ${singleLine(choiceLine).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`
     : "";
-  return `Comment by ${labels.filter(Boolean).join(", ")}:\n\n${selection}${blockquote(comment.body)}`;
+  return { lead: `Comment by ${labels.filter(Boolean).join(", ")}:`, body: selection + blockquote(comment.body) };
+}
+
+export function threadCommentMarkdown(comment: ThreadComment, choiceLine?: string) {
+  const { lead, body } = threadCommentParts(comment, choiceLine);
+  return `${lead}\n\n${body}`;
 }

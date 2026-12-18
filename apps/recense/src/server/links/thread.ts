@@ -7,7 +7,14 @@ import {
   type PlacementLocation,
   type Target,
 } from "@recense/contract";
-import { type LinkContent, threadCommentMarkdown, threadTargetMarkdown } from "@recense/core";
+import {
+  type ItemFragment,
+  itemThread,
+  type LinkContent,
+  threadCommentMarkdown,
+  threadCommentParts,
+  threadTargetMarkdown,
+} from "@recense/core";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { commentOrder } from "../../db/repo/thread-access.ts";
@@ -49,8 +56,8 @@ export async function readThread(
   newest: Revision,
   id: string,
   item?: {
-    start?: ItemThreadKey;
-    add: (markdown: string, comment?: { createdAt: number; id: string }) => boolean;
+    start?: ItemThreadKey["at"];
+    add: (at: ItemThreadKey["at"], fragment: ItemFragment) => boolean;
   },
 ): Promise<LinkContent> {
   const { q, ownerId } = ctx;
@@ -95,13 +102,14 @@ export async function readThread(
   let markdown = `${on}\n\nState: ${thread.state}`;
   // Whole items stream the same paragraphs directly to their pager. A spot
   // stops once even its UTF-16 length exceeds the UTF-8 output budget.
-  let done = item?.add(markdown);
+  const start = item?.start;
+  let done = start === "n";
+  if (item && (!start || start === "h")) done = item.add("h", { lead: itemThread(id), body: markdown });
   const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
   // Spot reads keep the mailbox order. Items seek straight to the first
   // surviving comment at or after the key, then advance strictly per batch.
   const key = sql`(${comments.createdAt}, ${comments.id})`;
-  const start = item?.start;
-  let seek = start ? sql`${key} >= (${start.commentTime}, ${start.commentId})` : undefined;
+  let seek = typeof start === "object" ? sql`${key} >= (${start.createdAt}, ${start.id})` : undefined;
   const order = item ? comments.createdAt : commentOrder;
   let cursor = 0;
   while (!done && (item || markdown.length <= LINK_READ_MARKDOWN_BYTES)) {
@@ -131,9 +139,8 @@ export async function readThread(
         comment.answer && thread.questionId
           ? answerLine(await handoffAnswer(thread.questionId, comment.answer, "", newest.id))
           : undefined;
-      const part = threadCommentMarkdown(comment, choiceLine);
-      if (item) done = item.add(part, { createdAt: comment.ord, id: comment.id });
-      else markdown += `\n\n${part}`;
+      if (item) done = item.add({ createdAt: comment.ord, id: comment.id }, threadCommentParts(comment, choiceLine));
+      else markdown += `\n\n${threadCommentMarkdown(comment, choiceLine)}`;
       if (done || (!item && markdown.length > LINK_READ_MARKDOWN_BYTES)) break;
     }
     const last = page.at(-1);

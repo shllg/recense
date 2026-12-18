@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   ITEM_READ_PAGE_BYTES,
   ItemRead,
+  ItemReadCursor,
   ItemReadRequest,
   parseItemReadCursor,
   ReadLinkInput,
@@ -94,27 +95,60 @@ test("only canonical cursors of safe integers can resume a read", () => {
 
 test("thread cursors bound both timestamps, IDs and any source piece", () => {
   const nil = "00000000-0000-0000-0000-000000000000";
-  const prefix = `1.2.3.123-${reviewId}-`;
+  const prefix = `1.2.3.-123-${reviewId}-`;
   expect(parseItemReadCursor(`${prefix}0-${nil}`).unit).toEqual({
-    threadTime: 123,
+    threadTime: -123,
     threadId: reviewId,
-    commentTime: 0,
-    commentId: nil,
+    at: { createdAt: 0, id: nil },
     piece: 0,
   });
-  const comment = `${prefix}456-${reviewId}`;
-  expect(parseItemReadCursor(`${comment}-3`).unit).toMatchObject({ commentTime: 456, commentId: reviewId, piece: 3 });
+  const hash = "012345abcdef";
+  for (const at of ["h", "n"]) {
+    expect(parseItemReadCursor(prefix + at).unit).toEqual({ threadTime: -123, threadId: reviewId, at, piece: 0 });
+    expect(parseItemReadCursor(`${prefix}${at}-2-${hash}`).unit).toMatchObject({ at, piece: 2, hash });
+  }
+  const comment = `${prefix}-456-${reviewId}`;
+  expect(parseItemReadCursor(`${comment}-3-${hash}`).unit).toMatchObject({
+    at: { createdAt: -456, id: reviewId },
+    piece: 3,
+    hash,
+  });
   for (const next of [
+    `1.2.3.-0-${reviewId}-h`,
+    `1.2.3.-9007199254740992-${reviewId}-h`,
+    `${prefix}x`,
+    `${prefix}-0-${nil}`,
+    `${prefix}-01-${nil}`,
     `${prefix}00-${nil}`,
     `${prefix}9007199254740992-${reviewId}`,
     `${prefix}1-bad`,
-    `${comment}-0`,
-    `${comment}-01`,
-    `${comment}-9007199254740992`,
+    `${prefix}h-1`,
+    `${comment}-1`,
+    `${comment}-${hash}`,
+    `${comment}-0-${hash}`,
+    `${comment}-01-${hash}`,
+    `${comment}-9007199254740992-${hash}`,
     `${comment}-2-3`,
+    `${comment}-2-${hash.toUpperCase()}`,
+    `${comment}-2-${hash}0`,
     comment.replace(reviewId, "bad"),
   ])
     expect(ItemReadRequest.safeParse({ next }).success).toBe(false);
+});
+
+test("the cursor length bound admits both signed times and the largest piece", () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const key = `-${max}-${reviewId}`;
+  const cursor = `${max}.${max}.${max}.${key}-${key}-${max}-012345abcdef`;
+  expect(cursor).toHaveLength(190);
+  expect(ItemReadCursor.maxLength).toBe(cursor.length);
+  expect(parseItemReadCursor(ItemReadCursor.parse(cursor)).unit).toEqual({
+    threadTime: -max,
+    threadId: reviewId,
+    at: { createdAt: -max, id: reviewId },
+    piece: max,
+    hash: "012345abcdef",
+  });
 });
 
 test("an item page is limited in UTF-8 bytes", () => {

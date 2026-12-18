@@ -119,11 +119,14 @@ complete units in order, separated by a blank line. A fence, list, quote or tabl
 its unit. Each listing groups as many consecutive lines as fit in a complete code fence. A diff
 hunk that continues in another chunk repeats its `@@` header marked as continued.
 
-A unit larger than 24,574 bytes, even a single listing line, becomes the notice “This part is
-longer than a page. Its Markdown source follows in pieces.” Each following unit fences up to
-6,144 UTF-8 bytes of that unit's original Markdown, breaking at the last available newline or
-between code points on a longer line. Remove the enclosing fences and their single framing
-newlines to recover the exact pieces.
+A thread head, topic or question starts with its heading. A comment starts with its author
+line and a block starts with its block marker. A blank line separates this lead from the body.
+For units larger than 24,574 bytes, the lead stays visible above the notice “This part is
+longer than a page. Its Markdown source follows in pieces.” The body follows in fenced units
+of up to 6,144 UTF-8 bytes of original Markdown each, breaking at the last available newline
+or between code points on a longer line. If there is no lead or the lead and notice together
+exceed the limit, the pieces cover the entire unit. Remove the enclosing fences and their
+single framing newlines to recover the exact pieces.
 
 Page 1 starts with the title, kind and revision. Section headings give comment guidance.
 Writeup sections and docs have heading units, followed by one unit per Markdown block or
@@ -141,17 +144,28 @@ Both `source-lines` and `lines` require `path`, `start`, `end`, `lines` (the exa
 inclusive range), `before` and `after` (up to three lines immediately before and after the
 range, with empty arrays allowed). Diff `lines` targets also require `side` (`old` or `new`).
 Questions include question and option IDs, with separate introduction and context blocks.
-Live question status follows, one unit per question. Threads come last. Each thread has a head
-with the target and state, one unit per comment and an optional note. Whole-item reads order
-both threads and comments by creation time in milliseconds, breaking ties by ID.
+Live question status follows, one unit per question. Threads come last, ordered by creation
+time in milliseconds with ties broken by ID. Each thread starts with its target and state,
+then one unit per comment in the same time and ID order, then an optional placement note.
 
 The cursor has the form `<revision>.<page>.<part>.<unit>`. Parts and units start at zero.
 For pinned content the unit is an index within the part. For live question status it is the
-question position in the pinned set. For the threads part it is
-`<thread-created-ms>-<thread-id>-<comment-created-ms>-<comment-id>`. A thread head uses zero
-and the nil UUID for the comment, and a trailing note uses the maximum safe integer and the
-all-ones UUID. Only continuations within oversized thread units append `-<piece>`.
-If a draft or thread disappears, reading resumes at the first key at or after the cursor.
+question position in the pinned set. For the threads part it is `<threadTime>-<threadId>-<at>`.
+The value of `<at>` is `h` for the head, `<commentTime>-<commentId>` for a comment or `n` for
+the note. Times are signed safe integers in milliseconds, with no leading zeros or negative
+zero. IDs are UUIDs.
+
+Only continuations within oversized thread units append `-<piece>-<hash>`. The positive piece
+index counts from the notice at index zero. The hash is the first 12 lowercase hex digits of
+the SHA-256 of the entire unit's UTF-8 Markdown, including its lead and blank line. When that
+unit has changed, reading restarts it from the beginning. A unit that now fits appears whole.
+Otherwise the notice reads “This part changed after the previous page. Its Markdown source
+follows again in pieces.”
+
+If a draft, thread or note disappears, reading resumes at the next surviving unit from its
+start. If nothing remains, including when all threads disappear before the threads heading
+is read, the requested page reads “The rest of this item was removed after the previous page.”
+and omits `next`.
 
 A missing or foreign review returns `404 unknown_review` and a binned review returns
 `409 review_in_bin`. A malformed cursor returns `400 invalid_request`. A future `linkedRevision`,

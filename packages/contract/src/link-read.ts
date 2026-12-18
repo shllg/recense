@@ -14,36 +14,49 @@ export const ITEM_READ_PAGE_BYTES = 24576;
 
 const positive = "[1-9][0-9]{0,15}";
 const index = `(?:0|${positive})`;
+const time = `(?:0|-?${positive})`;
 const uuid = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const uuidSchema = z.uuid();
-const threadKey = `(${index})-(${uuid})-(${index})-(${uuid})(?:-(${positive}))?`;
+const position = `(?:([hn])|(${time})-(${uuid}))`;
+const threadKey = `(${time})-(${uuid})-${position}(?:-(${positive})-([0-9a-f]{12}))?`;
 const cursorPattern = new RegExp(`^(${positive})[.](${positive})[.](${index})[.](?:(${index})|${threadKey})$`);
+
+export type ItemThreadKey = {
+  threadTime: number;
+  threadId: string;
+  at: "h" | "n" | { createdAt: number; id: string };
+  piece: number;
+  hash?: string;
+};
 
 function cursorFields(value: string) {
   const match = cursorPattern.exec(value);
   if (!match) return;
-  const [, revision, page, part, unit, threadTime, threadId, commentTime, commentId, piece] = match;
+  const [, revision, page, part, unit, threadTime, threadId, marker, commentTime, commentId, piece, hash] = match;
   const numbers = [revision, page, part, unit, threadTime, commentTime, piece];
   if (numbers.some((field) => field !== undefined && !Number.isSafeInteger(Number(field)))) return;
   const base = { revision: Number(revision), page: Number(page), part: Number(part) };
   if (unit !== undefined) return { ...base, unit: Number(unit) };
-  if (!threadId || !commentId || !uuidSchema.safeParse(threadId).success || !uuidSchema.safeParse(commentId).success)
-    return;
-  return {
-    ...base,
-    unit: {
-      threadTime: Number(threadTime),
-      threadId,
-      commentTime: Number(commentTime),
-      commentId,
-      piece: Number(piece ?? 0),
-    },
+  if (!threadId || !uuidSchema.safeParse(threadId).success) return;
+  let at: ItemThreadKey["at"];
+  if (marker === "h" || marker === "n") at = marker;
+  else {
+    if (!commentId || !uuidSchema.safeParse(commentId).success) return;
+    at = { createdAt: Number(commentTime), id: commentId };
+  }
+  const key: ItemThreadKey = {
+    threadTime: Number(threadTime),
+    threadId,
+    at,
+    piece: Number(piece ?? 0),
+    ...(hash && { hash }),
   };
+  return { ...base, unit: key };
 }
 
 export const ItemReadCursor = z
   .string()
-  .max(175)
+  .max(190)
   .regex(cursorPattern)
   .refine((value) => cursorFields(value) !== undefined);
 export type ItemReadCursor = z.infer<typeof ItemReadCursor>;
@@ -53,8 +66,6 @@ export function parseItemReadCursor(cursor: ItemReadCursor) {
   if (!fields) throw new Error("Invalid item read cursor");
   return fields;
 }
-
-export type ItemThreadKey = Exclude<ReturnType<typeof parseItemReadCursor>["unit"], number>;
 
 export const ItemReadRequest = z.strictObject({
   linkedRevision: ReviewLinkFrom.optional(),

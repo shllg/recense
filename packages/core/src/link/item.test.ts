@@ -13,6 +13,7 @@ import {
   itemTopic,
   itemWriteup,
 } from "./item.ts";
+import { itemUnitMarkdown } from "./pager.ts";
 
 const block: RenderedBlock = {
   id: "overview-00000001",
@@ -35,22 +36,23 @@ test("shows only visible writeup sections, with one marker per block and safe la
       ],
     },
     1,
-  ).join("\n\n");
+  )
+    .map(itemUnitMarkdown)
+    .join("\n\n");
   expect(content).not.toContain("Hidden");
-  expect(content).toContain("### First \\*step\\*\nTopic: `seeds`\n\n[block overview-00000001]\nGrow *seeds*.");
+  expect(content).toContain("### First \\*step\\*\nTopic: `seeds`\n\n[block overview-00000001]\n\nGrow *seeds*.");
   expect(itemWriteup({ sections: [] }, 1)).toEqual([]);
-  expect(itemTopic({ slug: "seeds", title: "Care", summary: "## Threads" }, ["a.ts", "b`c.ts"])).toBe(
-    '### Care\nTopic: `seeds`. Files: "a.ts", "b`c.ts".\n\\## Threads',
-  );
+  const topic = itemTopic({ slug: "seeds", title: "Care", summary: "## Threads" }, ["a.ts", "b`c.ts"]);
+  expect(itemUnitMarkdown(topic)).toBe('### Care\n\nTopic: `seeds`. Files: "a.ts", "b`c.ts".\n\\## Threads');
 });
 
 test("block text cannot create a fake threads heading and HTML uses passage text", () => {
-  const markdown = itemMarkdownDoc("read_me.md", [
-    { ...block, id: "doc-00000001-12345678", html: "<p>## Threads</p>" },
-  ]).join("\n\n");
+  const markdown = itemMarkdownDoc("read_me.md", [{ ...block, id: "doc-00000001-12345678", html: "<p>## Threads</p>" }])
+    .map(itemUnitMarkdown)
+    .join("\n\n");
   expect(markdown).toContain("### read\\_me.md (Markdown)");
   expect(markdown).toContain(
-    'Path: "read_me.md"\nComment on a block: `doc-span` with `path` and `blockId`.\n\n[block doc-00000001-12345678]\n\\## Threads',
+    'Path: "read_me.md"\nComment on a block: `doc-span` with `path` and `blockId`.\n\n[block doc-00000001-12345678]\n\n\\## Threads',
   );
   const html = itemHtmlDoc("plan.html", "<p>dry <b>seeds</b> grow ``` &lt;/script&gt;</p><script>hidden</script>").join(
     "\n\n",
@@ -152,13 +154,15 @@ test("question sets give intro, context and choice ids separately from live stat
       },
       { id: "ready", prompt: "Ready?", open: false, type: "yes-no" },
     ],
-  }).join("\n\n");
+  })
+    .map(itemUnitMarkdown)
+    .join("\n\n");
   expect(questions).toContain('Path: "ask.json"\nComment on a question: `question` with `path` and `questionId`.');
-  expect(questions).toContain("[block qs-00000001]\nGrow *seeds*.");
+  expect(questions).toContain("[block qs-00000001]\n\nGrow *seeds*.");
   expect(questions).toContain(
-    "### `pick`: Choose \\*one\\*\nType: one.\n- `a`: \\[Alpha\\] (recommended)\n- `b`: Beta",
+    "### `pick`: Choose \\*one\\*\n\nType: one.\n- `a`: \\[Alpha\\] (recommended)\n- `b`: Beta",
   );
-  expect(questions).toContain("[block q-pick-00000001]");
+  expect(questions).toContain("[block q-pick-00000001]\n\nGrow *seeds*.");
   expect(questions).not.toMatch(/Open|Answered/);
   expect(
     itemQuestionStatus([
@@ -187,7 +191,9 @@ test("writeup block markers distinguish kinds even when the text is identical", 
       needsYou: [{ kind: "decide", blockIds: [decide.id] }],
     },
     1,
-  ).join("\n\n");
+  )
+    .map(itemUnitMarkdown)
+    .join("\n\n");
   expect(markdown).toContain("[block checked-00000001] (ran)");
   expect(markdown).toContain("[block checked-00000002] (ran)");
   expect(markdown).toContain("[block checked-00000003] (reasoned)");
@@ -249,7 +255,7 @@ test("every target path is a copyable JSON string with escaped line separators",
     expect(heading).not.toMatch(/[\u2028\u2029]/);
   }
   expect(diff[0]).toContain(`Old path: ${value}`);
-  expect(itemTopic({ slug: "grow", title: "Grow", summary: "" }, [path])).toContain(`Files: ${value}`);
+  expect(itemTopic({ slug: "grow", title: "Grow", summary: "" }, [path]).body).toContain(`Files: ${value}`);
 });
 
 test("source chunks pack whole rows with the exact fence budget and preserve separators", () => {

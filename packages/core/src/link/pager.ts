@@ -7,13 +7,30 @@ const PIECE_BYTES = 6144;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
+export type ItemFragment = string | { lead: string; body: string };
+
+export function itemUnitMarkdown(fragment: ItemFragment) {
+  return typeof fragment === "string" ? fragment : [fragment.lead, fragment.body].join(GAP);
+}
+
 /** An oversized fragment is shown as source. Even an all-backtick piece
  * leaves room for both delimiters. The framing newline is always extra,
  * so removing it preserves any newline belonging to the source itself. */
-export function itemUnits(markdown: string): string[] {
-  const bytes = encoder.encode(markdown);
+export function itemUnits(fragment: ItemFragment, changed = false): string[] {
+  const markdown = itemUnitMarkdown(fragment);
+  let bytes = encoder.encode(markdown);
   if (bytes.length <= ITEM_UNIT_BYTES) return [markdown];
-  const units = ["This part is longer than a page. Its Markdown source follows in pieces."];
+  let notice = changed
+    ? "This part changed after the previous page. Its Markdown source follows again in pieces."
+    : "This part is longer than a page. Its Markdown source follows in pieces.";
+  if (typeof fragment !== "string") {
+    const bodyStart = encoder.encode(fragment.lead).length + GAP.length;
+    if (bodyStart + encoder.encode(notice).length <= ITEM_UNIT_BYTES) {
+      notice = [fragment.lead, notice].join(GAP);
+      bytes = bytes.subarray(bodyStart);
+    }
+  }
+  const units = [notice];
   for (let start = 0; start < bytes.length; ) {
     let end = Math.min(start + PIECE_BYTES, bytes.length);
     if (end < bytes.length) {

@@ -10,6 +10,7 @@ import {
 import {
   type BlockSource,
   type ItemDiffFile,
+  type ItemFragment,
   itemDiff,
   itemHtmlDoc,
   itemMarkdownDoc,
@@ -42,7 +43,7 @@ export type LinkResult =
 
 const decode = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
 
-function itemMarkdown(work: ItemWork): string[] {
+function itemMarkdown(work: ItemWork): ItemFragment[] {
   switch (work.kind) {
     case "item-writeup":
       return itemWriteup(RenderedWriteup.parse(JSON.parse(decode(work.bytes))), work.seq);
@@ -133,7 +134,8 @@ export function executeLinkWork(work: LinkWork): LinkResult {
     );
     return { kind: work.kind, label: section?.label };
   }
-  if (work.kind !== "link-read") return { kind: "item-markdown", units: itemMarkdown(work).flatMap(itemUnits) };
+  if (work.kind !== "link-read")
+    return { kind: "item-markdown", units: itemMarkdown(work).flatMap((fragment) => itemUnits(fragment)) };
   const content = resolveSpot(work);
   return { kind: work.kind, content: content && limitMarkdown(content) };
 }

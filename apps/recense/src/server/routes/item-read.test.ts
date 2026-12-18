@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   ITEM_READ_FEATURE,
   ITEM_READ_PAGE_BYTES,
@@ -9,6 +9,7 @@ import {
   type PublishFile,
   PublishResponse,
   parseItemReadCursor,
+  QuestionSetView,
   RevisionView,
   ThreadCreated,
 } from "@recense/contract";
@@ -22,7 +23,7 @@ import {
   itemMarkdownDoc,
   itemSourceDoc,
   itemTopic,
-  itemUnits,
+  itemUnitMarkdown,
   itemWriteup,
 } from "@recense/core";
 import { and, eq } from "drizzle-orm";
@@ -31,6 +32,7 @@ import { deliveries, placements, viewedFiles, viewedTopics } from "../../db/sche
 import { createToken } from "../auth/tokens.ts";
 import { error, mailboxFixture, seedComments } from "../mailbox/test-support.ts";
 import { executeWork } from "../publish/work.ts";
+import { bundle, importFixture, required } from "./import-test-support.ts";
 
 let f: Awaited<ReturnType<typeof mailboxFixture>>;
 beforeEach(async () => {
@@ -122,6 +124,25 @@ async function item(id: string, request?: ItemReadRequest) {
   return ItemRead.parse(await response.json());
 }
 
+async function remainingPages(first: ItemRead) {
+  const pages = [first];
+  let page = first;
+  while (page.next) {
+    expect(pages.length).toBeLessThan(30);
+    page = await item(page.reviewId, { next: page.next });
+    expect(page.page).toBe(first.page + pages.length);
+    pages.push(page);
+  }
+  return pages;
+}
+
+const notice = "This part is longer than a page. Its Markdown source follows in pieces.";
+const changed = "This part changed after the previous page. Its Markdown source follows again in pieces.";
+
+function sourcePieces(markdown: string) {
+  return Array.from(markdown.matchAll(/^(`{3,})\n([\s\S]*?)\n\1$/gm), (match) => match[2]).join("");
+}
+
 test("a pub includes every doc block and can be read from another instance of the same owner", async () => {
   const id = await publish("publish");
   const page = await item(id);
@@ -138,7 +159,7 @@ test("a pub includes every doc block and can be read from another instance of th
   expect(page.markdown).toContain("Kind: Pub. Revision 1 of 1.");
   expect(page.markdown).not.toMatch(/## (Writeup|Topics|Diff|Questions|Threads)/);
   expect(page.markdown).toMatch(
-    /\[block doc-[0-9a-f]{8}-[0-9a-f]{8}\]\n# Notes\n\n\[block doc-[0-9a-f]{8}-[0-9a-f]{8}\]\nPlant seeds\.$/,
+    /\[block doc-[0-9a-f]{8}-[0-9a-f]{8}\]\n\n# Notes\n\n\[block doc-[0-9a-f]{8}-[0-9a-f]{8}\]\n\nPlant seeds\.$/,
   );
   const remote = await f.request(path(id), "POST", {}, "otherAgent");
   expect(await remote.json()).toEqual(page);
@@ -180,7 +201,9 @@ test("review pages reassemble the full Markdown and early pages skip later blobs
       ...itemSourceDoc(source.path, source),
       ITEM_DIFF,
       ...itemDiff(diff, old, next),
-    ].join("\n\n"),
+    ]
+      .map(itemUnitMarkdown)
+      .join("\n\n"),
   );
   expect(markdown).toContain("A small garden.");
   expect(markdown).toContain('Topic: `soil`. Files: "care.txt".');
@@ -242,7 +265,7 @@ test("an Ask includes current answers and the same complete thread as a spot rea
   );
   const page = await item(id);
   expect(page.kind).toBe("ask");
-  expect(page.markdown).toContain("### `plant`: Plant today?\nType: yes-no.\n");
+  expect(page.markdown).toContain("### `plant`: Plant today?\n\nType: yes-no.\n");
   expect(page.markdown).toContain("## Question status\n\n- `plant`: Answered.\n\n## Threads");
   expect(page.markdown).toContain(`## Threads\n\n### Thread \`${threadId}\`\n\n${spot.markdown}`);
   expect(page.markdown).toContain("> After the rain.");
@@ -581,7 +604,7 @@ test("deleting the thread named by a cursor resumes at the next surviving head",
   const later = await f.thread("Only survivor.");
   const first = await item(f.reviewId);
   if (!first.next) throw new Error("Missing cursor");
-  expect(parseItemReadCursor(first.next).unit).toMatchObject({ threadId: draft.threadId, commentId: reply.commentId });
+  expect(parseItemReadCursor(first.next).unit).toMatchObject({ threadId: draft.threadId, at: { id: reply.commentId } });
   for (const comment of [reply, draft])
     expect((await f.request(`/comments/${comment.commentId}`, "DELETE")).status).toBe(204);
   const second = await item(f.reviewId, { next: first.next });
@@ -631,29 +654,108 @@ test("the cursor contains only the owner's creation times and IDs, with IDs brea
   expect(second.next).toBeUndefined();
 });
 
-test("an oversized comment resumes by source piece without losing the following comment", async () => {
-  const body = "界".repeat(19000);
-  const { threadId, commentId } = await f.thread(body);
+test.each(["unchanged", "send", "edit", "shorten"])(
+  "a live comment resumes only when the exact Markdown matches (%s)",
+  async (change) => {
+    const body = Array.from({ length: 10 }, (_, i) => i + "界".repeat(1900)).join("");
+    const { threadId } = await f.thread("Before the pieces.");
+    f.advance(1);
+    const { commentId } = await f.comment(threadId, body);
+    f.advance(1);
+    await f.comment(threadId, "After the pieces.");
+    const first = await item(f.reviewId);
+    const lead = "Comment by reviewer, unsent:";
+    expect(first.markdown).toContain(`${lead}\n\n${notice}\n\n\`\`\`\n> 0界`);
+    const hash = createHash("sha256").update(`${lead}\n\n> ${body}`).digest("hex").slice(0, 12);
+    const cursor = required(first.next);
+    const key = parseItemReadCursor(cursor).unit;
+    expect(key).toMatchObject({ threadId, at: { id: commentId }, hash });
+    if (typeof key === "number") throw new Error("Expected thread key");
+    expect(key.piece).toBeGreaterThan(1);
+    await error(await read(f.reviewId, { next: cursor.replace(/-\d+-([a-f0-9]+)$/, "-999-$1") }), 404, "not_found");
+
+    const edited = change === "shorten" ? "Short." : `Edited ${body}`;
+    if (change === "send") await f.send();
+    if (change === "edit" || change === "shorten")
+      expect((await f.request(`/comments/${commentId}`, "PATCH", { body: edited })).status).toBe(204);
+    const second = await item(f.reviewId, { next: cursor });
+    const pages = await remainingPages(second);
+    const rest = pages.map((page) => page.markdown).join("\n\n");
+    expect(rest).not.toContain("Before the pieces.");
+    expect(rest).not.toContain("### Thread");
+    expect(rest.match(/After the pieces\./g)).toHaveLength(1);
+    expect(rest.endsWith("> After the pieces.")).toBe(true);
+    if (change === "shorten") {
+      expect(rest).toBe(`${lead}\n\n> Short.\n\n${lead}\n\n> After the pieces.`);
+    } else if (change === "unchanged") {
+      expect(rest.startsWith("```\n")).toBe(true);
+      expect(rest).not.toContain(changed);
+      expect(sourcePieces(`${first.markdown}\n\n${rest}`)).toBe(`> ${body}`);
+    } else {
+      const currentLead = change === "send" ? "Comment by reviewer:" : lead;
+      expect(second.markdown.startsWith(`${currentLead}\n\n${changed}\n\n`)).toBe(true);
+      expect(rest.split(changed)).toHaveLength(2);
+      expect(sourcePieces(rest)).toBe(`> ${change === "edit" ? edited : body}`);
+    }
+  },
+);
+
+test("a deleted comment's piece and hash never apply to the next surviving comment", async () => {
+  const { threadId, commentId } = await f.thread("界".repeat(16000));
   f.advance(1);
-  await f.comment(threadId, "After the pieces.");
-  let page = await item(f.reviewId);
-  const pages = [page.markdown];
-  while (page.next) {
-    expect(parseItemReadCursor(page.next).unit).toMatchObject({ threadId, commentId });
-    page = await item(f.reviewId, { next: page.next });
-    pages.push(page.markdown);
-    expect(page.page).toBeLessThan(10);
-  }
-  expect(pages.length).toBeGreaterThan(2);
-  const units = itemUnits(`Comment by reviewer, unsent:\n\n> ${body}`);
-  expect(pages.join("\n\n")).toContain(units.join("\n\n"));
-  expect(page.markdown.endsWith("> After the pieces.")).toBe(true);
+  const body = "雨".repeat(16000);
+  await f.comment(threadId, body);
+  const first = await item(f.reviewId);
+  const cursor = required(first.next);
+  expect(parseItemReadCursor(cursor).unit).toMatchObject({ at: { id: commentId }, hash: expect.any(String) });
+  expect((await f.request(`/comments/${commentId}`, "DELETE")).status).toBe(204);
+  const pages = await remainingPages(await item(f.reviewId, { next: cursor }));
+  const rest = pages.map((page) => page.markdown).join("\n\n");
+  expect(rest.startsWith(`Comment by reviewer, unsent:\n\n${notice}\n\n`)).toBe(true);
+  expect(sourcePieces(rest)).toBe(`> ${body}`);
 });
 
-test.each(["head", "note"])("a page can resume at a thread %s without repeating its predecessor", async (kind) => {
+async function expectRemoved(first: ItemRead) {
+  const last = await item(first.reviewId, { next: required(first.next) });
+  expect(last.page).toBe(first.page + 1);
+  expect(last.markdown).toBe("The rest of this item was removed after the previous page.");
+  expect(last.next).toBeUndefined();
+}
+
+test("deleting the last draft leaves a final page even when its thread remains", async () => {
+  const { threadId } = await f.thread("First.");
+  f.advance(1);
+  const { commentId } = await f.comment(threadId, "界".repeat(15000));
+  const first = await item(f.reviewId);
+  const cursor = parseItemReadCursor(required(first.next));
+  expect(cursor.unit).toMatchObject({ threadId, at: { id: commentId } });
+  await error(await read(f.reviewId, { next: `1.2.${cursor.part}.0` }), 404, "not_found");
+  expect((await f.request(`/comments/${commentId}`, "DELETE")).status).toBe(204);
+  await expectRemoved(first);
+});
+
+test("deleting every thread at the threads heading leaves a final page", async () => {
+  const id = await publish("publish", "x");
+  const initial = await item(id);
+  const room = ITEM_READ_PAGE_BYTES - Buffer.byteLength(initial.markdown);
+  expect(await publish("publish", "x".repeat(room + 1))).toBe(id);
+  const { commentId } = ThreadCreated.parse(
+    await (
+      await f.request(`/reviews/${id}/threads`, "POST", { revision: 2, target: { kind: "review" }, body: "Draft." })
+    ).json(),
+  );
+  const first = await item(id);
+  expect(Buffer.byteLength(first.markdown)).toBe(ITEM_READ_PAGE_BYTES);
+  expect(parseItemReadCursor(required(first.next)).unit).toBe(0);
+  expect((await item(id, { next: first.next })).markdown.startsWith("## Threads\n\n")).toBe(true);
+  expect((await f.request(`/comments/${commentId}`, "DELETE")).status).toBe(204);
+  await expectRemoved(first);
+});
+
+test.each(["head", "note"])("a page resumes at a thread %s and handles its removal", async (kind) => {
   const threadTime = f.deps.now();
   const { threadId } = await f.thread("a".repeat(15000));
-  if (kind === "note") await f.revision(2);
+  const revisionId = kind === "note" ? await f.revision(2) : f.revisionId;
   const initial = await item(f.reviewId);
   const prefix = initial.markdown.split("\n\nThe thread has no place")[0] ?? "";
   const remaining = ITEM_READ_PAGE_BYTES - Buffer.byteLength(`${prefix}\n\nComment by reviewer, unsent:\n\n> `);
@@ -670,15 +772,169 @@ test.each(["head", "note"])("a page can resume at a thread %s without repeating 
     expect(key).toMatchObject({
       threadTime: f.deps.now(),
       threadId: later.threadId,
-      commentTime: 0,
-      commentId: "00000000-0000-0000-0000-000000000000",
+      at: "h",
     });
     expect(second.markdown.startsWith(`### Thread \`${later.threadId}\``)).toBe(true);
   } else {
-    expect(key).toMatchObject({ threadTime, threadId, commentTime: Number.MAX_SAFE_INTEGER });
+    expect(key).toMatchObject({ threadTime, threadId, at: "n" });
     expect(second.markdown.startsWith("The thread has no place in revision 2.")).toBe(true);
   }
   expect(second.markdown).not.toContain("bbb");
   expect(second.markdown.endsWith("> New thread.")).toBe(true);
   expect(second.next).toBeUndefined();
+
+  expect((await f.request(`/comments/${later.commentId}`, "DELETE")).status).toBe(204);
+  if (kind === "note") {
+    await f.db.query((q) =>
+      q.insert(placements).values({
+        ownerId: f.ownerId,
+        reviewId: f.reviewId,
+        threadId,
+        revisionId,
+        status: "placed",
+        location: { kind: "review" },
+      }),
+    );
+  }
+  await expectRemoved(first);
+});
+
+test("imported negative times, zero times and a nil comment ID each have a distinct position", async () => {
+  const hub = await importFixture();
+  onTestFinished(() => hub.cleanup());
+  const input = await bundle(hub);
+  const nil = "00000000-0000-0000-0000-000000000000";
+  const epoch = new Date(0).toISOString();
+  const thread = required(input.threads[0]);
+  thread.createdAt = new Date(-3).toISOString();
+  const later = { ...thread, id: randomUUID(), createdAt: epoch };
+  input.threads.unshift(later);
+  const a = required(input.comments[0]);
+  const b = required(input.comments[1]);
+  const c = required(input.comments[2]);
+  const first = { ...a, body: "A".repeat(15000), createdAt: new Date(-2).toISOString() };
+  const second = { ...b, body: "B".repeat(15000), createdAt: new Date(-1).toISOString() };
+  const third = { ...c, id: nil, body: "C".repeat(15000), createdAt: epoch } as const;
+  const fourth = { ...c, threadId: later.id, body: "D".repeat(15000), createdAt: epoch };
+  input.comments = [fourth, third, second, first];
+  expect((await hub.importRequest("/import", input)).status).toBe(201);
+
+  const pages = [];
+  let next: string | undefined;
+  do {
+    const response = await hub.request(path(input.review.id), "POST", { next }, "agent");
+    expect(response.status).toBe(200);
+    const page = ItemRead.parse(await response.json());
+    expect(page.page).toBe(pages.length + 1);
+    expect(page.page).toBeLessThanOrEqual(4);
+    pages.push(page);
+    next = page.next;
+  } while (next);
+
+  const keys = pages.slice(0, -1).map((page) => parseItemReadCursor(required(page.next)).unit);
+  expect(keys).toEqual([
+    { threadTime: -3, threadId: thread.id, at: { createdAt: -1, id: second.id }, piece: 0 },
+    { threadTime: -3, threadId: thread.id, at: { createdAt: 0, id: nil }, piece: 0 },
+    { threadTime: 0, threadId: later.id, at: { createdAt: 0, id: fourth.id }, piece: 0 },
+  ]);
+  const markdown = pages.map((page) => page.markdown).join("\n\n");
+  expect(markdown.match(/^### Thread .+$/gm)).toEqual([`### Thread \`${thread.id}\``, `### Thread \`${later.id}\``]);
+  expect(markdown.match(/^> .+$/gm)).toEqual([first, second, third, fourth].map(({ body }) => `> ${body}`));
+});
+
+test("oversized blocks and topics keep their leads outside the exact body pieces", async () => {
+  const overview = `${"rain ".repeat(8000)}sun`;
+  const newBlob = await blob("seed\n");
+  const folder = `${"界".repeat(240)}/`.repeat(12);
+  const extra = Array.from({ length: 4 }, (_, i) => ({
+    ...diff,
+    role: "diff" as const,
+    status: "added" as const,
+    path: `${folder}${i}.txt`,
+    oldBlob: null,
+    newBlob,
+  }));
+  const id = await publish("review", "Plan.", { overview, extra });
+  const pages = await remainingPages(await item(id));
+  const output = pages.map((page) => page.markdown).join("\n\n");
+  const [writeup, topics] = output.split("## Topics");
+  expect(pages[0]?.markdown).toMatch(/\[block overview-[0-9a-f]{8}\]\n\nThis part is longer than a page\./);
+  expect(sourcePieces(required(writeup))).toBe(overview);
+  expect(pages.some((page) => page.markdown.includes(`### Soil\n\n${notice}`))).toBe(true);
+  const paths = [diff.path, ...extra.map(({ path }) => path)].map((path) => JSON.stringify(path)).join(", ");
+  const [topicText] = required(topics).split("## Docs");
+  expect(sourcePieces(required(topicText))).toBe(`Topic: \`soil\`. Files: ${paths}.\nCheck moisture.`);
+});
+
+test("an oversized question keeps its prompt above the pieces and its status after them", async () => {
+  const id = await publish("ask");
+  // The publish limits keep real option labels much shorter. Supply a larger
+  // decoded view at the worker boundary to exercise the same pager end to end.
+  const label = "界".repeat(15000);
+  const view = vi.spyOn(QuestionSetView, "parse").mockReturnValue({
+    path: "ask.json",
+    version: 1,
+    questions: [
+      {
+        id: "plant",
+        prompt: "Choose one",
+        open: true,
+        type: "one",
+        options: [
+          { id: "a", label },
+          { id: "b", label: "Other" },
+        ],
+      },
+    ],
+  });
+  onTestFinished(() => view.mockRestore());
+  const first = await item(id);
+  expect(first.markdown).toContain(`### \`plant\`: Choose one\n\n${notice}`);
+  const pages = await remainingPages(first);
+  const output = pages.map((page) => page.markdown).join("\n\n");
+  expect(sourcePieces(output)).toBe(`Type: one.\n- \`a\`: ${label}\n- \`b\`: Other`);
+  expect(output.endsWith("## Question status\n\n- `plant`: Open.")).toBe(true);
+});
+
+test("an oversized thread head keeps its heading live and restarts after a state change", async () => {
+  const line = "rain".repeat(12000);
+  const file = {
+    ...diff,
+    role: "diff" as const,
+    status: "added" as const,
+    path: "rain.txt",
+    oldBlob: null,
+    newBlob: await blob(line),
+  };
+  const id = await publish("review", "Plan.", { extra: [file] });
+  const target = {
+    kind: "lines",
+    path: file.path,
+    side: "new",
+    start: 1,
+    end: 1,
+    lines: [line],
+    before: [],
+    after: [],
+  };
+  const { threadId } = ThreadCreated.parse(
+    await (await f.request(`/reviews/${id}/threads`, "POST", { revision: 1, target, body: "Check rainfall." })).json(),
+  );
+  const pages = await remainingPages(await item(id));
+  const lead = `### Thread \`${threadId}\``;
+  const start = required(pages.find((page) => page.markdown.includes(lead)));
+  expect(start.markdown).toContain(`${lead}\n\n${notice}`);
+  const cursor = required(start.next);
+  expect(parseItemReadCursor(cursor).unit).toMatchObject({ threadId, at: "h", hash: expect.any(String) });
+  const output = pages.map((page) => page.markdown).join("\n\n");
+  const body = `On: rain.txt (new), lines 1–1\n\n\`\`\`\n${line}\n\`\`\`\n\nState: `;
+  expect(sourcePieces(required(output.split(lead)[1]))).toBe(`${body}open`);
+  expect(output.endsWith("> Check rainfall.")).toBe(true);
+
+  expect((await f.request(`/threads/${threadId}/resolve`)).status).toBe(204);
+  const resumed = await remainingPages(await item(id, { next: cursor }));
+  const rest = resumed.map((page) => page.markdown).join("\n\n");
+  expect(rest.startsWith(`${lead}\n\n${changed}\n\n`)).toBe(true);
+  expect(sourcePieces(rest)).toBe(`${body}resolved`);
+  expect(rest.endsWith("> Check rainfall.")).toBe(true);
 });

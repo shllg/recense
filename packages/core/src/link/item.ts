@@ -24,7 +24,8 @@ const pathValue = (path: string) =>
 function blocks(values: RenderedBlock[], kinds?: ReadonlyMap<string, string>) {
   return values.map((block) => {
     const kind = kinds?.get(block.id);
-    return `[block ${block.id}]${kind ? ` (${kind})` : ""}\n${blocksToMarkdown([block])}`;
+    const lead = `[block ${block.id}]${kind ? ` (${kind})` : ""}`;
+    return { lead, body: blocksToMarkdown([block]) };
   });
 }
 
@@ -62,9 +63,8 @@ export const ITEM_TOPICS = "## Topics\nComment on a topic: `topic` with `slug`. 
 
 export function itemTopic(topic: { title: string; slug: string; summary: string }, paths: string[]) {
   const files = paths.length ? ` Files: ${paths.map(pathValue).join(", ")}.` : "";
-  return [`### ${label(topic.title)}`, `Topic: ${inlineCode(topic.slug)}.${files}`, label(topic.summary)]
-    .filter(Boolean)
-    .join("\n");
+  const body = [`Topic: ${inlineCode(topic.slug)}.${files}`, label(topic.summary)].filter(Boolean).join("\n");
+  return { lead: `### ${label(topic.title)}`, body };
 }
 
 export const ITEM_DOCS = "## Docs";
@@ -219,11 +219,12 @@ export function itemQuestions(set: QuestionSetView) {
   ].join("\n");
   const units = [heading, ...blocks(set.intro ?? [])];
   for (const question of set.questions) {
-    const lines = [`### ${inlineCode(question.id)}: ${label(question.prompt)}`, `Type: ${question.type}.`];
+    const lead = `### ${inlineCode(question.id)}: ${label(question.prompt)}`;
+    const lines = [`Type: ${question.type}.`];
     if (question.topic) lines.push(`Topic: ${inlineCode(question.topic)}`);
     for (const option of effectiveQuestionOptions(question))
       lines.push(`- ${inlineCode(option.id)}: ${label(option.label)}${option.recommended ? " (recommended)" : ""}`);
-    units.push(lines.join("\n"));
+    units.push({ lead, body: lines.join("\n") });
     for (const block of blocks(question.context ?? [])) units.push(block);
   }
   return units;

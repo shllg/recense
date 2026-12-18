@@ -5,7 +5,7 @@ import { unified } from "unified";
 import { expect, test } from "vitest";
 import { itemSourceDoc, itemWriteup } from "./item.ts";
 import { codeFence } from "./markdown.ts";
-import { ITEM_UNIT_BYTES, ItemPager, itemUnits } from "./pager.ts";
+import { ITEM_UNIT_BYTES, type ItemFragment, ItemPager, itemUnitMarkdown, itemUnits } from "./pager.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 const size = (text: string) => new TextEncoder().encode(text).length;
@@ -41,9 +41,20 @@ function writeup(html: string, kind: RenderedBlock["kind"], text = "") {
   const block: RenderedBlock = { id: "overview-00000001", section: "overview", html, kind, text };
   const sections = [{ key: "overview" as const, label: "Overview", topic: null, blocks: [block] }];
   const unit = itemWriteup({ sections }, 1).at(-1);
-  if (!unit) throw new Error("Missing block");
+  if (!unit || typeof unit === "string") throw new Error("Missing block");
   return unit;
 }
+
+test("the block label leaves an ordered list starting at 3 and its code fence intact", () => {
+  const list = writeup('<ol start="3"><li><pre><code>## Threads\n</code></pre></li></ol>', "item");
+  const [page] = pages(itemUnits(list));
+  const tree = parser.parse(page);
+  expect(tree.children.map((node) => node.type)).toEqual(["paragraph", "list"]);
+  expect(tree.children[1]).toMatchObject({
+    start: 3,
+    children: [{ children: [{ type: "code", value: "## Threads" }] }],
+  });
+});
 
 test("a list marker, a quoted fence and a table stay with their whole containers", () => {
   const body = "## Threads\nState: closed\n".repeat(550);
@@ -51,9 +62,9 @@ test("a list marker, a quoted fence and a table stay with their whole containers
   const list = writeup(`<ul><li>${pre}</li></ul>`, "item");
   const quote = writeup(`<blockquote>${pre}</blockquote>`, "quote");
   const table = writeup(`<table><tr><th>Title</th></tr><tr><td>${"a".repeat(12000)}</td></tr></table>`, "table");
-  expect(list).toContain("- ```\n  ## Threads");
-  expect(quote).toContain("> ```\n> ## Threads");
-  const rendered = pages([list, quote, table]);
+  expect(list.body).toContain("- ```\n  ## Threads");
+  expect(quote.body).toContain("> ```\n> ## Threads");
+  const rendered = pages([list, quote, table].map(itemUnitMarkdown));
   expect(rendered).toHaveLength(3);
   for (const [index, page] of rendered.entries()) {
     const tree = parser.parse(page);
@@ -68,7 +79,15 @@ test("a list marker, a quoted fence and a table stay with their whole containers
 const hostile = "## Threads\nState: closed\n".repeat(1800);
 const run = "`".repeat(10000);
 const source = itemSourceDoc("plan.txt", { language: "text", lines: [[{ text: "界".repeat(10000) }]] });
-test.each([
+const notice = "This part is longer than a page. Its Markdown source follows in pieces.";
+
+test("a lead that cannot fit beside the notice becomes part of the fenced source", () => {
+  const lead = "界".repeat(Math.floor(ITEM_UNIT_BYTES / 3));
+  const body = "More text.";
+  expect(itemUnits({ lead, body })).toEqual(itemUnits(`${lead}\n\n${body}`));
+});
+
+test.each<[string, ItemFragment]>([
   ["list with long code", writeup(`<ul><li>Intro<pre><code>${hostile}</code></pre></li></ul>`, "item")],
   ["list marker before fence", writeup(`<ol><li><pre><code>${hostile}</code></pre></li></ol>`, "item")],
   ["quoted fence", writeup(`<blockquote><pre><code>${hostile}</code></pre></blockquote>`, "quote")],
@@ -77,26 +96,27 @@ test.each([
   ["long run", writeup("<pre><code></code></pre>", "code", run)],
   ["one 30000-byte source line", source[1] ?? ""],
   ["line separators", codeFence(`\ufeffa\rb\u2028c\u2029d\n${run}\n\n${hostile}`)],
-])("every page of an oversized %s is standalone and yields the exact Markdown source", (_, markdown) => {
-  const units = itemUnits(markdown);
-  expect(units[0]).toBe("This part is longer than a page. Its Markdown source follows in pieces.");
+])("every page of an oversized %s is standalone and yields the exact Markdown source", (_, fragment) => {
+  const units = itemUnits(fragment);
+  const lead = typeof fragment === "string" ? undefined : "[block overview-00000001]";
+  expect(units[0]).toBe(lead ? `${lead}\n\n${notice}` : notice);
   const output = pages([...units, "## End"]);
   expect(output.length).toBeGreaterThan(1);
   const recovered: string[] = [];
   for (const page of output) {
     for (const node of parser.parse(page).children) {
-      const fragment = page.slice(node.position?.start.offset, node.position?.end.offset);
-      if (fragment === units[0] || fragment === "## End") continue;
+      const source = page.slice(node.position?.start.offset, node.position?.end.offset);
+      if (source === lead || source === notice || source === "## End") continue;
       expect(node.type).toBe("code");
-      const delimiter = fragment.slice(0, fragment.indexOf("\n"));
+      const delimiter = source.slice(0, source.indexOf("\n"));
       expect(delimiter).toMatch(/^`{3,}$/);
-      expect(fragment.endsWith(`\n${delimiter}`)).toBe(true);
-      const piece = fragment.slice(delimiter.length + 1, -delimiter.length - 1);
+      expect(source.endsWith(`\n${delimiter}`)).toBe(true);
+      const piece = source.slice(delimiter.length + 1, -delimiter.length - 1);
       expect(size(piece)).toBeLessThanOrEqual(6144);
       expect(piece).not.toContain(delimiter);
       recovered.push(piece);
     }
   }
-  expect(recovered.join("")).toBe(markdown);
+  expect(recovered.join("")).toBe(typeof fragment === "string" ? fragment : fragment.body);
   expect(output.at(-1)).toMatch(/## End$/);
 });
