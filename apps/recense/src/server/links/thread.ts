@@ -1,13 +1,21 @@
 import {
   answerLine,
   hidesWriteupBlock,
+  type ItemThreadKey,
   LINK_READ_MARKDOWN_BYTES,
   type LinkRead,
   type PlacementLocation,
   type Target,
 } from "@recense/contract";
-import { type LinkContent, threadCommentMarkdown, threadTargetMarkdown } from "@recense/core";
-import { and, eq, gt } from "drizzle-orm";
+import {
+  type ItemFragment,
+  itemThread,
+  type LinkContent,
+  threadCommentMarkdown,
+  threadCommentParts,
+  threadTargetMarkdown,
+} from "@recense/core";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { commentOrder } from "../../db/repo/thread-access.ts";
 import { comments, placements, revisions, threads } from "../../db/schema.ts";
@@ -47,6 +55,10 @@ export async function readThread(
   reviewId: string,
   newest: Revision,
   id: string,
+  item?: {
+    start?: ItemThreadKey["at"];
+    add: (at: ItemThreadKey["at"], fragment: ItemFragment) => boolean;
+  },
 ): Promise<LinkContent> {
   const { q, ownerId } = ctx;
   const row = await q
@@ -86,12 +98,21 @@ export async function readThread(
       );
   const on = hidden
     ? threadTargetMarkdown({ kind: "review" }, where)
-    : threadTargetMarkdown(thread.target, where, location);
+    : threadTargetMarkdown(thread.target, where, location, item !== undefined);
   let markdown = `${on}\n\nState: ${thread.state}`;
-  // Stop loading bodies once even their UTF-16 length exceeds the UTF-8 output budget.
+  // Whole items stream the same paragraphs directly to their pager. A spot
+  // stops once even its UTF-16 length exceeds the UTF-8 output budget.
+  const start = item?.start;
+  let done = start === "n";
+  if (item && (!start || start === "h")) done = item.add("h", { lead: itemThread(id), body: markdown });
   const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
+  // Spot reads keep the mailbox order. Items seek straight to the first
+  // surviving comment at or after the key, then advance strictly per batch.
+  const key = sql`(${comments.createdAt}, ${comments.id})`;
+  let seek = typeof start === "object" ? sql`${key} >= (${start.createdAt}, ${start.id})` : undefined;
+  const order = item ? comments.createdAt : commentOrder;
   let cursor = 0;
-  while (markdown.length <= LINK_READ_MARKDOWN_BYTES) {
+  while (!done && (item || markdown.length <= LINK_READ_MARKDOWN_BYTES)) {
     const page = await q
       .select({
         body: comments.body,
@@ -99,7 +120,8 @@ export async function readThread(
         author: comments.author,
         outcome: comments.outcome,
         sendId: comments.sendId,
-        ord: commentOrder,
+        id: comments.id,
+        ord: order,
       })
       .from(comments)
       .where(
@@ -107,21 +129,24 @@ export async function readThread(
           eq(comments.ownerId, ownerId),
           eq(comments.reviewId, reviewId),
           eq(comments.threadId, id),
-          gt(commentOrder, cursor),
+          item ? seek : gt(commentOrder, cursor),
         ),
       )
-      .orderBy(commentOrder)
+      .orderBy(order, ...(item ? [comments.id] : []))
       .limit(32);
     for (const comment of page) {
-      cursor = comment.ord;
       const choiceLine =
         comment.answer && thread.questionId
           ? answerLine(await handoffAnswer(thread.questionId, comment.answer, "", newest.id))
           : undefined;
-      markdown += `\n\n${threadCommentMarkdown(comment, choiceLine)}`;
-      if (markdown.length > LINK_READ_MARKDOWN_BYTES) break;
+      if (item) done = item.add({ createdAt: comment.ord, id: comment.id }, threadCommentParts(comment, choiceLine));
+      else markdown += `\n\n${threadCommentMarkdown(comment, choiceLine)}`;
+      if (done || (!item && markdown.length > LINK_READ_MARKDOWN_BYTES)) break;
     }
-    if (page.length < 32) break;
+    const last = page.at(-1);
+    if (!last || page.length < 32) break;
+    if (item) seek = sql`${key} > (${last.ord}, ${last.id})`;
+    else cursor = last.ord;
   }
   const unplacedNote = `The thread has no place in revision ${newest.seq}.`;
   return {

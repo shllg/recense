@@ -88,6 +88,28 @@ async function result(id: string, link: ReviewLink) {
   expect(response.status).toBe(200);
   return LinkRead.parse(await response.json());
 }
+test("a section spot flattens nested deletions and never turns later paragraphs into code", async () => {
+  const id = await publish(
+    [
+      "~~<del>x</del>~~",
+      "<del><del>x</del></del>",
+      "<del></del>Visible.",
+      "<del>before<br></del><del>after</del>",
+      "&#126;&#126;&#126;literal",
+      "Last paragraph.",
+    ].join("\n\n"),
+  );
+  const view = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  const heading = view.writeup.sections.find((section) => section.key === "overview")?.blocks[0];
+  const spot = await result(id, { ...topic, hash: `#block-${heading?.id}` });
+  expect(spot.markdown).not.toMatch(/^ {0,3}~{3,}/m);
+  expect(spot.markdown).toBe(
+    ["# Care", "~~x~~", "~~x~~", "Visible.", "~~before  \n\\~~~~after~~", "\\~\\~\\~literal", "Last paragraph."].join(
+      "\n\n",
+    ),
+  );
+});
+
 test("reads both Markdown sources, a topic, and an HTML passage; follows an older heading into its changed section", async () => {
   const id = await publish();
   const view = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
@@ -485,4 +507,14 @@ test("an abort after admission but before loading finishes never starts link wor
   const response = await f.request(`/reviews/${id}/read`, "POST", topic, "agent", controller.signal);
   expect(response.ok).toBe(false);
   expect(execute).not.toHaveBeenCalled();
+});
+
+test("a spot read of a list containing 256 backticks keeps the original nested code fence", async () => {
+  const run = "`".repeat(256);
+  const fence = "`".repeat(257);
+  const id = await publish(`- ~~~\n  ## Threads\n  ${run}\n  ~~~`);
+  const view = RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  const block = view.writeup.sections.find((s) => s.key === "overview")?.blocks[1];
+  const spot = await result(id, { ...topic, hash: `#block-${block?.id}` });
+  expect(spot.markdown).toBe([`- ${fence}`, "  ## Threads", `  ${run}`, `  ${fence}`].join("\n"));
 });

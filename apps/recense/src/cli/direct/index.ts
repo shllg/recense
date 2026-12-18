@@ -2,6 +2,8 @@ import { join } from "node:path";
 import {
   type AgentItemTagsChange,
   type AgentReviewQuery,
+  ItemRead,
+  type ItemReadRequest,
   LIMITS,
   MAX_TAKE_WAIT_SECONDS,
   PublishRequest,
@@ -18,7 +20,9 @@ import { replyToComment } from "../../db/repo/replies.ts";
 import { beginWait, endWait, renewWait } from "../../db/repo/waiters.ts";
 import type { Principal } from "../../server/auth/principal.ts";
 import { ApiError } from "../../server/http/errors.ts";
+import { readReviewItem } from "../../server/links/item.ts";
 import { boundedLinkRun, readReviewLink } from "../../server/links/read.ts";
+import type { ReadContext } from "../../server/links/sources.ts";
 import { confirmDelivery, takeDelivery } from "../../server/mailbox/take.ts";
 import { workerExecutor } from "../../server/publish/executor.ts";
 import { ingest } from "../../server/publish/ingest.ts";
@@ -113,15 +117,23 @@ export function replyDirect(stateDir: string, commentId: string, input: ReplyReq
   });
 }
 
-export function readLinkDirect(stateDir: string, reviewId: string, link: ReviewLink) {
+function directRead<T>(stateDir: string, read: (db: Omit<ReadContext, "run">, run: ReadContext["run"]) => Promise<T>) {
   return withState(stateDir, async ({ db, blobs }, { ownerId }) => {
     const worker = workerExecutor();
     try {
-      return await db.read((q) => readReviewLink({ ownerId, q, blobs }, reviewId, link, boundedLinkRun(worker)));
+      return await db.read((q) => read({ ownerId, q, blobs }, worker));
     } finally {
       await worker.close();
     }
   });
+}
+
+export function readLinkDirect(stateDir: string, reviewId: string, link: ReviewLink) {
+  return directRead(stateDir, (db, run) => readReviewLink(db, reviewId, link, boundedLinkRun(run)));
+}
+
+export function readItemDirect(stateDir: string, reviewId: string, request: ItemReadRequest) {
+  return directRead(stateDir, async (db, run) => ItemRead.parse(await readReviewItem(db, reviewId, request, run)));
 }
 
 export function listDirect(stateDir: string, query: AgentReviewQuery = {}) {

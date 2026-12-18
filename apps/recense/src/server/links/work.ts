@@ -1,12 +1,23 @@
 import {
   LINK_READ_MARKDOWN_BYTES,
+  QuestionSetView,
   RenderedBlock,
   RenderedWriteup,
   type ReviewLink,
+  SourceContent,
   shownWriteupSection,
 } from "@recense/contract";
 import {
   type BlockSource,
+  type ItemDiffFile,
+  type ItemFragment,
+  itemDiff,
+  itemHtmlDoc,
+  itemMarkdownDoc,
+  itemQuestions,
+  itemSourceDoc,
+  itemUnits,
+  itemWriteup,
   type LinkContent,
   linkedPassage,
   type RevisionContent,
@@ -16,12 +27,40 @@ import {
 } from "@recense/core";
 
 export type LinkSource = { bytes: ArrayBuffer; path?: string; topic?: { title: string; summary: string } };
+export type ItemWork =
+  | { kind: "item-writeup"; bytes: ArrayBuffer; seq: number }
+  | { kind: "item-doc"; path: string; format: "markdown" | "html" | "source"; bytes: ArrayBuffer | null }
+  | { kind: "item-diff"; file: ItemDiffFile; old: ArrayBuffer | null; next: ArrayBuffer | null }
+  | { kind: "item-questions"; bytes: ArrayBuffer };
 export type LinkWork =
+  | ItemWork
   | { kind: "link-read"; link: ReviewLink; latest: number; original: LinkSource; newest?: LinkSource }
   | { kind: "thread-section"; bytes: ArrayBuffer; blockId: string; seq: number };
-export type LinkResult = { kind: "link-read"; content?: LinkContent } | { kind: "thread-section"; label?: string };
+export type LinkResult =
+  | { kind: "item-markdown"; units: string[] }
+  | { kind: "link-read"; content?: LinkContent }
+  | { kind: "thread-section"; label?: string };
 
 const decode = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
+
+function itemMarkdown(work: ItemWork): ItemFragment[] {
+  switch (work.kind) {
+    case "item-writeup":
+      return itemWriteup(RenderedWriteup.parse(JSON.parse(decode(work.bytes))), work.seq);
+    case "item-doc": {
+      const { format, path, bytes } = work;
+      if (format === "html" && bytes) return itemHtmlDoc(path, decode(bytes));
+      const stored = bytes && JSON.parse(decode(bytes));
+      return format === "source"
+        ? itemSourceDoc(path, bytes && SourceContent.parse(stored))
+        : itemMarkdownDoc(path, bytes && RenderedBlock.array().parse(stored));
+    }
+    case "item-diff":
+      return itemDiff(work.file, work.old && decode(work.old), work.next && decode(work.next));
+    case "item-questions":
+      return itemQuestions(QuestionSetView.parse(JSON.parse(decode(work.bytes))));
+  }
+}
 
 function shownWriteup(bytes: ArrayBuffer, seq: number) {
   const writeup = RenderedWriteup.parse(JSON.parse(decode(bytes)));
@@ -95,6 +134,8 @@ export function executeLinkWork(work: LinkWork): LinkResult {
     );
     return { kind: work.kind, label: section?.label };
   }
+  if (work.kind !== "link-read")
+    return { kind: "item-markdown", units: itemMarkdown(work).flatMap((fragment) => itemUnits(fragment)) };
   const content = resolveSpot(work);
   return { kind: work.kind, content: content && limitMarkdown(content) };
 }

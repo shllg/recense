@@ -63,7 +63,7 @@ writeup sections, HTML passage text, or thread target, state and ordered comment
 comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 UTF-8 bytes.
 Clipping stops at a code point boundary and sets `truncated: true`.
 Thread Markdown starts with `On question: <questionId>` for a question thread and `On: <label>`
-for other targets. Any blockquoted target text or fenced target lines follow, then `State: <state>`.
+for other targets. Any blockquoted target text or target lines in a code block follow, then `State: <state>`.
 Each comment starts with
 `Comment by <reviewer|agent>[, <outcome>][, unsent]:`. When a question answer has a choice summary,
 the next paragraph is `Answer: <summary>`, with the summary escaped as Markdown text. The blockquoted
@@ -91,6 +91,97 @@ A missing or foreign review returns `404 unknown_review`, a binned review return
 credentials receive `403 forbidden`. The CLI command `recense read <link>` and MCP `read_link`
 resolve the review on their configured hub, proven local server or local state directory. They
 ignore the origin in the copied link.
+
+### Reading a whole item
+
+Servers advertise `item-read` (`ITEM_READ_FEATURE`) for
+`POST /api/v1/reviews/:id/read-item`. An agent or machine token with `links:read` can read any
+review, pub or Ask of its owner across origin instances. Reviewer and admin credentials receive
+`403 forbidden`. Reading leaves viewed marks, threads, placements and deliveries unchanged.
+
+`recense read <link> [--next <cursor>]` and MCP `read_link({ link, next? })` accept a plain
+`/r/<reviewId>` link. The origin is ignored. The hash must be empty. Each of the optional view
+fields `rev`, `tab`, `doc`, `view` and `thread` may occur once. No other query fields are allowed.
+A spot link rejects `next`.
+
+The strict `ItemReadRequest` takes two optional fields. The link's `rev` becomes `linkedRevision`
+for context. Without `next`, reading starts at page 1 of the newest revision. While a result has
+`next`, repeat the same link with that opaque cursor string. It pins the revision and resumes at
+the next complete unit. The last page omits `next`.
+
+The strict `ItemRead` result holds `reviewId`, `title`, `kind` (`review`, `publish` or `ask`),
+`spot: "item"`, the optional `linkedRevision`, `latestRevision`, `revision`, the positive page
+counter `page`, `markdown` and the optional `next`. The title and latest revision are current.
+A `note` identifies a newer revision when reading an older one.
+
+Read each page on its own. It holds at most 24,576 UTF-8 bytes of Markdown. The reader packs
+complete units in order, separated by a blank line. A fence, list, quote or table stays within
+its unit. Each listing groups as many consecutive lines as fit in a complete code fence. A diff
+hunk that continues in another chunk repeats its `@@` header marked as continued.
+
+Lines outside blockquotes and code fences belong to recense. The reader quotes text from
+the item and its comments with `> ` on each line and `>` on blank lines. This includes writeup
+and Markdown doc blocks, question introductions and context, topic summaries, comment bodies,
+answer lines and thread targets that name a section, topic or path. Block markers and the
+`Topic:` line stay outside the quote, separated from it by a blank line. For a span's quote,
+prefix and suffix, use the text of the block or page without the added `>` markers.
+
+A thread head, topic or question starts with its heading. A comment starts with its author
+line and a block starts with its block marker. A blank line separates this lead from the body.
+For units larger than 24,574 bytes, the lead stays visible above the notice “This part is
+longer than a page. Its Markdown source follows in pieces.” The body follows in fenced units
+of up to 6,144 UTF-8 bytes of original Markdown each, breaking at the last available newline
+or between code points on a longer line. If there is no lead or the lead and notice together
+exceed the limit, the pieces cover the entire unit. Remove the enclosing fences and their
+single framing newlines to recover the exact pieces.
+
+Page 1 starts with the title, kind and revision. Section headings give comment guidance.
+Writeup sections and docs have heading units, followed by one unit per Markdown block or
+listing chunk. Writeup markers include the kind of each `checked` or `needsYou` item, such as
+`(ran)` or `(decide)`. Each topic lists its files. HTML docs give passage text, which can include
+hidden text. Source docs show line numbers. Target paths are JSON strings, including topic
+file lists and question set paths. U+2028 and U+2029 appear as `\u2028` and `\u2029`.
+Docs and diff files give the exact path in `Path:` and renames also give `Old path:`.
+Diff hunks show old and new numbers. Added and deleted files list every line up to the hunk
+limit, and a changed file whose edit exceeds 4,096 lines or whose hunks exceed 100,000 lines
+reads “The diff is too long to show.” A flagged file lists its retained text side, if any, and
+explains why the other side is hidden.
+
+Both `source-lines` and `lines` require `path`, `start`, `end`, `lines` (the exact text of the
+inclusive range), `before` and `after` (up to three lines immediately before and after the
+range, with empty arrays allowed). Diff `lines` targets also require `side` (`old` or `new`).
+Questions include question and option IDs, with separate introduction and context blocks.
+Live question status follows, one unit per question. Threads come last, ordered by creation
+time in milliseconds with ties broken by ID. Each thread starts with its target and state,
+then one unit per comment in the same time and ID order, then an optional placement note.
+
+The cursor has the form `<revision>.<page>.<part>.<unit>`. Parts and units start at zero.
+For pinned content the unit is an index within the part. For live question status it is the
+question position in the pinned set. For the threads part it is `<threadTime>-<threadId>-<at>`.
+The value of `<at>` is `h` for the head, `<commentTime>-<commentId>` for a comment or `n` for
+the note. Times are signed safe integers in milliseconds, with no leading zeros or negative
+zero. IDs are UUIDs.
+
+Only continuations within oversized thread units append `-<piece>-<hash>`. The positive piece
+index counts from the notice at index zero. The hash is the first 12 lowercase hex digits of
+the SHA-256 of the entire unit's UTF-8 Markdown, including its lead and blank line. When that
+unit has changed, reading restarts it from the beginning. A unit that now fits appears whole.
+Otherwise the notice reads “This part changed after the previous page. Its Markdown source
+follows again in pieces.”
+
+If a draft, thread or note disappears, reading resumes at the next surviving unit from its
+start. If nothing remains, including when all threads disappear before the threads heading
+is read, the requested page reads “The rest of this item was removed after the previous page.”
+and omits `next`.
+
+A missing or foreign review returns `404 unknown_review` and a binned review returns
+`409 review_in_bin`. A malformed cursor returns `400 invalid_request`. A future `linkedRevision`,
+a missing or future cursor revision, a part or unit index past the end, a unit of the wrong type
+for its part or a header on a later page returns `404 not_found`.
+
+Whole-item and spot reads share the per-owner queue (`429 rate_limited` when full) and the
+35,000 ms client timeout. All work for one page shares one 10,000 ms run budget. Exceeding it
+returns `413 too_large`.
 
 ## Credentials and headers
 
@@ -247,6 +338,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | DELETE | `/api/v1/bin` | Reviewer | Delete the confirmed bin if its version matches `EmptyBinRequest.version` (204). |
 | DELETE | `/api/v1/bin/:id` | Reviewer | Delete a review for good only while it is still in the bin (204). |
 | POST | `/api/v1/reviews/:id/read` | Agent | Read a linked spot as `LinkRead`. |
+| POST | `/api/v1/reviews/:id/read-item` | Agent | Read a page of a whole item as `ItemRead`. |
 | POST | `/api/v1/reviews/:id/take` | Agent | Claim a delivery with `{waitSeconds?: 0..25, maxBytes?: 65536..16777216, accepts?: ["closed"]}`. |
 | POST | `/api/v1/deliveries/:id/confirm` | Agent | Confirm receipt of a claimed delivery. |
 | POST | `/api/v1/comments/:id/reply` | Agent | Answer a comment with an outcome. |
@@ -2322,7 +2414,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "agent-tags", "questions", "keep-retired"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.

@@ -69,6 +69,7 @@ const DETAILS = {
   publish_busy: { code: "rate_limited", message: "The server is busy publishing; try again." },
   link_read_busy: { code: "rate_limited", message: "Too many queued link reads. Try again when one finishes." },
   link_read_timeout: { code: "too_large", message: "Reading the link timed out." },
+  item_read_timeout: { code: "too_large", message: "Reading the item timed out." },
   download_busy: { code: "rate_limited", message: "A download is already building. Try again when it finishes." },
   publish_aborted: { code: "invalid_request", message: "The publish was cancelled." },
   writeup_blocks: { code: "too_large", message: "The writeup has too many blocks." },

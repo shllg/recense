@@ -73,7 +73,7 @@ The CLI runs in repos under review: treat them as hostile.
 - stdout is a contract: `recense prepare` and `recense publish --manifest` print one JSON line; `recense publish <path>...`
   prints the review URL alone, escaped, or that JSON line with `--json`; `recense wait` and
   `recense feedback` print one JSON object with `kind` `go`, `approve`, `closed` or `pending` and
-  exit 0; `recense read` prints one `LinkRead`. Any error prints one line on stderr, nothing on stdout, and exits 1 (2 for a usage
+  exit 0; `recense read` prints one `LinkRead` or `ItemRead`. Any error prints one line on stderr, nothing on stdout, and exits 1 (2 for a usage
   error in `main.ts`'s shared handler). `recense status --line`
   is the exception: it prints its one line or nothing, never writes stderr, and exits 0 on every
   error.

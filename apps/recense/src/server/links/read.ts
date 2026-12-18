@@ -75,18 +75,21 @@ export async function readReviewLink(
   return { reviewId, title: review.title, linkedRevision: from, latestRevision: latest.seq, ...content };
 }
 
-export function boundedLinkRun(execute: ReadContext["run"]): ReadContext["run"] {
+export function boundedLinkRun(execute: ReadContext["run"], deadline?: number): ReadContext["run"] {
   return async (work) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      const remaining = deadline === undefined ? LINK_READ_RUN_MS : deadline - performance.now();
+      if (remaining <= 0) throw new WorkTimeout();
       return await Promise.race([
-        execute(work),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new WorkTimeout()), LINK_READ_RUN_MS);
+          timer = setTimeout(() => reject(new WorkTimeout()), Math.ceil(remaining));
         }),
+        execute(work),
       ]);
     } catch (error) {
-      if (error instanceof WorkTimeout) throw new ApiError("too_large", "link_read_timeout");
+      if (error instanceof WorkTimeout)
+        throw new ApiError("too_large", deadline === undefined ? "link_read_timeout" : "item_read_timeout");
       throw error;
     } finally {
       clearTimeout(timer);

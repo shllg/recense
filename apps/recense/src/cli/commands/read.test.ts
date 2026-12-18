@@ -1,5 +1,6 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { LinkRead, PairingCreated, RevisionView } from "@recense/contract";
+import { ItemRead, LinkRead, PairingCreated, RevisionView } from "@recense/contract";
 import { expect, test, vi } from "vitest";
 import { run } from "../../main.ts";
 import * as executors from "../../server/publish/executor.ts";
@@ -52,10 +53,70 @@ test("the same copied URL works directly, through a proven local server and from
   expect(await read(laptop)).toEqual(direct);
 });
 
-test.each([{ args: [] }, { args: ["one", "two"] }])("read with arguments $args exits 2", async ({ args }) => {
+test("a plain pub link returns the same Markdown and block ids directly and over HTTP", async () => {
+  const f = await directFixture();
+  workInThread(executors);
+  await writeFile(join(f.source, "plan.md"), `# Synthetic plan\n\nReview this plan.\n\n${"water ".repeat(5000)}done`);
+  await writeFile(
+    f.manifest,
+    JSON.stringify({
+      version: 1,
+      title: "Garden",
+      topics: [],
+      files: [{ path: "plan.md", role: "doc" }],
+      writeup: { overview: "", tldr: "", decisions: null, topics: {} },
+    }),
+  );
+  const {
+    result: { reviewId },
+  } = await f.publish();
+  const href = `https://copied.example/r/${reviewId}?tab=docs&doc=plan.md&rev=1`;
+  const read = async (...flags: string[]) => {
+    const out = f.output();
+    expect(await run(["read", href, ...flags], out.io), out.stderr.join("")).toBe(0);
+    expect(out.stderr).toEqual([]);
+    expect(out.stdout).toHaveLength(1);
+    return ItemRead.parse(JSON.parse(out.stdout.join("")));
+  };
+  const direct = await read();
+  expect(direct).toMatchObject({ reviewId, kind: "publish", spot: "item", linkedRevision: 1, revision: 1, page: 1 });
+  expect(direct.markdown).toMatch(
+    /\[block doc-[0-9a-f-]+\]\n\n> # Synthetic plan\n\n\[block doc-[0-9a-f-]+\]\n\n> Review this plan\./,
+  );
+  if (!direct.next) throw new Error("Missing cursor");
+  const second = await read("--next", direct.next);
+  expect(second.page).toBe(2);
+  const server = await f.reviewer();
+  const proof = provenTestServer(f.stateDir, ["item-read"]);
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    expect(url.origin).toBe("http://127.0.0.1:3636");
+    if (request.headers.has("X-Recense-Challenge")) return proof(url, init);
+    expect(url.pathname).toBe(`/api/v1/reviews/${reviewId}/read-item`);
+    expect(await request.clone().json()).toEqual({ linkedRevision: 1, next: direct.next });
+    request.headers.set("Host", url.host);
+    return server.app.fetch(request);
+  });
+  expect(await read("--next", direct.next)).toEqual(second);
+});
+
+const plain = "/r/11111111-1111-4111-8111-111111111111";
+const spot = `${plain}?tab=writeup&from=1#topic-seeds`;
+test.each([
+  { args: [] },
+  { args: ["one", "two"] },
+  { args: [spot, "--next", "1.2.3.4"] },
+  { args: [plain, "--page", "1"] },
+  { args: [plain, "--revision", "1"] },
+  { args: [plain, "--next"] },
+  { args: [plain, "--next", "1.2.0"] },
+  { args: [plain, "--next", "0.1.0.0"] },
+  { args: [plain, "--next", "1.2.3.4", "--next", "1.2.3.4"] },
+])("read with arguments $args exits 2", async ({ args }) => {
   const f = await commandFixture();
   expect(await run(["read", ...args], f.io)).toBe(2);
-  expect(f.stderr).toEqual(["recense: Usage: recense read <link>\n"]);
+  expect(f.stderr).toEqual(["recense: Usage: recense read <link> [--next <cursor>]\n"]);
   expect(f.stdout).toEqual([]);
   expect(f.fetcher).not.toHaveBeenCalled();
 });
@@ -65,8 +126,9 @@ test("bad links fail before discovery and an older server gets an update message
   expect(await run(["read", "https://example.com/"], f.io)).toBe(1);
   expect(f.fetcher).not.toHaveBeenCalled();
   expect(f.stderr.splice(0)).toEqual(["recense: not a recense review link\n"]);
-  const link = "/r/11111111-1111-4111-8111-111111111111?tab=writeup&from=1#topic-seeds";
-  expect(await run(["read", link], f.io)).toBe(1);
+  expect(await run(["read", plain], f.io)).toBe(1);
+  expect(f.stderr.splice(0)).toEqual(["recense: the recense server needs an update to read whole items.\n"]);
+  expect(await run(["read", spot], f.io)).toBe(1);
   expect(f.stderr).toEqual(["recense: the recense server needs an update to read links.\n"]);
   expect(f.stdout).toEqual([]);
 });

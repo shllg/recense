@@ -52,7 +52,7 @@ export const ReviewLink = z.union([
 export type ReviewLink = z.infer<typeof ReviewLink>;
 
 /** The origin identifies no transport. Only the exact copied path and spot are used. */
-export function parseReviewUrl(href: string): { reviewId: string; link: ReviewLink } | undefined {
+function reviewUrl(href: string) {
   const match = /^(?:https?:\/\/[^/?#\\\s]+)?(\/r\/[^/?#\\\s]+)(?:[?#].*)?$/i.exec(href);
   if (!match || /[\r\n\t]/.test(href)) return;
   let url: URL;
@@ -64,12 +64,18 @@ export function parseReviewUrl(href: string): { reviewId: string; link: ReviewLi
   if (match[1] !== url.pathname || !url.pathname.startsWith("/r/")) return;
   if (url.pathname.length + url.search.length + url.hash.length > MAX_REVIEW_LINK_HREF_LENGTH) return;
   const reviewId = z.uuid().safeParse(url.pathname.slice(3)).data;
-  const link = decodeReviewLink(url.searchParams, url.hash);
-  if (reviewId && link) return { reviewId, link };
+  if (reviewId) return { reviewId, url };
 }
 
-/** Decode a copied spot link. Each query field occurs exactly once. */
-export function decodeReviewLink(params: URLSearchParams, hash: string) {
+export function parseReviewUrl(href: string): { reviewId: string; link: ReviewLink } | undefined {
+  const parsed = reviewUrl(href);
+  if (!parsed) return;
+  const { reviewId, url } = parsed;
+  const link = decodeReviewLink(url.searchParams, url.hash);
+  if (link) return { reviewId, link };
+}
+
+function decodeSearch(params: URLSearchParams) {
   const search: Record<string, unknown> = Object.create(null);
   for (const [key, value] of params) {
     if (Object.hasOwn(search, key)) return undefined;
@@ -79,5 +85,26 @@ export function decodeReviewLink(params: URLSearchParams, hash: string) {
       search[key] = value;
     }
   }
-  return ReviewLink.safeParse({ search, hash }).data;
+  return search;
+}
+
+/** Decode a copied spot link. Each query field occurs exactly once. */
+export function decodeReviewLink(params: URLSearchParams, hash: string) {
+  return ReviewLink.safeParse({ search: decodeSearch(params), hash }).data;
+}
+
+// Accept the address bar's view state, refusing unknown or invalid fields instead of dropping them.
+const itemSearch = z.strictObject({
+  rev: z.union([z.number(), z.string()]).transform(Number).pipe(ReviewLinkFrom).optional(),
+  tab: z.enum(["writeup", "files", "diff", "docs", "comments"]).optional(),
+  doc: FilePath.optional(),
+  view: z.enum(["reading", "original", "source"]).optional(),
+  thread: z.guid().optional(),
+});
+
+export function parseItemUrl(href: string): { reviewId: string; linkedRevision?: number } | undefined {
+  const parsed = reviewUrl(href);
+  if (!parsed || parsed.url.hash) return;
+  const search = itemSearch.safeParse(decodeSearch(parsed.url.searchParams)).data;
+  if (search) return { reviewId: parsed.reviewId, ...(search.rev !== undefined && { linkedRevision: search.rev }) };
 }

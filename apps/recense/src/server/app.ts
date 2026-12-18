@@ -153,6 +153,7 @@ export const ENDPOINTS = [
   { method: "DELETE", path: "/api/v1/bin", scope: "send" },
   { method: "DELETE", path: "/api/v1/bin/:id", scope: "send" },
   { method: "POST", path: "/api/v1/reviews/:id/read", scope: "links:read" },
+  { method: "POST", path: "/api/v1/reviews/:id/read-item", scope: "links:read" },
 
   { method: "POST", path: "/api/v1/reviews/:id/take", scope: "take" },
   { method: "POST", path: "/api/v1/deliveries/:id/confirm", scope: "take" },

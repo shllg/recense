@@ -287,7 +287,15 @@ function readImageSizes(heads: [string, ArrayBuffer][] = []) {
   return sizes;
 }
 export const executeWork: Executor = async (work) => {
-  if (work.kind === "link-read" || work.kind === "thread-section") return executeLinkWork(work);
+  if (
+    work.kind === "link-read" ||
+    work.kind === "thread-section" ||
+    work.kind === "item-writeup" ||
+    work.kind === "item-doc" ||
+    work.kind === "item-diff" ||
+    work.kind === "item-questions"
+  )
+    return executeLinkWork(work);
   if (work.kind === "diff-hunks")
     return {
       kind: "diff-hunks",

@@ -26,6 +26,16 @@ test("chooses fences outside source runs and keeps highlighted code and diagram 
   );
   expect(blocksToMarkdown([block("", { kind: "chart", source: "{}" })])).toBe("```chart\n{}\n```");
 });
+
+test("a list keeps the complete fence around a 256-backtick run in a spot read", () => {
+  const ticks = "`".repeat(256);
+  const fence = "`".repeat(257);
+  const html = `<ul><li><pre><code class="language-ts">## Threads\n${ticks}</code></pre></li></ul>`;
+  expect(blocksToMarkdown([block(html, { kind: "item" })])).toBe(
+    [`- ${fence}ts`, "  ## Threads", `  ${ticks}`, `  ${fence}`].join("\n"),
+  );
+});
+
 test("numbers nested lists, quotes lines and preserves table cells", () => {
   expect(blocksToMarkdown([block('<ol start="4"><li>Outer<ul><li>inner</li></ul></li><li>next</li></ol>')])).toBe(
     "4. Outer\n   - inner\n5. next",
@@ -68,6 +78,23 @@ test.each([
 
 test("escapes a marker split across inline nodes and keeps a literal marker inside inline code", () => {
   expect(blocksToMarkdown([block("<p><span>10</span>. item <code>a\n# b</code></p>")])).toBe("10\\. item `a # b`");
+});
+
+test("only the outer nonempty deletion contributes strikethrough markers", () => {
+  const html = "<p><del></del><del><del>x</del> <em><del>y</del></em></del> <del><del></del></del>end</p>";
+  expect(blocksToMarkdown([block(html)])).toBe("~~x *y*~~ end");
+});
+
+test.each(["", " ", "  ", "   "])("escapes tilde fences formed by adjacent deletions after %j", (indent) => {
+  const html = `<p><del>first\n${indent}</del><del>second</del></p>`;
+  expect(blocksToMarkdown([block(html)])).toBe(`~~first\n${indent}\\~~~~second~~`);
+});
+
+test("bare inline deletions cannot open a fence and preformatted tildes stay intact", () => {
+  const inline = "<del>first<br></del><del></del><del>second</del>";
+  const html = `<ul><li>${inline}\n<pre><code>~~~\n</code></pre></li></ul>`;
+  expect(blocksToMarkdown([block(html)])).toBe("- ~~first  \n  \\~~~~second~~\n  ```\n  ~~~\n  ```");
+  expect(blocksToMarkdown([block(`<h2>${inline}</h2>`)])).toBe("## ~~first  \n\\~~~~second~~");
 });
 
 test.each([
