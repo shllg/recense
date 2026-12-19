@@ -11,6 +11,7 @@ import {
   QUESTIONS_FEATURE,
   RESOURCES_FEATURE,
   type WriteupInput,
+  writeupIsEmpty,
 } from "@recense/contract";
 import { VERSION } from "../../version.ts";
 import { escapeReference } from "../escape.ts";
@@ -64,8 +65,11 @@ export function publishForDestination(
   if (!features.includes(RESOURCES_FEATURE)) {
     files = files.filter((f) => !(f.role === "asset" && f.parent === undefined && isPdfPath(f.path)));
     const dropped = request.files.length - files.length;
-    if (dropped) warn(`${dropped} ${plural(dropped, "PDF")} left out: the recense server needs an update`.concat("\n"));
-    else files = request.files;
+    if (dropped) {
+      if (!files.length && writeupIsEmpty(request.writeup))
+        throw new CliError(`Update the recense server to ${VERSION} to publish a PDF.`);
+      warn(`${dropped} ${plural(dropped, "PDF")} left out: the recense server needs an update`.concat("\n"));
+    } else files = request.files;
   }
   if (!features.includes(DIFF_IMAGES_FEATURE) && files.some((f) => f.image))
     files = files.map(({ image: _image, ...file }) => file);

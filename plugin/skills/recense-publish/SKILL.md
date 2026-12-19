@@ -1,6 +1,6 @@
 ---
 name: recense-publish
-description: Publish a standalone Markdown or HTML document for the user to read (report, plan, analysis, cheatsheet) with `recense publish <path>` and return its review URL. Use it when you wrote, or are about to write, such a document and it is not a file the task adds to the repository. Also use it when the user asks to publish or share a document with recense, or to read one on a phone or another device. Publish an Ask when you need to ask the user several questions at once. Not for source code, a hunk-review HTML writeup, or anything the user wants kept out of recense. Use recense-review for code review.
+description: Publish a standalone Markdown, HTML or PDF document for the user to read (report, plan, analysis, cheatsheet) with `recense publish <path>` and return its review URL. Use it when you wrote, or are about to write, such a document and it is not a file the task adds to the repository. Also use it when the user asks to publish or share a document with recense, or to read one on a phone or another device. Publish an Ask when you need to ask the user several questions at once. Not for source code, a hunk-review HTML writeup, or anything the user wants kept out of recense. Use recense-review for code review.
 ---
 
 # Publish a document with recense
@@ -14,6 +14,7 @@ Do not try to install recense.
 Use it when you wrote, or are about to write, a standalone document for the user to read.
 Examples: a report, an analysis, a cheatsheet, a plan meant for reading, a writeup of your work.
 Also use it when the user asks to publish or share a document, or to read one on a phone or another device.
+If the user wants to read a PDF, publish the file as is with `recense publish paper.pdf`.
 A document the user asks you to publish may live in the repository.
 Do not publish unasked a file the task adds to the repository, such as docs, specs or tasks.
 Do not use it for source code, for a hunk-review HTML writeup (see "Publish") or for anything the user wants kept out of recense.
@@ -39,7 +40,7 @@ If you wrote it elsewhere, copy it into a doc root as step 1 says.
    Use `--key <name>` when a regenerated document lands at a new path each run.
    Use `--new` to start a separate review.
    A folder bundles its documents and the images and assets they reference.
-   `--main <path>` picks the document that opens first.
+   `--main <path>` picks the text document that opens first.
 5. If publishing fails, keep the file, tell the user where it is and carry on with the main task.
    Publishing never blocks the work.
    If publish says the review is in the bin, tell the user they can restore it under Settings in recense.
@@ -53,7 +54,7 @@ Use a short, plain title; titles starting with `--` are refused.
 
 `recense publish <file>` also takes any UTF-8 text file: config, script, SQL or log.
 It shows these as source with line comments. Add `--source` to show Markdown or HTML as source.
-A folder walk skips secret-looking filenames (not Markdown or HTML), binary, oversized or unreadable
+A folder walk skips secret-looking filenames (not Markdown or HTML), binaries except PDFs, oversized or unreadable
 files, text shown as source holding a private key, and folders named `secret(s)` or `credential(s)` in any case below the folder argument.
 Below a folder argument, doc images and assets in those folders or holding a private key are skipped too; other assets are not checked.
 Explicit file or folder arguments publish as named; never name a credential file or secrets folder.

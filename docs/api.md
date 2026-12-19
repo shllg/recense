@@ -1465,8 +1465,9 @@ whitespace only. A `review` verdict does not count because it is never shown.
 The plain-text area does not make a writeup non-empty. Both fields are stored
 on the revision; revisions predating these fields read as `main: null`, `writeupEmpty: false` and keep opening on Writeup.
 Without an explicit visible `tab` in the URL, the app opens the main page when set; otherwise
-it opens Writeup if it has text, the first doc in manifest order, the Docs list if there are PDF resources, Diff if any file has role
-`diff`, or Writeup when there is nothing. A main doc opens Docs scrolled to that document.
+it opens Writeup if it has text, the first doc in manifest order, the first PDF resource in path
+order if there is no doc, Diff if any file has role `diff`, or Writeup when there is nothing.
+A main doc opens Docs scrolled to that document.
 `FileView = { id, path, oldPath, role, status, topic, order, mediaType, flag, hasOld, hasNew, counts?, viewed?, viewedOn?, notes?, image?, view?: "source" }`.
 
 On a flagged diff file, `hasOld` and `hasNew` indicate which text side is shown, if any.

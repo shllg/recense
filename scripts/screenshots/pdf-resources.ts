@@ -75,5 +75,10 @@ export async function seedPdfReview({ sealed, sealedRoot, env, server }: Paramet
   const published = JSON.parse(out.trim().split("\n").at(-1) ?? "null");
   if (typeof published?.reviewId !== "string" || !published.reviewId)
     throw new Error("Publishing PDF resources did not return a review ID");
+  // This pub shows a PDF published alone.
+  const pubOut = await server.cli(["publish", "specs/field-guide.pdf", "--key", "pdf-pub", "--json"], folder);
+  const pub = JSON.parse(pubOut.trim().split("\n").at(-1) ?? "null");
+  if (typeof pub?.reviewId !== "string" || !pub.reviewId)
+    throw new Error("Publishing the PDF pub did not return a review ID");
   return published.reviewId;
 }

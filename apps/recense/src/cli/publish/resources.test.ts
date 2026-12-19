@@ -35,7 +35,9 @@ async function setup() {
     );
   const shortcut = (paths: string[]) =>
     shortcutManifest({ paths }, f.stateDir, f.configDir, f.source, context, [f.source]);
-  return { ...f, manifest, publish, shortcut, warnings };
+  const publishShortcut = ({ manifest, ...options }: Awaited<ReturnType<typeof shortcut>>) =>
+    publish(manifest, options);
+  return { ...f, manifest, publish, shortcut, publishShortcut, warnings };
 }
 
 test("collects declared PDFs and doc aliases, and negotiates shared blobs with older servers", async () => {
@@ -58,7 +60,7 @@ test("collects declared PDFs and doc aliases, and negotiates shared blobs with o
   expect(current.blobs.size).toBe(2);
   const first = result.request.files[0];
   if (!first) throw new Error("Missing resource");
-  const shared = { ...first, path: "picture.png" };
+  const shared = { ...first, path: "plan.md", role: "doc" as const };
   const old = publishForDestination(
     { ...result.request, files: [...result.request.files, shared] },
     result.blobs,
@@ -66,8 +68,6 @@ test("collects declared PDFs and doc aliases, and negotiates shared blobs with o
     (line) => warnings.push(line),
   );
   expect(warnings).toEqual(["2 PDFs left out: the recense server needs an update\n"]);
-  publishForDestination({ ...result.request, files: [first] }, result.blobs, [], (line) => warnings.push(line));
-  expect(warnings.at(-1)).toBe("1 PDF left out: the recense server needs an update\n");
   expect(old.request.files).toEqual([shared]);
   expect([...old.blobs.keys()]).toEqual([shared.newBlob]);
 });
@@ -212,13 +212,74 @@ test("skips missing links and links leaving the allowed root", async () => {
   expect(result.request.files).toEqual([]);
   expect(f.warnings).toHaveLength(3);
 });
-test("a folder includes PDFs, skips oversized files, and a named PDF stays refused", async () => {
+test("a named PDF and a folder of only PDFs publish parentless assets", async () => {
   const f = await setup();
   await mkdir(join(f.source, "folder"));
   await writeFile(join(f.source, "folder/spec.pdf"), classicPdf());
-  await writeFile(join(f.source, "folder/large.pdf"), "");
+  const named = await f.shortcut(["./folder/spec.pdf"]);
+  expect(named.docArguments.get("spec.pdf")).toBe("./folder/spec.pdf");
+  expect(named.manifest.resources).toEqual([{ path: "spec.pdf", source: join(f.source, "folder/spec.pdf") }]);
+  const { request } = await f.publishShortcut(named);
+  expect(request.files.map((file) => [file.role, file.path, file.parent])).toEqual([["asset", "spec.pdf", undefined]]);
+  await writeFile(join(f.source, "folder/appendix.PDF"), classicPdf({ title: "(Appendix)" }));
+  const folder = await f.shortcut(["folder"]);
+  const result = await f.publishShortcut(folder);
+  expect(result.request.files.map((file) => [file.role, file.path])).toEqual([
+    ["asset", "appendix.PDF"],
+    ["asset", "spec.pdf"],
+  ]);
+  expect(result.request.title).toBe("Appendix");
+});
+
+test("a named PDF is refused when its real file has no PDF suffix", async () => {
+  const f = await setup();
+  await writeFile(join(f.source, "paper"), classicPdf());
+  await symlink("paper", join(f.source, "alias.pdf"));
+  await expect(f.shortcut(["./alias.pdf"])).rejects.toMatchObject({
+    message: "a named PDF must be a .pdf file: ./alias.pdf",
+  });
+  await expect(f.publish({ ...f.manifest, resources: [{ path: "alias.pdf" }] })).rejects.toThrow(
+    "resources.0: alias.pdf: resource source must end in .pdf",
+  );
+});
+
+test("a symlink without a PDF suffix publishes the PDF under its real file name", async () => {
+  const f = await setup();
+  await writeFile(join(f.source, "paper.pdf"), classicPdf());
+  await symlink("paper.pdf", join(f.source, "alias"));
+  const shortcut = await f.shortcut(["./alias"]);
+  expect(shortcut.docArguments.get("paper.pdf")).toBe("./alias");
+  const { request } = await f.publishShortcut(shortcut);
+  expect(request.files).toMatchObject([{ role: "asset", path: "paper.pdf" }]);
+});
+
+test("a PDF with a private-key marker publishes only outside folder arguments", async () => {
+  const f = await setup();
+  const kind = "OPENSSH PRIVATE KEY";
+  const marker = Buffer.from(`-----BEGIN ${kind}-----\n${"A".repeat(64)}\n-----END ${kind}-----\n`);
+  await mkdir(join(f.source, "folder"));
+  await writeFile(join(f.source, "folder/spec.pdf"), Buffer.concat([classicPdf(), marker]));
+  await writeFile(join(f.source, "folder/plan.md"), "# Plan");
+
+  const named = await f.publishShortcut(await f.shortcut(["./folder/spec.pdf"]));
+  expect(named.request.files).toMatchObject([{ role: "asset", path: "spec.pdf" }]);
+
+  const both = await f.shortcut(["./folder/spec.pdf", "folder"]);
+  await expect(f.publishShortcut(both)).rejects.toMatchObject({
+    message: "./folder/spec.pdf: may hold a secret",
+  });
+
+  const walked = await f.publishShortcut(await f.shortcut(["folder"]));
+  expect(walked.request.files).toMatchObject([{ role: "doc", path: "plan.md" }]);
+  expect(f.warnings).toEqual(["recense: skipped spec.pdf: may hold a secret\n"]);
+});
+
+test("a folder skips oversized PDFs while a named PDF reports the argument and limit", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "folder"));
+  await writeFile(join(f.source, "folder/spec.pdf"), classicPdf());
+  await writeFile(join(f.source, "folder/large.pdf"), classicPdf());
   await truncate(join(f.source, "folder/large.pdf"), LIMITS.assetBytes + 1);
-  await expect(f.shortcut(["folder"])).rejects.toThrow("no text docs to publish");
   await writeFile(join(f.source, "folder/plan.md"), "# Plan");
   const { manifest, ...options } = await f.shortcut(["folder"]);
   expect(options.skipped).toContainEqual(
@@ -228,13 +289,40 @@ test("a folder includes PDFs, skips oversized files, and a named PDF stays refus
     ["doc", "plan.md"],
     ["asset", "spec.pdf"],
   ]);
-  await expect(f.shortcut(["folder/spec.pdf"])).rejects.toThrow("named PDF");
+  const named = await f.shortcut(["./folder/large.pdf"]);
+  await expect(f.publishShortcut(named)).rejects.toMatchObject({
+    message: "./folder/large.pdf is 25.0 MiB; a PDF may be at most 25 MiB",
+  });
   await expect(f.publish({ ...f.manifest, resources: [{ path: "folder/large.pdf" }] })).rejects.toThrow(
-    /resources\.0: folder\/large\.pdf.*25 MiB/,
+    /^resources\.0: folder\/large\.pdf is 25\.0 MiB; a PDF may be at most 25 MiB$/,
   );
   await expect(
     f.publish({ ...f.manifest, writeup: { ...f.manifest.writeup, overview: "[PDF](folder/large.pdf)" } }),
   ).rejects.toThrow(/large\.pdf.*25 MiB/);
+});
+
+test("an invalid PDF names its escaped argument, while a manifest keeps the resource label", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "folder"));
+  await writeFile(join(f.source, "folder/bad.pdf"), "Not a PDF");
+  await symlink("folder/bad.pdf", join(f.source, "alias\u202e.pdf"));
+  const named = await f.shortcut(["folder", "./alias\u202e.pdf"]);
+  await expect(f.publishShortcut(named)).rejects.toMatchObject({
+    message: "./alias\\u{202e}.pdf: invalid PDF signature",
+  });
+  await expect(f.publish({ ...f.manifest, resources: [{ path: "folder/bad.pdf" }] })).rejects.toMatchObject({
+    message: "resources.0: folder/bad.pdf: invalid PDF signature",
+  });
+});
+
+test("a named PDF still reports its argument if it changes before upload", async () => {
+  const f = await setup();
+  const file = join(f.source, "paper.pdf");
+  await writeFile(file, classicPdf());
+  const { blobs } = await f.publishShortcut(await f.shortcut(["./paper.pdf"]));
+  await writeFile(file, "Invalid replacement");
+  const [blob] = blobs.values();
+  await expect(blob?.read()).rejects.toMatchObject({ message: "./paper.pdf: invalid PDF signature" });
 });
 
 test.each(["spec-v2.pdf", "other.pdf"])(

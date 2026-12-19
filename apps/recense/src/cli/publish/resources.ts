@@ -32,6 +32,14 @@ interface Candidate {
   roots: string[];
 }
 
+function readFailure(name: string, error: unknown) {
+  if (error instanceof OversizedFile) {
+    const size = error.size === undefined ? "" : ` is ${(error.size / 1048576).toFixed(1)} MiB`;
+    return new CliError(`${name}${size}; a PDF may be at most 25 MiB`);
+  }
+  return new CliError(`${name}: ${error instanceof CliError ? error.message : "PDF could not be read"}`);
+}
+
 function isRelativePdfLink(href: string) {
   if (href.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(href)) return false;
   const path = href.split(/[?#]/, 1)[0] ?? "";
@@ -130,10 +138,16 @@ export function collectResources(
     }
     return true;
   }
-  async function append(files: PublishFile[], add: (bytes: Buffer, read: () => Promise<Buffer>) => string) {
+  async function append(
+    files: PublishFile[],
+    add: (bytes: Buffer, read: () => Promise<Buffer>) => string,
+    onFirst?: (path: string, bytes: Buffer) => Promise<void>,
+  ) {
     const accepted = new Map<string, { actual: string; source: string }>();
+    const skipped = new Map<string, string>();
     for (const { path, source, folders, roots: allowed, label, linkRoot } of candidates.values()) {
-      const shown = escapeReference(path);
+      const argument = label ? options.docArguments?.get(path) : undefined;
+      const shown = escapeReference(argument ?? path);
       const walked = folders.size > 0;
       const bounds = [...folders];
       const check = (actual: string) => {
@@ -186,13 +200,12 @@ export function collectResources(
       try {
         ({ actual, bytes } = await read());
       } catch (error) {
-        if (error instanceof OversizedFile) {
-          const size = error.size === undefined ? "" : ` is ${(error.size / 1048576).toFixed(1)} MiB`;
-          throw new CliError(`${label ? `${label}: ` : ""}${shown}${size}; a PDF may be at most 25 MiB`);
-        }
+        if (argument !== undefined) throw readFailure(shown, error);
+        if (error instanceof OversizedFile || (label && !walked))
+          throw readFailure(label ? `${label}: ${shown}` : shown, error);
         if (!label && accepted.has(path) && (error as NodeJS.ErrnoException).code === "ENOENT") continue;
         const reason = error instanceof CliError ? error.message : "PDF could not be read";
-        if (label && !walked) throw new CliError(`${label}: ${shown}: ${reason}`);
+        if (options.emptyShortcutError) skipped.set(source, reason);
         warn(assetWarning(path, reason));
         continue;
       }
@@ -205,9 +218,18 @@ export function collectResources(
       accepted.set(path, { actual, source });
       if (accepted.size > LIMITS.resourcesPerRevision) throw new CliError("too many resources");
       if (files.length >= LIMITS.filesPerRevision) throw new CliError("too many files in the review");
-      const newBlob = add(bytes, async () => (await read()).bytes);
+      const newBlob = add(bytes, async () => {
+        try {
+          return (await read()).bytes;
+        } catch (error) {
+          if (argument !== undefined) throw readFailure(shown, error);
+          throw error;
+        }
+      });
       files.push({ path, role: "asset", oldPath: null, oldBlob: null, newBlob, flag: null });
+      if (accepted.size === 1) await onFirst?.(path, bytes);
     }
+    if (!accepted.size && options.emptyShortcutError) throw options.emptyShortcutError(skipped);
   }
   return { link, skipBaseLink, append };
 }

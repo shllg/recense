@@ -46,9 +46,9 @@ The CLI runs in repos under review: treat them as hostile.
   publish does. It writes `review.json` (`O_EXCL`, `O_NOFOLLOW`, 0600) in the given folder: no
   symlink, user-owned, no group or other write, outside the worktree and git folders.
 - `recense publish <path>...` builds that manifest from its arguments: each file argument, and the
-  text files found by listing each folder argument. Markdown and HTML render; other text files and
-  docs under `--source` show as source. `--main` only picks one of those docs. Every source still
-  sits in the worktree or a `docRoots` folder.
+  text files and PDFs found by listing each folder argument. Markdown and HTML render; other text
+  files and docs under `--source` show as source; PDFs are resources. `--main` only picks one of
+  those docs. Every source still sits in the worktree or a `docRoots` folder.
 - A source doc is UTF-8 without NUL; a named one that is not is refused, naming the argument. A
   walked file is skipped with a warning when its name looks binary or secret (keys, credentials,
   passwords, tfvars; not Markdown/HTML), too large, unreadable, or, shown as source, not text or
