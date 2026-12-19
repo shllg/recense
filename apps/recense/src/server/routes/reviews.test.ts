@@ -722,6 +722,56 @@ test("a Send on revision 2 clears its changes and revision 3 returns only subseq
   ]);
 });
 
+test("updatedAt follows answer edits and carries across revision views", async () => {
+  const path = "ask.json";
+  const publish = async (ids: string[]) => {
+    const options = ids.map((id) => ({ id, label: id }));
+    const questions = [{ id: "tray", type: "many", prompt: "What goes in the tray?", options }];
+    const newBlob = await f.deps.blobs.put(
+      f.ownerId,
+      Buffer.from(JSON.stringify({ version: 1, questions })),
+      "application/json",
+    );
+    const response = await f.request(
+      "/publish",
+      "POST",
+      {
+        reviewKey: "d".repeat(64),
+        repo: null,
+        branch: null,
+        title: "Tray",
+        head: null,
+        base: null,
+        writeup: { overview: "", tldr: "", decisions: null, topics: {} },
+        topics: [],
+        files: [{ path, role: "questions", newBlob, oldBlob: null, oldPath: null, flag: null }],
+      },
+      "agent",
+    );
+    expect(response.status).toBe(200);
+    return contract.PublishResponse.parse(await response.json()).reviewId;
+  };
+  const reviewId = await publish(["seed", "soil"]);
+  const read = async (seq: number) => {
+    const view = contract.RevisionView.parse(await (await get(`/${reviewId}/revisions/${seq}`)).json());
+    return view.threads[0]?.comments[0];
+  };
+  const target = { kind: "question", questionId: "tray", path };
+  const edit = { revision: 1, body: "Keep both", answer: { choices: ["seed", "soil"] } };
+  const response = await f.request(`/reviews/${reviewId}/threads`, "POST", { target, ...edit });
+  const { commentId } = contract.ThreadCreated.parse(await response.json());
+  expect((await read(1))?.updatedAt).toBe(new Date(f.deps.now()).toISOString());
+  f.advance(1000);
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  expect((await read(1))?.updatedAt).toBe(new Date(f.deps.now()).toISOString());
+  const carriedAt = f.deps.now() + 1000;
+  vi.spyOn(Date, "now").mockReturnValue(carriedAt);
+  await publish(["soil", "water"]);
+  const updatedAt = new Date(carriedAt).toISOString();
+  expect(await read(2)).toMatchObject({ updatedAt, answer: { choices: [{ id: "soil" }], dropped: [{ id: "seed" }] } });
+  expect(await read(1)).toMatchObject({ updatedAt, answer: { choices: [{ id: "soil" }, { id: "seed" }] } });
+});
+
 test("sentOn follows each comment's Send revision despite clock changes and older revision reads", async () => {
   const thread = await f.thread("First");
   const revision2 = await f.revision(2);
@@ -750,6 +800,7 @@ test("sentOn follows each comment's Send revision despite clock changes and olde
     const view = contract.RevisionView.parse(await response.json());
     expect(view.changedBlocks).toEqual([]);
     expect(view.threads[0]?.createdOn).toBe(1);
+    for (const comment of view.threads[0]?.comments ?? []) expect(comment.updatedAt).toEqual(expect.any(String));
     expect(view.threads[0]?.comments.map(({ body, author, sent, sentOn }) => ({ body, author, sent, sentOn }))).toEqual(
       [
         { body: "First", author: "user", sent: true, sentOn: 2 },

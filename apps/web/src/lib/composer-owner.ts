@@ -170,11 +170,22 @@ export function useDraftClaim(keys: string | string[], surface: string) {
     .map((key) => entries.get(key)?.claim)
     .find((claim) => claim?.surface === surface && !claim.id);
 }
-export function useComposerOwner(key: string, surface: string, target: Target, threadId?: string, commentId?: string) {
+export function useComposerOwner(
+  key: string,
+  surface: string,
+  target: Target,
+  threadId?: string,
+  commentId?: string,
+  commentBody?: string,
+) {
   const navigateDiff = useContext(DiffNavigation);
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const focused = useRef<Claim | undefined>(undefined);
+  const liveBody = useRef(commentBody);
+  useLayoutEffect(() => {
+    liveBody.current = commentBody;
+  }, [commentBody]);
   useSyncExternalStore(subscribe, snapshot, snapshot);
   useLayoutEffect(() => {
     const value = entry(key);
@@ -186,10 +197,10 @@ export function useComposerOwner(key: string, surface: string, target: Target, t
     notify();
     return () => {
       value.members.delete(id);
-      if (commentId && !value.members.size && isCleanEdit(key)) {
+      if (commentId && !value.members.size && isCleanEdit(key, liveBody.current)) {
         // A move between surfaces can mount a replacement in this same commit.
         queueMicrotask(() => {
-          if (!entries.get(key)?.members.size && isCleanEdit(key)) clearDraft(key);
+          if (!entries.get(key)?.members.size && isCleanEdit(key, liveBody.current)) clearDraft(key);
         });
       }
       if (value.claim?.id === id) {

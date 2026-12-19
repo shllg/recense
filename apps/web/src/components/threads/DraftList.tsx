@@ -1,19 +1,55 @@
-import type { TopicMeta } from "@recense/contract";
-import { MessageSquare, Pencil, Trash2 } from "lucide-react";
+import type { ThreadView, TopicMeta } from "@recense/contract";
+import { Copy, MessageSquare, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { pendingDraftList, subscribeDraftListRequests, takeDraftListRequest } from "../../lib/draft-list-request.ts";
 import { clearDraft, listDrafts, loadDraft, type SavedDraft, subscribeDrafts } from "../../lib/drafts.ts";
+import { useCopyText } from "../../lib/use-copy-text.ts";
 import { targetLabel } from "../diff/targets.ts";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
+import { cn } from "../ui/utils.ts";
+
+function Discard({ draft }: { draft: SavedDraft }) {
+  return (
+    <Button variant="ghost" size="sm" icon={Trash2} onClick={() => clearDraft(draft.key)}>
+      Discard
+    </Button>
+  );
+}
+
+function UnavailableEdit({ draft, reason }: { draft: SavedDraft; reason: "sent" | "deleted" }) {
+  const body = loadDraft(draft.key);
+  const { text, copy, result, status } = useCopyText(body, "text");
+  return (
+    <>
+      <p className="my-2 whitespace-pre-wrap wrap-anywhere text-fg-2 [font:var(--type-body)]">
+        <span ref={text}>{body}</span>
+      </p>
+      <p className="my-2 text-fg-2 [font:var(--type-ui)]">
+        This comment was {reason}, so this edit can no longer be saved. Copy the text if you need it, then discard it.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" icon={Copy} onClick={copy}>
+          {result === "copied" ? "Copied" : "Copy text"}
+        </Button>
+        <Discard draft={draft} />
+        <span role="status" className={cn("text-fg-3 [font:var(--type-meta)]", result !== "failed" && "sr-only")}>
+          {status}
+        </span>
+      </div>
+    </>
+  );
+}
 
 export function DraftList({
   reviewId,
   topics,
+  threads,
   onResume,
 }: {
   reviewId: string;
   topics?: TopicMeta[];
+  threads?: ThreadView[];
   onResume: (draft: SavedDraft) => void;
 }) {
   const [drafts, setDrafts] = useState(() => listDrafts(reviewId));
@@ -32,12 +68,18 @@ export function DraftList({
     if (takeDraftListRequest(reviewId)) heading?.focus();
   });
   if (!drafts.length) return null;
+  const comments = new Map<string, "sent" | "editable">();
+  if (threads && drafts.some((draft) => draft.commentId)) {
+    for (const thread of threads)
+      for (const comment of thread.comments) comments.set(comment.id, comment.sent ? "sent" : "editable");
+  }
   return (
     <section aria-label="Unsaved comments" className="space-y-3">
       <h2 ref={headingRef} tabIndex={-1} className="em-comment-group outline-none">
         Unsaved comments<span>{drafts.length}</span>
       </h2>
       {drafts.map((draft) => {
+        const state = draft.commentId && threads ? (comments.get(draft.commentId) ?? "deleted") : "editable";
         const { label, icon } = draft.commentId
           ? { label: "Unsaved edit", icon: Pencil }
           : draft.target
@@ -49,19 +91,23 @@ export function DraftList({
               <Icon icon={icon} size={13} />
               <span>{label}</span>
             </div>
-            <p className="my-2 line-clamp-2 whitespace-pre-wrap wrap-anywhere text-fg-2 [font:var(--type-body)]">
-              {loadDraft(draft.key)}
-            </p>
-            <div className="flex gap-2">
-              {(draft.target || draft.commentId) && (
-                <Button variant="ghost" size="sm" onClick={() => onResume(draft)}>
-                  Resume
-                </Button>
-              )}
-              <Button variant="ghost" size="sm" icon={Trash2} onClick={() => clearDraft(draft.key)}>
-                Discard
-              </Button>
-            </div>
+            {state !== "editable" ? (
+              <UnavailableEdit draft={draft} reason={state} />
+            ) : (
+              <>
+                <p className="my-2 line-clamp-2 whitespace-pre-wrap wrap-anywhere text-fg-2 [font:var(--type-body)]">
+                  {loadDraft(draft.key)}
+                </p>
+                <div className="flex gap-2">
+                  {(draft.target || draft.commentId) && (
+                    <Button variant="ghost" size="sm" onClick={() => onResume(draft)}>
+                      Resume
+                    </Button>
+                  )}
+                  <Discard draft={draft} />
+                </div>
+              </>
+            )}
           </article>
         );
       })}

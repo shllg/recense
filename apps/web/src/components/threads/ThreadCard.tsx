@@ -493,13 +493,14 @@ function Comment({
             placement={thread.placement}
             topics={topics}
             commentId={comment.id}
+            commentBody={comment.body}
             answerEdit={question && { target: question, threadId: thread.id, comment, source: "comments" }}
             onCancel={() => {
               clearDraft(key);
               closeEdit();
             }}
             onDismiss={() => {
-              if (isCleanEdit(key) || loadDraft(key) === comment.body) clearDraft(key);
+              if (isCleanEdit(key, comment.body)) clearDraft(key);
               closeEdit();
             }}
             returnFocus={editButton.returnFocus}

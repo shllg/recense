@@ -215,6 +215,14 @@ test("changed blocks retain validated IDs and positive revision sequences", () =
   }
 });
 
+test("comment updatedAt is an optional ISO timestamp", () => {
+  const schema = contract.ThreadView.shape.comments.element.shape.updatedAt;
+  const time = "2026-03-04T05:06:07.123Z";
+  expect(schema.parse(time)).toBe(time);
+  expect(schema.parse(undefined)).toBeUndefined();
+  for (const value of [null, 123, "yesterday", "2026-03-04"]) expect(schema.safeParse(value).success).toBe(false);
+});
+
 test("comment sentOn is a required nullable positive revision sequence", () => {
   const schema = contract.ThreadView.shape.comments.element;
   const comment = {

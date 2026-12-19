@@ -6,16 +6,11 @@ export const carriedAnswerReason = "An answer with set-aside choices needs a cho
 type Comment = ThreadView["comments"][number];
 
 // A revision can show a set-aside choice as a pick, in its own option order.
+// The write time distinguishes an actual change to that split from another view.
 export function answerBaseline(comment: Comment) {
   const choices = [...(comment.answer?.choices ?? []), ...(comment.answer?.dropped ?? [])];
-  return editBaseline(
-    comment.body,
-    choices.map((choice) => choice.id),
-  );
-}
-
-export function editBaseline(body: string, ids: string[]) {
-  return JSON.stringify([body, [...new Set(ids)].sort()]);
+  const ids = new Set(choices.map((choice) => choice.id));
+  return JSON.stringify([comment.body, comment.updatedAt ?? null, [...ids].sort()]);
 }
 
 export function answerText(comment: Comment) {

@@ -148,6 +148,7 @@ export async function pruneDraftChoices(
         isNotNull(comments.answer),
       ),
     );
+  const updatedAt = Date.now();
   for (const { id, answer, questionId } of drafts) {
     const row = questionId && byId.get(questionId);
     if (!row || !answer) continue;
@@ -155,7 +156,7 @@ export async function pruneDraftChoices(
     if (carried !== answer)
       await q
         .update(comments)
-        .set({ answer: carried })
+        .set({ answer: carried, updatedAt })
         .where(and(eq(comments.ownerId, ownerId), eq(comments.id, id)));
   }
 }

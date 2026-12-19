@@ -60,6 +60,7 @@ function WritableComposer({
   topics,
   threadId,
   commentId,
+  commentBody,
   answerNote,
   answerEdit,
   storageKey,
@@ -80,6 +81,7 @@ function WritableComposer({
   topics?: TopicMeta[];
   threadId?: string;
   commentId?: string;
+  commentBody?: string;
   answerNote?: AnswerNote;
   answerEdit?: AnswerEdit;
   storageKey?: string;
@@ -95,7 +97,7 @@ function WritableComposer({
   returnFocus?: (saved: boolean) => HTMLElement | null;
 }) {
   const key = storageKey ?? (commentId ? editDraftKey(reviewId, commentId) : draftKey(reviewId, target, threadId));
-  const owner = useComposerOwner(key, surface, target, threadId, commentId);
+  const owner = useComposerOwner(key, surface, target, threadId, commentId, commentBody);
   const phone = useLayout() === "phone";
   const saved = useRef(false);
   const restored = useRef(false);

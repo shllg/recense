@@ -389,6 +389,8 @@ export const ThreadView = z
           outcome: Outcome.optional(),
           sent: z.boolean(),
           sentOn: z.int().positive().nullable(),
+          // Last write time. Changes on every edit and when a new revision carries an unsent answer.
+          updatedAt: z.iso.datetime().optional(),
         })
         .superRefine(validateAnswerComment),
     ),

@@ -128,12 +128,16 @@ differs from a principle, that rule describes today's code and stays until an is
      **Retry** reloads the feedback without saving again. The summary and the Send bar
      count answers and comments in the same revision. **Send** waits if the count differs
      from the review total. Answer changes wait while **Send** runs.
-   - A clean editor follows the latest saved answer. If the browser sees an answer
-     change while the reader has unsaved text, the reader can check the change and
+   - A clean note editor on the card follows the latest saved answer. In Comments, an edit
+     follows changes to the saved choices while its text matches the saved note.
+     If the note changes elsewhere, Comments keeps the reader's text.
+     When an answer changes under unsaved text, the reader can check the change and
      try again. When two devices save at once, the last save wins.
    - In Comments, **Answer on the card** opens the question. On a review with a writeup,
      the card opens in a sheet. The address never selects a question. **Resume** opens a
      question note on its card and a thread edit or reply in Comments.
+     If the comment was sent or deleted, Unsaved comments shows the full edit with
+     **Copy text** and **Discard** in place of **Resume**.
      Comments offers **Delete** on every unsent answer, including the newest and answers
      to removed questions. Question threads have the same **Resolve** and **Reopen**
      actions as other threads. The card and summary also show each earlier unsent

@@ -493,6 +493,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
       id: comment.id,
       author: comment.author,
       body: comment.body,
+      updatedAt: new Date(comment.updatedAt).toISOString(),
       sent: comment.sendId !== null,
       sentOn: comment.author === "user" ? sentOn : null,
       ...(comment.outcome === null ? {} : { outcome: comment.outcome }),

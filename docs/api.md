@@ -2151,7 +2151,7 @@ blocks, regardless of the requested view. The link hardener never emits `view`.
 
 `ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, questionChanged?: true,
 comments: { id, author: "user" | "agent", body, answer?: AnswerView, html?: string | null, outcome?: Outcome, sent: boolean,
-sentOn: number | null }[] }`.
+sentOn: number | null, updatedAt?: string }[] }`.
 A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
 Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
 keeps its note and moves that choice to `dropped` with its original label. If the remaining selection exceeds
@@ -2190,6 +2190,8 @@ regardless of clock changes. `sent` means the comment has a Send; agent replies 
 `sentOn` is the positive revision sequence named by that comment's Send, derived from the stored
 Send/revision relationship, never from timestamps. It is `null` for unsent comments and agent
 replies, and stays the same when reading another revision.
+`updatedAt` is the comment's last write time as an ISO 8601 UTC timestamp. It changes on every
+edit and when a new revision carries an unsent answer. Reading a different revision leaves it unchanged.
 `changedSince` is an optional positive revision sequence: the newest Send's revision, or 1
 without a Send. It is the exclusive lower bound used by `changedBlocks`.
 `changedBlocks` contains each block once, paired with the newest positive revision sequence in

@@ -1,5 +1,5 @@
 import { Target, type ThreadView } from "@recense/contract";
-import { answerBaseline, draftAnswer, editBaseline } from "./questions.ts";
+import { answerBaseline, draftAnswer } from "./questions.ts";
 
 const prefix = "recense.draft.";
 const instructionPrefix = "recense.instruction.";
@@ -77,10 +77,9 @@ export function listDrafts(reviewId: string): SavedDraft[] {
 
 type Comment = ThreadView["comments"][number];
 // Both Resume and a settled read can discover a remote Send or deletion.
-// Only an untouched copy of the opening body is safe to throw away.
-export function canResumeEdit(key: string, comment?: Comment): comment is Comment {
+export function canResumeEdit(key: string, comment?: Comment): comment is Comment & { sent: false } {
   if (comment && !comment.sent) return true;
-  if (isCleanEdit(key)) clearDraft(key);
+  if (isCleanEdit(key, comment?.body, comment?.sent)) clearDraft(key);
   return false;
 }
 
@@ -95,13 +94,14 @@ export function reconcileDrafts(reviewId: string, threads: ThreadView[]) {
     if (commentId) {
       const comment = comments.get(commentId);
       if (!canResumeEdit(key, comment)) continue;
-      const state = readEdit(key);
-      if (state.pending !== undefined) {
+      const stored = editMetadata(key);
+      if (stored?.startsWith(pendingRead)) {
         // A different note already replaced our write. Require a conflict check.
-        store(baselinePrefix + key, state.pending === comment.body ? answerBaseline(comment) : null);
-      } else if (state.clean) {
+        if (storageMatchesEdit(key))
+          store(baselinePrefix + key, stored === pendingRead + comment.body ? answerBaseline(comment) : null);
+      } else if (isCleanEdit(key, comment.body)) {
         const baseline = answerBaseline(comment);
-        if (state.baseline !== baseline) saveDraft(key, comment.body, baseline);
+        if (stored !== baseline) store(baselinePrefix + key, baseline);
       }
     } else if (target?.kind === "question" && !threadId && !loadDraft(key) && !isDraftSaving(key)) {
       const thread = threads.findLast((t) => t.target.kind === "question" && t.target.questionId === target.questionId);
@@ -121,6 +121,11 @@ export function loadDraft(key: string) {
     try {
       const body = localStorage.getItem(key);
       texts.set(key, body);
+      // Cache both halves of a restored edit together, before another tab can change them.
+      if (body !== null && editKey.test(key)) {
+        const name = baselinePrefix + key;
+        if (!texts.has(name)) texts.set(name, localStorage.getItem(name));
+      }
     } catch {
       /* The in-memory copy remains available without storage. */
     }
@@ -147,42 +152,52 @@ function store(key: string, body: string | null) {
     }
   }
 }
-// Text-only drafts have unknown history. Only a known opening body can prove a draft clean.
-function readEdit(key: string): { baseline?: string; clean?: boolean; pending?: string } {
-  const name = baselinePrefix + key;
-  if (!hasDraft(name)) return {};
-  const value = loadDraft(name);
-  if (value === "") return { clean: true }; // Earlier versions marked untouched answer editors this way.
-  if (value.startsWith(pendingRead)) return { pending: value.slice(pendingRead.length) };
-  try {
-    // Older v1 baselines stored picks and set-aside ids in separate arrays.
-    const saved: unknown = JSON.parse(value);
-    if (!Array.isArray(saved) || (saved.length !== 2 && saved.length !== 3)) return {};
-    const [body, choices, dropped] = saved;
-    if (typeof body !== "string" || !Array.isArray(choices) || (dropped != null && !Array.isArray(dropped))) return {};
-    const ids = [...choices, ...(dropped ?? [])];
-    if (!ids.every((id) => typeof id === "string")) return {};
-    return { baseline: editBaseline(body, ids), clean: loadDraft(key) === body };
-  } catch {
-    // An opaque baseline can never match a saved answer or establish a clean edit.
-    return { baseline: value };
-  }
+function editMetadata(key: string) {
+  loadDraft(key);
+  return texts.get(baselinePrefix + key) ?? undefined;
 }
 export function answerEditBaseline(key: string) {
-  return readEdit(key).baseline;
+  const value = editMetadata(key);
+  return value?.startsWith(pendingRead) ? undefined : value;
 }
-export function isCleanEdit(key: string) {
-  return !isDraftSaving(key) && !!readEdit(key).clean;
+function openingBody(key: string) {
+  const value = answerEditBaseline(key);
+  if (!value) return;
+  try {
+    const saved: unknown = JSON.parse(value);
+    if (!Array.isArray(saved) || saved.length !== 3) return;
+    const [body, updatedAt, ids] = saved;
+    if (
+      typeof body === "string" &&
+      (updatedAt === null || typeof updatedAt === "string") &&
+      Array.isArray(ids) &&
+      ids.every((id) => typeof id === "string")
+    )
+      return body;
+  } catch {
+    // Opaque baselines cannot establish the opening body.
+  }
+}
+// A storage event can still be queued. Never replace the cache or clear newer text.
+function storageMatchesEdit(key: string) {
+  const name = baselinePrefix + key;
+  try {
+    const text = localStorage.getItem(key);
+    const baseline = localStorage.getItem(name);
+    return text === (texts.get(key) ?? null) && baseline === (texts.get(name) ?? null);
+  } catch {
+    return true; // Storage is unavailable. The cache is the only copy.
+  }
+}
+export function isCleanEdit(key: string, body: string | undefined, sent = false) {
+  if (isDraftSaving(key) || !hasDraft(key)) return false;
+  const text = loadDraft(key);
+  const clean = text === body || ((sent || body === undefined) && text === openingBody(key));
+  return clean && storageMatchesEdit(key);
 }
 export function saveDraft(key: string, body: string, baseline?: string) {
   const name = baselinePrefix + key;
-  if (baseline !== undefined) {
-    if (texts.get(name) !== baseline) store(name, baseline);
-  } else if (editKey.test(key) && hasDraft(name) && loadDraft(name) === "") {
-    // A legacy clean marker can arrive from another tab before reconciliation.
-    // Once typed into, the draft has no saved option ids to compare against.
-    store(name, null);
-  }
+  if (baseline !== undefined && texts.get(name) !== baseline) store(name, baseline);
   store(key, body);
   notify();
 }

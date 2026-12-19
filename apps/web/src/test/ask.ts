@@ -112,6 +112,7 @@ export function askFixture() {
       id: method === "PATCH" ? (path.split("/").at(-1) as string) : crypto.randomUUID(),
       author: "user" as const,
       body: payload.body,
+      updatedAt: new Date(writes.length).toISOString(),
       sent: false,
       sentOn: null,
       answer: { choices, ...(removed.length && { dropped: removed }) },

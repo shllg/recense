@@ -279,6 +279,42 @@ test("draft targets use the shared path styling", () => {
   expect(label?.querySelector("svg")).toBeTruthy();
 });
 
+test.each(["loading", "unsent"])("an edit keeps its preview and Resume while the comment is %s", (state) => {
+  const key = editDraftKey(id, id);
+  saveDraft(key, "A draft edit");
+  const unsent = { ...base, comments: base.comments.map((comment) => ({ ...comment, sent: false, sentOn: null })) };
+  const onResume = vi.fn();
+  mount(<DraftList reviewId={id} threads={state === "loading" ? undefined : [unsent]} onResume={onResume} />);
+  expect(screen.getByText("A draft edit").closest(".line-clamp-2")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  expect(onResume).toHaveBeenCalledWith({ key, commentId: id, target: null });
+});
+
+test.each(["sent", "deleted"])("the full edit remains visible when the comment was %s", (reason) => {
+  const body = "First line\nSecond line\nLast line";
+  saveDraft(editDraftKey(id, id), body);
+  mount(
+    <ThreadList
+      reviewId={id}
+      revision={2}
+      threads={reason === "sent" ? [{ ...base, state: "resolved" }] : []}
+      changedBlocks={[]}
+      onResume={() => {}}
+    />,
+  );
+  if (reason === "sent") {
+    fireEvent.click(screen.getByRole("checkbox", { name: "Hide resolved" }));
+    expect(screen.getByText("1 hidden")).toBeTruthy();
+  }
+  const text = screen.getByText(/First line/);
+  expect(text.textContent).toBe(body);
+  expect(text.closest(".line-clamp-2")).toBeNull();
+  expect(screen.getByText(new RegExp(`This comment was ${reason}`))).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  if (reason === "sent") fireEvent.click(screen.getByRole("checkbox", { name: "Hide resolved" }));
+});
+
 test("an unsent thread has no empty footer but retains a resumed reply editor", () => {
   mount(card({ ...base, comments: base.comments.map((comment) => ({ ...comment, sent: false, sentOn: null })) }));
   const element = screen.getByRole("article");
@@ -977,6 +1013,35 @@ test("fix1 dismissal compares an edit with the comment's current body", () => {
   );
   fireEvent.keyDown(input, { key: "Escape" });
   expect(hasDraft(editDraftKey(id, id))).toBe(false);
+});
+test.each([
+  ["Escape", "draft"],
+  ["Escape", "baseline"],
+  ["unmount", "draft"],
+  ["unmount", "baseline"],
+  ["microtask", "draft"],
+  ["microtask", "baseline"],
+])("%s leaves both stored keys intact before a queued %s event", async (when, changed) => {
+  const unsent = { ...base, comments: base.comments.map((comment) => ({ ...comment, sent: false, sentOn: null })) };
+  const view = mount(card(unsent));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const key = editDraftKey(id, id);
+  const name = `recense.answer-baseline.v1.${key}`;
+  const original = loadDraft(key);
+  const baseline = localStorage.getItem(name);
+  if (!baseline) throw new Error("Missing edit baseline");
+  const write = () => {
+    if (changed === "draft") localStorage.setItem(key, "Newer text");
+    else localStorage.setItem(name, "Newer baseline");
+  };
+  if (when !== "microtask") write();
+  if (when === "Escape") fireEvent.keyDown(screen.getByRole("textbox", { name: "Edit comment" }), { key: "Escape" });
+  else view.unmount();
+  if (when === "microtask") write();
+  await act(async () => {});
+  expect(localStorage.getItem(key)).toBe(changed === "draft" ? "Newer text" : original);
+  expect(localStorage.getItem(name)).toBe(changed === "baseline" ? "Newer baseline" : baseline);
+  expect(loadDraft(key)).toBe(original);
 });
 test("Delete requires the dialog's danger action; Cancel and Escape do not delete", async () => {
   mount(card({ ...base, comments: base.comments.map((comment) => ({ ...comment, sent: false, sentOn: null })) }));

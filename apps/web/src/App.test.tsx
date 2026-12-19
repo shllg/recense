@@ -34,7 +34,9 @@ import { openHandoffNotice } from "./lib/handoff-notices.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
 import * as questionsLoader from "./lib/load-questions.ts";
 import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.ts";
+import { answerBaseline } from "./lib/questions.ts";
 import { loadReadingPosition, readingPositionKey } from "./lib/reading-position.ts";
+import { resumeDraft } from "./lib/use-resumed-draft.ts";
 import { validateReviewSearch } from "./router.tsx";
 import { askFixture } from "./test/ask.ts";
 import { Events } from "./test/events.ts";
@@ -4981,15 +4983,23 @@ function questionThread(questionId: string, sent = false): ThreadView {
   };
 }
 
-function openAsk(size: number, tab = "", prepare?: (fixture: ReturnType<typeof askFixture>) => void) {
+function openAsk(
+  size: number,
+  tab = "",
+  prepare?: (fixture: ReturnType<typeof askFixture>) => void,
+  kind: "ask" | "review" = "ask",
+) {
   width = size;
   vi.stubGlobal("innerWidth", size);
   vi.stubGlobal("innerHeight", size === 390 ? 844 : 1000);
   const fixture = askFixture();
   prepare?.(fixture);
   const count = () => fixture.threads.flatMap((t) => t.comments).filter((c) => c.author === "user" && !c.sent).length;
-  review = { ...item, kind: "ask", unsentCount: count() };
-  openingRevision((seq) => ({ ...fixture.view(seq), writeup: { sections: [] } }));
+  review = { ...item, kind, unsentCount: count() };
+  openingRevision((seq) => ({
+    ...fixture.view(seq),
+    ...(kind === "ask" ? { writeup: { sections: [] } } : { writeupEmpty: false }),
+  }));
   const fallback = fetchMock.getMockImplementation();
   fetchMock.mockImplementation(async (path, init) => {
     if (init?.method === "DELETE" || (init?.body && init.method)) {
@@ -5943,7 +5953,7 @@ test.each([
   },
 );
 
-test("a clean Comments edit follows a refresh and blocks Send until closed or saved", async () => {
+test("a clean Comments edit follows a choice change and blocks Send until closed or saved", async () => {
   const { threads, writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   expect(askButton("Send 1 answer").disabled).toBe(true);
@@ -5955,33 +5965,87 @@ test("a clean Comments edit follows a refresh and blocks Send until closed or sa
   fireEvent.change(field, { target: { value: "" } });
   expect(listDrafts(id)).toHaveLength(1);
   expect(askButton("Send 1 answer").disabled).toBe(true);
-  for (const comment of threads[0]?.comments ?? []) comment.body = "After rain";
+  for (const comment of threads[0]?.comments ?? []) {
+    comment.answer = { choices: [{ id: "soil", label: "Soil" }] };
+    comment.updatedAt = "2026-03-01T10:00:00.000Z";
+  }
   await act(refreshAsk);
-  await waitFor(() => expect(field.value).toBe("After rain"));
+  await screen.findByText("Answer: Soil");
+  expect(field.value).toBe("");
   expect(askButton("Send 1 answer").disabled).toBe(true);
   fireEvent.change(field, { target: { value: "Before rain" } });
   fireEvent.click(askButton("Save changes"));
   await screen.findByRole("button", { name: "Edit" });
-  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "Before rain" } }]);
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "Before rain", answer: { choices: ["soil"] } } }]);
 });
 
-test("closing Comments releases untouched answer and plain edits", async () => {
-  const plain = reviewComment();
-  openAsk(1280, "?tab=comments", (fixture) => {
-    onlyManyWithAnswer(fixture);
-    fixture.threads.push(plain);
-  });
-  for (const edit of await screen.findAllByRole("button", { name: "Edit" })) fireEvent.click(edit);
-  for (const comment of plain.comments) comment.body = "Updated elsewhere";
+test("a card save leaves the open Comments note intact through Escape, a tab switch and a refresh", async () => {
+  const { writes } = openAsk(
+    1280,
+    "?tab=comments",
+    (fixture) => {
+      onlyManyWithAnswer(fixture);
+      for (const comment of fixture.threads[0]?.comments ?? []) comment.body = "Original note";
+    },
+    "review",
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(askButton("Answer on the card"));
+  const sheet = within(await screen.findByRole("dialog", { name: "Questions" }));
+  fireEvent.click(await sheet.findByRole("button", { name: "Edit note" }));
+  fireEvent.change(sheet.getByRole("textbox", { name: "Edit note" }), { target: { value: "Card note" } });
+  fireEvent.click(sheet.getByRole("button", { name: "Save note" }));
+  await sheet.findByRole("button", { name: "Edit note" });
+  expect(sheet.getByText("Card note")).toBeTruthy();
+  fireEvent.click(sheet.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const field = await screen.findByDisplayValue("Original note");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.getByText("Original note")).toBeTruthy();
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.click(askButton("Resume"));
+  await screen.findByDisplayValue("Original note");
+  fireEvent.click(screen.getByRole("tab", { name: "Writeup" }));
+  await screen.findByText("Overview");
   await act(refreshAsk);
-  await screen.findByDisplayValue("Updated elsewhere");
-  expect(listDrafts(id)).toHaveLength(2);
-  expect(askButton("Send 1 comment and 1 answer").disabled).toBe(true);
-  fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
-  await screen.findByText("What goes in the tray?");
-  await waitFor(() => expect(askButton("Send 1 comment and 1 answer").disabled).toBe(false));
-  expect(listDrafts(id)).toEqual([]);
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByDisplayValue("Original note");
+  await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByText("This answer changed elsewhere. Check it and try again.");
+  expect(writes.map((w) => w.payload.body)).toEqual(["Card note"]);
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByRole("button", { name: "Edit" });
+  expect(writes.map((w) => w.payload.body)).toEqual(["Card note", "Original note"]);
 });
+
+test.each([false, true])(
+  "closing Comments releases only edits matching the saved body (plain changed %s)",
+  async (changed) => {
+    const plain = reviewComment();
+    const { threads } = openAsk(1280, "?tab=comments", (fixture) => {
+      onlyManyWithAnswer(fixture);
+      fixture.threads.push(plain);
+    });
+    for (const edit of await screen.findAllByRole("button", { name: "Edit" })) fireEvent.click(edit);
+    if (changed) for (const comment of plain.comments) comment.body = "Updated elsewhere";
+    for (const comment of threads[0]?.comments ?? []) comment.answer = { choices: [{ id: "soil", label: "Soil" }] };
+    await act(refreshAsk);
+    await screen.findByText("Answer: Soil");
+    expect(screen.getByDisplayValue("Check again")).toBeTruthy();
+    expect(listDrafts(id)).toHaveLength(2);
+    expect(askButton("Send 1 comment and 1 answer").disabled).toBe(true);
+    fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+    await screen.findByText("What goes in the tray?");
+    await waitFor(() => expect(listDrafts(id)).toHaveLength(changed ? 1 : 0));
+    await waitFor(() => expect(askButton("Send 1 comment and 1 answer").disabled).toBe(changed));
+    if (changed) {
+      fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+      await screen.findByDisplayValue("Check again");
+    }
+  },
+);
 
 test("Comments cannot start typing into an answer while Send freezes it", async () => {
   openAsk(1280, "?tab=comments", onlyManyWithAnswer);
@@ -6004,8 +6068,10 @@ test("Comments cannot start typing into an answer while Send freezes it", async 
 
 test("a leftover clean edit of a sent answer is discarded even with Comments unmounted", async () => {
   const sent = questionThread("start", true);
-  const key = editDraftKey(id, sent.comments[0]?.id ?? "");
-  saveDraft(key, "", "");
+  const comment = sent.comments[0];
+  if (!comment) throw new Error("Missing answer");
+  const key = editDraftKey(id, comment.id);
+  saveDraft(key, comment.body, answerBaseline(comment));
   openAsk(1280, "", (fixture) => {
     onlyManyWithAnswer(fixture);
     fixture.threads.push(sent);
@@ -6016,7 +6082,8 @@ test("a leftover clean edit of a sent answer is discarded even with Comments unm
   expect(listDrafts(id)).toEqual([]);
 });
 
-test.each(["sent", "deleted"])("remote %s comments lose only untouched edits, even on Resume", async (action) => {
+test.each(["sent", "deleted"])("remote %s comments keep typed edits for copying and discarding", async (action) => {
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   const answer = questionThread("start");
   const plain = reviewComment();
   for (const thread of [answer, plain]) {
@@ -6059,7 +6126,11 @@ test.each(["sent", "deleted"])("remote %s comments lose only untouched edits, ev
   for (const kind of ["question", "review"]) {
     const row = drafts.getByText(`Typed ${kind}`).closest("article");
     if (!row) throw new Error("Missing unsaved edit");
-    fireEvent.click(within(row).getByRole("button", { name: "Resume" }));
+    expect(within(row).queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(row.textContent).toContain(`This comment was ${action}, so this edit can no longer be saved.`);
+    fireEvent.click(within(row).getByRole("button", { name: "Copy text" }));
+    await within(row).findByText("Text copied");
+    expect(copy).toHaveBeenLastCalledWith(`Typed ${kind}`);
     expect(drafts.getByText(`Typed ${kind}`)).toBeTruthy();
     expect(askButton("Send 1 answer").disabled).toBe(true);
     fireEvent.click(within(row).getByRole("button", { name: "Discard" }));
@@ -6070,18 +6141,31 @@ test.each(["sent", "deleted"])("remote %s comments lose only untouched edits, ev
 
 test.each(["sent", "deleted"])("Resume removes only a clean draft arriving after a comment was %s", async (action) => {
   const sent = questionThread("start", true);
-  const key = editDraftKey(id, sent.comments[0]?.id ?? "");
+  const comment = sent.comments[0];
+  if (!comment) throw new Error("Missing answer");
+  const key = editDraftKey(id, comment.id);
   openAsk(1280, "?tab=comments", (fixture) => {
     onlyManyWithAnswer(fixture);
     if (action === "sent") fixture.threads.push(sent);
   });
   await screen.findByText("Answer: Seed");
+  const resume = () =>
+    resumeDraft(
+      { key, commentId: comment.id, target: null },
+      {
+        revision: cachedAsk(),
+        search: {},
+        readingTab: "comments",
+        setResumed: vi.fn(),
+        navigateReading: vi.fn(),
+      },
+    );
   act(() => saveDraft(key, "Legacy text"));
-  fireEvent.click(askButton("Resume"));
+  act(resume);
   expect(localStorage.getItem(key)).toBe("Legacy text");
   fireEvent.click(askButton("Discard"));
-  act(() => saveDraft(key, "", ""));
-  fireEvent.click(askButton("Resume"));
+  act(() => saveDraft(key, comment.body, answerBaseline(comment)));
+  act(resume);
   expect(listDrafts(id)).toEqual([]);
   expect(askButton("Send 1 answer").disabled).toBe(false);
 });
@@ -6706,16 +6790,18 @@ test.each([true, false])("Comments saves only active picks with a set-aside opti
   );
 });
 
-test("a Comments edit follows the same answer across revisions that split its choices differently", async () => {
+test.each([false, true])("a different choice split conflicts only after a card write (write %s)", async (write) => {
   newest = 2;
   const { writes } = openAsk(1280, "?rev=1", ({ set, older }) => {
     set.questions = set.questions.filter((q) => q.type === "many");
     older.set(1, structuredClone(set));
-    for (const q of set.questions)
+    for (const q of set.questions) {
+      q.type = "one";
       q.options = [
-        { id: "water", label: "Water" },
         { id: "soil", label: "Soil" },
+        { id: "water", label: "Water" },
       ];
+    }
   });
   fireEvent.click(await screen.findByRole("button", { name: /Seed/ }));
   await waitFor(() => expect(askButton(/Seed/).getAttribute("aria-pressed")).toBe("true"));
@@ -6730,6 +6816,24 @@ test("a Comments edit follows the same answer across revisions that split its ch
   await chooseRevision(2);
   await screen.findByText("Set aside: Seed");
   await screen.findByDisplayValue("Both");
+  if (write) {
+    fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+    await waitFor(() => expect(askButton("Soil").disabled).toBe(false));
+    fireEvent.click(askButton("Soil"));
+    await screen.findByRole("region", { name: "Question summary" });
+    expect(writes.at(-1)?.payload).toMatchObject({ revision: 2, body: "", answer: { choices: ["soil"] } });
+    fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+    await screen.findByDisplayValue("Both");
+    await chooseRevision(1);
+    await waitFor(() => expect(cachedAsk()?.threads[0]?.comments[0]?.answer?.dropped?.[0]?.id).toBe("seed"));
+    await screen.findByText("Set aside: Seed");
+    await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+    fireEvent.click(askButton("Save changes"));
+    await screen.findByText("This answer changed elsewhere. Check it and try again.");
+    expect(screen.getByDisplayValue("Both")).toBeTruthy();
+    expect(writes).toHaveLength(3);
+    return;
+  }
   await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
   fireEvent.click(askButton("Save changes"));
   await screen.findByRole("button", { name: "Edit" });
