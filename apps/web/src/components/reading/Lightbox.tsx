@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Link, MessageSquarePlus, Minus, Plus, X } fr
 import { type RefObject, useCallback, useRef, useState } from "react";
 import { isAtFit, maxScale, type Size } from "../../lib/lightbox-view.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { focusReadingTarget } from "../../lib/reading-focus.ts";
 import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { isToastInteraction } from "../ui/overlay.ts";
@@ -19,11 +20,13 @@ export function Lightbox<T extends LightboxSubject>({
   gallery,
   imageNoun = "screenshot",
   onClose,
+  focusFallback,
   actionsFor,
 }: {
   gallery: { items: T[]; index: number };
   imageNoun?: ImageNoun;
   onClose: () => void;
+  focusFallback?: (item: T) => HTMLElement | null;
   actionsFor?: (item: T) => { comment: () => void; copy?: () => void } | undefined;
 }) {
   const [index, setIndex] = useState(gallery.index);
@@ -66,7 +69,13 @@ export function Lightbox<T extends LightboxSubject>({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             // FocusScope restores asynchronously; a newly mounted composer must keep its focus.
-            if (!commenting.current && opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+            if (commenting.current) return;
+            const target = opener.current;
+            if (target?.isConnected && target !== document.body && !target.closest("[hidden]")) {
+              target.focus({ preventScroll: true });
+              if (document.activeElement === target) return;
+            }
+            focusReadingTarget(focusFallback?.(item));
           }}
           onKeyDown={(event) => {
             if (event.target instanceof HTMLVideoElement) return;
@@ -267,6 +276,21 @@ function LightboxContent({
           </>
         )}
       </div>
+      {count === 1 && item.kind === "recording" && !failed && (
+        // FocusScope sees every native control as the video. Keep its Tab loop edge past the player.
+        // biome-ignore lint/a11y/noStaticElementInteractions: This guard immediately redirects focus inside the dialog.
+        <span
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: Tab must reach the guard after the last native control.
+          tabIndex={0}
+          className="pointer-events-none fixed opacity-0"
+          onFocus={({ currentTarget, relatedTarget }) => {
+            const content = currentTarget.parentElement;
+            const first = content?.querySelector<HTMLButtonElement>("header button");
+            const target = relatedTarget === first ? content?.querySelector("video") : first;
+            target?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       {item.kind !== "diagram" ? (
         <footer className="max-h-[25dvh] shrink-0 overflow-y-auto border-t border-line-1 px-4 py-3 text-center">
           <Primitive.Title dir="auto" className="m-0 whitespace-pre-wrap break-words text-14 font-medium">

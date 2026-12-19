@@ -763,12 +763,43 @@ test.each(["Enter", " "])(
   },
 );
 
+test("Tab traverses a lone recording's native controls and wraps in both directions", () => {
+  mount(clipGroups);
+  fireEvent.click(button("Enlarge recording"));
+  const large = videoIn(dialog());
+  const first = button("Zoom out");
+  expect(fireEvent.keyDown(button("Close"), { key: "Tab" })).toBe(true);
+  act(() => large.focus());
+  expect(fireEvent.keyDown(large, { key: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(large);
+
+  // happy-dom does not tab through native controls. Simulate leaving the last one.
+  const guard = stage().nextElementSibling;
+  if (!(guard instanceof HTMLElement)) throw new Error("Missing focus guard");
+  expect(guard.tabIndex).toBe(0);
+  act(() => guard.focus());
+  expect(document.activeElement).toBe(first);
+  expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(large);
+});
+
+test("a recording in a gallery is followed by Previous and Next in the tab order", () => {
+  mount([{ key: "overview", blocks: [clip, row] }]);
+  fireEvent.click(button("Enlarge recording"));
+  const large = videoIn(dialog());
+  const stops = [...dialog().querySelectorAll<HTMLElement>("*")].filter((element) => element.tabIndex >= 0);
+  expect(stops.slice(-3)).toEqual([large, button("Previous"), button("Next")]);
+});
+
 test.each([false, true])(
-  "StrictMode preserves the inline time and play state on open (playing=%s)",
+  "StrictMode preserves time, playback settings and play state (playing=%s)",
   async (playing) => {
     const { container } = mount(clipGroups, { strict: true });
     const inline = videoIn(container);
     inline.currentTime = 5;
+    inline.muted = true;
+    inline.volume = 0.3;
+    inline.playbackRate = 1.5;
     if (playing) await inline.play();
     fireEvent.click(button("Enlarge recording"));
     expect(inline.paused).toBe(true);
@@ -785,11 +816,20 @@ test.each([false, true])(
       expect(Number.parseFloat(large.style.aspectRatio)).toBe(360 / 640);
       expect(large.currentTime).toBe(5);
       expect(large.paused).toBe(!playing);
+      expect(large.muted).toBe(true);
+      expect(large.volume).toBe(0.3);
+      expect(large.playbackRate).toBe(1.5);
       large.currentTime = 13;
+      large.muted = false;
+      large.volume = 0.7;
+      large.playbackRate = 0.75;
       fireEvent.click(button("Close"));
       expect(large.paused).toBe(true);
       expect(inline.currentTime).toBe(13);
       expect(inline.paused).toBe(true);
+      expect(inline.muted).toBe(false);
+      expect(inline.volume).toBe(0.7);
+      expect(inline.playbackRate).toBe(0.75);
     } finally {
       Reflect.deleteProperty(large, "videoWidth");
       Reflect.deleteProperty(large, "videoHeight");
@@ -829,8 +869,10 @@ test("stepping between recordings hands time back only after metadata, even for 
   fireEvent.loadedMetadata(large);
   await large.play();
   large.currentTime = 12;
+  large.playbackRate = 2;
   fireEvent.click(button("Next recording"));
   expect(first.currentTime).toBe(12);
+  expect(first.playbackRate).toBe(2);
   expect(first.paused).toBe(true);
   expect(large.paused).toBe(true);
   const loading = videoIn(dialog());
@@ -842,24 +884,30 @@ test("stepping between recordings hands time back only after metadata, even for 
   const reopened = videoIn(dialog());
   fireEvent.loadedMetadata(reopened);
   expect(reopened.currentTime).toBe(12);
+  expect(reopened.playbackRate).toBe(2);
   expect(reopened.paused).toBe(true);
 });
 
-test("closing before metadata or after inline removal never overwrites the inline time", () => {
+test("closing before metadata or after inline removal never overwrites the inline time or settings", () => {
   const { container, replace } = mount(clipGroups);
   const inline = videoIn(container);
   inline.currentTime = 7;
+  inline.volume = 0.4;
   fireEvent.click(button("Enlarge recording"));
+  videoIn(dialog()).volume = 0.6;
   fireEvent.click(button("Close"));
   expect(inline.currentTime).toBe(7);
+  expect(inline.volume).toBe(0.4);
   fireEvent.click(button("Enlarge recording"));
   const large = videoIn(dialog());
   fireEvent.loadedMetadata(large);
   large.currentTime = 16;
+  large.volume = 0.8;
   replace([]);
   expect(inline.isConnected).toBe(false);
   fireEvent.click(button("Close"));
   expect(inline.currentTime).toBe(7);
+  expect(inline.volume).toBe(0.4);
 });
 
 test.each([3, 4])("recording error %i hides Enlarge and excludes the item from the gallery", (code) => {
@@ -885,6 +933,58 @@ test.each([3, 4])("recording error %i hides Enlarge and excludes the item from t
   } finally {
     error.mockRestore();
   }
+});
+
+test.each([
+  [3, "Escape"],
+  [4, "Close"],
+] as const)("large player error %i hides Enlarge and %s restores focus to the recording block", async (code, how) => {
+  const { container } = mount([{ key: "overview", blocks: [row, clip] }]);
+  const inline = videoIn(container);
+  const block = inline.closest("[data-block-id]");
+  const enlarge = button("Enlarge recording");
+  act(() => enlarge.focus());
+  fireEvent.click(enlarge);
+  const large = videoIn(dialog());
+  fireEvent.loadedMetadata(large);
+  vi.spyOn(large, "error", "get").mockReturnValue({ code } as MediaError);
+  fireEvent.error(large);
+  expect(within(dialog()).getByRole("status").textContent).toBe("The recording could not play.");
+  if (how === "Escape") fireEvent.keyDown(dialog(), { key: "Escape" });
+  else fireEvent.click(button("Close"));
+  expect(inline.parentElement?.hasAttribute("data-recense-unplayable")).toBe(true);
+  expect(enlarge.parentElement?.hidden).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(block));
+  fireEvent.loadedData(inline);
+  fireEvent.canPlay(inline);
+  expect(inline.parentElement?.hasAttribute("data-recense-unplayable")).toBe(true);
+  expect(screen.queryByRole("button", { name: "Enlarge recording" })).toBeNull();
+  open();
+  expect(within(dialog()).getByText("1 of 2")).toBeTruthy();
+});
+
+test("a network error in the lightbox leaves the inline recording available", () => {
+  const { container } = mount(clipGroups);
+  fireEvent.click(button("Enlarge recording"));
+  const large = videoIn(dialog());
+  vi.spyOn(large, "error", "get").mockReturnValue({ code: 2 } as MediaError);
+  fireEvent.error(large);
+  expect(within(dialog()).getByRole("status").textContent).toBe("The recording could not play.");
+  fireEvent.click(button("Close"));
+  expect(videoIn(container).parentElement?.hasAttribute("data-recense-unplayable")).toBe(false);
+  expect(button("Enlarge recording")).toBeTruthy();
+});
+
+test.each(["disabled", "removed"])("focus finds a reading target when Enlarge is %s", async (reason) => {
+  const { container, replace } = mount(clipGroups);
+  const enlarge = button("Enlarge recording");
+  act(() => enlarge.focus());
+  fireEvent.click(enlarge);
+  if (reason === "removed") replace([]);
+  else enlarge.disabled = true;
+  fireEvent.click(button("Close"));
+  const target = container.querySelector(reason === "removed" ? ".em-reading-column" : "[data-block-id]");
+  await waitFor(() => expect(document.activeElement).toBe(target));
 });
 
 test.each([`${media("d")}?download`, `${media("d")} `, media("D"), "/api/v1/media/short"])(

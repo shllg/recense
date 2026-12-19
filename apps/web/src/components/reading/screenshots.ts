@@ -54,6 +54,24 @@ export function cannotPlayRecording(video: HTMLVideoElement): boolean {
   return code === 3 || code === 4; // MEDIA_ERR_DECODE or MEDIA_ERR_SRC_NOT_SUPPORTED
 }
 
+// Seeking back inline can fire canplay or loadeddata even if the large player failed later in the clip.
+const failedInLightbox = new WeakSet<HTMLVideoElement>();
+
+export function markUnplayable(video: HTMLVideoElement, unplayable: boolean) {
+  const wrapper = video.parentElement;
+  if (!wrapper) return;
+  const failed = unplayable || failedInLightbox.has(video);
+  wrapper.toggleAttribute("data-recense-unplayable", failed);
+  const host = wrapper.querySelector<HTMLElement>(":scope > .recense-media-enlarge");
+  if (host) host.hidden = failed;
+}
+
+export function reportLightboxError(player: HTMLVideoElement, large: HTMLVideoElement) {
+  if (!cannotPlayRecording(large)) return;
+  failedInLightbox.add(player);
+  markUnplayable(player, true);
+}
+
 function recording(element: EventTarget | null, root: HTMLElement): LightboxItem | undefined {
   if (
     !(element instanceof HTMLButtonElement) ||

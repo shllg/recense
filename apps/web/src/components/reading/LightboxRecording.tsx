@@ -1,5 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { LightboxSubject } from "./screenshots.ts";
+import { type LightboxSubject, reportLightboxError } from "./screenshots.ts";
+
+function playbackState({ muted, volume, playbackRate, currentTime }: HTMLVideoElement) {
+  return { muted, volume, playbackRate, currentTime };
+}
 
 export function LightboxRecording({
   item,
@@ -9,21 +13,21 @@ export function LightboxRecording({
   onError: () => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
-  const start = useRef<{ time: number; playing: boolean } | null>(null);
+  const start = useRef<{ state: ReturnType<typeof playbackState>; playing: boolean } | null>(null);
   const [ratio, setRatio] = useState(16 / 10);
   const { player } = item;
   useLayoutEffect(() => {
     const large = video.current;
     if (!large) return;
     // Keyed by gallery index. StrictMode replays this effect after the inline player is already paused.
-    start.current ??= { time: player.currentTime, playing: !player.paused && !player.ended };
-    const { time, playing } = start.current;
+    start.current ??= { state: playbackState(player), playing: !player.paused && !player.ended };
+    const { state, playing } = start.current;
     player.pause();
     let hasMetadata = false;
     const ready = () => {
       hasMetadata = true;
       if (large.videoWidth > 0 && large.videoHeight > 0) setRatio(large.videoWidth / large.videoHeight);
-      large.currentTime = time;
+      Object.assign(large, state);
       if (playing) void large.play().catch(() => {});
     };
     if (large.readyState >= 1) ready();
@@ -31,7 +35,7 @@ export function LightboxRecording({
     return () => {
       large.removeEventListener("loadedmetadata", ready);
       large.pause();
-      if (hasMetadata && player.isConnected) player.currentTime = large.currentTime;
+      if (hasMetadata && player.isConnected) Object.assign(player, playbackState(large));
     };
   }, [player]);
 
@@ -45,7 +49,10 @@ export function LightboxRecording({
       controls
       playsInline
       preload="auto"
-      onError={onError}
+      onError={(event) => {
+        reportLightboxError(player, event.currentTarget);
+        onError();
+      }}
       className="absolute inset-0 m-auto"
       style={{ width: `min(100%, ${100 * ratio}cqh)`, aspectRatio: ratio }}
     />

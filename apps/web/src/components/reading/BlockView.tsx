@@ -6,7 +6,7 @@ import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { MermaidBlock } from "./MermaidBlock.tsx";
-import { cannotPlayRecording } from "./screenshots.ts";
+import { cannotPlayRecording, markUnplayable } from "./screenshots.ts";
 
 /** A comment's server-rendered, sanitized Markdown. Like BlockView, the only other place that sets HTML. */
 export function CommentHtml({ html }: { html: string }) {
@@ -51,13 +51,6 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
       return;
     }
     const hosts = new Map<HTMLElement, HTMLSpanElement>();
-    const markUnplayable = (video: HTMLVideoElement, unplayable: boolean) => {
-      const wrapper = video.parentElement;
-      if (!wrapper) return;
-      wrapper.toggleAttribute("data-recense-unplayable", unplayable);
-      const host = hosts.get(wrapper);
-      if (host) host.hidden = unplayable;
-    };
     const onMediaEvent = (event: Event) => {
       const video = event.target;
       if (video instanceof HTMLVideoElement && video.matches(recording))

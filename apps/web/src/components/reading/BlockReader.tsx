@@ -566,6 +566,7 @@ export function BlockReader({
         <Lightbox
           gallery={gallery}
           onClose={closeGallery}
+          focusFallback={(item) => readingTarget(item.element.closest<HTMLElement>("[data-block-id]"))}
           actionsFor={(item) => {
             const next = screenshotTarget(item);
             if (!next) return;
