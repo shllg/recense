@@ -386,11 +386,21 @@
   .em-prose .recense-media-recording > .recense-media-caption {
     flex: 1 1 0;
     min-width: 0;
+    align-self: center;
   }
   .em-prose .recense-media-recording > .recense-media-enlarge {
     display: flex;
     flex: none;
+    align-self: center;
     user-select: none;
+  }
+  /* A touch target of --touch-min; the negative margin keeps the caption row as tall as with a fine pointer. */
+  @media (any-pointer: coarse) {
+    .em-prose .recense-media-recording > .recense-media-enlarge > button {
+      min-width: var(--touch-min);
+      min-height: var(--touch-min);
+      margin-block: calc((28px - var(--touch-min)) / 2);
+    }
   }
   /* legacy twin: remove with the emend alias */
   .em-prose[data-pair-mode="before"]
