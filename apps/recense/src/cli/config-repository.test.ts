@@ -140,7 +140,7 @@ test.each([
 ])("config %j refuses to use a repository file", async (...args) => {
   const f = await fixture();
   const io = { env: {}, stdout: vi.fn(), stderr: vi.fn() };
-  await expect(configCommand(f.state, f.configDir, args, io, f.repo)).rejects.toThrow(
+  await expect(configCommand(f.state, f.configDir, args, io, f.repo, true)).rejects.toThrow(
     `the recense config file ${f.file} sits inside the repository at ${f.repo}; run recense config outside it`,
   );
   expect(io.stdout).not.toHaveBeenCalled();
@@ -187,7 +187,7 @@ test.each(["folder", "file", "intermediate folder", "intermediate file"])(
       `recense: ignoring ${configured}: it sits inside the repository at ${f.repo}\n`,
     );
     const io = { env: {}, stdout: vi.fn(), stderr: vi.fn() };
-    await expect(configCommand(f.state, configDir, ["add", "docRoots", outside], io, f.repo)).rejects.toThrow(
+    await expect(configCommand(f.state, configDir, ["add", "docRoots", outside], io, f.repo, true)).rejects.toThrow(
       `the recense config file ${configured} sits inside the repository at ${f.repo}; run recense config outside it`,
     );
     expect(await readFile(target, "utf8")).toBe(content);

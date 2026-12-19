@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { docsKey, normalizeRemote, projectKey, projectRemoteKey, reviewKey } from "./key.ts";
+import { remoteToRepoUrl } from "./repo-url.ts";
 
 test("keys distinguish worktrees, branches, instances and concatenation boundaries", () => {
   expect(reviewKey("one", "/tmp/a", "main")).toBe(reviewKey("one", "/tmp/a", "main"));
@@ -52,7 +53,6 @@ test.each([
   "git@host:.git",
   "https://example.com/a/../b",
   "git@example.com:./widgets",
-  "ssh://example.com/a/./b",
   "https://example.com/a/%2e%2e/b",
   " https://example.com/one",
   "git@example.com:acme/wid gets",
@@ -62,4 +62,26 @@ test.each([
   "https://example.com/a\\b",
 ])("unusable project origin %j has no key", (remote) => {
   expect(projectRemoteKey(remote)).toBeUndefined();
+});
+
+test.each([
+  "https://example.com/acme/widgets",
+  "  https://example.com/acme/widgets.git/\n",
+  "https://example.com/acme/./widgets.git",
+  "git@EXAMPLE.com:acme/widgets.git",
+  "example.com:acme/widgets",
+  "ssh://git@example.com:2222/acme/widgets.git",
+  "git://example.com/acme/widgets",
+  "https://example.com:8443/acme/widgets",
+])("every remote with a derived repoUrl has the key of its https form: %j", (remote) => {
+  expect(remoteToRepoUrl(remote)).not.toBeNull();
+  expect(projectRemoteKey(remote)).toBe("example.com/acme/widgets");
+  expect(projectRemoteKey("https://example.com/acme/widgets")).toBe("example.com/acme/widgets");
+});
+
+test("a long run of slashes is trimmed in linear time", () => {
+  const slashes = "/".repeat(200_000);
+  expect(projectRemoteKey(`https://example.com/acme/widgets${slashes}x`)).toBeUndefined();
+  expect(remoteToRepoUrl(`https://example.com/acme/widgets${slashes}x`)).toBeNull();
+  expect(projectRemoteKey(`ssh://example.com/acme/widgets${slashes}`)).toBe("example.com/acme/widgets");
 });

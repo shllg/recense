@@ -663,7 +663,7 @@ async function resolveWithWorker(
     (!worktree || projectSources.every((source) => !inside(worktree, source)));
   const folderKey = outside ? folderProjectKey(projects, projectSources) : undefined;
   const folder = folderKey ? projects[folderKey] : undefined;
-  const tags = mergePublishTags(manifest.tags, (folder ?? repository)?.tags);
+  const tags = mergePublishTags(manifest.tags, [...(repository?.tags ?? []), ...(folder?.tags ?? [])]);
   const project = options.project ?? folder?.name;
   if (project) repo = { key: projectKey(project), name: project };
   const requestRepoUrl =

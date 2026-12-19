@@ -68,6 +68,7 @@ async function fixture() {
       const stdout: string[] = [];
       const stderr: string[] = [];
       const io: Io = {
+        terminal: true,
         env: { RECENSE_HOME: state, XDG_CONFIG_HOME: configHome, HOME: home, USERPROFILE: home },
         stdout: (line) => {
           stdout.push(line);
@@ -82,6 +83,38 @@ async function fixture() {
     },
   };
 }
+
+test.each([
+  ["add", "docRoots", "DOCS"],
+  ["remove", "docRoots", "DOCS"],
+  ["set", "openBrowser", "true"],
+  ["remove", "projects", "example.com/acme/widgets"],
+  ["project", "set", "omitRepoUrl", "true"],
+  ["project", "set", "name", "Plans"],
+  ["project", "remove", "name"],
+  ["project", "add", "tags", "Plan"],
+  ["project", "remove", "tags", "Plan"],
+])("config %j without a terminal is refused and changes nothing", async (...args) => {
+  const f = await fixture();
+  const seed = JSON.stringify({ docRoots: [f.docs], projects: { "example.com/acme/widgets": { tags: ["Plan"] } } });
+  await f.seed(seed);
+  const stdout: string[] = [];
+  const io: Io = { env: { RECENSE_HOME: f.stateDir, HOME: f.home }, stdout: (s) => stdout.push(s), stderr: vi.fn() };
+  const argv = args.map((arg) => (arg === "DOCS" ? f.docs : arg));
+  await expect(configCommand(f.stateDir, f.configDir, argv, io, f.root, false)).rejects.toThrow(
+    "recense config changes need a terminal; run it yourself",
+  );
+  expect(stdout).toEqual([]);
+  expect(await readFile(f.path, "utf8")).toBe(seed);
+});
+
+test("config list and a bare config project need no terminal", async () => {
+  const f = await fixture();
+  const io: Io = { env: { RECENSE_HOME: f.stateDir, HOME: f.home }, stdout: vi.fn(), stderr: vi.fn() };
+  await configCommand(f.stateDir, f.configDir, ["list"], io, f.root, false);
+  await configCommand(f.stateDir, f.configDir, ["project"], io, f.root, false);
+  expect(io.stdout).toHaveBeenCalledTimes(2);
+});
 
 const success = (line: string) => ({ code: 0, stdout: [`${line}\n`], stderr: [] });
 const failure = (message: string) => ({ code: 1, stdout: [], stderr: [`recense: ${message}\n`] });
@@ -608,7 +641,7 @@ test.each(["state", "ancestor"])("config add refuses a dangling %s symlink into 
   const state = kind === "state" ? link : join(link, "share", "state");
   const io: Io = { env: { RECENSE_HOME: state, HOME: f.home }, stdout: vi.fn(), stderr: vi.fn() };
   // The command receives explicit temporary state, without the test-only defaultStateDir symlink guard.
-  await expect(configCommand(state, f.configDir, ["add", "docRoots", f.docs], io, f.root)).rejects.toThrow(
+  await expect(configCommand(state, f.configDir, ["add", "docRoots", f.docs], io, f.root, true)).rejects.toThrow(
     /^docRoots cannot hold or sit inside recense's state folder$/,
   );
   expect(io.stdout).not.toHaveBeenCalled();
@@ -635,7 +668,7 @@ test("config add refuses a relative dangling state link against its real parent 
   const state = join(parent, "sub", "state");
   const io: Io = { env: { RECENSE_HOME: state, HOME: f.home }, stdout: vi.fn(), stderr: vi.fn() };
   const write = vi.spyOn(stateFiles, "writeSecretFile");
-  await expect(configCommand(state, f.configDir, ["add", "docRoots", docs], io, f.root)).rejects.toThrow(
+  await expect(configCommand(state, f.configDir, ["add", "docRoots", docs], io, f.root, true)).rejects.toThrow(
     /^docRoots cannot hold or sit inside recense's state folder$/,
   );
   expect(write).not.toHaveBeenCalled();
@@ -694,6 +727,7 @@ test.each([false, true])("config syncs the destination folder before success (mi
     migration ? ["list"] : ["set", "openBrowser", "true"],
     { env: {}, stdout, stderr: vi.fn() },
     f.root,
+    true,
   );
   expect(sync).toHaveBeenCalledExactlyOnceWith(target);
   expect(sync.mock.invocationCallOrder[0]).toBeLessThan(stdout.mock.invocationCallOrder[0] as number);

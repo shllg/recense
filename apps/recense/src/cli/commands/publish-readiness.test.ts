@@ -85,6 +85,7 @@ const issue = { number: 12, title: "Synthetic issue", state: "open" };
 
 async function projectFixture(inGit = true) {
   const f = await fixture(inGit, [AGENT_TAGS_FEATURE, QUESTIONS_FEATURE, RESOURCES_FEATURE]);
+  f.io.terminal = true;
   if (inGit) await f.git(["config", "remote.origin.url", projectOrigin]);
   await writeFile(join(f.root, "plan.md"), "# Plan");
   await writeFile(join(f.dir, "instance.json"), JSON.stringify({ id: randomUUID() }));
@@ -251,11 +252,57 @@ test.each([false, true])("a path pub takes the deepest folder's name and tags (w
     const args = [source, "--title", "Plan", "--tag", "Review"];
     const request = await f.publish(...args);
     expect(request.repo).toEqual({ key: projectKey("Plans"), name: "Plans" });
-    expect(request.tags).toEqual(["Review", "Draft"]);
+    expect(request.tags).toEqual(inGit ? ["Review", "Repo", "Draft"] : ["Review", "Draft"]);
     expect(request.repoUrl).toBeUndefined();
     const named = await f.publish(...args, "--project", "Override");
     expect(named).toEqual({ ...request, repo: { key: projectKey("Override"), name: "Override" } });
   }
+});
+
+test("a folder entry with tags and no name adds its tags and keeps the repository's name and address", async () => {
+  const f = await projectFixture();
+  const docs = await realpath(await mkdtemp(join(tmpdir(), "recense-project-docs-")));
+  onTestFinished(() => rm(docs, { recursive: true, force: true }));
+  const source = join(docs, "plan.md");
+  await writeFile(source, "# Plan");
+  await mkdir(f.configDir, { recursive: true });
+  await writeFile(
+    join(f.configDir, "config.json"),
+    JSON.stringify({
+      docRoots: [docs],
+      projects: { [projectRemote]: { tags: ["Repo"] }, [docs]: { tags: ["Folder"] } },
+    }),
+  );
+  const request = await f.publish(source, "--title", "Plan");
+  expect(request.tags).toEqual(["Repo", "Folder"]);
+  expect(request.repo?.name).toBe("widgets");
+  expect(request.repoUrl).toBe("https://example.com/acme/widgets");
+});
+
+test("an origin with a dot segment still gets the omit setting, and config project shows it", async () => {
+  const f = await projectFixture();
+  await f.git(["config", "remote.origin.url", "https://example.com/acme/./widgets.git"]);
+  await f.git(["commit", "--allow-empty", "-m", "synthetic base"]);
+  const base = (await f.git(["rev-parse", "HEAD"])).stdout.trim();
+  await mkdir(f.configDir, { recursive: true });
+  await writeFile(
+    join(f.configDir, "config.json"),
+    JSON.stringify({ projects: { [projectRemote]: { omitRepoUrl: true } } }),
+  );
+  expect(await f.project()).toContain('"omitRepoUrl":true');
+  await writeFile(
+    f.path,
+    JSON.stringify({
+      ...manifest(),
+      base,
+      head: "worktree",
+      repoUrl: "https://example.com/acme/other",
+      issueRefs: [issue],
+    }),
+  );
+  const request = await f.publish("--manifest", f.path, "--key", "synthetic");
+  expect(request.repoUrl).toBeUndefined();
+  expect(request.issueRefs).toBeUndefined();
 });
 
 test("real doc, question and accepted PDF sources all count when choosing one folder", async () => {
@@ -290,9 +337,9 @@ test("real doc, question and accepted PDF sources all count when choosing one fo
     expect(request.issueRefs).toBeUndefined();
     return request;
   };
-  expect((await publish()).tags).toEqual(["Nested"]);
+  expect((await publish()).tags).toEqual(["Repo", "Nested"]);
   for (const [source, tags] of [
-    [docs, ["Shared"]],
+    [docs, ["Repo", "Shared"]],
     [f.root, ["Repo"]],
   ] as const) {
     const questions = join(source, "ask.json");

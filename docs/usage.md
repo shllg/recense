@@ -70,22 +70,24 @@ See [api.md](api.md) for the command ids.
 ### Project settings
 
 Save defaults for a repository or a folder in your global config. Check which entry applies
-where you are. Agents run only this read form. Make changes yourself.
+where you are. Agents run only this read form. Make changes yourself: every `recense config`
+command that changes the file needs a terminal.
 
 ```sh
 recense config project
 ```
 
 In a repository, recense matches the `origin` remote. SSH and HTTPS addresses for the same
-host and path share an entry. Path case matters. To keep the repository address out of reviews
-and pubs, run this inside the repository.
+host and path share an entry. Path case matters. To keep the repository's web address out of
+its reviews and pubs, run this inside the repository.
 
 ```sh
 recense config project set omitRepoUrl true
 ```
 
-This overrides even a `repoUrl` in the manifest. The review agent skips issue title lookups.
-Issue numbers stay plain text and recense drops any supplied titles. To allow links again, run
+Publish then sends no `repoUrl`, even when the manifest sets one, and drops any issue titles.
+Issue numbers stay plain text. The review agent skips issue title lookups and adds no pull
+request or issue link of that repository. To allow links again, run
 
 ```sh
 recense config project set omitRepoUrl false

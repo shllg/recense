@@ -66,6 +66,7 @@ async function fixture() {
     const stdout: string[] = [];
     const stderr: string[] = [];
     const io: Io = {
+      terminal: true,
       env: { RECENSE_HOME: state, XDG_CONFIG_HOME: configHome, HOME: home },
       stdout: (line) => {
         stdout.push(line);

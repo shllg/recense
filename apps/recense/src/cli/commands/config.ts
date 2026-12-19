@@ -114,6 +114,7 @@ export async function configCommand(
   args: string[],
   io: Io,
   cwd: string,
+  terminal = process.stdin.isTTY === true && process.stdout.isTTY === true,
 ): Promise<void> {
   const [action = "list", key, value] = args;
   const list = action === "list" && args.length <= 1;
@@ -123,6 +124,10 @@ export async function configCommand(
   const project = action === "project" ? parseProject(args) : undefined;
   // Config's usage errors, like its other errors, exit 1.
   if (!list && !project && (args.length !== 3 || (!folder && !setting && !removeProject))) throw new CliError(usage);
+
+  // Every form that writes the file needs the owner at a terminal; an agent may run only the reads.
+  if (!list && project?.key !== "read" && !terminal)
+    throw new CliError("recense config changes need a terminal; run it yourself");
 
   const options = { cwd, warn: io.stderr, repositoryPolicy: "refuse" as const };
   if (list) {

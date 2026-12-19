@@ -238,7 +238,7 @@ publish keeps the same lines, the one exception to writing them fresh. If the li
 
 A doc's `source` must be inside the repository's worktree or inside a folder the user listed in
 `docRoots` in recense's global configuration.
-When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never run `recense config` or edit recense's configuration yourself.
+When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never change recense's config yourself.
 
 After changes, check the affected behavior and update the manifest's files and writeup. For
 code changes, use `head: "worktree"` unless the changes already belong to the chosen commit.

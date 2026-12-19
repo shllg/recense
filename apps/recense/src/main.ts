@@ -9,6 +9,8 @@ import { VERSION } from "./version.ts";
 
 export interface Io {
   isTTY?: boolean;
+  // Stdin and stdout are both terminals; tests set it, the process fills it otherwise.
+  terminal?: boolean;
   // Shared status-line cancellation from the deadline started at process entry.
   statusLineSignal?: AbortSignal;
   stdout: (s: string) => void;
@@ -130,7 +132,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       }
       if (argv[0] === "config") {
         const { configCommand } = await import("./cli/commands/config.ts");
-        await configCommand(defaultStateDir(io.env), defaultConfigDir(io.env), argv.slice(1), io, process.cwd());
+        await configCommand(
+          defaultStateDir(io.env),
+          defaultConfigDir(io.env),
+          argv.slice(1),
+          io,
+          process.cwd(),
+          io.terminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true),
+        );
         return 0;
       }
       if (argv[0] === "look") {

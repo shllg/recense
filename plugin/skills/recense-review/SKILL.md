@@ -349,12 +349,13 @@ reference), `#123` in the writeup and in comments links to that issue.
 For github.com, and for another host only when gh stores a credential for it (a token in the
 environment does not count), also write `issueRefs` so the reviewer sees each title on hover; for
 any other host leave them out. Run `recense config project` in the repository first. If it fails
-or prints `"omitRepoUrl":true`, set `"repoUrl": null`, omit `issueRefs` and skip all lookups.
+or prints `"omitRepoUrl":true`, set `"repoUrl": null`, omit `issueRefs` and any `links` URL into this
+repository, and skip all lookups.
 Otherwise check the host before any lookup, as `issueRefs` in the manifest
 reference says, so a host other than github.com gets no credential but the one gh stores for it.
 A doc's `source` must be inside the repository's worktree or inside a folder the user listed in
 `docRoots` in recense's global configuration.
-When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never change recense's configuration yourself; `recense config project` only reads it.
+When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never change recense's config yourself.
 Use the private folder from "Establish the review".
 Before taking another hand-off, check saved-file ownership and handle saved results as described in the wait loop below.
 
@@ -380,7 +381,7 @@ a revision to that review.
 
 Relative `source` paths resolve from the repository root or, outside a git repository, from the folder publish runs in.
 Outside a git repository, every doc source must sit in a folder listed in `docRoots`.
-If one does not, ask the user to run `recense config add docRoots <folder>`. Never change recense's configuration yourself; `recense config project` only reads it.
+If one does not, ask the user to run `recense config add docRoots <folder>`. Never change recense's config yourself.
 
 For an invalid manifest, the CLI names the failing fields.
 If it says the manifest is not found, check the path. If it says the manifest is not valid JSON,

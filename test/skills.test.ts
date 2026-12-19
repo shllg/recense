@@ -122,11 +122,9 @@ const fixedWaitRedirect =
 test.each(docSkills)("%s asks the user to configure doc roots and forbids doing it itself", (path) => {
   const text = read(path);
   const rule =
-    path === publishSkill
-      ? "Never change recense's config yourself."
-      : path.includes("recense-review/")
-        ? "Never change recense's configuration yourself; `recense config project` only reads it."
-        : "Never run `recense config` or edit recense's configuration yourself.";
+    path === askReference
+      ? "Never run `recense config` or edit recense's configuration yourself."
+      : "Never change recense's config yourself.";
   expect(text.split(/\r?\n/)).toContain(
     `When publish prints \`source is outside the allowed doc roots\`, stop and ask the user to run \`recense config add docRoots <folder>\` for that folder, or to move the doc into the repository. ${rule}`,
   );
@@ -1175,7 +1173,7 @@ test("the review skill looks up issue titles only on github.com or a host gh sto
   const status = bullet.indexOf(`${prefix} gh auth status --active --hostname '<host>'`);
   const lookup = bullet.indexOf(`${prefix} gh api --hostname '<host>' 'repos/<owner>/<name>/issues/<n>'`);
   expect(bullet.split("gh api")[0]).toContain(
-    'Before any lookup, run `recense config project` in the repository under review. If it prints `"omitRepoUrl":true` or fails, set `"repoUrl": null` and leave `issueRefs` out. Skip all lookups',
+    'Before any lookup, run `recense config project` in the repository under review. If it prints `"omitRepoUrl":true` or fails, set `"repoUrl": null` and leave out `issueRefs` and any `links` URL into this repository. Skip all lookups',
   );
   expect(bullet).toContain("else from the `origin` remote, and lowercase the host as publish does.");
   expect(bullet).toContain(
@@ -1199,7 +1197,7 @@ test("the review skill looks up issue titles only on github.com or a host gh sto
   );
   expect(skill).not.toContain("gh holds a credential");
   expect(skill).toContain(
-    'Run `recense config project` in the repository first. If it fails or prints `"omitRepoUrl":true`, set `"repoUrl": null`, omit `issueRefs` and skip all lookups.',
+    'Run `recense config project` in the repository first. If it fails or prints `"omitRepoUrl":true`, set `"repoUrl": null`, omit `issueRefs` and any `links` URL into this repository, and skip all lookups.',
   );
   expect(skill).toContain("so a host other than github.com gets no credential but the one gh stores for it");
   expect(skill).not.toContain("the one the user gave gh for exactly that host");

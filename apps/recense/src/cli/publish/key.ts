@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { CliError } from "../http.ts";
+import { remoteToRepoUrl, trimTrailingSlashes } from "./repo-url.ts";
 
 function key(parts: string[]) {
   const hash = createHash("sha256");
@@ -17,6 +18,12 @@ export const projectKey = (name: string) => key(["project", name]);
 
 /** Match clones across transports without changing the identity used for review keys. */
 export function projectRemoteKey(remote: string): string | undefined {
+  // A repository that gets a derived repoUrl always gets the key of that address.
+  const web = remoteToRepoUrl(remote);
+  if (web) {
+    const url = URL.parse(web);
+    if (url) return `${url.hostname}${url.pathname}`;
+  }
   if (!remote || /[\s\p{Cc}\p{Cf}\\]/u.test(remote) || /^(?:file:|[a-z]:\/)/i.test(remote)) return;
   let value = remote.split(/[?#]/, 1)[0] ?? "";
   if (!value.includes("://")) {
@@ -28,7 +35,7 @@ export function projectRemoteKey(remote: string): string | undefined {
   // Inspect the original path before URL can resolve dot segments or repair a missing host.
   const match = /^(?:ssh|git|git\+ssh|ssh\+git|https?):\/\/[^/]+\/(.+)$/i.exec(value);
   if (!match?.[1]) return;
-  const path = match[1].replace(/\/+$/, "").replace(/\.git$/, "");
+  const path = trimTrailingSlashes(match[1]).replace(/\.git$/, "");
   const host = URL.parse(value)?.hostname.toLowerCase();
   if (!host) return;
   const key = `${host}/${path}`;
