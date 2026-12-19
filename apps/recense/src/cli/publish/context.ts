@@ -2,9 +2,19 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { DocRootError, rootRules, validateDocRoot } from "../config.ts";
 import { escapeReference } from "../escape.ts";
-import type { GitRunner } from "../git.ts";
+import { GitFailed, type GitRunner } from "../git.ts";
 import { CliError } from "../http.ts";
 import { worktreeRoot } from "./root.ts";
+
+export async function originRemote(root: string, git: GitRunner): Promise<string> {
+  try {
+    // Drop only git's line terminator. Whitespace in the value makes a project key unusable.
+    return (await git(root, ["config", "--get", "remote.origin.url"])).toString().replace(/\n$/, "");
+  } catch (error) {
+    if (error instanceof GitFailed && error.exitCode === 1) return "";
+    throw error;
+  }
+}
 
 /** Find and validate the code root without loading the publish pipeline. */
 export async function codeRoot(cwd: string, stateDir: string, git: GitRunner) {

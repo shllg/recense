@@ -55,7 +55,7 @@ The old file is renamed `config.json.migrated`. When a global file already exist
 is kept under that name without merging, and the CLI prints a warning. A failed rename does not
 fail the command. If the global file cannot be created, the old values apply only for that run.
 
-For `docRoots` and `openBrowser`, publish and bare `recense` ignore a config file whose path or
+For `docRoots`, `openBrowser` and `projects`, publish and bare `recense` ignore a config file whose path or
 links lie inside a repository holding the working directory. They warn; `recense config` refuses
 that global file. An old state config inside such a repository is never read, copied or renamed.
 An old config outside it can still supply values in memory. A dotfiles repository rooted at the
@@ -73,8 +73,10 @@ machine, reads only its own file and database. Settings do not sync between serv
 
 The default `recense` command starts a server if needed and prints a one-time sign-in link; it opens
 the browser only when the global `config.json` sets `"openBrowser": true`. `recense config`
-lists and changes this file's `docRoots` and `openBrowser`; each publish or bare `recense`
-call reads them again, so no server or restart is needed. Outside a terminal it prints no link or
+lists and changes this file's `docRoots`, `openBrowser` and `projects`. The `projects` map holds
+default tags, repository address preferences and folder names by origin remote or real folder path.
+Each publish or bare `recense` call reads them again, so no server or restart is needed.
+Outside a terminal it prints no link or
 pairing code. This keeps links out of agent output; it does not stop a
 process that can open a terminal, read the state folder, or, with `openBrowser` on, choose the
 opener.

@@ -2,17 +2,69 @@ import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readlink, realpath, rename, unlink } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
-import { LIMITS } from "@recense/contract";
+import { LIMITS, PublishTags } from "@recense/contract";
 import { StateFolderWriteError, stateAccessError, syncDirectory } from "../state/files.ts";
 import { readConfigJson } from "../state/read-config.ts";
 import { escapeReference, quoteShellArgument } from "./escape.ts";
 import { CliError, jsonLine } from "./http.ts";
+import { isProjectRemoteKey } from "./publish/key.ts";
 import { inside } from "./publish/read.ts";
 import { pathInRepository, repositoryRoots } from "./runtime-repository.ts";
+
+interface ProjectSettings {
+  omitRepoUrl?: boolean;
+  tags?: string[];
+  name?: string;
+}
+export type Projects = Record<string, ProjectSettings>;
 
 interface Config {
   docRoots: string[];
   openBrowser: boolean;
+  projects?: Projects;
+}
+
+export function projectName(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const name = value.trim();
+  if (
+    !name ||
+    name.length > LIMITS.titleChars ||
+    Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+  )
+    return;
+  return name;
+}
+
+/** Match the deepest single entry covering every real source. Folder settings never grant read access. */
+export function folderProjectKey(projects: Projects, paths: readonly string[]): string | undefined {
+  if (!paths.length) return;
+  let match: string | undefined;
+  for (const key of Object.keys(projects)) {
+    if (isAbsolute(key) && (!match || inside(match, key)) && paths.every((path) => inside(key, path))) match = key;
+  }
+  return match;
+}
+
+/** Normalize known values in place, retaining unrecognized settings for future writes. */
+function normalizeProjects(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  for (const [key, entry] of Object.entries(value)) {
+    if (!isAbsolute(key) && !isProjectRemoteKey(key)) return false;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    if ("omitRepoUrl" in entry && typeof entry.omitRepoUrl !== "boolean") return false;
+    if ("name" in entry) {
+      const name = projectName(entry.name);
+      if (!name) return false;
+      entry.name = name;
+    }
+    if ("tags" in entry) {
+      const tags = PublishTags.safeParse(entry.tags);
+      if (!tags.success) return false;
+      entry.tags = tags.data;
+    }
+  }
+  return true;
 }
 
 export const rootRules = {
@@ -91,15 +143,15 @@ export async function validateDocRoot(
 }
 
 /** Check stored roots in order before publish reads any document. */
-export async function readDocRoots(
+export async function readPublishConfig(
   stateDir: string,
   configDir: string,
   cwd: string,
   warn: (line: string) => void = () => {},
   home = homedir(),
   getAccountHome: () => string = accountHome,
-): Promise<string[]> {
-  const { docRoots } = await readConfig(stateDir, configDir, { cwd, home, warn });
+) {
+  const { docRoots, projects = {} } = await readConfig(stateDir, configDir, { cwd, home, warn });
   const roots: string[] = [];
   for (const entry of docRoots) {
     const refuse = (problem: string) => {
@@ -124,7 +176,11 @@ export async function readDocRoots(
     }
     roots.push(actual);
   }
-  return roots;
+  return { docRoots: roots, projects };
+}
+
+export async function readDocRoots(...args: Parameters<typeof readPublishConfig>): Promise<string[]> {
+  return (await readPublishConfig(...args)).docRoots;
 }
 
 type ConfigDocument = Partial<Config> & Record<string, unknown>;
@@ -141,8 +197,12 @@ export async function readConfig(
   configDir: string,
   options: ConfigReadOptions = { cwd: process.cwd() },
 ): Promise<Config> {
-  const { docRoots, openBrowser } = await readConfigDocument(stateDir, configDir, options);
-  return { docRoots, openBrowser };
+  const { docRoots, openBrowser, projects } = await readConfigDocument(stateDir, configDir, options);
+  if (!projects) return { docRoots, openBrowser };
+  const known = Object.fromEntries(
+    Object.entries(projects).map(([key, { omitRepoUrl, tags, name }]) => [key, { omitRepoUrl, tags, name }]),
+  );
+  return { docRoots, openBrowser, projects: known };
 }
 
 /** Preserve unknown keys and omissions when copying a legacy file. */
@@ -162,11 +222,12 @@ async function readConfigFile(
     throw invalid();
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
-  const { docRoots = [], openBrowser = false } = value as Record<string, unknown>;
+  const { docRoots = [], openBrowser = false, projects } = value as Record<string, unknown>;
   if (
     !Array.isArray(docRoots) ||
     !docRoots.every((root) => typeof root === "string" && isAbsolute(root)) ||
-    typeof openBrowser !== "boolean"
+    typeof openBrowser !== "boolean" ||
+    (projects !== undefined && !normalizeProjects(projects))
   )
     throw invalid();
   return value as ConfigDocument;

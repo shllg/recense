@@ -206,6 +206,7 @@ Remove what you set up, and nothing else:
 - The MCP server: `claude mcp remove recense` and `codex mcp remove recense`, or delete the
   `[mcp_servers.recense]` table from `~/.codex/config.toml` yourself.
 - The `docRoots` folders: `recense config remove docRoots <folder>` for each.
+- Run `recense config remove projects <key>` for each entry under `projects` in `recense config list`.
 
 ## When something goes wrong
 

@@ -229,7 +229,7 @@ headless machine, leave it off.
 The server that `recense` starts keeps running until you stop it. It does not start again at login.
 Step 4 changes that.
 
-You run this step yourself: the sign-in link is yours, and an agent does not run `recense config`.
+Run this step yourself. The sign-in link is yours, and an agent never changes recense's configuration.
 
 ```text prompt
 Rules: never read secrets (tokens, .env files, credential stores) or recense's state folder; never
@@ -407,8 +407,9 @@ Remove what this page set up, in this order. Skip a line for a part you did not 
    - macOS: `~/Library/Application Support/recense`.
    - `RECENSE_HOME` overrides both state locations. It does not move the global config.
      Set `XDG_CONFIG_HOME` too to keep a separate config.
-   - `docRoots` and `openBrowser` live in the global config file, outside the state folder.
+   - `docRoots`, `openBrowser` and `projects` live in the global config file, outside the state folder.
      To clear them, run `recense config remove docRoots <folder>` and `recense config set openBrowser false`.
+     Run `recense config remove projects <key>` for each entry under `projects` in `recense config list`.
 6. The check folder: `rm -r ~/recense-check`.
 
 ## When something goes wrong

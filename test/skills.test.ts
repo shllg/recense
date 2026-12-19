@@ -121,13 +121,17 @@ const fixedWaitRedirect =
 
 test.each(docSkills)("%s asks the user to configure doc roots and forbids doing it itself", (path) => {
   const text = read(path);
-  expect(text).toContain(
-    "When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never run `recense config` or edit recense's configuration yourself.",
+  const rule =
+    path === publishSkill
+      ? "Never change recense's config yourself."
+      : path.includes("recense-review/")
+        ? "Never change recense's configuration yourself; `recense config project` only reads it."
+        : "Never run `recense config` or edit recense's configuration yourself.";
+  expect(text.split(/\r?\n/)).toContain(
+    `When publish prints \`source is outside the allowed doc roots\`, stop and ask the user to run \`recense config add docRoots <folder>\` for that folder, or to move the doc into the repository. ${rule}`,
   );
   if (path.includes("recense-review/")) {
-    expect(text).toContain(
-      "If one does not, ask the user to run `recense config add docRoots <folder>`; never run `recense config` or edit recense's configuration yourself.",
-    );
+    expect(text).toContain(`If one does not, ask the user to run \`recense config add docRoots <folder>\`. ${rule}`);
   }
 });
 
@@ -356,6 +360,9 @@ test("recense-publish stays small, names the document and Ask triggers and links
   expect(text).toContain("(references/asks.md)");
   expect(text).toContain("(../recense-review/references/writing.md#questions)");
   expect(text).toContain("recense publish <path> --title");
+  expect(text.split(/\r?\n/)).toContain(
+    "Outside a repository, add `--project <name>` unless `recense config project` in the doc's folder prints a name.",
+  );
   expect(text).toContain("Never publish");
   expect(text).toContain("Publishing never blocks the work");
   expect(text).toContain("recense-feedback");
@@ -1167,6 +1174,9 @@ test("the review skill looks up issue titles only on github.com or a host gh sto
   const prefix = "env -u GH_HOST -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN";
   const status = bullet.indexOf(`${prefix} gh auth status --active --hostname '<host>'`);
   const lookup = bullet.indexOf(`${prefix} gh api --hostname '<host>' 'repos/<owner>/<name>/issues/<n>'`);
+  expect(bullet.split("gh api")[0]).toContain(
+    'Before any lookup, run `recense config project` in the repository under review. If it prints `"omitRepoUrl":true` or fails, set `"repoUrl": null` and leave `issueRefs` out. Skip all lookups',
+  );
   expect(bullet).toContain("else from the `origin` remote, and lowercase the host as publish does.");
   expect(bullet).toContain(
     "Look titles up only when the lowercased host has only letters, digits, `.` and `-`, owner and name have only letters, digits, `.`, `_` and `-` and are not `.` or `..`, and each number has only digits; otherwise leave `issueRefs` out.",
@@ -1188,6 +1198,9 @@ test("the review skill looks up issue titles only on github.com or a host gh sto
     "for another host only when gh stores a credential for it (a token in the environment does not count)",
   );
   expect(skill).not.toContain("gh holds a credential");
+  expect(skill).toContain(
+    'Run `recense config project` in the repository first. If it fails or prints `"omitRepoUrl":true`, set `"repoUrl": null`, omit `issueRefs` and skip all lookups.',
+  );
   expect(skill).toContain("so a host other than github.com gets no credential but the one gh stores for it");
   expect(skill).not.toContain("the one the user gave gh for exactly that host");
 });

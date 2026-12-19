@@ -49,7 +49,7 @@ If you wrote it elsewhere, copy it into a doc root as step 1 says.
 ## Publish
 
 Run from the document's repository, or name a path under a doc root the user allowed.
-The review shows its repository's name; outside one, add `--project <name>`.
+Outside a repository, add `--project <name>` unless `recense config project` in the doc's folder prints a name.
 Use a short, plain title; titles starting with `--` are refused.
 
 `recense publish <file>` also takes any UTF-8 text file: config, script, SQL or log.
@@ -71,7 +71,7 @@ Publish the document with:
 recense publish <path> --title "<title>"
 ```
 
-When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never run `recense config` or edit recense's configuration yourself.
+When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never change recense's config yourself.
 
 Pass every `recense:` note on stderr to the user.
 Examples: skipped files, documents that could not render, an HTML page's look, a stopped server.

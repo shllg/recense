@@ -56,7 +56,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   recense service install [serve options] | uninstall | status
   recense update                   Update recense and restart its service
   recense skills install [--dir <path>] [--dry-run]
-  recense config [list] | add docRoots <folder> | remove docRoots <folder> | set openBrowser true|false
+  recense config [list] | add docRoots <folder> | remove docRoots <folder> | set openBrowser true|false | remove projects <key>
+  recense config project [set omitRepoUrl true|false | set name <name> | remove name | add tags <name> | remove tags <name>]
   recense theme list | copy <source> <name> | check <name>
   recense --version
 `);

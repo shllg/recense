@@ -8,12 +8,11 @@ import {
   LIMITS,
   PublishManifest,
   PublishResponse,
-  tagNameKey,
 } from "@recense/contract";
 import { htmlLook } from "@recense/core";
 import type { Io } from "../../main.ts";
 import { DIFF_COUNT_BUDGET_MS } from "../../server/publish/counts.ts";
-import { readDocRoots } from "../config.ts";
+import { projectName, readPublishConfig } from "../config.ts";
 import { publishDirect } from "../direct/index.ts";
 import { escapeReference } from "../escape.ts";
 import { apiRequest, CliError, printJson, publishAnswerIncomplete } from "../http.ts";
@@ -26,7 +25,7 @@ import { type PublishOptions, publishContext, publishJson, resolvePublish } from
 import { type ShortcutOptions, shortcutManifest } from "../publish/shortcut.ts";
 import { SHORTCUT_LIMITS } from "../publish/shortcut-walk.ts";
 import { upload } from "../publish/upload.ts";
-import { tagArgument } from "../tag-options.ts";
+import { mergePublishTags, tagArgument } from "../tag-options.ts";
 import { readAttachmentPair, resolveTarget } from "../target.ts";
 
 type PublishArgs = ShortcutOptions & {
@@ -74,13 +73,8 @@ export function parsePublishArgs(args: string[]): PublishArgs {
       if (opts.project !== undefined) throw new CliError("duplicate publish option");
       const value = args[++i];
       if (value === undefined || value.startsWith("--")) throw new CliError(publishUsage);
-      const project = value.trim();
-      if (
-        !project ||
-        project.length > LIMITS.titleChars ||
-        Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
-      )
-        throw new CliError("invalid project name");
+      const project = projectName(value);
+      if (!project) throw new CliError("invalid project name");
       opts.project = project;
       continue;
     }
@@ -192,20 +186,12 @@ export async function publishCommand(
 ): Promise<void> {
   const parsed = parsePublishArgs(args);
   const context = await publishContext(cwd, stateDir);
-  const configRoots = await readDocRoots(stateDir, configDir, cwd, io.stderr);
+  const { docRoots: configRoots, projects } = await readPublishConfig(stateDir, configDir, cwd, io.stderr);
   const shortcut = parsed.manifest
     ? undefined
     : await shortcutManifest(parsed, stateDir, configDir, cwd, context, configRoots);
   const manifest = shortcut?.manifest ?? (await readManifest(parsed.manifest ?? "", cwd, context));
-  if (parsed.tags) {
-    const names = new Map<string, string>();
-    for (const name of [...(manifest.tags ?? []), ...parsed.tags]) {
-      const key = tagNameKey(name);
-      if (!names.has(key)) names.set(key, name);
-    }
-    if (names.size > LIMITS.agentItemTags) throw new CliError(`Use at most ${LIMITS.agentItemTags} distinct tags.`);
-    manifest.tags = [...names.values()];
-  }
+  if (parsed.tags) manifest.tags = mergePublishTags(manifest.tags, parsed.tags);
   // Keep only bounded diagnostics from source bytes already read for upload; print them only after success.
   const htmlLooks = new Map<string, ReturnType<typeof htmlLook>>();
   let pairPromise: ReturnType<typeof readAttachmentPair> | undefined;
@@ -218,6 +204,7 @@ export async function publishCommand(
     review: parsed.review,
     keepRetired: parsed.keepRetired,
     project: parsed.project,
+    projects,
     skipNodeModules: shortcut !== undefined,
     titleFromMain: shortcut?.titleFromMain,
     emptyShortcutError: shortcut?.emptyShortcutError,

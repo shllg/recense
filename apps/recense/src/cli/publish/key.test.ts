@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { docsKey, normalizeRemote, projectKey, reviewKey } from "./key.ts";
+import { docsKey, normalizeRemote, projectKey, projectRemoteKey, reviewKey } from "./key.ts";
 
 test("keys distinguish worktrees, branches, instances and concatenation boundaries", () => {
   expect(reviewKey("one", "/tmp/a", "main")).toBe(reviewKey("one", "/tmp/a", "main"));
@@ -12,4 +12,54 @@ test("keys distinguish worktrees, branches, instances and concatenation boundari
   expect(normalizeRemote("HTTPS://user:password@EXAMPLE.TEST/org/repo.git/")).toBe("https://example.test/org/repo");
   expect(normalizeRemote("git@EXAMPLE.TEST:org/repo.git")).toBe("ssh://example.test/org/repo");
   expect(() => normalizeRemote("https://credential@")).toThrow("invalid origin URL");
+});
+
+test.each([
+  "git@github.com:acme/widgets.git",
+  "github.com:acme/widgets.git",
+  "git@github.com:acme/widgets.git?from=https://example.com/#test",
+  "ssh://git@github.com:22/acme/widgets",
+  "git://github.com/acme/widgets.git",
+  "git+ssh://git@GitHub.com/acme/widgets.git/",
+  "ssh+git://github.com:2222/acme/widgets",
+  "https://github.com/acme/widgets/",
+  "HTTP://user:password@GITHUB.COM:8080/acme/widgets.git///?source=test#branch",
+])("project keys match across transports for %s", (remote) => {
+  expect(projectRemoteKey(remote)).toBe("github.com/acme/widgets");
+});
+
+test("project keys keep path case, nested groups and all but one trailing .git", () => {
+  expect(projectRemoteKey("git@EXAMPLE.COM:Acme/Group/Widgets.git.git")).toBe("example.com/Acme/Group/Widgets.git");
+});
+
+test.each([
+  "",
+  "/tmp/widgets",
+  "./widgets",
+  "../widgets",
+  "acme/widgets",
+  "C:/widgets",
+  "file:/tmp/widgets",
+  "file:///tmp/widgets",
+  "ftp://example.com/widgets",
+  "https:///acme/widgets",
+  "https:/acme/widgets",
+  "ssh://git@/acme/widgets",
+  "ssh://example.com:99999/acme/widgets",
+  "ssh:///widgets",
+  "https://example.com",
+  "ssh://example.com/",
+  "git@host:.git",
+  "https://example.com/a/../b",
+  "git@example.com:./widgets",
+  "ssh://example.com/a/./b",
+  "https://example.com/a/%2e%2e/b",
+  " https://example.com/one",
+  "git@example.com:acme/wid gets",
+  "https://example.com/a\tb",
+  "ssh://example.com/one\n",
+  "https://example.com/a\u007fb",
+  "https://example.com/a\\b",
+])("unusable project origin %j has no key", (remote) => {
+  expect(projectRemoteKey(remote)).toBeUndefined();
 });

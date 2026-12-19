@@ -18,6 +18,7 @@ function endStatusLine() {
 let refusal: string | undefined;
 if (
   statusLine ||
+  (process.argv[2] === "config" && process.argv[3] === "project") ||
   [
     "prepare",
     "publish",

@@ -842,7 +842,7 @@ or migrates that file. `file` is its usable value, or null when absent or invali
 `approvedActiveHours`, `approvedActiveLimit` or `doneDays` value. Each numeric setting has its own `fileError`;
 an unreadable or non-object file sets every `fileError`. An invalid file does not prevent the
 default or override from working.
-A missing file or absent key is not an error. `docRoots` and `openBrowser` are not settings in this API.
+A missing file or absent key is not an error. `docRoots`, `openBrowser` and `projects` are not settings in this API.
 
 `ShortcutKey` is a normalized string: one lowercase ASCII letter, one ASCII digit, one printable
 ASCII punctuation character (0x21–0x7E excluding letters and digits), `shift+`, `mod+` or
@@ -2716,8 +2716,8 @@ and sign-out; loopback HTTP on the same server receives cookies without `Secure`
 `PublishRequest = { reviewId?, keepRetired?: true, reviewKey, repo: { key, name } | null, branch: string | null,
 title, base: commit | null, head: commit | "worktree" | null, main?, topics, writeup, links?, repoUrl?, issueRefs?,
 intentReview?, tags?, files }`.
-The CLI sends `repo` for pubs too: the repository holding the working directory, or the
-`--project` name. A publish with a non-null `repo` sets the review's project to `repo.name`;
+For pubs the CLI takes `repo` from `--project`, a configured folder name or the repository
+holding the working directory, in that order. A publish with a non-null `repo` sets the review's project to `repo.name`;
 a null `repo` keeps its current project. The repository row is linked once when the review
 is created, and a publish never renames a repository row.
 `main` follows the manifest's type and doc-membership validation below; the CLI carries it unchanged.
@@ -2828,7 +2828,8 @@ this section.
 
 Manifest `tags` needs recense 0.29.0 or later. An older CLI silently ignores the field.
 The manifest and publish request both accept an optional list of up to eight distinct tag names.
-The CLI combines manifest tags with repeatable `--tag NAME` flags, keeping the first spelling.
+The CLI combines manifest tags, repeatable `--tag NAME` flags and project defaults in that order,
+keeping the first spelling.
 Publishing adds agent contributions in the revision transaction. A refusal rolls back the revision
 and tag changes together. Omitting tags preserves existing assignments.
 
@@ -3253,12 +3254,14 @@ are never counted in `writeupEmpty`, and so a docs-only publish with links stays
 
 `repoUrl?` is exactly `https://host/owner/name`: a lowercase ASCII host with an optional port, and two
 path segments of `A-Za-z0-9._-` (not `.` or `..`), with no userinfo, query or fragment. The CLI derives
-it for code reviews and pubs published from inside a repository, except pubs named with `--project`;
-pubs outside any repository get none. It uses `remote.origin.url` (SSH, scp-style and `git://` remotes
+it for code reviews and pubs published from inside a repository, except pubs named with `--project`
+or a configured folder name. Pubs outside any repository get none. It uses `remote.origin.url` (SSH, scp-style and `git://` remotes
 become https, a trailing `.git` goes away; a path, a `file:` URL, `http:`, a remote with credentials,
 or a remote host without a dot, such as an ssh alias, gives none). A manifest's own `repoUrl` wins
 when it is valid; an invalid string in a manifest is dropped and the derived one is used, but one in a `PublishRequest` is refused. A manifest
-may set `"repoUrl": null` to opt out: the CLI then sends no `repoUrl` and no `#123` links render. With a
+may set `"repoUrl": null` to opt out. When the repository's entry in the global config sets
+`"omitRepoUrl": true`, the CLI sends neither `repoUrl` nor `issueRefs`, whatever the manifest says.
+In both cases `#123` stays plain text. With a
 `repoUrl`, the server turns `#123` in rendered writeup and Markdown doc text into a link
 to `<repoUrl>/issues/123`, never inside code, a fence, a diagram or an existing link. A number is 1
 through 7 digits and must follow a non-word character. In HTML docs, the bridge links `#123` text
