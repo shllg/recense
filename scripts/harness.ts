@@ -24,6 +24,7 @@ export const harnessFiles = [
   "scripts/harness.test.ts",
   "scripts/install-local.test.ts",
   "scripts/isolated-env.test.ts",
+  "scripts/media-seek.test.ts",
   "scripts/perf.test.ts",
   "scripts/polling-waits.test.ts",
   "scripts/release.test.ts",
