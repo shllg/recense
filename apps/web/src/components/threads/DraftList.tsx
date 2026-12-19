@@ -9,9 +9,9 @@ import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { cn } from "../ui/utils.ts";
 
-function Discard({ draft }: { draft: SavedDraft }) {
+function Discard({ draft, className }: { draft: SavedDraft; className?: string }) {
   return (
-    <Button variant="ghost" size="sm" icon={Trash2} onClick={() => clearDraft(draft.key)}>
+    <Button variant="ghost" size="sm" icon={Trash2} className={className} onClick={() => clearDraft(draft.key)}>
       Discard
     </Button>
   );
@@ -29,10 +29,10 @@ function UnavailableEdit({ draft, reason }: { draft: SavedDraft; reason: "sent" 
         This comment was {reason}, so this edit can no longer be saved. Copy the text if you need it, then discard it.
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" icon={Copy} onClick={copy}>
+        <Button size="sm" icon={Copy} className="any-pointer-coarse:min-h-(--touch-min)" onClick={copy}>
           {result === "copied" ? "Copied" : "Copy text"}
         </Button>
-        <Discard draft={draft} />
+        <Discard draft={draft} className="any-pointer-coarse:min-h-(--touch-min)" />
         <span role="status" className={cn("text-fg-3 [font:var(--type-meta)]", result !== "failed" && "sr-only")}>
           {status}
         </span>
