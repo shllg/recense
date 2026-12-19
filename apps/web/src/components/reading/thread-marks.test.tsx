@@ -37,7 +37,7 @@ const diffPair: RenderedBlock = {
 function mountPairStyles() {
   // Load the production hide rules directly without needing the app stylesheet bundle.
   const css = readFileSync(resolve(import.meta.dirname, "../../styles/prose.css"), "utf8");
-  const modes = css.match(/\.em-prose\[data-pair-mode="before"\][^{]+\{[^}]+\}/)?.[0];
+  const modes = css.slice(css.indexOf('.em-prose[data-pair-mode="before"]'), css.indexOf(".em-prose > :first-child"));
   if (!modes) throw new Error("Missing screenshot mode styles");
   render(<style>{modes}</style>);
 }
@@ -502,6 +502,68 @@ test("a thread jump to the After caption switches a Before-only pair to Side by 
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${after.id}`);
   expect(prose.getAttribute("data-pair-mode")).toBe("side");
   expect(screen.getByRole("button", { name: "Side by side" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+function pairViewport(name: string) {
+  const image = (hash: string, label: string) =>
+    `<span class="recense-media"><img src="/api/v1/media/${hash.repeat(64)}" alt="${label}"><span class="recense-media-caption">${label}</span></span>`;
+  return `<span class="recense-media-view" data-recense-view="${name}">${image("a", `Before, ${name}`)} ${image("b", `After, ${name}`)}</span>`;
+}
+const viewportPair: RenderedBlock = {
+  ...block,
+  text: "Before, Desktop After, Desktop Before, phone After, phone",
+  html: `<p class="recense-media-row recense-media-pair recense-media-views">${pairViewport("Desktop")} ${pairViewport("phone")}</p>`,
+};
+const phoneTarget: WriteupSpanTarget = {
+  kind: "writeup-span",
+  blockId: viewportPair.id,
+  quote: "After, phone",
+  prefix: "Before, phone ",
+  suffix: "",
+};
+const phoneThread: ThreadView = { ...thread, target: phoneTarget, placement: placeSpan([viewportPair], phoneTarget) };
+
+test.each([
+  { supported: true, viewport: "phone" },
+  { supported: false, viewport: "Desktop" },
+])('a jump to "After, phone" shows $viewport side by side before scrolling', ({ supported, viewport }) => {
+  if (!supported) vi.stubGlobal("Highlight", undefined);
+  mountPairStyles();
+  const view = mount([phoneThread], [{ key: "overview", blocks: [viewportPair] }]);
+  const caption = screen.getByText("After, phone");
+  const media = caption.closest<HTMLElement>(".recense-media");
+  const phoneView = caption.closest<HTMLElement>(".recense-media-view");
+  const prose = caption.closest<HTMLElement>("[data-block-id]");
+  if (!media || !phoneView || !prose) throw new Error("Missing phone caption");
+  const state = () => ({
+    viewport: prose.querySelector("[data-recense-active]")?.getAttribute("data-recense-view"),
+    mode: prose.dataset.pairMode,
+    visible: [phoneView, media, caption].every((element) => mediaDisplay(element) !== "none"),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Before" }));
+  expect(state()).toEqual({ viewport: "Desktop", mode: "before", visible: false });
+  const atScroll: ReturnType<typeof state>[] = [];
+  vi.spyOn(prose, "scrollIntoView").mockImplementation(() => {
+    atScroll.push(state());
+  });
+  view.update([phoneThread], phoneThread.id);
+  expect(atScroll).toEqual([{ viewport, mode: "side", visible: supported }]);
+  expect(screen.getByRole("button", { name: viewport, pressed: true })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Side by side", pressed: true })).toBeTruthy();
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${phoneThread.id}`);
+});
+
+test("viewport and mode changes remeasure a caption marker without a resize", async () => {
+  const measure = vi.mocked(Range.prototype.getClientRects);
+  measure.mockReturnValue([] as unknown as DOMRectList);
+  mount([phoneThread], [{ key: "overview", blocks: [viewportPair] }]);
+  expect(screen.queryByRole("button", { name: "1 comment" })).toBeNull();
+  measure.mockReturnValue([rect()] as unknown as DOMRectList);
+  fireEvent.click(screen.getByRole("button", { name: "phone" }));
+  await screen.findByRole("button", { name: "1 comment" });
+  measure.mockReturnValue([] as unknown as DOMRectList);
+  fireEvent.click(screen.getByRole("button", { name: "Before" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "1 comment" })).toBeNull());
 });
 
 for (const support of ["with highlights", "without Highlight", "without Intl.Segmenter"]) {

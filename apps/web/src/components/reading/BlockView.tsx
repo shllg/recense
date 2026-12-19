@@ -281,9 +281,12 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
       const target = event.target;
       if (!(target instanceof Element)) return;
       const { pairs, key, mode } = comparison;
+      const targetView = pairs.groups.flat().find(({ element }) => element === target);
       let next: Comparison;
       if (target === prose) {
         next = selectView(pairs, key, "side");
+      } else if (targetView) {
+        next = selectView(pairs, targetView.key, "side");
       } else {
         const media = target.closest(":is(.recense-media, .emend-media)");
         if (!media) return;
@@ -310,7 +313,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
           label="Viewport"
           buttons={[...comparison.pairs.names]}
           selected={comparison.key}
-          onSelect={(key) => setComparison(selectView(comparison.pairs, key, comparison.mode))}
+          onSelect={(key) => setComparison((current) => current && selectView(current.pairs, key, current.mode))}
         />
       )}
       {comparison && (
@@ -321,7 +324,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
             ([value]) => (value !== "diff" || comparison.diff) && (value !== "wipe" || comparison.wipe),
           )}
           selected={comparison.mode}
-          onSelect={(mode) => setComparison({ ...comparison, mode })}
+          onSelect={(mode) => setComparison((current) => current && { ...current, mode })}
         />
       )}
       <div

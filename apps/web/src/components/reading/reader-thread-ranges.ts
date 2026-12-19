@@ -159,8 +159,11 @@ export function visibleReadingArea(root: HTMLElement) {
 }
 
 export function revealThread(entry: ReaderThread, root: HTMLElement) {
-  // A range has no scrollIntoView. Reveal its block first, then adjust the scroller to the actual line.
-  revealReadingTarget(entry.element);
+  // Target the viewport so a comment opens Side by side without selecting an individual image.
+  const start = entry.start >= 0 ? entry.range?.startContainer : undefined;
+  const passage = start instanceof HTMLElement ? start : start?.parentElement;
+  const view = passage?.closest<HTMLElement>(".recense-media-view");
+  revealReadingTarget(view && entry.element.contains(view) ? view : entry.element);
   entry.element.scrollIntoView({ block: "nearest" });
   const rect = passageRect(entry);
   const area = visibleReadingArea(root);
