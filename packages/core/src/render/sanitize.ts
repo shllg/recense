@@ -11,6 +11,7 @@ import {
   renderData,
   visitElements,
 } from "./blocks.ts";
+import { mediaLabel } from "./media-view.ts";
 
 const prefix = "user-content-";
 const forbiddenTags = [
@@ -268,23 +269,7 @@ function containsVideo(node: HtmlNode): boolean {
   return node.type === "element" && (node.tagName === "video" || node.children.some(containsVideo));
 }
 
-/** Recognize ordered screenshot pairs without changing any text used by anchors. */
-function wrapMediaPair(paragraph: HtmlElement): boolean {
-  const indices = paragraph.children.flatMap((child, index) => (isMediaSpan(child) ? [index] : []));
-  const last = indices.at(-1);
-  if ((indices.length !== 2 && indices.length !== 3) || last === undefined) return false;
-  const patterns = [/^before\b/i, /^after\b/i, /^diff\b/i];
-  for (const [position, index] of indices.entries()) {
-    const wrapper = paragraph.children[index];
-    const image = wrapper?.type === "element" ? wrapper.children[0] : undefined;
-    if (
-      image?.type !== "element" ||
-      image.tagName !== "img" ||
-      !patterns[position]?.test(String(image.properties.alt ?? "").trim())
-    )
-      return false;
-    if (!paragraph.children.slice((indices[position - 1] ?? -1) + 1, index).every(isWhitespace)) return false;
-  }
+function wrapEffect(paragraph: HtmlElement, last: number): boolean {
   const tail = paragraph.children.slice(last + 1);
   if (tail.every(isWhitespace)) return true;
   if (tail.some(containsVideo)) return false;
@@ -313,6 +298,81 @@ function wrapMediaPair(paragraph: HtmlElement): boolean {
   return false;
 }
 
+const MAX_VIEWS = 6;
+type Shot = NonNullable<ReturnType<typeof mediaLabel>> & { index: number; span: HtmlElement; image: HtmlElement };
+
+function shotAt(paragraph: HtmlElement, index: number): Shot | undefined {
+  const span = paragraph.children[index];
+  if (span?.type !== "element") return;
+  const image = span.children[0];
+  if (image?.type !== "element" || image.tagName !== "img") return;
+  const label = mediaLabel(String(image.properties.alt ?? ""));
+  if (label) return { ...label, index, span, image };
+}
+
+function canWipe(before: Shot, after: Shot) {
+  const a = before.image.properties;
+  const b = after.image.properties;
+  return (
+    before.span.properties.className?.includes("recense-media-sized") &&
+    after.span.properties.className?.includes("recense-media-sized") &&
+    a.width === b.width &&
+    a.height === b.height
+  );
+}
+
+/** Validate the whole paragraph before marking any Diff or moving any children. */
+function wrapMediaPair(paragraph: HtmlElement, indices: number[]): string[] | undefined {
+  const last = indices.at(-1);
+  if (last === undefined || indices.length < 2 || indices.length > MAX_VIEWS * 3) return;
+  const shots: Shot[] = [];
+  let start = 0;
+  for (const index of indices) {
+    const shot = shotAt(paragraph, index);
+    if (!shot || !paragraph.children.slice(start, index).every(isWhitespace)) return;
+    shots.push(shot);
+    start = index + 1;
+  }
+
+  const multiple = shots.length > 3;
+  const views = [];
+  const keys = new Set<string>();
+  for (let i = 0; i < shots.length; ) {
+    const before = shots[i++];
+    const after = shots[i++];
+    if (before?.kind !== "before" || after?.kind !== "after") return;
+    const diff = shots[i]?.kind === "diff" ? shots[i++] : undefined;
+    if (multiple) {
+      const key = before.key;
+      if (!key || keys.has(key) || key !== after.key || (diff && key !== diff.key) || keys.size === MAX_VIEWS) return;
+      keys.add(key);
+    }
+    views.push({ before, after, diff });
+  }
+  if (!wrapEffect(paragraph, last)) return;
+
+  // Work backwards so the indices of earlier spans and the whitespace between views stay intact.
+  for (const { before, after, diff } of views.reverse()) {
+    const classes = [];
+    if (diff) {
+      const existing = diff.span.properties.className;
+      diff.span.properties.className = [...(Array.isArray(existing) ? existing : []), "recense-media-diff"];
+      classes.push(multiple ? "recense-media-view-diff" : "recense-media-pair-diff");
+    }
+    if (canWipe(before, after)) classes.push("recense-media-wipe");
+    if (!multiple) return ["recense-media-pair", ...classes];
+    const count = (diff ?? after).index - before.index + 1;
+    const children = paragraph.children.slice(before.index, before.index + count);
+    paragraph.children.splice(before.index, count, {
+      type: "element",
+      tagName: "span",
+      properties: { className: ["recense-media-view", ...classes], dataRecenseView: before.name },
+      children,
+    });
+  }
+  return ["recense-media-pair", "recense-media-views"];
+}
+
 /** Wrap the images marked by the resolver and flag paragraphs that hold nothing else. */
 function wrapMedia(
   node: HtmlNode,
@@ -332,22 +392,12 @@ function wrapMedia(
     child.type === "element" && child.tagName === "a" && containsVideo(child) ? child.children : [child],
   );
   if (node.type === "element" && node.tagName === "p") {
-    const spans = node.children.filter(isMediaSpan);
-    const rest = node.children.filter((child) => !isMediaSpan(child));
-    const pair = wrapMediaPair(node);
-    if (pair || (spans.length > 0 && rest.every(isWhitespace))) {
-      const diff = pair && spans.length === 3 ? spans[2] : undefined;
-      if (diff?.type === "element") {
-        const classes = Array.isArray(diff.properties.className) ? diff.properties.className : [];
-        diff.properties.className = [...classes, "recense-media-diff"];
-      }
+    const indices = node.children.flatMap((child, index) => (isMediaSpan(child) ? [index] : []));
+    if (!indices.length) return;
+    const pair = wrapMediaPair(node, indices);
+    if (pair || node.children.every((child) => isMediaSpan(child) || isWhitespace(child))) {
       const classes = Array.isArray(node.properties.className) ? node.properties.className : [];
-      node.properties.className = [
-        ...classes,
-        "recense-media-row",
-        ...(pair ? ["recense-media-pair"] : []),
-        ...(diff ? ["recense-media-pair-diff"] : []),
-      ];
+      node.properties.className = [...classes, "recense-media-row", ...(pair ?? [])];
     }
   }
 }

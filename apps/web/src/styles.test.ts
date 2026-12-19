@@ -488,7 +488,10 @@ test("screenshot effect lines shrink and wrap unbroken tokens on phones", () => 
 test("selectors for stored blocks also match their names before the rename", () => {
   for (const file of ["styles/prose.css", "styles/threads.css"]) {
     const css = readFileSync(join(webSource, file), "utf8");
-    const withoutTwins = css.replace(/:is\(\.recense-[a-z-]+, \.emend-[a-z-]+\)/g, "");
+    const withoutTwins = css
+      .replace(/:is\(\.recense-[a-z-]+, \.emend-[a-z-]+\)/g, "")
+      // Viewports and Wipe were introduced after the rename.
+      .replace(/\.recense-media-(?:views|view-diff|view|wipe)\b/g, "");
     for (const selector of withoutTwins.split(/[{},]/)) {
       // Only new blocks can match a selector that requires a recording.
       if (selector.includes(".recense-media-recording")) continue;

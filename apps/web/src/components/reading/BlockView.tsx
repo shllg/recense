@@ -1,7 +1,8 @@
 import type { RenderedBlock } from "@recense/contract";
 import { Maximize2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { viewportKey } from "../../../../../packages/core/src/render/media-view.ts";
 import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { ChartBlock } from "./ChartBlock.tsx";
@@ -18,17 +19,177 @@ const SIDE = /^[1-9][0-9]{0,4}$/;
 const MAX_SIDE = 65535;
 const recording = "span.recense-media-recording > video";
 
-type PairMode = "before" | "after" | "side" | "diff";
+type PairMode = "before" | "after" | "side" | "wipe" | "diff";
+type PairView = { element: HTMLElement; key: string; diff: boolean; wipe: boolean };
+type Pairs = {
+  groups: PairView[][];
+  names: Map<string, string>;
+  hosts: HTMLSpanElement[];
+};
 
-function pairModeForReveal(mode: PairMode, view: "before" | "after" | "diff", pairHasDiff: boolean): PairMode {
-  if (mode === "side" || mode === view) return mode;
-  if (mode === "diff" && !pairHasDiff) return mode;
-  return view;
+function pairModeForReveal(mode: PairMode, target: "before" | "after" | "diff", view: PairView): PairMode {
+  if (mode === "side" || (mode === "diff" && !view.diff) || (mode === "wipe" && !view.wipe)) return mode;
+  return target;
 }
 
 /** Blocks stored before the rename carry `emend-media-*` classes; they read like the current ones. */
 const mediaHas = (element: Element | null | undefined, suffix: string) =>
   !!element?.classList.contains(`recense-media-${suffix}`) || !!element?.classList.contains(`emend-media-${suffix}`);
+
+function readPairs(prose: HTMLElement): Pairs | undefined {
+  const paragraphs = prose.querySelectorAll<HTMLElement>("p:is(.recense-media-pair, .emend-media-pair)");
+  if (!paragraphs.length) return;
+  const names = new Map<string, string>();
+  const hosts: HTMLSpanElement[] = [];
+  const groups = Array.from(paragraphs, (paragraph) => {
+    const multiple = paragraph.classList.contains("recense-media-views");
+    const views = multiple ? paragraph.querySelectorAll<HTMLElement>(":scope > .recense-media-view") : [paragraph];
+    return Array.from(views, (element) => {
+      const name = element.dataset.recenseView ?? "";
+      const key = viewportKey(name);
+      if (key && !names.has(key)) names.set(key, name);
+      const wipe = element.classList.contains("recense-media-wipe");
+      if (wipe) {
+        const host = document.createElement("span");
+        host.className = "em-wipe-host";
+        element.append(host);
+        hosts.push(host);
+      }
+      return {
+        element,
+        key,
+        wipe,
+        diff: multiple ? element.classList.contains("recense-media-view-diff") : mediaHas(element, "pair-diff"),
+      };
+    });
+  });
+  return { groups, names, hosts };
+}
+
+function selectView(pairs: Pairs, requested: string | undefined, mode: PairMode) {
+  const key = requested && pairs.names.has(requested) ? requested : pairs.names.keys().next().value;
+  const active = pairs.groups.map((group) => group.find((view) => view.key === key) ?? group[0]);
+  const diff = active.some((view) => view?.diff);
+  const wipe = active.some((view) => view?.wipe);
+  if ((mode === "diff" && !diff) || (mode === "wipe" && !wipe)) mode = "side";
+  return { pairs, key, active, diff, wipe, mode };
+}
+
+type Comparison = ReturnType<typeof selectView>;
+
+function markActive({ pairs, active }: Comparison) {
+  for (const [index, group] of pairs.groups.entries()) {
+    for (const view of group) {
+      if (view.key) view.element.toggleAttribute("data-recense-active", view === active[index]);
+    }
+  }
+}
+
+function PairButtons<T extends string>({
+  label,
+  buttons,
+  selected,
+  onSelect,
+}: {
+  label: string;
+  buttons: readonly (readonly [T, string])[];
+  selected?: T;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: screenshot view buttons form an ARIA group, not a form fieldset.
+    <div
+      className="em-pair-modes mb-2 inline-flex max-w-full select-none flex-wrap gap-0.5 rounded-md border border-line-1 bg-sunken p-0.5"
+      role="group"
+      aria-label={label}
+    >
+      {buttons.map(([value, name]) => (
+        <Button
+          key={value}
+          variant="ghost"
+          size="sm"
+          className="max-w-full aria-pressed:bg-raised aria-pressed:text-fg-1 aria-pressed:shadow-1"
+          aria-pressed={selected === value}
+          onClick={() => onSelect(value)}
+        >
+          <span className="min-w-0 truncate">{name}</span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+const modes = [
+  ["before", "Before"],
+  ["after", "After"],
+  ["side", "Side by side"],
+  ["wipe", "Wipe"],
+  ["diff", "Diff"],
+] as const;
+
+const clamp = (value: number) => Math.min(100, Math.max(0, Math.round(value)));
+
+/** Only the dividers render during a drag. All views in this block share their position. */
+function WipeHandles({ hosts }: { hosts: HTMLSpanElement[] }) {
+  const [position, setPosition] = useState(50);
+  const pointer = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    for (const host of hosts) host.parentElement?.style.setProperty("--recense-wipe", `${position}%`);
+  }, [hosts, position]);
+  const move = (event: PointerEvent<HTMLSpanElement>) => {
+    if (pointer.current !== event.pointerId) return;
+    const rect = event.currentTarget.parentElement?.getBoundingClientRect();
+    if (rect?.width) setPosition(clamp(((event.clientX - rect.left) / rect.width) * 100));
+  };
+  const end = (event: PointerEvent<HTMLSpanElement>) => {
+    if (pointer.current === event.pointerId) pointer.current = null;
+  };
+  return hosts.map((host, index) =>
+    createPortal(
+      <span
+        className="em-wipe-handle"
+        role="slider"
+        tabIndex={0}
+        aria-label="Before and After divider"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={position}
+        aria-valuetext={`${position}%`}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || pointer.current !== null) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          pointer.current = event.pointerId;
+          move(event);
+        }}
+        onPointerMove={move}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onLostPointerCapture={end}
+        onKeyDown={(event) => {
+          const next = {
+            ArrowLeft: position - 2,
+            ArrowDown: position - 2,
+            ArrowRight: position + 2,
+            ArrowUp: position + 2,
+            PageDown: position - 10,
+            PageUp: position + 10,
+            Home: 0,
+            End: 100,
+          }[event.key];
+          if (next === undefined) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setPosition(clamp(next));
+        }}
+        onMouseUpCapture={(event) => event.stopPropagation()}
+        onKeyUpCapture={(event) => event.stopPropagation()}
+        onClickCapture={(event) => event.stopPropagation()}
+      />,
+      host,
+      index,
+    ),
+  );
+}
 
 /**
  * A prose block. Only an image whose wrapper is `span.recense-media.recense-media-sized` carries the
@@ -37,9 +198,7 @@ const mediaHas = (element: Element | null | undefined, suffix: string) =>
  */
 function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: Record<string, string> }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pair, setPair] = useState(false);
-  const [pairDiff, setPairDiff] = useState(false);
-  const [mode, setMode] = useState<PairMode>("side");
+  const [comparison, setComparison] = useState<Comparison>();
   const [enlargeHosts, setEnlargeHosts] = useState<HTMLSpanElement[]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: replacing the block HTML creates new players.
   useLayoutEffect(() => {
@@ -81,11 +240,6 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
   // CSS cannot read attribute numbers in every browser yet, so the app copies them into custom properties.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the images change only when the block's HTML does.
   useLayoutEffect(() => {
-    const prose = ref.current;
-    setPair(!!prose?.querySelector("p:is(.recense-media-pair, .emend-media-pair)"));
-    const hasDiff = !!prose?.querySelector("p:is(.recense-media-pair-diff, .emend-media-pair-diff)");
-    setPairDiff(hasDiff);
-    if (!hasDiff) setMode((current) => (current === "diff" ? "side" : current));
     for (const image of ref.current?.querySelectorAll("span:is(.recense-media, .emend-media) > img") ?? []) {
       const wrapper = image.parentElement;
       if (!wrapper) continue;
@@ -105,78 +259,79 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
         wrapper.style.removeProperty("--recense-media-h");
       }
     }
-    const reveal = (event: Event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (target === prose && prose?.querySelector("p:is(.recense-media-pair, .emend-media-pair)")) {
-        // Navigation scrolls and measures before React commits the state update.
-        prose.setAttribute("data-pair-mode", "side");
-        setMode("side");
-        return;
-      }
-      const media = target?.closest("p:is(.recense-media-pair, .emend-media-pair) > :is(.recense-media, .emend-media)");
-      if (!media || !prose?.contains(media)) return;
-      const images = media.parentElement?.querySelectorAll(":scope > :is(.recense-media, .emend-media)");
-      const next = mediaHas(media, "diff")
-        ? "diff"
-        : images?.[0] === media
-          ? "before"
-          : images?.[1] === media
-            ? "after"
-            : undefined;
-      if (next) {
-        const attribute = prose.getAttribute("data-pair-mode");
-        const current: PairMode =
-          attribute === "before" || attribute === "after" || attribute === "diff" ? attribute : "side";
-        const mode = pairModeForReveal(current, next, mediaHas(media.parentElement, "pair-diff"));
-        prose.setAttribute("data-pair-mode", mode);
-        setMode(mode);
-      }
-    };
-    prose?.addEventListener("recense:reveal-reading", reveal);
-    return () => prose?.removeEventListener("recense:reveal-reading", reveal);
   }, [block.html]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new HTML replaces every view and portal host.
+  useLayoutEffect(() => {
+    const prose = ref.current;
+    if (!prose) return;
+    const pairs = readPairs(prose);
+    setComparison((previous) => (pairs ? selectView(pairs, previous?.key, previous?.mode ?? "side") : undefined));
+    return () => {
+      for (const host of pairs?.hosts ?? []) host.remove();
+    };
+  }, [block.html]);
+
+  useLayoutEffect(() => {
+    const prose = ref.current;
+    if (!prose || !comparison) return;
+    markActive(comparison);
+    const reveal = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const { pairs, key, mode } = comparison;
+      let next: Comparison;
+      if (target === prose) {
+        next = selectView(pairs, key, "side");
+      } else {
+        const media = target.closest(":is(.recense-media, .emend-media)");
+        if (!media) return;
+        const view = pairs.groups.flat().find(({ element }) => element === media.parentElement);
+        if (!view) return;
+        const images = view.element.querySelectorAll(":scope > :is(.recense-media, .emend-media)");
+        const shot = mediaHas(media, "diff") ? "diff" : images[0] === media ? "before" : "after";
+        const viewport = comparison.active.includes(view) ? key : view.key;
+        next = selectView(pairs, viewport, pairModeForReveal(mode, shot, view));
+      }
+      // Navigation scrolls and measures before React commits the state update.
+      markActive(next);
+      prose.setAttribute("data-pair-mode", next.mode);
+      setComparison(next);
+    };
+    prose.addEventListener("recense:reveal-reading", reveal);
+    return () => prose.removeEventListener("recense:reveal-reading", reveal);
+  }, [comparison]);
   return (
     <>
-      {pair && (
-        // biome-ignore lint/a11y/useSemanticElements: screenshot view buttons form an ARIA group, not a form fieldset.
-        <div
+      {comparison && comparison.pairs.names.size >= 2 && (
+        <PairButtons
+          key="viewports"
+          label="Viewport"
+          buttons={[...comparison.pairs.names]}
+          selected={comparison.key}
+          onSelect={(key) => setComparison(selectView(comparison.pairs, key, comparison.mode))}
+        />
+      )}
+      {comparison && (
+        <PairButtons
           key="modes"
-          className="em-pair-modes mb-2 inline-flex select-none gap-0.5 rounded-md border border-line-1 bg-sunken p-0.5"
-          role="group"
-          aria-label="Compare screenshots"
-        >
-          {(
-            [
-              ["before", "Before"],
-              ["after", "After"],
-              ["side", "Side by side"],
-              ["diff", "Diff"],
-            ] as const
-          )
-            .filter(([value]) => value !== "diff" || pairDiff)
-            .map(([value, label]) => (
-              <Button
-                key={value}
-                variant="ghost"
-                size="sm"
-                className="aria-pressed:bg-raised aria-pressed:text-fg-1 aria-pressed:shadow-1"
-                aria-pressed={mode === value}
-                onClick={() => setMode(value)}
-              >
-                {label}
-              </Button>
-            ))}
-        </div>
+          label="Compare screenshots"
+          buttons={modes.filter(
+            ([value]) => (value !== "diff" || comparison.diff) && (value !== "wipe" || comparison.wipe),
+          )}
+          selected={comparison.mode}
+          onSelect={(mode) => setComparison({ ...comparison, mode })}
+        />
       )}
       <div
         key="prose"
         {...attributes}
         ref={ref}
         className="em-prose"
-        data-pair-mode={pair ? mode : undefined}
+        data-pair-mode={comparison?.mode}
         // biome-ignore lint/security/noDangerouslySetInnerHtml: RenderedBlock.html is sanitized by the server; this is the sole rendering boundary.
         dangerouslySetInnerHTML={{ __html: block.html }}
       />
+      {comparison?.pairs.hosts.length ? <WipeHandles key={block.id} hosts={comparison.pairs.hosts} /> : null}
       {enlargeHosts?.map((host, index) =>
         createPortal(
           <IconButton
