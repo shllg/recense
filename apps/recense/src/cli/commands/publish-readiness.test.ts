@@ -5,9 +5,18 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
-import { DIFF_IMAGES_FEATURE, LIMITS } from "@recense/contract";
+import {
+  AGENT_TAGS_FEATURE,
+  DIFF_IMAGES_FEATURE,
+  LIMITS,
+  PublishRequest,
+  QUESTIONS_FEATURE,
+  RESOURCES_FEATURE,
+} from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
+import { classicPdf } from "../../test/pdf.ts";
+import { projectKey } from "../publish/key.ts";
 import * as roots from "../publish/root.ts";
 import * as targets from "../target.ts";
 import { commandFixture } from "../test-support.ts";
@@ -69,6 +78,322 @@ async function fixture(inGit = true, features: string[] = []) {
     publish: () => run(["publish", "--manifest", path, "--key", "synthetic"], f.io),
   };
 }
+
+const projectRemote = "example.com/acme/widgets";
+const projectOrigin = `https://${projectRemote}.git`;
+const issue = { number: 12, title: "Synthetic issue", state: "open" };
+
+async function projectFixture(inGit = true) {
+  const f = await fixture(inGit, [AGENT_TAGS_FEATURE, QUESTIONS_FEATURE, RESOURCES_FEATURE]);
+  f.io.terminal = true;
+  if (inGit) await f.git(["config", "remote.origin.url", projectOrigin]);
+  await writeFile(join(f.root, "plan.md"), "# Plan");
+  await writeFile(join(f.dir, "instance.json"), JSON.stringify({ id: randomUUID() }));
+  const reviewId = randomUUID();
+  const requests: PublishRequest[] = [];
+  f.setResponse(async (_url, init) => {
+    if (init?.method === "HEAD") return new Response(null, { status: 204 });
+    requests.push(PublishRequest.parse(JSON.parse(String(init?.body))));
+    return Response.json({
+      reviewId,
+      revision: requests.length,
+      placed: 0,
+      unplaced: 0,
+      unrendered: [],
+      url: `http://127.0.0.1:3636/r/${reviewId}`,
+    });
+  });
+  const command = async (...args: string[]) => {
+    f.stdout.length = f.stderr.length = 0;
+    expect(await run(args, f.io), f.stderr.join("")).toBe(0);
+    expect(f.stdout).toHaveLength(1);
+    return f.stdout.join("");
+  };
+  const project = (...args: string[]) => command("config", "project", ...args);
+  const publish = async (...args: string[]) => {
+    const index = requests.length;
+    await command("publish", ...args);
+    expect(requests).toHaveLength(index + 1);
+    return requests[index] as PublishRequest;
+  };
+  return { ...f, command, project, publish };
+}
+
+test("a repository uses its origin even in a subfolder and never falls back to a folder entry", async () => {
+  const f = await projectFixture();
+  const nested = join(f.root, "nested");
+  await mkdir(nested);
+  vi.spyOn(process, "cwd").mockReturnValue(nested);
+  await mkdir(f.configDir, { recursive: true });
+  await writeFile(join(f.configDir, "config.json"), JSON.stringify({ projects: { [f.root]: { name: "Folder" } } }));
+  const empty = { project: null, omitRepoUrl: false, tags: [], name: null };
+  expect(JSON.parse(await f.project())).toEqual(empty);
+  expect(await f.project("set", "omitRepoUrl", "true")).toBe("recense: omitRepoUrl is now true\n");
+  await f.project("add", "tags", "Plan");
+  expect(JSON.parse(await f.project())).toEqual({
+    project: projectRemote,
+    omitRepoUrl: true,
+    tags: ["Plan"],
+    name: null,
+  });
+  for (const args of [
+    ["set", "name", "Plan"],
+    ["remove", "name"],
+  ]) {
+    expect(await run(["config", "project", ...args], f.io)).toBe(1);
+    expect(f.stderr.pop()).toBe(
+      "recense: a repository's reviews show the repository's name; set name for a folder outside a repository\n",
+    );
+  }
+  await f.project("set", "omitRepoUrl", "false");
+  expect(JSON.parse(await f.command("config", "list")).projects[projectRemote]).toEqual({ tags: ["Plan"] });
+  await f.project("remove", "tags", "PLAN");
+  expect(JSON.parse(await f.project())).toEqual(empty);
+  for (const origin of ["file:///tmp/widgets", ""]) {
+    await f.git(origin ? ["config", "remote.origin.url", origin] : ["config", "--unset", "remote.origin.url"]);
+    expect(JSON.parse(await f.project())).toEqual(empty);
+    expect(await run(["config", "project", "add", "tags", "Plan"], f.io)).toBe(1);
+    expect(f.stderr.pop()).toBe(
+      "recense: recense matches a repository by its origin remote, and this repository has no usable one\n",
+    );
+  }
+});
+
+test("project defaults leave prepare output and the review skeleton unchanged", async () => {
+  const f = await projectFixture();
+  await f.git(["commit", "--allow-empty", "-m", "synthetic base"]);
+  const base = (await f.git(["rev-parse", "HEAD"])).stdout.trim();
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "recense-project-prepare-")));
+  onTestFinished(() => rm(folder, { recursive: true, force: true }));
+  const prepare = async () => {
+    const stdout = await f.command("prepare", "--base", base, "--head", "worktree", "--dir", folder);
+    const path = join(folder, "review.json");
+    const skeleton = await fs.readFile(path, "utf8");
+    await rm(path);
+    return { stdout, stderr: [...f.stderr], skeleton };
+  };
+  const before = await prepare();
+  await f.project("set", "omitRepoUrl", "true");
+  await f.project("add", "tags", "Default");
+  expect(await prepare()).toEqual(before);
+});
+
+test("repository privacy overrides a manifest and survives switching to SSH and naming a pub", async () => {
+  const f = await projectFixture();
+  await f.git(["commit", "--allow-empty", "-m", "synthetic base"]);
+  const base = (await f.git(["rev-parse", "HEAD"])).stdout.trim();
+  const review = {
+    ...manifest(),
+    base,
+    head: "worktree",
+    repoUrl: "https://example.com/acme/issues",
+    issueRefs: [issue],
+    tags: ["Plan"],
+  };
+  await writeFile(f.path, JSON.stringify(review));
+  const args = ["--manifest", f.path, "--key", "synthetic", "--tag", "Later", "--tag", "plan"];
+  const before = await f.publish(...args);
+  expect(before).toMatchObject({ repoUrl: review.repoUrl, issueRefs: [issue], tags: ["Plan", "Later"] });
+  await f.project("set", "omitRepoUrl", "true");
+  await f.project("add", "tags", "later");
+  await f.project("add", "tags", "Default");
+  const after = await f.publish(...args);
+  expect(after).toEqual({ ...before, tags: ["Plan", "Later", "Default"], repoUrl: undefined, issueRefs: undefined });
+  await f.git(["config", "remote.origin.url", "git@EXAMPLE.COM:acme/widgets.git"]);
+  const ssh = await f.publish(...args);
+  expect(ssh.repoUrl).toBeUndefined();
+  expect(ssh.issueRefs).toBeUndefined();
+  expect(ssh.tags).toEqual(after.tags);
+  const shortcut = await f.publish("plan.md", "--title", "Plan", "--tag", "Extra");
+  expect(shortcut.tags).toEqual(["Extra", "later", "Default"]);
+  expect(shortcut.repoUrl).toBeUndefined();
+  await writeFile(
+    f.path,
+    JSON.stringify({ ...review, base: undefined, head: undefined, files: [{ role: "doc", path: "plan.md" }] }),
+  );
+  const named = await f.publish(...args, "--project", "Named");
+  expect(named.repoUrl).toBeUndefined();
+  expect(named.issueRefs).toBeUndefined();
+  expect(named.tags).toEqual(after.tags);
+  const flags = Array.from({ length: LIMITS.agentItemTags - 1 }, (_, i) => ["--tag", String(i)]).flat();
+  expect(await run(["publish", "plan.md", "--title", "Plan", ...flags], f.io)).toBe(1);
+  expect(f.stderr.at(-1)).toBe(
+    `recense: Use at most ${LIMITS.agentItemTags} distinct tags, counting the default tags from recense config.\n`,
+  );
+});
+
+test("publish names default tags only when they push the distinct tag count over the limit", async () => {
+  const f = await projectFixture(false);
+  await f.command("config", "add", "docRoots", f.root);
+  await f.project("add", "tags", "plan");
+  const files = [{ role: "doc", path: "plan.md" }];
+  await writeFile(f.path, JSON.stringify({ ...manifest(), files, tags: ["Plan"] }));
+  const flags = Array.from({ length: LIMITS.agentItemTags - 1 }, (_, i) => ["--tag", String(i)]).flat();
+  const args = ["--manifest", f.path, "--key", "synthetic", ...flags];
+  expect((await f.publish(...args)).tags).toHaveLength(LIMITS.agentItemTags);
+
+  await f.project("add", "tags", "Default");
+  expect(await run(["publish", ...args], f.io)).toBe(1);
+  expect(f.stderr.pop()).toBe(
+    `recense: Use at most ${LIMITS.agentItemTags} distinct tags, counting the default tags from recense config.\n`,
+  );
+  expect(await run(["publish", ...args, "--tag", "Extra"], f.io)).toBe(1);
+  expect(f.stderr.pop()).toBe(`recense: Use at most ${LIMITS.agentItemTags} distinct tags.\n`);
+});
+
+test("a path pub uses repository tags for an external doc with no folder entry", async () => {
+  const f = await projectFixture();
+  const docs = await realpath(await mkdtemp(join(tmpdir(), "recense-project-docs-")));
+  onTestFinished(() => rm(docs, { recursive: true, force: true }));
+  const source = join(docs, "plan.md");
+  await writeFile(source, "# Plan");
+  await f.command("config", "add", "docRoots", docs);
+  await f.project("add", "tags", "Repo");
+  const request = await f.publish(source, "--title", "Plan");
+  expect(request.tags).toEqual(["Repo"]);
+});
+
+test.each([false, true])("a path pub takes the deepest folder's name and tags (working in git: %s)", async (inGit) => {
+  const f = await projectFixture(inGit);
+  const docs = await realpath(await mkdtemp(join(tmpdir(), "recense-project-docs-")));
+  onTestFinished(() => rm(docs, { recursive: true, force: true }));
+  const folder = join(docs, "plans");
+  const nested = join(folder, "nested");
+  await mkdir(nested, { recursive: true });
+  const projects = {
+    [projectRemote]: { tags: ["Repo"] },
+    [folder]: { name: "Plans", tags: ["Draft"] },
+    [docs]: { name: "Docs", tags: ["Shared"] },
+  };
+  await mkdir(f.configDir, { recursive: true });
+  await writeFile(join(f.configDir, "config.json"), JSON.stringify({ docRoots: [docs], projects }));
+  for (const directory of [folder, nested]) {
+    const source = join(directory, "plan.md");
+    await writeFile(source, "# Plan");
+    const args = [source, "--title", "Plan", "--tag", "Review"];
+    const request = await f.publish(...args);
+    expect(request.repo).toEqual({ key: projectKey("Plans"), name: "Plans" });
+    expect(request.tags).toEqual(inGit ? ["Review", "Repo", "Draft"] : ["Review", "Draft"]);
+    expect(request.repoUrl).toBeUndefined();
+    const named = await f.publish(...args, "--project", "Override");
+    expect(named).toEqual({ ...request, repo: { key: projectKey("Override"), name: "Override" } });
+  }
+});
+
+test("a folder entry with tags and no name adds its tags and keeps the repository's name and address", async () => {
+  const f = await projectFixture();
+  const docs = await realpath(await mkdtemp(join(tmpdir(), "recense-project-docs-")));
+  onTestFinished(() => rm(docs, { recursive: true, force: true }));
+  const source = join(docs, "plan.md");
+  await writeFile(source, "# Plan");
+  await mkdir(f.configDir, { recursive: true });
+  await writeFile(
+    join(f.configDir, "config.json"),
+    JSON.stringify({
+      docRoots: [docs],
+      projects: { [projectRemote]: { tags: ["Repo"] }, [docs]: { tags: ["Folder"] } },
+    }),
+  );
+  const request = await f.publish(source, "--title", "Plan");
+  expect(request.tags).toEqual(["Repo", "Folder"]);
+  expect(request.repo?.name).toBe("widgets");
+  expect(request.repoUrl).toBe("https://example.com/acme/widgets");
+});
+
+test("an origin with a dot segment still gets the omit setting, and config project shows it", async () => {
+  const f = await projectFixture();
+  await f.git(["config", "remote.origin.url", "https://example.com/acme/./widgets.git"]);
+  await f.git(["commit", "--allow-empty", "-m", "synthetic base"]);
+  const base = (await f.git(["rev-parse", "HEAD"])).stdout.trim();
+  await mkdir(f.configDir, { recursive: true });
+  await writeFile(
+    join(f.configDir, "config.json"),
+    JSON.stringify({ projects: { [projectRemote]: { omitRepoUrl: true } } }),
+  );
+  expect(await f.project()).toContain('"omitRepoUrl":true');
+  await writeFile(
+    f.path,
+    JSON.stringify({
+      ...manifest(),
+      base,
+      head: "worktree",
+      repoUrl: "https://example.com/acme/other",
+      issueRefs: [issue],
+    }),
+  );
+  const request = await f.publish("--manifest", f.path, "--key", "synthetic");
+  expect(request.repoUrl).toBeUndefined();
+  expect(request.issueRefs).toBeUndefined();
+});
+
+test("real doc, question and accepted PDF sources all count when choosing one folder", async () => {
+  const f = await projectFixture();
+  const docs = await realpath(await mkdtemp(join(tmpdir(), "recense-project-sources-")));
+  onTestFinished(() => rm(docs, { recursive: true, force: true }));
+  const nested = join(docs, "nested");
+  await mkdir(nested);
+  await writeFile(join(nested, "plan.md"), "# Plan");
+  await symlink(join(nested, "plan.md"), join(f.root, "alias.md"));
+  const projects = {
+    [projectRemote]: { tags: ["Repo"], omitRepoUrl: true },
+    [docs]: { name: "Docs", tags: ["Shared"] },
+    [nested]: { name: "Nested", tags: ["Nested"] },
+  };
+  await mkdir(f.configDir, { recursive: true });
+  await writeFile(join(f.configDir, "config.json"), JSON.stringify({ docRoots: [docs], projects }));
+  const doc = { role: "doc", path: "alias.md" };
+  const publish = async (extra = {}) => {
+    await writeFile(
+      f.path,
+      JSON.stringify({
+        ...manifest(),
+        files: [doc],
+        repoUrl: "https://example.com/acme/issues",
+        issueRefs: [issue],
+        ...extra,
+      }),
+    );
+    const request = await f.publish("--manifest", f.path, "--key", "plan");
+    expect(request.repoUrl).toBeUndefined();
+    expect(request.issueRefs).toBeUndefined();
+    return request;
+  };
+  expect((await publish()).tags).toEqual(["Repo", "Nested"]);
+  for (const [source, tags] of [
+    [docs, ["Repo", "Shared"]],
+    [f.root, ["Repo"]],
+  ] as const) {
+    const questions = join(source, "ask.json");
+    await writeFile(
+      questions,
+      JSON.stringify({ version: 1, questions: [{ id: "why", type: "text", prompt: "Why?" }] }),
+    );
+    const ask = await publish({ files: [doc, { role: "questions", path: "ask.json", source: questions }] });
+    expect(ask.tags).toEqual(tags);
+    const pdf = join(source, "spec.pdf");
+    await writeFile(pdf, classicPdf());
+    const resource = await publish({ resources: [{ path: "spec.pdf", source: pdf }] });
+    expect(resource.tags).toEqual(tags);
+    expect(resource.repo?.name).toBe(source === docs ? "Docs" : "widgets");
+  }
+});
+
+test("a config in the worktree is refused by config project and ignored once by publish", async () => {
+  const f = await projectFixture();
+  f.io.env.XDG_CONFIG_HOME = join(f.root, "config");
+  const folder = join(f.io.env.XDG_CONFIG_HOME, "recense");
+  await mkdir(folder, { recursive: true });
+  await writeFile(
+    join(folder, "config.json"),
+    JSON.stringify({ projects: { [projectRemote]: { omitRepoUrl: true, tags: ["Hidden"] } } }),
+  );
+  expect(await run(["config", "project"], f.io)).toBe(1);
+  expect(f.stderr.join("")).toContain("sits inside the repository");
+  const request = await f.publish("plan.md", "--title", "Plan");
+  expect(f.stderr.filter((line) => line.includes("ignoring"))).toHaveLength(1);
+  expect(request.repoUrl).toBe(`https://${projectRemote}`);
+  expect(request.tags).toBeUndefined();
+});
 
 test.each([
   [

@@ -20,17 +20,19 @@ import {
 import { decodeText, UnchangedFilesError, withOtherChanges } from "@recense/core";
 import { WorkTimeout, workerExecutor } from "../../server/publish/executor.ts";
 import type { Executor } from "../../server/publish/work.ts";
-import { readDocRoots } from "../config.ts";
+import { folderProjectKey, type Projects, readPublishConfig } from "../config.ts";
 import { escapeReference } from "../escape.ts";
-import { createGitSession, GitFailed } from "../git.ts";
+import { createGitSession } from "../git.ts";
 import { CliError } from "../http.ts";
+import { mergePublishTags } from "../tag-options.ts";
 import { collectAssets, docAssetSizeError, docImageWarning, recordingError, type WalkedSecretPaths } from "./assets.ts";
 import { collectChanges } from "./collect.ts";
-import { codeRoot } from "./context.ts";
+import { codeRoot, originRemote } from "./context.ts";
 import { createImageResolver, type DiffBlob } from "./image.ts";
-import { docsKey, normalizeRemote, projectKey, reviewKey } from "./key.ts";
+import { docsKey, normalizeRemote, projectKey, projectRemoteKey, reviewKey } from "./key.ts";
 import {
   checkPublishedFolders,
+  inside,
   NotRegularFile,
   OversizedFile,
   outsideGitSegments,
@@ -53,6 +55,7 @@ export type PublishOptions = {
   review?: string;
   keepRetired?: true;
   project?: string;
+  projects?: Projects;
   key?: string | ((instanceId: string) => string);
   keepsFlaggedText?: () => Promise<boolean>;
   skipNodeModules?: boolean;
@@ -174,18 +177,18 @@ async function resolveWithWorker(
   const branchName = code ? (await git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toString().trim() : "HEAD";
   const branch = branchName === "HEAD" ? null : branchName;
   if ((!code || !branch) && !options.review && !options.key) throw new CliError("pass --review or --key");
-  let repo: PublishRequest["repo"] = options.project
-    ? { key: projectKey(options.project), name: options.project }
-    : null;
+  const config = configRoots
+    ? { docRoots: configRoots, projects: undefined }
+    : await readPublishConfig(stateDir, configDir, cwd, warn);
+  const projects = options.projects ?? config.projects ?? {};
+  const hasProjects = Object.keys(projects).length > 0;
+  const origin = worktree && (hasProjects || !options.project || code) ? await originRemote(root, git) : "";
+  const remoteKey = hasProjects ? projectRemoteKey(origin) : undefined;
+  const repository = remoteKey ? projects[remoteKey] : undefined;
+  let repo: PublishRequest["repo"] = null;
   let repoUrl: string | undefined;
   if (worktree && (!options.project || code)) {
-    let remote: string;
-    try {
-      remote = (await git(root, ["config", "--get", "remote.origin.url"])).toString().trim();
-    } catch (error) {
-      if (error instanceof GitFailed && error.exitCode === 1) remote = "";
-      else throw error;
-    }
+    let remote = origin.trim();
     if (!options.project) {
       let identity = gitDirs.at(-1) ?? root;
       if (remote) {
@@ -312,10 +315,8 @@ async function resolveWithWorker(
         options.walkedSecretPaths,
       )
     : undefined;
-  const roots = [
-    ...(worktree ? [worktree] : []),
-    ...(configRoots ?? (await readDocRoots(stateDir, configDir, cwd, warn))),
-  ];
+  const roots = [...(worktree ? [worktree] : []), ...config.docRoots];
+  const projectSources: string[] = [];
   const resources = collectResources(manifest, root, roots, gitDirs, options, warn);
   // Escapes and entities can spell a PDF extension. Only the parser authorizes a link.
   const possiblePdf = /pdf|%|&/i;
@@ -331,11 +332,16 @@ async function resolveWithWorker(
     if (file.role === "questions") {
       const original = resolve(root, file.source ?? file.path);
       outsideGitSegments(original, root);
-      const read = async () =>
-        readRegular(await sourcePath(original, roots, gitDirs), LIMITS.questionSetBytes, roots, undefined, gitDirs);
+      const read = async () => {
+        const source = await sourcePath(original, roots, gitDirs);
+        const bytes = await readRegular(source, LIMITS.questionSetBytes, roots, undefined, gitDirs);
+        return { source, bytes };
+      };
       let bytes: Buffer;
       try {
-        bytes = await read();
+        const questions = await read();
+        projectSources.push(questions.source);
+        bytes = questions.bytes;
       } catch (error) {
         if (error instanceof OversizedFile) throw new CliError("questions file exceeds its size limit");
         throw error;
@@ -353,7 +359,7 @@ async function resolveWithWorker(
         oldPath: null,
         flag: null,
         oldBlob: null,
-        newBlob: addRequired(bytes, read),
+        newBlob: addRequired(bytes, async () => (await read()).bytes),
       });
       continue;
     }
@@ -429,6 +435,7 @@ async function resolveWithWorker(
     const retained = walkedSource ? options.retainedSources?.get(original) : undefined;
     if (walkedSource && !retained) throw new CliError("source changed before publish");
     const source = retained ? original : await sourcePath(original, roots, gitDirs, publishedFolders).catch(docError);
+    projectSources.push(source);
     const html = isRenderedHtmlDoc(file);
     const checkExtension = (path: string) => {
       if (sourceView) {
@@ -629,7 +636,8 @@ async function resolveWithWorker(
       flag: null,
     });
   }
-  await resources.append(files, addRequired, manifest.main ? undefined : inferTitle);
+  const pdfSources = await resources.append(files, addRequired, manifest.main ? undefined : inferTitle);
+  projectSources.push(...pdfSources);
   // Shared assets and writeup-media overlaps count at their final stored size for every doc.
   const resolvedAssets = new Map(files.filter((file) => file.role === "asset").map((file) => [file.path, file]));
   for (const doc of files) {
@@ -647,6 +655,22 @@ async function resolveWithWorker(
     if (size > LIMITS.htmlDocWithAssetsBytes)
       throw new CliError(docAssetSizeError(isRenderedHtmlDoc(doc) ? "html" : "markdown"));
   }
+  // Folder defaults follow the sources. The repository's privacy choice applies even to external docs.
+  const outside =
+    hasProjects &&
+    !code &&
+    projectSources.length > 0 &&
+    (!worktree || projectSources.every((source) => !inside(worktree, source)));
+  const folderKey = outside ? folderProjectKey(projects, projectSources) : undefined;
+  const folder = folderKey ? projects[folderKey] : undefined;
+  // The manifest and --tag values already fit, so only a new default can exceed the limit here.
+  const tags = mergePublishTags(manifest.tags, [...(repository?.tags ?? []), ...(folder?.tags ?? [])], "defaults");
+  const project = options.project ?? folder?.name;
+  if (project) repo = { key: projectKey(project), name: project };
+  const requestRepoUrl =
+    repository?.omitRepoUrl || manifest.repoUrl === null
+      ? undefined
+      : (manifest.repoUrl ?? (project && !code ? undefined : repoUrl));
   const keepText = pendingText.length > 0 && ((await options.keepsFlaggedText?.()) ?? true);
   for (const { file, sources } of pendingText) {
     const save = keepText && reserve(sources);
@@ -658,9 +682,6 @@ async function resolveWithWorker(
     const name = typeof options.key === "function" ? options.key(id) : options.key;
     return name || !code || !branch ? docsKey(id, name ?? options.review ?? "") : reviewKey(id, root, branch);
   };
-  // The manifest's own repoUrl wins only when it is valid, and null opts out of the derived one.
-  // The schema drops an invalid string, which falls back to the derived value.
-  const requestRepoUrl = manifest.repoUrl === null ? undefined : (manifest.repoUrl ?? repoUrl);
   const request = PublishRequest.safeParse({
     reviewId: options.review,
     keepRetired: options.keepRetired,
@@ -674,11 +695,11 @@ async function resolveWithWorker(
     topics,
     writeup: manifest.writeup,
     links: manifest.links,
+    ...(tags.length ? { tags } : {}),
     // Titles show only beside a repoUrl, so none is sent without one.
-    ...(manifest.tags?.length ? { tags: manifest.tags } : {}),
     ...(requestRepoUrl && manifest.issueRefs ? { issueRefs: manifest.issueRefs } : {}),
     ...(manifest.intentReview !== undefined ? { intentReview: manifest.intentReview } : {}),
-    repoUrl: requestRepoUrl,
+    ...(requestRepoUrl ? { repoUrl: requestRepoUrl } : {}),
     files,
   });
   if (!request.success) throw new CliError("invalid resolved publish request");

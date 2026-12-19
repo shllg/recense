@@ -105,6 +105,8 @@ ${source}\n`,
 test.each([
   ["prepare", "--base", "a".repeat(40), "--head", "worktree", "--dir", "review"],
   ["publish", "--manifest", "missing.json", "--key", "synthetic"],
+  ["config", "project"],
+  ["config", "project", "set", "omitRepoUrl", "true"],
   ["wait", syntheticId],
   ["feedback", syntheticId],
   ["reply", syntheticId, "--status", "explained", "--body", "Synthetic reply"],
@@ -122,6 +124,13 @@ test.each([
     stderr: `recense: this recense runs from inside the current repository (${escapeReference(f.entry)}); run recense from an install outside the repository.\n`,
   });
   expect(await readdir(f.state)).toEqual([]);
+});
+
+test("config list still runs from inside the current repository", async () => {
+  const f = await entryFixture();
+  const result = await f.invoke(dirname(dirname(f.entry)), ["config", "list"]);
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ docRoots: [], openBrowser: false, projects: {} });
 });
 
 test.each([false, true])(

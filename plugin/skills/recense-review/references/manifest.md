@@ -133,11 +133,11 @@ A doc's `path` is its published name. When the local filename differs, set `sour
 to its local filename.
 Relative `source` paths resolve from the repository root or, outside a git repository, from the folder publish runs in.
 Outside a git repository, every doc source must sit in a folder listed in `docRoots`.
-If one does not, ask the user to run `recense config add docRoots <folder>`; never run `recense config` or edit recense's configuration yourself.
+If one does not, ask the user to run `recense config add docRoots <folder>`. Never change recense's config yourself.
 It must end in the same kind of extension as `path`.
 A doc's `source` must be inside the repository's worktree or inside a folder the user listed in
 `docRoots` in recense's global configuration.
-When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never run `recense config` or edit recense's configuration yourself.
+When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never change recense's config yourself.
 A doc's optional `view` is `"rendered"` or `"source"`. Markdown and HTML render by default;
 use `"source"` to read their literal text with line comments. Any other UTF-8 text file is a doc
 shown as source with line comments. One path may appear once rendered and once as source.
@@ -250,7 +250,10 @@ Use these constraints when writing the manifest:
   `kind` is `pr`, `issue` or `other`. Leave `links` out when there are none. An invalid link
   fails the publish; fix it and publish again.
 - `issueRefs` is optional: one `{ "number", "title", "state" }` entry per issue or PR number the
-  writeup or a published doc names as `#123`, at most 64, each number once. Take host, owner and
+  writeup or a published doc names as `#123`, at most 64, each number once. Before any lookup,
+  run `recense config project` in the repository under review. If it prints `"omitRepoUrl":true`
+  or fails, set `"repoUrl": null` and leave out `issueRefs` and any `links` URL into this repository.
+  Skip all lookups to keep the repository's address out of recense. Otherwise take host, owner and
   name from the manifest's `repoUrl` when it is valid, else from the `origin` remote, and
   lowercase the host as publish does. When the manifest sets `"repoUrl": null`, leave `issueRefs` out. Look titles up
   only when the lowercased host has only letters, digits, `.` and `-`, owner and name have only
@@ -294,7 +297,7 @@ Use these constraints when writing the manifest:
   links `#123`. Set `repoUrl` only when that remote is not where the issues live. It must be
   exactly `https://host/owner/name`, with no trailing slash, path, query or fragment; an invalid
   `repoUrl` is ignored. Set `"repoUrl": null` when the user does not want the repository's
-  address stored with the review.
+  address stored with the review or when the `recense config project` check above requires it.
 - `base` and `head` are full commit hashes. `head` may be `worktree`.
 - `importance` is 0 to 99. The reserved Other changes topic uses 100.
 

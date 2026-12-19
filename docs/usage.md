@@ -13,7 +13,7 @@ they change what your agents may publish.
 The old state-folder config is copied once, only if the global config is missing, then renamed
 `config.json.migrated`. An existing global config wins without merging the old file.
 `RECENSE_HOME` moves only state; set `XDG_CONFIG_HOME` too for a separate config.
-For `docRoots` and `openBrowser`, publish and bare `recense` ignore a global config whose path or
+For `docRoots`, `openBrowser` and `projects`, publish and bare `recense` ignore a global config whose path or
 links lie inside a repository holding the working directory, and warn. `recense config` refuses
 there. An old state config inside such a repository is never read, copied or renamed.
 A home-rooted dotfiles repository does not count. The server reads only `approvedActiveHours`, `approvedActiveLimit`, `doneDays` and `keys`
@@ -66,6 +66,70 @@ Settings there. In the config file, use
 `mod+` or `mod+shift+` followed by a letter, or `alt+` or `mod+` followed by a digit.
 `mod` means Ctrl, or ⌘ on a Mac.
 See [api.md](api.md) for the command ids.
+
+### Project settings
+
+Save defaults for a repository or a folder in your global config. Check which entry applies
+where you are. Agents run only this read form. Make changes yourself: every `recense config`
+command that changes the file needs a terminal.
+
+```sh
+recense config project
+```
+
+In a repository, recense matches the `origin` remote. SSH and HTTPS addresses for the same
+host and path share an entry. Path case matters. To stop publish from sending the repository's
+web address with its reviews and pubs, run this inside the repository.
+
+```sh
+recense config project set omitRepoUrl true
+```
+
+Publish then sends no `repoUrl`, even when the manifest sets one, and drops any issue titles.
+Issue numbers stay plain text. Publish still sends the manifest's `links` as written; the review
+agent skips issue title lookups and adds no pull request or issue link of that repository. To
+allow links again, run
+
+```sh
+recense config project set omitRepoUrl false
+```
+
+Outside a repository, set a project name for docs in the current folder and its subfolders.
+`--project` overrides this name. The folder still needs permission through `docRoots`.
+
+```sh
+recense config project set name "Design notes"
+```
+
+For docs published outside the current worktree, the deepest folder that contains all the docs,
+question sets and PDFs wins. This works even when you publish from a different repository.
+Changes apply to the current folder's own entry. To clear its name, run
+
+```sh
+recense config project remove name
+```
+
+Both repositories and folders can have default tags. recense combines the manifest's tags,
+`--tag` values, the repository's default tags and the doc folder's, in that order. The first
+spelling wins. A publish carries at most eight distinct tags, default tags included, and is
+refused above that. Add a tag with
+
+```sh
+recense config project add tags evening
+```
+
+Remove it with
+
+```sh
+recense config project remove tags evening
+```
+
+List all entries under `projects`. To remove one, use its exact key from the list.
+
+```sh
+recense config list
+recense config remove projects example.com/acme/widgets
+```
 
 ### Themes
 

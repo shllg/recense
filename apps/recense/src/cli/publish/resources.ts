@@ -230,6 +230,7 @@ export function collectResources(
       if (accepted.size === 1) await onFirst?.(path, bytes);
     }
     if (!accepted.size && options.emptyShortcutError) throw options.emptyShortcutError(skipped);
+    return Array.from(accepted.values(), ({ actual }) => actual);
   }
   return { link, skipBaseLink, append };
 }

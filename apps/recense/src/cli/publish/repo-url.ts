@@ -3,6 +3,13 @@ import { RepoUrl } from "@recense/contract";
 const segment = /^[A-Za-z0-9._-]+$/;
 const sshSchemes = new Set(["ssh:", "git:", "git+ssh:", "ssh+git:"]);
 
+/** Linear: an unanchored `/\/+$/` is quadratic on a long run of slashes followed by another character. */
+export function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return value.slice(0, end);
+}
+
 /**
  * Turns a git remote into `https://host/owner/name`, or null. The remote comes from the repository
  * under review, so it is hostile: a credential, a scheme other than ssh, git or https, a path that
@@ -41,8 +48,7 @@ export function remoteToRepoUrl(remote: string): string | null {
   host = host.toLowerCase();
   // A dotless host is an ssh alias from the user's config (`github-work:o/r`), not a web address.
   if (!host.includes(".")) return null;
-  const parts = path
-    .replace(/\/+$/, "")
+  const parts = trimTrailingSlashes(path)
     .replace(/\.git$/, "")
     .split("/");
   if (parts.length !== 2 || !parts.every((part) => segment.test(part) && part !== "." && part !== "..")) return null;

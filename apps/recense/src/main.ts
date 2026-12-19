@@ -9,6 +9,8 @@ import { VERSION } from "./version.ts";
 
 export interface Io {
   isTTY?: boolean;
+  // Stdin and stdout are both terminals; tests set it, the process fills it otherwise.
+  terminal?: boolean;
   // Shared status-line cancellation from the deadline started at process entry.
   statusLineSignal?: AbortSignal;
   stdout: (s: string) => void;
@@ -56,7 +58,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   recense service install [serve options] | uninstall | status
   recense update                   Update recense and restart its service
   recense skills install [--dir <path>] [--dry-run]
-  recense config [list] | add docRoots <folder> | remove docRoots <folder> | set openBrowser true|false
+  recense config [list] | add docRoots <folder> | remove docRoots <folder> | set openBrowser true|false | remove projects <key>
+  recense config project [set omitRepoUrl true|false | set name <name> | remove name | add tags <name> | remove tags <name>]
   recense theme list | copy <source> <name> | check <name>
   recense --version
 `);
@@ -129,7 +132,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       }
       if (argv[0] === "config") {
         const { configCommand } = await import("./cli/commands/config.ts");
-        await configCommand(defaultStateDir(io.env), defaultConfigDir(io.env), argv.slice(1), io, process.cwd());
+        await configCommand(
+          defaultStateDir(io.env),
+          defaultConfigDir(io.env),
+          argv.slice(1),
+          io,
+          process.cwd(),
+          io.terminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true),
+        );
         return 0;
       }
       if (argv[0] === "look") {

@@ -21,6 +21,7 @@ import { type Io, run } from "../../main.ts";
 import * as stateFiles from "../../state/files.ts";
 import { readConfig } from "../config.ts";
 import { escapeReference } from "../escape.ts";
+import * as roots from "../publish/root.ts";
 import { configCommand } from "./config.ts";
 
 vi.mock("node:fs/promises", async (original) => ({ ...(await original<typeof import("node:fs/promises")>()) }));
@@ -40,6 +41,8 @@ async function fixture() {
   vi.stubEnv("HOME", home);
   vi.stubEnv("USERPROFILE", home);
   vi.spyOn(process, "cwd").mockReturnValue(root);
+  // These fixtures are folders, even if a repository sits above the temporary directory.
+  vi.spyOn(roots, "worktreeRoot").mockResolvedValue(null);
   const fetcher = vi.fn(() => {
     throw new Error("config must not contact a server");
   });
@@ -65,6 +68,7 @@ async function fixture() {
       const stdout: string[] = [];
       const stderr: string[] = [];
       const io: Io = {
+        terminal: true,
         env: { RECENSE_HOME: state, XDG_CONFIG_HOME: configHome, HOME: home, USERPROFILE: home },
         stdout: (line) => {
           stdout.push(line);
@@ -80,6 +84,38 @@ async function fixture() {
   };
 }
 
+test.each([
+  ["add", "docRoots", "DOCS"],
+  ["remove", "docRoots", "DOCS"],
+  ["set", "openBrowser", "true"],
+  ["remove", "projects", "example.com/acme/widgets"],
+  ["project", "set", "omitRepoUrl", "true"],
+  ["project", "set", "name", "Plans"],
+  ["project", "remove", "name"],
+  ["project", "add", "tags", "Plan"],
+  ["project", "remove", "tags", "Plan"],
+])("config %j without a terminal is refused and changes nothing", async (...args) => {
+  const f = await fixture();
+  const seed = JSON.stringify({ docRoots: [f.docs], projects: { "example.com/acme/widgets": { tags: ["Plan"] } } });
+  await f.seed(seed);
+  const stdout: string[] = [];
+  const io: Io = { env: { RECENSE_HOME: f.stateDir, HOME: f.home }, stdout: (s) => stdout.push(s), stderr: vi.fn() };
+  const argv = args.map((arg) => (arg === "DOCS" ? f.docs : arg));
+  await expect(configCommand(f.stateDir, f.configDir, argv, io, f.root, false)).rejects.toThrow(
+    "recense config changes need a terminal; run it yourself",
+  );
+  expect(stdout).toEqual([]);
+  expect(await readFile(f.path, "utf8")).toBe(seed);
+});
+
+test("config list and a bare config project need no terminal", async () => {
+  const f = await fixture();
+  const io: Io = { env: { RECENSE_HOME: f.stateDir, HOME: f.home }, stdout: vi.fn(), stderr: vi.fn() };
+  await configCommand(f.stateDir, f.configDir, ["list"], io, f.root, false);
+  await configCommand(f.stateDir, f.configDir, ["project"], io, f.root, false);
+  expect(io.stdout).toHaveBeenCalledTimes(2);
+});
+
 const success = (line: string) => ({ code: 0, stdout: [`${line}\n`], stderr: [] });
 const failure = (message: string) => ({ code: 1, stdout: [], stderr: [`recense: ${message}\n`] });
 
@@ -87,19 +123,21 @@ test.each([{ args: [] }, { args: ["list"] }])(
   "config $args lists defaults without creating state",
   async ({ args }) => {
     const f = await fixture();
-    expect(await f.run(args)).toEqual(success('{"docRoots":[],"openBrowser":false}'));
+    expect(await f.run(args)).toEqual(success('{"docRoots":[],"openBrowser":false,"projects":{}}'));
     await expect(stat(f.stateDir)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
 test.each([{}, { openBrowser: true }, { docRoots: ["/synthetic/docs"], future: { enabled: true } }])(
-  "list always prints exactly the two settings: %j",
+  "list always prints exactly the three settings: %j",
   async (document) => {
     const f = await fixture();
     const original = JSON.stringify(document);
     await f.seed(original);
     expect(await f.run(["list"])).toEqual(
-      success(JSON.stringify({ docRoots: document.docRoots ?? [], openBrowser: document.openBrowser ?? false })),
+      success(
+        JSON.stringify({ docRoots: document.docRoots ?? [], openBrowser: document.openBrowser ?? false, projects: {} }),
+      ),
     );
     expect(await readFile(f.path, "utf8")).toBe(original);
   },
@@ -167,7 +205,7 @@ test("set accepts both boolean values and each invocation reads the latest file"
   for (const value of ["true", "false"]) {
     expect(await f.run(["set", "openBrowser", value])).toEqual(success(`recense: openBrowser is now ${value}`));
     expect(await readConfig(f.stateDir, f.configDir)).toEqual({ docRoots: [], openBrowser: value === "true" });
-    expect(await f.run()).toEqual(success(`{"docRoots":[],"openBrowser":${value}}`));
+    expect(await f.run()).toEqual(success(`{"docRoots":[],"openBrowser":${value},"projects":{}}`));
   }
 });
 
@@ -221,15 +259,139 @@ test.each([
   ["set", "openBrowser", "1"],
   ["set", "openBrowser", ""],
   ["set", "openBrowser", "true", "extra"],
+  ["project", "list"],
+  ["project", "add", "name", "Plan"],
+  ["project", "set", "name"],
+  ["project", "set", "tags", "Plan"],
+  ["project", "set", "omitRepoUrl", "yes"],
+  ["project", "remove", "omitRepoUrl"],
+  ["project", "remove", "name", "Plan"],
+  ["project", "remove", "tags"],
+  ["project", "add", "tags", "one", "two"],
+  ["remove", "projects"],
+  ["remove", "projects", ""],
+  ["remove", "projects", "key", "extra"],
   ["--help"],
 ])("invalid arguments %j print the exact usage with exit 1 and no state", async (...args) => {
   const f = await fixture();
   expect(await f.run(args)).toEqual(
     failure(
-      "Usage: recense config [list] | add docRoots <folder> | remove docRoots <folder> | set openBrowser true|false.",
+      "Usage: recense config [list] | add docRoots <folder> | remove docRoots <folder> | set openBrowser true|false | remove projects <key> | project [set omitRepoUrl true|false | set name <name> | remove name | add tags <name> | remove tags <name>].",
     ),
   );
   await expect(stat(f.stateDir)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test.each([
+  null,
+  [],
+  "bad",
+  { widgets: {} },
+  { "host/": {} },
+  { "host/../widgets": {} },
+  { "https://example.com/acme/widgets": {} },
+  { "git@example.com:acme/widgets": {} },
+  ...[
+    null,
+    [],
+    1,
+    { omitRepoUrl: "true" },
+    { tags: "Plan" },
+    { tags: [42] },
+    { tags: ["?"] },
+    { tags: ["Straße", " STRASSE "] },
+    { tags: Array.from({ length: LIMITS.agentItemTags + 1 }, (_, i) => String(i)) },
+    { name: false },
+    { name: " " },
+    { name: "one\ntwo" },
+    { name: "a".repeat(LIMITS.titleChars + 1) },
+  ].map((entry) => ({ "example.com/acme/widgets": entry })),
+])("invalid projects are never used or overwritten (case %#)", async (projects) => {
+  const f = await fixture();
+  const original = JSON.stringify({ projects });
+  await f.seed(original);
+  const error = failure(`invalid recense configuration in ${f.path}`);
+  expect(await f.run(["project"])).toEqual(error);
+  expect(await f.run(["set", "openBrowser", "true"])).toEqual(error);
+  expect(await readFile(f.path, "utf8")).toBe(original);
+});
+
+test("folder reads match the deepest real path and writes always change the current folder", async () => {
+  const f = await fixture();
+  const nested = join(f.docs, "nested");
+  const alias = join(f.root, "alias");
+  await mkdir(nested);
+  await symlink(nested, alias, "dir");
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(f.docs);
+  const project = (...args: string[]) => f.run(["project", ...args]);
+  const empty = { project: null, omitRepoUrl: false, tags: [], name: null };
+  expect(await project()).toEqual(success(JSON.stringify(empty)));
+  expect(await project("set", "name", "  Plans  ")).toEqual(success("recense: name is now Plans"));
+  const parent = success(JSON.stringify({ ...empty, project: f.docs, name: "Plans" }));
+  cwd.mockReturnValue(alias);
+  expect(await project()).toEqual(parent);
+  expect(await project("add", "tags", "  Straße ")).toEqual(success("recense: added Straße to tags"));
+  const before = await stat(f.path);
+  expect(await project("add", "tags", "STRASSE")).toEqual(success("recense: STRASSE is already in tags"));
+  expect((await stat(f.path)).ino).toBe(before.ino);
+  expect(await project()).toEqual(success(JSON.stringify({ ...empty, project: nested, tags: ["Straße"] })));
+  expect(await project("remove", "tags", "strasse")).toEqual(success("recense: removed strasse from tags"));
+  expect(await project()).toEqual(parent);
+  expect(await project("set", "name", "Notes")).toEqual(success("recense: name is now Notes"));
+  expect(await project("remove", "name")).toEqual(success("recense: removed name"));
+  expect(await project()).toEqual(parent);
+  expect(await f.run(["remove", "projects", alias])).toEqual(failure(`${alias} is not in projects`));
+  expect(await f.run(["remove", "projects", "__proto__"])).toEqual(failure("__proto__ is not in projects"));
+  expect(await f.run(["remove", "projects", f.docs])).toEqual(success(`recense: removed ${f.docs} from projects`));
+  expect(await project()).toEqual(success(JSON.stringify(empty)));
+});
+
+test("list escapes project settings, skips unknown fields and preserves them on disk", async () => {
+  const f = await fixture();
+  vi.spyOn(process, "cwd").mockReturnValue(f.docs);
+  const future = { enabled: true };
+  const repo = { omitRepoUrl: true, tags: ["Small"] };
+  const key = "example.com/acme/widgets";
+  await f.seed(JSON.stringify({ projects: { [key]: repo, [f.docs]: { name: "Plan\u202e", future } } }));
+  const result = await f.run(["list"]);
+  expect(result.stdout.join("")).toContain("Plan\\u202e");
+  expect(JSON.parse(result.stdout.join(""))).toEqual({
+    docRoots: [],
+    openBrowser: false,
+    projects: { [key]: repo, [f.docs]: { name: "Plan\u202e" } },
+  });
+  expect(await f.run(["project", "remove", "name"])).toEqual(success("recense: removed name"));
+  expect(JSON.parse(await readFile(f.path, "utf8")).projects).toEqual({ [key]: repo, [f.docs]: { future } });
+});
+
+test("project rejects bad names, unsupported folder settings and excess or missing tags", async () => {
+  const f = await fixture();
+  vi.spyOn(process, "cwd").mockReturnValue(f.docs);
+  const project = (...args: string[]) => f.run(["project", ...args]);
+  expect(await project("set", "omitRepoUrl", "true")).toEqual(
+    failure("omitRepoUrl applies to a repository; run this inside one"),
+  );
+  for (const name of ["", "  ", "one\ntwo", "x".repeat(LIMITS.titleChars + 1)])
+    expect(await project("set", "name", name)).toEqual(failure("invalid project name"));
+  for (const action of ["add", "remove"])
+    expect(await project(action, "tags", "/")).toEqual(failure("invalid tag name"));
+  expect(await project("remove", "tags", "missing")).toEqual(failure("missing is not in tags"));
+  await expect(stat(f.path)).rejects.toMatchObject({ code: "ENOENT" });
+  const tags = Array.from({ length: LIMITS.agentItemTags }, (_, i) => String(i));
+  await f.seed(JSON.stringify({ projects: { [f.docs]: { tags } } }));
+  expect(await project("add", "tags", "more")).toEqual(failure(`Use at most ${LIMITS.agentItemTags} distinct tags.`));
+});
+
+test("folder project writes enforce the filesystem, home and state folder checks", async () => {
+  const f = await fixture();
+  await mkdir(f.stateDir, { mode: 0o700 });
+  for (const path of [parse(f.root).root, f.home, f.stateDir]) {
+    vi.spyOn(process, "cwd").mockReturnValue(path);
+    const result = await f.run(["project", "set", "name", "Plan"]);
+    expect(result.code).toBe(1);
+    expect(result.stderr.join("")).toContain("docRoots cannot");
+  }
+  await expect(stat(f.path)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test.each(["missing", "file", "file-child", "root", "root-symlink"])("add refuses %s", async (kind) => {
@@ -270,8 +432,10 @@ test("user paths are escaped on success and error lines, while list remains vali
   expect(await f.run(["add", "docRoots", docs])).toEqual(success(`recense: added ${escaped} to docRoots`));
   expect(await f.run(["add", "docRoots", docs])).toEqual(success(`recense: ${escaped} is already in docRoots`));
   const listed = await f.run();
-  expect(listed).toEqual(success(`{"docRoots":["${f.root}/docs\\u000a\\u001b[31m\\u202e"],"openBrowser":false}`));
-  expect(JSON.parse(listed.stdout.join(""))).toEqual({ docRoots: [docs], openBrowser: false });
+  expect(listed).toEqual(
+    success(`{"docRoots":["${f.root}/docs\\u000a\\u001b[31m\\u202e"],"openBrowser":false,"projects":{}}`),
+  );
+  expect(JSON.parse(listed.stdout.join(""))).toEqual({ docRoots: [docs], openBrowser: false, projects: {} });
   expect(await f.run(["remove", "docRoots", docs])).toEqual(success(`recense: removed ${escaped} from docRoots`));
   expect(await f.run(["remove", "docRoots", docs])).toEqual(failure(`${escaped} is not in docRoots`));
   await rm(docs, { recursive: true });
@@ -330,7 +494,7 @@ test.each(["folder", "file", "dangling file"])(
     const link = kind === "folder" ? f.configDir : f.path;
     await mkdir(kind === "folder" ? join(f.root, "config") : f.configDir, { recursive: true, mode: 0o700 });
     await symlink(kind === "folder" ? target : targetFile, link);
-    expect(await f.run(["list"])).toEqual(success('{"docRoots":[],"openBrowser":false}'));
+    expect(await f.run(["list"])).toEqual(success('{"docRoots":[],"openBrowser":false,"projects":{}}'));
     expect(await f.run(["set", "openBrowser", "true"])).toEqual(success("recense: openBrowser is now true"));
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
     expect(JSON.parse(await readFile(targetFile, "utf8"))).toEqual({
@@ -477,7 +641,7 @@ test.each(["state", "ancestor"])("config add refuses a dangling %s symlink into 
   const state = kind === "state" ? link : join(link, "share", "state");
   const io: Io = { env: { RECENSE_HOME: state, HOME: f.home }, stdout: vi.fn(), stderr: vi.fn() };
   // The command receives explicit temporary state, without the test-only defaultStateDir symlink guard.
-  await expect(configCommand(state, f.configDir, ["add", "docRoots", f.docs], io, f.root)).rejects.toThrow(
+  await expect(configCommand(state, f.configDir, ["add", "docRoots", f.docs], io, f.root, true)).rejects.toThrow(
     /^docRoots cannot hold or sit inside recense's state folder$/,
   );
   expect(io.stdout).not.toHaveBeenCalled();
@@ -504,7 +668,7 @@ test("config add refuses a relative dangling state link against its real parent 
   const state = join(parent, "sub", "state");
   const io: Io = { env: { RECENSE_HOME: state, HOME: f.home }, stdout: vi.fn(), stderr: vi.fn() };
   const write = vi.spyOn(stateFiles, "writeSecretFile");
-  await expect(configCommand(state, f.configDir, ["add", "docRoots", docs], io, f.root)).rejects.toThrow(
+  await expect(configCommand(state, f.configDir, ["add", "docRoots", docs], io, f.root, true)).rejects.toThrow(
     /^docRoots cannot hold or sit inside recense's state folder$/,
   );
   expect(write).not.toHaveBeenCalled();
@@ -524,14 +688,14 @@ test("an old config migrates once, keeping unknown keys and private modes", asyn
   const f = await fixture();
   const document = { docRoots: [f.docs], openBrowser: true, approvedActiveHours: 24 };
   const old = await legacy(f, document);
-  expect(await f.run()).toEqual(success(JSON.stringify({ docRoots: [f.docs], openBrowser: true })));
+  expect(await f.run()).toEqual(success(JSON.stringify({ docRoots: [f.docs], openBrowser: true, projects: {} })));
   expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual(document);
   expect(await readFile(`${old.path}.migrated`, "utf8")).toBe(old.text);
   await expect(stat(old.path)).rejects.toMatchObject({ code: "ENOENT" });
   expect((await stat(f.configDir)).mode & 0o777).toBe(0o700);
   expect((await stat(f.path)).mode & 0o777).toBe(0o600);
   expect(await f.run(["remove", "docRoots", f.docs])).toEqual(success(`recense: removed ${f.docs} from docRoots`));
-  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true}'));
+  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true,"projects":{}}'));
 });
 
 test("config list ignores an old file in the working repository without migrating it", async () => {
@@ -540,7 +704,7 @@ test("config list ignores an old file in the working repository without migratin
   await writeFile(join(f.stateDir, ".git", "HEAD"), "ref: refs/heads/main\n");
   const old = await legacy(f, { docRoots: [f.docs], openBrowser: true });
   vi.spyOn(process, "cwd").mockReturnValue(f.stateDir);
-  expect(await f.run(["list"])).toEqual(success('{"docRoots":[],"openBrowser":false}'));
+  expect(await f.run(["list"])).toEqual(success('{"docRoots":[],"openBrowser":false,"projects":{}}'));
   expect(await readFile(old.path, "utf8")).toBe(old.text);
   await expect(stat(`${old.path}.migrated`)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(stat(f.path)).rejects.toMatchObject({ code: "ENOENT" });
@@ -563,6 +727,7 @@ test.each([false, true])("config syncs the destination folder before success (mi
     migration ? ["list"] : ["set", "openBrowser", "true"],
     { env: {}, stdout, stderr: vi.fn() },
     f.root,
+    true,
   );
   expect(sync).toHaveBeenCalledExactlyOnceWith(target);
   expect(sync.mock.invocationCallOrder[0]).toBeLessThan(stdout.mock.invocationCallOrder[0] as number);
@@ -580,7 +745,7 @@ test("a failed folder sync leaves the old config unarchived", async () => {
   vi.spyOn(stateFiles, "syncDirectory").mockImplementationOnce(() => {
     throw Object.assign(new Error("synthetic sync failure"), { code: "EIO" });
   });
-  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true}'));
+  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true,"projects":{}}'));
   expect(await readFile(old.path, "utf8")).toBe(old.text);
   await expect(stat(`${old.path}.migrated`)).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readdir(f.configDir)).toEqual(["config.json"]);
@@ -622,7 +787,7 @@ test.each([{}, { openBrowser: false }, { openBrowser: true }])(
     const warning = `recense: ${old.path} was not copied because ${f.path} already exists; it is kept as ${old.path}.migrated\n`;
     expect(await f.run()).toEqual({
       code: 0,
-      stdout: [`${JSON.stringify({ docRoots: [], openBrowser: browser.openBrowser ?? false })}\n`],
+      stdout: [`${JSON.stringify({ docRoots: [], openBrowser: browser.openBrowser ?? false, projects: {} })}\n`],
       stderr: [warning],
     });
     expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual(document);
@@ -635,7 +800,7 @@ test.each(["EACCES", "EPERM", "EROFS"])("migration uses legacy values when creat
   const f = await fixture();
   const old = await legacy(f, { docRoots: [f.docs], openBrowser: true, future: true });
   vi.spyOn(fs, "link").mockRejectedValueOnce(Object.assign(new Error("synthetic denial"), { code }));
-  expect(await f.run()).toEqual(success(JSON.stringify({ docRoots: [f.docs], openBrowser: true })));
+  expect(await f.run()).toEqual(success(JSON.stringify({ docRoots: [f.docs], openBrowser: true, projects: {} })));
   expect(await readFile(old.path, "utf8")).toBe(old.text);
   await expect(stat(f.path)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(stat(`${old.path}.migrated`)).rejects.toMatchObject({ code: "ENOENT" });
@@ -648,7 +813,7 @@ test.skipIf(process.getuid?.() === 0)("a read-only config folder leaves migratio
   const old = await legacy(f, { openBrowser: true });
   await chmod(f.configDir, 0o500);
   try {
-    expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true}'));
+    expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true,"projects":{}}'));
     expect(await readFile(old.path, "utf8")).toBe(old.text);
     await expect(stat(f.path)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
@@ -676,7 +841,7 @@ test("migration tolerates another process renaming the old file first", async ()
     await actualFs.rename(old.path, `${old.path}.migrated`);
     throw Object.assign(new Error("already migrated"), { code: "ENOENT" });
   });
-  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true}'));
+  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true,"projects":{}}'));
   expect(JSON.parse(await readFile(f.path, "utf8"))).toEqual({ openBrowser: true });
 });
 
@@ -686,7 +851,7 @@ test("migration through a dangling global file preserves its link", async () => 
   await mkdir(f.configDir, { recursive: true });
   await symlink(target, f.path);
   await legacy(f, { docRoots: [f.docs], openBrowser: true });
-  expect(await f.run()).toEqual(success(JSON.stringify({ docRoots: [f.docs], openBrowser: true })));
+  expect(await f.run()).toEqual(success(JSON.stringify({ docRoots: [f.docs], openBrowser: true, projects: {} })));
   expect((await lstat(f.path)).isSymbolicLink()).toBe(true);
   expect(JSON.parse(await readFile(target, "utf8"))).toEqual({ docRoots: [f.docs], openBrowser: true });
 });
@@ -696,7 +861,7 @@ test.each([false, true])("a shared state and config folder does not migrate itse
   await f.seed('{"openBrowser":true}');
   const state = alias ? join(f.root, "state-alias") : f.configDir;
   if (alias) await symlink(f.configDir, state, "dir");
-  expect(await f.run([], state)).toEqual(success('{"docRoots":[],"openBrowser":true}'));
+  expect(await f.run([], state)).toEqual(success('{"docRoots":[],"openBrowser":true,"projects":{}}'));
   expect(await readFile(f.path, "utf8")).toBe('{"openBrowser":true}');
 });
 
@@ -737,9 +902,9 @@ test("failed legacy rename never reimports a root removed from the global file",
     if (from === old.path) throw Object.assign(new Error("synthetic denial"), { code: "EACCES" });
     return actualFs.rename(from, to);
   });
-  expect(await f.run()).toEqual(success(JSON.stringify({ docRoots: [f.docs], openBrowser: true })));
+  expect(await f.run()).toEqual(success(JSON.stringify({ docRoots: [f.docs], openBrowser: true, projects: {} })));
   expect(await f.run(["remove", "docRoots", f.docs])).toEqual(success(`recense: removed ${f.docs} from docRoots`));
-  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true}'));
+  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":true,"projects":{}}'));
   expect(await readFile(old.path, "utf8")).toBe(old.text);
 });
 
@@ -767,7 +932,7 @@ test.each(["folder", "file link", "folder link"])("updates and migration keep a 
     );
   }
   await legacy(f, { openBrowser: false });
-  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":false}'));
+  expect(await f.run()).toEqual(success('{"docRoots":[],"openBrowser":false,"projects":{}}'));
   expect(await f.run(["set", "openBrowser", "true"])).toEqual(success("recense: openBrowser is now true"));
   expect((await stat(target)).mode & 0o777).toBe(0o755);
   expect((await stat(f.path)).mode & 0o777).toBe(0o600);

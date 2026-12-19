@@ -83,7 +83,7 @@ recense publish --questions <file> --new --title "<title>"
 ```
 
 `--new` keeps Asks that share a path apart, and later rounds name the review with `--review`.
-When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never run `recense config` or edit recense's configuration yourself.
+When publish prints `source is outside the allowed doc roots`, stop and ask the user to run `recense config add docRoots <folder>` for that folder, or to move the doc into the repository. Never change recense's config yourself.
 
 Stdout is the review URL alone. The review id is its last segment. Give the user the URL on its
 own line. Pass every `recense:` note on stderr to the user.

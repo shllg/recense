@@ -229,7 +229,7 @@ headless machine, leave it off.
 The server that `recense` starts keeps running until you stop it. It does not start again at login.
 Step 4 changes that.
 
-You run this step yourself: the sign-in link is yours, and an agent does not run `recense config`.
+Run this step yourself. The sign-in link is yours, and an agent never changes recense's configuration.
 
 ```text prompt
 Rules: never read secrets (tokens, .env files, credential stores) or recense's state folder; never

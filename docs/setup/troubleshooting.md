@@ -216,7 +216,7 @@ Fix: run `recense service status` and fix what it reports. If the service runs t
 
 ## recense refuses to run from inside a repository
 
-`recense publish`, `wait`, `feedback`, `reply`, `mcp`, `stop`, `service` or `skills` prints one of:
+`recense publish`, `config project`, `wait`, `feedback`, `reply`, `mcp`, `stop`, `service` or `skills` prints one of:
 
 ```text
 recense: this recense runs from inside the current repository (<path>); run recense from an install outside the repository.
