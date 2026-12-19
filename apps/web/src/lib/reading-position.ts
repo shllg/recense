@@ -1,3 +1,4 @@
+import { QuestionSlug } from "@recense/contract";
 import { z } from "@recense/contract/browser";
 import type { ReviewSearch } from "../router.tsx";
 import { appElementId, docHeading, type HeadingDoc } from "./doc-navigation.ts";
@@ -13,13 +14,23 @@ type Entry = ReadingAnchor & { at: number };
 const entrySchema = z.object({
   id: z
     .string()
-    .min(1)
     .max(600)
-    .regex(/^(?:block-|thread-|h-|html-doc-).+/),
+    .regex(/^(?:block-|thread-|h-|html-doc-).+$/),
   fraction: z.number().min(0).max(1),
   gap: z.number().min(0).max(1).optional(),
   at: z.number().finite(),
 });
+const questionEntry = entrySchema.extend({
+  id: z.string().refine((id) => {
+    if (id.startsWith("question:")) return QuestionSlug.safeParse(id.slice("question:".length)).success;
+    const seq = /^questions:summary:([1-9]\d*)$/.exec(id)?.[1];
+    return Number.isSafeInteger(Number(seq));
+  }),
+});
+
+function schemaFor(key: string) {
+  return /^[^\n]+\nquestions\n$/.test(key) ? questionEntry : entrySchema;
+}
 const storeSchema = z.record(z.string(), z.unknown());
 
 export function readingPositionKey(
@@ -56,7 +67,7 @@ function readAll(): Map<string, Entry> {
     if (!parsed.success) return new Map();
     const entries = new Map<string, Entry>();
     for (const [key, value] of Object.entries(parsed.data)) {
-      const entry = entrySchema.safeParse(value);
+      const entry = schemaFor(key).safeParse(value);
       if (entry.success) entries.set(key, entry.data);
     }
     return entries;
@@ -77,7 +88,7 @@ export function saveReadingPosition(key: string, anchor: ReadingAnchor | null, n
   try {
     const entries = readAll();
     if (anchor) {
-      const parsed = entrySchema.safeParse({
+      const parsed = schemaFor(key).safeParse({
         id: anchor.id,
         fraction: Math.min(1, Math.max(0, anchor.fraction)),
         ...(anchor.gap === undefined ? {} : { gap: Math.min(1, Math.max(0, anchor.gap)) }),

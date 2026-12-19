@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { FileDiff, Files, FileText, ListChecks, MessageSquare } from "lucide-react";
+import { FileDiff, Files, FileText, ListChecks, MessageCircleQuestion, MessageSquare } from "lucide-react";
 import { keepItemsOrigin } from "../../lib/item-query-url.ts";
 import { leaveReviewSpot } from "../../lib/review-link.ts";
 import { formatThreadCounts } from "../status/ThreadStateBadge.tsx";
@@ -19,6 +19,7 @@ const tabs = [
 export function PhoneTabs({
   id,
   search,
+  ask,
   hasDocs,
   hasWriteup,
   hasDiff,
@@ -71,9 +72,15 @@ export function PhoneTabs({
                   </Tooltip>
                 </span>
               ) : (
-                <Icon icon={tab.icon} size={18} />
+                <Icon icon={tab.id === "writeup" && ask ? MessageCircleQuestion : tab.icon} size={18} />
               )}
-              <span>{tab.id === "files" ? `Files ${viewedCount}/${filesCount}` : tab.label}</span>
+              <span>
+                {tab.id === "files"
+                  ? `Files ${viewedCount}/${filesCount}`
+                  : tab.id === "writeup" && ask
+                    ? "Questions"
+                    : tab.label}
+              </span>
               {tab.id === "comments" && count && <span className="sr-only"> {count.description}</span>}
             </span>
           </Link>

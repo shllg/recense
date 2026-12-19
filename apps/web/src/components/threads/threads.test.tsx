@@ -1427,3 +1427,43 @@ test.each(["field", "button"])(
     expect(returnFocus).not.toHaveBeenCalled();
   },
 );
+
+test("question comments display selected and set-aside labels even without a note", () => {
+  const question = { kind: "question", path: "round.json", questionId: "first" } as const;
+  mount(
+    card({
+      ...base,
+      target: question,
+      placement: { status: "placed", location: question },
+      comments: [
+        {
+          id,
+          author: "user",
+          body: "",
+          sent: true,
+          sentOn: 1,
+          answer: { choices: [{ id: "yes", label: "Yes" }], dropped: [{ id: "seed", label: "Seed" }] },
+        },
+      ],
+    }),
+  );
+  expect(screen.getByText("Answer: Yes")).toBeTruthy();
+  expect(screen.getByText("Set aside: Seed")).toBeTruthy();
+});
+
+test("a claimed question reply preserves literal answer text and offers Resolve", () => {
+  const target = { kind: "question", path: "round.json", questionId: "first" } as const;
+  const thread: ThreadView = {
+    ...base,
+    target,
+    placement: { status: "placed", location: target },
+    comments: [
+      { id, author: "user", body: "<i>Note</i>", html: "<i>Note</i>", sent: true, sentOn: 1, answer: { choices: [] } },
+    ],
+  };
+  claimDraft(draftKey(id, target, thread.id), "comments");
+  mount(<ThreadCard reviewId={id} revision={2} thread={thread} changedBlocks={[]} surface="comments" />);
+  expect(screen.getByText("<i>Note</i>")).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Reply" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+});

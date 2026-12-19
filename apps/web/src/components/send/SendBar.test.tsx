@@ -1150,3 +1150,12 @@ test("an unsent comment or a stored draft reveals the bar and a failed header Se
   expect(bar()?.contains(alert)).toBe(true);
   expect(screen.queryByRole("dialog", { name: "Sent" })).toBeNull();
 });
+
+test.each([true, false])("feedback counts include answers in Send controls (phone=%s)", async (phone) => {
+  mount({ phone, unsentCount: 11, unsentAnswers: 9 });
+  expect(screen.getByText("2 unsent comments and 9 answers")).toBeTruthy();
+  if (phone) {
+    fireEvent.click(button("Send"));
+    expect(button("Send 2 comments and 9 answers on revision 3")).toBeTruthy();
+  } else expect(button("Send 2 comments and 9 answers")).toBeTruthy();
+});

@@ -7,6 +7,7 @@ import {
   ChevronUp,
   EyeOff,
   Link,
+  MessageCircleQuestion,
   Pencil,
   Reply,
   RotateCcw,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
+import { AnswerControls, useAnswerLocked, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim, useEditComposer, useReplyComposer } from "../../lib/composer-owner.ts";
 import { plural } from "../../lib/count.ts";
@@ -24,6 +26,7 @@ import {
   draftKey,
   editDraftKey,
   hasDraft,
+  isReviewSending,
   loadDraft,
   saveDraft,
   subscribeDrafts,
@@ -150,6 +153,9 @@ export function ThreadCard({
   const cardId = `${surface === "diff" ? "diff-thread" : "thread"}-${thread.id}`;
   const jump = useThreadJump(cardId);
   const mutation = useReviewMutation(reviewId);
+  const question = thread.target.kind === "question" ? thread.target : undefined;
+  const { openQuestion } = use(AnswerControls);
+  const locked = useAnswerLocked(!!question);
   const key = draftKey(reviewId, thread.target, thread.id);
   const keys = [key, ...thread.comments.map((comment) => editDraftKey(reviewId, comment.id))];
   const claim = useDraftClaim(keys, surface);
@@ -187,6 +193,7 @@ export function ThreadCard({
   ) : null;
   useThreadComposer(replyOpen && !collapsed);
   const canReply = canReplyToThread(thread);
+  const answerLink = !!question && !!openQuestion && thread.placement.status === "placed";
   return (
     <article
       ref={highlightCard}
@@ -291,8 +298,19 @@ export function ThreadCard({
             {issues && <IssueCards root={commentsRoot} scope="comments" {...issues} />}
             {mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
           </div>
-          {!readOnly && (canReply || resolved || replyOpen) && (
+          {!readOnly && (canReply || resolved || replyOpen || answerLink) && (
             <footer className="em-card__foot" data-reply-open={replyOpen ? "" : undefined}>
+              {answerLink && !replyOpen && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={MessageCircleQuestion}
+                  className="any-pointer-coarse:min-h-(--touch-min)"
+                  onClick={() => openQuestion(question.questionId)}
+                >
+                  Answer on the card
+                </Button>
+              )}
               {(canReply || resolved) && (
                 <div className={replyOpen ? "em-card__foot" : "contents"}>
                   {canReply && !replyOpen && !replyInFooter && (
@@ -301,6 +319,7 @@ export function ThreadCard({
                       variant="ghost"
                       size="sm"
                       icon={Reply}
+                      disabled={locked}
                       onClick={() => {
                         claimDraft(key, surface);
                       }}
@@ -312,7 +331,7 @@ export function ThreadCard({
                     variant="ghost"
                     size="sm"
                     icon={resolved ? RotateCcw : Check}
-                    disabled={mutation.isPending}
+                    disabled={mutation.isPending || locked}
                     onClick={() =>
                       mutation.mutate({
                         path: `/api/v1/threads/${encodeURIComponent(thread.id)}/${resolved ? "reopen" : "resolve"}`,
@@ -333,6 +352,7 @@ export function ThreadCard({
                   placement={thread.placement}
                   topics={topics}
                   threadId={thread.id}
+                  answerEdit={question && { target: question, threadId: thread.id, source: "comments" }}
                   onSaved={closeReply}
                   onCancel={closeReply}
                   returnFocus={replyButton.returnFocus}
@@ -363,9 +383,31 @@ function Comment({
   const draftExists = useSyncExternalStore(subscribeDrafts, () => hasDraft(key));
   const { open: editOpen, close: closeEdit } = useEditComposer(key);
   const editing = draftExists && editOpen;
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState<typeof comment>();
+  const [deleteError, setDeleteError] = useState<string>();
   const editButton = useThreadActionFocus(reviewId, thread.id, surface, comment.id, editing);
-  const mutation = useReviewMutation(reviewId, key);
+  const question = thread.target.kind === "question" ? thread.target : undefined;
+  const { mutation, locked, write } = useAnswerWrite(reviewId, revision, key, !!question);
+  const remove = () => {
+    if (!deleting) return;
+    if (question) {
+      void write({ target: question, threadId: thread.id, comment: deleting, source: "comments" }, "delete").then(
+        (result) => {
+          if (result.error) setDeleteError(result.error);
+          else setDeleting(undefined);
+        },
+      );
+      return;
+    }
+    mutation.mutate(
+      {
+        path: `/api/v1/comments/${encodeURIComponent(comment.id)}`,
+        method: "DELETE",
+        deleteDraft: key,
+      },
+      { onSuccess: () => setDeleting(undefined) },
+    );
+  };
   const agent = comment.author === "agent";
   const editable = !readOnly && !agent && !comment.sent;
   useThreadComposer(editable && editing);
@@ -385,9 +427,10 @@ function Comment({
                 label="Edit"
                 icon={Pencil}
                 size="sm"
-                disabled={mutation.isPending}
+                disabled={mutation.isPending || locked}
                 onClick={() => {
-                  if (!hasDraft(key)) saveDraft(key, comment.body);
+                  if (isReviewSending(reviewId)) return;
+                  if (!hasDraft(key)) saveDraft(key, comment.body, question ? "" : undefined);
                   claimDraft(key, surface);
                 }}
               />
@@ -396,50 +439,47 @@ function Comment({
               label="Delete"
               icon={Trash2}
               size="sm"
-              disabled={mutation.isPending}
-              onClick={() => setDeleteOpen(true)}
+              disabled={mutation.isPending || locked}
+              onClick={() => {
+                setDeleteError(undefined);
+                setDeleting(comment);
+              }}
             />
             <Dialog
-              open={deleteOpen}
+              open={!!deleting}
               onOpenChange={(open) => {
-                if (!mutation.isPending) setDeleteOpen(open);
+                if (!open && !mutation.isPending) setDeleting(undefined);
               }}
               title="Delete this comment?"
               description="It has not been sent yet. This cannot be undone."
               actions={
                 <>
-                  <Button data-autofocus disabled={mutation.isPending} onClick={() => setDeleteOpen(false)}>
+                  <Button data-autofocus disabled={mutation.isPending} onClick={() => setDeleting(undefined)}>
                     Cancel
                   </Button>
-                  <Button
-                    variant="danger"
-                    disabled={mutation.isPending}
-                    onClick={() =>
-                      mutation.mutate(
-                        {
-                          path: `/api/v1/comments/${encodeURIComponent(comment.id)}`,
-                          method: "DELETE",
-                          deleteDraft: key,
-                        },
-                        {
-                          onSuccess: () => {
-                            setDeleteOpen(false);
-                          },
-                        },
-                      )
-                    }
-                  >
+                  <Button variant="danger" disabled={mutation.isPending || locked} onClick={remove}>
                     Delete
                   </Button>
                 </>
               }
             >
-              {mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
+              {deleteError && <p role="alert">{deleteError}</p>}
+              {!question && mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
             </Dialog>
           </span>
         )}
       </header>
       <div>
+        {!agent && comment.answer && (
+          <>
+            {comment.answer.choices.length > 0 && (
+              <p>Answer: {comment.answer.choices.map((choice) => choice.label).join(", ")}</p>
+            )}
+            {!!comment.answer.dropped?.length && (
+              <p>Set aside: {comment.answer.dropped.map((choice) => choice.label).join(", ")}</p>
+            )}
+          </>
+        )}
         {editable && editing ? (
           <Composer
             embedded
@@ -451,6 +491,7 @@ function Comment({
             placement={thread.placement}
             topics={topics}
             commentId={comment.id}
+            answerEdit={question && { target: question, threadId: thread.id, comment, source: "comments" }}
             onCancel={() => {
               clearDraft(key);
               closeEdit();
@@ -462,12 +503,12 @@ function Comment({
             returnFocus={editButton.returnFocus}
           />
         ) : // A null or absent html is the plain-text fallback.
-        typeof comment.html === "string" ? (
+        !comment.answer && typeof comment.html === "string" ? (
           <CommentHtml html={comment.html} />
         ) : (
           <p className="em-comment__body">{comment.body}</p>
         )}
-        {mutation.error && !deleteOpen && <p role="alert">{mutationMessage(mutation.error)}</p>}
+        {!question && mutation.error && !deleting && <p role="alert">{mutationMessage(mutation.error)}</p>}
       </div>
     </li>
   );

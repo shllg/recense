@@ -1,11 +1,11 @@
-import type { RevisionView } from "@recense/contract";
+import { type RevisionView, revisionItemKind } from "@recense/contract";
 import { useEffect, useState } from "react";
 import { placeSpan } from "../../../../packages/core/src/place/span.ts";
 import { isDiffTarget } from "../components/diff/targets.ts";
 import type { ReviewSearch } from "../router.tsx";
 import { claimDraft } from "./composer-owner.ts";
 import { docView } from "./doc-view.ts";
-import { hasDraft, type SavedDraft, subscribeDrafts } from "./drafts.ts";
+import { clearDraft, hasDraft, type SavedDraft, subscribeDrafts } from "./drafts.ts";
 import type { ReadingNavigation } from "./use-reading-intent.ts";
 import type { ReviewTab } from "./use-review-tab.ts";
 
@@ -61,18 +61,21 @@ export function resumeDraft(
     navigateReading: ReadingNavigation["navigateReading"];
   },
 ) {
-  if (draft.commentId && revision) {
-    const thread = revision.threads.find((thread) => thread.comments.some((comment) => comment.id === draft.commentId));
-    if (thread) {
+  if (!revision) return;
+  const ask = revisionItemKind(revision) === "ask";
+  if (draft.commentId) {
+    const comment = revision.threads.flatMap((thread) => thread.comments).find((c) => c.id === draft.commentId);
+    if (comment?.sent) clearDraft(draft.key);
+    else if (comment) {
       setResumed(null);
       claimDraft(draft.key, "comments");
       navigateReading({ ...search, tab: "comments", thread: undefined });
     }
     return;
   }
-  if (!draft.target || !revision) return;
   const thread = draft.threadId ? revision.threads.find((thread) => thread.id === draft.threadId) : undefined;
   if (thread) {
+    if (thread.target.kind === "question") claimDraft(draft.key, "comments");
     const location = thread.placement.status === "placed" ? thread.placement.location : undefined;
     setResumed(null);
     navigateReading({
@@ -85,29 +88,31 @@ export function resumeDraft(
     });
     return;
   }
-  if (isDiffTarget(draft.target)) {
+  const target = draft.target;
+  if (!target) return;
+  if (isDiffTarget(target)) {
     claimDraft(draft.key, "diff");
     setResumed({ ...draft, tab: "diff" });
     navigateReading({ ...search, tab: "diff", thread: undefined });
     return;
   }
   claimDraft(draft.key, "resumed");
-  if (draft.target.kind === "source-lines") {
+  if (target.kind === "source-lines") {
     setResumed({ ...draft, tab: "docs" });
-    navigateReading({ ...search, tab: "docs", doc: draft.target.path, view: "source", thread: undefined }, "");
+    navigateReading({ ...search, tab: "docs", doc: target.path, view: "source", thread: undefined }, "");
     return;
   }
-  if (draft.target.kind === "html-span") {
+  if (target.kind === "html-span") {
     setResumed({ ...draft, tab: "docs" });
     navigateReading(
       {
         ...search,
         tab: "docs",
-        doc: draft.target.path,
+        doc: target.path,
         view: docView(undefined, search.view),
         thread: undefined,
       },
-      `html-doc-${draft.target.path}`,
+      `html-doc-${target.path}`,
     );
     return;
   }
@@ -119,20 +124,20 @@ export function resumeDraft(
       {
         ...search,
         tab: destination,
-        doc: draft.target.kind === "doc-span" ? draft.target.path : search.doc,
-        view: draft.target.kind === "doc-span" ? docView(undefined, search.view) : search.view,
+        doc: target.kind === "doc-span" ? target.path : search.doc,
+        view: target.kind === "doc-span" ? docView(undefined, search.view) : search.view,
         thread: undefined,
       },
       `block-${placement.location.blockId}`,
     );
   } else {
-    const destination = draft.target.kind === "doc-span" ? "docs" : readingTab;
+    const destination = target.kind === "doc-span" ? "docs" : ask ? "comments" : readingTab;
     setResumed({ ...draft, tab: destination });
     navigateReading({
       ...search,
       tab: destination,
-      doc: draft.target.kind === "doc-span" ? draft.target.path : search.doc,
-      view: draft.target.kind === "doc-span" ? docView(undefined, search.view) : search.view,
+      doc: target.kind === "doc-span" ? target.path : search.doc,
+      view: target.kind === "doc-span" ? docView(undefined, search.view) : search.view,
       thread: undefined,
     });
   }

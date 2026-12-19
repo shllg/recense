@@ -30,6 +30,21 @@ interface HeaderProps {
   depthSlot?: (element: HTMLDivElement | null) => void;
 }
 
+export function RevisionReady({
+  seq,
+  ready,
+  onRevisionChange,
+  children,
+}: Pick<HeaderProps, "seq" | "ready" | "onRevisionChange"> & { children?: ReactNode }) {
+  if (ready <= seq) return null;
+  return (
+    <Banner tone="info" actionLabel="Show" onAction={() => onRevisionChange(ready)}>
+      Revision {ready} is ready.
+      {children}
+    </Banner>
+  );
+}
+
 export function ReviewHeader(props: HeaderProps) {
   const { review, seq, ready, phone, titleRef, onRevisionChange, actionsSlot } = props;
   const agent = agentStatusOf(review);
@@ -74,11 +89,7 @@ export function ReviewHeader(props: HeaderProps) {
           approvals before then were made there.
         </p>
       )}
-      {ready > seq && (
-        <Banner tone="info" actionLabel="Show" onAction={() => onRevisionChange(ready)}>
-          Revision {ready} is ready.
-        </Banner>
-      )}
+      <RevisionReady seq={seq} ready={ready} onRevisionChange={onRevisionChange} />
     </div>
   );
 }

@@ -87,6 +87,18 @@ export function shortcutDialogGroups(keys: Record<ShortcutCommand, KeyBinding>) 
           { key: "Esc", label: "Clear the paragraph pick" },
         ],
       });
+      sections.push({
+        label: "Questions",
+        rows: [
+          { key: "←", label: "Answer No" },
+          { key: "→", label: "Answer Yes" },
+          { key: "↑", label: "Later or Next" },
+          { key: "1–6", label: "Pick or toggle an option" },
+          { key: "N", label: "Open the note" },
+          { key: "Enter", label: "Next from the card" },
+          { key: "Backspace", label: "Previous question" },
+        ],
+      });
     }
     return sections;
   });

@@ -5,6 +5,7 @@ import { FileDown, Info, MessageSquarePlus } from "lucide-react";
 import type { RefObject } from "react";
 import { removeReviewQueries } from "../../api/mutations.ts";
 import type { useLayout } from "../../lib/layout.ts";
+import type { unsentFeedback } from "../../lib/questions.ts";
 import type { ReviewAddress } from "../../lib/use-review-address.ts";
 import { SendBar } from "../send/SendBar.tsx";
 import type { MenuOrigin } from "../ui/menu-origin.ts";
@@ -16,6 +17,7 @@ interface ReviewSendBarProps {
   layout: ReturnType<typeof useLayout>;
   ready: number;
   query: ReviewAddress["query"];
+  feedback?: ReturnType<typeof unsentFeedback>;
   noticeSlot: HTMLElement | null;
   headerActions: HTMLElement | null;
   actionsTrigger: RefObject<HTMLButtonElement | null>;
@@ -34,6 +36,7 @@ export function ReviewSendBar({
   layout,
   ready,
   query,
+  feedback,
   noticeSlot,
   headerActions,
   actionsTrigger,
@@ -87,7 +90,8 @@ export function ReviewSendBar({
       revision={revision?.seq}
       newestRevision={ready}
       revisionError={query.isError}
-      unsentCount={review.unsentCount}
+      unsentCount={feedback?.total ?? review.unsentCount}
+      unsentAnswers={feedback?.answers}
       approved={review.state === "approved"}
       agent={{
         agentWaiting: review.agentWaiting,

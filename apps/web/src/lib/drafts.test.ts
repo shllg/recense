@@ -25,6 +25,20 @@ test("text that localStorage keeps survives a reload and does not count", async 
   expect(drafts.unsavedWork().unstored).toBe(false);
 });
 
+test("an answer edit and its baseline survive reload together and count as one draft", async () => {
+  const drafts = await load();
+  const key = drafts.editDraftKey("review", "22222222-2222-4222-8222-222222222222");
+  drafts.saveDraft(key, "Typed note", "Original answer");
+  const restored = await load();
+  expect(restored.listDrafts("review")).toHaveLength(1);
+  expect(restored.loadDraft(key)).toBe("Typed note");
+  expect(restored.answerEditBaseline(key)).toBe("Original answer");
+  restored.clearDraft(key);
+  const cleared = await load();
+  expect(cleared.hasDraft(key)).toBe(false);
+  expect(cleared.answerEditBaseline(key)).toBeUndefined();
+});
+
 test("text that only memory holds counts, until it is cleared or blank", async () => {
   const drafts = await load();
   vi.stubGlobal("localStorage", {

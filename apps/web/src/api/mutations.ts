@@ -284,9 +284,10 @@ export function useReviewMutation(reviewId: string, key?: string) {
       /**
        * "background" resolves when the server answers and refetches without waiting, so a stalled
        * network cannot keep the caller busy (Send, Approve). The default waits for the refetch: a
-       * saved comment must show in the unsent count before the Send bar judges it.
+       * saved comment must show in the unsent count before the Send bar judges it. An answer also
+       * cancels stale revision reads and keeps the editor's draft through the refetch.
        */
-      refresh?: "await" | "background";
+      refresh?: "await" | "background" | "answer";
       /**
        * What the server did when it accepted this write: the cached review, inbox and revisions show it
        * at once, the way the server will, until the refetch corrects them. This closes the gap in
@@ -297,35 +298,36 @@ export function useReviewMutation(reviewId: string, key?: string) {
       if (readOnly) throw new Error("This is a sample. Nothing is saved.");
       if (draft && !beginDraftSave(draft.key)) throw new Error("This draft is already saving.");
       const finishReviewSave = draft || deleteDraft ? trackReviewDraftSave(reviewId) : undefined;
+      const answer = refresh === "answer";
+      const revisions = { queryKey: ["revision", reviewId] };
+      const refetch = () =>
+        Promise.all([
+          client.invalidateQueries(revisions),
+          client.invalidateQueries({ queryKey: ["review", reviewId] }),
+          invalidateItemLists(client),
+        ]);
       try {
         let result: unknown;
         try {
           try {
+            if (answer) await client.cancelQueries(revisions);
             result = await change(path, method, body);
-          } catch (error) {
-            // A refused write usually means the bar was stale (empty_send, stale_revision): heal it.
-            if (refresh === "background") {
-              void client.invalidateQueries({ queryKey: ["revision", reviewId] }).catch(() => undefined);
-              void client.invalidateQueries({ queryKey: ["review", reviewId] }).catch(() => undefined);
-              void invalidateItemLists(client).catch(() => undefined);
-            }
-            throw error;
+            if (accepted?.kind === "send") await client.cancelQueries(revisions);
+            if (accepted) applyAccepted(client, reviewId, accepted);
+          } finally {
+            // Restart cancelled reads even on refusal. A revision switch during the request
+            // can start another first read that invalidation would otherwise reuse.
+            if (answer) {
+              await client.cancelQueries(revisions);
+              await refetch();
+            } else if (refresh === "background") void refetch().catch(() => undefined);
           }
-          // Invalidation reuses a pending first revision fetch, which could restore pre-Send counts.
-          if (accepted?.kind === "send") await client.cancelQueries({ queryKey: ["revision", reviewId] });
-          if (accepted) applyAccepted(client, reviewId, accepted);
           if (draft) clearDraftIfUnchanged(draft.key, draft.text);
           if (deleteDraft) clearDraft(deleteDraft);
         } finally {
           if (draft) finishDraftSave(draft.key);
         }
-        const refetched = Promise.all([
-          client.invalidateQueries({ queryKey: ["revision", reviewId] }),
-          client.invalidateQueries({ queryKey: ["review", reviewId] }),
-          invalidateItemLists(client),
-        ]);
-        if (refresh === "background") void refetched.catch(() => undefined);
-        else await refetched;
+        if (refresh === "await") await refetch();
         return result;
       } finally {
         finishReviewSave?.();

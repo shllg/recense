@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { MessageCircleQuestion } from "lucide-react";
 import { keepItemsOrigin } from "../../lib/item-query-url.ts";
 import { usePaneMode } from "../../lib/layout.ts";
 import { leaveReviewSpot } from "../../lib/review-link.ts";
@@ -11,6 +12,7 @@ import { cn } from "../ui/utils.ts";
 export interface ReviewTabsProps {
   id: string;
   search: ReviewSearch;
+  ask?: boolean;
   hasDocs: boolean;
   hasWriteup: boolean;
   hasDiff: boolean;
@@ -22,6 +24,7 @@ export interface ReviewTabsProps {
 export function ReviewTabs({
   id,
   search,
+  ask,
   hasDocs,
   hasWriteup,
   hasDiff,
@@ -80,7 +83,14 @@ export function ReviewTabs({
         className="min-w-0 flex-[999_1_auto]"
         value={value}
         items={[
-          { id: "writeup", tooltip: "Show the writeup", ...hint("tab.writeup"), label: "Writeup", hidden: !hasWriteup },
+          {
+            id: "writeup",
+            tooltip: ask ? "Show questions" : "Show the writeup",
+            icon: ask ? MessageCircleQuestion : undefined,
+            ...hint("tab.writeup"),
+            label: ask ? "Questions" : "Writeup",
+            hidden: !hasWriteup,
+          },
           {
             id: "files",
             tooltip: "Show the changed files",

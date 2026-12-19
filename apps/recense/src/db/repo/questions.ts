@@ -1,4 +1,10 @@
-import type { AnswerInput, HandoffAnswer, StoredAnswer } from "@recense/contract";
+import {
+  type AnswerInput,
+  type HandoffAnswer,
+  LIMITS,
+  restoreAnswerChoices,
+  type StoredAnswer,
+} from "@recense/contract";
 import { and, desc, eq, isNotNull, isNull, type SQL } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
@@ -50,9 +56,8 @@ function allowsChoices(type: QuestionVersion["type"], count: number) {
 function carryAnswer(answer: StoredAnswer, current?: QuestionVersion): StoredAnswer {
   if (!current) return answer;
   if (answer.fingerprint === current.fingerprint) {
-    if (!answer.dropped?.length) return answer;
-    const restored = answer.dropped.filter((choice) => current.options.some((option) => option.id === choice.id));
-    return { fingerprint: answer.fingerprint, choices: [...answer.choices, ...restored] };
+    const restored = restoreAnswerChoices(answer, current.options);
+    return restored === answer ? answer : { fingerprint: answer.fingerprint, ...restored };
   }
   const ids = new Set(current.options.map((option) => option.id));
   const remaining = answer.choices.filter((choice) => ids.has(choice.id));
@@ -68,6 +73,7 @@ export async function answerForWrite(
   questionId: string | null,
   input?: AnswerInput,
   revision?: number,
+  setAside?: StoredAnswer["dropped"],
 ): Promise<StoredAnswer | null> {
   if (!questionId && !input) return null;
   if (!questionId || !input || !revision) throw new ApiError("invalid_request");
@@ -78,14 +84,23 @@ export async function answerForWrite(
     if (!option) throw new ApiError("invalid_request");
     return { id, label: option.label };
   });
-  const answer = { choices, fingerprint: question.fingerprint };
+  let answer: StoredAnswer = { choices, fingerprint: question.fingerprint };
   const newest = await newestRevision(ownerId, q, reviewId);
-  if (newest.seq === revision) return answer;
-  return carryAnswer(answer, await findQuestion(ownerId, q, reviewId, questionId, eq(revisions.id, newest.id)));
+  if (newest.seq !== revision)
+    answer = carryAnswer(answer, await findQuestion(ownerId, q, reviewId, questionId, eq(revisions.id, newest.id)));
+  // The edit replaces every choice offered on the viewed revision, including
+  // unselected options. All named ids were checked against this version above.
+  const kept = setAside?.filter(({ id }) => !question.options.some((option) => option.id === id));
+  if (!kept?.length) return answer;
+  // Reserve room for every pick, even one just set aside by the carry.
+  const room = LIMITS.questionOptions - choices.length;
+  if (!room) return answer;
+  return { ...answer, dropped: [...kept.slice(-room), ...(answer.dropped ?? [])] };
 }
 
-export function publicAnswer({ choices, dropped }: StoredAnswer) {
-  return { choices, ...(dropped && { dropped }) };
+export function publicAnswer({ choices, dropped, fingerprint }: StoredAnswer, viewed?: Omit<QuestionVersion, "type">) {
+  const answer = { choices, ...(dropped && { dropped }) };
+  return viewed?.fingerprint === fingerprint ? restoreAnswerChoices(answer, viewed.options) : answer;
 }
 
 export function readHandoffAnswers(ownerId: string, q: Queries, reviewId: string) {

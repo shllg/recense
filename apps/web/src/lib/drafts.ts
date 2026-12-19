@@ -1,7 +1,9 @@
-import { Target } from "@recense/contract";
+import { Target, type ThreadView } from "@recense/contract";
+import { draftAnswer } from "./questions.ts";
 
 const prefix = "recense.draft.";
 const instructionPrefix = "recense.instruction.";
+const baselinePrefix = "recense.answer-baseline.v1.";
 const texts = new Map<string, string | null>();
 const saving = new Set<string>();
 const reviewSaves = new Map<string, number>();
@@ -20,7 +22,11 @@ window.addEventListener("storage", (event) => {
     // A localStorage event still supplies its value when storage access is denied.
   }
   if (event.key === null) texts.clear();
-  else if (event.key.startsWith(prefix) || event.key.startsWith(instructionPrefix)) {
+  else if (
+    event.key.startsWith(prefix) ||
+    event.key.startsWith(instructionPrefix) ||
+    event.key.startsWith(baselinePrefix)
+  ) {
     texts.set(event.key, event.newValue);
   } else return;
   notify();
@@ -55,17 +61,38 @@ export function listDrafts(reviewId: string): SavedDraft[] {
       drafts.push({ key, target: null, commentId: edit[1] });
       continue;
     }
-    if (!body) continue;
     const reply = /\.reply\.([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(serialized);
     try {
       const target = Target.parse(JSON.parse(reply ? serialized.slice(0, reply.index) : serialized));
-      drafts.push({ key, target, threadId: reply?.[1] });
+      // Emptying a saved note is an edit, just like emptying a comment in Comments.
+      if (body || (target.kind === "question" && !reply)) drafts.push({ key, target, threadId: reply?.[1] });
     } catch {
-      drafts.push({ key, target: null });
+      if (body) drafts.push({ key, target: null });
     }
   }
   return drafts;
 }
+
+// An edit can outlive Send, and an empty card draft can outlive the note it cleared.
+export function reconcileDrafts(reviewId: string, threads: ThreadView[]) {
+  const drafts = listDrafts(reviewId);
+  const comments = new Map<string, ThreadView["comments"][number]>();
+  if (drafts.some((draft) => draft.commentId)) {
+    for (const thread of threads) for (const comment of thread.comments) comments.set(comment.id, comment);
+  }
+  for (const { key, target, threadId, commentId } of drafts) {
+    if (commentId) {
+      const comment = comments.get(commentId);
+      if (comment?.sent) clearDraft(key);
+      else if (comment?.answer && answerEditBaseline(key) === "" && loadDraft(key) !== comment.body)
+        saveDraft(key, comment.body);
+    } else if (target?.kind === "question" && !threadId && !loadDraft(key) && !isDraftSaving(key)) {
+      const thread = threads.findLast((t) => t.target.kind === "question" && t.target.questionId === target.questionId);
+      if (!draftAnswer(thread)?.body) clearDraft(key);
+    }
+  }
+}
+
 export function subscribeDrafts(listener: () => void) {
   listeners.add(listener);
   return () => {
@@ -90,10 +117,11 @@ export function hasDraft(key: string) {
 export function hasDraftText(key: string) {
   return !!loadDraft(key).trim();
 }
-export function saveDraft(key: string, body: string) {
+function store(key: string, body: string | null) {
   texts.set(key, body);
   try {
-    localStorage.setItem(key, body);
+    if (body === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, body);
   } catch {
     try {
       localStorage.removeItem(key);
@@ -101,15 +129,21 @@ export function saveDraft(key: string, body: string) {
       /* Storage is optional; the latest text remains in memory. */
     }
   }
+}
+// An empty baseline marks a clean, open answer edit. Older text-only drafts
+// have no baseline and keep their text until the reader edits or discards it.
+export function answerEditBaseline(key: string) {
+  const baseline = baselinePrefix + key;
+  return hasDraft(baseline) ? loadDraft(baseline) : undefined;
+}
+export function saveDraft(key: string, body: string, baseline?: string) {
+  if (baseline !== undefined && texts.get(baselinePrefix + key) !== baseline) store(baselinePrefix + key, baseline);
+  store(key, body);
   notify();
 }
 export function clearDraft(key: string) {
-  texts.set(key, null);
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    /* Storage is optional. */
-  }
+  if (key.includes(".edit.")) store(baselinePrefix + key, null);
+  store(key, null);
   notify();
 }
 export function clearDraftIfUnchanged(key: string, submitted: string) {

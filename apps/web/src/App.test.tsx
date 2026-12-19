@@ -17,17 +17,29 @@ import type { Window } from "happy-dom";
 import { afterEach, beforeEach, expect, expectTypeOf, onTestFinished, test, vi } from "vitest";
 import { resolveShortcuts } from "../../../packages/core/src/shortcuts.ts";
 import { App } from "./App.tsx";
-import { type InboxData, inboxQuery, reviewQuery, settingsQuery } from "./api/queries.ts";
+import { type InboxData, inboxQuery, reviewQuery, revisionQuery, settingsQuery } from "./api/queries.ts";
 import type { PhoneTabs } from "./components/layout/PhoneTabs.tsx";
 import type { ReviewTabs, ReviewTabsProps } from "./components/layout/ReviewTabs.tsx";
-import { clearDraft, draftKey, editDraftKey, saveDraft } from "./lib/drafts.ts";
+import {
+  beginReviewSend,
+  clearDraft,
+  draftKey,
+  editDraftKey,
+  finishReviewSend,
+  instructionKey,
+  listDrafts,
+  saveDraft,
+} from "./lib/drafts.ts";
 import { openHandoffNotice } from "./lib/handoff-notices.ts";
 import { defaultLayout, layoutStore } from "./lib/layout-store.ts";
+import * as questionsLoader from "./lib/load-questions.ts";
 import { rememberPairingSecret, takePairingSecret } from "./lib/pairing-secret.ts";
 import { loadReadingPosition, readingPositionKey } from "./lib/reading-position.ts";
 import { validateReviewSearch } from "./router.tsx";
+import { askFixture } from "./test/ask.ts";
 import { Events } from "./test/events.ts";
 import { chooseInboxView } from "./test/inbox-view.ts";
+import { stubResizeObserver } from "./test/resize.ts";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const item: InboxItem = {
@@ -86,9 +98,11 @@ const revision = {
   threads: [],
   changedBlocks: [],
 };
+let reducedMotion = false;
 let width = 1280;
 const mediaQueries = new Set<{ media: string; matches: boolean; events: EventTarget }>();
 function matchesWidth(query: string) {
+  if (query === "(prefers-reduced-motion: reduce)") return reducedMotion;
   if (query === "(prefers-color-scheme: dark)") return false;
   const constraints = [...query.matchAll(/\((min|max)-width:\s*(\d+)px\)/g)];
   if (!constraints.length) throw new Error(`Unsupported media query: ${query}`);
@@ -148,6 +162,7 @@ beforeEach(() => {
   });
   (window as unknown as Window).happyDOM.setURL(initialUrl);
   width = 1280;
+  reducedMotion = false;
   mediaQueries.clear();
   newest = 1;
   review = item;
@@ -195,20 +210,24 @@ async function chooseRevision(seq: number) {
   fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(`^Revision ${seq}\\b`) }));
 }
 
-function openingRevision(change: Partial<RevisionView>, previous?: Partial<RevisionView>) {
+function openingRevision(
+  change: Partial<RevisionView> | ((seq: number) => Partial<RevisionView>),
+  previous?: Partial<RevisionView>,
+) {
   const fallback = fetchMock.getMockImplementation();
-  fetchMock.mockImplementation(async (path, init) =>
-    path.includes("/revisions/")
-      ? Response.json({
-          ...revision,
-          writeupEmpty: true,
-          files: [],
-          docs: [],
-          seq: Number(path.split("/").at(-1)),
-          ...(path.endsWith("/1") && previous ? previous : change),
-        })
-      : (fallback?.(path, init) as Promise<Response>),
-  );
+  fetchMock.mockImplementation(async (path, init) => {
+    if (!path.includes("/revisions/")) return fallback?.(path, init) as Promise<Response>;
+    const seq = Number(path.split("/").at(-1));
+    const current = typeof change === "function" ? change(seq) : change;
+    return Response.json({
+      ...revision,
+      writeupEmpty: true,
+      files: [],
+      docs: [],
+      seq,
+      ...(seq === 1 && previous ? previous : current),
+    });
+  });
 }
 
 test("review search leaves an absent tab unset", () => {
@@ -4939,4 +4958,2160 @@ test("a confirmed live event refetches the review and the Sent notice shows the 
     });
   });
   await notice.findByText("The agent picked up your feedback.");
+});
+
+function questionThread(questionId: string, sent = false): ThreadView {
+  const target = { kind: "question", path: "round.json", questionId } as const;
+  return {
+    id: crypto.randomUUID(),
+    target,
+    state: sent ? "sent" : "open",
+    createdOn: 1,
+    placement: { status: "placed", location: target },
+    comments: [
+      {
+        id: crypto.randomUUID(),
+        author: "user",
+        sent,
+        sentOn: sent ? 1 : null,
+        body: "",
+        answer: { choices: [{ id: "yes", label: "Yes" }] },
+      },
+    ],
+  };
+}
+
+function openAsk(size: number, tab = "", prepare?: (fixture: ReturnType<typeof askFixture>) => void) {
+  width = size;
+  vi.stubGlobal("innerWidth", size);
+  vi.stubGlobal("innerHeight", size === 390 ? 844 : 1000);
+  const fixture = askFixture();
+  prepare?.(fixture);
+  const count = () => fixture.threads.flatMap((t) => t.comments).filter((c) => c.author === "user" && !c.sent).length;
+  review = { ...item, kind: "ask", unsentCount: count() };
+  openingRevision((seq) => ({ ...fixture.view(seq), writeup: { sections: [] } }));
+  const fallback = fetchMock.getMockImplementation();
+  fetchMock.mockImplementation(async (path, init) => {
+    if (init?.method === "DELETE" || (init?.body && init.method)) {
+      const response = fixture.write(path, init.method, String(init.body ?? "{}"));
+      review = { ...review, unsentCount: count() };
+      return response;
+    }
+    return fallback?.(path, init) as Promise<Response>;
+  });
+  const { history } = mount(`/r/${id}${tab}`);
+  return { ...fixture, history };
+}
+const askCard = (n: number) => screen.findByRole("region", { name: `Question ${n} of 5` });
+const askButton = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
+
+test("phone Ask fills the page, saves all four answer types and sends directly from its summary", async () => {
+  saveDraft(instructionKey(id), "Only from Send feedback");
+  const { writes } = openAsk(390);
+  await askCard(1);
+  expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  expect(screen.queryByRole("navigation", { name: "Review tabs" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Send and approve" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Close questions" }).getAttribute("href")).toBe("/");
+  expect(screen.getByRole("progressbar").getAttribute("max")).toBe("5");
+  fireEvent.click(askButton("Yes"));
+  await askCard(2);
+  fireEvent.click(askButton("Back"));
+  await askCard(1);
+  expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(askButton("Next"));
+  await askCard(2);
+  fireEvent.click(askButton(/Seed/));
+  await askCard(3);
+  fireEvent.click(askButton("Soil"));
+  await waitFor(() => expect(askButton("Next").disabled).toBe(false));
+  fireEvent.click(askButton("Next"));
+  const sheet = await screen.findByRole("dialog", { name: "Note" });
+  fireEvent.change(within(sheet).getByRole("textbox"), { target: { value: "After rain" } });
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes.at(-1)?.payload).toMatchObject({ answer: { choices: [] }, revision: 1, body: "After rain" });
+  fireEvent.click(askButton("Next"));
+  await askCard(5);
+  fireEvent.click(askButton("Later"));
+  await screen.findByRole("heading", { name: "4 answered · 1 for later" });
+  expect(writes).toHaveLength(4);
+  fireEvent.click(askButton(/Water now.*Later/));
+  await askCard(5);
+  fireEvent.click(askButton("Later"));
+  fireEvent.click(await screen.findByRole("button", { name: "Send 4 answers" }));
+  await screen.findByRole("dialog", { name: "Sent" });
+  expect(writes.at(-1)).toEqual({
+    path: `/api/v1/reviews/${id}/sends`,
+    method: "POST",
+    payload: { revision: 1, kind: "go" },
+  });
+  expect(localStorage.getItem(instructionKey(id))).toBe("Only from Send feedback");
+});
+
+test.each([
+  { x: 200, y: 0, word: "Yes", choice: "yes", reduce: false },
+  { x: -200, y: 0, word: "No", choice: "no", reduce: false },
+  { x: 0, y: -250, word: "Later", choice: null, reduce: false },
+  { x: 200, y: 0, word: "Yes", choice: "yes", reduce: true },
+])("phone touch swipe $word (reduced motion $reduce)", async ({ x, y, word, choice, reduce }) => {
+  reducedMotion = reduce;
+  const { writes } = openAsk(390);
+  const card = await askCard(1);
+  vi.spyOn(card, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 390, 700));
+  const touch = { pointerId: 1, pointerType: "touch", isPrimary: true };
+  fireEvent.pointerDown(card, { ...touch, clientX: 200, clientY: 300 });
+  fireEvent.pointerMove(card, { ...touch, clientX: 200 + x, clientY: 300 + y });
+  expect(card.querySelector(".em-question-word")?.textContent).toBe(word);
+  expect(!!card.style.transform).toBe(!reduce);
+  fireEvent.pointerUp(card, { ...touch, clientX: 200 + x, clientY: 300 + y });
+  await askCard(2);
+  if (reduce) expect(card.style.transform).toBe("");
+  if (choice) expect(writes[0]?.payload.answer.choices).toEqual([choice]);
+  else expect(writes).toHaveLength(0);
+});
+
+test("desktop question keys stay in the reading pane and the note saves the latest choices", async () => {
+  const { writes } = openAsk(1280, "?tab=writeup");
+  const card = await askCard(1);
+  expect(screen.getByTestId("reading-pane").contains(card)).toBe(true);
+  expect(document.activeElement).toBe(card);
+  fireEvent.keyDown(card, { key: "ArrowLeft" });
+  fireEvent.keyDown(await askCard(2), { key: "Backspace" });
+  fireEvent.keyDown(await askCard(1), { key: "ArrowRight" });
+  const one = await askCard(2);
+  fireEvent.keyDown(one, { key: "n" });
+  const note = await screen.findByRole("textbox", { name: "Note" });
+  fireEvent.change(note, { target: { value: "Plant first" } });
+  one.focus();
+  fireEvent.keyDown(one, { key: "2" });
+  await waitFor(() => expect(askButton("Soil").getAttribute("aria-pressed")).toBe("true"));
+  expect(writes.at(-1)).toMatchObject({
+    method: "POST",
+    payload: { revision: 1, body: "", answer: { choices: ["soil"] } },
+  });
+  expect(screen.getByDisplayValue("Plant first")).toBe(note);
+  await waitFor(() => expect(askButton("Save note").disabled).toBe(false));
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes.at(-1)).toMatchObject({
+    method: "PATCH",
+    payload: { revision: 1, body: "Plant first", answer: { choices: ["soil"] } },
+  });
+  fireEvent.click(askButton("Next"));
+  await askCard(3);
+  expect(screen.getByRole("tab", { name: "Questions" }).getAttribute("aria-selected")).toBe("true");
+  const many = await askCard(3);
+  fireEvent.keyDown(many, { key: "1" });
+  await waitFor(() => expect(askButton("Next").disabled).toBe(false));
+  expect(askButton(/Seed/).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.keyDown(many, { key: "ArrowUp" });
+  await askCard(4);
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Note" }));
+  fireEvent.click(askButton("Cancel"));
+  fireEvent.keyDown(await askCard(4), { key: "Enter" });
+  await askCard(5);
+  const yes = askButton("Yes");
+  yes.focus();
+  // Happy DOM needs the native button activation after an uncancelled Enter.
+  expect(fireEvent.keyDown(yes, { key: "Enter" })).toBe(true);
+  fireEvent.click(yes);
+  await screen.findByRole("heading", { name: "4 answered · 1 for later" });
+  expect(writes.at(-1)?.payload.answer.choices).toEqual(["yes"]);
+  expect(
+    within(screen.getByRole("region", { name: "Question summary" })).queryByRole("button", { name: /Send/ }),
+  ).toBeNull();
+});
+
+test("the Comments tab on a phone Ask keeps its navigation", async () => {
+  openAsk(390, "?tab=comments");
+  const tabs = await screen.findByRole("navigation", { name: "Review tabs" });
+  expect(await within(tabs).findByRole("link", { name: "Questions" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Close questions" })).toBeNull();
+});
+
+test.each(["Diff", "Docs"])("a phone Ask with %s keeps the Questions and content tabs", async (label) => {
+  width = 390;
+  review = { ...item, kind: "ask", unsentCount: 0 };
+  const content =
+    label === "Diff"
+      ? { files: [{ ...diffFile, topic: null }] }
+      : {
+          resources: [{ path: "notes.pdf", title: null, bytes: 12, pages: 1, url: `/api/v1/media/${"a".repeat(64)}` }],
+        };
+  openingRevision({ questionSet: askFixture().set, writeup: { sections: [] }, ...content });
+  mount(`/r/${id}`);
+  await askCard(1);
+  const tabs = within(screen.getByRole("navigation", { name: "Review tabs" }));
+  expect(tabs.getByRole("link", { name: "Questions" }).getAttribute("aria-current")).toBe("page");
+  expect(tabs.getByRole("link", { name: label }).getAttribute("href")).toContain(`tab=${label.toLowerCase()}`);
+  expect(screen.queryByRole("link", { name: "Close questions" })).toBeNull();
+  expect(screen.getByRole("region", { name: "Send and approve" })).toBeTruthy();
+});
+
+test("a refused answer leaves the question in place and shows the mutation message", async () => {
+  openAsk(390);
+  await askCard(1);
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ error: { code: "invalid_request", message: "Question changed since opening." } }, { status: 400 }),
+  );
+  fireEvent.click(askButton("Yes"));
+  await screen.findByText("Question changed since opening.");
+  expect(await askCard(1)).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Question 2 of 5" })).toBeNull();
+});
+
+test("an empty Ask folds sent answers, changed and removed questions, and rendered agent replies", async () => {
+  openAsk(390, "", ({ set, threads }) => {
+    for (const q of set.questions) q.open = false;
+    for (const questionId of ["removed", "start"]) {
+      const target = { kind: "question", path: set.path, questionId } as const;
+      threads.push({
+        id: crypto.randomUUID(),
+        target,
+        state: "answered",
+        createdOn: 1,
+        questionChanged: true,
+        placement:
+          questionId === "removed"
+            ? { status: "unplaced", reason: "block-gone" }
+            : { status: "placed", location: target },
+        comments: [
+          {
+            id: crypto.randomUUID(),
+            author: "user",
+            body: "",
+            sent: true,
+            sentOn: 1,
+            answer: { choices: [{ id: "yes", label: "Yes" }] },
+          },
+          {
+            id: crypto.randomUUID(),
+            author: "agent",
+            body: "Recorded",
+            outcome: "explained",
+            html: "<p><strong>Recorded</strong></p>",
+            sent: false,
+            sentOn: null,
+          },
+        ],
+      });
+    }
+  });
+  await screen.findByText("No open questions.");
+  const disclosure = screen.getByText("Answered (2)").closest("details");
+  expect(disclosure?.open).toBe(false);
+  expect(disclosure?.querySelector("summary")?.textContent).toBe("Answered (2)");
+  expect(disclosure?.querySelector("h3")?.textContent).toBe("Start planting?");
+  expect(screen.getByText("No longer asked")).toBeTruthy();
+  expect(disclosure?.querySelectorAll("strong")).toHaveLength(2);
+  expect(screen.getAllByText("Explained")).toHaveLength(2);
+  expect(disclosure?.textContent).toContain("Question changed");
+});
+
+function onlyStart({ set }: ReturnType<typeof askFixture>) {
+  set.questions = set.questions.filter((q) => q.id === "start");
+}
+
+test.each(["card", "summary"])(
+  "both unsent answers show and the earlier one can be deleted from the %s",
+  async (surface) => {
+    const thread = questionThread("start");
+    const earlierId = crypto.randomUUID();
+    const newestId = crypto.randomUUID();
+    const note = '<img src=x onerror="alert(1)">';
+    const label = "<script>alert(2)</script>";
+    thread.comments = [
+      {
+        id: earlierId,
+        author: "user",
+        sent: false,
+        sentOn: null,
+        body: note,
+        answer: { choices: [{ id: "no", label: "No" }], dropped: [{ id: "old", label }] },
+      },
+      {
+        id: newestId,
+        author: "user",
+        sent: false,
+        sentOn: null,
+        body: "Plant today",
+        answer: { choices: [{ id: "yes", label: "Yes" }] },
+      },
+    ];
+    const { writes } = openAsk(390, "", (fixture) => {
+      onlyStart(fixture);
+      for (const q of fixture.set.questions) q.open = false;
+      fixture.threads.push(thread);
+    });
+    const checkEarlier = (container: HTMLElement) => {
+      expect(container.textContent).toContain(`No · Set aside: ${label} · Note: ${note}`);
+      expect(container.querySelector("script, img, [onerror]")).toBeNull();
+      expect(within(container).getByText("Also unsent: 1 earlier answer")).toBeTruthy();
+      return within(container).getByRole("button", { name: "Delete" });
+    };
+    const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+    expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true");
+    expect(within(card).getByText("Plant today")).toBeTruthy();
+    if (surface === "card") checkEarlier(card);
+    fireEvent.click(askButton("Next"));
+    const summary = await screen.findByRole("region", { name: "Question summary" });
+    expect(within(summary).getByText("1 answered · 0 for later")).toBeTruthy();
+    const row = within(summary).getByRole("listitem");
+    expect(row.textContent).toContain("Yes · Note: Plant today");
+    const remove = checkEarlier(row);
+    expect(askButton("Send 2 answers").disabled).toBe(false);
+    if (surface === "card") {
+      fireEvent.click(askButton(/Start planting/));
+      fireEvent.click(checkEarlier(await screen.findByRole("region", { name: "Question 1 of 1" })));
+    } else fireEvent.click(remove);
+    const dialog = await screen.findByRole("alertdialog", { name: "Delete this answer?" });
+    const restore = surface === "summary" ? failAskRefresh() : undefined;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    if (restore) {
+      expect(askButton("Send 2 answers").disabled).toBe(true);
+      restore();
+      fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    }
+    if (surface === "card") fireEvent.click(askButton("Next"));
+    await screen.findByRole("button", { name: "Send 1 answer" });
+    expect(writes).toMatchObject([{ method: "DELETE", path: `/api/v1/comments/${earlierId}` }]);
+    expect(cachedAsk()?.threads[0]?.comments).toMatchObject([{ id: newestId, body: "Plant today" }]);
+    expect(screen.queryByText(/Also unsent/)).toBeNull();
+    expect(screen.getByText("1 answered · 0 for later")).toBeTruthy();
+    expect(askButton(/Start planting/).textContent).toContain("Yes · Note: Plant today");
+    await waitFor(() => expect(askButton("Send 1 answer").disabled).toBe(false));
+  },
+);
+
+test("cancelling Delete keeps both earlier answers and a pick edits only the newest", async () => {
+  const thread = questionThread("start");
+  thread.comments = ["First", "Second", "Newest"].map((body) => ({
+    id: crypto.randomUUID(),
+    author: "user",
+    sent: false,
+    sentOn: null,
+    body,
+    answer: { choices: [{ id: "yes", label: "Yes" }] },
+  }));
+  const newestId = thread.comments.at(-1)?.id;
+  const { writes } = openAsk(1280, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.threads.push(thread);
+  });
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  expect(within(card).getByText("Also unsent: 2 earlier answers")).toBeTruthy();
+  const remove = within(card).getByRole("button", { name: "Delete", description: /Second/ });
+  remove.focus();
+  fireEvent.click(remove);
+  const dialog = await screen.findByRole("alertdialog", { name: "Delete this answer?" });
+  expect(dialog.textContent).toContain("Yes · Note: Second");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(document.activeElement === remove).toBe(true));
+  fireEvent.click(askButton("No"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(writes).toMatchObject([
+    { method: "PATCH", path: `/api/v1/comments/${newestId}`, payload: { body: "Newest", answer: { choices: ["no"] } } },
+  ]);
+  expect(summary.textContent).toContain("Yes · Note: First");
+  expect(summary.textContent).toContain("Yes · Note: Second");
+  expect(summary.textContent).toContain("No · Note: Newest");
+  expect(askButton("Send 3 answers").disabled).toBe(false);
+});
+
+test("an instruction alone never enables the phone summary Send", async () => {
+  saveDraft(instructionKey(id), "For the Send sheet");
+  const { writes } = openAsk(390, "", onlyStart);
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  const send = await screen.findByRole<HTMLButtonElement>("button", { name: "Send answers" });
+  expect(send.disabled).toBe(true);
+  expect(document.getElementById(send.getAttribute("aria-describedby") ?? "")?.textContent?.trim()).toBe(
+    "Answer a question first.",
+  );
+  fireEvent.click(send);
+  expect(writes).toEqual([]);
+});
+
+function reviewComment(): ThreadView {
+  const target = { kind: "review" } as const;
+  return {
+    id: crypto.randomUUID(),
+    target,
+    createdOn: 1,
+    placement: { status: "placed", location: target },
+    state: "open",
+    comments: [{ id: crypto.randomUUID(), author: "user", body: "Check again", sent: false, sentOn: null }],
+  };
+}
+
+test("the summary names both review comments and answers in the Send count", async () => {
+  openAsk(390, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.threads.push(questionThread("start"), reviewComment());
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  expect((await screen.findByRole<HTMLButtonElement>("button", { name: "Send 1 comment and 1 answer" })).disabled).toBe(
+    false,
+  );
+});
+
+test("the summary marks changed questions and counts read-only removed drafts after the deck", async () => {
+  openAsk(390, "", (fixture) => {
+    onlyStart(fixture);
+    const removed = questionThread("former");
+    removed.placement = { status: "unplaced", reason: "block-gone" };
+    fixture.threads.push({ ...questionThread("start"), questionChanged: true }, removed);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  const summary = within(await screen.findByRole("region", { name: "Question summary" }));
+  expect(summary.getByRole("heading", { name: "2 answered · 0 for later" })).toBeTruthy();
+  const rows = summary.getAllByRole("listitem");
+  expect(rows[0]?.textContent).toContain("Question changed");
+  expect(rows[1]?.querySelector("button")).toBeNull();
+  expect(rows[1]?.textContent).toContain("former");
+  expect(rows[1]?.textContent).toContain("No longer asked");
+  expect(rows[1]?.textContent).toContain("Yes");
+  expect(askButton("Send 2 answers").disabled).toBe(false);
+});
+
+test("the summary shows a removed draft even when there are no cards", async () => {
+  openAsk(390, "", ({ set, threads }) => {
+    for (const q of set.questions) q.open = false;
+    threads.push(questionThread("retired"));
+  });
+  await screen.findByText("No longer asked");
+  expect(askButton("Send 1 answer").disabled).toBe(false);
+});
+
+test("Show in a blocked summary opens the first unsaved question note in deck order", async () => {
+  openAsk(390, "", ({ set, threads }) => {
+    set.questions = set.questions.slice(0, 2);
+    const first = questionThread("start");
+    threads.push(first);
+    saveDraft(draftKey(id, { kind: "question", path: set.path, questionId: "first" }), "Second");
+    saveDraft(draftKey(id, first.target), "First");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  await screen.findByRole("region", { name: "Question summary" });
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  const reason = screen.getByText(/2 unsaved comments: save or discard them first/);
+  expect(reason.textContent).toContain("Start planting?");
+  fireEvent.click(askButton("Show"));
+  const note = within(await screen.findByRole("dialog", { name: "Note" }));
+  expect(note.getByRole<HTMLTextAreaElement>("textbox").value).toBe("First");
+});
+
+test("Show for a review draft opens Comments and focuses Unsaved comments", async () => {
+  saveDraft(draftKey(id, { kind: "review" }), "Unfinished");
+  openAsk(390, "", onlyStart);
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Show" }));
+  const drafts = within(await screen.findByRole("region", { name: "Unsaved comments" }));
+  await waitFor(() => expect(document.activeElement).toBe(drafts.getByRole("heading", { name: /Unsaved comments/ })));
+  expect(drafts.getByText("Unfinished")).toBeTruthy();
+});
+
+test("the phone revision banner stays above the card and the disabled summary and switches on Show", async () => {
+  newest = 2;
+  const { history } = openAsk(390, "?rev=1", (fixture) => {
+    onlyStart(fixture);
+    fixture.threads.push(questionThread("start"));
+  });
+  await screen.findByText("Revision 2 is ready.");
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  const send = await screen.findByRole<HTMLButtonElement>("button", { name: "Send 1 answer" });
+  expect(send.disabled).toBe(true);
+  const reason = document.getElementById(send.getAttribute("aria-describedby") ?? "");
+  expect(reason?.textContent).toBe("Revision 2 is newer. Switch to it to send or approve.");
+  const show = askButton("Show");
+  expect(reason?.closest('[role="status"]')?.contains(show)).toBe(true);
+  fireEvent.click(show);
+  await waitFor(() => expect(history.location.search).toContain("rev=2"));
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  await waitFor(() => expect(askButton("Send 1 answer").disabled).toBe(false));
+});
+
+test.each(["summary", "question"])(
+  "a new revision restores a remembered %s only if it still applies",
+  async (stoppedAt) => {
+    newest = 2;
+    const { history } = openAsk(390, "?rev=1", ({ set }) => {
+      set.questions = set.questions.slice(0, 2);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+    await screen.findByText("What comes first?");
+    if (stoppedAt === "summary") {
+      fireEvent.click(askButton("Later"));
+      await screen.findByRole("region", { name: "Question summary" });
+      expect(loadReadingPosition(readingPositionKey(id, "questions"))?.id).toBe("questions:summary:1");
+    }
+    fireEvent.click(askButton("Show"));
+    await waitFor(() => expect(history.location.search).toContain("rev=2"));
+    await waitFor(() => expect(screen.queryByText("Revision 2 is ready.")).toBeNull());
+    await screen.findByText(stoppedAt === "summary" ? "Start planting?" : "What comes first?");
+    expect(loadReadingPosition(readingPositionKey(id, "questions"))?.id).toBe(
+      stoppedAt === "summary" ? "question:start" : "question:first",
+    );
+  },
+);
+
+test.each([390, 900, 1280])("Comment on review mounts the Ask composer at %i px", async (size) => {
+  openAsk(size, size === 390 ? "?tab=comments" : "");
+  if (size === 390) await screen.findByRole("link", { name: "Questions" });
+  else await askCard(1);
+  fireEvent.keyDown(askButton(size === 390 ? "More" : "More review actions"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Comment on review" }));
+  const comment = await screen.findByRole("textbox", { name: "Comment" });
+  expect(comment.closest("form")?.textContent).toContain("Whole review");
+});
+
+test("the card link opens a closed question for another answer without changing its history", async () => {
+  const thread = questionThread("water", true);
+  const { writes } = openAsk(1280, "?tab=comments", ({ set, threads }) => {
+    for (const q of set.questions) if (q.id === "water") q.open = false;
+    threads.push(thread);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Answer on the card" }));
+  await askCard(5);
+  fireEvent.click(askButton("No"));
+  await screen.findByRole("region", { name: "Question summary" });
+  expect(writes[0]?.path).toBe(`/api/v1/threads/${thread.id}/comments`);
+  expect(thread.comments[0]?.answer?.choices[0]?.id).toBe("yes");
+});
+
+test("resuming a local note for a dropped question offers only Discard in the summary", async () => {
+  const key = draftKey(id, { kind: "question", path: "round.json", questionId: "removed" });
+  saveDraft(key, "Keep this text until discarded");
+  const { writes } = openAsk(1280, "?tab=comments");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  const status = await screen.findByText("This question is no longer asked.");
+  expect(screen.getByRole("region", { name: "Question summary" }).contains(status)).toBe(true);
+  expect(screen.getByText("No longer asked")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  expect(screen.getByText("Keep this text until discarded")).toBeTruthy();
+  fireEvent.click(askButton("Discard"));
+  await waitFor(() => expect(status.isConnected).toBe(false));
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+test("the Send bar still names unsent answers after the question set is removed", async () => {
+  const thread = questionThread("former");
+  thread.placement = { status: "unplaced", reason: "block-gone" };
+  review = { ...item, unsentCount: 1 };
+  openingRevision({ writeupEmpty: false, threads: [thread] });
+  mount(`/r/${id}?tab=comments`);
+  await screen.findByText("Answer: Yes");
+  expect(askButton("Send 1 answer").disabled).toBe(false);
+});
+
+test("Send waits for matching counts even after the question set is removed", async () => {
+  const thread = questionThread("former");
+  thread.placement = { status: "unplaced", reason: "block-gone" };
+  review = { ...item, unsentCount: 2 };
+  openingRevision({ writeupEmpty: false, threads: [thread] });
+  mount(`/r/${id}?tab=comments`);
+  const send = await screen.findByRole<HTMLButtonElement>("button", { name: "Send 1 answer" });
+  expect(send.disabled).toBe(true);
+  review = { ...review, unsentCount: 1 };
+  fireEvent.click(askButton("Retry"));
+  await waitFor(() => expect(askButton("Send 1 answer").disabled).toBe(false));
+  expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/sends"))).toBe(false);
+});
+
+test("Resume offers Discard when the whole question set is gone", async () => {
+  const key = draftKey(id, { kind: "question", path: "gone.json", questionId: "water" });
+  saveDraft(key, "A local note");
+  openingRevision({ writeupEmpty: false });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  const summary = within(await screen.findByRole("region", { name: "Question summary" }));
+  expect(summary.getByText("No longer asked")).toBeTruthy();
+  expect(summary.getByText("A local note")).toBeTruthy();
+  fireEvent.click(summary.getByRole("button", { name: "Discard" }));
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+test("a question still present on a review resumes as an answer note", async () => {
+  review = { ...item, unsentCount: 1 };
+  const key = draftKey(id, { kind: "question", path: "round.json", questionId: "start" });
+  saveDraft(key, "Keep this choice");
+  openingRevision({ writeupEmpty: false, questionSet: askFixture().set, threads: [questionThread("start")] });
+  mount(`/r/${id}?tab=comments`);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  await screen.findByRole("textbox", { name: "Note" });
+  expect(screen.queryByText("This question is no longer asked.")).toBeNull();
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  fireEvent.click(askButton("Save note"));
+  await waitFor(() => expect(localStorage.getItem(key)).toBeNull());
+  const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+    revision: 1,
+    body: "Keep this choice",
+    answer: { choices: ["yes"] },
+  });
+});
+
+test("the Sent notice defers the first text question's sheet until Close", async () => {
+  openHandoffNotice(id, { waited: false, pickedUpAt: null, newestRevision: 1 });
+  openAsk(390, "", ({ set }) => {
+    set.questions = set.questions.filter((q) => q.type === "text");
+  });
+  await screen.findByText("When should we plant?");
+  const notice = await screen.findByRole("dialog", { name: "Sent" });
+  expect(screen.queryByRole("dialog", { name: "Note", hidden: true })).toBeNull();
+  expect(screen.queryByPlaceholderText("Add a note")).toBeNull();
+  fireEvent.click(within(notice).getByRole("button", { name: "Close" }));
+  const note = await screen.findByRole("dialog", { name: "Note" });
+  expect(within(note).getByRole("textbox")).toBeTruthy();
+});
+
+test("a second finger cancels the phone drag even past the answer threshold", async () => {
+  const { writes } = openAsk(390);
+  const card = await askCard(1);
+  const touch = { pointerType: "touch", pointerId: 1, clientY: 100, isPrimary: true };
+  fireEvent.pointerDown(card, { ...touch, clientX: 10 });
+  fireEvent.pointerMove(card, { ...touch, clientX: 240 });
+  expect(card.style.transform).toContain("translateX");
+  fireEvent.pointerDown(card, { ...touch, pointerId: 2, clientX: 30 });
+  expect(card.style.transform).toBe("");
+  expect(card.querySelector<HTMLElement>(".em-question-word")?.style.opacity).toBe("0");
+  fireEvent.pointerUp(card, { ...touch, clientX: 250 });
+  fireEvent.pointerUp(card, { ...touch, pointerId: 2, clientX: 250 });
+  await act(async () => {});
+  expect(writes).toEqual([]);
+  expect(await askCard(1)).toBe(card);
+});
+
+test("phone swipes preserve zoom and remeasure native scrolling as the note grows", async () => {
+  const resize = stubResizeObserver();
+  openAsk(390);
+  const card = await askCard(1);
+  const scroller = card.querySelector<HTMLElement>(".em-question-scroll");
+  const content = scroller?.firstElementChild;
+  if (!scroller || !content) throw new Error("Missing card content");
+  expect(scroller.style.touchAction).toBe("pinch-zoom");
+  fireEvent.click(askButton("Add a note"));
+  const note = await screen.findByRole("textbox", { name: "Note" });
+  fireEvent.change(note, { target: { value: "Long note" } });
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  const saved = within(card).getByText("Long note");
+  expect(content.contains(saved)).toBe(true);
+  Object.defineProperties(scroller, {
+    clientHeight: { value: 400, configurable: true },
+    scrollHeight: { value: 600, configurable: true },
+  });
+  act(() => resize(content, new DOMRect(0, 0, 390, 600)));
+  expect(scroller.style.touchAction).toBe("pan-y pinch-zoom");
+  scroller.scrollTop = 200;
+  fireEvent.scroll(scroller);
+  expect(scroller.style.touchAction).toBe("pan-up pinch-zoom");
+});
+
+test("a pick advances past a closed, saved note and preserves its text", async () => {
+  const { writes } = openAsk(1280);
+  await askCard(1);
+  fireEvent.click(askButton("Later"));
+  await askCard(2);
+  fireEvent.click(askButton("Add a note"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Use compost" } });
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  fireEvent.click(askButton(/Seed/));
+  await askCard(3);
+  expect(writes.at(-1)?.payload.body).toBe("Use compost");
+});
+
+test("a pick with the note open saves only the choice and stays on the card", async () => {
+  const { writes } = openAsk(1280, "", ({ set, threads }) => {
+    set.questions = set.questions.filter((q) => q.type === "one");
+    const thread = questionThread("first");
+    for (const comment of thread.comments) {
+      comment.body = "Use compost";
+      comment.answer = { choices: [{ id: "seed", label: "Seed" }] };
+    }
+    threads.push(thread);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit note" }));
+  const note = screen.getByRole("textbox", { name: "Edit note" });
+  fireEvent.change(note, { target: { value: "Unfinished" } });
+  fireEvent.click(askButton("Soil"));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]?.payload).toMatchObject({ body: "Use compost", answer: { choices: ["soil"] } });
+  await waitFor(() => expect(askButton("Save note").disabled).toBe(false));
+  expect(screen.getByDisplayValue("Unfinished")).toBe(note);
+  expect(askButton("Soil").getAttribute("aria-pressed")).toBe("true");
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes[1]?.payload).toMatchObject({ body: "Unfinished", answer: { choices: ["soil"] } });
+});
+
+const askRevisionKey = ["revision", id, 1];
+const cachedAsk = () => client.getQueryData<RevisionView>(askRevisionKey);
+const refreshAsk = () => client.invalidateQueries({ queryKey: askRevisionKey });
+
+function holdAnswerSave() {
+  const write = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  const fetch = fetchMock.getMockImplementation();
+  const writing = vi.fn();
+  const reading = vi.fn();
+  fetchMock.mockImplementation(async (path, init) => {
+    if (init?.method && init.method !== "GET") {
+      writing();
+      await write.promise;
+    } else if (path.includes("/revisions/")) {
+      reading();
+      await read.promise;
+    }
+    return fetch?.(path, init) as Promise<Response>;
+  });
+  onTestFinished(() => {
+    write.resolve();
+    read.resolve();
+  });
+  return { write, read, writing, reading };
+}
+
+test("two quick picks, Delete and Send stay locked through a remount and the answer read", async () => {
+  const thread = questionThread("start");
+  const { writes } = openAsk(1280, "", ({ threads }) => threads.push(thread));
+  await askCard(1);
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("No"));
+  fireEvent.click(askButton("Yes"));
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  expect(askButton("Yes").disabled).toBe(true);
+  expect(askButton("Add a note").disabled).toBe(true);
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.click(askButton("Send 1 answer"));
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  const remove = await screen.findByRole<HTMLButtonElement>("button", { name: "Delete" });
+  expect(remove.disabled).toBe(true);
+  fireEvent.click(remove);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
+  expect(remove.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+  const card = await askCard(1);
+  expect(askButton("No").disabled).toBe(true);
+  fireEvent.keyDown(card, { key: "ArrowRight" });
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  await act(async () => hold.read.resolve());
+  await waitFor(() => expect(askButton("No").disabled).toBe(false));
+  expect(askButton("No").getAttribute("aria-pressed")).toBe("true");
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { answer: { choices: ["no"] } } }]);
+  expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+});
+
+function twoManyAnswers(fixture: ReturnType<typeof askFixture>) {
+  onlyManyWithAnswer(fixture);
+  const thread = fixture.threads[0];
+  const latest = thread?.comments[0];
+  if (latest) thread?.comments.unshift({ ...latest, id: crypto.randomUUID(), body: "Earlier" });
+}
+
+test("clearing the newest answer locks the card until the preceding answer is read", async () => {
+  const { writes, threads } = openAsk(1280, "", twoManyAnswers);
+  const newestId = threads[0]?.comments.at(-1)?.id;
+  const seed = await screen.findByRole("button", { name: /Seed/ });
+  const hold = holdAnswerSave();
+  fireEvent.click(seed);
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  expect(askButton("Soil").disabled).toBe(true);
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
+  expect(askButton("Soil").disabled).toBe(true);
+  fireEvent.click(askButton("Soil"));
+  await act(async () => hold.read.resolve());
+  await waitFor(() => expect(askButton("Next").disabled).toBe(false));
+  fireEvent.click(askButton("Next"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  expect(summary.textContent).toContain("Seed · Note: Earlier");
+  expect(writes).toMatchObject([{ method: "DELETE", path: `/api/v1/comments/${newestId}` }]);
+});
+
+test("Send locks the card actions but keeps new note text before the hand-off arrives", async () => {
+  const thread = questionThread("start");
+  const { writes } = openAsk(1280, "", ({ threads }) => threads.push(thread));
+  const card = await askCard(1);
+  fireEvent.click(askButton("Add a note"));
+  const note = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+  card.focus();
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("Send 1 answer"));
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  expect(askButton("No").disabled).toBe(true);
+  fireEvent.click(askButton("No"));
+  fireEvent.keyDown(card, { key: "ArrowLeft" });
+  expect(note.disabled).toBe(false);
+  fireEvent.change(note, { target: { value: "One more thing" } });
+  expect(askButton("Save note").disabled).toBe(true);
+  await act(async () => {
+    hold.write.resolve();
+    hold.read.resolve();
+  });
+  await screen.findByRole("dialog", { name: "Sent" });
+  expect(writes).toMatchObject([{ path: `/api/v1/reviews/${id}/sends` }]);
+  expect(localStorage.getItem(draftKey(id, thread.target))).toBe("One more thing");
+});
+
+test("each many-choice toggle saves before Next and locks Send through the read", async () => {
+  const { writes } = openAsk(1280, "", onlyManyWithAnswer);
+  const soil = await screen.findByRole<HTMLButtonElement>("button", { name: "Soil" });
+  const hold = holdAnswerSave();
+  fireEvent.click(soil);
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  expect(soil.disabled).toBe(true);
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.click(askButton(/Seed/));
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
+  expect(soil.disabled).toBe(true);
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  await act(async () => hold.read.resolve());
+  await waitFor(() => expect(soil.disabled).toBe(false));
+  expect(soil.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(askButton(/Seed/));
+  await waitFor(() => expect(askButton(/Seed/).getAttribute("aria-pressed")).toBe("false"));
+  await waitFor(() => expect(askButton("Next").disabled).toBe(false));
+  fireEvent.click(askButton("Next"));
+  await screen.findByRole("region", { name: "Question summary" });
+  expect(writes.map((w) => w.payload.answer.choices)).toEqual([["seed", "soil"], ["soil"]]);
+});
+
+test("a many-choice toggle sends only active picks and shows the retained set-aside choice", async () => {
+  const { writes } = openAsk(1280, "", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    const answer = fixture.threads[0]?.comments[0]?.answer;
+    if (answer) answer.dropped = [{ id: "water", label: "Water" }];
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Soil" }));
+  await waitFor(() => expect(askButton("Soil").getAttribute("aria-pressed")).toBe("true"));
+  await waitFor(() => expect(askButton("Next").disabled).toBe(false));
+  fireEvent.click(askButton("Next"));
+  await screen.findByText("Seed, Soil · Set aside: Water");
+  expect(writes.map((w) => w.payload.answer.choices)).toEqual([["seed", "soil"]]);
+});
+
+test("an emptied note blocks Send until saved or discarded", async () => {
+  const { writes } = openAsk(1280, "", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    for (const comment of fixture.threads[0]?.comments ?? []) comment.body = "After rain";
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit note" }));
+  const field = screen.getByRole("textbox", { name: "Edit note" });
+  fireEvent.change(field, { target: { value: "" } });
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  expect(screen.getByText(/1 unsaved comment: save or discard/)).toBeTruthy();
+  fireEvent.click(askButton("Send 1 answer"));
+  expect(writes).toEqual([]);
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Add a note" });
+  expect(askButton("Send 1 answer").disabled).toBe(false);
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "", answer: { choices: ["seed"] } } }]);
+});
+
+test("a focused note accepts typing during a background read", async () => {
+  openAsk(1280, "", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+  const hold = holdAnswerSave();
+  const refresh = refreshAsk();
+  await waitFor(() => expect(askButton("Soil").disabled).toBe(true));
+  expect(field.disabled).toBe(false);
+  expect(document.activeElement).toBe(field);
+  fireEvent.change(field, { target: { value: "Still typing" } });
+  expect(askButton("Save note").disabled).toBe(true);
+  await act(async () => {
+    hold.read.resolve();
+    await refresh;
+  });
+  await waitFor(() => expect(askButton("Save note").disabled).toBe(false));
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("Still typing");
+});
+
+test("a clean open note follows a refresh and saves against the displayed answer", async () => {
+  const { threads, writes } = openAsk(1280, "", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+  for (const comment of threads[0]?.comments ?? []) comment.body = "After rain";
+  await act(refreshAsk);
+  await waitFor(() => expect(field.value).toBe("After rain"));
+  expect(askButton("Send 1 answer").disabled).toBe(false);
+  fireEvent.change(field, { target: { value: "" } });
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Add a note" });
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "", answer: { choices: ["seed"] } } }]);
+});
+
+test.each([false, true])(
+  "Comments remounted during its own save uses the read-back answer for the next edit (retry %s)",
+  async (retry) => {
+    const { writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const field = screen.getByRole("textbox", { name: "Edit comment" });
+    fireEvent.change(field, { target: { value: "First note" } });
+    const hold = holdAnswerSave();
+    fireEvent.click(askButton("Save changes"));
+    await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+    fireEvent.change(field, { target: { value: "Second note" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+    await screen.findByText("What goes in the tray?");
+    expect(field.isConnected).toBe(false);
+    fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+    await screen.findByDisplayValue("Second note");
+    expect(askButton("Save changes").disabled).toBe(true);
+    const restore = retry && failAskRefresh();
+    await act(async () => hold.write.resolve());
+    if (restore) {
+      const bar = within(screen.getByRole("region", { name: "Send feedback" }));
+      const retryButton = await bar.findByRole("button", { name: "Retry" });
+      restore();
+      fireEvent.click(retryButton);
+    }
+    await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
+    await act(async () => hold.read.resolve());
+    await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+    fireEvent.click(askButton("Save changes"));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(writes.map((w) => w.payload.body)).toEqual(["First note", "Second note"]);
+  },
+);
+
+test.each(["during", "after"])(
+  "a dirty Comments edit remounted %s a card save keeps its original answer",
+  async (when) => {
+    const { writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const field = screen.getByRole("textbox", { name: "Edit comment" });
+    fireEvent.change(field, { target: { value: "Comments text" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+    expect(field.isConnected).toBe(false);
+    fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Card text" } });
+    const hold = holdAnswerSave();
+    fireEvent.click(askButton("Save note"));
+    await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+    const reopen = async () => {
+      fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+      await screen.findByDisplayValue("Comments text");
+    };
+    if (when === "during") await reopen();
+    await act(async () => {
+      hold.write.resolve();
+      hold.read.resolve();
+    });
+    if (when === "after") {
+      await screen.findByRole("button", { name: "Edit note" });
+      await reopen();
+    }
+    await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+    fireEvent.click(askButton("Save changes"));
+    await screen.findByText("This answer changed elsewhere. Check it and try again.");
+    expect(screen.getByDisplayValue("Comments text")).toBeTruthy();
+    expect(writes.map((w) => w.payload.body)).toEqual(["Card text"]);
+    expect(cachedAsk()?.threads[0]?.comments[0]?.body).toBe("Card text");
+  },
+);
+
+test("a clean Comments edit follows a refresh and blocks Send until closed or saved", async () => {
+  const { threads, writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.click(askButton("Cancel"));
+  expect(askButton("Send 1 answer").disabled).toBe(false);
+  fireEvent.click(askButton("Edit"));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit comment" });
+  fireEvent.change(field, { target: { value: "Temporary" } });
+  fireEvent.change(field, { target: { value: "" } });
+  expect(listDrafts(id)).toHaveLength(1);
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  for (const comment of threads[0]?.comments ?? []) comment.body = "After rain";
+  await act(refreshAsk);
+  await waitFor(() => expect(field.value).toBe("After rain"));
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.change(field, { target: { value: "Before rain" } });
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByRole("button", { name: "Edit" });
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "Before rain" } }]);
+});
+
+test("Comments cannot start typing into an answer while Send freezes it", async () => {
+  openAsk(1280, "?tab=comments", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit comment" });
+  act(() => {
+    beginReviewSend(id);
+  });
+  try {
+    expect(field.readOnly).toBe(true);
+    fireEvent.change(field, { target: { value: "Too late" } });
+  } finally {
+    act(() => finishReviewSend(id));
+  }
+  expect(field.value).toBe("");
+  expect(field.readOnly).toBe(false);
+  fireEvent.click(askButton("Cancel"));
+  expect(listDrafts(id)).toEqual([]);
+});
+
+test("a leftover edit of a sent answer is discarded even with Comments unmounted", async () => {
+  const sent = questionThread("start", true);
+  const key = editDraftKey(id, sent.comments[0]?.id ?? "");
+  saveDraft(key, "Left behind");
+  openAsk(1280, "", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    fixture.threads.push(sent);
+  });
+  await screen.findByRole("button", { name: "Soil" });
+  await waitFor(() => expect(askButton("Send 1 answer").disabled).toBe(false));
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(listDrafts(id)).toEqual([]);
+});
+
+test("Comments keeps the opening answer when a refresh conflicts with typed text", async () => {
+  const { threads, writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit comment" });
+  fireEvent.change(field, { target: { value: "Before rain" } });
+  for (const comment of threads[0]?.comments ?? []) comment.body = "After rain";
+  await act(refreshAsk);
+  await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByText("This answer changed elsewhere. Check it and try again.");
+  expect(field.value).toBe("Before rain");
+  expect(writes).toEqual([]);
+});
+
+test("an empty new note never blocks Send or Approve during a read or after Cancel", async () => {
+  const key = draftKey(id, { kind: "question", path: "round.json", questionId: "start" });
+  saveDraft(key, "");
+  saveDraft(instructionKey(id), "Plant now");
+  openAsk(1280, "", onlyStart);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  expect(localStorage.getItem(key)).toBeNull();
+  const field = screen.getByRole("textbox", { name: "Note" });
+  const hold = holdAnswerSave();
+  const refresh = refreshAsk();
+  await waitFor(() => expect(askButton("Yes").disabled).toBe(true));
+  fireEvent.change(field, { target: { value: "Temporary" } });
+  fireEvent.change(field, { target: { value: "" } });
+  expect(listDrafts(id)).toEqual([]);
+  await act(async () => {
+    hold.read.resolve();
+    await refresh;
+  });
+  await waitFor(() => expect(askButton("Send").disabled).toBe(false));
+  expect(askButton("Approve revision 1").disabled).toBe(false);
+  fireEvent.change(field, { target: { value: "Discard this" } });
+  expect(askButton("Approve revision 1").disabled).toBe(true);
+  fireEvent.click(askButton("Cancel"));
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(askButton("Send").disabled).toBe(false);
+  expect(askButton("Approve revision 1").disabled).toBe(false);
+});
+
+test("note edits survive a failed save and typing through the next save and read", async () => {
+  const { writes } = openAsk(1280, "", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+  fireEvent.change(field, { target: { value: "Keep dry" } });
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  fireEvent.click(askButton("Save note"));
+  await screen.findByText("The request failed. Try again.");
+  expect(field.value).toBe("Keep dry");
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("Save note"));
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  expect(field.disabled).toBe(false);
+  expect(askButton("Save note").disabled).toBe(true);
+  fireEvent.change(field, { target: { value: "" } });
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
+  expect(field.value).toBe("");
+  expect(field.disabled).toBe(false);
+  fireEvent.change(field, { target: { value: "Keep damp" } });
+  expect(askButton("Next").disabled).toBe(true);
+  await act(async () => hold.read.resolve());
+  await waitFor(() => expect(askButton("Save note").disabled).toBe(false));
+  expect(screen.getByDisplayValue("Keep damp")).toBe(field);
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes.map((w) => w.payload.body)).toEqual(["Keep dry", "Keep damp"]);
+});
+
+test("returning to a text question during a save waits for the saved note", async () => {
+  const { writes } = openAsk(1280, "", ({ set }) => {
+    set.questions = set.questions.filter((q) => q.type === "text");
+  });
+  const field = await screen.findByRole("textbox", { name: "Note" });
+  fireEvent.change(field, { target: { value: "After rain" } });
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton("Save note"));
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByRole("button", { name: "Resume" });
+  fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+  await screen.findByText("When should we plant?");
+  expect(askButton("Add a note").disabled).toBe(true);
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
+  expect(askButton("Add a note").disabled).toBe(true);
+  await act(async () => hold.read.resolve());
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(screen.getByText("After rain")).toBeTruthy();
+  expect(writes).toHaveLength(1);
+});
+
+test("Next leaves an unfinished note in drafts without writing it", async () => {
+  const { writes } = openAsk(1280, "", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Keep dry" } });
+  fireEvent.click(askButton("Next"));
+  await screen.findByRole("region", { name: "Question summary" });
+  expect(writes).toEqual([]);
+  expect(askButton("Send 1 answer").disabled).toBe(true);
+});
+
+test("an open note refuses a changed answer and keeps the local text", async () => {
+  const { threads, writes } = openAsk(1280, "", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "My text" } });
+  for (const comment of threads[0]?.comments ?? []) comment.body = "Changed elsewhere";
+  await act(refreshAsk);
+  await waitFor(() => expect(askButton("Save note").disabled).toBe(false));
+  fireEvent.click(askButton("Save note"));
+  await screen.findByText("This answer changed elsewhere. Check it and try again.");
+  expect(writes).toEqual([]);
+  expect(screen.getByText("Changed elsewhere")).toBeTruthy();
+  fireEvent.click(askButton("Edit note"));
+  await screen.findByDisplayValue("My text");
+});
+
+test.each([400, 409])("a refused swipe resets the card and never retries the pick (%i)", async (status) => {
+  const { threads, writes } = openAsk(390);
+  const card = await askCard(1);
+  if (status === 409) {
+    threads.push(questionThread("start"));
+    review = { ...review, unsentCount: 1 };
+  }
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ error: { code: "invalid_state", message: "Pick refused." } }, { status }),
+  );
+  const touch = { pointerId: 1, pointerType: "touch", isPrimary: true, clientY: 100 };
+  fireEvent.pointerDown(card, { ...touch, clientX: 10 });
+  fireEvent.pointerMove(card, { ...touch, clientX: 430 });
+  expect(card.style.transform).toContain("translateX");
+  fireEvent.pointerUp(card, { ...touch, clientX: 430 });
+  await screen.findByText(status === 409 ? /changed elsewhere/ : "Pick refused.");
+  expect(card.style.transform).toBe("");
+  expect(card.querySelector<HTMLElement>(".em-question-word")?.style.opacity).toBe("0");
+  if (status === 409) await waitFor(() => expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true"));
+  expect(writes).toHaveLength(0);
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+test.each([390, 1280])("Retry reads the answer once without repeating the write at %i px", async (size) => {
+  const { writes } = openAsk(size, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.threads.push(reviewComment());
+  });
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  const restore = failAskRefresh();
+  fireEvent.click(askButton("Yes"));
+  const retry = await within(card).findByRole("button", { name: "Retry" });
+  expect(askButton("Yes").disabled).toBe(true);
+  expect(askButton("Later").disabled).toBe(true);
+  if (size === 1280) expect(askButton("Send").disabled).toBe(true);
+  restore();
+  fireEvent.click(retry);
+  await waitFor(() => expect(askButton("Next").disabled).toBe(false));
+  expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(askButton("Next"));
+  await waitFor(() => expect(askButton("Send 1 comment and 1 answer").disabled).toBe(false));
+  expect(writes).toHaveLength(1);
+});
+
+test("a first read of another revision cannot restore the note from before a PATCH", async () => {
+  newest = 2;
+  const { writes } = openAsk(1280, "?rev=1", (fixture) => {
+    onlyStart(fixture);
+    fixture.threads.push(questionThread("start"));
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Keep this" } });
+  const fetch = fetchMock.getMockImplementation();
+  if (!fetch) throw new Error("Missing test transport");
+  const held = Promise.withResolvers<void>();
+  let first: AbortSignal | undefined;
+  let cancelledAtWrite = false;
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path.endsWith("/revisions/2") && !first) {
+      first = init?.signal ?? undefined;
+      const stale = await fetch(path, init);
+      await held.promise;
+      return stale;
+    }
+    if (init?.method === "PATCH") cancelledAtWrite = !!first?.aborted;
+    return fetch(path, init);
+  });
+  const observer = new QueryObserver(client, revisionQuery(id, 2));
+  const stop = observer.subscribe(() => {});
+  try {
+    await waitFor(() => expect(first?.aborted).toBe(false));
+    fireEvent.click(askButton("Save note"));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(cancelledAtWrite).toBe(true);
+    await screen.findByRole("button", { name: "Edit note" });
+    expect(observer.getCurrentResult().data?.threads[0]?.comments[0]?.body).toBe("Keep this");
+  } finally {
+    held.resolve();
+    stop();
+  }
+  await chooseRevision(2);
+  await screen.findByRole("button", { name: "Revision 2 of 2" });
+  await screen.findByRole("button", { name: "Edit note" });
+  fireEvent.click(askButton("No"));
+  await screen.findByRole("region", { name: "Question summary" });
+  expect(writes[1]?.payload).toMatchObject({ revision: 2, body: "Keep this", answer: { choices: ["no"] } });
+});
+
+test.each([false, true])("a revision read started during a PATCH restarts (refused %s)", async (refused) => {
+  newest = 2;
+  openAsk(1280, "?rev=1", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "New note" } });
+  const fetch = fetchMock.getMockImplementation();
+  if (!fetch) throw new Error("Missing test transport");
+  const patch = Promise.withResolvers<void>();
+  const stale = Promise.withResolvers<void>();
+  const writing = vi.fn();
+  const reads: AbortSignal[] = [];
+  fetchMock.mockImplementation(async (path, init) => {
+    if (init?.method === "PATCH") {
+      writing();
+      await patch.promise;
+      if (refused) return new Response(null, { status: 503 });
+    }
+    if (path.endsWith("/revisions/2") && init?.signal) {
+      reads.push(init.signal);
+      if (reads.length === 1) {
+        const response = await fetch(path, init);
+        await stale.promise;
+        return response;
+      }
+    }
+    return fetch(path, init);
+  });
+  fireEvent.click(askButton("Save note"));
+  await waitFor(() => expect(writing).toHaveBeenCalledOnce());
+  const observer = new QueryObserver(client, revisionQuery(id, 2));
+  const stop = observer.subscribe(() => {});
+  try {
+    await waitFor(() => expect(reads[0]?.aborted).toBe(false));
+    await act(async () => patch.resolve());
+    await waitFor(() => expect(reads[0]?.aborted).toBe(true));
+    await waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    expect(reads).toHaveLength(2);
+    expect(observer.getCurrentResult().data?.threads[0]?.comments[0]?.body).toBe(refused ? "" : "New note");
+    if (refused) {
+      await screen.findByText("The request failed. Try again.");
+      expect(screen.getByDisplayValue("New note")).toBeTruthy();
+      expect(askButton("Save note").disabled).toBe(false);
+    } else await screen.findByRole("button", { name: "Edit note" });
+    expect(writing).toHaveBeenCalledOnce();
+  } finally {
+    patch.resolve();
+    stale.resolve();
+    stop();
+  }
+});
+
+test("a cached revision waits for the created answer before saving another pick", async () => {
+  newest = 2;
+  const { writes } = openAsk(1280, "?rev=1", onlyStart);
+  await screen.findByText("Start planting?");
+  client.setQueryData(["revision", id, 2], { ...structuredClone(cachedAsk()), seq: 2 });
+  fireEvent.click(askButton("Add a note"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Keep this" } });
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  const hold = holdAnswerSave();
+  await chooseRevision(2);
+  await waitFor(() => expect(hold.reading).toHaveBeenCalled());
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  expect(within(card).getByRole<HTMLButtonElement>("button", { name: "No" }).disabled).toBe(true);
+  await act(async () => {
+    hold.read.resolve();
+    hold.write.resolve();
+  });
+  await screen.findByText("Keep this");
+  fireEvent.click(askButton("No"));
+  await screen.findByRole("region", { name: "Question summary" });
+  expect(writes).toMatchObject([{ method: "POST" }, { method: "PATCH", payload: { body: "Keep this", revision: 2 } }]);
+});
+
+test("clearing the last choice cannot move a typed note to an earlier answer", async () => {
+  const { threads, writes } = openAsk(1280, "", twoManyAnswers);
+  const latestId = threads[0]?.comments.at(-1)?.id;
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Keep until saved" } });
+  fireEvent.click(askButton(/Seed/));
+  await screen.findByText("Save or discard your note before clearing the last choice.");
+  expect(writes).toEqual([]);
+  expect(askButton(/Seed/).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" }).value).toBe("Keep until saved");
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes).toMatchObject([{ method: "PATCH", path: `/api/v1/comments/${latestId}` }]);
+  expect(cachedAsk()?.threads[0]?.comments.map((c) => c.body)).toEqual(["Earlier", "Keep until saved"]);
+});
+
+test("typing while the card deletes its only answer lets Save note create a new answer", async () => {
+  const { writes } = openAsk(1280, "", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton(/Seed/));
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Late text" } });
+  await act(async () => {
+    hold.write.resolve();
+    hold.read.resolve();
+  });
+  await waitFor(() => expect(askButton("Save note").disabled).toBe(false));
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes).toMatchObject([
+    { method: "DELETE" },
+    { method: "POST", path: `/api/v1/reviews/${id}/threads`, payload: { body: "Late text", answer: { choices: [] } } },
+  ]);
+});
+
+test("typing during a last-choice deletion cannot overwrite the answer it reveals", async () => {
+  const { writes } = openAsk(1280, "", twoManyAnswers);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  const hold = holdAnswerSave();
+  fireEvent.click(askButton(/Seed/));
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Late text" } });
+  await act(async () => {
+    hold.write.resolve();
+    hold.read.resolve();
+  });
+  await waitFor(() => expect(askButton("Save note").disabled).toBe(false));
+  fireEvent.click(askButton("Save note"));
+  await screen.findByText("This answer changed elsewhere. Check it and try again.");
+  expect(writes).toMatchObject([{ method: "DELETE" }]);
+  expect(cachedAsk()?.threads[0]?.comments[0]?.body).toBe("Earlier");
+});
+
+test.each([390, 900, 1280])("Comments opens the correct card and keeps answer controls at %i px", async (size) => {
+  const thread = questionThread("water");
+  thread.comments.push({ id: crypto.randomUUID(), author: "agent", sent: false, sentOn: null, body: "Water outside" });
+  const { writes } = openAsk(size, "?tab=comments", (fixture) => fixture.threads.push(thread));
+  await screen.findByText("Water outside");
+  const article = within(screen.getByText("Answer: Yes").closest("article") as HTMLElement);
+  expect(article.getAllByRole("button", { name: /^(Edit|Delete|Reply)$/ })).toHaveLength(3);
+  fireEvent.click(article.getByRole("button", { name: "Answer on the card" }));
+  await askCard(5);
+  expect(askButton("Yes").getAttribute("aria-pressed")).toBe("true");
+  expect(writes).toEqual([]);
+});
+
+test("clearing the last choice protects the unsaved Comments edit", async () => {
+  const { threads, writes } = openAsk(1280, "", onlyManyWithAnswer);
+  const key = editDraftKey(id, threads[0]?.comments[0]?.id ?? "");
+  const seed = await screen.findByRole("button", { name: /Seed/ });
+  act(() => saveDraft(key, "Finish in Comments"));
+  fireEvent.click(seed);
+  await screen.findByText("Save or discard the edit in Comments first.");
+  expect(seed.getAttribute("aria-pressed")).toBe("true");
+  expect(localStorage.getItem(key)).toBe("Finish in Comments");
+  expect(writes).toEqual([]);
+});
+
+test("clearing the last choice keeps the saved note", async () => {
+  const { writes } = openAsk(1280, "", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    for (const comment of fixture.threads[0]?.comments ?? []) comment.body = "After rain";
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Seed/ }));
+  await screen.findByText("Your note keeps this answer in the summary.");
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "After rain", answer: { choices: [] } } }]);
+});
+
+test("deleting an earlier answer protects both the Comments edit and the question note", async () => {
+  const thread = questionThread("start");
+  const key = draftKey(id, thread.target);
+  const edit = editDraftKey(id, thread.comments[0]?.id ?? "");
+  saveDraft(key, "Question note");
+  saveDraft(edit, "Old edit");
+  thread.comments.push(...questionThread("start").comments);
+  const { writes } = openAsk(1280, "", (fixture) => fixture.threads.push(thread));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Delete this answer?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await within(dialog).findByText("Save or discard the edit in Comments first.");
+  expect(writes).toEqual([]);
+  expect(localStorage.getItem(edit)).toBe("Old edit");
+  act(() => clearDraft(edit));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(writes).toHaveLength(1);
+  expect(localStorage.getItem(key)).toBe("Question note");
+});
+
+test.each([false, true])("Comments deletes the newest answer from the phone summary (removed %s)", async (removed) => {
+  const thread = questionThread(removed ? "former" : "start");
+  if (removed) thread.placement = { status: "unplaced", reason: "block-gone" };
+  const newest = thread.comments[0]?.id;
+  thread.comments.unshift(...questionThread("start").comments);
+  const { writes } = openAsk(390, "", (fixture) => {
+    onlyStart(fixture);
+    fixture.threads.push(thread);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: removed ? "Later" : "Next" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open comments" }));
+  const buttons = await screen.findAllByRole("button", { name: "Delete" });
+  const last = buttons.at(-1);
+  if (!last) throw new Error("Missing Delete");
+  fireEvent.click(last);
+  const dialog = await screen.findByRole("alertdialog", { name: "Delete this comment?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(screen.getAllByRole("button", { name: "Delete" })).toHaveLength(1);
+  expect(writes).toMatchObject([{ method: "DELETE", path: `/api/v1/comments/${newest}` }]);
+  expect(thread.comments).toHaveLength(1);
+});
+
+test("Comments resolves and reopens a question thread", async () => {
+  const thread = questionThread("start", true);
+  openAsk(1280, "?tab=comments", (fixture) => fixture.threads.push(thread));
+  const resolve = await screen.findByRole("button", { name: "Resolve" });
+  const fetch = fetchMock.getMockImplementation();
+  const actions: string[] = [];
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path.startsWith(`/api/v1/threads/${thread.id}/`) && init?.method === "POST") {
+      actions.push(path);
+      thread.state = path.endsWith("/resolve") ? "resolved" : "open";
+      return new Response(null, { status: 204 });
+    }
+    return fetch?.(path, init) as Promise<Response>;
+  });
+  fireEvent.click(resolve);
+  await waitFor(() => expect(cachedAsk()?.threads[0]?.state).toBe("resolved"));
+  await waitFor(() => expect(askButton("Reopen").disabled).toBe(false));
+  fireEvent.click(askButton("Reopen"));
+  await screen.findByRole("button", { name: "Resolve" });
+  expect(actions).toEqual(["resolve", "reopen"].map((action) => `/api/v1/threads/${thread.id}/${action}`));
+});
+
+test.each(["edit", "reply"])("Resume saves an earlier question %s draft with its original key", async (mode) => {
+  const edit = mode === "edit";
+  const thread = questionThread("start", !edit);
+  const commentId = thread.comments[0]?.id ?? "";
+  if (edit) thread.comments.push(...questionThread("start").comments);
+  const key = edit ? editDraftKey(id, commentId) : draftKey(id, thread.target, thread.id);
+  saveDraft(key, "A local change");
+  const { writes } = openAsk(1280, "?tab=comments", (fixture) => fixture.threads.push(thread));
+  const field = await screen.findByRole("textbox", { name: edit ? "Edit comment" : "Reply" });
+  fireEvent.keyDown(field, { key: "Escape" });
+  fireEvent.click(askButton("Resume"));
+  const resumed = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: edit ? "Edit comment" : "Reply" });
+  expect(resumed.value).toBe("A local change");
+  fireEvent.click(askButton(edit ? "Save changes" : "Save comment"));
+  await waitFor(() => expect(localStorage.getItem(key)).toBeNull());
+  expect(writes).toMatchObject([
+    {
+      path: edit ? `/api/v1/comments/${commentId}` : `/api/v1/threads/${thread.id}/comments`,
+      method: edit ? "PATCH" : "POST",
+      payload: { revision: 1, body: "A local change", answer: { choices: edit ? ["yes"] : [] } },
+    },
+  ]);
+});
+
+test("question selection stays out of the writeup address", async () => {
+  review = { ...item, unsentCount: 1 };
+  openingRevision({ writeupEmpty: false, questionSet: askFixture().set, threads: [questionThread("water")] });
+  const { history } = mount(`/r/${id}?tab=writeup&question=unknown`);
+  await screen.findByText("Overview");
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Answer on the card" }));
+  await askCard(5);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Questions" })).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("tab", { name: "Writeup" }));
+  await screen.findByText("Overview");
+  fireEvent.keyDown(askButton("More review actions"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Comment on review" }));
+  await screen.findByRole("textbox", { name: "Comment" });
+  expect(history.location.search).not.toContain("question=");
+  expect(screen.getByText("Overview")).toBeTruthy();
+});
+
+test("zero feedback closes the empty bar without a stale change notice", async () => {
+  const { threads } = openAsk(1280, "", (fixture) => fixture.threads.push(questionThread("start")));
+  await screen.findByRole("button", { name: "Send 1 answer" });
+  threads.length = 0;
+  review = { ...review, unsentCount: 0 };
+  await act(async () => {
+    await Promise.all([refreshAsk(), client.invalidateQueries({ queryKey: ["review", id] })]);
+  });
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Send feedback" })).toBeNull());
+  expect(screen.queryByText(/Feedback changed/)).toBeNull();
+});
+
+test("Resume finds the question note after the questions file is renamed", async () => {
+  const key = draftKey(id, { kind: "question", path: "previous.json", questionId: "water" });
+  saveDraft(key, "After the rain");
+  const { writes } = openAsk(1280, "?tab=comments");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  await askCard(5);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Note" }).value).toBe("After the rain");
+  expect(key).toContain("previous.json");
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes[0]?.payload.body).toBe("After the rain");
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+test("arrows stay in the tab row when Diff wraps to Questions", async () => {
+  layoutStore.update({ pane: { desktop: "tabs", tablet: "tabs" } });
+  review = { ...item, kind: "ask", unsentCount: 0 };
+  openingRevision({ questionSet: askFixture().set, writeup: { sections: [] }, files: [{ ...diffFile, topic: null }] });
+  mount(`/r/${id}`);
+  await askCard(1);
+  fireEvent.click(screen.getByRole("tab", { name: "Diff" }));
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Diff" }).getAttribute("aria-selected")).toBe("true"));
+  const questions = screen.getByRole("tab", { name: "Questions" });
+  const diff = screen.getByRole("tab", { name: "Diff" });
+  diff.focus();
+  fireEvent.keyDown(diff, { key: "ArrowRight" });
+  const card = await askCard(1);
+  await waitFor(() => expect(questions.getAttribute("aria-selected")).toBe("true"));
+  expect(document.activeElement).toBe(questions);
+  fireEvent.keyDown(card, { key: "ArrowRight" });
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  card.focus();
+  fireEvent.keyDown(card, { key: "ArrowRight" });
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "POST" && String(init.body).includes('"yes"')),
+    ).toBe(true),
+  );
+});
+
+test.each([true, false])(
+  "a resumed question note saves on the card with the visible choices (draft %s)",
+  async (hasAnswer) => {
+    const thread = questionThread("start", true);
+    if (hasAnswer) thread.comments.push(...questionThread("start").comments);
+    const key = draftKey(id, thread.target);
+    saveDraft(key, "A reply");
+    const { writes } = openAsk(1280, "?tab=comments", ({ threads }) => threads.push(thread));
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    await screen.findByDisplayValue("A reply");
+    fireEvent.click(askButton("Save note"));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({
+      method: hasAnswer ? "PATCH" : "POST",
+      payload: { body: "A reply", answer: { choices: hasAnswer ? ["yes"] : [] } },
+    });
+    expect(thread.comments[0]?.answer?.choices[0]?.id).toBe("yes");
+  },
+);
+
+test.each([true, false])("Comments saves only active picks with a set-aside option (offered %s)", async (available) => {
+  const { writes } = openAsk(1280, "?tab=comments", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    for (const comment of fixture.threads[0]?.comments ?? []) {
+      comment.body = "After rain";
+      if (comment.answer) comment.answer.dropped = [{ id: available ? "soil" : "old", label: "Old choice" }];
+    }
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const save = askButton("Save changes");
+  expect(save.disabled).toBe(true);
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit comment" }), { target: { value: "Before rain" } });
+  expect(save.disabled).toBe(false);
+  fireEvent.click(save);
+  await screen.findByRole("button", { name: "Edit" });
+  expect(writes).toMatchObject([
+    { method: "PATCH", payload: { revision: 1, body: "Before rain", answer: { choices: ["seed"] } } },
+  ]);
+  expect(cachedAsk()?.threads[0]?.comments[0]?.answer?.dropped).toEqual(
+    available ? undefined : [{ id: "old", label: "Old choice" }],
+  );
+});
+
+test("the card and Comments keep an older revision's pick pressed through note saves until unpressed", async () => {
+  newest = 2;
+  const { writes, threads } = openAsk(1280, "?rev=1", ({ set, older }) => {
+    set.questions = set.questions.filter((q) => q.type === "many");
+    older.set(1, structuredClone(set));
+    for (const q of set.questions)
+      q.options = [
+        { id: "water", label: "Water" },
+        { id: "soil", label: "Soil" },
+      ];
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Seed/ }));
+  await waitFor(() => expect(askButton(/Seed/).getAttribute("aria-pressed")).toBe("true"));
+  await waitFor(() => expect(askButton("Add a note").disabled).toBe(false));
+  const stored = { choices: [], dropped: [{ id: "seed", label: "Seed" }] };
+  expect(threads[0]?.comments[0]?.answer).toEqual(stored);
+  fireEvent.click(askButton("Add a note"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "On the card" } });
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(askButton(/Seed/).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByText("Answer: Seed");
+  fireEvent.click(askButton("Edit"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit comment" }), { target: { value: "In Comments" } });
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByRole("button", { name: "Edit" });
+  expect(threads[0]?.comments[0]?.answer).toEqual(stored);
+  fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Seed/ }));
+  await waitFor(() => expect(askButton(/Seed/).getAttribute("aria-pressed")).toBe("false"));
+  expect(writes.map((w) => w.payload.answer.choices)).toEqual([["seed"], ["seed"], ["seed"], []]);
+  expect(threads[0]?.comments[0]?.answer).toEqual({ choices: [] });
+});
+
+test("the card and Comments name the newest revision when it accepts the saved picks", async () => {
+  newest = 3;
+  const { writes } = openAsk(1280, "?rev=1", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    for (const comment of fixture.threads[0]?.comments ?? []) {
+      comment.answer?.choices.push({ id: "water", label: "Water" });
+    }
+    const latest = structuredClone(fixture.set);
+    latest.questions[0]?.options?.push({ id: "water", label: "Water" });
+    client.setQueryData(["revision", id, 3], { ...revision, seq: 3, questionSet: latest });
+  });
+  const reason = "Open revision 3 to change this answer.";
+  await screen.findByText("Seed, Water");
+  await screen.findByText(reason);
+  expect(askButton(/Seed/).disabled).toBe(true);
+  expect(askButton("Soil").disabled).toBe(true);
+  fireEvent.click(askButton("Add a note"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Note" }), { target: { value: "Try again" } });
+  expect(askButton("Save note").disabled).toBe(true);
+  fireEvent.click(askButton("Cancel"));
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit comment" }), { target: { value: "Try again" } });
+  expect(askButton("Save changes").disabled).toBe(true);
+  await screen.findByText(reason);
+  expect(writes).toEqual([]);
+});
+
+test("Comments on the newest revision never points back to an earlier question", async () => {
+  newest = 2;
+  openAsk(1280, "?tab=comments", (fixture) => {
+    const thread = questionThread("start");
+    thread.placement = { status: "unplaced", reason: "block-gone" };
+    fixture.threads.push(thread);
+    fixture.set.questions = fixture.set.questions.filter((q) => q.id !== "start");
+    client.setQueryData(askRevisionKey, { ...revision, questionSet: askFixture().set });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  await screen.findByText("This question is no longer asked in the newest revision.");
+  expect(askButton("Save changes").disabled).toBe(true);
+});
+
+test.each(["missing", "incompatible"])(
+  "a %s newest question never sends the reader through intervening revisions",
+  async (state) => {
+    newest = 8;
+    openAsk(1280, "?rev=1", (fixture) => {
+      onlyManyWithAnswer(fixture);
+      fixture.threads[0]?.comments[0]?.answer?.choices.push({ id: "water", label: "Water" });
+      if (state === "missing")
+        client.setQueryData(["revision", id, newest], { ...revision, seq: newest, questionSet: undefined });
+    });
+    const reason = "This question is no longer asked in the newest revision.";
+    await screen.findByText(reason);
+    expect(askButton("Soil").disabled).toBe(true);
+    fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await screen.findByText(reason);
+    expect(askButton("Save changes").disabled).toBe(true);
+    expect(fetchMock.mock.calls.filter(([path]) => /\/revisions\/[2-7]$/.test(path))).toEqual([]);
+    expect(fetchMock.mock.calls.filter(([path]) => path.endsWith("/revisions/8"))).toHaveLength(
+      state === "missing" ? 0 : 1,
+    );
+  },
+);
+
+test("a text-only answer allows the upward swipe but ignores answer swipes", async () => {
+  newest = 2;
+  const { writes } = openAsk(390, "?rev=1", (fixture) => {
+    onlyStart(fixture);
+    const thread = questionThread("start");
+    for (const comment of thread.comments) comment.answer = { choices: [{ id: "seed", label: "Seed" }] };
+    fixture.threads.push(thread);
+    client.setQueryData(["revision", id, 2], { ...revision, seq: 2, questionSet: undefined });
+  });
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  expect(within(card).getByText("Seed")).toBeTruthy();
+  vi.spyOn(card, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 390, 700));
+  const touch = { pointerId: 1, pointerType: "touch", isPrimary: true };
+  for (const x of [200, -200, 0]) {
+    const end = { ...touch, clientX: 200 + x, clientY: x ? 300 : 50 };
+    fireEvent.pointerDown(card, { ...touch, clientX: 200, clientY: 300 });
+    fireEvent.pointerMove(card, end);
+    expect(card.querySelector(".em-question-word")?.textContent).toBe(x ? "" : "Later");
+    fireEvent.pointerUp(card, end);
+  }
+  await screen.findByRole("region", { name: "Question summary" });
+  expect(writes).toEqual([]);
+});
+
+test("a card note edit never selects an offered set-aside choice", async () => {
+  const { writes } = openAsk(1280, "", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    for (const c of fixture.threads.flatMap((t) => t.comments)) {
+      c.body = "Keep dry";
+      if (c.answer) c.answer.dropped = [{ id: "soil", label: "Soil" }];
+    }
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit note" }));
+  const note = await screen.findByDisplayValue("Keep dry");
+  const save = askButton("Save note");
+  expect(save.disabled).toBe(true);
+  fireEvent.change(note, { target: { value: "Change" } });
+  expect(save.disabled).toBe(false);
+  fireEvent.change(note, { target: { value: "Keep dry" } });
+  fireEvent.keyDown(note, { key: "Enter", ctrlKey: true });
+  await act(async () => {});
+  expect(save.disabled).toBe(true);
+  expect(writes).toEqual([]);
+  fireEvent.change(note, { target: { value: "Before rain" } });
+  fireEvent.click(save);
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "Before rain", answer: { choices: ["seed"] } } }]);
+  expect(cachedAsk()?.threads[0]?.comments[0]?.answer).not.toHaveProperty("dropped");
+});
+
+const carriedReason = "An answer with set-aside choices needs a choice or a note.";
+
+test("unticking the last choice explains why a carried answer snaps back", async () => {
+  const { writes } = openAsk(390, "", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    for (const t of fixture.threads)
+      for (const c of t.comments) if (c.answer) c.answer.dropped = [{ id: "old", label: "Old choice" }];
+  });
+  const seed = await screen.findByRole("button", { name: /Seed/ });
+  fireEvent.click(seed);
+  const reason = await screen.findByText(carriedReason);
+  expect(seed.getAttribute("aria-pressed")).toBe("true");
+  expect(seed.getAttribute("aria-describedby")).toBe(reason.id);
+  expect(writes).toEqual([]);
+  fireEvent.click(askButton("Soil"));
+  await waitFor(() => expect(screen.queryByText(carriedReason)).toBeNull());
+  expect(seed.hasAttribute("aria-describedby")).toBe(false);
+});
+
+test("a note with only set-aside choices can change but cannot be emptied", async () => {
+  const { writes } = openAsk(390, "", (fixture) => {
+    onlyStart(fixture);
+    const thread = questionThread("start");
+    for (const c of thread.comments) {
+      c.body = "Carried note";
+      c.answer = { choices: [], dropped: [{ id: "old", label: "Old choice" }] };
+    }
+    fixture.threads.push(thread);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit note" }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "Edit note" }), { target: { value: " " } });
+  expect(askButton("Save note").disabled).toBe(true);
+  expect(askButton("Save note").getAttribute("aria-describedby")).toBe(screen.getByText(carriedReason).id);
+  fireEvent.click(askButton("Save note"));
+  expect(writes).toEqual([]);
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit note" }), { target: { value: "Edited" } });
+  expect(askButton("Save note").disabled).toBe(false);
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "Edited", answer: { choices: [] } } }]);
+});
+
+test("a review remembers the current question and summary across tab switches and reloads", async () => {
+  openAsk(1280, "", ({ set }) => {
+    set.questions = set.questions.slice(0, 2);
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+  await screen.findByText("What comes first?");
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await waitFor(() => expect(screen.queryByText("What comes first?")).toBeNull());
+  fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+  await screen.findByText("What comes first?");
+  expect(loadReadingPosition(readingPositionKey(id, "questions"))?.id).toBe("question:first");
+  expect(loadReadingPosition(readingPositionKey("another", "questions"))).toBeUndefined();
+  cleanup();
+  client.clear();
+  mount(`/r/${id}`);
+  await screen.findByText("What comes first?");
+  fireEvent.click(askButton("Later"));
+  await screen.findByRole("region", { name: "Question summary" });
+  cleanup();
+  client.clear();
+  mount(`/r/${id}`);
+  await screen.findByRole("region", { name: "Question summary" });
+});
+
+test("a remembered question outside the deck falls back to the first card", async () => {
+  const { set } = openAsk(390);
+  await askCard(1);
+  fireEvent.click(askButton("Later"));
+  await askCard(2);
+  cleanup();
+  client.clear();
+  set.questions = set.questions.filter((q) => q.id !== "first");
+  mount(`/r/${id}`);
+  await screen.findByText("Start planting?");
+  expect(loadReadingPosition(readingPositionKey(id, "questions"))?.id).toBe("question:start");
+});
+
+test("Retry loads Questions again after the lazy import fails", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const attempt = Promise.withResolvers<never>();
+  const load = vi.spyOn(questionsLoader, "loadQuestions").mockReturnValueOnce(attempt.promise);
+  openAsk(390);
+  await screen.findByText("Loading questions…");
+  const closeTarget = () => screen.getByRole("link", { name: "Close questions" }).getAttribute("href");
+  const loadingTarget = screen.queryByRole("link", { name: "Close questions" })?.getAttribute("href");
+  attempt.reject(new Error("Synthetic outage"));
+  await screen.findByText("Could not load questions.");
+  expect(closeTarget()).toBe("/");
+  expect(loadingTarget).toBe("/");
+  fireEvent.click(askButton("Retry"));
+  await askCard(1);
+  expect(closeTarget()).toBe("/");
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+test("the revision's base rules out Questions even when there are no diff files", async () => {
+  review = { ...item, kind: "ask" };
+  openingRevision({ base: "a".repeat(40), questionSet: askFixture().set, writeup: { sections: [] } });
+  mount(`/r/${id}`);
+  await screen.findByRole("tab", { name: /^Comments/ });
+  await waitFor(() => expect(client.getQueryData(["revision", id, 1])).toBeTruthy());
+  expect(screen.queryByRole("tab", { name: "Questions" })).toBeNull();
+});
+
+test("Ask text stays literal on the card, in the summary and in Answered, with only server-rendered blocks and replies as markup", async () => {
+  const hostile = '<script>alert(1)</script><img src=x onerror=alert(2)><a href="javascript:alert(3)">link</a>';
+  const escaped = hostile.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const safe = (element: Element) => {
+    expect(element.querySelector('script, img, [onerror], a[href^="javascript:"]')).toBeNull();
+  };
+  openAsk(390, "", ({ set, threads }) => {
+    const question = set.questions.find((q) => q.type === "many");
+    if (!question?.options?.[0]) throw new Error("Missing choices");
+    set.questions = [question];
+    question.prompt = hostile;
+    question.options[0] = { id: "seed", label: hostile };
+    set.intro = [
+      { ...draftBlock, section: "qs", id: "qs-12345678", text: hostile, html: `<p><em>Intro ${escaped}</em></p>` },
+    ];
+    question.context = [
+      {
+        ...draftBlock,
+        section: "q-both",
+        id: "q-both-12345678",
+        text: hostile,
+        html: `<p><strong>Context ${escaped}</strong></p>`,
+      },
+    ];
+    const thread = questionThread(question.id, true);
+    for (const c of thread.comments) c.answer = { choices: [{ id: "seed", label: hostile }] };
+    const reply = { id: crypto.randomUUID(), author: "agent" as const, body: hostile, sent: false, sentOn: null };
+    thread.comments.push({ ...reply, html: `<p><em>Reply ${escaped}</em></p>` }, { ...reply, id: crypto.randomUUID() });
+    threads.push(thread);
+  });
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  expect(card.querySelector("h2")?.textContent).toBe(hostile);
+  const option = within(card).getByRole("button", { name: hostile });
+  expect(option.textContent).toBe(hostile);
+  expect(card.querySelector(".em-prose em")?.textContent).toBe(`Intro ${hostile}`);
+  expect(card.querySelector(".em-prose strong")?.textContent).toBe(`Context ${hostile}`);
+  safe(card);
+  fireEvent.click(option);
+  await waitFor(() => expect(askButton("Next").disabled).toBe(false));
+  fireEvent.click(askButton("Next"));
+  const summary = await screen.findByRole("region", { name: "Question summary" });
+  const row = summary.querySelector("li button");
+  expect(row?.textContent?.split(hostile)).toHaveLength(3);
+  fireEvent.click(within(summary).getByText("Answered (1)"));
+  const history = summary.querySelector("details");
+  expect(history?.querySelector("h3")?.textContent).toBe(hostile);
+  expect(history?.querySelector("li > p")?.textContent).toBe(hostile);
+  expect(history?.querySelector(".em-comment-html em")?.textContent).toBe(`Reply ${hostile}`);
+  expect(history?.querySelector(".em-card > p")?.textContent).toBe(hostile);
+  safe(summary);
+});
+
+test.each([
+  { outside: true, isPrimary: false },
+  { outside: true, isPrimary: true },
+  { outside: false, isPrimary: false },
+])(
+  "a second touch starting on a card cannot answer (outside $outside, primary $isPrimary)",
+  async ({ outside, isPrimary }) => {
+    const { writes } = openAsk(390);
+    const card = await askCard(1);
+    const header = screen.getByRole("link", { name: "Close questions" });
+    const first = { pointerType: "touch", pointerId: 1, isPrimary: true };
+    const second = { pointerType: "touch", pointerId: 2, isPrimary, clientY: 100 };
+    if (outside) fireEvent.pointerDown(header, first);
+    fireEvent.pointerDown(card, { ...second, clientX: 10 });
+    fireEvent.pointerMove(card, { ...second, clientX: 240 });
+    fireEvent.pointerUp(card, { ...second, clientX: 250 });
+    if (outside) fireEvent.pointerUp(header, first);
+    await act(async () => {});
+    expect(writes).toEqual([]);
+    expect(card.style.transform).toBe("");
+    expect(await askCard(1)).toBe(card);
+  },
+);
+
+test("resuming a note only overrides the remembered question once", async () => {
+  const key = draftKey(id, { kind: "question", path: "round.json", questionId: "start" });
+  saveDraft(key, "Keep this note");
+  openAsk(1280, "?tab=comments");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  const note = await screen.findByDisplayValue("Keep this note");
+  fireEvent.keyDown(note, { key: "Escape" });
+  fireEvent.click(askButton("Later"));
+  await askCard(2);
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByRole("button", { name: "Resume" });
+  fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+  await screen.findByRole("progressbar");
+  expect(screen.getByRole("progressbar").getAttribute("value")).toBe("2");
+  expect(loadReadingPosition(readingPositionKey(id, "questions"))?.id).toBe("question:first");
+  expect(localStorage.getItem(key)).toBe("Keep this note");
+});
+
+function failAskRefresh() {
+  const fetch = fetchMock.getMockImplementation();
+  if (!fetch) throw new Error("Missing test transport");
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path === `/api/v1/reviews/${id}` || path.includes("/revisions/")) return new Response(null, { status: 503 });
+    return fetch(path, init);
+  });
+  return () => fetchMock.mockImplementation(fetch);
+}
+
+function onlyManyWithAnswer({ set, threads }: ReturnType<typeof askFixture>) {
+  set.questions = set.questions.filter((q) => q.type === "many");
+  for (const q of set.questions) q.open = false;
+  const thread = questionThread("both");
+  for (const c of thread.comments) c.answer = { choices: [{ id: "seed", label: "Seed" }] };
+  threads.push(thread);
+}
+
+test.each([390, 1280])("a failed comment refresh blocks Ask Send until Retry at %i px", async (size) => {
+  const { threads } = openAsk(size, "?tab=comments", (fixture) => {
+    onlyStart(fixture);
+    fixture.threads.push(questionThread("start"));
+  });
+  const more = await screen.findByRole("button", { name: size === 390 ? "More" : "More review actions" });
+  fireEvent.keyDown(more, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Comment on review" }));
+  const field = await screen.findByRole("textbox", { name: "Comment" });
+  fireEvent.change(field, { target: { value: "Look again" } });
+  const restore = failAskRefresh();
+  fireEvent.click(askButton("Save comment"));
+  await waitFor(() => expect(client.getQueryState(askRevisionKey)?.status).toBe("error"));
+  expect(threads).toHaveLength(2);
+  if (size === 390) {
+    const reason = await screen.findByText("Could not load the latest feedback.");
+    expect(askButton("Send").disabled).toBe(true);
+    expect(askButton("Send").getAttribute("aria-describedby")?.split(" ")).toContain(reason.id);
+  }
+  restore();
+  const bar = within(screen.getByRole("region", { name: size === 390 ? "Send and approve" : "Send feedback" }));
+  fireEvent.click(await bar.findByRole("button", { name: "Retry" }));
+  if (size === 390) {
+    fireEvent.click(screen.getByRole("link", { name: "Questions" }));
+    await waitFor(() => expect(askButton("Next").disabled).toBe(false));
+    fireEvent.click(askButton("Next"));
+  }
+  await waitFor(() => expect(askButton("Send 1 comment and 1 answer").disabled).toBe(false));
+  fireEvent.click(askButton("Send 1 comment and 1 answer"));
+  await screen.findByRole("dialog", { name: "Sent" });
+  expect(threads.flatMap((t) => t.comments.map((c) => c.sent))).toEqual([true, true]);
+});
+
+test("a refused last toggle keeps unsaved text available through Add a note, Show and Resume", async () => {
+  const { threads } = openAsk(1280, "", onlyManyWithAnswer);
+  const edit = editDraftKey(id, threads[0]?.comments[0]?.id ?? "");
+  const key = draftKey(id, { kind: "question", path: "round.json", questionId: "both" });
+  fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
+  const note = screen.getByRole("textbox", { name: "Note" });
+  fireEvent.change(note, { target: { value: "Keep my words" } });
+  expect(localStorage.getItem(edit)).toBeNull();
+  expect(localStorage.getItem(key)).toBe("Keep my words");
+  fireEvent.click(askButton(/Seed/));
+  await screen.findByText("Save or discard your note before clearing the last choice.");
+  expect(threads).toHaveLength(1);
+  expect(localStorage.getItem(key)).toBe("Keep my words");
+  expect(localStorage.getItem(edit)).toBeNull();
+  fireEvent.keyDown(screen.getByDisplayValue("Keep my words"), { key: "Escape" });
+  fireEvent.click(askButton("Add a note"));
+  fireEvent.keyDown(screen.getByDisplayValue("Keep my words"), { key: "Escape" });
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  fireEvent.keyDown(await screen.findByDisplayValue("Keep my words"), { key: "Escape" });
+  act(() => resize(390));
+  fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Show" }));
+  await screen.findByDisplayValue("Keep my words");
+  fireEvent.click(askButton("Save note"));
+  await screen.findByRole("button", { name: "Edit note" });
+  fireEvent.click(askButton("Next"));
+  const send = await screen.findByRole<HTMLButtonElement>("button", { name: "Send 1 answer" });
+  expect(send.disabled).toBe(false);
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+test("split mode shows Questions beside the diff at tab=diff", async () => {
+  layoutStore.update({ pane: { desktop: "split", tablet: "tabs" } });
+  review = { ...item, kind: "ask", unsentCount: 0 };
+  openingRevision({ questionSet: askFixture().set, writeup: { sections: [] }, files: [{ ...diffFile, topic: null }] });
+  mount(`/r/${id}?tab=diff`);
+  await waitFor(() => expect(document.querySelector(".em-diff-pane")).toBeTruthy());
+  expect(screen.getByTestId("reading-pane").contains(await askCard(1))).toBe(true);
+});
+
+test("an empty phone deck can show and send the remaining comment", async () => {
+  const { threads } = openAsk(390, "", (fixture) => {
+    onlyStart(fixture);
+    for (const q of fixture.set.questions) q.open = false;
+    fixture.threads.push(questionThread("start", true), reviewComment());
+  });
+  await screen.findByText("No open questions.");
+  expect(askButton("Send 1 comment").disabled).toBe(false);
+  fireEvent.click(askButton("Show"));
+  await screen.findByText("Check again");
+  fireEvent.click(screen.getByRole("link", { name: "Questions" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Send 1 comment" }));
+  await screen.findByRole("dialog", { name: "Sent" });
+  expect(threads[1]?.comments[0]?.sent).toBe(true);
+});
+
+test("a locked card claims shortcuts through the write and read", async () => {
+  const { history, writes } = openAsk(1280, "", onlyStart);
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  const hold = holdAnswerSave();
+  fireEvent.keyDown(card, { key: "ArrowRight" });
+  await waitFor(() => expect(hold.writing).toHaveBeenCalledOnce());
+  expect(document.activeElement).toBe(card);
+  for (const key of ["1", "2", "3", "4", "5", "6", "n", "ArrowLeft", "ArrowRight", "ArrowUp", "Enter", "Backspace"])
+    expect(fireEvent.keyDown(card, { key })).toBe(false);
+  await act(async () => hold.write.resolve());
+  await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
+  expect(fireEvent.keyDown(card, { key: "4" })).toBe(false);
+  expect(history.location.search).not.toContain("comments");
+  expect(screen.queryByRole("textbox", { name: "Note" })).toBeNull();
+  await act(async () => hold.read.resolve());
+  await screen.findByRole("region", { name: "Question summary" });
+  expect(writes).toHaveLength(1);
+});
+
+test("arrow keys on a question context link leave the answer and card alone", async () => {
+  const { writes } = openAsk(1280, "", ({ set }) => {
+    const first = set.questions[0];
+    if (!first) throw new Error("Missing test question");
+    first.context = [
+      {
+        ...draftBlock,
+        section: "q-start",
+        id: "q-start-12345678",
+        text: "Guide",
+        html: '<p><a href="https://example.org/">Guide</a></p>',
+      },
+    ];
+  });
+  const card = await askCard(1);
+  const link = within(card).getByRole("link", { name: "Guide" });
+  link.focus();
+  expect(fireEvent.keyDown(link, { key: "ArrowRight" })).toBe(true);
+  expect(fireEvent.keyDown(link, { key: "ArrowUp" })).toBe(true);
+  await act(async () => {});
+  expect(document.activeElement).toBe(link);
+  expect(writes).toEqual([]);
+  expect(await askCard(1)).toBe(card);
+});
+
+test("Shift with digit 4 picks option four without opening Comments", async () => {
+  const { writes, history } = openAsk(1280, "", ({ set }) => {
+    set.questions = set.questions.filter((q) => q.type === "many");
+    set.questions[0]?.options?.push({ id: "pot", label: "Pot" }, { id: "water", label: "Water" });
+  });
+  const card = await screen.findByRole("region", { name: "Question 1 of 1" });
+  const shortcut = vi.fn();
+  document.addEventListener("keydown", shortcut);
+  try {
+    const soil = askButton("Soil");
+    soil.focus();
+    fireEvent.keyDown(soil, { key: "4", shiftKey: true });
+    expect(document.activeElement).toBe(card);
+    await waitFor(() => expect(askButton("Water").getAttribute("aria-pressed")).toBe("true"));
+    expect(shortcut).not.toHaveBeenCalled();
+    expect(writes).toMatchObject([{ payload: { answer: { choices: ["water"] } } }]);
+    expect(history.location.search).not.toContain("comments");
+  } finally {
+    document.removeEventListener("keydown", shortcut);
+  }
+});
+
+test("a dropped question with an existing answer resumes its note in the same summary row", async () => {
+  const thread = questionThread("removed");
+  thread.placement = { status: "unplaced", reason: "block-gone" };
+  const key = draftKey(id, thread.target);
+  saveDraft(key, "Keep this edit");
+  const { writes } = openAsk(1280, "?tab=comments", (fixture) => fixture.threads.push(thread));
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  const row = (await screen.findByText("No longer asked")).closest("li");
+  expect(row?.textContent).toContain("Keep this edit");
+  expect(row?.textContent).toContain("Yes");
+  expect(row?.querySelectorAll("button")).toHaveLength(1);
+  fireEvent.click(askButton("Discard"));
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+test("a pending yes pick ignores an upward drag", async () => {
+  const { writes } = openAsk(390);
+  const card = await askCard(1);
+  const pending = Promise.withResolvers<void>();
+  const fetch = fetchMock.getMockImplementation();
+  fetchMock.mockImplementationOnce(async (path, init) => {
+    await pending.promise;
+    return fetch?.(path, init) as Promise<Response>;
+  });
+  fireEvent.click(askButton("Yes"));
+  const touch = { pointerType: "touch", pointerId: 1, isPrimary: true, clientX: 100 };
+  fireEvent.pointerDown(card, { ...touch, clientY: 360 });
+  fireEvent.pointerMove(card, { ...touch, clientY: 60 });
+  const word = card.querySelector(".em-question-word")?.textContent;
+  fireEvent.pointerUp(card, { ...touch, clientY: 60 });
+  await act(async () => pending.resolve());
+  await askCard(2);
+  expect(writes.map((w) => w.payload.answer.choices)).toEqual([["yes"]]);
+  expect(word).toBe("");
 });

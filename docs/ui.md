@@ -99,7 +99,44 @@ differs from a principle, that rule describes today's code and stays until an is
      send or approve."). On desktop the header's button reads "Approve revision N"; on the phone it
      reads "Approve". Approve waits for unsent comments and asks first: "Approve revision N?".
    - On the phone a Send takes two taps: the bar's **Send** opens the "Send feedback" sheet, whose
-     button names the count and the revision ("Send N … on revision N").
+     button names the count and the revision ("Send N … on revision N"). The full-screen Ask summary names the
+     count on its button and sends answers and comments in one tap. Instructions stay in the
+     Send sheet. With no feedback the button reads **Send answers** and stays disabled.
+     Even when no questions remain, unsent comments keep **Send** available and **Show**
+     opens Comments.
+   - Every pick saves immediately, including each toggle on a multiple-choice question.
+     Yes-no and single choices move on unless the note is open. A pick keeps the saved
+     note and leaves unfinished text in the editor. **Next** only moves on.
+     **Save note** and **Save changes** in Comments require a change to the answer text.
+     An unsaved note or an open edit in Comments blocks **Send** and **Approve**. An empty card
+     note counts as an edit only when it clears saved text. **Cancel** discards the card's note draft.
+   - Clearing the last choice keeps a saved note. If clearing it would delete an answer
+     with an unfinished note or an unsaved edit in Comments, the card asks the reader
+     to save or discard the edit first. A note stays with the answer being edited.
+   - Editing an answer on the card or in Comments keeps choices set aside if this
+     revision no longer offers them. If a choice is offered again, saving the edit
+     removes it from the answer unless the reader picks it again.
+   - When this revision lacks a saved pick, the card shows the answer as text.
+     The card and Comments name the newest revision only if it asks the question and accepts
+     the saved picks. Otherwise they say the question is no longer asked in the newest revision.
+   - While an answer saves and the revision reloads, picks, **Save note**, **Delete**
+     and **Send** wait. The card note stays editable during saves, refreshes and Send.
+     Comment edits are read-only during Send.
+     Text entered while saving stays in the editor for the next save.
+     If the save fails, the reader can try again with the same input. If the reload fails,
+     **Retry** reloads the feedback without saving again. The summary and the Send bar
+     count answers and comments in the same revision. **Send** waits if the count differs
+     from the review total. Answer changes wait while **Send** runs.
+   - A clean editor follows the latest saved answer. If the browser sees an answer
+     change while the reader has unsaved text, the reader can check the change and
+     try again. When two devices save at once, the last save wins.
+   - In Comments, **Answer on the card** opens the question. On a review with a writeup,
+     the card opens in a sheet. The address never selects a question. **Resume** opens a
+     question note on its card and a thread edit or reply in Comments.
+     Comments offers **Delete** on every unsent answer, including the newest and answers
+     to removed questions. Question threads have the same **Resolve** and **Reopen**
+     actions as other threads. The card and summary also show each earlier unsent
+     answer with **Delete**.
    - After a Send, a **Sent** dialog covers the review pane only. The review behind it is dimmed
      and inert. The app header and inbox sidebar stay usable. Returning to that review in the same
      tab shows the dialog again until the reader closes it or it closes itself after a pick-up.
@@ -125,7 +162,8 @@ differs from a principle, that rule describes today's code and stays until an is
   by the review's existing actions.
 - On desktop and tablet the bottom Send bar shows for unsent comments, an instruction draft or an
   unsaved comment draft. When a draft blocks Send and Approve, all three layouts show the reason
-  with **Show**, which opens Comments and focuses Unsaved comments.
+  with **Show**, which opens Comments and focuses Unsaved comments. On the full-screen Ask summary,
+  **Show** opens the first unsaved question note in card order when there is one.
   When the bar is hidden, pressing Send in the header opens it and focuses Instructions.
   The instructions shortcut also opens and focuses the field. An opened empty bar closes with
   Close or Escape in the field. With feedback ready, the header’s Send submits it.
@@ -139,7 +177,8 @@ differs from a principle, that rule describes today's code and stays until an is
   as a share; the diff keeps at least 440 px. A diff pane under 760 px renders Unified, with Split
   disabled and titled "Widen the diff pane for Split". Resize handles: 8 px hit area, a 1 px
   `--border-1` line that turns 3 px `--border-strong` on hover, focus and drag; double-click or Enter
-  resets.
+  resets. On an Ask with diff files, Split shows Questions beside the diff when opened
+  from the Diff tab.
 - Full-page views (inbox at `/`, Items at `/items`, Settings and its pages Integrations and the
   theme sample, Devices) use one centred column, `max-width: 760px`, 20 px side padding, 32 px top
   and 80 px bottom.
@@ -404,6 +443,13 @@ Agent content (detail in `.claude/rules/content-isolation.md`, `doc-navigation.m
 - A composite widget is one tab stop with arrow keys: Tabs, SegmentedControl and RadioGroup
   (arrows, Home, End), Menu. A resize handle is `role="separator"` with `aria-valuenow`: Left and
   Right move 16 px, 64 px with Shift; Home and End go to the limits; Enter resets.
+- On tablet and desktop, the current question takes focus when its pane appears unless
+  focus is in the tab row. With focus on the card or its action buttons, ← answers No,
+  → answers Yes and ↑ moves on. Keys 1–6 pick or toggle an option, including on keyboards
+  that need Shift to type digits. The card keeps its keys from switching tabs even while
+  saving or reloading. Links and other content keep their own keys. N opens the note and
+  Backspace goes back. Enter on the card moves on. A focused button keeps its usual Enter action.
+  The Questions group in `?` lists these keys.
 - The pickable paragraphs in a reader or HTML doc frame share one Tab stop. In the app,
   `aria-describedby` points to a hidden hint. In an HTML doc frame, the stop carries the hint in
   `aria-description`. When the doc's own `aria-describedby` names an element there, the bridge
@@ -461,6 +507,23 @@ Below 768 px; check at 390×844.
 - One pane at a time. The top bar shows "‹ Items" on a review opened from Items, "‹ Inbox" on other
   reviews and the wordmark elsewhere. The bar is `--topbar-h` plus the top safe area, with the ⋯
   More menu on the right.
+- An Ask with diff files or doc resources keeps the bottom tabs and opens on Questions.
+  An Ask with only questions opens full screen. Close returns to Items when opened there,
+  otherwise Inbox, even while questions load or if loading fails.
+  Position and progress sit above the scrolling prompt and context. On a yes-no question,
+  swipe right for Yes, left for No or up for Later. When the card can only show the
+  answer as text, swiping up still moves on and sideways swipes do nothing. While a
+  pick saves, the card ignores further swipes. The buttons offer the same choices.
+  Notes open in the bottom sheet after any Sent notice closes. Pinch zoom stays available.
+  The review remembers the current question or summary across tab switches and reloads.
+  A new revision keeps the current question if it is still in the deck. From a summary,
+  the new revision opens on its first card.
+  A newer revision keeps its **Show** banner above the cards and summary.
+  A changed question carries **Question changed** on its card and summary row. Unsent answers
+  to questions no longer in the set follow the cards in the summary under **No longer asked**.
+  **Open comments** on the summary reaches the thread actions, including **Delete**.
+  Resuming a local note for a removed question opens its **No longer asked** row in the
+  summary, where the only action for the note is **Discard**.
 - On the inbox page the view button opens a bottom sheet titled "Switch view", with 44 px view
   choices and an Open items row. Closing returns focus to the view button.
 - Bottom tabs on a review only: Writeup, Files N/M, Docs, Comments, Diff, each hidden when empty
@@ -502,6 +565,9 @@ Below 768 px; check at 390×844.
   fades; `--dur-3` 240 ms for sheets and toasts; `--dur-pulse` 1600 ms for the Agent waiting dot
   only. Entrances ease with `--ease-out`. Reuse the keyframes `em-fade`, `em-sheet-up`,
   `em-sheet-right`, `em-sheet-left`, `em-tooltip`, `em-pulse` and `em-spin`.
+- On a phone, a yes-no card follows a touch drag. A short drag returns over `--dur-2`. A decision
+  by swipe or button moves the card off screen over `--dur-3` with `--ease-out`. Reduced motion
+  keeps the pending choice word and replaces the card in place.
 - Motion only confirms a change: an overlay or toast arrives, a control answers, a spinner waits,
   a new inbox row fades from `--bg-active` over 1 s. When waiting starts, the waiting dot pulses
   three times (4.8 s), then holds still. Its ring sets it apart from the grey Picked up dot.

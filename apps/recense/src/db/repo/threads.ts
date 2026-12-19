@@ -169,7 +169,15 @@ export function editComment(
     if (comment.author !== "user") throw new ApiError("not_found");
     if (comment.sendId) throw new ApiError("comment_frozen");
     const thread = await requireThread(ownerId, q, comment.threadId);
-    const answer = await answerForWrite(ownerId, q, thread.reviewId, thread.questionId, input, revision);
+    const answer = await answerForWrite(
+      ownerId,
+      q,
+      thread.reviewId,
+      thread.questionId,
+      input,
+      revision,
+      comment.answer?.dropped,
+    );
     await q
       .update(comments)
       .set({ body, answer, updatedAt: now })
