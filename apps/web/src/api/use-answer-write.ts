@@ -18,7 +18,7 @@ import {
   subscribeDrafts,
   trackReviewDraftSave,
 } from "../lib/drafts.ts";
-import { draftAnswer, isDraftAnswer } from "../lib/questions.ts";
+import { answerBaseline, draftAnswer, isDraftAnswer } from "../lib/questions.ts";
 import { ApiError } from "./client.ts";
 import { mutationMessage, useReviewMutation } from "./mutations.ts";
 import { revisionQuery } from "./queries.ts";
@@ -54,6 +54,7 @@ export type AnswerEdit = {
 };
 type Answer = { body: string; choices: string[] };
 type Draft = { key: string; text: string };
+type WriteResult = { error?: string; conflict?: boolean; current?: Comment | null; refreshed?: boolean };
 
 export function answerRequest(
   reviewId: string,
@@ -74,21 +75,17 @@ export function answerRequest(
     : { path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/threads`, body: { ...body, target }, draft };
 }
 
-export function answerBaseline(comment?: Comment, body = comment?.body) {
-  const answer = comment?.answer;
-  return JSON.stringify([body, answer?.choices.map((c) => c.id), answer?.dropped?.map((c) => c.id)]);
-}
-
-function unchanged(view: RevisionView, { target, threadId, comment, source }: AnswerEdit, baseline?: string) {
+// A new answer has no comment yet. A different thread or row is never a retry target.
+function currentAnswer(view: RevisionView, { target, threadId, comment, source }: AnswerEdit) {
   const thread = view.threads.findLast(
     (t) => t.target.kind === "question" && t.target.questionId === target.questionId,
   );
-  if (thread?.id !== threadId) return false;
+  if (thread?.id !== threadId) return null;
   const current =
     source === "comments"
       ? thread?.comments.find((c) => c.id === comment?.id && isDraftAnswer(c))
       : draftAnswer(thread);
-  return current?.id === comment?.id && answerBaseline(current) === (baseline || answerBaseline(comment));
+  return current?.id === comment?.id ? current : null;
 }
 
 function acceptsChoices(view: RevisionView, questionId: string, choices: string[]) {
@@ -121,12 +118,18 @@ export function useAnswerWrite(reviewId: string, revision: number, draftKey?: st
   const locked = useAnswerLocked(enabled);
   const key = ["revision", reviewId, revision];
   const conflict = "This answer changed elsewhere. Check it and try again.";
-  async function write(edit: AnswerEdit, answer: Answer | "delete", draft?: Draft) {
+  async function write(edit: AnswerEdit, answer: Answer | "delete", draft?: Draft): Promise<WriteResult> {
     const read = client.getQueryState<RevisionView>(key);
     if (locked || busy(reviewId) || !read?.data || read.isInvalidated || read.status !== "success")
       return { error: "Wait for the latest feedback." };
     const editKey = edit.source === "comments" && edit.comment ? draft?.key : undefined;
-    if (!unchanged(read.data, edit, editKey && answerEditBaseline(editKey))) return { error: conflict, conflict: true };
+    const refuse = (current?: Comment | null) => {
+      if (editKey && current && hasDraft(editKey)) saveDraft(editKey, loadDraft(editKey), answerBaseline(current));
+      return { error: conflict, conflict: true, current };
+    };
+    const current = currentAnswer(read.data, edit);
+    const baseline = editKey ? answerEditBaseline(editKey) : edit.comment && answerBaseline(edit.comment);
+    if (current === null || (current && answerBaseline(current) !== baseline)) return refuse(current);
     if (answer === "delete") {
       if (!draftKey && edit.comment && hasDraft(editDraftKey(reviewId, edit.comment.id)))
         return { error: "Save or discard the edit in Comments first." };
@@ -141,21 +144,16 @@ export function useAnswerWrite(reviewId: string, revision: number, draftKey?: st
       });
       // Invalidation can settle after a failed, cancelled or skipped read.
       const result = client.getQueryState<RevisionView>(key);
-      // Only this editor's own successful save advances a still-typed draft.
-      if (editKey && hasDraft(editKey) && answer !== "delete") {
-        const saved = result?.data?.threads
-          .find((thread) => thread.id === edit.threadId)
-          ?.comments.find((comment) => comment.id === edit.comment?.id && isDraftAnswer(comment));
-        // A failed or skipped read still leaves the submitted note on the server.
-        // A different note seen on a later read must still cause a conflict.
-        const baseline =
-          saved?.body === answer.body ? answerBaseline(saved) : answerBaseline(edit.comment, answer.body);
-        const text = loadDraft(editKey);
-        saveDraft(editKey, text, text === answer.body ? "" : baseline);
-      }
       return { refreshed: result?.status === "success" && !result.isInvalidated };
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) return { error: conflict, conflict: true };
+      if (error instanceof ApiError && error.status === 409) {
+        const latest = client.getQueryState<RevisionView>(key);
+        return refuse(
+          latest?.status === "success" && !latest.isInvalidated && latest.data
+            ? currentAnswer(latest.data, edit)
+            : undefined,
+        );
+      }
       return { error: mutationMessage(error as Error) };
     } finally {
       finish();

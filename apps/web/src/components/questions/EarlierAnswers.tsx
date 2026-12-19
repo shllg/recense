@@ -2,20 +2,10 @@ import type { ThreadView } from "@recense/contract";
 import { type RefObject, useId, useState } from "react";
 import { type AnswerEdit, useAnswerLocked, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { plural } from "../../lib/count.ts";
+import { answerText } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
-
-export function answerText(comment: ThreadView["comments"][number]) {
-  const dropped = comment.answer?.dropped;
-  return [
-    comment.answer?.choices.map((c) => c.label).join(", "),
-    dropped?.length && `Set aside: ${dropped.map((c) => c.label).join(", ")}`,
-    comment.body && `Note: ${comment.body}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
 
 type EarlierAnswersProps = {
   reviewId: string;

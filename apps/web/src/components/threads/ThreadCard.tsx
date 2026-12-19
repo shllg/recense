@@ -26,6 +26,7 @@ import {
   draftKey,
   editDraftKey,
   hasDraft,
+  isCleanEdit,
   isReviewSending,
   loadDraft,
   saveDraft,
@@ -33,6 +34,7 @@ import {
 } from "../../lib/drafts.ts";
 import { hidesThreadQuote, hidesWriteupBlock } from "../../lib/hidden-writeup.ts";
 import { useChangeLevel } from "../../lib/layout-store.ts";
+import { answerBaseline } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ReviewIssues } from "../../lib/review-issues.ts";
 import { useThreadActionFocus } from "../../lib/thread-action-focus.ts";
@@ -430,7 +432,7 @@ function Comment({
                 disabled={mutation.isPending || locked}
                 onClick={() => {
                   if (isReviewSending(reviewId)) return;
-                  if (!hasDraft(key)) saveDraft(key, comment.body, question ? "" : undefined);
+                  if (!hasDraft(key)) saveDraft(key, comment.body, answerBaseline(comment));
                   claimDraft(key, surface);
                 }}
               />
@@ -497,7 +499,7 @@ function Comment({
               closeEdit();
             }}
             onDismiss={() => {
-              if (loadDraft(key) === comment.body) clearDraft(key);
+              if (isCleanEdit(key) || loadDraft(key) === comment.body) clearDraft(key);
               closeEdit();
             }}
             returnFocus={editButton.returnFocus}

@@ -5856,8 +5856,14 @@ test("a clean open note follows a refresh and saves against the displayed answer
 test.each([false, true])(
   "Comments remounted during its own save uses the read-back answer for the next edit (retry %s)",
   async (retry) => {
-    const { writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
+    const { writes } = openAsk(1280, "?tab=comments", (fixture) => {
+      onlyManyWithAnswer(fixture);
+      for (const comment of fixture.threads[0]?.comments ?? []) {
+        if (comment.answer) comment.answer.dropped = [{ id: "soil", label: "Soil" }];
+      }
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.getByText("Set aside: Soil")).toBeTruthy();
     const field = screen.getByRole("textbox", { name: "Edit comment" });
     fireEvent.change(field, { target: { value: "First note" } });
     const hold = holdAnswerSave();
@@ -5881,19 +5887,27 @@ test.each([false, true])(
     await waitFor(() => expect(hold.reading).toHaveBeenCalledOnce());
     await act(async () => hold.read.resolve());
     await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+    expect(screen.queryByText("Set aside: Soil")).toBeNull();
     fireEvent.click(askButton("Save changes"));
     await screen.findByRole("button", { name: "Edit" });
     expect(writes.map((w) => w.payload.body)).toEqual(["First note", "Second note"]);
   },
 );
 
-test.each(["during", "after"])(
-  "a dirty Comments edit remounted %s a card save keeps its original answer",
-  async (when) => {
-    const { writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    const field = screen.getByRole("textbox", { name: "Edit comment" });
-    fireEvent.change(field, { target: { value: "Comments text" } });
+test.each([
+  { when: "during", legacy: false },
+  { when: "after", legacy: false },
+  { when: "after", legacy: true },
+])(
+  "a dirty Comments edit remounted $when a card save checks its baseline (legacy $legacy)",
+  async ({ when, legacy }) => {
+    const { writes } = openAsk(1280, "?tab=comments", (fixture) => {
+      onlyManyWithAnswer(fixture);
+      if (legacy) saveDraft(editDraftKey(id, fixture.threads[0]?.comments[0]?.id ?? ""), "Comments text");
+    });
+    if (!legacy) fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const field = await screen.findByRole("textbox", { name: "Edit comment" });
+    if (!legacy) fireEvent.change(field, { target: { value: "Comments text" } });
     fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add a note" }));
     expect(field.isConnected).toBe(false);
@@ -5910,16 +5924,22 @@ test.each(["during", "after"])(
       hold.write.resolve();
       hold.read.resolve();
     });
-    if (when === "after") {
+    if (when !== "during") {
       await screen.findByRole("button", { name: "Edit note" });
       await reopen();
     }
     await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+    const text = legacy ? "More Comments text" : "Comments text";
+    if (legacy) fireEvent.change(screen.getByDisplayValue("Comments text"), { target: { value: text } });
     fireEvent.click(askButton("Save changes"));
     await screen.findByText("This answer changed elsewhere. Check it and try again.");
-    expect(screen.getByDisplayValue("Comments text")).toBeTruthy();
+    expect(screen.getByText("Current answer · Seed · Note: Card text")).toBeTruthy();
+    expect(screen.getByDisplayValue(text)).toBeTruthy();
     expect(writes.map((w) => w.payload.body)).toEqual(["Card text"]);
     expect(cachedAsk()?.threads[0]?.comments[0]?.body).toBe("Card text");
+    fireEvent.click(askButton("Save changes"));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(writes.map((w) => w.payload.body)).toEqual(["Card text", text]);
   },
 );
 
@@ -5945,6 +5965,24 @@ test("a clean Comments edit follows a refresh and blocks Send until closed or sa
   expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "Before rain" } }]);
 });
 
+test("closing Comments releases untouched answer and plain edits", async () => {
+  const plain = reviewComment();
+  openAsk(1280, "?tab=comments", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    fixture.threads.push(plain);
+  });
+  for (const edit of await screen.findAllByRole("button", { name: "Edit" })) fireEvent.click(edit);
+  for (const comment of plain.comments) comment.body = "Updated elsewhere";
+  await act(refreshAsk);
+  await screen.findByDisplayValue("Updated elsewhere");
+  expect(listDrafts(id)).toHaveLength(2);
+  expect(askButton("Send 1 comment and 1 answer").disabled).toBe(true);
+  fireEvent.click(screen.getByRole("tab", { name: "Questions" }));
+  await screen.findByText("What goes in the tray?");
+  await waitFor(() => expect(askButton("Send 1 comment and 1 answer").disabled).toBe(false));
+  expect(listDrafts(id)).toEqual([]);
+});
+
 test("Comments cannot start typing into an answer while Send freezes it", async () => {
   openAsk(1280, "?tab=comments", onlyManyWithAnswer);
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
@@ -5964,10 +6002,10 @@ test("Comments cannot start typing into an answer while Send freezes it", async 
   expect(listDrafts(id)).toEqual([]);
 });
 
-test("a leftover edit of a sent answer is discarded even with Comments unmounted", async () => {
+test("a leftover clean edit of a sent answer is discarded even with Comments unmounted", async () => {
   const sent = questionThread("start", true);
   const key = editDraftKey(id, sent.comments[0]?.id ?? "");
-  saveDraft(key, "Left behind");
+  saveDraft(key, "", "");
   openAsk(1280, "", (fixture) => {
     onlyManyWithAnswer(fixture);
     fixture.threads.push(sent);
@@ -5978,7 +6016,77 @@ test("a leftover edit of a sent answer is discarded even with Comments unmounted
   expect(listDrafts(id)).toEqual([]);
 });
 
-test("Comments keeps the opening answer when a refresh conflicts with typed text", async () => {
+test.each(["sent", "deleted"])("remote %s comments lose only untouched edits, even on Resume", async (action) => {
+  const answer = questionThread("start");
+  const plain = reviewComment();
+  for (const thread of [answer, plain]) {
+    const original = thread.comments[0];
+    if (original) thread.comments.push({ ...original, id: crypto.randomUUID() });
+  }
+  const { threads } = openAsk(1280, "?tab=comments", (fixture) =>
+    fixture.threads.push(answer, plain, questionThread("water")),
+  );
+  await screen.findAllByRole("button", { name: "Edit" });
+  for (const thread of [answer, plain]) {
+    const card = document.getElementById(`thread-${thread.id}`);
+    if (!card) throw new Error("Missing comment thread");
+    const scope = within(card);
+    for (const edit of scope.getAllByRole("button", { name: "Edit" })) fireEvent.click(edit);
+    const [field, clean] = scope.getAllByRole("textbox", { name: "Edit comment" });
+    if (!field || !clean) throw new Error("Missing comment editor");
+    fireEvent.change(field, { target: { value: `Typed ${thread.target.kind}` } });
+    fireEvent.change(clean, { target: { value: "Temporary" } });
+    fireEvent.change(clean, { target: { value: thread.comments[1]?.body } });
+  }
+  expect(listDrafts(id)).toHaveLength(4);
+  if (action === "deleted") threads.splice(0, 2);
+  else {
+    for (const thread of [answer, plain]) {
+      thread.state = "sent";
+      for (const comment of thread.comments) {
+        comment.body = "Changed before Send";
+        comment.sent = true;
+        comment.sentOn = 1;
+      }
+    }
+  }
+  review = { ...review, unsentCount: 1 };
+  await act(async () => {
+    await Promise.all([refreshAsk(), client.invalidateQueries({ queryKey: ["review", id] })]);
+  });
+  await waitFor(() => expect(listDrafts(id)).toHaveLength(2));
+  const drafts = within(screen.getByRole("region", { name: "Unsaved comments" }));
+  for (const kind of ["question", "review"]) {
+    const row = drafts.getByText(`Typed ${kind}`).closest("article");
+    if (!row) throw new Error("Missing unsaved edit");
+    fireEvent.click(within(row).getByRole("button", { name: "Resume" }));
+    expect(drafts.getByText(`Typed ${kind}`)).toBeTruthy();
+    expect(askButton("Send 1 answer").disabled).toBe(true);
+    fireEvent.click(within(row).getByRole("button", { name: "Discard" }));
+  }
+  await waitFor(() => expect(askButton("Send 1 answer").disabled).toBe(false));
+  expect(listDrafts(id)).toEqual([]);
+});
+
+test.each(["sent", "deleted"])("Resume removes only a clean draft arriving after a comment was %s", async (action) => {
+  const sent = questionThread("start", true);
+  const key = editDraftKey(id, sent.comments[0]?.id ?? "");
+  openAsk(1280, "?tab=comments", (fixture) => {
+    onlyManyWithAnswer(fixture);
+    if (action === "sent") fixture.threads.push(sent);
+  });
+  await screen.findByText("Answer: Seed");
+  act(() => saveDraft(key, "Legacy text"));
+  fireEvent.click(askButton("Resume"));
+  expect(localStorage.getItem(key)).toBe("Legacy text");
+  fireEvent.click(askButton("Discard"));
+  act(() => saveDraft(key, "", ""));
+  fireEvent.click(askButton("Resume"));
+  expect(listDrafts(id)).toEqual([]);
+  expect(askButton("Send 1 answer").disabled).toBe(false);
+});
+
+test("Comments shows each conflicting answer and retries against the last one shown", async () => {
   const { threads, writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit comment" });
@@ -5988,8 +6096,45 @@ test("Comments keeps the opening answer when a refresh conflicts with typed text
   await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
   fireEvent.click(askButton("Save changes"));
   await screen.findByText("This answer changed elsewhere. Check it and try again.");
+  expect(screen.getByText("Current answer · Seed · Note: After rain")).toBeTruthy();
   expect(field.value).toBe("Before rain");
   expect(writes).toEqual([]);
+  for (const comment of threads[0]?.comments ?? []) {
+    comment.answer = { choices: [{ id: "soil", label: "Soil" }], dropped: [{ id: "old", label: "Old" }] };
+  }
+  await act(refreshAsk);
+  await screen.findByText("Answer: Soil");
+  await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByText("Current answer · Soil · Set aside: Old · Note: After rain");
+  expect(field.value).toBe("Before rain");
+  expect(writes).toEqual([]);
+  fireEvent.keyDown(field, { key: "Escape" });
+  fireEvent.click(askButton("Resume"));
+  await screen.findByDisplayValue("Before rain");
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByRole("button", { name: "Edit" });
+  expect(writes).toMatchObject([{ method: "PATCH", payload: { body: "Before rain", answer: { choices: ["soil"] } } }]);
+});
+
+test("a server refusal shows the refreshed answer as text and lets Comments retry", async () => {
+  const { threads, writes } = openAsk(1280, "?tab=comments", onlyManyWithAnswer);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit comment" }), { target: { value: "Before rain" } });
+  const note = "<img src=x onerror=alert(1)>";
+  for (const comment of threads[0]?.comments ?? []) comment.body = note;
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ error: { code: "invalid_state", message: "Refused." } }, { status: 409 }),
+  );
+  fireEvent.click(askButton("Save changes"));
+  const current = await screen.findByText(`Current answer · Seed · Note: ${note}`);
+  expect(current.querySelector("img")).toBeNull();
+  expect(screen.getByDisplayValue("Before rain")).toBeTruthy();
+  expect(writes).toEqual([]);
+  await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByRole("button", { name: "Edit" });
+  expect(writes.map((w) => w.payload.body)).toEqual(["Before rain"]);
 });
 
 test("an empty new note never blocks Send or Approve during a read or after Cancel", async () => {
@@ -6430,6 +6575,13 @@ test.each(["edit", "reply"])("Resume saves an earlier question %s draft with its
   const resumed = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: edit ? "Edit comment" : "Reply" });
   expect(resumed.value).toBe("A local change");
   fireEvent.click(askButton(edit ? "Save changes" : "Save comment"));
+  if (edit) {
+    await screen.findByText("This answer changed elsewhere. Check it and try again.");
+    expect(screen.getByText("Current answer · Yes")).toBeTruthy();
+    expect(writes).toEqual([]);
+    expect(resumed.value).toBe("A local change");
+    fireEvent.click(askButton("Save changes"));
+  }
   await waitFor(() => expect(localStorage.getItem(key)).toBeNull());
   expect(writes).toMatchObject([
     {
@@ -6552,6 +6704,39 @@ test.each([true, false])("Comments saves only active picks with a set-aside opti
   expect(cachedAsk()?.threads[0]?.comments[0]?.answer?.dropped).toEqual(
     available ? undefined : [{ id: "old", label: "Old choice" }],
   );
+});
+
+test("a Comments edit follows the same answer across revisions that split its choices differently", async () => {
+  newest = 2;
+  const { writes } = openAsk(1280, "?rev=1", ({ set, older }) => {
+    set.questions = set.questions.filter((q) => q.type === "many");
+    older.set(1, structuredClone(set));
+    for (const q of set.questions)
+      q.options = [
+        { id: "water", label: "Water" },
+        { id: "soil", label: "Soil" },
+      ];
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Seed/ }));
+  await waitFor(() => expect(askButton(/Seed/).getAttribute("aria-pressed")).toBe("true"));
+  await waitFor(() => expect(askButton("Soil").disabled).toBe(false));
+  fireEvent.click(askButton("Soil"));
+  await waitFor(() => expect(askButton("Soil").getAttribute("aria-pressed")).toBe("true"));
+  fireEvent.click(screen.getByRole("tab", { name: /^Comments/ }));
+  await screen.findByText("Answer: Soil, Seed");
+  await waitFor(() => expect(askButton("Edit").disabled).toBe(false));
+  fireEvent.click(askButton("Edit"));
+  fireEvent.change(screen.getByRole("textbox", { name: "Edit comment" }), { target: { value: "Both" } });
+  await chooseRevision(2);
+  await screen.findByText("Set aside: Seed");
+  await screen.findByDisplayValue("Both");
+  await waitFor(() => expect(askButton("Save changes").disabled).toBe(false));
+  fireEvent.click(askButton("Save changes"));
+  await screen.findByRole("button", { name: "Edit" });
+  expect(writes.at(-1)).toMatchObject({
+    method: "PATCH",
+    payload: { revision: 2, body: "Both", answer: { choices: ["soil"] } },
+  });
 });
 
 test("the card and Comments keep an older revision's pick pressed through note saves until unpressed", async () => {

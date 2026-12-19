@@ -5,7 +5,7 @@ import { AnswerControls, type AnswerEdit, useAnswerProblem, useAnswerWrite } fro
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { clearDraft, draftKey, hasDraft, loadDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import type { QuestionCardData } from "../../lib/question-deck.ts";
-import { carriedAnswerReason } from "../../lib/questions.ts";
+import { answerText, carriedAnswerReason } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { ignoreShortcutEvent } from "../../lib/shortcuts.ts";
 import { ReviewBlocked } from "../../lib/use-shortcut.tsx";
@@ -15,7 +15,7 @@ import { Composer } from "../threads/Composer.tsx";
 import { Button, type ButtonProps } from "../ui/Button.tsx";
 import { Kbd } from "../ui/Kbd.tsx";
 import { Tooltip } from "../ui/Tooltip.tsx";
-import { answerText, EarlierAnswers } from "./EarlierAnswers.tsx";
+import { EarlierAnswers } from "./EarlierAnswers.tsx";
 import { type Decision, useQuestionSwipe } from "./use-question-swipe.ts";
 
 function Action({

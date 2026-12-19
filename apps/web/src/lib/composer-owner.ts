@@ -1,7 +1,7 @@
 import type { Target } from "@recense/contract";
 import { createContext, useContext, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { DiffNavigation } from "./diff-navigation.ts";
-import { hasDraft, hasDraftText, isDraftSaving, subscribeDrafts } from "./drafts.ts";
+import { clearDraft, hasDraft, hasDraftText, isCleanEdit, isDraftSaving, subscribeDrafts } from "./drafts.ts";
 
 type Claim = { surface: string; id?: string; pendingFocus?: HTMLTextAreaElement; focusCancelled?: boolean };
 type Entry = {
@@ -186,6 +186,12 @@ export function useComposerOwner(key: string, surface: string, target: Target, t
     notify();
     return () => {
       value.members.delete(id);
+      if (commentId && !value.members.size && isCleanEdit(key)) {
+        // A move between surfaces can mount a replacement in this same commit.
+        queueMicrotask(() => {
+          if (!entries.get(key)?.members.size && isCleanEdit(key)) clearDraft(key);
+        });
+      }
       if (value.claim?.id === id) {
         if (input.current && document.activeElement === input.current) {
           // Keep a focused claim through the replacement's commit, then release it
@@ -212,7 +218,7 @@ export function useComposerOwner(key: string, surface: string, target: Target, t
         entries.delete(key);
       notify();
     };
-  }, [key, surface, id]);
+  }, [key, surface, id, commentId]);
   const value = entries.get(key);
   const request = value?.claim;
   // An unclaimed sole copy can be edited. Multiple copies wait for an explicit act.

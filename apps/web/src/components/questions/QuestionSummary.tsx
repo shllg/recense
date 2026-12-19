@@ -4,13 +4,13 @@ import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { mutationMessage } from "../../api/mutations.ts";
 import { clearDraft, hasDraft, listDrafts, loadDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import { firstUnsavedNote, type questionDeck } from "../../lib/question-deck.ts";
-import { feedbackCount, unsentFeedback } from "../../lib/questions.ts";
+import { answerText, feedbackCount, unsentFeedback } from "../../lib/questions.ts";
 import { useReviewSend } from "../../lib/use-review-send.ts";
 import { CommentHtml } from "../reading/BlockView.tsx";
 import { ChangedMarker } from "../status/ChangedMarker.tsx";
 import { OutcomeBadge } from "../status/OutcomeBadge.tsx";
 import { Button } from "../ui/Button.tsx";
-import { answerText, EarlierAnswers } from "./EarlierAnswers.tsx";
+import { EarlierAnswers } from "./EarlierAnswers.tsx";
 
 type SummaryProps = ReturnType<typeof questionDeck> & {
   revision: RevisionView;

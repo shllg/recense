@@ -1,9 +1,11 @@
 import { Target, type ThreadView } from "@recense/contract";
-import { draftAnswer } from "./questions.ts";
+import { answerBaseline, draftAnswer, editBaseline } from "./questions.ts";
 
 const prefix = "recense.draft.";
 const instructionPrefix = "recense.instruction.";
 const baselinePrefix = "recense.answer-baseline.v1.";
+const pendingRead = "saved:";
+const editKey = /^recense\.draft\.[^.]+\.edit\./;
 const texts = new Map<string, string | null>();
 const saving = new Set<string>();
 const reviewSaves = new Map<string, number>();
@@ -73,19 +75,34 @@ export function listDrafts(reviewId: string): SavedDraft[] {
   return drafts;
 }
 
+type Comment = ThreadView["comments"][number];
+// Both Resume and a settled read can discover a remote Send or deletion.
+// Only an untouched copy of the opening body is safe to throw away.
+export function canResumeEdit(key: string, comment?: Comment): comment is Comment {
+  if (comment && !comment.sent) return true;
+  if (isCleanEdit(key)) clearDraft(key);
+  return false;
+}
+
 // An edit can outlive Send, and an empty card draft can outlive the note it cleared.
 export function reconcileDrafts(reviewId: string, threads: ThreadView[]) {
   const drafts = listDrafts(reviewId);
-  const comments = new Map<string, ThreadView["comments"][number]>();
+  const comments = new Map<string, Comment>();
   if (drafts.some((draft) => draft.commentId)) {
     for (const thread of threads) for (const comment of thread.comments) comments.set(comment.id, comment);
   }
   for (const { key, target, threadId, commentId } of drafts) {
     if (commentId) {
       const comment = comments.get(commentId);
-      if (comment?.sent) clearDraft(key);
-      else if (comment?.answer && answerEditBaseline(key) === "" && loadDraft(key) !== comment.body)
-        saveDraft(key, comment.body);
+      if (!canResumeEdit(key, comment)) continue;
+      const state = readEdit(key);
+      if (state.pending !== undefined) {
+        // A different note already replaced our write. Require a conflict check.
+        store(baselinePrefix + key, state.pending === comment.body ? answerBaseline(comment) : null);
+      } else if (state.clean) {
+        const baseline = answerBaseline(comment);
+        if (state.baseline !== baseline) saveDraft(key, comment.body, baseline);
+      }
     } else if (target?.kind === "question" && !threadId && !loadDraft(key) && !isDraftSaving(key)) {
       const thread = threads.findLast((t) => t.target.kind === "question" && t.target.questionId === target.questionId);
       if (!draftAnswer(thread)?.body) clearDraft(key);
@@ -130,19 +147,47 @@ function store(key: string, body: string | null) {
     }
   }
 }
-// An empty baseline marks a clean, open answer edit. Older text-only drafts
-// have no baseline and keep their text until the reader edits or discards it.
+// Text-only drafts have unknown history. Only a known opening body can prove a draft clean.
+function readEdit(key: string): { baseline?: string; clean?: boolean; pending?: string } {
+  const name = baselinePrefix + key;
+  if (!hasDraft(name)) return {};
+  const value = loadDraft(name);
+  if (value === "") return { clean: true }; // Earlier versions marked untouched answer editors this way.
+  if (value.startsWith(pendingRead)) return { pending: value.slice(pendingRead.length) };
+  try {
+    // Older v1 baselines stored picks and set-aside ids in separate arrays.
+    const saved: unknown = JSON.parse(value);
+    if (!Array.isArray(saved) || (saved.length !== 2 && saved.length !== 3)) return {};
+    const [body, choices, dropped] = saved;
+    if (typeof body !== "string" || !Array.isArray(choices) || (dropped != null && !Array.isArray(dropped))) return {};
+    const ids = [...choices, ...(dropped ?? [])];
+    if (!ids.every((id) => typeof id === "string")) return {};
+    return { baseline: editBaseline(body, ids), clean: loadDraft(key) === body };
+  } catch {
+    // An opaque baseline can never match a saved answer or establish a clean edit.
+    return { baseline: value };
+  }
+}
 export function answerEditBaseline(key: string) {
-  const baseline = baselinePrefix + key;
-  return hasDraft(baseline) ? loadDraft(baseline) : undefined;
+  return readEdit(key).baseline;
+}
+export function isCleanEdit(key: string) {
+  return !isDraftSaving(key) && !!readEdit(key).clean;
 }
 export function saveDraft(key: string, body: string, baseline?: string) {
-  if (baseline !== undefined && texts.get(baselinePrefix + key) !== baseline) store(baselinePrefix + key, baseline);
+  const name = baselinePrefix + key;
+  if (baseline !== undefined) {
+    if (texts.get(name) !== baseline) store(name, baseline);
+  } else if (editKey.test(key) && hasDraft(name) && loadDraft(name) === "") {
+    // A legacy clean marker can arrive from another tab before reconciliation.
+    // Once typed into, the draft has no saved option ids to compare against.
+    store(name, null);
+  }
   store(key, body);
   notify();
 }
 export function clearDraft(key: string) {
-  if (key.includes(".edit.")) store(baselinePrefix + key, null);
+  if (editKey.test(key)) store(baselinePrefix + key, null);
   store(key, null);
   notify();
 }
@@ -154,12 +199,13 @@ export function clearDraftIfUnchanged(key: string, submitted: string) {
   } catch {
     /* The in-memory copy remains available without storage. */
   }
-  if (current != null && current !== submitted) {
-    saveDraft(key, current);
-    return false;
-  }
-  if (stored != null && stored !== submitted) {
-    texts.set(key, stored);
+  const newer = current != null && current !== submitted ? current : stored;
+  if (newer != null && newer !== submitted) {
+    // Keep typing that overtook this save. Only the next settled read knows which
+    // choices the server kept, including any it removed on this revision.
+    if (editKey.test(key)) store(baselinePrefix + key, pendingRead + (submitted.trim() ? submitted : ""));
+    if (newer === current) store(key, newer);
+    else texts.set(key, newer);
     notify();
     return false;
   }

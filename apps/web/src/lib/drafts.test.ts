@@ -1,4 +1,6 @@
+import type { ThreadView } from "@recense/contract";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { answerBaseline } from "./questions.ts";
 
 async function load() {
   vi.resetModules();
@@ -37,6 +39,84 @@ test("an answer edit and its baseline survive reload together and count as one d
   const cleared = await load();
   expect(cleared.hasDraft(key)).toBe(false);
   expect(cleared.answerEditBaseline(key)).toBeUndefined();
+});
+
+const answer = {
+  id: "22222222-2222-4222-8222-222222222222",
+  author: "user" as const,
+  sent: false,
+  sentOn: null,
+  body: "Original",
+  answer: { choices: [{ id: "soil", label: "Soil" }], dropped: [{ id: "seed", label: "Seed" }] },
+};
+
+test("the old split baseline and either order of the same picks compare alike", async () => {
+  const drafts = await load();
+  const key = drafts.editDraftKey("review", answer.id);
+  drafts.saveDraft(key, "Typed", JSON.stringify(["Original", ["soil"], ["seed"]]));
+  const choices = [...answer.answer.dropped, ...answer.answer.choices];
+  const baseline = drafts.answerEditBaseline(key);
+  expect(baseline).toBe(answerBaseline(answer));
+  expect(baseline).toBe(answerBaseline({ ...answer, answer: { choices } }));
+  expect(baseline).toBe(answerBaseline({ ...answer, answer: { choices: choices.toReversed() } }));
+  expect(baseline).not.toBe(answerBaseline({ ...answer, answer: { choices: answer.answer.choices } }));
+});
+
+test("typing into an old clean marker before a refresh makes it an unknown edit", async () => {
+  const drafts = await load();
+  const key = drafts.editDraftKey("review", answer.id);
+  drafts.saveDraft(key, "Original", "");
+  drafts.saveDraft(key, "Typed");
+  expect(drafts.answerEditBaseline(key)).toBeUndefined();
+  drafts.reconcileDrafts("review", []);
+  expect(drafts.loadDraft(key)).toBe("Typed");
+});
+
+test.each(["Saved", "Replaced"])(
+  "typing during a save waits through reload for the saved answer (%s)",
+  async (body) => {
+    const drafts = await load();
+    const key = drafts.editDraftKey("review", answer.id);
+    drafts.saveDraft(key, "Typed later", answerBaseline(answer));
+    expect(drafts.clearDraftIfUnchanged(key, "Saved")).toBe(false);
+    const restored = await load();
+    expect(restored.answerEditBaseline(key)).toBeUndefined();
+    const saved = { ...answer, body, answer: { choices: answer.answer.choices } };
+    const target = { kind: "question", path: "ask.json", questionId: "both" } as const;
+    const thread: ThreadView = {
+      id: "11111111-1111-4111-8111-111111111111",
+      createdOn: 1,
+      state: "open",
+      target,
+      placement: { status: "placed", location: target },
+      comments: [saved],
+    };
+    restored.reconcileDrafts("review", [thread]);
+    expect(restored.loadDraft(key)).toBe("Typed later");
+    expect(restored.answerEditBaseline(key)).toBe(body === "Saved" ? answerBaseline(saved) : undefined);
+  },
+);
+
+test("a missing comment releases only a known clean edit after reload", async () => {
+  const drafts = await load();
+  const key = drafts.editDraftKey("review", answer.id);
+  const baseline = answerBaseline(answer);
+  for (const [text, stored] of [
+    ["", baseline],
+    ["Original", undefined],
+    ["Original", "malformed"],
+  ] as const) {
+    drafts.clearDraft(key);
+    drafts.saveDraft(key, text, stored);
+    const restored = await load();
+    restored.reconcileDrafts("review", []);
+    expect(restored.hasDraft(key)).toBe(true);
+    expect(restored.loadDraft(key)).toBe(text);
+  }
+  drafts.saveDraft(key, "Original", baseline);
+  const restored = await load();
+  restored.reconcileDrafts("review", []);
+  expect(restored.listDrafts("review")).toEqual([]);
 });
 
 test("text that only memory holds counts, until it is cleared or blank", async () => {

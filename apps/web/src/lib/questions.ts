@@ -3,6 +3,32 @@ import { plural } from "./count.ts";
 
 export const carriedAnswerReason = "An answer with set-aside choices needs a choice or a note.";
 
+type Comment = ThreadView["comments"][number];
+
+// A revision can show a set-aside choice as a pick, in its own option order.
+export function answerBaseline(comment: Comment) {
+  const choices = [...(comment.answer?.choices ?? []), ...(comment.answer?.dropped ?? [])];
+  return editBaseline(
+    comment.body,
+    choices.map((choice) => choice.id),
+  );
+}
+
+export function editBaseline(body: string, ids: string[]) {
+  return JSON.stringify([body, [...new Set(ids)].sort()]);
+}
+
+export function answerText(comment: Comment) {
+  const dropped = comment.answer?.dropped;
+  return [
+    comment.answer?.choices.map((c) => c.label).join(", "),
+    dropped?.length && `Set aside: ${dropped.map((c) => c.label).join(", ")}`,
+    comment.body && `Note: ${comment.body}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function isDraftAnswer(comment: ThreadView["comments"][number]) {
   return comment.author === "user" && !comment.sent && !!comment.answer;
 }

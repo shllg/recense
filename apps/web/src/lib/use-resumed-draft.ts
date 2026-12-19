@@ -5,7 +5,7 @@ import { isDiffTarget } from "../components/diff/targets.ts";
 import type { ReviewSearch } from "../router.tsx";
 import { claimDraft } from "./composer-owner.ts";
 import { docView } from "./doc-view.ts";
-import { clearDraft, hasDraft, type SavedDraft, subscribeDrafts } from "./drafts.ts";
+import { canResumeEdit, hasDraft, type SavedDraft, subscribeDrafts } from "./drafts.ts";
 import type { ReadingNavigation } from "./use-reading-intent.ts";
 import type { ReviewTab } from "./use-review-tab.ts";
 
@@ -65,8 +65,7 @@ export function resumeDraft(
   const ask = revisionItemKind(revision) === "ask";
   if (draft.commentId) {
     const comment = revision.threads.flatMap((thread) => thread.comments).find((c) => c.id === draft.commentId);
-    if (comment?.sent) clearDraft(draft.key);
-    else if (comment) {
+    if (canResumeEdit(draft.key, comment)) {
       setResumed(null);
       claimDraft(draft.key, "comments");
       navigateReading({ ...search, tab: "comments", thread: undefined });

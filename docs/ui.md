@@ -115,7 +115,8 @@ differs from a principle, that rule describes today's code and stays until an is
      to save or discard the edit first. A note stays with the answer being edited.
    - Editing an answer on the card or in Comments keeps choices set aside if this
      revision no longer offers them. If a choice is offered again, saving the edit
-     removes it from the answer unless the reader picks it again.
+     removes it from the answer unless the reader picks it again. If picks and set-aside
+     choices together would exceed six, the edit drops the earliest set-aside choices first.
    - When this revision lacks a saved pick, the card shows the answer as text.
      The card and Comments name the newest revision only if it asks the question and accepts
      the saved picks. Otherwise they say the question is no longer asked in the newest revision.

@@ -11,10 +11,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import { mutationMessage } from "../../api/mutations.ts";
-import { type AnswerEdit, answerBaseline, useAnswerProblem, useAnswerWrite } from "../../api/use-answer-write.ts";
+import { type AnswerEdit, useAnswerProblem, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { useComposerOwner } from "../../lib/composer-owner.ts";
 import {
-  answerEditBaseline,
   clearDraft,
   draftKey,
   editDraftKey,
@@ -27,7 +26,7 @@ import {
 } from "../../lib/drafts.ts";
 import { hidesThreadQuote } from "../../lib/hidden-writeup.ts";
 import { useLayout } from "../../lib/layout.ts";
-import { carriedAnswerReason } from "../../lib/questions.ts";
+import { answerText, carriedAnswerReason } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { clipText } from "../../lib/selection.ts";
 import { useCommentCard } from "../diff/comment-lines.ts";
@@ -238,13 +237,12 @@ function DraftComposer({
   onDismiss?: () => void;
 }) {
   const saved = answerNote?.saved ?? answerEdit?.comment;
-  const body = useSyncExternalStore(subscribeDrafts, () => {
-    if (answerEdit?.comment && answerEditBaseline(storageKey) === "") return answerEdit.comment.body;
-    return hasDraft(storageKey) ? loadDraft(storageKey) : (saved?.body ?? "");
-  });
+  const body = useSyncExternalStore(subscribeDrafts, () =>
+    hasDraft(storageKey) ? loadDraft(storageKey) : (saved?.body ?? ""),
+  );
   const sending = useSyncExternalStore(subscribeDrafts, () => !!commentId && isReviewSending(reviewId));
   const field = useId();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ message: string; current?: string }>();
   const { mutation, locked, write } = useAnswerWrite(reviewId, revision, storageKey, !!answerEdit || !!answerNote);
   const saving = mutation.isPending || locked || sending;
   const { label, icon } = targetLabel(target, topics);
@@ -305,7 +303,8 @@ function DraftComposer({
         if (answerEdit) {
           setError(undefined);
           void write(answerEdit, { body: note, choices }, { key: storageKey, text: body }).then((result) => {
-            if (result.error) setError(result.error);
+            if (result.error)
+              setError({ message: result.error, current: result.current ? answerText(result.current) : undefined });
             else if (!hasDraft(storageKey)) onSaved?.();
           });
           return;
@@ -368,14 +367,17 @@ function DraftComposer({
             if (commentId && isReviewSending(reviewId)) return;
             const next = clipText(event.target.value, LIMITS.commentBodyChars);
             const clean = !isDraftSaving(storageKey) && next === (saved?.body ?? "");
-            if (answerEdit?.comment)
-              saveDraft(storageKey, next, clean ? "" : answerEditBaseline(storageKey) || answerBaseline(saved));
-            else if ((answerNote || answerEdit) && clean) clearDraft(storageKey);
+            if (!commentId && (answerNote || answerEdit) && clean) clearDraft(storageKey);
             else saveDraft(storageKey, next);
           }}
         />
         {answerNote?.error && <p role="alert">{answerNote.error}</p>}
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <div role="alert">
+            <p>{error.message}</p>
+            {error.current && <p className="wrap-anywhere whitespace-pre-wrap">Current answer · {error.current}</p>}
+          </div>
+        )}
         {!answerEdit && mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
         {reason && <p id={`${field}-reason`}>{reason}</p>}
       </div>
