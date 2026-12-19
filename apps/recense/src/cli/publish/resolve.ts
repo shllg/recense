@@ -663,7 +663,8 @@ async function resolveWithWorker(
     (!worktree || projectSources.every((source) => !inside(worktree, source)));
   const folderKey = outside ? folderProjectKey(projects, projectSources) : undefined;
   const folder = folderKey ? projects[folderKey] : undefined;
-  const tags = mergePublishTags(manifest.tags, [...(repository?.tags ?? []), ...(folder?.tags ?? [])]);
+  // The manifest and --tag values already fit, so only a new default can exceed the limit here.
+  const tags = mergePublishTags(manifest.tags, [...(repository?.tags ?? []), ...(folder?.tags ?? [])], "defaults");
   const project = options.project ?? folder?.name;
   if (project) repo = { key: projectKey(project), name: project };
   const requestRepoUrl =

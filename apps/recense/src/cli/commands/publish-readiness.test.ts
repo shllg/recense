@@ -217,7 +217,28 @@ test("repository privacy overrides a manifest and survives switching to SSH and 
   expect(named.tags).toEqual(after.tags);
   const flags = Array.from({ length: LIMITS.agentItemTags - 1 }, (_, i) => ["--tag", String(i)]).flat();
   expect(await run(["publish", "plan.md", "--title", "Plan", ...flags], f.io)).toBe(1);
-  expect(f.stderr.at(-1)).toBe(`recense: Use at most ${LIMITS.agentItemTags} distinct tags.\n`);
+  expect(f.stderr.at(-1)).toBe(
+    `recense: Use at most ${LIMITS.agentItemTags} distinct tags, counting the default tags from recense config.\n`,
+  );
+});
+
+test("publish names default tags only when they push the distinct tag count over the limit", async () => {
+  const f = await projectFixture(false);
+  await f.command("config", "add", "docRoots", f.root);
+  await f.project("add", "tags", "plan");
+  const files = [{ role: "doc", path: "plan.md" }];
+  await writeFile(f.path, JSON.stringify({ ...manifest(), files, tags: ["Plan"] }));
+  const flags = Array.from({ length: LIMITS.agentItemTags - 1 }, (_, i) => ["--tag", String(i)]).flat();
+  const args = ["--manifest", f.path, "--key", "synthetic", ...flags];
+  expect((await f.publish(...args)).tags).toHaveLength(LIMITS.agentItemTags);
+
+  await f.project("add", "tags", "Default");
+  expect(await run(["publish", ...args], f.io)).toBe(1);
+  expect(f.stderr.pop()).toBe(
+    `recense: Use at most ${LIMITS.agentItemTags} distinct tags, counting the default tags from recense config.\n`,
+  );
+  expect(await run(["publish", ...args, "--tag", "Extra"], f.io)).toBe(1);
+  expect(f.stderr.pop()).toBe(`recense: Use at most ${LIMITS.agentItemTags} distinct tags.\n`);
 });
 
 test("a path pub uses repository tags for an external doc with no folder entry", async () => {

@@ -8,13 +8,20 @@ export function tagArgument(flag: string, value: string | undefined, usage: stri
   return parsed.data;
 }
 
-export function mergePublishTags(current: string[] = [], extra: string[] = []): string[] {
+export function mergePublishTags(
+  current: string[] = [],
+  extra: string[] = [],
+  source: "flags" | "defaults" = "flags",
+): string[] {
   const names = new Map<string, string>();
   for (const name of [...current, ...extra]) {
     const key = tagNameKey(name);
     if (!names.has(key)) names.set(key, name);
   }
-  if (names.size > LIMITS.agentItemTags) throw new CliError(`Use at most ${LIMITS.agentItemTags} distinct tags.`);
+  if (names.size > LIMITS.agentItemTags) {
+    const hint = source === "defaults" ? ", counting the default tags from recense config" : "";
+    throw new CliError(`Use at most ${LIMITS.agentItemTags} distinct tags${hint}.`);
+  }
   return [...names.values()];
 }
 

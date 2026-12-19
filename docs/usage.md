@@ -78,16 +78,17 @@ recense config project
 ```
 
 In a repository, recense matches the `origin` remote. SSH and HTTPS addresses for the same
-host and path share an entry. Path case matters. To keep the repository's web address out of
-its reviews and pubs, run this inside the repository.
+host and path share an entry. Path case matters. To stop publish from sending the repository's
+web address with its reviews and pubs, run this inside the repository.
 
 ```sh
 recense config project set omitRepoUrl true
 ```
 
 Publish then sends no `repoUrl`, even when the manifest sets one, and drops any issue titles.
-Issue numbers stay plain text. The review agent skips issue title lookups and adds no pull
-request or issue link of that repository. To allow links again, run
+Issue numbers stay plain text. Publish still sends the manifest's `links` as written; the review
+agent skips issue title lookups and adds no pull request or issue link of that repository. To
+allow links again, run
 
 ```sh
 recense config project set omitRepoUrl false
@@ -109,8 +110,9 @@ recense config project remove name
 ```
 
 Both repositories and folders can have default tags. recense combines the manifest's tags,
-`--tag` values and default tags, in that order. The first spelling wins. You can have up to
-eight distinct tags per publish. Add a tag with
+`--tag` values, the repository's default tags and the doc folder's, in that order. The first
+spelling wins. A publish carries at most eight distinct tags, default tags included, and is
+refused above that. Add a tag with
 
 ```sh
 recense config project add tags evening

@@ -36,7 +36,10 @@ export function projectRemoteKey(remote: string): string | undefined {
   const match = /^(?:ssh|git|git\+ssh|ssh\+git|https?):\/\/[^/]+\/(.+)$/i.exec(value);
   if (!match?.[1]) return;
   const path = trimTrailingSlashes(match[1]).replace(/\.git$/, "");
-  const host = URL.parse(value)?.hostname.toLowerCase();
+  // SSH hosts are opaque. Apply the same IPv4, percent-decoding and IDNA rules as the repoUrl.
+  const opaqueHost = URL.parse(value)?.hostname;
+  if (!opaqueHost) return;
+  const host = URL.parse(`https://${opaqueHost}/`)?.hostname;
   if (!host) return;
   const key = `${host}/${path}`;
   return isProjectRemoteKey(key) ? key : undefined;

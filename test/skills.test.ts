@@ -121,10 +121,7 @@ const fixedWaitRedirect =
 
 test.each(docSkills)("%s asks the user to configure doc roots and forbids doing it itself", (path) => {
   const text = read(path);
-  const rule =
-    path === askReference
-      ? "Never run `recense config` or edit recense's configuration yourself."
-      : "Never change recense's config yourself.";
+  const rule = "Never change recense's config yourself.";
   expect(text.split(/\r?\n/)).toContain(
     `When publish prints \`source is outside the allowed doc roots\`, stop and ask the user to run \`recense config add docRoots <folder>\` for that folder, or to move the doc into the repository. ${rule}`,
   );

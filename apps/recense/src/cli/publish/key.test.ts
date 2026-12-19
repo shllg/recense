@@ -34,6 +34,18 @@ test("project keys keep path case, nested groups and all but one trailing .git",
 });
 
 test.each([
+  ["git@127.1:/acme/widgets.git", "127.0.0.1"],
+  ["git@127.1:acme/widgets.git", "127.0.0.1"],
+  ["ssh://git@127.1/acme/widgets.git", "127.0.0.1"],
+  ["git@%65xample.com:/acme/widgets.git", "example.com"],
+  ["git@example.com:/acme/widgets.git", "example.com"],
+  ["ssh://git@exämple.com/acme/widgets.git", "xn--exmple-cua.com"],
+  ["git@[2001:DB8::1]:/acme/widgets.git", "[2001:db8::1]"],
+])("project keys use the HTTPS hostname for %s", (remote, host) => {
+  expect(projectRemoteKey(remote)).toBe(`${host}/acme/widgets`);
+});
+
+test.each([
   "",
   "/tmp/widgets",
   "./widgets",
@@ -46,6 +58,7 @@ test.each([
   "https:///acme/widgets",
   "https:/acme/widgets",
   "ssh://git@/acme/widgets",
+  "ssh://git@%2Fexample.com/acme/widgets.git",
   "ssh://example.com:99999/acme/widgets",
   "ssh:///widgets",
   "https://example.com",
@@ -74,9 +87,10 @@ test.each([
   "git://example.com/acme/widgets",
   "https://example.com:8443/acme/widgets",
 ])("every remote with a derived repoUrl has the key of its https form: %j", (remote) => {
-  expect(remoteToRepoUrl(remote)).not.toBeNull();
+  const web = remoteToRepoUrl(remote);
+  expect(web).not.toBeNull();
   expect(projectRemoteKey(remote)).toBe("example.com/acme/widgets");
-  expect(projectRemoteKey("https://example.com/acme/widgets")).toBe("example.com/acme/widgets");
+  expect(projectRemoteKey(web ?? "")).toBe(projectRemoteKey(remote));
 });
 
 test("a long run of slashes is trimmed in linear time", () => {
