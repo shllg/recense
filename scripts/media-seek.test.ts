@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { assertPlayback, parseArgs, pressPoint, timelineNodeIds, withinTarget } from "./media-seek.ts";
+import { assertHandoff, assertPlayback, parseArgs, pressPoint, timelineNodeIds, withinTarget } from "./media-seek.ts";
 
 test("the sealed folder is disposable and Chromium discovery is automatic by default", () => {
   assert.deepEqual(parseArgs([]), { keep: false, chromium: undefined });
@@ -41,6 +41,28 @@ test("the timeline lookup follows children and shadow roots and matches only pse
   });
   assert.deepEqual(ids, [5, 9]);
   assert.deepEqual(timelineNodeIds({ nodeId: 1 }), []);
+});
+
+test("the lightbox timeline lookup never falls back to the inline player", () => {
+  const timeline = ["pseudo", "-webkit-media-controls-timeline"];
+  const root = {
+    nodeId: 1,
+    children: [
+      { nodeId: 2, shadowRoots: [{ nodeId: 3, attributes: timeline }] },
+      {
+        nodeId: 4,
+        children: [{ nodeId: 5, shadowRoots: [{ nodeId: 6, children: [{ nodeId: 7, attributes: timeline }] }] }],
+      },
+    ],
+  };
+  assert.deepEqual(timelineNodeIds(root, 5), [7]);
+  assert.deepEqual(timelineNodeIds(root, 8), []);
+});
+
+test("a paused handoff accepts half a second either side and rejects missing or running playback", () => {
+  for (const time of [4.5, 5, 5.5]) assertHandoff(time, 5, true);
+  for (const time of [4.499, 5.501, Number.NaN]) assert.throws(() => assertHandoff(time, 5, true), /paused at/);
+  assert.throws(() => assertHandoff(5, 5, false), /paused=false/);
 });
 
 test("the press uses the content width and vertical middle in viewport coordinates", () => {
