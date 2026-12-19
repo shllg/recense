@@ -24,37 +24,50 @@ import {
 const recense = join(import.meta.dirname, "..", "apps", "recense");
 const { build } = createRequire(join(recense, "package.json"))("esbuild");
 
-test("only start accepts the agent tag and PDF seeds, separately or together", () => {
+test("only start accepts the agent tag, PDF and recording seeds, separately or together", () => {
+  const defaults = { command: "start", agentTags: false, pdfs: false, recordings: false };
   for (const command of ["start", "rebuild", "pair", "stop"])
-    assert.deepEqual(demoCommand([command]), { command, agentTags: false, pdfs: false });
-  assert.deepEqual(demoCommand(["start", "--agent-tags"]), { command: "start", agentTags: true, pdfs: false });
-  assert.deepEqual(demoCommand(["start", "--pdfs"]), { command: "start", agentTags: false, pdfs: true });
+    assert.deepEqual(demoCommand([command]), { ...defaults, command });
+  assert.deepEqual(demoCommand(["start", "--agent-tags"]), { ...defaults, agentTags: true });
+  assert.deepEqual(demoCommand(["start", "--pdfs"]), { ...defaults, pdfs: true });
+  assert.deepEqual(demoCommand(["start", "--recordings"]), { ...defaults, recordings: true });
   for (const flags of [["--pdfs", "--agent-tags"], ["--agent-tags", "--pdfs"]])
-    assert.deepEqual(demoCommand(["start", ...flags]), { command: "start", agentTags: true, pdfs: true });
+    assert.deepEqual(demoCommand(["start", ...flags]), { ...defaults, agentTags: true, pdfs: true });
+  assert.deepEqual(demoCommand(["start", "--recordings", "--pdfs"]), { ...defaults, pdfs: true, recordings: true });
+  assert.deepEqual(demoCommand(["start", "--agent-tags", "--recordings"]), { ...defaults, agentTags: true, recordings: true });
+  for (const flags of [["--pdfs", "--recordings", "--agent-tags"], ["--agent-tags", "--pdfs", "--recordings"]])
+    assert.deepEqual(demoCommand(["start", ...flags]), { command: "start", agentTags: true, pdfs: true, recordings: true });
   for (const args of [
     [], ["other"], ["start", "--agent-tags", "--agent-tags"], ["start", "--other"],
     ["rebuild", "--agent-tags"], ["pair", "x"], ["stop", "--agent-tags"],
     ["start", "--pdfs", "--pdfs"], ["start", "--pdfs", "--other"], ["rebuild", "--pdfs"], ["pair", "--pdfs"], ["stop", "--pdfs"],
+    ["start", "--recordings", "--recordings"], ["start", "--recordings", "--other"],
+    ["rebuild", "--recordings"], ["pair", "--recordings"], ["stop", "--recordings"],
   ]) {
     assert.throws(() => demoCommand(args), {
-      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] | rebuild | pair | stop>",
+      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--recordings] | rebuild | pair | stop>",
     });
   }
 });
 
-for (const [agentTags, pdfs, expectedCalls] of [
-  [false, false, ["base", "reviewer", "issues"]],
-  [true, false, ["base", "reviewer", "tags", "issues"]],
-  [false, true, ["base", "reviewer", "issues", "pdfs"]],
-  [true, true, ["base", "reviewer", "tags", "issues", "pdfs"]],
+for (const [agentTags, pdfs, recordings, expectedCalls] of [
+  [false, false, false, ["base", "reviewer", "issues"]],
+  [true, false, false, ["base", "reviewer", "tags", "issues"]],
+  [false, true, false, ["base", "reviewer", "issues", "pdfs"]],
+  [true, true, false, ["base", "reviewer", "tags", "issues", "pdfs"]],
+  [false, false, true, ["base", "reviewer", "issues", "recordings"]],
+  [true, false, true, ["base", "reviewer", "tags", "issues", "recordings"]],
+  [false, true, true, ["base", "reviewer", "issues", "pdfs", "recordings"]],
+  [true, true, true, ["base", "reviewer", "tags", "issues", "pdfs", "recordings"]],
 ] as const) {
-  test(`start seeds issue cards with agentTags=${agentTags} and pdfs=${pdfs}`, async () => {
+  test(`start seeds issue cards with agentTags=${agentTags}, pdfs=${pdfs} and recordings=${recordings}`, async () => {
     const calls: string[] = [];
     const context = {} as Parameters<DemoRound>[0];
     const base = { reviewId: "base-review" } as Awaited<ReturnType<typeof playRound>>;
     const reviewer = async () => ({});
     const tags = { agentItem: "agent-item", sharedItem: "shared-item" };
-    const round = startRound(agentTags, pdfs, {
+    const recordingReviews = { writeupReviewId: "recording-writeup", docReviewId: "recording-doc" };
+    const round = startRound(agentTags, pdfs, recordings, {
       async playRound(received) {
         calls.push("base");
         assert.equal(received, context);
@@ -82,6 +95,11 @@ for (const [agentTags, pdfs, expectedCalls] of [
         assert.equal(received, context);
         return "pdf-review";
       },
+      async seedRecordings(received) {
+        calls.push("recordings");
+        assert.equal(received, context);
+        return recordingReviews;
+      },
     });
     const result = await round(context);
     assert.deepEqual(calls, expectedCalls);
@@ -89,6 +107,7 @@ for (const [agentTags, pdfs, expectedCalls] of [
     assert.equal(result.issueReviewId, "issue-review");
     assert.equal(result.agentTags, agentTags ? tags : undefined);
     assert.equal(result.pdfReviewId, pdfs ? "pdf-review" : undefined);
+    assert.equal(result.recordings, recordings ? recordingReviews : undefined);
   });
 }
 
@@ -102,11 +121,14 @@ test("start prints the issue cards link after the review and before the optional
   assert.deepEqual(startLines(demo), lines);
   assert.deepEqual(startLines({
     ...demo, agentTags: { agentItem: "agent", sharedItem: "shared" }, pdfReviewId: "pdf",
+    recordings: { writeupReviewId: "gallery", docReviewId: "clip" },
   }), [
     ...lines,
     "agent tag: http://127.0.0.1:40000/r/agent",
     "shared tag: http://127.0.0.1:40000/r/shared",
     "pdf review: http://127.0.0.1:40000/r/pdf",
+    "recording writeup: http://127.0.0.1:40000/r/gallery?tab=writeup",
+    "recording doc: http://127.0.0.1:40000/r/clip?tab=docs&doc=doc.md",
   ]);
 });
 

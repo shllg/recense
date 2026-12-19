@@ -20,6 +20,7 @@ import {
 } from "./screenshots/safety.ts";
 import { api, createSealedLifecycle } from "./screenshots/sealed.ts";
 import { worktreePort } from "./ui-browser-mcp.ts";
+import { seedRecordings } from "./ui-demo-recordings.ts";
 
 const checkout = resolve(import.meta.dirname, "..");
 
@@ -367,17 +368,22 @@ function makeReviewer(result: Awaited<ReturnType<typeof playRound>>): Reviewer {
   return (method, path, body) => api(result.desktop, method, path, body);
 }
 
+type DemoResult = Awaited<ReturnType<DemoRound>> & {
+  recordings?: Awaited<ReturnType<typeof seedRecordings>>;
+};
+
 export function startRound(
-  agentTags: boolean, pdfs = false,
-  steps = { playRound, makeReviewer, seedAgentTags, seedIssueReview, seedPdfReview },
-): DemoRound {
+  agentTags: boolean, pdfs = false, recordings = false,
+  steps = { playRound, makeReviewer, seedAgentTags, seedIssueReview, seedPdfReview, seedRecordings },
+): (context: Parameters<DemoRound>[0]) => Promise<DemoResult> {
   return async (context) => {
     const result = await steps.playRound(context);
     const reviewer = steps.makeReviewer(result);
     const tags = agentTags ? await steps.seedAgentTags(context, reviewer) : undefined;
     const issueReviewId = await steps.seedIssueReview(context, reviewer);
     const pdfReviewId = pdfs ? await steps.seedPdfReview(context) : undefined;
-    return { ...result, agentTags: tags, issueReviewId, pdfReviewId };
+    const recordingReviews = recordings ? await steps.seedRecordings(context) : undefined;
+    return { ...result, agentTags: tags, issueReviewId, pdfReviewId, recordings: recordingReviews };
   };
 }
 
@@ -432,6 +438,7 @@ export async function startDemo(top: string, round?: DemoRound, port = worktreeP
     throw error;
   });
   const { root, origin, reviewId } = demo;
+  const { recordings }: DemoResult = demo;
   const state: RunningDemo = { ...starting, phase: "running", root, origin, reviewId, build: 0 };
 
   // The requester holds rebuild/ until it receives its result. Take ownership of the complete
@@ -498,6 +505,7 @@ export async function startDemo(top: string, round?: DemoRound, port = worktreeP
       ...(demo.agentTags && { agentTags: demo.agentTags }),
       ...(demo.issueReviewId && { issueReviewId: demo.issueReviewId }),
       ...(demo.pdfReviewId && { pdfReviewId: demo.pdfReviewId }),
+      ...(recordings && { recordings }),
     };
   } catch (error) {
     await stop();
@@ -715,14 +723,16 @@ export function demoCommand(args: string[]) {
   const [command, ...flags] = args;
   const options = new Set(flags);
   if (command === "start" && options.size === flags.length &&
-      flags.every((flag) => flag === "--agent-tags" || flag === "--pdfs"))
-    return { command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs") };
+      flags.every((flag) => flag === "--agent-tags" || flag === "--pdfs" || flag === "--recordings"))
+    return {
+      command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs"), recordings: options.has("--recordings"),
+    };
   if (args.length === 1 && (command === "rebuild" || command === "pair" || command === "stop"))
-    return { command, agentTags: false, pdfs: false };
-  throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] | rebuild | pair | stop>");
+    return { command, agentTags: false, pdfs: false, recordings: false };
+  throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--recordings] | rebuild | pair | stop>");
 }
 
-export function startLines(demo: Awaited<ReturnType<DemoRound>> & { origin: string }): string[] {
+export function startLines(demo: DemoResult & { origin: string }): string[] {
   const lines = [`origin: ${demo.origin}`, `review: ${demo.origin}/r/${demo.reviewId}`];
   if (demo.issueReviewId) lines.push(`issue cards: ${demo.origin}/r/${demo.issueReviewId}`);
   if (demo.agentTags) {
@@ -730,14 +740,18 @@ export function startLines(demo: Awaited<ReturnType<DemoRound>> & { origin: stri
     lines.push(`shared tag: ${demo.origin}/r/${demo.agentTags.sharedItem}`);
   }
   if (demo.pdfReviewId) lines.push(`pdf review: ${demo.origin}/r/${demo.pdfReviewId}`);
+  if (demo.recordings) {
+    lines.push(`recording writeup: ${demo.origin}/r/${demo.recordings.writeupReviewId}?tab=writeup`);
+    lines.push(`recording doc: ${demo.origin}/r/${demo.recordings.docReviewId}?tab=docs&doc=doc.md`);
+  }
   return lines;
 }
 
 if (import.meta.main) {
   try {
-    const { command, agentTags, pdfs } = demoCommand(process.argv.slice(2));
+    const { command, agentTags, pdfs, recordings } = demoCommand(process.argv.slice(2));
     if (command === "start") {
-      const demo = await startDemo(checkout, startRound(agentTags, pdfs));
+      const demo = await startDemo(checkout, startRound(agentTags, pdfs, recordings));
       console.log(startLines(demo).join("\n"));
     } else if (command === "rebuild") console.log(await rebuild(checkout));
     else if (command === "stop") await stop(checkout);
