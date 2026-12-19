@@ -7,8 +7,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { type Element as HappyElement, PropertySymbol } from "happy-dom";
 import { type ContextType, type ReactNode, StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { placeSpan } from "../../../../../packages/core/src/place/span.ts";
+import { makeSpan, placeSpan } from "../../../../../packages/core/src/place/span.ts";
 import { renderCommentHtml, renderMarkdownWithBudget } from "../../../../../packages/core/src/render/markdown.ts";
+import { normalizeText } from "../../../../../packages/core/src/render/normalize.ts";
 import { viewportForSpan } from "../../lib/block-ranges.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { docHeading, findDocHeadings } from "../../lib/doc-navigation.ts";
@@ -562,6 +563,60 @@ test.each(highlightSupport)('a jump to "After, phone" shows phone side by side b
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${phoneThread.id}`);
 });
 
+for (const support of highlightSupport) {
+  test.each([
+    { first: "Desktop", caption: "Phone view", expected: "Phone" },
+    { first: "Desktop", caption: "single pair", expected: "Desktop" },
+    { first: "Phone", caption: "Phone view", expected: "Phone" },
+    { first: "Phone", caption: "single pair", expected: "Desktop" },
+  ])(
+    `a list item jump to "After, Phone" on the $caption selects $expected before scrolling ($first first, ${support})`,
+    async ({ first, caption, expected }) => {
+      stubHighlightSupport(support);
+      const desktop = "![Before, Desktop](c.png) ![After, Desktop](d.png)";
+      const mobile = "![Before, Phone](e.png) ![After, Phone](f.png)";
+      const views = first === "Desktop" ? [desktop, mobile] : [mobile, desktop];
+      const markdown = `- ![Before, Phone](a.png) ![After, Phone](b.png)
+
+  ${views.join("\n  ")}`;
+      const media = new Map(Array.from("abcdef", (id) => [`${id}.png`, id.repeat(64)]));
+      const [listItem] = await renderMarkdownWithBudget(
+        markdown,
+        "overview",
+        { highlightedBytes: 0 },
+        undefined,
+        media,
+      );
+      if (listItem?.kind !== "item") throw new Error("Missing list item");
+      const text = normalizeText(listItem.text);
+      const quote = "After, Phone";
+      const start = caption === "single pair" ? text.indexOf(quote) : text.lastIndexOf(quote);
+      const target: WriteupSpanTarget = { kind: "writeup-span", ...makeSpan(listItem, start, start + quote.length) };
+      const item: ThreadView = { ...thread, target, placement: placeSpan([listItem], target) };
+      const view = mount([item], [{ key: "overview", blocks: [listItem] }]);
+      const prose = view.container.querySelector<HTMLElement>("[data-block-id]");
+      if (!prose) throw new Error("Missing list item block");
+      expect(within(prose).getAllByText(quote)).toHaveLength(2);
+      const state = () => ({
+        viewport: prose.querySelector<HTMLElement>("[data-recense-active]")?.dataset.recenseView,
+        mode: prose.dataset.pairMode,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
+      fireEvent.click(screen.getByRole("button", { name: "Before" }));
+      expect(state()).toEqual({ viewport: "Desktop", mode: "before" });
+      const atScroll: ReturnType<typeof state>[] = [];
+      vi.spyOn(prose, "scrollIntoView").mockImplementation(() => {
+        atScroll.push(state());
+      });
+      view.update([item], item.id);
+      expect(atScroll).toEqual([{ viewport: expected, mode: "side" }]);
+      expect(screen.getByRole("button", { name: expected, pressed: true })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Side by side", pressed: true })).toBeTruthy();
+      expect(within(dialog()).getByRole("article").id).toBe(`thread-${item.id}`);
+    },
+  );
+}
+
 test.each(["whole block", "passage across viewports"])(
   "a comment on the %s keeps the selected viewport",
   async (scope) => {
@@ -603,11 +658,39 @@ test("viewport lookup distinguishes repeated captions and excludes the effect li
   prose.append(first, "\n", next, "\nEffect");
   expect(viewportForSpan(prose, 0, 9)).toBe(first);
   expect(viewportForSpan(prose, 10, 19)).toBe(next);
+  expect(viewportForSpan(prose, 0, 19)).toBeUndefined();
+  expect(viewportForSpan(prose, 10, 10)).toBeUndefined();
   expect(viewportForSpan(prose, 10, 26)).toBeUndefined();
   expect(viewportForSpan(prose, 20, 26)).toBeUndefined();
 });
 
-test.each(["  ", "Missing"])("viewport lookup stops if a caption cannot be placed (%j)", (caption) => {
+test("viewport offsets skip earlier identical text and collapse whitespace across text nodes", () => {
+  const prose = document.createElement("p");
+  const view = document.createElement("span");
+  view.className = "recense-media-view";
+  view.append("\tCafe\u0301 ", "\u0085shot\n");
+  prose.append("  Café shot\n", view, " Effect ");
+  expect(viewportForSpan(prose, 10, 19)).toBeUndefined();
+  prose.dataset.blockText = "Café shot Café shot Effect";
+  expect(viewportForSpan(prose, 0, 9)).toBeUndefined();
+  expect(viewportForSpan(prose, 10, 19)).toBe(view);
+  expect(viewportForSpan(prose, 9, 19)).toBeUndefined();
+  expect(viewportForSpan(prose, 10, 20)).toBeUndefined();
+  prose.append("extra");
+  expect(viewportForSpan(prose, 10, 19)).toBeUndefined();
+});
+
+test("viewport offsets count UTF-16 units after trimming byte order marks", () => {
+  const prose = document.createElement("p");
+  const view = document.createElement("span");
+  view.className = "recense-media-view";
+  view.textContent = "🌱";
+  prose.append("\ufeff  Seed ", view, " \ufeff");
+  prose.dataset.blockText = "Seed 🌱";
+  expect(viewportForSpan(prose, 5, 7)).toBe(view);
+});
+
+test.each(["  ", "Missing"])("viewport lookup rejects a block with a mismatched caption (%j)", (caption) => {
   const { container } = render(
     <p data-block-text="Before After">
       <span className="recense-media-view">Before</span> <span className="recense-media-view">{caption}</span>
