@@ -8,13 +8,15 @@ import { type Element as HappyElement, PropertySymbol } from "happy-dom";
 import { type ContextType, type ReactNode, StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { placeSpan } from "../../../../../packages/core/src/place/span.ts";
-import { renderCommentHtml } from "../../../../../packages/core/src/render/markdown.ts";
+import { renderCommentHtml, renderMarkdownWithBudget } from "../../../../../packages/core/src/render/markdown.ts";
+import { viewportForSpan } from "../../lib/block-ranges.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { docHeading, findDocHeadings } from "../../lib/doc-navigation.ts";
 import { draftKey, editDraftKey, saveDraft } from "../../lib/drafts.ts";
 import { applyAnchor, findAnchor } from "../../lib/reading-position.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { ReviewIssues } from "../../lib/review-issues.ts";
+import { blockAnchor } from "../../lib/selection.ts";
 import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { ShortcutHintKeys } from "../../lib/use-shortcut.tsx";
@@ -523,11 +525,18 @@ const phoneTarget: WriteupSpanTarget = {
 };
 const phoneThread: ThreadView = { ...thread, target: phoneTarget, placement: placeSpan([viewportPair], phoneTarget) };
 
-test.each([
-  { supported: true, viewport: "phone" },
-  { supported: false, viewport: "Desktop" },
-])('a jump to "After, phone" shows $viewport side by side before scrolling', ({ supported, viewport }) => {
-  if (!supported) vi.stubGlobal("Highlight", undefined);
+const highlightSupport = ["with highlights", "without Highlight", "without Intl.Segmenter"] as const;
+function stubHighlightSupport(support: (typeof highlightSupport)[number]) {
+  if (support === "without Highlight") vi.stubGlobal("Highlight", undefined);
+  if (support === "without Intl.Segmenter") {
+    const intl = Object.create(Object.getPrototypeOf(Intl), Object.getOwnPropertyDescriptors(Intl));
+    delete intl.Segmenter;
+    vi.stubGlobal("Intl", intl);
+  }
+}
+
+test.each(highlightSupport)('a jump to "After, phone" shows phone side by side before scrolling (%s)', (support) => {
+  stubHighlightSupport(support);
   mountPairStyles();
   const view = mount([phoneThread], [{ key: "overview", blocks: [viewportPair] }]);
   const caption = screen.getByText("After, phone");
@@ -547,10 +556,66 @@ test.each([
     atScroll.push(state());
   });
   view.update([phoneThread], phoneThread.id);
-  expect(atScroll).toEqual([{ viewport, mode: "side", visible: supported }]);
-  expect(screen.getByRole("button", { name: viewport, pressed: true })).toBeTruthy();
+  expect(atScroll).toEqual([{ viewport: "phone", mode: "side", visible: true }]);
+  expect(screen.getByRole("button", { name: "phone", pressed: true })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Side by side", pressed: true })).toBeTruthy();
   expect(within(dialog()).getByRole("article").id).toBe(`thread-${phoneThread.id}`);
+});
+
+test.each(["whole block", "passage across viewports"])(
+  "a comment on the %s keeps the selected viewport",
+  async (scope) => {
+    const markdown = `![Before, Desktop](a.png) ![After, Desktop](b.png)
+![Before, phone](c.png) ![After, phone](d.png)`;
+    const media = new Map(["a", "b", "c", "d"].map((id) => [`${id}.png`, id.repeat(64)]));
+    const [pair] = await renderMarkdownWithBudget(markdown, "overview", { highlightedBytes: 0 }, undefined, media);
+    if (!pair) throw new Error("Missing viewport pair");
+    expect(pair.text).toBe("Before, Desktop After, Desktop\nBefore, phone After, phone");
+    const target: WriteupSpanTarget = {
+      kind: "writeup-span",
+      ...(scope === "whole block"
+        ? blockAnchor(pair)
+        : {
+            blockId: pair.id,
+            quote: "After, Desktop Before, phone",
+            prefix: "Before, Desktop ",
+            suffix: " After, phone",
+          }),
+    };
+    const item: ThreadView = { ...thread, target, placement: placeSpan([pair], target) };
+    const view = mount([item], [{ key: "overview", blocks: [pair] }]);
+    fireEvent.click(screen.getByRole("button", { name: "phone" }));
+    expect(screen.getByRole("button", { name: "phone", pressed: true })).toBeTruthy();
+    view.update([item], item.id);
+    expect(within(dialog()).getByRole("article").id).toBe(`thread-${item.id}`);
+    expect(screen.getByRole("button", { name: "phone", pressed: true })).toBeTruthy();
+  },
+);
+
+test("viewport lookup distinguishes repeated captions and excludes the effect line", () => {
+  const prose = document.createElement("p");
+  prose.dataset.blockText = "Same  shot\nSame shot\nEffect";
+  expect(viewportForSpan(prose, 0, 9)).toBeUndefined();
+  const first = document.createElement("span");
+  first.className = "recense-media-view";
+  first.textContent = "Same  shot";
+  const next = first.cloneNode(true);
+  prose.append(first, "\n", next, "\nEffect");
+  expect(viewportForSpan(prose, 0, 9)).toBe(first);
+  expect(viewportForSpan(prose, 10, 19)).toBe(next);
+  expect(viewportForSpan(prose, 10, 26)).toBeUndefined();
+  expect(viewportForSpan(prose, 20, 26)).toBeUndefined();
+});
+
+test.each(["  ", "Missing"])("viewport lookup stops if a caption cannot be placed (%j)", (caption) => {
+  const { container } = render(
+    <p data-block-text="Before After">
+      <span className="recense-media-view">Before</span> <span className="recense-media-view">{caption}</span>
+    </p>,
+  );
+  const prose = container.querySelector("p");
+  if (!prose) throw new Error("Missing viewport pair");
+  expect(viewportForSpan(prose, 0, 6)).toBeUndefined();
 });
 
 test("viewport and mode changes remeasure a caption marker without a resize", async () => {
@@ -566,7 +631,7 @@ test("viewport and mode changes remeasure a caption marker without a resize", as
   await waitFor(() => expect(screen.queryByRole("button", { name: "1 comment" })).toBeNull());
 });
 
-for (const support of ["with highlights", "without Highlight", "without Intl.Segmenter"]) {
+for (const support of highlightSupport) {
   test.each([
     { initial: "Before", mode: "before", quote: "Diff", hidden: true },
     { initial: "Before", mode: "before", quote: "Diff More room for seeds.", hidden: true },
@@ -577,12 +642,7 @@ for (const support of ["with highlights", "without Highlight", "without Intl.Seg
   ])(
     `a thread jump to "$quote" switches a diff pair from $initial to Side by side (${support})`,
     ({ initial, mode, quote, hidden }) => {
-      if (support === "without Highlight") vi.stubGlobal("Highlight", undefined);
-      if (support === "without Intl.Segmenter") {
-        const intl = Object.create(Object.getPrototypeOf(Intl), Object.getOwnPropertyDescriptors(Intl));
-        delete intl.Segmenter;
-        vi.stubGlobal("Intl", intl);
-      }
+      stubHighlightSupport(support);
       mountPairStyles();
       const start = diffPair.text.indexOf(quote);
       const end = start + quote.length;

@@ -3,6 +3,24 @@ import { normalizeText } from "../../../../packages/core/src/render/normalize.ts
 type TextRun = { node: Text; start: number; end: number };
 let graphemes: Intl.Segmenter | undefined;
 
+/** Find the one viewport containing the entire normalized span. */
+export function viewportForSpan(block: HTMLElement, start: number, end: number) {
+  const views = block.querySelectorAll<HTMLElement>(".recense-media-view");
+  if (!views.length || !block.dataset.blockText || end <= start) return;
+  const text = normalizeText(block.dataset.blockText);
+  let cursor = 0;
+  let match: HTMLElement | undefined;
+  for (const view of views) {
+    const caption = normalizeText(view.textContent);
+    if (!caption) return;
+    const offset = text.indexOf(caption, cursor);
+    if (offset < 0) return;
+    cursor = offset + caption.length;
+    if (start >= offset && end <= cursor) match = view;
+  }
+  return match;
+}
+
 /** Read-only mapping from normalized UTF-16 offsets to the original text nodes. */
 export function mapBlockText(block: HTMLElement) {
   if (

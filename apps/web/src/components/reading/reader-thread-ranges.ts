@@ -1,5 +1,5 @@
 import type { ThreadView } from "@recense/contract";
-import { mapBlockText } from "../../lib/block-ranges.ts";
+import { mapBlockText, viewportForSpan } from "../../lib/block-ranges.ts";
 import { supportsCommentHighlights } from "../../lib/comment-highlights.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 
@@ -159,11 +159,12 @@ export function visibleReadingArea(root: HTMLElement) {
 }
 
 export function revealThread(entry: ReaderThread, root: HTMLElement) {
-  // Target the viewport so a comment opens Side by side without selecting an individual image.
-  const start = entry.start >= 0 ? entry.range?.startContainer : undefined;
-  const passage = start instanceof HTMLElement ? start : start?.parentElement;
-  const view = passage?.closest<HTMLElement>(".recense-media-view");
-  revealReadingTarget(view && entry.element.contains(view) ? view : entry.element);
+  // Placement offsets cover the full passage even when highlights cannot supply a range.
+  const view =
+    entry.start >= 0 && Number.isFinite(entry.length)
+      ? viewportForSpan(entry.element, entry.start, entry.start + entry.length)
+      : undefined;
+  revealReadingTarget(view ?? entry.element);
   entry.element.scrollIntoView({ block: "nearest" });
   const rect = passageRect(entry);
   const area = visibleReadingArea(root);
