@@ -470,9 +470,9 @@
   }
   .em-prose[data-pair-mode="wipe"]
     .recense-media-wipe
-    > :is(.recense-media, .emend-media):nth-child(-n + 2):has(> img:focus-visible) {
-    z-index: 1;
-    clip-path: none;
+    > :is(.recense-media, .emend-media)
+    > img[role="button"]:focus-visible {
+    box-shadow: none;
   }
   .em-prose[data-pair-mode="wipe"]
     :is(p, .recense-media-view).recense-media-wipe
@@ -486,9 +486,14 @@
   .em-prose[data-pair-mode="wipe"] .em-wipe-host {
     display: block;
     position: relative;
-    z-index: 2;
     align-self: stretch;
     pointer-events: none;
+  }
+  /* Wipe: the ring frames the whole comparison, never the half-clipped shot. */
+  .em-prose[data-pair-mode="wipe"]
+    .recense-media-wipe:has(> :is(.recense-media, .emend-media):nth-child(-n + 2) > img:focus-visible)
+    > .em-wipe-host {
+    box-shadow: var(--focus-ring);
   }
   .em-wipe-handle {
     position: absolute;
