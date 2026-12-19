@@ -350,7 +350,9 @@
   }
   .em-prose .recense-media-recording {
     display: inline-flex;
-    flex-direction: column;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    column-gap: 4px;
     width: 100%;
   }
   .em-prose p.recense-media-row > .recense-media-recording {
@@ -369,6 +371,8 @@
   }
   .em-prose .recense-media-recording[data-recense-unplayable]::after {
     content: "This device can't play this recording. Open it on a computer.";
+    order: -1;
+    width: 100%;
     padding: 12px 16px;
     border-radius: var(--radius-md);
     background: var(--bg-sunken);
@@ -380,7 +384,13 @@
     display: none;
   }
   .em-prose .recense-media-recording > .recense-media-caption {
-    order: 1;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .em-prose .recense-media-recording > .recense-media-enlarge {
+    display: flex;
+    flex: none;
+    user-select: none;
   }
   /* legacy twin: remove with the emend alias */
   .em-prose[data-pair-mode="before"]

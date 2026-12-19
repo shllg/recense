@@ -6,11 +6,14 @@ import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { isToastInteraction } from "../ui/overlay.ts";
+import { LightboxRecording } from "./LightboxRecording.tsx";
 import { LightboxDiagram } from "./MermaidBlock.tsx";
 import type { LightboxSubject } from "./screenshots.ts";
 import { useLightboxView } from "./use-lightbox-view.ts";
 
 type ImageNoun = "screenshot" | "image";
+type MediaNoun = ImageNoun | "diagram" | "recording";
+const galleryList = new Intl.ListFormat("en-GB");
 
 export function Lightbox<T extends LightboxSubject>({
   gallery,
@@ -36,6 +39,10 @@ export function Lightbox<T extends LightboxSubject>({
   const imageView = useLightboxView(item, step, onClose);
   if (!item) return null;
   const actions = readOnly ? undefined : actionsFor?.(item);
+  const kinds = new Set(gallery.items.map((entry) => entry.kind));
+  const nouns = (["image", "diagram", "recording"] as const)
+    .filter((kind) => kinds.has(kind))
+    .map((kind) => (kind === "image" ? imageNoun : kind));
   return (
     <Primitive.Root
       open
@@ -62,22 +69,17 @@ export function Lightbox<T extends LightboxSubject>({
             if (!commenting.current && opener.current?.isConnected) opener.current.focus({ preventScroll: true });
           }}
           onKeyDown={(event) => {
+            if (event.target instanceof HTMLVideoElement) return;
             if (imageView.arrow(event.key)) event.preventDefault();
           }}
         >
-          <LightboxImage
+          <LightboxContent
             item={item}
             imageView={imageView}
             index={index}
             count={gallery.items.length}
             imageNoun={imageNoun}
-            galleryNoun={
-              gallery.items.every((item) => item.kind === "image")
-                ? imageNoun
-                : gallery.items.every((item) => item.kind === "diagram")
-                  ? "diagram"
-                  : undefined
-            }
+            galleryNouns={nouns}
             closeButton={closeButton}
             onStep={step}
             onCopy={actions?.copy}
@@ -97,13 +99,13 @@ export function Lightbox<T extends LightboxSubject>({
   );
 }
 
-function LightboxImage({
+function LightboxContent({
   item,
   imageView,
   index,
   count,
   imageNoun,
-  galleryNoun,
+  galleryNouns,
   closeButton,
   onStep,
   onCopy,
@@ -114,7 +116,7 @@ function LightboxImage({
   index: number;
   count: number;
   imageNoun: ImageNoun;
-  galleryNoun?: ImageNoun | "diagram";
+  galleryNouns: MediaNoun[];
   closeButton: RefObject<HTMLButtonElement | null>;
   onStep: (delta: number) => void;
   onCopy?: () => void;
@@ -130,7 +132,9 @@ function LightboxImage({
     (natural: Size | null) => (natural ? setImage(natural) : setFailed(true)),
     [setImage, setFailed],
   );
-  const noun = item.kind === "image" ? imageNoun : "diagram";
+  const noun = item.kind === "image" ? imageNoun : item.kind;
+  const galleryNoun = galleryNouns.length === 1 ? galleryNouns[0] : undefined;
+  const galleryLabel = galleryList.format(galleryNouns.map((name) => `${name}s`));
   // Keep unavailable controls focusable so reaching a limit or loading an image preserves arrow navigation.
   return (
     <>
@@ -181,15 +185,21 @@ function LightboxImage({
       <div
         ref={setStage}
         data-lightbox-stage
-        className="relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-sunken"
+        className="relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-sunken [container-type:size]"
       >
         {failed ? (
           <p
             role="status"
             className="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center text-fg-2"
           >
-            {item.kind === "image" ? `The ${imageNoun} could not load.` : "The diagram could not be drawn."}
+            {item.kind === "recording"
+              ? "The recording could not play."
+              : item.kind === "image"
+                ? `The ${imageNoun} could not load.`
+                : "The diagram could not be drawn."}
           </p>
+        ) : item.kind === "recording" ? (
+          <LightboxRecording key={index} item={item} onError={() => setFailed(true)} />
         ) : item.kind === "image" ? (
           <img
             key={index}
@@ -257,7 +267,7 @@ function LightboxImage({
           </>
         )}
       </div>
-      {item.kind === "image" ? (
+      {item.kind !== "diagram" ? (
         <footer className="max-h-[25dvh] shrink-0 overflow-y-auto border-t border-line-1 px-4 py-3 text-center">
           <Primitive.Title dir="auto" className="m-0 whitespace-pre-wrap break-words text-14 font-medium">
             {item.caption}
@@ -268,8 +278,11 @@ function LightboxImage({
       )}
       <Primitive.Description className="sr-only">
         {noun.charAt(0).toUpperCase() + noun.slice(1)} {index + 1} of {count}. Left and Right arrows move between{" "}
-        {galleryNoun ? `${galleryNoun}s` : `${imageNoun}s and diagrams`}; when zoomed in, the arrow keys move the{" "}
-        {item.kind === "image" ? "image" : "diagram"}. Escape closes.
+        {galleryLabel}
+        {item.kind === "recording"
+          ? ". In the player, Left and Right arrows seek."
+          : `; when zoomed in, the arrow keys move the ${item.kind}.`}{" "}
+        Escape closes.
       </Primitive.Description>
     </>
   );

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { RenderedBlock } from "@recense/contract";
+import type { RenderedBlock, ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type Element as HappyElement, PropertySymbol } from "happy-dom";
@@ -112,15 +112,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-function mount(readerGroups = groups) {
+function mount(readerGroups = groups, { threads = [], strict }: { threads?: ThreadView[]; strict?: boolean } = {}) {
   const ui = (next: ReaderGroup[], id = reviewId, revision = 1) => (
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <BlockReader reviewId={id} revision={revision} changedBlocks={[]} threads={[]} groups={next} />
+        <BlockReader reviewId={id} revision={revision} changedBlocks={[]} threads={threads} groups={next} />
       </ToastProvider>
     </QueryClientProvider>
   );
-  const result = render(ui(readerGroups), { wrapper: CommentSurface });
+  const result = render(ui(readerGroups), { wrapper: CommentSurface, reactStrictMode: strict });
   return {
     ...result,
     replace: (next: ReaderGroup[], id = reviewId, revision = 1) => result.rerender(ui(next, id, revision)),
@@ -695,22 +695,250 @@ test("image errors retain the caption and navigation; a single image has no navi
   expect(screen.queryByText("1 of 1")).toBeNull();
 });
 
-test("native recording controls have no lightbox affordance and stay out of the gallery", () => {
-  const clip = {
-    ...paragraph,
-    text: "Walkthrough",
-    html: `<p><span class="recense-media recense-media-recording"><video src="${media("d")}" controls preload="metadata" playsinline aria-label="Walkthrough"></video><span class="recense-media-caption">Walkthrough</span></span></p>`,
-  };
-  const { container } = mount([{ key: "overview", blocks: [row, clip] }]);
+const clip: RenderedBlock = {
+  ...paragraph,
+  text: "Walkthrough",
+  html: `<p><span class="recense-media recense-media-recording"><video src="${media("d")}" controls preload="metadata" playsinline aria-label="Demo"></video><span class="recense-media-caption">Walkthrough</span></span></p>`,
+};
+const clipGroups: ReaderGroup[] = [{ key: "overview", blocks: [clip] }];
+function videoIn(container: HTMLElement) {
   const video = container.querySelector("video");
   if (!video) throw new Error("Missing recording");
-  for (const attr of ["role", "tabindex", "aria-haspopup"]) expect(video.hasAttribute(attr)).toBe(false);
-  expect(fireEvent.keyDown(video, { key: "Enter" })).toBe(true);
-  expect(fireEvent.click(video)).toBe(true);
+  return video;
+}
+
+test("each inline player keeps its native controls and gains one text-free Enlarge button", () => {
+  const double = { ...clip, html: clip.html.repeat(2), text: clip.text.repeat(2) };
+  const { container, replace } = mount([{ key: "overview", blocks: [double] }], { strict: true });
+  expect(container.querySelector("[data-block-id]")?.textContent).toBe(double.text);
+  const wrappers = container.querySelectorAll<HTMLElement>(".recense-media-recording");
+  expect(wrappers).toHaveLength(2);
+  for (const wrapper of wrappers) {
+    const video = videoIn(wrapper);
+    for (const attr of ["role", "tabindex", "aria-haspopup"]) expect(video.hasAttribute(attr)).toBe(false);
+    expect(fireEvent.keyDown(video, { key: "Enter" })).toBe(true);
+    expect(fireEvent.click(video)).toBe(true);
+    const enlarge = within(wrapper).getByRole("button", { name: "Enlarge recording" });
+    expect(enlarge.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(enlarge.parentElement?.className).toBe("recense-media-enlarge");
+    expect(enlarge.parentElement?.textContent).toBe("");
+  }
   expect(screen.queryByRole("dialog")).toBeNull();
-  open();
-  expect(within(dialog()).getByText("1 of 2")).toBeTruthy();
+  replace(clipGroups);
+  expect(button("Enlarge recording")).toBeTruthy();
+  for (const wrapper of wrappers) expect(wrapper.querySelector(".recense-media-enlarge")).toBeNull();
+  replace([{ key: "overview", blocks: [paragraph] }]);
+  expect(container.querySelector(".recense-media-enlarge")).toBeNull();
 });
+
+test.each(["Enter", " "])(
+  "Tab reaches Enlarge recording, %s opens the player and Escape returns focus",
+  async (key) => {
+    const { container } = mount(clipGroups, { strict: true });
+    const inline = videoIn(container);
+    const enlarge = button("Enlarge recording");
+    // happy-dom leaves native Tab traversal to the browser.
+    expect(fireEvent.keyDown(inline, { key: "Tab" })).toBe(true);
+    expect(inline.parentElement?.querySelector("button")).toBe(enlarge);
+    expect(enlarge.disabled).toBe(false);
+    expect(enlarge.tabIndex).toBe(0);
+    act(() => enlarge.focus());
+    expect(fireEvent.keyDown(enlarge, { key })).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    if (key === " ") fireEvent.keyUp(enlarge, { key });
+    fireEvent.click(enlarge, { detail: 0 });
+    if (key === "Enter") fireEvent.keyUp(enlarge, { key });
+    expect(screen.getByRole("dialog", { name: clip.text })).toBeTruthy();
+    expect(dialog().querySelector("footer")?.textContent).toBe(clip.text);
+    const large = videoIn(dialog());
+    expect(large).not.toBe(inline);
+    expect(large.getAttribute("src")).toBe(media("d"));
+    expect(large.getAttribute("aria-label")).toBe(clip.text);
+    expect(large.controls).toBe(true);
+    expect(large.hasAttribute("playsinline")).toBe(true);
+    expect(large.getAttribute("preload")).toBe("auto");
+    fireEvent.keyDown(dialog(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(enlarge));
+  },
+);
+
+test.each([false, true])(
+  "StrictMode preserves the inline time and play state on open (playing=%s)",
+  async (playing) => {
+    const { container } = mount(clipGroups, { strict: true });
+    const inline = videoIn(container);
+    inline.currentTime = 5;
+    if (playing) await inline.play();
+    fireEvent.click(button("Enlarge recording"));
+    expect(inline.paused).toBe(true);
+    const large = videoIn(dialog());
+    expect(large.currentTime).toBe(0);
+    expect(large.paused).toBe(true);
+    expect(Number.parseFloat(large.style.aspectRatio)).toBe(16 / 10);
+    Object.defineProperties(large, {
+      videoWidth: { configurable: true, value: 360 },
+      videoHeight: { configurable: true, value: 640 },
+    });
+    try {
+      fireEvent.loadedMetadata(large);
+      expect(Number.parseFloat(large.style.aspectRatio)).toBe(360 / 640);
+      expect(large.currentTime).toBe(5);
+      expect(large.paused).toBe(!playing);
+      large.currentTime = 13;
+      fireEvent.click(button("Close"));
+      expect(large.paused).toBe(true);
+      expect(inline.currentTime).toBe(13);
+      expect(inline.paused).toBe(true);
+    } finally {
+      Reflect.deleteProperty(large, "videoWidth");
+      Reflect.deleteProperty(large, "videoHeight");
+    }
+  },
+);
+
+test("cached metadata restores the time even if the browser blocks resuming playback", async () => {
+  const { container } = mount(clipGroups);
+  const inline = videoIn(container);
+  inline.currentTime = 8;
+  await inline.play();
+  const readyState = vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(1);
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValue(new Error("Playback blocked"));
+  try {
+    fireEvent.click(button("Enlarge recording"));
+    const large = videoIn(dialog());
+    expect(large.currentTime).toBe(8);
+    expect(large.paused).toBe(true);
+    expect(play).toHaveBeenCalledOnce();
+    expect(within(dialog()).queryByRole("status")).toBeNull();
+  } finally {
+    readyState.mockRestore();
+    play.mockRestore();
+  }
+});
+
+test("stepping between recordings hands time back only after metadata, even for the same source", async () => {
+  const another = { ...clip, id: "overview-55555555" };
+  const { container } = mount([{ key: "overview", blocks: [clip, another] }]);
+  const [first, second] = container.querySelectorAll("video");
+  if (!first || !second) throw new Error("Missing inline players");
+  first.currentTime = 3;
+  second.currentTime = 9;
+  fireEvent.click(screen.getAllByRole("button", { name: "Enlarge recording" })[0] as HTMLElement);
+  const large = videoIn(dialog());
+  fireEvent.loadedMetadata(large);
+  await large.play();
+  large.currentTime = 12;
+  fireEvent.click(button("Next recording"));
+  expect(first.currentTime).toBe(12);
+  expect(first.paused).toBe(true);
+  expect(large.paused).toBe(true);
+  const loading = videoIn(dialog());
+  expect(loading).not.toBe(large);
+  fireEvent.click(button("Previous recording"));
+  expect(second.currentTime).toBe(9);
+  fireEvent.loadedMetadata(loading);
+  expect(loading.currentTime).toBe(0);
+  const reopened = videoIn(dialog());
+  fireEvent.loadedMetadata(reopened);
+  expect(reopened.currentTime).toBe(12);
+  expect(reopened.paused).toBe(true);
+});
+
+test("closing before metadata or after inline removal never overwrites the inline time", () => {
+  const { container, replace } = mount(clipGroups);
+  const inline = videoIn(container);
+  inline.currentTime = 7;
+  fireEvent.click(button("Enlarge recording"));
+  fireEvent.click(button("Close"));
+  expect(inline.currentTime).toBe(7);
+  fireEvent.click(button("Enlarge recording"));
+  const large = videoIn(dialog());
+  fireEvent.loadedMetadata(large);
+  large.currentTime = 16;
+  replace([]);
+  expect(inline.isConnected).toBe(false);
+  fireEvent.click(button("Close"));
+  expect(inline.currentTime).toBe(7);
+});
+
+test.each([3, 4])("recording error %i hides Enlarge and excludes the item from the gallery", (code) => {
+  const { container } = mount([{ key: "overview", blocks: [row, clip] }]);
+  const video = videoIn(container);
+  const enlarge = button("Enlarge recording");
+  const host = enlarge.parentElement;
+  const error = vi.spyOn(video, "error", "get").mockReturnValue({ code } as MediaError);
+  try {
+    fireEvent.click(enlarge);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.error(video);
+    expect(host?.hidden).toBe(true);
+    expect(screen.queryByRole("button", { name: "Enlarge recording" })).toBeNull();
+    error.mockReturnValue(null);
+    open();
+    expect(within(dialog()).getByText("1 of 2")).toBeTruthy();
+    fireEvent.click(button("Close"));
+    fireEvent.canPlay(video);
+    expect(host?.hidden).toBe(false);
+    fireEvent.click(enlarge);
+    expect(within(dialog()).getByText("3 of 3")).toBeTruthy();
+  } finally {
+    error.mockRestore();
+  }
+});
+
+test.each([`${media("d")}?download`, `${media("d")} `, media("D"), "/api/v1/media/short"])(
+  "rejects a recording with non-exact src %s on activation and in the gallery",
+  (src) => {
+    mount([{ key: "overview", blocks: [row, { ...clip, html: clip.html.replace(media("d"), src) }] }]);
+    fireEvent.click(button("Enlarge recording"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    open();
+    expect(within(dialog()).getByText("1 of 2")).toBeTruthy();
+  },
+);
+
+test.each([
+  [" ", "Demo", "Demo"],
+  [" ", "", "Recording"],
+  ["&lt;img src=x onerror=alert(1)&gt;", "Demo", "<img src=x onerror=alert(1)>"],
+])("recording title uses plain caption %s, then the video label '%s', then a default", (caption, label, title) => {
+  const html = clip.html.replace(clip.text, caption).replace("Demo", label);
+  mount([{ key: "overview", blocks: [{ ...clip, html }] }]);
+  fireEvent.click(button("Enlarge recording"));
+  expect(within(dialog()).getByRole("heading").textContent).toBe(title);
+  expect(videoIn(dialog()).getAttribute("aria-label")).toBe(title);
+  expect(dialog().querySelector("img, [onerror]")).toBeNull();
+});
+
+test("recording failure keeps the caption and gallery navigation", () => {
+  mount([{ key: "overview", blocks: [clip, row] }]);
+  fireEvent.click(button("Enlarge recording"));
+  fireEvent.error(videoIn(dialog()));
+  expect(within(dialog()).getByRole("status").textContent).toBe("The recording could not play.");
+  expect(within(dialog()).getByRole("heading").textContent).toBe(clip.text);
+  fireEvent.click(button("Next"));
+  expect(within(dialog()).getByRole("heading").textContent).toBe("Before");
+});
+
+test.each([undefined, "garden.md"])(
+  "recording actions use the block and its unmodified caption with path %s",
+  async (path) => {
+    const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    mount([{ key: "overview", blocks: [clip], path }]);
+    fireEvent.click(button("Enlarge recording"));
+    fireEvent.click(button("Copy link"));
+    expect(write).toHaveBeenCalledWith(expect.stringContaining(`#block-${clip.id}`));
+    fireEvent.click(button("Comment on recording"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Comment" }), { target: { value: "A synthetic note" } });
+    fireEvent.click(button("Save comment"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetchMock.mock.calls[0]?.[1]?.body).target).toEqual(
+      path ? { kind: "doc-span", path, ...blockAnchor(clip) } : { kind: "writeup-span", ...blockAnchor(clip) },
+    );
+  },
+);
 
 test.each(["click", "Enter", " "])(
   "%s opens a screenshot after text selection and clears the selection prompt",
@@ -810,6 +1038,97 @@ const mixedGroups: ReaderGroup[] = [
     ],
   },
 ];
+const allMedia: ReaderGroup[] = [{ key: "overview", blocks: [later, clip, diagramBlock] }];
+
+test("gallery arrows follow reading order across screenshots, recordings and diagrams with toolbar focus", () => {
+  mount(allMedia);
+  open("garden.png");
+  load();
+  const zoom = button("Zoom in");
+  act(() => zoom.focus());
+  expect(within(dialog()).getByText(/between screenshots, diagrams and recordings/)).toBeTruthy();
+  fireEvent.keyDown(zoom, { key: "ArrowRight" });
+  fireEvent.loadedMetadata(videoIn(dialog()));
+  expect(document.activeElement).toBe(zoom);
+  expectUnavailable(zoom);
+  expectUnavailable(button("Zoom out"));
+  expectUnavailable(button("Fit to screen"));
+  expect(within(dialog()).getByText("2 of 3")).toBeTruthy();
+  expect(within(dialog()).getByText(/In the player, Left and Right arrows seek/)).toBeTruthy();
+  expect(within(dialog()).queryByText(/zoomed in/)).toBeNull();
+  fireEvent.keyDown(zoom, { key: "ArrowRight" });
+  expect(within(dialog()).getByText("3 of 3")).toBeTruthy();
+  expect(within(dialog()).getByRole("heading").textContent).toBe("Diagram");
+  fireEvent.click(button("Previous"));
+  expect(within(dialog()).getByRole("heading").textContent).toBe(clip.text);
+});
+
+test("the player keeps arrow keys, taps and drags while its backdrop can still swipe and close", () => {
+  mount(allMedia);
+  const icon = button("Enlarge recording").querySelector("svg");
+  if (!icon) throw new Error("Missing Enlarge icon");
+  fireEvent.click(icon);
+  const large = videoIn(dialog());
+  const capture = vi.fn();
+  stage().setPointerCapture = capture;
+  act(() => large.focus());
+  expect(document.activeElement).toBe(large);
+  for (const key of ["ArrowRight", "ArrowLeft"]) expect(fireEvent.keyDown(large, { key })).toBe(true);
+  drag(large, [400, 300], [400, 300]);
+  fireEvent.click(large);
+  drag(large, [400, 300], [100, 300]);
+  drag(large, [100, 300], [400, 300], "mouse");
+  expect(capture).not.toHaveBeenCalled();
+  expect(videoIn(dialog())).toBe(large);
+  drag(stage(), [400, 30], [100, 30]);
+  expect(within(dialog()).getByText("3 of 3")).toBeTruthy();
+  fireEvent.click(button("Previous"));
+  drag(stage(), [20, 20], [20, 20]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Enlarge recording bypasses selection, paragraph picks and a thread on the caption", () => {
+  vi.stubGlobal("CSS", { highlights: new Map() });
+  vi.stubGlobal("Highlight", Set);
+  vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(10, 10, 100, 30)] as unknown as DOMRectList);
+  const thread: ThreadView = {
+    id: reviewId,
+    createdOn: 1,
+    state: "open",
+    target: { kind: "writeup-span", ...blockAnchor(clip) },
+    placement: {
+      status: "placed",
+      location: { kind: "writeup-span", blockId: clip.id, start: 0, end: clip.text.length },
+    },
+    comments: [{ id: "22222222-2222-4222-8222-222222222222", author: "user", body: "A note", sent: true, sentOn: 1 }],
+  };
+  const { container } = mount(clipGroups, { threads: [thread] });
+  const caption = screen.getByText(clip.text);
+  const enlarge = button("Enlarge recording");
+  const range = document.createRange();
+  range.selectNodeContents(caption);
+  window.getSelection()?.addRange(range);
+  const release = vi.fn();
+  container.addEventListener("mouseup", release);
+  container.addEventListener("keyup", release);
+  fireEvent.mouseUp(enlarge);
+  fireEvent.keyUp(enlarge, { key: "Enter" });
+  expect(release).not.toHaveBeenCalled();
+  expect(screen.queryByRole("region", { name: "Comment actions" })).toBeNull();
+  window.getSelection()?.removeAllRanges();
+  const point = { pointerType: "touch", button: 0, clientX: 20, clientY: 20 };
+  fireEvent.pointerDown(enlarge, point);
+  fireEvent.pointerUp(enlarge, point);
+  expect(container.querySelector("[data-picked]")).toBeNull();
+  fireEvent.click(enlarge, point);
+  expect(videoIn(dialog())).toBeTruthy();
+  expect(container.querySelector("[data-reading-thread-popover]")).toBeNull();
+  fireEvent.click(button("Close"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(caption, point);
+  expect(screen.getByRole("dialog", { name: "Comment thread" })).toBeTruthy();
+});
+
 function diagramFrame() {
   const frame = dialog().querySelector("iframe");
   if (!frame) throw new Error("Missing diagram frame");

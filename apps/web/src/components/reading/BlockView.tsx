@@ -1,8 +1,12 @@
 import type { RenderedBlock } from "@recense/contract";
+import { Maximize2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "../ui/Button.tsx";
+import { IconButton } from "../ui/IconButton.tsx";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { MermaidBlock } from "./MermaidBlock.tsx";
+import { cannotPlayRecording } from "./screenshots.ts";
 
 /** A comment's server-rendered, sanitized Markdown. Like BlockView, the only other place that sets HTML. */
 export function CommentHtml({ html }: { html: string }) {
@@ -13,11 +17,6 @@ export function CommentHtml({ html }: { html: string }) {
 const SIDE = /^[1-9][0-9]{0,4}$/;
 const MAX_SIDE = 65535;
 const recording = "span.recense-media-recording > video";
-
-function cannotPlayRecording(video: HTMLVideoElement): boolean {
-  const code = video.error?.code;
-  return code === 3 || code === 4; // MEDIA_ERR_DECODE or MEDIA_ERR_SRC_NOT_SUPPORTED
-}
 
 type PairMode = "before" | "after" | "side" | "diff";
 
@@ -41,27 +40,46 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
   const [pair, setPair] = useState(false);
   const [pairDiff, setPairDiff] = useState(false);
   const [mode, setMode] = useState<PairMode>("side");
+  const [enlargeHosts, setEnlargeHosts] = useState<HTMLSpanElement[]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: replacing the block HTML creates new players.
   useLayoutEffect(() => {
     const prose = ref.current;
     if (!prose) return;
     const players = prose.querySelectorAll<HTMLVideoElement>(recording);
-    if (!players.length) return;
+    if (!players.length) {
+      setEnlargeHosts(undefined);
+      return;
+    }
+    const hosts = new Map<HTMLElement, HTMLSpanElement>();
+    const markUnplayable = (video: HTMLVideoElement, unplayable: boolean) => {
+      const wrapper = video.parentElement;
+      if (!wrapper) return;
+      wrapper.toggleAttribute("data-recense-unplayable", unplayable);
+      const host = hosts.get(wrapper);
+      if (host) host.hidden = unplayable;
+    };
     const onMediaEvent = (event: Event) => {
       const video = event.target;
       if (video instanceof HTMLVideoElement && video.matches(recording))
-        video.parentElement?.toggleAttribute(
-          "data-recense-unplayable",
-          event.type === "error" && cannotPlayRecording(video),
-        );
+        markUnplayable(video, event.type === "error" && cannotPlayRecording(video));
     };
     // Media events do not bubble. A cached recording may already have failed.
     prose.addEventListener("error", onMediaEvent, true);
     prose.addEventListener("canplay", onMediaEvent, true);
     prose.addEventListener("loadeddata", onMediaEvent, true);
-    for (const video of players)
-      video.parentElement?.toggleAttribute("data-recense-unplayable", cannotPlayRecording(video));
+    for (const video of players) {
+      const wrapper = video.parentElement;
+      if (wrapper?.matches("span.recense-media.recense-media-recording") && !hosts.has(wrapper)) {
+        const host = document.createElement("span");
+        host.className = "recense-media-enlarge";
+        wrapper.append(host);
+        hosts.set(wrapper, host);
+      }
+      markUnplayable(video, cannotPlayRecording(video));
+    }
+    setEnlargeHosts([...hosts.values()]);
     return () => {
+      for (const host of hosts.values()) host.remove();
       prose.removeEventListener("error", onMediaEvent, true);
       prose.removeEventListener("canplay", onMediaEvent, true);
       prose.removeEventListener("loadeddata", onMediaEvent, true);
@@ -166,6 +184,21 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
         // biome-ignore lint/security/noDangerouslySetInnerHtml: RenderedBlock.html is sanitized by the server; this is the sole rendering boundary.
         dangerouslySetInnerHTML={{ __html: block.html }}
       />
+      {enlargeHosts?.map((host, index) =>
+        createPortal(
+          <IconButton
+            icon={Maximize2}
+            label="Enlarge recording"
+            size="sm"
+            aria-haspopup="dialog"
+            data-lightbox-recording=""
+            onMouseUpCapture={(event) => event.stopPropagation()}
+            onKeyUpCapture={(event) => event.stopPropagation()}
+          />,
+          host,
+          index,
+        ),
+      )}
     </>
   );
 }
