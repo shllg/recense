@@ -78,7 +78,7 @@ export function useLightboxView(
       const rect = stage.getBoundingClientRect();
       return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     };
-    const isControl = (target: EventTarget | null) => target instanceof Element && !!target.closest("button");
+    const isControl = (target: EventTarget | null) => target instanceof Element && !!target.closest("button, video");
     const tap = (at: Point, onImage: boolean) => {
       const state = current.current;
       if (onImage && state) update({ ...state, view: toggleZoom(state.view, at, state.bounds) });

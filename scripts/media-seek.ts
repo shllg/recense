@@ -103,18 +103,19 @@ interface DomNode {
   shadowRoots?: DomNode[];
 }
 
-export function timelineNodeIds(root: DomNode): number[] {
+export function timelineNodeIds(root: DomNode, videoId?: number): number[] {
   const ids: number[] = [];
-  function visit(node: DomNode) {
+  function visit(node: DomNode, inScope: boolean) {
+    const include = inScope || node.nodeId === videoId;
     // CDP returns alternating attribute names and values.
     const attrs = node.attributes ?? [];
-    for (let i = 0; i < attrs.length; i += 2) {
+    for (let i = 0; include && i < attrs.length; i += 2) {
       if (attrs[i] === "pseudo" && attrs[i + 1] === "-webkit-media-controls-timeline") ids.push(node.nodeId);
     }
-    node.children?.forEach(visit);
-    node.shadowRoots?.forEach(visit);
+    node.children?.forEach((child) => visit(child, include));
+    node.shadowRoots?.forEach((shadow) => visit(shadow, include));
   }
-  visit(root);
+  visit(root, videoId === undefined);
   return ids;
 }
 
@@ -131,12 +132,15 @@ export function withinTarget(time: number, duration: number, target: number, tol
   return Number.isFinite(duration) && duration > 0 && Math.abs(time - duration * target) <= duration * tolerance;
 }
 
-interface Check {
+interface SeekCheck {
   name: string;
   view: "writeup" | "pub";
   action: "click" | "playing" | "drag" | "touch" | "blocked";
   target: number;
+  lightbox?: boolean;
 }
+
+type Check = SeekCheck | { name: string; view: "writeup"; action: "keyboard"; lightbox: true };
 
 const checks: Check[] = [
   { name: "writeup-click-paused", view: "writeup", action: "click", target: 0.5 },
@@ -145,11 +149,110 @@ const checks: Check[] = [
   { name: "pub-click", view: "pub", action: "click", target: 0.5 },
   { name: "pub-touch-phone", view: "pub", action: "touch", target: 0.5 },
   { name: "blocked-press-fails", view: "writeup", action: "blocked", target: 0.5 },
+  { name: "writeup-lightbox-click", view: "writeup", action: "click", target: 0.75, lightbox: true },
+  { name: "writeup-lightbox-keyboard", view: "writeup", action: "keyboard", lightbox: true },
+  { name: "pub-lightbox-touch", view: "pub", action: "touch", target: 0.5, lightbox: true },
 ];
 
 const frames = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))";
+const dialogVideo = '[role="dialog"] [data-lightbox-stage] video';
+const dialogClose = '[role="dialog"] button[aria-label="Close"]';
 
-async function prepare(page: Page, { view, action }: Check) {
+export function assertHandoff(time: number, expected: number, paused: boolean) {
+  const difference = Math.abs(time - expected);
+  if (!paused || !Number.isFinite(difference) || difference > 0.5)
+    throw new Error(`Expected the recording paused at ${expected}s ± 0.5s, got ${time}s, paused=${paused}`);
+}
+
+type LightboxKey = "Enter" | "Tab" | "Escape";
+
+export function keyEvents(key: LightboxKey) {
+  const windowsVirtualKeyCode = { Enter: 13, Tab: 9, Escape: 27 }[key];
+  const fields = { key, code: key, windowsVirtualKeyCode };
+  return [
+    { type: "rawKeyDown", ...fields },
+    ...(key === "Enter" ? [{ type: "char", ...fields, text: "\r" }] : []),
+    { type: "keyUp", ...fields },
+  ];
+}
+
+async function pressKey(page: Page, key: LightboxKey) {
+  for (const event of keyEvents(key)) await page.send("Input.dispatchKeyEvent", event);
+}
+
+async function pressButton(page: Page, expression: string, action: "click" | "touch") {
+  const point = await page.eval<Point>(`(() => {
+    const rect = ${expression}.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  await press(page, point, point, action);
+}
+
+async function openLightbox(page: Page, action: Check["action"]) {
+  if (action === "click") {
+    await page.eval("window.__seek.seeked = false; window.__seek.video.currentTime = 5");
+    await page.waitFor("window.__seek.seeked && !window.__seek.video.seeking", "the inline seek to five seconds", 5000);
+  }
+  const { time, paused } = await page.eval<{ time: number; paused: boolean }>(`(async () => {
+    const state = window.__seek;
+    const inline = state.inline = state.video;
+    const opener = state.opener = inline.parentElement.querySelector('button[data-lightbox-recording]');
+    if (!opener) throw new Error('Missing Enlarge recording button');
+    opener.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await ${frames};
+    return { time: inline.currentTime, paused: inline.paused };
+  })()`);
+  assertHandoff(time, action === "click" ? 5 : 0, paused);
+  if (action === "keyboard") {
+    await page.eval("window.__seek.opener.focus()");
+    await pressKey(page, "Enter");
+  } else {
+    await pressButton(page, "window.__seek.opener", action === "touch" ? "touch" : "click");
+  }
+  await page.waitFor(
+    `(() => {
+      const video = document.querySelector('${dialogVideo}');
+      return video && video.readyState >= 1 && Number.isFinite(video.duration) && !video.seeking;
+    })()`,
+    "lightbox recording metadata",
+  );
+  await page.eval(frames);
+  const large = await page.eval<{ time: number; paused: boolean }>(`(() => {
+    const video = window.__seek.video = document.querySelector('${dialogVideo}');
+    return { time: video.currentTime, paused: video.paused };
+  })()`);
+  assertHandoff(large.time, time, large.paused);
+}
+
+async function waitForHandoff(page: Page, lastTime: number) {
+  await page.waitFor(
+    "!window.__seek.video.isConnected && !window.__seek.inline.seeking && document.activeElement === window.__seek.opener",
+    "the lightbox to close and return focus to Enlarge recording",
+    5000,
+  );
+  const inline = await page.eval<{ time: number; duration: number; paused: boolean }>(`(() => {
+    const { inline } = window.__seek;
+    if (!inline.isConnected || inline.error) throw new Error('The inline recording is no longer available');
+    return { time: inline.currentTime, duration: inline.duration, paused: inline.paused };
+  })()`);
+  assertHandoff(inline.time, lastTime, inline.paused);
+  return inline;
+}
+
+async function checkKeyboard(page: Page) {
+  await page.waitFor(
+    `document.activeElement === document.querySelector('${dialogClose}')`,
+    "focus on the lightbox Close button",
+    5000,
+  );
+  await pressKey(page, "Tab");
+  await page.waitFor("document.activeElement === window.__seek.video", "Tab to focus the lightbox recording", 5000);
+  await pressKey(page, "Escape");
+  const inline = await waitForHandoff(page, 0);
+  return measuredTime(inline.time, inline.duration);
+}
+
+async function prepare(page: Page, { view, action, lightbox }: Check) {
   const scope = view === "writeup" ? '[data-reading-section="overview"]' : '[data-reading-doc="doc.md"]';
   const selector = `document.querySelector('[data-reading-scroll] ${scope} video')`;
   await page.waitFor(selector, `the ${view} recording`);
@@ -166,10 +269,11 @@ async function prepare(page: Page, { view, action }: Check) {
       }, { capture: true, passive: true });
     }
     for (const type of ['play', 'playing', 'pause', 'seeking', 'seeked', 'timeupdate', 'ended', 'error']) {
-      video.addEventListener(type, () => {
-        events.push([type, video.currentTime]);
+      document.addEventListener(type, e => {
+        if (e.target !== state.video) return;
+        events.push([type, state.video.currentTime]);
         if (type === 'seeked') state.seeked = true;
-      });
+      }, true);
     }
   })()`);
   await page.waitFor(
@@ -183,6 +287,7 @@ async function prepare(page: Page, { view, action }: Check) {
     video.scrollIntoView({ block: 'center', behavior: 'instant' });
     await ${frames};
   })()`);
+  if (lightbox) await openLightbox(page, action);
   if (action === "playing") {
     const result = await page.send("Runtime.evaluate", {
       expression: "window.__seek.video.play()",
@@ -192,6 +297,9 @@ async function prepare(page: Page, { view, action }: Check) {
     if (result.exceptionDetails) throw new Error("Could not start playback");
     await page.waitFor("!window.__seek.video.paused && window.__seek.video.currentTime > 0", "playback", 5000);
   }
+}
+
+async function revealControls(page: Page) {
   const point = await page.eval<Point>(`(() => {
     const rect = window.__seek.video.getBoundingClientRect();
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 4 };
@@ -219,23 +327,29 @@ async function timelineVisible(page: Page, nodeId: number) {
   return result.value;
 }
 
-async function timelineBox(page: Page, revealAt?: Point): Promise<Quad> {
+async function timelineBox(page: Page, lightbox: boolean, revealAt?: Point): Promise<Quad> {
   const { root } = (await page.send("DOM.getDocument", { depth: -1, pierce: true })) as { root: DomNode };
-  const ids = timelineNodeIds(root);
+  let videoId: number | undefined;
+  if (lightbox) {
+    const video = await page.send("DOM.querySelector", { nodeId: root.nodeId, selector: dialogVideo });
+    videoId = video.nodeId as number;
+    if (!videoId) throw new Error("Missing lightbox recording");
+  }
+  const ids = timelineNodeIds(root, videoId);
   const [nodeId] = ids;
   if (ids.length > 1) throw new Error(`Expected one native time bar, found ${ids.length}`);
   if (revealAt && (nodeId === undefined || !(await timelineVisible(page, nodeId)))) {
     // A first tap above the play button may reveal a new set of native controls.
     await tap(page, revealAt);
     await page.eval(frames);
-    return timelineBox(page);
+    return timelineBox(page, lightbox);
   }
   if (nodeId === undefined) throw new Error("No native time bar in the user-agent shadow tree");
   const { model } = (await page.send("DOM.getBoxModel", { nodeId })) as { model: { content: Quad } };
   return model.content;
 }
 
-async function press(page: Page, start: Point, end: Point, action: Check["action"]) {
+async function press(page: Page, start: Point, end: Point, action: SeekCheck["action"]) {
   if (action === "touch") return tap(page, start);
   const mouse = (type: string, point: Point, buttons: number) =>
     page.send("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons, clickCount: 1 });
@@ -256,10 +370,14 @@ interface Playback {
   blocked: boolean;
 }
 
-export function assertPlayback(action: Check["action"], target: number, { time, duration, paused, blocked }: Playback) {
+export function measuredTime(time: number, duration: number) {
   if (!Number.isFinite(time) || !Number.isFinite(duration) || duration <= 0)
     throw new Error("The recording has no valid playback time or duration");
-  const measured = `${time.toFixed(2)}/${duration.toFixed(2)}`;
+  return `${time.toFixed(2)}/${duration.toFixed(2)}`;
+}
+
+export function assertPlayback(action: SeekCheck["action"], target: number, { time, duration, paused, blocked }: Playback) {
+  const measured = measuredTime(time, duration);
   if (action === "blocked") {
     if (time !== 0)
       throw new Error(`Time moved to ${measured}. The press bypassed hit testing, so the other checks prove nothing.`);
@@ -273,10 +391,10 @@ export function assertPlayback(action: Check["action"], target: number, { time, 
   return measured;
 }
 
-async function seek(page: Page, check: Check) {
-  const { action, target } = check;
-  const point = await prepare(page, check);
-  const box = await timelineBox(page, action === "touch" ? point : undefined);
+async function seek(page: Page, check: SeekCheck) {
+  const { action, target, lightbox = false } = check;
+  const point = await revealControls(page);
+  const box = await timelineBox(page, lightbox, action === "touch" ? point : undefined);
   const end = pressPoint(box, target);
   const start = action === "drag" ? pressPoint(box, 0.2) : end;
   await page.eval(`(() => {
@@ -295,7 +413,7 @@ async function seek(page: Page, check: Check) {
     state.box = ${JSON.stringify(box)};
     state.hit = state.describe(document.elementFromPoint(${start.x}, ${start.y}));
     state.seeked = false;
-    if (${action !== "playing"} && (!video.paused || video.currentTime !== 0))
+    if (${!lightbox && action !== "playing"} && (!video.paused || video.currentTime !== 0))
       throw new Error('Expected the recording paused at zero before the press');
   })()`);
   await press(page, start, end, action);
@@ -320,7 +438,14 @@ async function seek(page: Page, check: Check) {
     if (!video.isConnected || video.error) throw new Error('The recording is no longer available');
     return { time: video.currentTime, duration: video.duration, paused: video.paused, blocked: !!blocked };
   })()`);
-  return assertPlayback(action, target, playback);
+  const measured = assertPlayback(action, target, playback);
+  if (lightbox && action === "click") {
+    // After a press on the native controls, Chrome never sends Escape to the page.
+    // Click Close here and cover Escape in the keyboard check.
+    await pressButton(page, `document.querySelector('${dialogClose}')`, "click");
+    await waitForHandoff(page, playback.time);
+  }
+  return measured;
 }
 
 function reason(error: unknown): string {
@@ -328,13 +453,14 @@ function reason(error: unknown): string {
 }
 
 async function runCheck(browser: Browser, check: Check, path: string) {
-  // Start each press with only the sign-in cookies, even after playing the same recording.
+  // Start each check with only the sign-in cookies, even after playing the same recording.
   const context = await browser.freshContext();
   try {
     const page = await browser.newPage(check.action === "touch" ? PHONE : LAPTOP, context);
     await page.goto(browser.origin + path);
     try {
-      return await seek(page, check);
+      await prepare(page, check);
+      return check.action === "keyboard" ? await checkKeyboard(page) : await seek(page, check);
     } catch (error) {
       const details = await page
         .eval(`(() => {

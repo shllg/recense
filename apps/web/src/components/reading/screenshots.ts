@@ -1,33 +1,28 @@
 import { type RefObject, useCallback, useLayoutEffect, useState } from "react";
 
-export type LightboxSubject = { kind: "image"; src: string; caption: string } | { kind: "diagram"; source: string };
+type ImageSubject = { kind: "image"; src: string; caption: string };
+type DiagramSubject = { kind: "diagram"; source: string };
+type RecordingSubject = { kind: "recording"; src: string; caption: string; player: HTMLVideoElement };
+
+export type LightboxSubject = ImageSubject | DiagramSubject | RecordingSubject;
 
 export type LightboxItem =
-  | {
-      kind: "image";
-      src: string;
-      caption: string;
-      blockId: string;
-      element: HTMLImageElement;
-    }
-  | { kind: "diagram"; source: string; blockId: string; element: HTMLButtonElement };
+  | (ImageSubject & { blockId: string; element: HTMLImageElement })
+  | ((DiagramSubject | RecordingSubject) & { blockId: string; element: HTMLButtonElement });
 export type ScreenshotGallery = { items: LightboxItem[]; index: number };
 type DiagramSource = (blockId: string) => string | undefined;
+
+function mediaSrc(element: HTMLImageElement | HTMLVideoElement) {
+  const src = element.getAttribute("src");
+  return src && src === src.trim() && /^\/api\/v1\/media\/[0-9a-f]{64}$/.test(src) ? src : undefined;
+}
 
 function screenshot(element: EventTarget | null, root: HTMLElement): LightboxItem | undefined {
   if (!(element instanceof HTMLImageElement) || !root.contains(element)) return;
   const wrapper = element.parentElement;
   const block = element.closest<HTMLElement>("[data-block-id]");
-  const src = element.getAttribute("src");
-  if (
-    !wrapper?.matches("span:is(.recense-media, .emend-media)") ||
-    !block ||
-    !root.contains(block) ||
-    !src ||
-    src !== src.trim() ||
-    !/^\/api\/v1\/media\/[0-9a-f]{64}$/.test(src)
-  )
-    return;
+  const src = mediaSrc(element);
+  if (!wrapper?.matches("span:is(.recense-media, .emend-media)") || !block || !root.contains(block) || !src) return;
   const caption =
     wrapper.querySelector(":scope > :is(.recense-media-caption, .emend-media-caption)")?.textContent?.trim() ||
     element.alt.trim() ||
@@ -54,12 +49,59 @@ function diagram(
   return { kind: "diagram", source, blockId, element };
 }
 
+export function cannotPlayRecording(video: HTMLVideoElement): boolean {
+  const code = video.error?.code;
+  return code === 3 || code === 4; // MEDIA_ERR_DECODE or MEDIA_ERR_SRC_NOT_SUPPORTED
+}
+
+// Seeking back inline can fire canplay or loadeddata even if the large player failed later in the clip.
+const failedInLightbox = new WeakSet<HTMLVideoElement>();
+
+export function markUnplayable(video: HTMLVideoElement, unplayable: boolean) {
+  const wrapper = video.parentElement;
+  if (!wrapper) return;
+  const failed = unplayable || failedInLightbox.has(video);
+  wrapper.toggleAttribute("data-recense-unplayable", failed);
+  const host = wrapper.querySelector<HTMLElement>(":scope > .recense-media-enlarge");
+  if (host) host.hidden = failed;
+}
+
+export function reportLightboxError(player: HTMLVideoElement, large: HTMLVideoElement) {
+  // Only persist decode errors. Code 4 can also mean the fetch failed before any data arrived.
+  if (large.error?.code !== 3) return;
+  failedInLightbox.add(player);
+  markUnplayable(player, true);
+}
+
+function recording(element: EventTarget | null, root: HTMLElement): LightboxItem | undefined {
+  if (
+    !(element instanceof HTMLButtonElement) ||
+    !element.matches("button[data-lightbox-recording]") ||
+    !root.contains(element)
+  )
+    return;
+  const wrapper = element.closest("span.recense-media.recense-media-recording");
+  if (!wrapper || !root.contains(wrapper) || wrapper.hasAttribute("data-recense-unplayable")) return;
+  const block = wrapper.closest<HTMLElement>("[data-block-id]");
+  const player = wrapper.querySelector(":scope > video");
+  if (!block || !root.contains(block) || !(player instanceof HTMLVideoElement) || cannotPlayRecording(player)) return;
+  const src = mediaSrc(player);
+  if (!src) return;
+  const caption =
+    wrapper.querySelector(":scope > .recense-media-caption")?.textContent?.trim() ||
+    player.getAttribute("aria-label")?.trim() ||
+    "Recording";
+  return { kind: "recording", src, caption, player, blockId: block.dataset.blockId ?? "", element };
+}
+
 function collect(root: HTMLElement, diagramSource: DiagramSource) {
-  // Include folded groups: the gallery follows all screenshots and diagrams in reading order.
+  // One query keeps all media in reading order, including folded groups.
   return [
-    ...root.querySelectorAll("span:is(.recense-media, .emend-media) > img, button[data-lightbox-diagram]"),
+    ...root.querySelectorAll(
+      "span:is(.recense-media, .emend-media) > img, button[data-lightbox-diagram], button[data-lightbox-recording]",
+    ),
   ].flatMap((element) => {
-    const item = screenshot(element, root) ?? diagram(element, root, diagramSource);
+    const item = screenshot(element, root) ?? diagram(element, root, diagramSource) ?? recording(element, root);
     return item ? [item] : [];
   });
 }
@@ -83,7 +125,8 @@ export function useScreenshots(root: RefObject<HTMLElement | null>, onOpen: () =
       const item =
         screenshot(event.target, element) ??
         (event.type === "click" && event.target instanceof Element
-          ? diagram(event.target.closest("button[data-lightbox-diagram]"), element, diagramSource)
+          ? (diagram(event.target.closest("button[data-lightbox-diagram]"), element, diagramSource) ??
+            recording(event.target.closest("button[data-lightbox-recording]"), element))
           : undefined);
       if (!item) return;
       event.preventDefault();
