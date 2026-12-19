@@ -1516,6 +1516,46 @@ test("question comments display selected and set-aside labels even without a not
   expect(screen.getByText("Set aside: Seed")).toBeTruthy();
 });
 
+test("the conflict alert follows the live answer without another save", async () => {
+  const target = { kind: "question", path: "round.json", questionId: "first" } as const;
+  const saved: ThreadView["comments"][number] = {
+    id,
+    author: "user",
+    body: "Before rain",
+    sent: false,
+    sentOn: null,
+    answer: { choices: [{ id: "seed", label: "Seed" }] },
+  };
+  const editor = (comment?: ThreadView["comments"][number]) => (
+    <QueryClientProvider client={client}>
+      <Composer
+        reviewId={id}
+        revision={2}
+        target={target}
+        commentId={id}
+        commentBody={comment?.body}
+        answerEdit={{ target, threadId: id, comment, source: "comments" }}
+      />
+    </QueryClientProvider>
+  );
+  client.setQueryData(["revision", id, 2], { threads: [{ id, target, comments: [saved] }] });
+  // A restored draft without a baseline gets one refusal.
+  saveDraft(editDraftKey(id, id), "My note");
+  const view = render(editor(saved));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  const alert = within(await screen.findByRole("alert"));
+  expect(alert.getByText("Current answer · Seed · Note: Before rain")).toBeTruthy();
+
+  view.rerender(editor({ ...saved, body: "After rain", answer: { choices: [{ id: "soil", label: "Soil" }] } }));
+  expect(alert.getByText("Current answer · Soil · Note: After rain")).toBeTruthy();
+  expect(alert.queryByText(/Before rain/)).toBeNull();
+  view.rerender(editor());
+  expect(alert.queryByText(/Current answer/)).toBeNull();
+  expect(alert.getByText("This answer changed elsewhere. Check it and try again.")).toBeTruthy();
+  expect(screen.getByDisplayValue("My note")).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
 test("a claimed question reply preserves literal answer text and offers Resolve", () => {
   const target = { kind: "question", path: "round.json", questionId: "first" } as const;
   const thread: ThreadView = {

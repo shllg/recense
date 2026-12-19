@@ -244,7 +244,7 @@ function DraftComposer({
   );
   const sending = useSyncExternalStore(subscribeDrafts, () => !!commentId && isReviewSending(reviewId));
   const field = useId();
-  const [error, setError] = useState<{ message: string; current?: string }>();
+  const [error, setError] = useState<{ message: string; showCurrentAnswer: boolean }>();
   const { mutation, locked, write } = useAnswerWrite(reviewId, revision, storageKey, !!answerEdit || !!answerNote);
   const saving = mutation.isPending || locked || sending;
   const { label, icon } = targetLabel(target, topics);
@@ -305,8 +305,7 @@ function DraftComposer({
         if (answerEdit) {
           setError(undefined);
           void write(answerEdit, { body: note, choices }, { key: storageKey, text: body }).then((result) => {
-            if (result.error)
-              setError({ message: result.error, current: result.current ? answerText(result.current) : undefined });
+            if (result.error) setError({ message: result.error, showCurrentAnswer: !!result.current });
             else if (!hasDraft(storageKey)) onSaved?.();
           });
           return;
@@ -377,8 +376,8 @@ function DraftComposer({
         {error && (
           <div role="alert" className="mt-2 space-y-0.5 text-13">
             <p className="text-danger-fg">{error.message}</p>
-            {error.current && (
-              <p className="wrap-anywhere whitespace-pre-wrap text-fg-2">Current answer · {error.current}</p>
+            {error.showCurrentAnswer && saved && (
+              <p className="wrap-anywhere whitespace-pre-wrap text-fg-2">Current answer · {answerText(saved)}</p>
             )}
           </div>
         )}
