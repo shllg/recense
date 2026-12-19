@@ -2,6 +2,44 @@ import { normalizeText } from "../../../../packages/core/src/render/normalize.ts
 
 type TextRun = { node: Text; start: number; end: number };
 let graphemes: Intl.Segmenter | undefined;
+const whiteSpace = /\p{White_Space}/u;
+
+/** Find the one viewport containing the entire normalized span. */
+export function viewportForSpan(block: HTMLElement, start: number, end: number) {
+  const blockText = block.dataset.blockText;
+  if (!blockText || start < 0 || end <= start) return;
+  const offsets = new Map<HTMLElement, { first?: number; end: number }>();
+  for (const view of block.querySelectorAll<HTMLElement>(".recense-media-view")) offsets.set(view, { end: 0 });
+  if (!offsets.size) return;
+
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let text = "";
+  let pendingSpace = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const view = node.parentElement?.closest<HTMLElement>(".recense-media-view");
+    const range = view && offsets.get(view);
+    for (const char of (node.textContent ?? "").normalize("NFC")) {
+      if (whiteSpace.test(char)) {
+        pendingSpace = true;
+        continue;
+      }
+      if (pendingSpace && text) text += " ";
+      pendingSpace = false;
+      if (range) {
+        range.first ??= text.length;
+        range.end = text.length + char.length;
+      }
+      text += char;
+    }
+  }
+  // Like normalizeText, trim byte order marks at the edges too. They fall outside White_Space.
+  const normalized = text.trim();
+  if (end > normalized.length || normalized !== normalizeText(blockText)) return;
+  const trim = text.length - text.trimStart().length;
+  for (const [view, range] of offsets) {
+    if (range.first !== undefined && start + trim >= range.first && end + trim <= range.end) return view;
+  }
+}
 
 /** Read-only mapping from normalized UTF-16 offsets to the original text nodes. */
 export function mapBlockText(block: HTMLElement) {

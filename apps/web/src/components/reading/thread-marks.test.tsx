@@ -7,14 +7,17 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { type Element as HappyElement, PropertySymbol } from "happy-dom";
 import { type ContextType, type ReactNode, StrictMode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { placeSpan } from "../../../../../packages/core/src/place/span.ts";
-import { renderCommentHtml } from "../../../../../packages/core/src/render/markdown.ts";
+import { makeSpan, placeSpan } from "../../../../../packages/core/src/place/span.ts";
+import { renderCommentHtml, renderMarkdownWithBudget } from "../../../../../packages/core/src/render/markdown.ts";
+import { normalizeText } from "../../../../../packages/core/src/render/normalize.ts";
+import { viewportForSpan } from "../../lib/block-ranges.ts";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { docHeading, findDocHeadings } from "../../lib/doc-navigation.ts";
 import { draftKey, editDraftKey, saveDraft } from "../../lib/drafts.ts";
 import { applyAnchor, findAnchor } from "../../lib/reading-position.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
 import { ReviewIssues } from "../../lib/review-issues.ts";
+import { blockAnchor } from "../../lib/selection.ts";
 import { useReadingPosition } from "../../lib/use-reading-position.ts";
 import type { ReadingEntry } from "../../lib/use-reading-trail.ts";
 import { ShortcutHintKeys } from "../../lib/use-shortcut.tsx";
@@ -37,7 +40,7 @@ const diffPair: RenderedBlock = {
 function mountPairStyles() {
   // Load the production hide rules directly without needing the app stylesheet bundle.
   const css = readFileSync(resolve(import.meta.dirname, "../../styles/prose.css"), "utf8");
-  const modes = css.match(/\.em-prose\[data-pair-mode="before"\][^{]+\{[^}]+\}/)?.[0];
+  const modes = css.slice(css.indexOf('.em-prose[data-pair-mode="before"]'), css.indexOf(".em-prose > :first-child"));
   if (!modes) throw new Error("Missing screenshot mode styles");
   render(<style>{modes}</style>);
 }
@@ -504,7 +507,214 @@ test("a thread jump to the After caption switches a Before-only pair to Side by 
   expect(screen.getByRole("button", { name: "Side by side" }).getAttribute("aria-pressed")).toBe("true");
 });
 
-for (const support of ["with highlights", "without Highlight", "without Intl.Segmenter"]) {
+function pairViewport(name: string) {
+  const image = (hash: string, label: string) =>
+    `<span class="recense-media"><img src="/api/v1/media/${hash.repeat(64)}" alt="${label}"><span class="recense-media-caption">${label}</span></span>`;
+  return `<span class="recense-media-view" data-recense-view="${name}">${image("a", `Before, ${name}`)} ${image("b", `After, ${name}`)}</span>`;
+}
+const viewportPair: RenderedBlock = {
+  ...block,
+  text: "Before, Desktop After, Desktop Before, phone After, phone",
+  html: `<p class="recense-media-row recense-media-pair recense-media-views">${pairViewport("Desktop")} ${pairViewport("phone")}</p>`,
+};
+const phoneTarget: WriteupSpanTarget = {
+  kind: "writeup-span",
+  blockId: viewportPair.id,
+  quote: "After, phone",
+  prefix: "Before, phone ",
+  suffix: "",
+};
+const phoneThread: ThreadView = { ...thread, target: phoneTarget, placement: placeSpan([viewportPair], phoneTarget) };
+
+const highlightSupport = ["with highlights", "without Highlight", "without Intl.Segmenter"] as const;
+function stubHighlightSupport(support: (typeof highlightSupport)[number]) {
+  if (support === "without Highlight") vi.stubGlobal("Highlight", undefined);
+  if (support === "without Intl.Segmenter") {
+    const intl = Object.create(Object.getPrototypeOf(Intl), Object.getOwnPropertyDescriptors(Intl));
+    delete intl.Segmenter;
+    vi.stubGlobal("Intl", intl);
+  }
+}
+
+test.each(highlightSupport)('a jump to "After, phone" shows phone side by side before scrolling (%s)', (support) => {
+  stubHighlightSupport(support);
+  mountPairStyles();
+  const view = mount([phoneThread], [{ key: "overview", blocks: [viewportPair] }]);
+  const caption = screen.getByText("After, phone");
+  const media = caption.closest<HTMLElement>(".recense-media");
+  const phoneView = caption.closest<HTMLElement>(".recense-media-view");
+  const prose = caption.closest<HTMLElement>("[data-block-id]");
+  if (!media || !phoneView || !prose) throw new Error("Missing phone caption");
+  const state = () => ({
+    viewport: prose.querySelector("[data-recense-active]")?.getAttribute("data-recense-view"),
+    mode: prose.dataset.pairMode,
+    visible: [phoneView, media, caption].every((element) => mediaDisplay(element) !== "none"),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Before" }));
+  expect(state()).toEqual({ viewport: "Desktop", mode: "before", visible: false });
+  const atScroll: ReturnType<typeof state>[] = [];
+  vi.spyOn(prose, "scrollIntoView").mockImplementation(() => {
+    atScroll.push(state());
+  });
+  view.update([phoneThread], phoneThread.id);
+  expect(atScroll).toEqual([{ viewport: "phone", mode: "side", visible: true }]);
+  expect(screen.getByRole("button", { name: "phone", pressed: true })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Side by side", pressed: true })).toBeTruthy();
+  expect(within(dialog()).getByRole("article").id).toBe(`thread-${phoneThread.id}`);
+});
+
+for (const support of highlightSupport) {
+  test.each([
+    { first: "Desktop", caption: "Phone view", expected: "Phone" },
+    { first: "Desktop", caption: "single pair", expected: "Desktop" },
+    { first: "Phone", caption: "Phone view", expected: "Phone" },
+    { first: "Phone", caption: "single pair", expected: "Desktop" },
+  ])(
+    `a list item jump to "After, Phone" on the $caption selects $expected before scrolling ($first first, ${support})`,
+    async ({ first, caption, expected }) => {
+      stubHighlightSupport(support);
+      const desktop = "![Before, Desktop](c.png) ![After, Desktop](d.png)";
+      const mobile = "![Before, Phone](e.png) ![After, Phone](f.png)";
+      const views = first === "Desktop" ? [desktop, mobile] : [mobile, desktop];
+      const markdown = `- ![Before, Phone](a.png) ![After, Phone](b.png)
+
+  ${views.join("\n  ")}`;
+      const media = new Map(Array.from("abcdef", (id) => [`${id}.png`, id.repeat(64)]));
+      const [listItem] = await renderMarkdownWithBudget(
+        markdown,
+        "overview",
+        { highlightedBytes: 0 },
+        undefined,
+        media,
+      );
+      if (listItem?.kind !== "item") throw new Error("Missing list item");
+      const text = normalizeText(listItem.text);
+      const quote = "After, Phone";
+      const start = caption === "single pair" ? text.indexOf(quote) : text.lastIndexOf(quote);
+      const target: WriteupSpanTarget = { kind: "writeup-span", ...makeSpan(listItem, start, start + quote.length) };
+      const item: ThreadView = { ...thread, target, placement: placeSpan([listItem], target) };
+      const view = mount([item], [{ key: "overview", blocks: [listItem] }]);
+      const prose = view.container.querySelector<HTMLElement>("[data-block-id]");
+      if (!prose) throw new Error("Missing list item block");
+      expect(within(prose).getAllByText(quote)).toHaveLength(2);
+      const state = () => ({
+        viewport: prose.querySelector<HTMLElement>("[data-recense-active]")?.dataset.recenseView,
+        mode: prose.dataset.pairMode,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
+      fireEvent.click(screen.getByRole("button", { name: "Before" }));
+      expect(state()).toEqual({ viewport: "Desktop", mode: "before" });
+      const atScroll: ReturnType<typeof state>[] = [];
+      vi.spyOn(prose, "scrollIntoView").mockImplementation(() => {
+        atScroll.push(state());
+      });
+      view.update([item], item.id);
+      expect(atScroll).toEqual([{ viewport: expected, mode: "side" }]);
+      expect(screen.getByRole("button", { name: expected, pressed: true })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Side by side", pressed: true })).toBeTruthy();
+      expect(within(dialog()).getByRole("article").id).toBe(`thread-${item.id}`);
+    },
+  );
+}
+
+test.each(["whole block", "passage across viewports"])(
+  "a comment on the %s keeps the selected viewport",
+  async (scope) => {
+    const markdown = `![Before, Desktop](a.png) ![After, Desktop](b.png)
+![Before, phone](c.png) ![After, phone](d.png)`;
+    const media = new Map(["a", "b", "c", "d"].map((id) => [`${id}.png`, id.repeat(64)]));
+    const [pair] = await renderMarkdownWithBudget(markdown, "overview", { highlightedBytes: 0 }, undefined, media);
+    if (!pair) throw new Error("Missing viewport pair");
+    expect(pair.text).toBe("Before, Desktop After, Desktop\nBefore, phone After, phone");
+    const target: WriteupSpanTarget = {
+      kind: "writeup-span",
+      ...(scope === "whole block"
+        ? blockAnchor(pair)
+        : {
+            blockId: pair.id,
+            quote: "After, Desktop Before, phone",
+            prefix: "Before, Desktop ",
+            suffix: " After, phone",
+          }),
+    };
+    const item: ThreadView = { ...thread, target, placement: placeSpan([pair], target) };
+    const view = mount([item], [{ key: "overview", blocks: [pair] }]);
+    fireEvent.click(screen.getByRole("button", { name: "phone" }));
+    expect(screen.getByRole("button", { name: "phone", pressed: true })).toBeTruthy();
+    view.update([item], item.id);
+    expect(within(dialog()).getByRole("article").id).toBe(`thread-${item.id}`);
+    expect(screen.getByRole("button", { name: "phone", pressed: true })).toBeTruthy();
+  },
+);
+
+test("viewport lookup distinguishes repeated captions and excludes the effect line", () => {
+  const prose = document.createElement("p");
+  prose.dataset.blockText = "Same  shot\nSame shot\nEffect";
+  expect(viewportForSpan(prose, 0, 9)).toBeUndefined();
+  const first = document.createElement("span");
+  first.className = "recense-media-view";
+  first.textContent = "Same  shot";
+  const next = first.cloneNode(true);
+  prose.append(first, "\n", next, "\nEffect");
+  expect(viewportForSpan(prose, 0, 9)).toBe(first);
+  expect(viewportForSpan(prose, 10, 19)).toBe(next);
+  expect(viewportForSpan(prose, 0, 19)).toBeUndefined();
+  expect(viewportForSpan(prose, 10, 10)).toBeUndefined();
+  expect(viewportForSpan(prose, 10, 26)).toBeUndefined();
+  expect(viewportForSpan(prose, 20, 26)).toBeUndefined();
+});
+
+test("viewport offsets skip earlier identical text and collapse whitespace across text nodes", () => {
+  const prose = document.createElement("p");
+  const view = document.createElement("span");
+  view.className = "recense-media-view";
+  view.append("\tCafe\u0301 ", "\u0085shot\n");
+  prose.append("  Café shot\n", view, " Effect ");
+  expect(viewportForSpan(prose, 10, 19)).toBeUndefined();
+  prose.dataset.blockText = "Café shot Café shot Effect";
+  expect(viewportForSpan(prose, 0, 9)).toBeUndefined();
+  expect(viewportForSpan(prose, 10, 19)).toBe(view);
+  expect(viewportForSpan(prose, 9, 19)).toBeUndefined();
+  expect(viewportForSpan(prose, 10, 20)).toBeUndefined();
+  prose.append("extra");
+  expect(viewportForSpan(prose, 10, 19)).toBeUndefined();
+});
+
+test("viewport offsets count UTF-16 units after trimming byte order marks", () => {
+  const prose = document.createElement("p");
+  const view = document.createElement("span");
+  view.className = "recense-media-view";
+  view.textContent = "🌱";
+  prose.append("\ufeff  Seed ", view, " \ufeff");
+  prose.dataset.blockText = "Seed 🌱";
+  expect(viewportForSpan(prose, 5, 7)).toBe(view);
+});
+
+test.each(["  ", "Missing"])("viewport lookup rejects a block with a mismatched caption (%j)", (caption) => {
+  const { container } = render(
+    <p data-block-text="Before After">
+      <span className="recense-media-view">Before</span> <span className="recense-media-view">{caption}</span>
+    </p>,
+  );
+  const prose = container.querySelector("p");
+  if (!prose) throw new Error("Missing viewport pair");
+  expect(viewportForSpan(prose, 0, 6)).toBeUndefined();
+});
+
+test("viewport and mode changes remeasure a caption marker without a resize", async () => {
+  const measure = vi.mocked(Range.prototype.getClientRects);
+  measure.mockReturnValue([] as unknown as DOMRectList);
+  mount([phoneThread], [{ key: "overview", blocks: [viewportPair] }]);
+  expect(screen.queryByRole("button", { name: "1 comment" })).toBeNull();
+  measure.mockReturnValue([rect()] as unknown as DOMRectList);
+  fireEvent.click(screen.getByRole("button", { name: "phone" }));
+  await screen.findByRole("button", { name: "1 comment" });
+  measure.mockReturnValue([] as unknown as DOMRectList);
+  fireEvent.click(screen.getByRole("button", { name: "Before" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "1 comment" })).toBeNull());
+});
+
+for (const support of highlightSupport) {
   test.each([
     { initial: "Before", mode: "before", quote: "Diff", hidden: true },
     { initial: "Before", mode: "before", quote: "Diff More room for seeds.", hidden: true },
@@ -515,12 +725,7 @@ for (const support of ["with highlights", "without Highlight", "without Intl.Seg
   ])(
     `a thread jump to "$quote" switches a diff pair from $initial to Side by side (${support})`,
     ({ initial, mode, quote, hidden }) => {
-      if (support === "without Highlight") vi.stubGlobal("Highlight", undefined);
-      if (support === "without Intl.Segmenter") {
-        const intl = Object.create(Object.getPrototypeOf(Intl), Object.getOwnPropertyDescriptors(Intl));
-        delete intl.Segmenter;
-        vi.stubGlobal("Intl", intl);
-      }
+      stubHighlightSupport(support);
       mountPairStyles();
       const start = diffPair.text.indexOf(quote);
       const end = start + quote.length;

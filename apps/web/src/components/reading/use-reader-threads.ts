@@ -85,11 +85,16 @@ export function useReaderThreads({
     observer?.observe(root.current);
     for (const entry of entries) observer?.observe(entry.element);
     // Folds keep their content mounted. hidden/open mutations also cover browser Find and glossary navigation.
-    const folds = new MutationObserver(measure);
-    folds.observe(root.current, { subtree: true, attributes: true, attributeFilter: ["hidden", "open"] });
+    // Switching viewports or pair modes can change which captions are visible without resizing the block.
+    const visibility = new MutationObserver(measure);
+    visibility.observe(root.current, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "open", "data-recense-active", "data-pair-mode"],
+    });
     return () => {
       observer?.disconnect();
-      folds.disconnect();
+      visibility.disconnect();
     };
   }, [root, entries, measure, openEntry, handled]);
   useEffect(() => {

@@ -20,37 +20,42 @@ import { childEnvironment } from "./screenshots/safety.ts";
 import {
   buildWeb, demoCommand, processStarted, procStartTicks, rebuild, startDemo, startLines, startRound, stop,
 } from "./ui-demo.ts";
+import { seedShots } from "./ui-demo-shots.ts";
 
 const recense = join(import.meta.dirname, "..", "apps", "recense");
 const { build } = createRequire(join(recense, "package.json"))("esbuild");
 
-test("only start accepts the agent tag, PDF and recording seeds, separately or together", () => {
-  const defaults = { command: "start", agentTags: false, pdfs: false, recordings: false };
+test("only start accepts the agent tag, PDF, recording and shot seeds, separately or together", () => {
+  const defaults = { command: "start", agentTags: false, pdfs: false, recordings: false, shots: false };
   for (const command of ["start", "rebuild", "pair", "stop"])
     assert.deepEqual(demoCommand([command]), { ...defaults, command });
   assert.deepEqual(demoCommand(["start", "--agent-tags"]), { ...defaults, agentTags: true });
   assert.deepEqual(demoCommand(["start", "--pdfs"]), { ...defaults, pdfs: true });
   assert.deepEqual(demoCommand(["start", "--recordings"]), { ...defaults, recordings: true });
+  assert.deepEqual(demoCommand(["start", "--shots"]), { ...defaults, shots: true });
+  assert.deepEqual(demoCommand(["start", "--shots", "--recordings"]), { ...defaults, shots: true, recordings: true });
   for (const flags of [["--pdfs", "--agent-tags"], ["--agent-tags", "--pdfs"]])
     assert.deepEqual(demoCommand(["start", ...flags]), { ...defaults, agentTags: true, pdfs: true });
   assert.deepEqual(demoCommand(["start", "--recordings", "--pdfs"]), { ...defaults, pdfs: true, recordings: true });
   assert.deepEqual(demoCommand(["start", "--agent-tags", "--recordings"]), { ...defaults, agentTags: true, recordings: true });
   for (const flags of [["--pdfs", "--recordings", "--agent-tags"], ["--agent-tags", "--pdfs", "--recordings"]])
-    assert.deepEqual(demoCommand(["start", ...flags]), { command: "start", agentTags: true, pdfs: true, recordings: true });
+    assert.deepEqual(demoCommand(["start", ...flags]), { ...defaults, agentTags: true, pdfs: true, recordings: true });
   for (const args of [
     [], ["other"], ["start", "--agent-tags", "--agent-tags"], ["start", "--other"],
     ["rebuild", "--agent-tags"], ["pair", "x"], ["stop", "--agent-tags"],
     ["start", "--pdfs", "--pdfs"], ["start", "--pdfs", "--other"], ["rebuild", "--pdfs"], ["pair", "--pdfs"], ["stop", "--pdfs"],
     ["start", "--recordings", "--recordings"], ["start", "--recordings", "--other"],
+    ["start", "--shots", "--shots"], ["start", "--shots", "--other"],
+    ["rebuild", "--shots"], ["pair", "--shots"], ["stop", "--shots"],
     ["rebuild", "--recordings"], ["pair", "--recordings"], ["stop", "--recordings"],
   ]) {
     assert.throws(() => demoCommand(args), {
-      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--recordings] | rebuild | pair | stop>",
+      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--recordings] [--shots] | rebuild | pair | stop>",
     });
   }
 });
 
-for (const [agentTags, pdfs, recordings, expectedCalls] of [
+for (const [agentTags, pdfs, recordings, expectedCalls, shots = false] of [
   [false, false, false, ["base", "reviewer", "issues"]],
   [true, false, false, ["base", "reviewer", "tags", "issues"]],
   [false, true, false, ["base", "reviewer", "issues", "pdfs"]],
@@ -59,15 +64,18 @@ for (const [agentTags, pdfs, recordings, expectedCalls] of [
   [true, false, true, ["base", "reviewer", "tags", "issues", "recordings"]],
   [false, true, true, ["base", "reviewer", "issues", "pdfs", "recordings"]],
   [true, true, true, ["base", "reviewer", "tags", "issues", "pdfs", "recordings"]],
+  [false, false, false, ["base", "reviewer", "issues", "shots"], true],
+  [true, true, true, ["base", "reviewer", "tags", "issues", "pdfs", "recordings", "shots"], true],
 ] as const) {
-  test(`start seeds issue cards with agentTags=${agentTags}, pdfs=${pdfs} and recordings=${recordings}`, async () => {
+  test(`start seeds issue cards with agentTags=${agentTags}, pdfs=${pdfs} recordings=${recordings}, shots=${shots}`, async () => {
     const calls: string[] = [];
     const context = {} as Parameters<DemoRound>[0];
     const base = { reviewId: "base-review" } as Awaited<ReturnType<typeof playRound>>;
     const reviewer = async () => ({});
     const tags = { agentItem: "agent-item", sharedItem: "shared-item" };
     const recordingReviews = { writeupReviewId: "recording-writeup", docReviewId: "recording-doc" };
-    const round = startRound(agentTags, pdfs, recordings, {
+    const shotReviews = { writeupReviewId: "shots-writeup", docReviewId: "shots-doc" };
+    const round = startRound(agentTags, pdfs, recordings, shots, {
       async playRound(received) {
         calls.push("base");
         assert.equal(received, context);
@@ -100,6 +108,11 @@ for (const [agentTags, pdfs, recordings, expectedCalls] of [
         assert.equal(received, context);
         return recordingReviews;
       },
+      async seedShots(received) {
+        calls.push("shots");
+        assert.equal(received, context);
+        return shotReviews;
+      },
     });
     const result = await round(context);
     assert.deepEqual(calls, expectedCalls);
@@ -108,6 +121,7 @@ for (const [agentTags, pdfs, recordings, expectedCalls] of [
     assert.equal(result.agentTags, agentTags ? tags : undefined);
     assert.equal(result.pdfReviewId, pdfs ? "pdf-review" : undefined);
     assert.equal(result.recordings, recordings ? recordingReviews : undefined);
+    assert.equal(result.shots, shots ? shotReviews : undefined);
   });
 }
 
@@ -122,6 +136,7 @@ test("start prints the issue cards link after the review and before the optional
   assert.deepEqual(startLines({
     ...demo, agentTags: { agentItem: "agent", sharedItem: "shared" }, pdfReviewId: "pdf",
     recordings: { writeupReviewId: "gallery", docReviewId: "clip" },
+    shots: { writeupReviewId: "shots", docReviewId: "views" },
   }), [
     ...lines,
     "agent tag: http://127.0.0.1:40000/r/agent",
@@ -129,7 +144,58 @@ test("start prints the issue cards link after the review and before the optional
     "pdf review: http://127.0.0.1:40000/r/pdf",
     "recording writeup: http://127.0.0.1:40000/r/gallery?tab=writeup",
     "recording doc: http://127.0.0.1:40000/r/clip?tab=docs&doc=doc.md",
+    "shots writeup: http://127.0.0.1:40000/r/shots?tab=writeup",
+    "shots doc: http://127.0.0.1:40000/r/views?tab=docs&doc=doc.md",
   ]);
+});
+
+test("the shots demo publishes the same three viewports in a doc and writeup, plus two single pairs", async (t) => {
+  const sealedRoot = mkdtempSync(join(tmpdir(), "recense-shots-test-"));
+  t.after(() => rmSync(sealedRoot, { recursive: true, force: true }));
+  const folder = join(sealedRoot, "shots");
+  const calls: string[][] = [];
+  const result = await seedShots({
+    sealedRoot, sealed: { git() {} }, env: {},
+    server: {
+      async cli(args: string[], cwd: string) {
+        assert.equal(cwd, folder);
+        calls.push(args);
+        return JSON.stringify({ reviewId: args.includes("--manifest") ? "writeup" : "doc" });
+      },
+    },
+  } as unknown as Parameters<DemoRound>[0]);
+  assert.deepEqual(result, { docReviewId: "doc", writeupReviewId: "writeup" });
+  const file = join(sealedRoot, "shots.json");
+  assert.deepEqual(calls, [
+    ["publish", folder, "--json"],
+    ["publish", "--manifest", file, "--key", "shots-demo"],
+  ]);
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  const paragraphs = manifest.writeup.overview.split("\n\n");
+  assert.equal(paragraphs.length, 3);
+  assert.equal(readFileSync(join(folder, "doc.md"), "utf8").split("\n\n")[1]?.trim(), paragraphs[0]);
+  const dimensions = new Map<string, number[]>();
+  const contents = new Set<string>();
+  for (const { path } of manifest.media) {
+    const png = readFileSync(join(folder, path));
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    dimensions.set(path, [png.readUInt32BE(16), png.readUInt32BE(20)]);
+    contents.add(createHash("sha256").update(png).digest("hex"));
+  }
+  assert.equal(contents.size, dimensions.size);
+  const desktop = [1280, 800];
+  const phone = [390, 844];
+  const shots = (paragraph: string) => {
+    assert.match(paragraph, /\n[^!\n]+$/);
+    return [...paragraph.matchAll(/!\[([^\]]+)\]\(([^)]+)\)/g)].map(([, alt, path]) => [alt, dimensions.get(path ?? "")]);
+  };
+  assert.deepEqual(shots(paragraphs[0]), [
+    ["Before, desktop", desktop], ["After, desktop", desktop],
+    ["Before, phone", phone], ["After, phone", phone], ["Diff, phone", phone],
+    ["Before, phone dark", phone], ["After, phone dark", phone],
+  ]);
+  assert.deepEqual(shots(paragraphs[1]), [["Before", desktop], ["After", desktop]]);
+  assert.deepEqual(shots(paragraphs[2]), [["Before", desktop], ["After", [1280, 960]]]);
 });
 
 test("the PDF review carries a field guide and links to the two single-page samples", (t) => {
