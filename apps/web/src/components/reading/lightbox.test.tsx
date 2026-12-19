@@ -937,7 +937,7 @@ test.each([3, 4])("recording error %i hides Enlarge and excludes the item from t
 
 test.each([
   [3, "Escape"],
-  [4, "Close"],
+  [3, "Close"],
 ] as const)("large player error %i hides Enlarge and %s restores focus to the recording block", async (code, how) => {
   const { container } = mount([{ key: "overview", blocks: [row, clip] }]);
   const inline = videoIn(container);
@@ -963,15 +963,17 @@ test.each([
   expect(within(dialog()).getByText("1 of 2")).toBeTruthy();
 });
 
-test("a network error in the lightbox leaves the inline recording available", () => {
+test.each([2, 4])("lightbox error %i leaves the inline recording available", (code) => {
   const { container } = mount(clipGroups);
+  const inline = videoIn(container);
+  if (code === 4) fireEvent.loadedMetadata(inline);
   fireEvent.click(button("Enlarge recording"));
   const large = videoIn(dialog());
-  vi.spyOn(large, "error", "get").mockReturnValue({ code: 2 } as MediaError);
+  vi.spyOn(large, "error", "get").mockReturnValue({ code } as MediaError);
   fireEvent.error(large);
   expect(within(dialog()).getByRole("status").textContent).toBe("The recording could not play.");
   fireEvent.click(button("Close"));
-  expect(videoIn(container).parentElement?.hasAttribute("data-recense-unplayable")).toBe(false);
+  expect(inline.parentElement?.hasAttribute("data-recense-unplayable")).toBe(false);
   expect(button("Enlarge recording")).toBeTruthy();
 });
 
@@ -985,6 +987,19 @@ test.each(["disabled", "removed"])("focus finds a reading target when Enlarge is
   fireEvent.click(button("Close"));
   const target = container.querySelector(reason === "removed" ? ".em-reading-column" : "[data-block-id]");
   await waitFor(() => expect(document.activeElement).toBe(target));
+});
+
+test("after stepping, focus returns to the opening recording block when Enlarge is disabled", async () => {
+  mount([{ key: "overview", blocks: [later, clip] }]);
+  const enlarge = button("Enlarge recording");
+  act(() => enlarge.focus());
+  fireEvent.click(enlarge);
+  fireEvent.click(button("Previous"));
+  expect(within(dialog()).getByRole("heading").textContent).toBe(later.text);
+  enlarge.disabled = true;
+  fireEvent.click(button("Close"));
+  await waitFor(() => expect(document.activeElement?.hasAttribute("data-block-id")).toBe(true));
+  expect(document.activeElement?.getAttribute("data-block-id")).toBe(clip.id);
 });
 
 test.each([`${media("d")}?download`, `${media("d")} `, media("D"), "/api/v1/media/short"])(

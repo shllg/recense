@@ -75,7 +75,8 @@ export function Lightbox<T extends LightboxSubject>({
               target.focus({ preventScroll: true });
               if (document.activeElement === target) return;
             }
-            focusReadingTarget(focusFallback?.(item));
+            const openingItem = gallery.items[gallery.index];
+            if (openingItem) focusReadingTarget(focusFallback?.(openingItem));
           }}
           onKeyDown={(event) => {
             if (event.target instanceof HTMLVideoElement) return;

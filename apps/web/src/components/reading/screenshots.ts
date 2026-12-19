@@ -67,7 +67,8 @@ export function markUnplayable(video: HTMLVideoElement, unplayable: boolean) {
 }
 
 export function reportLightboxError(player: HTMLVideoElement, large: HTMLVideoElement) {
-  if (!cannotPlayRecording(large)) return;
+  // Only persist decode errors. Code 4 can also mean the fetch failed before any data arrived.
+  if (large.error?.code !== 3) return;
   failedInLightbox.add(player);
   markUnplayable(player, true);
 }
