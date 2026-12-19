@@ -469,6 +469,12 @@
     clip-path: inset(0 0 0 var(--recense-wipe, 50%));
   }
   .em-prose[data-pair-mode="wipe"]
+    .recense-media-wipe
+    > :is(.recense-media, .emend-media):nth-child(-n + 2):has(> img:focus-visible) {
+    z-index: 1;
+    clip-path: none;
+  }
+  .em-prose[data-pair-mode="wipe"]
     :is(p, .recense-media-view).recense-media-wipe
     > :is(.recense-media-diff, .emend-media-diff),
   .em-prose[data-pair-mode="wipe"]
@@ -480,6 +486,7 @@
   .em-prose[data-pair-mode="wipe"] .em-wipe-host {
     display: block;
     position: relative;
+    z-index: 2;
     align-self: stretch;
     pointer-events: none;
   }
