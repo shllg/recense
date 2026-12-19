@@ -517,6 +517,7 @@
   }
   .em-wipe-handle:focus-visible {
     outline: none;
+    box-shadow: none;
   }
   .em-wipe-handle:focus-visible::after {
     box-shadow: var(--focus-ring);
