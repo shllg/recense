@@ -657,15 +657,32 @@ describe("screenshot viewports", () => {
   };
 
   test.each([
-    [" Before, :; -–—( Phone   Dark ) ) ", "before", "Phone   Dark", "phone dark"],
+    [" Before, :; -–—( Phone   Dark ) ) ", "before", "Phone Dark )", "phone dark )"],
+    ["Before, phone (dark)", "before", "phone (dark)", "phone (dark)"],
+    ["After (phone)", "after", "phone", "phone"],
+    ["Before (phone, dark)", "before", "phone, dark", "phone, dark"],
+    ["Before: phone)", "before", "phone)", "phone)"],
     ["AFTER:Tablet-1", "after", "Tablet-1", "tablet-1"],
-    ["Diff (wide\tscreen)", "diff", "wide\tscreen", "wide screen"],
+    ["Diff (wide\tscreen)", "diff", "wide screen", "wide screen"],
+    ["Before, Ph\u202eone", "before", "Phone", "phone"],
+    ["After: Des\u200bktop", "after", "Desktop", "desktop"],
     [" dIfF ", "diff", "", ""],
   ])("reads the role, spelling and key from %j", (alt, kind, name, key) => {
     expect(mediaLabel(alt)).toEqual({ kind, name, key });
   });
   test.each(["Beforehand", "After2", "Diff_small", "See Before", ""])("rejects %j", (alt) => {
     expect(mediaLabel(alt)).toBeUndefined();
+  });
+
+  test("uses the cleaned Before name for the viewport attribute and comparison", async () => {
+    const out = await html(views.replace("Desktop", "Des\u202ektop"));
+    expect(out).toContain('data-recense-view="Desktop"');
+  });
+
+  test("caps the viewport name at 40 characters before grouping and display", async () => {
+    const name = "x".repeat(40);
+    const out = await html(views.replace("Desktop", "x".repeat(60)).replace("desktop", name));
+    expect(out).toContain(`data-recense-view="${name}"`);
   });
 
   test("groups spans without moving whitespace, changing the text or changing the block id", async () => {
@@ -700,6 +717,8 @@ describe("screenshot viewports", () => {
   });
   test.each([
     ["missing name", `${pairMarkdown}\n${phone}`],
+    ["invisible name", views.replace(/desktop/gi, "\u202e\u200b")],
+    ["duplicate after cleaning", `${desktop}\n${desktop.replaceAll("esk", "e\u200bsk")}`],
     ["missing Diff name", views.replace("Diff, phone", "Diff")],
     ["different After", views.replace("After—phone", "After—wide")],
     ["different Diff", views.replace("Diff, phone", "Diff, wide")],

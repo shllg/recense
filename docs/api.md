@@ -481,14 +481,17 @@ Other text before the images or on the last image's line prevents a pair.
 
 A paragraph can hold two to six viewports. Each group starts with Before, then After and an
 optional Diff. The same whitespace rules apply across groups, with one optional effect at the end.
-The renderer trims each alt and matches `^(before|after|diff)\b` case-insensitively. The rest is the
-viewport name after removing leading whitespace and any leading `,`, `:`, `;`, `-`, `–`, `—` or `(`,
-and trailing whitespace and `)`. Each image needs a non-empty name. Names must match within a
-group and differ between groups, ignoring case and treating runs of whitespace as one space.
+The renderer trims each alt and matches `^(before|after|diff)\b` case-insensitively. It strips
+leading whitespace and any leading `,`, `:`, `;`, `-`, `–`, `—` or `(` from the rest. Only if that
+step removed a `(` does it strip one trailing `)`, if present, with any whitespace around it.
+Thus `Before, phone (dark)` names `phone (dark)` and `After (phone)` names `phone`.
+The renderer cleans the viewport name like a doc title and caps it at 40 characters. Each image
+needs a non-empty cleaned name. Cleaned names must match within a group and differ between groups,
+ignoring case and treating runs of whitespace as one space.
 
 The paragraph gets `recense-media-row recense-media-pair recense-media-views`. Each group and its
-internal whitespace go in `<span class="recense-media-view" data-recense-view="…">` with the name
-as written on Before. Whitespace between groups and the final effect stay in the paragraph.
+internal whitespace go in `<span class="recense-media-view" data-recense-view="…">` with the cleaned
+name from Before. Whitespace between groups and the final effect stay in the paragraph.
 A group with a Diff gets `recense-media-view-diff` and the Diff image span gets `recense-media-diff`.
 The paragraph never gets `recense-media-pair-diff` for several viewports. An invalid grouping leaves
 every image visible. A single pair keeps its markup and needs no matching names.

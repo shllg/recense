@@ -112,7 +112,9 @@ function PairButtons<T extends string>({
           aria-pressed={selected === value}
           onClick={() => onSelect(value)}
         >
-          <span className="min-w-0 truncate">{name}</span>
+          <span className="min-w-0 truncate" dir={label === "Viewport" ? "auto" : undefined}>
+            {name}
+          </span>
         </Button>
       ))}
     </div>

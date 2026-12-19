@@ -1674,6 +1674,13 @@ const selectMode = (name: string) => fireEvent.click(comparisonButtons().getByRo
 const selectViewport = (name: string) => fireEvent.click(viewportButtons().getByRole("button", { name }));
 const slider = () => screen.getByRole("slider", { name: "Before and After divider" });
 
+test("each viewport button label sets its own text direction", () => {
+  mount([{ key: "overview", blocks: [viewPair] }]);
+  for (const button of viewportButtons().getAllByRole("button")) {
+    expect(button.querySelector("span.truncate")?.getAttribute("dir")).toBe("auto");
+  }
+});
+
 test("viewport buttons preserve the mode when available and show Diff only on its view", () => {
   mountPairStyles();
   const { container } = mount([{ key: "overview", blocks: [viewPair] }]);
