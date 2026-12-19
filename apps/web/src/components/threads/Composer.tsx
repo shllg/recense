@@ -373,9 +373,11 @@ function DraftComposer({
         />
         {answerNote?.error && <p role="alert">{answerNote.error}</p>}
         {error && (
-          <div role="alert">
-            <p>{error.message}</p>
-            {error.current && <p className="wrap-anywhere whitespace-pre-wrap">Current answer · {error.current}</p>}
+          <div role="alert" className="mt-2 space-y-0.5 text-13">
+            <p className="text-danger-fg">{error.message}</p>
+            {error.current && (
+              <p className="wrap-anywhere whitespace-pre-wrap text-fg-2">Current answer · {error.current}</p>
+            )}
           </div>
         )}
         {!answerEdit && mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
