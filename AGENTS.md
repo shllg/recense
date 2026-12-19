@@ -57,6 +57,7 @@ the plan; do not invent work.
   `RECENSE_TEST_WORKERS` (`3` or `40%`) changes it. CI (the CI variable set) keeps the defaults.
 - `pnpm bench`: non-gating measurements with temporary state; prints JSON lines, with no timing assertions.
 - `pnpm perf`: sealed browser measurements and a history report in `.wt/perf/`; timings never gate.
+- `pnpm test:media-seek` builds, then presses a recording's time bar in a sealed headless browser (writeup, pub, phone touch). It needs ffmpeg. No gate or CI runs it.
 - `pnpm build`: builds the web app, then bundles the CLI and copies the web build into its dist.
 
 ## Non-negotiables
