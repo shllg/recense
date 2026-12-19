@@ -7,6 +7,7 @@ import {
   Capabilities,
   DIFF_IMAGES_FEATURE,
   FLAGGED_TEXT_SIDE_FEATURE,
+  HISTORICAL_ANSWER_CHOICES_FEATURE,
   InboxList,
   LIMITS,
   PairingCreated,
@@ -14,6 +15,7 @@ import {
   REVIEW_BIN_FEATURE,
   RevisionView,
   type Target,
+  ThreadCreated,
   WaitResult,
 } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
@@ -255,6 +257,73 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(html).not.toContain(storedVerdictReason);
     expect(html).not.toContain("Read everything.");
   });
+
+  test.each([false, true])(
+    "attach copies set-aside choices according to hub support for historical choices (%s)",
+    async (supported) => {
+      const f = await fixture();
+      const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+      const path = "choices.json";
+      manifest.files.push({ path, role: "questions" });
+      await writeFile(f.manifest, JSON.stringify(manifest));
+      const alpha = { id: "a", label: "Alpha" };
+      const gamma = { id: "c", label: "Gamma" };
+      async function publish(option: typeof alpha) {
+        const question = {
+          id: "pick",
+          type: "one",
+          prompt: "Choose one.",
+          options: [option, { id: "b", label: "Beta" }],
+        };
+        await writeFile(join(f.source, path), JSON.stringify({ version: 1, questions: [question] }));
+        return (await f.publish()).result.reviewId;
+      }
+      const reviewId = await publish(alpha);
+      const local = await f.reviewer();
+      const created = await local.request(`/reviews/${reviewId}/threads`, {
+        revision: 1,
+        target: { kind: "question", path, questionId: "pick" },
+        body: "",
+        answer: { choices: ["a"] },
+      });
+      const { commentId } = ThreadCreated.parse(await created.json());
+      expect(await publish(gamma)).toBe(reviewId);
+      const edit = await local.app.request(`http://127.0.0.1:3636/api/v1/comments/${commentId}`, {
+        method: "PATCH",
+        headers: local.headers(),
+        body: JSON.stringify({ revision: 2, body: "", answer: { choices: ["c"] } }),
+      });
+      expect(edit.status).toBe(204);
+      // Both choices are now set aside. Only Gamma belongs to the answer's version.
+      expect(await publish(alpha)).toBe(reviewId);
+      const fetcher = globalThis.fetch;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const response = await fetcher(input, init);
+        if (supported || String(input) !== `${f.hub.url}/api/v1/capabilities`) return response;
+        const caps = Capabilities.parse(await response.json());
+        return Response.json({
+          ...caps,
+          features: caps.features.filter((name) => name !== HISTORICAL_ANSWER_CHOICES_FEATURE),
+        });
+      });
+      const attached = await f.command(["attach", f.pairing.url]);
+      expect(attached.code, attached.text).toBe(0);
+      const url = `${f.hub.url}/api/v1/reviews/${reviewId}/revisions/3`;
+      const copied = RevisionView.parse(await (await fetch(url, { headers: await hubReviewerHeaders(f) })).json());
+      expect(copied.threads[0]?.comments[0]?.answer).toEqual({
+        choices: [],
+        dropped: supported ? [alpha, gamma] : [gamma],
+      });
+      const original = await local.db.read((q) =>
+        q
+          .select()
+          .from(comments)
+          .where(and(eq(comments.ownerId, local.ownerId), eq(comments.id, commentId)))
+          .get(),
+      );
+      expect(original?.answer?.dropped).toEqual([alpha, gamma]);
+    },
+  );
 
   test("an older hub copies only the reviewer-tagged item until it supports agent tags", async () => {
     const f = await fixture();

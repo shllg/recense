@@ -37,6 +37,7 @@ const options = [
   { id: "a", label: "Alpha" },
   { id: "b", label: "Beta" },
 ];
+const fullOptions = Array.from({ length: LIMITS.questionOptions }, (_, i) => ({ id: `item-${i}`, label: `Item ${i}` }));
 const questions: Question[] = [
   { id: "confirm", type: "yes-no", prompt: "Keep it?", context: "A **synthetic** detail." },
   { id: "pick", type: "one", prompt: "Choose one.", options },
@@ -268,6 +269,123 @@ test("new revisions carry drafts by ID, preserving notes, removed labels and dro
     ],
   });
 });
+test("a many-choice toggle keeps choices missing from the viewed revision", async () => {
+  const id = await publish();
+  const { commentId } = await ask(id, "many", ["a"]);
+  const gamma = { id: "c", label: "Gamma" };
+  const shown: Question = { id: "many", type: "many", prompt: "Choose again.", options: [required(options[1]), gamma] };
+  await publish([shown]);
+  // Alpha returns on revision 3. The reader on revision 2 still sees only Beta and Gamma.
+  await publish([{ ...shown, options: [required(options[0]), gamma] }]);
+  const edit = (revision: number, choices: string[]) =>
+    f.request(`/comments/${commentId}`, "PATCH", { revision, body: "", answer: { choices } });
+  await error(await edit(2, ["a"]), 400, "invalid_request");
+  expect((await edit(2, ["b"])).status).toBe(204);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({ choices: [], dropped: options });
+  expect((await view(id, 2)).threads[0]?.comments[0]?.answer).toEqual({
+    choices: [options[1]],
+    dropped: [options[0]],
+  });
+  expect((await edit(2, ["b"])).status).toBe(204);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({ choices: [], dropped: options });
+  expect((await edit(1, ["b"])).status).toBe(204);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({ choices: [], dropped: [options[1]] });
+});
+
+test("an older revision shows its own unsent pick until unpressed, leaving storage and sent answers alone", async () => {
+  const id = await publish();
+  await publish([{ id: "many", type: "many", prompt: "Choose again.", options: fullOptions }]);
+  const { commentId } = await ask(id, "many", ["a"]);
+  const read = async (seq: number) => (await view(id, seq)).threads[0]?.comments[0]?.answer;
+  const edit = (choices: string[]) =>
+    f.request(`/comments/${commentId}`, "PATCH", { revision: 1, body: "A note", answer: { choices } });
+  const stored = { choices: [], dropped: [options[0]] };
+  expect(await read(1)).toEqual({ choices: [options[0]] });
+  expect(await read(2)).toEqual(stored);
+  expect((await edit(["a"])).status).toBe(204);
+  expect(await read(1)).toEqual({ choices: [options[0]] });
+  expect(await read(2)).toEqual(stored);
+  expect((await edit([])).status).toBe(204);
+  expect(await read(1)).toEqual({ choices: [] });
+  expect(await read(2)).toEqual({ choices: [] });
+  expect((await edit(["a"])).status).toBe(204);
+  expect((await f.request(`/reviews/${id}/sends`, "POST", { kind: "go", revision: 2 })).status).toBe(201);
+  expect(await read(1)).toEqual(stored);
+  expect(await takeClosed(f, id)).toMatchObject({ comments: [{ answer: stored }] });
+});
+
+test.each([false, true])("an edit clears a set-aside option offered again unless picked (%s)", async (picked) => {
+  const id = await publish();
+  const { commentId } = await ask(id, "pick", ["a"]);
+  const beta = required(options[1]);
+  const renamed = { id: "a", label: "First" };
+  const offered: Question = { id: "pick", type: "one", prompt: "Choose again.", options: [renamed, beta] };
+  await publish([{ ...offered, options: [beta, { id: "c", label: "Gamma" }] }]);
+  await publish([offered]);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({ choices: [], dropped: [options[0]] });
+  const choice = picked ? renamed : beta;
+  const edit = { revision: 3, body: "Updated note", answer: { choices: [choice.id] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({ choices: [choice] });
+  await publish([offered], "next.json");
+  expect((await view(id, 4)).threads[0]?.comments[0]?.answer).toEqual({ choices: [choice] });
+});
+
+test.each(["unchanged", "restored"])(
+  "publishing the %s question recovers only its own picks and keeps an older choice set aside",
+  async (change) => {
+    const id = await publish();
+    const { commentId } = await ask(id, "pick", ["a"]);
+    const gamma = { id: "c", label: "Gamma" };
+    const revised: Question = {
+      id: "pick",
+      type: "one",
+      prompt: "Choose again.",
+      options: [required(options[1]), gamma],
+    };
+    await publish([revised]);
+    const edit = { revision: 2, body: "Changed", answer: { choices: ["c"] } };
+    expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+    const expected = { choices: [gamma], dropped: [options[0]] };
+    expect((await view(id, 2)).threads[0]?.comments[0]?.answer).toEqual(expected);
+    if (change === "restored") {
+      await publish();
+      expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({
+        choices: [],
+        dropped: [options[0], gamma],
+      });
+    }
+    await publish([revised], "next.json");
+    expect((await view(id, change === "restored" ? 4 : 3)).threads[0]?.comments[0]?.answer).toEqual(expected);
+  },
+);
+
+test("an edit trims the earliest historical choices before any pick, including picks carried to a newer revision", async () => {
+  const id = await publish([{ id: "many", type: "many", prompt: "Choose any.", options: fullOptions }]);
+  const { commentId } = await ask(
+    id,
+    "many",
+    fullOptions.map((option) => option.id),
+  );
+  await publish();
+  const edit = { revision: 2, body: "Changed", answer: { choices: ["a"] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  expect((await view(id, 2)).threads[0]?.comments[0]?.answer).toEqual({
+    choices: [options[0]],
+    dropped: fullOptions.slice(1),
+  });
+  await publish([{ id: "many", type: "text", prompt: "What else?" }]);
+  edit.answer.choices.push("b");
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({
+    choices: [],
+    dropped: [...fullOptions.slice(2), ...options],
+  });
+  const all = { revision: 1, body: "", answer: { choices: fullOptions.map(({ id }) => id) } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", all)).status).toBe(204);
+  expect((await view(id, 3)).threads[0]?.comments[0]?.answer).toEqual({ choices: [], dropped: fullOptions });
+});
+
 test("a pub with questions stays a pub and an Ask can be retired and reopened", async () => {
   const id = await publish();
   expect((await f.request(`/reviews/${id}/retire`, "POST", {})).status).toBe(204);
@@ -308,6 +426,7 @@ const copy = (id: string, supported: boolean) =>
       true,
       true,
       supported,
+      true,
     ),
   );
 
@@ -367,6 +486,83 @@ test("attach holds an Ask for an older hub and round-trips its source and answer
     choices: [{ id: "yes", label: "Yes" }],
     fingerprint: expect.any(String),
   });
+});
+
+async function editedAnswerForHub(type: "many" | "one") {
+  const id = await publish();
+  const questionId = type === "many" ? "many" : "pick";
+  const { commentId } = await ask(id, questionId, ["a"]);
+  const gamma = { id: "c", label: "Gamma" };
+  const revised = { id: questionId, type, prompt: "Choose again.", options: [required(options[1]), gamma] };
+  await publish([revised]);
+  const edit = { revision: 2, body: "Changed", answer: { choices: ["c"] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  const { hub, data } = await bundleForHub(id);
+  const expected = { choices: [gamma], dropped: [required(options[0])] };
+  expect(data.comments[0]?.answer).toEqual({ ...expected, fingerprint: await questionFingerprint(revised) });
+  return { hub, data, expected, revised };
+}
+
+test.each(["many", "one"] as const)(
+  "import round-trips an edited %s answer with a new pick and an older set-aside choice",
+  async (type) => {
+    const { hub, data, expected } = await editedAnswerForHub(type);
+    expect((await hub.importRequest("/import", data)).status).toBe(201);
+    const response = await hub.request(`/reviews/${data.review.id}/revisions/2`, "GET");
+    const copied = RevisionView.parse(await response.json());
+    expect(copied.threads[0]?.comments[0]).toMatchObject({ body: "Changed", answer: expected });
+  },
+);
+
+test("import rejects unknown set-aside pairs, repeated ids and invalid picks", async () => {
+  const { hub, data, revised } = await editedAnswerForHub("one");
+  const comment = required(data.comments[0]);
+  const answer = required(comment.answer);
+  for (const change of [
+    { dropped: [{ id: "yes", label: "Yes" }] }, // Offered only by a different question.
+    { dropped: [{ id: "a", label: "Beta" }] },
+    { dropped: [{ id: "missing", label: "Alpha" }] },
+    { dropped: answer.choices },
+    { dropped: [required(revised.options[0])] }, // Restoring Beta would add a second pick alongside Gamma.
+    { choices: [options[0]], dropped: [] }, // An older option cannot be a new pick.
+    { choices: revised.options, dropped: [] },
+  ]) {
+    const comments = [{ ...comment, answer: { ...answer, ...change } }];
+    await error(await hub.importRequest("/import", { ...data, comments }), 400, "invalid_request");
+  }
+});
+
+test("import requires the fingerprint version's label for a set-aside id it offers", async () => {
+  const id = await publish();
+  const { commentId } = await ask(id, "many", ["a"]);
+  const renamed = { id: "a", label: "First" };
+  await publish([{ id: "many", type: "many", prompt: "Choose again.", options: [renamed, required(options[1])] }]);
+  const edit = { revision: 2, body: "", answer: { choices: ["a"] } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  await publish([{ id: "many", type: "text", prompt: "What else?" }]);
+  const { hub, data } = await bundleForHub(id);
+  const comment = required(data.comments[0]);
+  const answer = required(comment.answer);
+  expect(answer.dropped).toEqual([renamed]);
+  const wrong = { ...comment, answer: { ...answer, dropped: [required(options[0])] } };
+  await error(await hub.importRequest("/import", { ...data, comments: [wrong] }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
+});
+
+test("import caps picks and set-aside choices together", async () => {
+  const id = await publish();
+  const { commentId } = await ask(id, "many", ["a"]);
+  await publish([{ id: "many", type: "many", prompt: "Choose again.", options: fullOptions }]);
+  const choices = fullOptions.slice(1).map((option) => option.id);
+  const edit = { revision: 2, body: "", answer: { choices } };
+  expect((await f.request(`/comments/${commentId}`, "PATCH", edit)).status).toBe(204);
+  const { hub, data } = await bundleForHub(id);
+  const comment = required(data.comments[0]);
+  const answer = required(comment.answer);
+  expect(answer.dropped).toEqual([options[0]]);
+  const extra = { ...comment, answer: { ...answer, choices: fullOptions } };
+  await error(await hub.importRequest("/import", { ...data, comments: [extra] }), 400, "invalid_request");
+  expect((await hub.importRequest("/import", data)).status).toBe(201);
 });
 
 test("question rendering and placement allow another SQLite writer during publish", async () => {

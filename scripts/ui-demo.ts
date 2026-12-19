@@ -11,7 +11,9 @@ import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import type { Question, QuestionSet } from "../packages/contract/src/questions.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
+import type { WaitResult } from "../packages/contract/src/wait.ts";
 import { type DemoRound, playRound, startSealedDemo } from "./screenshots/demo.ts";
 import { seedPdfReview } from "./screenshots/pdf-resources.ts";
 import {
@@ -364,30 +366,129 @@ export async function seedIssueReview(
   return reviewId;
 }
 
+function exportQuestionSet(revision: 1 | 2): QuestionSet {
+  const context = [
+    "The sample issue list changes throughout the week. At each handover, the owner copies the open rows into a file so the next reviewer can see what still needs attention.",
+    "A **manual export** would capture the list as it looks at the time of download. The reviewer could keep that copy beside the next one and compare the two.",
+    "Last week a sample issue changed branches between handovers. Its title stayed the same, so the two copies looked identical until someone checked the branch in the list.",
+    "The first export could include the branch alongside the title. Keeping those fields in separate columns would let the reviewer sort by branch without editing the titles.",
+    "A reviewer sometimes needs just the open issues from one branch. Applying the current filters to the download would give them the rows they already chose on screen.",
+    "Taking this issue next would leave time to try one handover with the exported file. The owner could then decide which columns to keep before the next batch of sample issues arrives.",
+  ];
+  const questions: Question[] = [
+    {
+      id: "export-next", type: "yes-no", prompt: "Take the sample export issue next?",
+      context: context.slice(0, revision === 1 ? 2 : context.length).join("\n\n"),
+    },
+    {
+      id: "export-format", type: "one", prompt: "Which format should the export use?",
+      options: [
+        { id: "csv", label: "CSV", recommended: true }, { id: "json", label: "JSON" },
+        { id: "tsv", label: "Tab-separated text" },
+      ],
+    },
+    {
+      id: "export-columns", type: "many", prompt: "Which columns belong in the export?",
+      options: [
+        { id: "title", label: "Title" }, { id: "branch", label: "Branch" },
+        { id: "state", label: "State" }, { id: "updated", label: "Last update" },
+      ],
+    },
+    { id: "export-name", type: "text", prompt: "What should the export file be called?" },
+  ];
+  if (revision === 1)
+    questions.push({ id: "export-nightly", type: "yes-no", prompt: "Run the export every night?" });
+  questions.push({
+    id: "export-limit", type: "one",
+    prompt: revision === 1 ? "How many rows may one export hold?" : "How many rows may one export file hold?",
+    options: [{ id: "small", label: "1,000" }, { id: "large", label: "10,000" }],
+  });
+  if (revision === 2)
+    questions.push({ id: "export-notify", type: "yes-no", prompt: "Tell the owner when an export is ready?" });
+  return { version: 1, intro: "Choose how the sample issue list should export its rows.", questions };
+}
+
+export async function seedAskReview(
+  { sealed, sealedRoot, env, server }: Parameters<DemoRound>[0], reviewer: Reviewer,
+): Promise<string> {
+  const folder = join(sealedRoot, "ask-demo");
+  mkdirSync(folder, { mode: 0o700 });
+  sealed.git(folder, env, "init", "-q");
+  const path = "questions.json";
+  const publish = ["publish", "--questions", path, "--title", "Sample export questions", "--key", "ask-demo", "--json"];
+  writeJson(join(folder, path), exportQuestionSet(1));
+  const { reviewId } = JSON.parse(await server.cli(publish, folder));
+  if (typeof reviewId !== "string" || !reviewId)
+    throw new Error("Publishing the sample export questions did not return a review ID");
+
+  const review = `/api/v1/reviews/${reviewId}`;
+  const answers = [
+    { questionId: "export-nightly", choice: "no", body: "", reply: "Noted; the export stays manual for now." },
+    {
+      questionId: "export-limit", choice: "small", body: "Start small; we can raise it later.",
+      reply: "Set the first limit to 1,000 rows.",
+    },
+  ];
+  for (const { questionId, choice, body } of answers)
+    await reviewer("POST", `${review}/threads`, {
+      revision: 1, target: { kind: "question", path, questionId }, answer: { choices: [choice] }, body,
+    });
+  await reviewer("POST", `${review}/sends`, { revision: 1, kind: "go" });
+  const save = join(sealedRoot, "ask-wait");
+  mkdirSync(save, { mode: 0o700 });
+  const feedback = await server.cli(["wait", reviewId, "--timeout", "60", "--save", save], folder);
+  const delivered: WaitResult = JSON.parse(feedback);
+  if (delivered.kind !== "go") throw new Error("The agent did not receive the sample export answers");
+  for (const { questionId, reply } of answers) {
+    const comment = delivered.comments.find((entry) => entry.answer?.questionId === questionId);
+    if (!comment) throw new Error(`The sample export Send is missing the answer to ${questionId}`);
+    await server.cli(["reply", comment.id, "--status", "explained", "--body", reply], folder);
+  }
+
+  writeJson(join(folder, path), exportQuestionSet(2));
+  await server.cli([...publish, "--review", reviewId], folder);
+  const view = await reviewer("GET", `${review}/revisions/2`) as RevisionView;
+  const expected = ["export-next", "export-format", "export-columns", "export-name", "export-limit", "export-notify"];
+  if (!isDeepStrictEqual(view.questionSet?.questions.map((question) => question.id), expected))
+    throw new Error("Revision 2 of the sample export Ask is missing its six questions in display order");
+  const threadFor = (id: string) =>
+    view.threads.find(({ target }) => target.kind === "question" && target.questionId === id);
+  if (!threadFor("export-limit")?.questionChanged)
+    throw new Error("The export-limit thread is missing its question change");
+  const nightly = threadFor("export-nightly");
+  if (!nightly?.comments.some((comment) => comment.author === "user" && comment.sent && comment.answer) ||
+      !nightly.comments.some((comment) => comment.author === "agent"))
+    throw new Error("The dropped export-nightly question is missing its sent answer or agent reply");
+  return reviewId;
+}
+
 function makeReviewer(result: Awaited<ReturnType<typeof playRound>>): Reviewer {
   return (method, path, body) => api(result.desktop, method, path, body);
 }
 
-type DemoResult = Awaited<ReturnType<DemoRound>> & {
+type UiRoundResult = Awaited<ReturnType<DemoRound>> & {
+  askReviewId?: string;
   recordings?: Awaited<ReturnType<typeof seedRecordings>>;
 };
+type UiRound = (context: Parameters<DemoRound>[0]) => Promise<UiRoundResult>;
 
 export function startRound(
-  agentTags: boolean, pdfs = false, recordings = false,
-  steps = { playRound, makeReviewer, seedAgentTags, seedIssueReview, seedPdfReview, seedRecordings },
-): (context: Parameters<DemoRound>[0]) => Promise<DemoResult> {
+  agentTags: boolean, pdfs = false, asks = false, recordings = false,
+  steps = { playRound, makeReviewer, seedAgentTags, seedIssueReview, seedAskReview, seedPdfReview, seedRecordings },
+): UiRound {
   return async (context) => {
     const result = await steps.playRound(context);
     const reviewer = steps.makeReviewer(result);
     const tags = agentTags ? await steps.seedAgentTags(context, reviewer) : undefined;
     const issueReviewId = await steps.seedIssueReview(context, reviewer);
+    const askReviewId = asks ? await steps.seedAskReview(context, reviewer) : undefined;
     const pdfReviewId = pdfs ? await steps.seedPdfReview(context) : undefined;
     const recordingReviews = recordings ? await steps.seedRecordings(context) : undefined;
-    return { ...result, agentTags: tags, issueReviewId, pdfReviewId, recordings: recordingReviews };
+    return { ...result, agentTags: tags, issueReviewId, askReviewId, pdfReviewId, recordings: recordingReviews };
   };
 }
 
-export async function startDemo(top: string, round?: DemoRound, port = worktreePort(top)) {
+export async function startDemo(top: string, round?: UiRound, port = worktreePort(top)) {
   assertSafePort(port);
   const previousState = existingState(top);
   if (previousState) {
@@ -423,7 +524,7 @@ export async function startDemo(top: string, round?: DemoRound, port = worktreeP
   }, 200).unref();
   process.once("exit", forgetState);
 
-  const demo = await startSealedDemo({
+  const demo: Awaited<ReturnType<typeof startSealedDemo>> & UiRoundResult = await startSealedDemo({
     keep: false, port, out: join(top, ".wt", "ui"),
     entry(root) {
       writeFileSync(join(root, "worktree"), realpathSync(top), { flag: "wx", mode: 0o600 });
@@ -438,7 +539,7 @@ export async function startDemo(top: string, round?: DemoRound, port = worktreeP
     throw error;
   });
   const { root, origin, reviewId } = demo;
-  const { recordings }: DemoResult = demo;
+  const { recordings }: UiRoundResult = demo;
   const state: RunningDemo = { ...starting, phase: "running", root, origin, reviewId, build: 0 };
 
   // The requester holds rebuild/ until it receives its result. Take ownership of the complete
@@ -504,6 +605,7 @@ export async function startDemo(top: string, round?: DemoRound, port = worktreeP
       root, origin, reviewId, stop,
       ...(demo.agentTags && { agentTags: demo.agentTags }),
       ...(demo.issueReviewId && { issueReviewId: demo.issueReviewId }),
+      ...(demo.askReviewId && { askReviewId: demo.askReviewId }),
       ...(demo.pdfReviewId && { pdfReviewId: demo.pdfReviewId }),
       ...(recordings && { recordings }),
     };
@@ -723,18 +825,20 @@ export function demoCommand(args: string[]) {
   const [command, ...flags] = args;
   const options = new Set(flags);
   if (command === "start" && options.size === flags.length &&
-      flags.every((flag) => flag === "--agent-tags" || flag === "--pdfs" || flag === "--recordings"))
+      flags.every((flag) => flag === "--agent-tags" || flag === "--pdfs" || flag === "--asks" || flag === "--recordings"))
     return {
-      command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs"), recordings: options.has("--recordings"),
+      command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs"),
+      asks: options.has("--asks"), recordings: options.has("--recordings"),
     };
   if (args.length === 1 && (command === "rebuild" || command === "pair" || command === "stop"))
-    return { command, agentTags: false, pdfs: false, recordings: false };
-  throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--recordings] | rebuild | pair | stop>");
+    return { command, agentTags: false, pdfs: false, asks: false, recordings: false };
+  throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] | rebuild | pair | stop>");
 }
 
-export function startLines(demo: DemoResult & { origin: string }): string[] {
+export function startLines(demo: UiRoundResult & { origin: string }): string[] {
   const lines = [`origin: ${demo.origin}`, `review: ${demo.origin}/r/${demo.reviewId}`];
   if (demo.issueReviewId) lines.push(`issue cards: ${demo.origin}/r/${demo.issueReviewId}`);
+  if (demo.askReviewId) lines.push(`ask: ${demo.origin}/r/${demo.askReviewId}`);
   if (demo.agentTags) {
     lines.push(`agent tag: ${demo.origin}/r/${demo.agentTags.agentItem}`);
     lines.push(`shared tag: ${demo.origin}/r/${demo.agentTags.sharedItem}`);
@@ -749,9 +853,9 @@ export function startLines(demo: DemoResult & { origin: string }): string[] {
 
 if (import.meta.main) {
   try {
-    const { command, agentTags, pdfs, recordings } = demoCommand(process.argv.slice(2));
+    const { command, agentTags, pdfs, asks, recordings } = demoCommand(process.argv.slice(2));
     if (command === "start") {
-      const demo = await startDemo(checkout, startRound(agentTags, pdfs, recordings));
+      const demo = await startDemo(checkout, startRound(agentTags, pdfs, asks, recordings));
       console.log(startLines(demo).join("\n"));
     } else if (command === "rebuild") console.log(await rebuild(checkout));
     else if (command === "stop") await stop(checkout);

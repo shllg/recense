@@ -12,6 +12,7 @@ import {
   questionSets,
   repos,
   reviews,
+  revisionQuestions,
   revisions,
   sends,
   tags,
@@ -216,6 +217,7 @@ export async function snapshot(
   hubHasResources = false,
   hubHasFlaggedTextSide = false,
   hubHasQuestions = false,
+  hubHasHistoricalChoices = false,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   const gate = await copyGate(
@@ -292,6 +294,29 @@ export async function snapshot(
     .from(comments)
     .where(and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId)))
     .orderBy(sql`${comments}.rowid`);
+  // The fingerprint covers the type and all effective options. Older hubs
+  // check every set-aside choice against this version, including sent answers.
+  const versions =
+    !hubHasHistoricalChoices && commentRows.some((row) => row.answer?.dropped?.length)
+      ? await q
+          .selectDistinct({
+            fingerprint: revisionQuestions.fingerprint,
+            type: revisionQuestions.type,
+            options: revisionQuestions.options,
+          })
+          .from(revisionQuestions)
+          .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.reviewId, reviewId)))
+      : [];
+  const byFingerprint = new Map(versions.map((row) => [row.fingerprint, row]));
+  function copyAnswer(answer: typeof comments.$inferSelect.answer) {
+    if (!answer || hubHasHistoricalChoices || !answer.dropped?.length) return answer ?? undefined;
+    const { choices, fingerprint } = answer;
+    const version = byFingerprint.get(fingerprint);
+    if (!version) throw new CliError("Missing question for stored answer");
+    const offered = answer.dropped.filter(({ id }) => version.options.some((option) => option.id === id));
+    const dropped = version.type === "many" ? offered : offered.slice(0, Math.max(0, 1 - choices.length));
+    return { choices, fingerprint, ...(dropped.length && { dropped }) };
+  }
   const sendRows = await q
     .select()
     .from(sends)
@@ -354,7 +379,7 @@ export async function snapshot(
     ...(imageRows.length ? { diffImages: imageRows } : {}),
     writeups: writeupRows,
     threads: threadRows.map(dates),
-    comments: commentRows.map((row) => ({ ...dates(row), answer: row.answer ?? undefined })),
+    comments: commentRows.map((row) => ({ ...dates(row), answer: copyAnswer(row.answer) })),
     sends: sendRows.map((s) => ({
       ...s,
       createdAt: iso(s.createdAt),

@@ -6,6 +6,7 @@ import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync,
   writeFileSync, writeSync,
 } from "node:fs";
+import { type IncomingMessage, request } from "node:http";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,58 +17,70 @@ import { pdfInfo } from "../apps/recense/src/server/publish/pdf-info.ts";
 import type { RevisionView } from "../packages/contract/src/views.ts";
 import type { DemoRound, playRound } from "./screenshots/demo.ts";
 import { writePdfReview } from "./screenshots/pdf-resources.ts";
-import { childEnvironment } from "./screenshots/safety.ts";
+import { childEnvironment, sealedOrigin } from "./screenshots/safety.ts";
 import {
-  buildWeb, demoCommand, processStarted, procStartTicks, rebuild, startDemo, startLines, startRound, stop,
+  buildWeb, demoCommand, processStarted, procStartTicks, rebuild, seedAskReview, startDemo, startLines, startRound, stop,
 } from "./ui-demo.ts";
 
 const recense = join(import.meta.dirname, "..", "apps", "recense");
 const { build } = createRequire(join(recense, "package.json"))("esbuild");
 
-test("only start accepts the agent tag, PDF and recording seeds, separately or together", () => {
-  const defaults = { command: "start", agentTags: false, pdfs: false, recordings: false };
+test("only start accepts the agent tag, PDF, Ask and recording seeds, separately or together", () => {
   for (const command of ["start", "rebuild", "pair", "stop"])
-    assert.deepEqual(demoCommand([command]), { ...defaults, command });
-  assert.deepEqual(demoCommand(["start", "--agent-tags"]), { ...defaults, agentTags: true });
-  assert.deepEqual(demoCommand(["start", "--pdfs"]), { ...defaults, pdfs: true });
-  assert.deepEqual(demoCommand(["start", "--recordings"]), { ...defaults, recordings: true });
-  for (const flags of [["--pdfs", "--agent-tags"], ["--agent-tags", "--pdfs"]])
-    assert.deepEqual(demoCommand(["start", ...flags]), { ...defaults, agentTags: true, pdfs: true });
-  assert.deepEqual(demoCommand(["start", "--recordings", "--pdfs"]), { ...defaults, pdfs: true, recordings: true });
-  assert.deepEqual(demoCommand(["start", "--agent-tags", "--recordings"]), { ...defaults, agentTags: true, recordings: true });
-  for (const flags of [["--pdfs", "--recordings", "--agent-tags"], ["--agent-tags", "--pdfs", "--recordings"]])
-    assert.deepEqual(demoCommand(["start", ...flags]), { command: "start", agentTags: true, pdfs: true, recordings: true });
+    assert.deepEqual(demoCommand([command]), { command, agentTags: false, pdfs: false, asks: false, recordings: false });
+  for (const flags of [
+    ["--agent-tags"], ["--pdfs"], ["--asks"], ["--recordings"],
+    ["--pdfs", "--agent-tags"], ["--agent-tags", "--pdfs"], ["--asks", "--agent-tags"],
+    ["--pdfs", "--asks"], ["--recordings", "--pdfs"], ["--agent-tags", "--recordings"], ["--recordings", "--asks"],
+    ["--asks", "--agent-tags", "--pdfs"], ["--pdfs", "--recordings", "--agent-tags"],
+    ["--agent-tags", "--pdfs", "--recordings"], ["--agent-tags", "--recordings", "--asks"],
+    ["--recordings", "--asks", "--pdfs"], ["--agent-tags", "--pdfs", "--asks", "--recordings"],
+    ["--recordings", "--asks", "--pdfs", "--agent-tags"],
+  ])
+    assert.deepEqual(demoCommand(["start", ...flags]), {
+      command: "start", agentTags: flags.includes("--agent-tags"), pdfs: flags.includes("--pdfs"),
+      asks: flags.includes("--asks"), recordings: flags.includes("--recordings"),
+    });
   for (const args of [
     [], ["other"], ["start", "--agent-tags", "--agent-tags"], ["start", "--other"],
     ["rebuild", "--agent-tags"], ["pair", "x"], ["stop", "--agent-tags"],
     ["start", "--pdfs", "--pdfs"], ["start", "--pdfs", "--other"], ["rebuild", "--pdfs"], ["pair", "--pdfs"], ["stop", "--pdfs"],
+    ["start", "--asks", "--asks"], ["start", "--asks", "--other"], ["rebuild", "--asks"], ["pair", "--asks"], ["stop", "--asks"],
     ["start", "--recordings", "--recordings"], ["start", "--recordings", "--other"],
     ["rebuild", "--recordings"], ["pair", "--recordings"], ["stop", "--recordings"],
   ]) {
     assert.throws(() => demoCommand(args), {
-      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--recordings] | rebuild | pair | stop>",
+      message: "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] | rebuild | pair | stop>",
     });
   }
 });
 
-for (const [agentTags, pdfs, recordings, expectedCalls] of [
-  [false, false, false, ["base", "reviewer", "issues"]],
-  [true, false, false, ["base", "reviewer", "tags", "issues"]],
-  [false, true, false, ["base", "reviewer", "issues", "pdfs"]],
-  [true, true, false, ["base", "reviewer", "tags", "issues", "pdfs"]],
-  [false, false, true, ["base", "reviewer", "issues", "recordings"]],
-  [true, false, true, ["base", "reviewer", "tags", "issues", "recordings"]],
-  [false, true, true, ["base", "reviewer", "issues", "pdfs", "recordings"]],
-  [true, true, true, ["base", "reviewer", "tags", "issues", "pdfs", "recordings"]],
+for (const [agentTags, pdfs, asks, recordings, expectedCalls] of [
+  [false, false, false, false, ["base", "reviewer", "issues"]],
+  [true, false, false, false, ["base", "reviewer", "tags", "issues"]],
+  [false, true, false, false, ["base", "reviewer", "issues", "pdfs"]],
+  [true, true, false, false, ["base", "reviewer", "tags", "issues", "pdfs"]],
+  [false, false, true, false, ["base", "reviewer", "issues", "asks"]],
+  [true, false, true, false, ["base", "reviewer", "tags", "issues", "asks"]],
+  [false, true, true, false, ["base", "reviewer", "issues", "asks", "pdfs"]],
+  [true, true, true, false, ["base", "reviewer", "tags", "issues", "asks", "pdfs"]],
+  [false, false, false, true, ["base", "reviewer", "issues", "recordings"]],
+  [true, false, false, true, ["base", "reviewer", "tags", "issues", "recordings"]],
+  [false, true, false, true, ["base", "reviewer", "issues", "pdfs", "recordings"]],
+  [true, true, false, true, ["base", "reviewer", "tags", "issues", "pdfs", "recordings"]],
+  [false, false, true, true, ["base", "reviewer", "issues", "asks", "recordings"]],
+  [true, false, true, true, ["base", "reviewer", "tags", "issues", "asks", "recordings"]],
+  [false, true, true, true, ["base", "reviewer", "issues", "asks", "pdfs", "recordings"]],
+  [true, true, true, true, ["base", "reviewer", "tags", "issues", "asks", "pdfs", "recordings"]],
 ] as const) {
-  test(`start seeds issue cards with agentTags=${agentTags}, pdfs=${pdfs} and recordings=${recordings}`, async () => {
+  test(`start seed order with agentTags=${agentTags}, pdfs=${pdfs}, asks=${asks}, recordings=${recordings}`, async () => {
     const calls: string[] = [];
     const context = {} as Parameters<DemoRound>[0];
     const base = { reviewId: "base-review" } as Awaited<ReturnType<typeof playRound>>;
     const reviewer = async () => ({});
     const tags = { agentItem: "agent-item", sharedItem: "shared-item" };
     const recordingReviews = { writeupReviewId: "recording-writeup", docReviewId: "recording-doc" };
-    const round = startRound(agentTags, pdfs, recordings, {
+    const round = startRound(agentTags, pdfs, asks, recordings, {
       async playRound(received) {
         calls.push("base");
         assert.equal(received, context);
@@ -90,6 +103,12 @@ for (const [agentTags, pdfs, recordings, expectedCalls] of [
         assert.equal(review, reviewer);
         return "issue-review";
       },
+      async seedAskReview(received, review) {
+        calls.push("asks");
+        assert.equal(received, context);
+        assert.equal(review, reviewer);
+        return "ask-review";
+      },
       async seedPdfReview(received) {
         calls.push("pdfs");
         assert.equal(received, context);
@@ -105,13 +124,14 @@ for (const [agentTags, pdfs, recordings, expectedCalls] of [
     assert.deepEqual(calls, expectedCalls);
     assert.equal(result.reviewId, base.reviewId);
     assert.equal(result.issueReviewId, "issue-review");
+    assert.equal(result.askReviewId, asks ? "ask-review" : undefined);
     assert.equal(result.agentTags, agentTags ? tags : undefined);
     assert.equal(result.pdfReviewId, pdfs ? "pdf-review" : undefined);
     assert.equal(result.recordings, recordings ? recordingReviews : undefined);
   });
 }
 
-test("start prints the issue cards link after the review and before the optional links", () => {
+test("start prints the Ask link after issue cards and before the optional tag, PDF and recording links", () => {
   const demo = { origin: "http://127.0.0.1:40000", reviewId: "base", issueReviewId: "issues" };
   const lines = [
     "origin: http://127.0.0.1:40000",
@@ -120,10 +140,11 @@ test("start prints the issue cards link after the review and before the optional
   ];
   assert.deepEqual(startLines(demo), lines);
   assert.deepEqual(startLines({
-    ...demo, agentTags: { agentItem: "agent", sharedItem: "shared" }, pdfReviewId: "pdf",
+    ...demo, askReviewId: "ask", agentTags: { agentItem: "agent", sharedItem: "shared" }, pdfReviewId: "pdf",
     recordings: { writeupReviewId: "gallery", docReviewId: "clip" },
   }), [
     ...lines,
+    "ask: http://127.0.0.1:40000/r/ask",
     "agent tag: http://127.0.0.1:40000/r/agent",
     "shared tag: http://127.0.0.1:40000/r/shared",
     "pdf review: http://127.0.0.1:40000/r/pdf",
@@ -519,6 +540,81 @@ test("the sealed demo seeds issue cards in the release checklist", { timeout: 60
     assert(issueView.threads.some((thread) => thread.comments.some((comment) =>
       comment.author === "user" && comment.body === "Does #41 need to land before this release?")));
   });
+});
+
+async function askTestReviewer({ sealed, entry, sealedRoot, env, server }: Parameters<DemoRound>[0]) {
+  const { port, origin } = server;
+  assert.equal(origin, sealedOrigin(port));
+  const link = await sealed.pairingLink(entry, sealedRoot, env, origin);
+  async function send(method: string, path: string, body?: unknown, cookie?: string) {
+    assert(path.startsWith("/api/v1/"));
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const req = request({
+        host: "127.0.0.1", port, path, method, agent: false, signal: AbortSignal.timeout(10_000),
+      }, resolve);
+      req.once("error", reject);
+      req.setHeader("Origin", origin);
+      req.setHeader("Content-Type", "application/json");
+      if (cookie) req.setHeader("Cookie", cookie);
+      req.end(JSON.stringify(body));
+    });
+    const chunks: Buffer[] = [];
+    for await (const chunk of response) chunks.push(chunk);
+    assert(response.statusCode && response.statusCode >= 200 && response.statusCode < 300,
+      `Sealed reviewer ${method} ${path} returned ${response.statusCode}`);
+    const data = response.statusCode === 204 ? {} : JSON.parse(Buffer.concat(chunks).toString());
+    return { data, cookies: response.headers["set-cookie"] };
+  }
+  const session = await send("POST", "/api/v1/session", { secret: new URL(link).hash.slice(1) });
+  const cookie = session.cookies?.find((line) => line.startsWith("recense_session="))?.split(";")[0];
+  assert(cookie, "Expected a sealed reviewer session");
+  return async (method: string, path: string, body?: unknown) => (await send(method, path, body, cookie)).data;
+}
+
+test("the sealed demo keeps answered threads for changed and dropped Ask questions", { timeout: 60_000 }, async (t) => {
+  const top = mkdtempSync(join(realpathSync(tmpdir()), "recense-demo-test-"));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  mkdirSync(join(top, ".wt"));
+  await buildDemo(top);
+  const listener = await listen();
+  await listener.close();
+  const demo = await startDemo(top, async (context) => {
+    const reviewer = await askTestReviewer(context);
+    const askReviewId = await seedAskReview(context, reviewer);
+    const review = `/api/v1/reviews/${askReviewId}`;
+    assert.equal((await reviewer("GET", review)).kind, "ask");
+    const first = await reviewer("GET", `${review}/revisions/1`) as RevisionView;
+    const second = await reviewer("GET", `${review}/revisions/2`) as RevisionView;
+    const common = ["export-next", "export-format", "export-columns", "export-name"];
+    assert.deepEqual(first.questionSet?.questions.map(({ id }) => id), [...common, "export-nightly", "export-limit"]);
+    assert.deepEqual(second.questionSet?.questions.map(({ id }) => id), [...common, "export-limit", "export-notify"]);
+    assert.equal(first.questionSet?.questions[0]?.context?.length, 2);
+    assert.equal(second.questionSet?.questions[0]?.context?.length, 6);
+    for (const [id, choice, note, reply] of [
+      ["export-nightly", "no", "", "Noted; the export stays manual for now."],
+      ["export-limit", "small", "Start small; we can raise it later.", "Set the first limit to 1,000 rows."],
+    ] as const) {
+      const thread = second.threads.find(({ target }) => target.kind === "question" && target.questionId === id);
+      assert(thread, `Missing ${id} thread`);
+      assert.equal(thread.createdOn, 1);
+      if (id === "export-limit") assert.equal(thread.questionChanged, true);
+      const [answer, agent] = thread.comments;
+      assert.equal(answer?.author, "user");
+      assert.equal(answer.sent, true);
+      assert.equal(answer.sentOn, 1);
+      assert.deepEqual(answer.answer?.choices.map(({ id }) => id), [choice]);
+      assert.equal(answer.body, note);
+      assert.equal(agent?.author, "agent");
+      assert.equal(agent.outcome, "explained");
+      assert.equal(agent.body, reply);
+    }
+    return { reviewId: askReviewId, askReviewId };
+  }, listener.port);
+  try {
+    assert.equal(demo.askReviewId, demo.reviewId);
+  } finally {
+    await demo.stop();
+  }
 });
 
 test("the demo refuses unsafe ports, rebuilds and stops", { timeout: 120_000 }, async (t) => {

@@ -1,8 +1,8 @@
 import { type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { SWIPE_CLICK_WINDOW_MS, SWIPE_SLOP_PX } from "./swipe-thresholds.ts";
 
+export { SWIPE_CLICK_WINDOW_MS, SWIPE_SLOP_PX };
 export const SWIPE_REVEAL_PX = 56;
-export const SWIPE_SLOP_PX = 10;
-export const SWIPE_CLICK_WINDOW_MS = 600;
 
 interface Gesture {
   pointerId: number;

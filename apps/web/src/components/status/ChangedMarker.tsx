@@ -5,10 +5,12 @@ import { cn } from "../ui/utils.ts";
 
 export function ChangedMarker({
   revision,
+  label,
   className,
   level = "full",
 }: {
   revision: number;
+  label?: string;
   className?: string;
   level?: ChangeLevel;
 }) {
@@ -23,8 +25,8 @@ export function ChangedMarker({
       )}
     >
       <Icon icon={History} size={11} />
-      {level === "full" && <span aria-hidden="true">Changed in rev {revision}</span>}
-      <span className="sr-only">Changed in revision {revision}</span>
+      {level === "full" && <span aria-hidden="true">{label ?? `Changed in rev ${revision}`}</span>}
+      <span className="sr-only">{label ?? `Changed in revision ${revision}`}</span>
     </span>
   );
 }

@@ -1,34 +1,13 @@
-import { DEFAULT_MODE, type GoMode, LIMITS } from "@recense/contract";
+import { type GoMode, LIMITS } from "@recense/contract";
 import { Check, Pencil, Send, X } from "lucide-react";
-import {
-  type RefObject,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
+import { mutationMessage } from "../../api/mutations.ts";
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
 import { plural } from "../../lib/count.ts";
-import {
-  beginReviewSend,
-  clearDraft,
-  clearDraftIfUnchanged,
-  finishReviewSend,
-  instructionKey,
-  isReviewDraftSaving,
-  isReviewSending,
-  listDrafts,
-  loadDraft,
-  saveDraft,
-  subscribeDrafts,
-} from "../../lib/drafts.ts";
-import { openHandoffNotice, type SendBaseline } from "../../lib/handoff-notices.ts";
-import { useReadOnlyReview } from "../../lib/read-only-review.ts";
+import { clearDraft, saveDraft } from "../../lib/drafts.ts";
+import { feedbackCount } from "../../lib/questions.ts";
+import { useReviewSend } from "../../lib/use-review-send.ts";
 import { useShortcut, useShortcutHints } from "../../lib/use-shortcut.tsx";
 import { Button } from "../ui/Button.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
@@ -57,6 +36,7 @@ export function SendBar({
   newestRevision,
   revisionError = false,
   unsentCount,
+  unsentAnswers = 0,
   approved = false,
   lifecycle,
   agent,
@@ -72,6 +52,7 @@ export function SendBar({
   newestRevision: number;
   revisionError?: boolean;
   unsentCount: number;
+  unsentAnswers?: number;
   approved?: boolean;
   /** Snooze, retire and delete. Without it the bar has no actions menu. */
   lifecycle?: ReviewLifecycle;
@@ -84,13 +65,36 @@ export function SendBar({
   noticeContainer?: HTMLElement | null;
   onShowDrafts?: () => void;
 }) {
-  const readOnly = useReadOnlyReview();
-  const [mode, setMode] = useState<GoMode>(DEFAULT_MODE);
-  const storageKey = instructionKey(reviewId);
-  const instruction = useSyncExternalStore(subscribeDrafts, () => (readOnly ? "" : loadDraft(storageKey)));
-  const unsavedCount = useSyncExternalStore(subscribeDrafts, () => (readOnly ? 0 : listDrafts(reviewId).length));
-  const commentSaving = useSyncExternalStore(subscribeDrafts, () => isReviewDraftSaving(reviewId));
-  const reviewSending = useSyncExternalStore(subscribeDrafts, () => isReviewSending(reviewId));
+  const retired = lifecycle?.state === "settled";
+  const send = useReviewSend({
+    reviewId,
+    revision,
+    newestRevision,
+    unsentCount,
+    approved,
+    retired,
+    agent,
+    revisionError,
+  });
+  const {
+    mutation,
+    mode,
+    setMode,
+    submitting,
+    sending,
+    readOnly,
+    storageKey,
+    instruction,
+    unsavedCount,
+    commentSaving,
+    unavailable,
+    olderReason,
+    disabled,
+    unsavedReason,
+    retiredReason,
+    sendReason,
+    retryFeedback,
+  } = send;
   const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵";
   // The Sent dialog takes focus after the phone sheet releases it, including its exit animation.
   const [sheetState, setSheetState] = useState<"open" | "closing" | "closed">("closed");
@@ -103,13 +107,10 @@ export function SendBar({
       mounted.current = false;
     };
   }, []);
-  const submitting = useRef(false);
   const approveTrigger = useRef<HTMLButtonElement>(null);
   const [confirmApprove, setConfirmApprove] = useState(false);
-  const agentNow = useRef(agent);
   const phoneNow = useRef(phone);
   useLayoutEffect(() => {
-    agentNow.current = agent;
     phoneNow.current = phone;
   });
   const sendTrigger = useRef<HTMLButtonElement>(null);
@@ -135,14 +136,12 @@ export function SendBar({
       focusDesktop.current = surface.contains(document.activeElement);
     };
   }, []);
-  const mutation = useReviewMutation(reviewId);
   const {
     state: { offer },
   } = useCommentOffers();
-  const empty = unsentCount === 0 && instruction.length === 0 && unsavedCount === 0 && !commentSaving;
+  const empty = unsentCount === 0 && instruction.length === 0 && unsavedCount === 0 && !commentSaving && !retryFeedback;
   const showBar = !slot || !empty || opened || !!mutation.error;
   const canClose = !!slot && empty && (opened || !!mutation.error);
-  const sending = mutation.isPending || reviewSending;
   useEffect(() => {
     if (phone) {
       focusDesktop.current = false;
@@ -162,7 +161,6 @@ export function SendBar({
   const sendCountId = useId();
   const revisionStatus = useId();
   const olderReasonId = useId();
-  const retired = lifecycle?.state === "settled";
   const showNote = showsHandOver({ approved, retired, releasedAt: agent?.releasedAt ?? null });
   const canResume = !phone && showNote && !!agent && !agent.agentWaiting;
   // A menu item runs its handler after the menu closes, and the bar can stop offering
@@ -170,14 +168,6 @@ export function SendBar({
   useEffect(() => {
     if (resume && !canResume) setResume(null);
   }, [resume, canResume]);
-  const unavailable =
-    revision === undefined ? (revisionError ? "Could not load this revision." : "Loading revision…") : undefined;
-  const olderReason =
-    revision !== undefined && revision < newestRevision
-      ? `Revision ${newestRevision} is newer. Switch to it to send or approve.`
-      : undefined;
-  const disabled =
-    readOnly || sending || commentSaving || unsavedCount > 0 || revision === undefined || !!olderReason || retired;
   const approveDisabled = disabled || unsentCount > 0 || approved;
   const instructionsDisabled = readOnly || sending;
   const focusOnOpen = useRef(false);
@@ -235,23 +225,9 @@ export function SendBar({
   }, [actionsTrigger]);
   // After approval, return to the status or header Send. The cached approval may arrive after the dialog closes.
   const [approvedHere, setApprovedHere] = useState(false);
-  const unsavedReason = unsavedCount
-    ? unsavedCount === 1
-      ? "1 unsaved comment: save or discard it first."
-      : `${unsavedCount} unsaved comments: save or discard them first.`
-    : undefined;
-  const retiredReason = retired ? "This review is retired. Reopen it to send or approve." : undefined;
-  const showBarReason = phone ? !!(unsavedReason || retiredReason) : !!unsavedReason && !retiredReason && !offer;
-  const sendReason =
-    (readOnly ? "This is a sample. Nothing is sent." : undefined) ??
-    retiredReason ??
-    unsavedReason ??
-    (instruction.length > LIMITS.instructionChars
-      ? `Shorten the instructions to ${LIMITS.instructionChars} characters.`
-      : unsentCount === 0 && !instruction.trim()
-        ? "Write a comment or an instruction first."
-        : undefined);
-  const commentCount = `${unsentCount} ${plural(unsentCount, "comment")}`;
+  const showBarReason =
+    !!retryFeedback || (phone ? !!(unsavedReason || retiredReason) : !!unsavedReason && !retiredReason && !offer);
+  const commentCount = feedbackCount(unsentCount, unsentAnswers);
   const changeInstruction = (value: string) => {
     if (readOnly) return;
     if (slot) setOpened(true);
@@ -263,38 +239,11 @@ export function SendBar({
     if (!submitting.current) mutation.reset();
     setMode(value);
   };
-  const submit = async (kind: "go" | "approve") => {
-    if (
-      submitting.current ||
-      disabled ||
-      listDrafts(reviewId).length > 0 ||
-      isReviewDraftSaving(reviewId) ||
-      isReviewSending(reviewId) ||
-      (kind === "go" ? !!sendReason : unsentCount > 0 || approved)
-    )
-      return;
-    if (!beginReviewSend(reviewId)) return;
-    submitting.current = true;
-    // Read at click time, before the request: the mutation's own refetch may change these while it
-    // runs, and "picked up" must compare against what the reader saw when they pressed Send.
-    const atSend: SendBaseline = {
-      waited: agentNow.current?.agentWaiting ?? false,
-      pickedUpAt: agentNow.current?.pickedUpAt ?? null,
-      newestRevision: agentNow.current?.newestRevision ?? 0,
-    };
-    try {
-      await mutation.mutateAsync({
-        path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/sends`,
-        body: kind === "approve" ? { revision, kind } : { revision, kind, mode, instruction },
-        // The server's answer finishes a Send; the refetch lands after and may be slow.
-        refresh: "background",
-        accepted: { kind: kind === "approve" ? "approve" : "send", revision },
-      });
-      if (kind === "go") {
-        clearDraftIfUnchanged(storageKey, instruction);
-        openHandoffNotice(reviewId, atSend);
-      }
-      if (!mounted.current) return;
+  const submit = (kind: "go" | "approve") =>
+    send.submit(kind, (accepted) => {
+      // Arm focus before the Send store notifies the newly enabled desktop form.
+      if (kind === "go" && !phoneNow.current) focusDesktop.current = true;
+      if (!accepted || !mounted.current) return;
       if (kind === "go") {
         setOpened(false);
         setSheetState((state) => (state === "open" ? "closing" : state));
@@ -303,14 +252,7 @@ export function SendBar({
         setConfirmApprove(false);
         toast.show({ tone: "success", title: `Approved revision ${revision}` });
       }
-    } catch {
-      // The mutation retains the error for the inline alert.
-    } finally {
-      if (kind === "go" && !phoneNow.current) focusDesktop.current = true;
-      submitting.current = false;
-      finishReviewSend(reviewId);
-    }
-  };
+    });
   const feedback = mutation.error && (
     <p role="alert" className="m-0 text-13 text-danger-fg">
       {mutationMessage(mutation.error)}
@@ -320,6 +262,11 @@ export function SendBar({
     <span id={sendReasonId} className="text-fg-3 [font:var(--type-meta)]">
       {sendReason}
     </span>
+  );
+  const retry = retryFeedback && (
+    <Button variant="ghost" size={phone ? "lg" : "sm"} aria-describedby={sendReasonId} onClick={retryFeedback}>
+      Retry
+    </Button>
   );
   const olderMessage = olderReason && <span id={olderReasonId}>{olderReason}</span>;
   const describedBy =
@@ -385,23 +332,30 @@ export function SendBar({
       tabIndex={-1}
       className={cn("flex min-w-0 flex-col gap-0.5 outline-none", phone && "flex-1 overflow-hidden")}
     >
-      <span className="flex items-center gap-1.5 whitespace-nowrap text-13 font-semibold leading-[1.2] text-fg-1">
-        {unsentCount > 0 && (
+      <span
+        className={cn(
+          "flex items-center gap-1.5 text-13 font-semibold leading-[1.2] text-fg-1",
+          !(phone && unsentAnswers) && "whitespace-nowrap",
+        )}
+      >
+        {unsentCount > 0 && !(phone && unsentAnswers) && (
           <span
-            aria-hidden={phone ? undefined : true}
+            aria-hidden={phone && !unsentAnswers ? undefined : true}
             className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-[5px] text-[10.5px] font-semibold tabular-nums text-accent-fg"
           >
             {unsentCount}
           </span>
         )}
-        {unsentCount > 0 && " "}
-        {phone
-          ? unsentCount > 0
-            ? "to send"
-            : "Nothing to send"
-          : unsentCount > 0
-            ? `${unsentCount} unsent ${plural(unsentCount, "comment")}`
-            : "No unsent comments"}
+        {unsentCount > 0 && !(phone && unsentAnswers) && " "}
+        {unsentAnswers > 0
+          ? feedbackCount(unsentCount, unsentAnswers, true)
+          : phone
+            ? unsentCount > 0
+              ? "to send"
+              : "Nothing to send"
+            : unsentCount > 0
+              ? `${unsentCount} unsent ${plural(unsentCount, "comment")}`
+              : "No unsent comments"}
       </span>
       {phone ? (
         <span className="text-fg-3 [font:var(--type-meta)]">{revision !== undefined && `Revision ${revision}`}</span>
@@ -424,7 +378,7 @@ export function SendBar({
     </div>
   );
   const opensInstructions = !!slot && (!showBar || !!sendReason);
-  const showInstructionsTooltip = opensInstructions && !disabled;
+  const showInstructionsTooltip = opensInstructions && !disabled && !retryFeedback;
   const barVisible = showBar && !offer;
   // The field carries the key while visible. A comment offer can hide an open bar.
   const sendHint = showInstructionsTooltip && !barVisible && !instructionsDisabled ? hint("review.instructions") : {};
@@ -456,13 +410,13 @@ export function SendBar({
             }
             variant="send"
             icon={Send}
-            disabled={disabled || (!slot && !!sendReason)}
+            disabled={disabled || !!retryFeedback || (!slot && !!sendReason)}
             loading={sending}
             aria-describedby={[describedBy, unsentCount > 0 && sendCountId].filter(Boolean).join(" ") || undefined}
             aria-keyshortcuts={sendHint["aria-keyshortcuts"]}
             title={showInstructionsTooltip ? undefined : sendDescription}
           >
-            Send
+            {unsentAnswers ? `Send ${commentCount}` : "Send"}
           </Button>
         </Tooltip>
       </div>
@@ -504,12 +458,12 @@ export function SendBar({
                   variant="send"
                   size="lg"
                   icon={Send}
-                  disabled={disabled}
+                  disabled={disabled || !!retryFeedback}
                   loading={sending}
                   aria-describedby={
                     [
                       unavailable && revisionStatus,
-                      (unsavedReason || retiredReason) && sendReasonId,
+                      (retryFeedback || unsavedReason || retiredReason) && sendReasonId,
                       olderReason && olderReasonId,
                     ]
                       .filter(Boolean)
@@ -522,6 +476,7 @@ export function SendBar({
               footer={
                 <div className="flex w-full flex-col gap-2">
                   {(!showBarReason || sheetOpen) && reason}
+                  {retry}
                   {olderReason && <p className="m-0 text-fg-3 [font:var(--type-meta)]">{olderMessage}</p>}
                   {unavailable && (
                     <p
@@ -659,7 +614,8 @@ export function SendBar({
             {showBarReason && (
               <p className="m-0 flex flex-wrap items-center gap-x-2 text-fg-3 [font:var(--type-meta)]">
                 {reason}
-                {unsavedReason && !retiredReason && onShowDrafts && (
+                {retry}
+                {!retryFeedback && unsavedReason && !retiredReason && onShowDrafts && (
                   <button
                     type="button"
                     className={cn(

@@ -456,16 +456,44 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .where(and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId)))
     .orderBy(sql`${comments}.rowid`)
     .all();
+  const set = await q
+    .select()
+    .from(questionSets)
+    .where(and(eq(questionSets.ownerId, ownerId), eq(questionSets.revisionId, revisionId)))
+    .get();
+  let questionSet: QuestionSetView | undefined;
+  const viewedByThread = new Map<string, Pick<typeof revisionQuestions.$inferSelect, "fingerprint" | "options">>();
+  if (set?.renderedBlob) {
+    questionSet = QuestionSetView.parse(await readJson(set.renderedBlob));
+    const states = await q
+      .select({
+        id: revisionQuestions.questionId,
+        open: isQuestionOpen,
+        fingerprint: revisionQuestions.fingerprint,
+        options: revisionQuestions.options,
+      })
+      .from(revisionQuestions)
+      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, revisionId)));
+    const byId = new Map(states.map((row) => [row.id, row]));
+    for (const question of questionSet.questions) question.open = !!byId.get(question.id)?.open;
+    for (const { thread } of threadRows) {
+      const viewed = thread.questionId && byId.get(thread.questionId);
+      if (viewed) viewedByThread.set(thread.id, viewed);
+    }
+  }
   const latestAnswers = new Map<string, string>();
   const byThread = new Map<string, ThreadView["comments"]>();
   for (const { comment, sentOn } of commentRows) {
     const list = byThread.get(comment.threadId) ?? [];
     if (comment.answer) latestAnswers.set(comment.threadId, comment.answer.fingerprint);
+    const viewed =
+      comment.author === "user" && comment.sendId === null ? viewedByThread.get(comment.threadId) : undefined;
     list.push({
-      ...(comment.answer && { answer: publicAnswer(comment.answer) }),
+      ...(comment.answer && { answer: publicAnswer(comment.answer, viewed) }),
       id: comment.id,
       author: comment.author,
       body: comment.body,
+      updatedAt: new Date(comment.updatedAt).toISOString(),
       sent: comment.sendId !== null,
       sentOn: comment.author === "user" ? sentOn : null,
       ...(comment.outcome === null ? {} : { outcome: comment.outcome }),
@@ -484,21 +512,6 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
   everyComment.forEach((comment, index) => {
     comment.html = htmls[index] ?? null;
   });
-  const set = await q
-    .select()
-    .from(questionSets)
-    .where(and(eq(questionSets.ownerId, ownerId), eq(questionSets.revisionId, revisionId)))
-    .get();
-  let questionSet: QuestionSetView | undefined;
-  if (set?.renderedBlob) {
-    questionSet = QuestionSetView.parse(await readJson(set.renderedBlob));
-    const states = await q
-      .select({ id: revisionQuestions.questionId, open: isQuestionOpen })
-      .from(revisionQuestions)
-      .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, revisionId)));
-    const open = new Set(states.filter((row) => row.open).map((row) => row.id));
-    for (const question of questionSet.questions) question.open = open.has(question.id);
-  }
   const fingerprints = new Map<string, string>();
   if (latestAnswers.size) {
     const newest = await newestRevision(ownerId, q, reviewId);

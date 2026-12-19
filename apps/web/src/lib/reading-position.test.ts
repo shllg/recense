@@ -85,6 +85,43 @@ test.each(["not json", "[]", "null", '"x"', '{"k":{"id":"","fraction":9,"at":"no
   },
 );
 
+test.each(["question:plant-1", "questions:summary:12"])("only the Questions key stores and restores %s", (id) => {
+  const key = readingPositionKey("r", "questions");
+  const anchor = { id, fraction: 0 };
+  saveReadingPosition(key, anchor);
+  expect(loadReadingPosition(key)).toEqual(anchor);
+  for (const other of [
+    readingPositionKey("r", "comments"),
+    readingPositionKey("r", "docs", "questions", 1),
+    readingPositionKey("r", "questions", "extra"),
+    "questions",
+  ]) {
+    localStorage.clear();
+    saveReadingPosition(other, anchor);
+    expect(localStorage.getItem(readingKey)).toBeNull();
+    localStorage.setItem(readingKey, JSON.stringify({ [other]: { ...anchor, at: 1 } }));
+    expect(loadReadingPosition(other)).toBeUndefined();
+  }
+});
+
+test.each([
+  "block-a",
+  "thread-t",
+  "question:Bad",
+  "question:-id",
+  `question:${"a".repeat(65)}`,
+  "questions:summary",
+  "questions:summary:0",
+  "questions:summary:1.5",
+  "questions:summary:9007199254740992",
+])("the Questions key rejects %s on save and restore", (id) => {
+  const key = readingPositionKey("r", "questions");
+  saveReadingPosition(key, { id, fraction: 0 });
+  expect(localStorage.getItem(readingKey)).toBeNull();
+  localStorage.setItem(readingKey, JSON.stringify({ [key]: { id, fraction: 0, at: 1 } }));
+  expect(loadReadingPosition(key)).toBeUndefined();
+});
+
 test("one bad entry does not drop its neighbours", () => {
   const good = readingPositionKey("r1", "writeup");
   localStorage.setItem(
