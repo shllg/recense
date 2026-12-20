@@ -102,7 +102,7 @@ test("all three embeds reserve the Markdown box, preserve fallback text and shar
   for (const { button } of cards.filter((_, i) => i !== 1)) {
     expect(button.querySelector(".title")?.textContent).toBe(reply.title);
     expect(button.querySelector(".title")?.getAttribute("dir")).toBe("auto");
-    expect(button.querySelector(".name")?.textContent).toBe(path);
+    expect(button.querySelector(".name bdi")?.textContent).toBe(path);
     expect(button.textContent).toContain("PDF · 8 pages");
     expect(button.getAttribute("aria-label")).toBe(`Open PDF ${reply.title}, 8 pages`);
     expect(button.querySelector("img,svg")).toBeNull();

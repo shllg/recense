@@ -68,6 +68,7 @@ function cards(...paths: string[]) {
 
 test.each([
   { ...guide, heading: "Garden guide" },
+  { ...guide, path: "docs/archive/דוחות/guide.pdf", heading: "Garden guide" },
   { ...guide, title: null, heading: "guide.pdf" },
   { ...guide, title: "guide.pdf", heading: "guide.pdf" },
   { ...guide, path: "guide.pdf", title: null, heading: "guide.pdf" },
@@ -93,22 +94,30 @@ test.each([
     </PdfPreviews>,
   );
   const link = screen.getByRole("link", { name: `Open PDF ${heading}, 8 pages` });
-  const fallback = screen.getByText(resource.path);
-  expect(fallback.classList.contains("recense-pdf-fallback")).toBe(true);
+  const fallback = link.querySelector<HTMLElement>(".recense-pdf-fallback");
+  if (!fallback) throw new Error("Missing card fallback");
+  const pathText = screen.getByText(resource.path);
+  expect(fallback.querySelector("bdi")).toBe(pathText);
+  expect(fallback.textContent).toBe(resource.path);
   expect(fallback.dir).toBe("auto");
   expect(getComputedStyle(link).display).toBe("grid");
   expect(isInaccessible(fallback)).toBe(false);
-  const title = screen.getByText(heading);
+  const title = heading === resource.path ? fallback : screen.getByText(heading);
   expect(link.querySelector(".recense-pdf-title")).toBe(title);
   expect(getComputedStyle(title).order).toBe("-1");
   expect(link.querySelector(".recense-pdf-name")).toBe(heading === resource.path ? null : fallback);
+  if (heading !== resource.path) {
+    expect(getComputedStyle(fallback).direction).toBe("rtl");
+    expect(getComputedStyle(fallback).textAlign).toBe("left");
+    expect(getComputedStyle(pathText).unicodeBidi).toBe("plaintext");
+  }
   expect(link.textContent).toContain("PDF · 8 pages");
   const { entries, highlights } = readerThreadRanges(container, new Map([[block.id, [thread]]]), new Map());
   const range = highlights[0]?.get(thread.id);
   if (!range) throw new Error("Missing card highlight");
   expect(range.toString()).toBe(block.text);
-  expect(range.startContainer).toBe(fallback.firstChild);
-  expect(range.endContainer).toBe(fallback.firstChild);
+  expect(range.startContainer).toBe(pathText.firstChild);
+  expect(range.endContainer).toBe(pathText.firstChild);
   // happy-dom has no layout. Give the visible path one line for the margin marker.
   vi.spyOn(range, "getClientRects").mockReturnValue([new DOMRect(100, 30, 60, 16)] as unknown as DOMRectList);
   expect(threadChips(entries, container)).toEqual([{ top: 30, entries }]);
@@ -152,7 +161,7 @@ test("two embeds share one draw and image, keep their boxes and release the URL 
   for (const link of links) {
     expect(link.className).toBe("recense-pdf-card");
     expect(link.querySelector(".recense-pdf-title")?.getAttribute("dir")).toBe("auto");
-    expect(link.querySelector(".recense-pdf-name")?.textContent).toBe(guide.path);
+    expect(link.querySelector(".recense-pdf-name bdi")?.textContent).toBe(guide.path);
     expect(link.querySelector("img, svg")).toBeNull();
   }
   expect(screen.getAllByTitle(frameTitle)).toHaveLength(1);
@@ -197,7 +206,9 @@ test("two embeds share one draw and image, keep their boxes and release the URL 
   expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:first");
   expect(screen.queryByRole("link")).toBeNull();
   rerender(cards(guide.path));
-  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  // A cached draw is visible on the first render, before any promise callbacks run.
+  expect(screen.getByRole("link").querySelector("img")?.src).toBe("blob:next");
+  expect(create).toHaveBeenCalledTimes(2);
   expect(fetch).toHaveBeenCalledOnce();
   expect(screen.queryByTitle(frameTitle)).toBeNull();
   unmount();
@@ -226,16 +237,20 @@ test("Lighter redraws an existing card with a smaller image limit and Off releas
   act(() => setPdfPreviews("light"));
   const light = renderer();
   expect(light.frame).not.toBe(full.frame);
+  expect(link.querySelector("img")).toBeNull();
   expect(revoke).toHaveBeenCalledWith("blob:first");
   light.send(ready);
   await waitFor(() =>
     expect(light.post).toHaveBeenCalledExactlyOnceWith(
-      { type: "recense:pdf-thumb", request: 1, width: 96, imagePixels: 16_777_216, data },
+      { type: "recense:pdf-thumb", request: 2, width: 96, imagePixels: 16_777_216, data },
       "*",
       [data],
     ),
   );
   light.send(drawn);
+  expect(screen.getByTitle(frameTitle)).toBe(light.frame);
+  expect(link.querySelector("img")).toBeNull();
+  light.send({ ...drawn, request: 2, png: drawn.png.slice(0) });
   await waitFor(() => expect(link.querySelector("img")?.src).toBe("blob:next"));
   act(() => setPdfPreviews("off"));
   await waitFor(() => expect(link.querySelector(".recense-pdf-picture svg")).toBeTruthy());
@@ -255,6 +270,24 @@ test("switching to Off aborts the current fetch and discards queued jobs", async
   for (const link of screen.getAllByRole("link"))
     await waitFor(() => expect(link.querySelector(".recense-pdf-picture svg")).toBeTruthy());
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+test("switching modes mid-draw gives the new frame a fresh request and ignores the old page count", async () => {
+  mount(other.path);
+  const full = renderer();
+  full.send(ready);
+  await waitFor(() => expect(full.post).toHaveBeenCalledOnce());
+  act(() => setPdfPreviews("light"));
+  const light = renderer();
+  expect(light.frame).not.toBe(full.frame);
+  light.send(ready);
+  await waitFor(() => expect(light.post).toHaveBeenCalledOnce());
+  expect(full.post.mock.calls[0]?.[0].request).toBe(1);
+  expect(light.post.mock.calls[0]?.[0].request).toBe(2);
+  full.send(drawn);
+  expect(screen.getByRole("link", { name: "Open PDF plan.pdf" }).querySelector("img")).toBeNull();
+  light.send({ ...drawn, request: 2, pages: 4 });
+  expect(await screen.findByRole("link", { name: "Open PDF plan.pdf, 4 pages" })).toBeTruthy();
 });
 
 test("success gives the next job a fresh renderer that needs its own ready and ignores stale replies", async () => {

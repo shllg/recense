@@ -1,6 +1,6 @@
 import { PDF_FULL_IMAGE_PIXELS, PDF_LIGHT_IMAGE_PIXELS, PdfFromFrame, type PdfToFrame } from "@recense/contract";
 import { isPdfPreviewPng } from "@recense/contract/rules";
-import { createContext, type ReactNode, use, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, type ReactNode, use, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { PDF_PICTURE_WIDTH } from "../../../../../packages/core/src/render/pdf-card.ts";
 import type { PdfResource, ReadingDoc } from "../../lib/doc-view.ts";
 import { usePdfPreviewMode } from "../../lib/layout-store.ts";
@@ -16,6 +16,8 @@ export type Thumbnail = Pick<
 type Job = { request: number; url: string; imagePixels: number; resolve: (result: Thumbnail | null) => void };
 type Previews = {
   resources: ReadonlyMap<string, PdfResource>;
+  imagePixels: number | null;
+  cached: (url: string) => Thumbnail | null | undefined;
   draw: (path: string) => Promise<Thumbnail | null>;
 };
 const Context = createContext<Previews | null>(null);
@@ -26,10 +28,10 @@ export function PdfPreviews({ docs, children }: { docs: ReadingDoc[]; children: 
   const imagePixels = imageLimits[usePdfPreviewMode()];
   const [resources] = useState(() => new Map(docs.filter((doc) => doc.kind === "pdf").map((doc) => [doc.path, doc])));
   const [queue, setQueue] = useState<Job[]>([]);
-  // Reset the queue and cache together without remounting the reader or an open PDF.
-  if (queue[0] && queue[0].imagePixels !== imagePixels) setQueue([]);
-  const previews = useMemo<Previews>(() => {
+  const request = useRef(0);
+  function createPreviews(): Previews {
     const cache = new Map<string, Promise<Thumbnail | null>>();
+    const completed = new Map<string, Thumbnail | null>();
     function draw(path: string) {
       const resource = resources.get(path);
       if (!resource || imagePixels === null) return Promise.resolve(null);
@@ -37,14 +39,23 @@ export function PdfPreviews({ docs, children }: { docs: ReadingDoc[]; children: 
       const cached = cache.get(url);
       if (cached) return cached;
       const result = new Promise<Thumbnail | null>((resolve) => {
-        const job = { request: cache.size + 1, url, imagePixels, resolve };
+        const job = { request: ++request.current, url, imagePixels, resolve };
         setQueue((pending) => [...pending, job]);
+      }).then((preview) => {
+        completed.set(url, preview);
+        return preview;
       });
       cache.set(url, result);
       return result;
     }
-    return { resources, draw };
-  }, [resources, imagePixels]);
+    return { resources, imagePixels, draw, cached: (url) => (imagePixels === null ? null : completed.get(url)) };
+  }
+  const [previews, setPreviews] = useState(createPreviews);
+  // Discard pending draws with their queue, keeping the request counter and reader alive.
+  if (previews.imagePixels !== imagePixels) {
+    setQueue([]);
+    setPreviews(createPreviews());
+  }
   const complete = useCallback((job: Job, result: Thumbnail | null) => {
     job.resolve(result);
     setQueue((pending) => pending.slice(1));

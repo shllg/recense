@@ -1,5 +1,5 @@
 import { FileText } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { pdfCardText } from "../../../../../packages/core/src/render/pdf-card.ts";
 import { Icon } from "../ui/Icon.tsx";
@@ -46,18 +46,20 @@ export type PdfCardHost = { host: HTMLAnchorElement; path: string; details: Elem
 export function PdfCard({ host, path, details }: PdfCardHost) {
   const previews = usePdfPreviews();
   const resource = previews?.resources.get(path);
-  const [preview, setPreview] = useState<Thumbnail | null>();
-  useEffect(() => {
-    if (!previews || !resource) return;
-    setPreview(undefined);
-    let active = true;
-    void previews.draw(path).then((result) => {
-      if (active) setPreview(result);
-    });
-    return () => {
-      active = false;
-    };
-  }, [previews, resource, path]);
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (!previews || !resource) return () => {};
+      let active = true;
+      void previews.draw(path).then(() => {
+        if (active) notify();
+      });
+      return () => {
+        active = false;
+      };
+    },
+    [previews, resource, path],
+  );
+  const preview = useSyncExternalStore(subscribe, () => resource && previews?.cached(resource.url));
 
   const text = resource ? pdfCardText(path, resource.title, resource.pages ?? preview?.pages ?? null) : null;
   const label = text?.label;
@@ -82,8 +84,8 @@ export function PdfCard({ host, path, details }: PdfCardHost) {
         </span>
       )}
       {!details && text.name && (
-        <span className="recense-pdf-name" dir="auto">
-          {text.name}
+        <span className="recense-pdf-name">
+          <bdi className="recense-pdf-path">{text.name}</bdi>
         </span>
       )}
       <span>{text.summary}</span>

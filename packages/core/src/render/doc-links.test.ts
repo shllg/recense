@@ -77,6 +77,7 @@ test("a standalone card shows the full path and keeps its block identity", async
   const render = () => renderDoc("![a](x.pdf)", "docs/a.md", undefined, resources);
   const first = await render();
   expect(first[0]).toMatchObject({ id: "doc-5231f8a1-f86c540f", text: "docs/x.pdf" });
+  expect(first[0]?.html).toContain('<bdi class="recense-pdf-path">docs/x.pdf</bdi>');
   expect(await render()).toEqual(first);
 });
 
@@ -89,6 +90,39 @@ test("a removed PDF card's quote does not move to a same-named PDF in another fo
   if (!first) throw new Error("Missing first card");
   const quote = makeSpan(first, 0, first.text.length);
   expect(placeTextSpan(remaining, quote)).toEqual({ status: "unplaced", reason: "block-gone" });
+});
+
+test("a root PDF card follows only its whole path across block ids", async () => {
+  const paths = ["report.pdf", "archive/report.pdf"];
+  const resources = new Map(paths.map((path) => [path, new Map<string, string>()]));
+  const [card, nested, mention] = await renderDoc(
+    "![](report.pdf)\n\n![](archive/report.pdf)\n\nSee report.pdf for details.",
+    "plan.md",
+    undefined,
+    resources,
+  );
+  if (!card || !nested || !mention) throw new Error("Missing card or paragraph");
+  const quote = makeSpan(card, 0, card.text.length);
+  for (const other of [nested, mention]) {
+    expect(placeTextSpan([other], quote)).toEqual({ status: "unplaced", reason: "block-gone" });
+  }
+  const moved = { ...card, id: "moved", text: ` ${card.text}\n` };
+  expect(placeTextSpan([nested, moved, mention], quote)).toEqual({
+    status: "placed",
+    block: moved,
+    range: { start: 0, end: card.text.length },
+  });
+  expect(placeTextSpan([moved, { ...card, id: "copy" }], quote)).toEqual({ status: "unplaced", reason: "ambiguous" });
+});
+
+test("a whole paragraph quote still follows its text inside an edited paragraph", async () => {
+  const [original, edited] = await renderDoc("the report\n\nSee the report for details.", "plan.md");
+  if (!original || !edited) throw new Error("Missing paragraph");
+  expect(placeTextSpan([edited], makeSpan(original, 0, original.text.length))).toEqual({
+    status: "placed",
+    block: edited,
+    range: { start: 4, end: 14 },
+  });
 });
 
 test("markup in a PDF card's folder stays plain text in the server fallback", async () => {

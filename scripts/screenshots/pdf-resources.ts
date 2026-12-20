@@ -49,6 +49,11 @@ export function writePdfReview(folder: string) {
     pdfText("Record the summit position for each transect.", 664, 22),
   ].join("\n"));
   writeFileSync(join(specs, "survey-card.pdf"), card.finish());
+  const archive = "specs/archive/2026/field-surveys/eastern-ridge";
+  mkdirSync(join(folder, archive), { recursive: true, mode: 0o700 });
+  const notes = new FixturePdf();
+  notes.page(pdfText("Eastern ridge transect notes", 724, 36));
+  writeFileSync(join(folder, archive, "transect-notes.pdf"), notes.finish("Transect notes"));
   writeFileSync(join(folder, "viewer-notes.md"), [
     "# Viewer checks",
     "The [hostile sample](specs/hostile.pdf) contains two labelled links.",
@@ -56,7 +61,8 @@ export function writePdfReview(folder: string) {
     "![Synthetic field guide](specs/field-guide.pdf)",
     "The first summit lies 100 metres from the western edge. Each new transect places it 40 metres farther east.",
     "The scan of the fourth transect was interrupted.",
-    "![Damaged scan](specs/damaged-scan.pdf)\n",
+    "![Damaged scan](specs/damaged-scan.pdf)",
+    `![Transect notes](${archive}/transect-notes.pdf)\n`,
   ].join("\n\n"));
   writeFileSync(join(folder, "survey.html"), [
     "<!doctype html><title>Survey notes</title><h1>Survey notes</h1>",

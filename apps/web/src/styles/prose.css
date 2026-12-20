@@ -337,8 +337,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    direction: rtl;
+    text-align: left;
     font: var(--type-path);
     font-feature-settings: var(--mono-features);
+  }
+  .recense-pdf-path {
+    unicode-bidi: plaintext;
   }
   /* Writeup images: the server wraps each one with a caption and sends its pixel size, which the app
      copies into --recense-media-w and --recense-media-h. An image is never drawn above its own size

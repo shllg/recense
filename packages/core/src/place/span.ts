@@ -1,4 +1,5 @@
 import { type DocSpanTarget, LIMITS, type Placement, type WriteupSpanTarget } from "@recense/contract";
+import { isPdfPath } from "@recense/contract/rules";
 import type { Block } from "../render/blocks.ts";
 import { normalizeText } from "../render/normalize.ts";
 import { firstTwoMatches } from "./search.ts";
@@ -53,9 +54,13 @@ export function placeTextSpan<B extends Pick<Block, "id" | "text"> & { kind?: Bl
     if (candidates.length === 1 && candidates[0]) return placed(same, candidates[0]);
   }
 
+  // A standalone PDF card quotes its full path. A longer path or a prose mention is a different target.
+  const wholePdf = target.prefix === "" && target.suffix === "" && isPdfPath(target.quote);
   let result: ReturnType<typeof placed> | undefined;
   for (const block of blocks) {
-    for (const range of spanCandidates(normalizeText(block.text), target)) {
+    const text = normalizeText(block.text);
+    if (wholePdf && text !== target.quote) continue;
+    for (const range of spanCandidates(text, target)) {
       if (result) return { status: "unplaced", reason: "ambiguous" };
       result = placed(block, range);
     }

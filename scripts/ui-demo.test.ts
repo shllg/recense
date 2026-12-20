@@ -244,6 +244,9 @@ test("the PDF review links to the samples and embeds PDFs in Markdown and HTML",
   const paragraphs = notes.trim().split("\n\n");
   assert(paragraphs.includes("![Synthetic field guide](specs/field-guide.pdf)"));
   assert(paragraphs.includes("![Damaged scan](specs/damaged-scan.pdf)"));
+  const transect = "specs/archive/2026/field-surveys/eastern-ridge/transect-notes.pdf";
+  assert(paragraphs.includes(`![Transect notes](${transect})`));
+  assert.deepEqual(pdfInfo(readFileSync(join(folder, transect))), { title: "Transect notes", pages: 1 });
   const survey = readFileSync(join(folder, "survey.html"), "utf8");
   assert.match(survey, /href="specs\/survey-card\.pdf"/);
   assert(survey.includes('<embed src="specs/survey-card.pdf" type="application/pdf" width="600" height="400">'));

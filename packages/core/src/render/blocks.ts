@@ -322,7 +322,14 @@ export async function blocksFromTree(
                 type: "element",
                 tagName: "span",
                 properties: { className: ["recense-pdf-fallback"], dir: "auto" },
-                children: [{ type: "text", value: path }],
+                children: [
+                  {
+                    type: "element",
+                    tagName: "bdi",
+                    properties: { className: ["recense-pdf-path"] },
+                    children: [{ type: "text", value: path }],
+                  },
+                ],
               },
             ],
           },

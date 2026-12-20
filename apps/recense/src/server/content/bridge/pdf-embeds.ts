@@ -74,9 +74,10 @@ img { width:100%; height:100%; object-fit:contain }
   overflow-wrap:anywhere; font:var(--type-h3,600 15px/1.35 system-ui,sans-serif);
   color:var(--fg-reading-strong,CanvasText); text-decoration:underline;
 }
-.name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:var(--type-path,13px/1.35 monospace);
-  font-feature-settings:var(--mono-features,normal) }
-.name:empty { display:none }
+.name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left;
+  font:var(--type-path,13px/1.35 monospace); font-feature-settings:var(--mono-features,normal) }
+.name bdi { unicode-bidi:plaintext }
+.name:has(> bdi:empty) { display:none }
 `;
 
 function span(parent: Node, name: string) {
@@ -128,9 +129,10 @@ function place(source: Node, path: string, text: ReturnType<typeof pdfCardText>)
   elementCall("setAttribute", picture, "aria-hidden", "true");
   const details = span(button, "details");
   const title = span(details, "title");
-  const name = span(details, "name");
+  const name = createElement("bdi");
+  dom(window.Node.prototype, "appendChild", span(details, "name"), name);
   const summary = span(details, "summary");
-  for (const element of [title, name]) elementCall("setAttribute", element, "dir", "auto");
+  elementCall("setAttribute", title, "dir", "auto");
   const open = (event: Event) => {
     dom(window.Event.prototype, "preventDefault", event);
     dom(window.Event.prototype, "stopPropagation", event);
