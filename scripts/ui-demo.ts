@@ -23,6 +23,7 @@ import {
 import { api, createSealedLifecycle } from "./screenshots/sealed.ts";
 import { worktreePort } from "./ui-browser-mcp.ts";
 import { seedRecordings } from "./ui-demo-recordings.ts";
+import { seedShots } from "./ui-demo-shots.ts";
 
 const checkout = resolve(import.meta.dirname, "..");
 
@@ -469,12 +470,13 @@ function makeReviewer(result: Awaited<ReturnType<typeof playRound>>): Reviewer {
 type UiRoundResult = Awaited<ReturnType<DemoRound>> & {
   askReviewId?: string;
   recordings?: Awaited<ReturnType<typeof seedRecordings>>;
+  shots?: Awaited<ReturnType<typeof seedShots>>;
 };
 type UiRound = (context: Parameters<DemoRound>[0]) => Promise<UiRoundResult>;
 
 export function startRound(
-  agentTags: boolean, pdfs = false, asks = false, recordings = false,
-  steps = { playRound, makeReviewer, seedAgentTags, seedIssueReview, seedAskReview, seedPdfReview, seedRecordings },
+  agentTags: boolean, pdfs = false, asks = false, recordings = false, shots = false,
+  steps = { playRound, makeReviewer, seedAgentTags, seedIssueReview, seedAskReview, seedPdfReview, seedRecordings, seedShots },
 ): UiRound {
   return async (context) => {
     const result = await steps.playRound(context);
@@ -484,7 +486,10 @@ export function startRound(
     const askReviewId = asks ? await steps.seedAskReview(context, reviewer) : undefined;
     const pdfReviewId = pdfs ? await steps.seedPdfReview(context) : undefined;
     const recordingReviews = recordings ? await steps.seedRecordings(context) : undefined;
-    return { ...result, agentTags: tags, issueReviewId, askReviewId, pdfReviewId, recordings: recordingReviews };
+    const shotReviews = shots ? await steps.seedShots(context) : undefined;
+    return {
+      ...result, agentTags: tags, issueReviewId, askReviewId, pdfReviewId, recordings: recordingReviews, shots: shotReviews,
+    };
   };
 }
 
@@ -539,7 +544,7 @@ export async function startDemo(top: string, round?: UiRound, port = worktreePor
     throw error;
   });
   const { root, origin, reviewId } = demo;
-  const { recordings }: UiRoundResult = demo;
+  const { recordings, shots }: UiRoundResult = demo;
   const state: RunningDemo = { ...starting, phase: "running", root, origin, reviewId, build: 0 };
 
   // The requester holds rebuild/ until it receives its result. Take ownership of the complete
@@ -608,6 +613,7 @@ export async function startDemo(top: string, round?: UiRound, port = worktreePor
       ...(demo.askReviewId && { askReviewId: demo.askReviewId }),
       ...(demo.pdfReviewId && { pdfReviewId: demo.pdfReviewId }),
       ...(recordings && { recordings }),
+      ...(shots && { shots }),
     };
   } catch (error) {
     await stop();
@@ -825,14 +831,17 @@ export function demoCommand(args: string[]) {
   const [command, ...flags] = args;
   const options = new Set(flags);
   if (command === "start" && options.size === flags.length &&
-      flags.every((flag) => flag === "--agent-tags" || flag === "--pdfs" || flag === "--asks" || flag === "--recordings"))
+      flags.every((flag) =>
+        flag === "--agent-tags" || flag === "--pdfs" || flag === "--asks" || flag === "--recordings" || flag === "--shots"))
     return {
       command, agentTags: options.has("--agent-tags"), pdfs: options.has("--pdfs"),
-      asks: options.has("--asks"), recordings: options.has("--recordings"),
+      asks: options.has("--asks"), recordings: options.has("--recordings"), shots: options.has("--shots"),
     };
   if (args.length === 1 && (command === "rebuild" || command === "pair" || command === "stop"))
-    return { command, agentTags: false, pdfs: false, asks: false, recordings: false };
-  throw new UsageError("Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] | rebuild | pair | stop>");
+    return { command, agentTags: false, pdfs: false, asks: false, recordings: false, shots: false };
+  throw new UsageError(
+    "Usage: node scripts/ui-demo.ts <start [--agent-tags] [--pdfs] [--asks] [--recordings] [--shots] | rebuild | pair | stop>",
+  );
 }
 
 export function startLines(demo: UiRoundResult & { origin: string }): string[] {
@@ -848,14 +857,18 @@ export function startLines(demo: UiRoundResult & { origin: string }): string[] {
     lines.push(`recording writeup: ${demo.origin}/r/${demo.recordings.writeupReviewId}?tab=writeup`);
     lines.push(`recording doc: ${demo.origin}/r/${demo.recordings.docReviewId}?tab=docs&doc=doc.md`);
   }
+  if (demo.shots) {
+    lines.push(`shots writeup: ${demo.origin}/r/${demo.shots.writeupReviewId}?tab=writeup`);
+    lines.push(`shots doc: ${demo.origin}/r/${demo.shots.docReviewId}?tab=docs&doc=doc.md`);
+  }
   return lines;
 }
 
 if (import.meta.main) {
   try {
-    const { command, agentTags, pdfs, asks, recordings } = demoCommand(process.argv.slice(2));
+    const { command, agentTags, pdfs, asks, recordings, shots } = demoCommand(process.argv.slice(2));
     if (command === "start") {
-      const demo = await startDemo(checkout, startRound(agentTags, pdfs, asks, recordings));
+      const demo = await startDemo(checkout, startRound(agentTags, pdfs, asks, recordings, shots));
       console.log(startLines(demo).join("\n"));
     } else if (command === "rebuild") console.log(await rebuild(checkout));
     else if (command === "stop") await stop(checkout);

@@ -344,6 +344,7 @@
   }
   /* Side by side down to 18rem each, then wrap; never wider than the image or its caption minimum. */
   /* legacy twin: remove with the emend alias */
+  .em-prose p:where(.recense-media-views) > .recense-media-view > :is(.recense-media, .emend-media),
   .em-prose p:is(.recense-media-row, .emend-media-row) > :is(.recense-media, .emend-media) {
     flex: 1 1 min(var(--recense-media-fit), 18rem);
     max-width: min(100%, max(var(--recense-media-fit), 10rem));
@@ -403,17 +404,17 @@
   }
   /* legacy twin: remove with the emend alias */
   .em-prose[data-pair-mode="before"]
-    p:is(.recense-media-pair, .emend-media-pair)
+    :is(p:is(.recense-media-pair, .emend-media-pair), .recense-media-view)
     > :is(.recense-media, .emend-media)
     + :is(.recense-media, .emend-media),
   .em-prose[data-pair-mode="after"]
-    p:is(.recense-media-pair, .emend-media-pair)
+    :is(p:is(.recense-media-pair, .emend-media-pair), .recense-media-view)
     > :is(.recense-media, .emend-media):first-child,
   .em-prose[data-pair-mode="after"]
-    p:is(.recense-media-pair, .emend-media-pair)
+    :is(p:is(.recense-media-pair, .emend-media-pair), .recense-media-view)
     > :is(.recense-media-diff, .emend-media-diff),
   .em-prose[data-pair-mode="diff"]
-    p:is(.recense-media-pair-diff, .emend-media-pair-diff)
+    :is(p:is(.recense-media-pair-diff, .emend-media-pair-diff), .recense-media-view-diff)
     > :is(.recense-media, .emend-media):not(:is(.recense-media-diff, .emend-media-diff)) {
     display: none;
   }
@@ -426,8 +427,112 @@
     color: var(--fg-reading);
   }
   /* legacy twin: remove with the emend alias */
+  .em-prose p:where(.recense-media-views) > .recense-media-view > br,
   .em-prose p:is(.recense-media-pair, .emend-media-pair) > br {
     display: none;
+  }
+  .em-pair-modes[aria-label="Viewport"] {
+    margin-inline-end: 0.5rem;
+  }
+  @media (any-pointer: coarse) {
+    .em-pair-modes > button {
+      min-width: var(--touch-min);
+      min-height: var(--touch-min);
+    }
+  }
+
+  .em-prose p.recense-media-views > .recense-media-view {
+    display: contents;
+  }
+  .em-prose p.recense-media-views > .recense-media-view:not([data-recense-active]),
+  .em-prose .em-wipe-host {
+    display: none;
+  }
+
+  /* Keep the first track exactly as wide as the fitted image. A single pair's effect spans both. */
+  .em-prose[data-pair-mode="wipe"] :is(p, .recense-media-view[data-recense-active]).recense-media-wipe {
+    display: grid;
+    grid-template-columns: minmax(0, max-content) 1fr;
+    column-gap: 0;
+    width: 100%;
+    min-width: 0;
+  }
+  .em-prose[data-pair-mode="wipe"] .recense-media-wipe > :is(.recense-media, .emend-media):nth-child(-n + 2),
+  .em-prose[data-pair-mode="wipe"] .em-wipe-host {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .em-prose[data-pair-mode="wipe"] .recense-media-wipe > :is(.recense-media-effect, .emend-media-effect) {
+    grid-column: 1 / -1;
+  }
+  .em-prose[data-pair-mode="wipe"] .recense-media-wipe > :is(.recense-media, .emend-media):nth-child(2) {
+    clip-path: inset(0 0 0 var(--recense-wipe, 50%));
+  }
+  .em-prose[data-pair-mode="wipe"]
+    .recense-media-wipe
+    > :is(.recense-media, .emend-media)
+    > img[role="button"]:focus-visible {
+    box-shadow: none;
+  }
+  .em-prose[data-pair-mode="wipe"]
+    :is(p, .recense-media-view).recense-media-wipe
+    > :is(.recense-media-diff, .emend-media-diff),
+  .em-prose[data-pair-mode="wipe"]
+    .recense-media-wipe
+    > :is(.recense-media, .emend-media)
+    > :is(.recense-media-caption, .emend-media-caption) {
+    display: none;
+  }
+  .em-prose[data-pair-mode="wipe"] .em-wipe-host {
+    display: block;
+    position: relative;
+    align-self: stretch;
+    pointer-events: none;
+  }
+  /* Wipe: the ring frames the whole comparison, never the half-clipped shot. */
+  .em-prose[data-pair-mode="wipe"]
+    .recense-media-wipe:has(> :is(.recense-media, .emend-media):nth-child(-n + 2) > img:focus-visible)
+    > .em-wipe-host {
+    box-shadow: var(--focus-ring);
+  }
+  .em-wipe-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--recense-wipe, 50%);
+    transform: translateX(-50%);
+    width: var(--touch-min);
+    display: grid;
+    place-items: center;
+    cursor: ew-resize;
+    pointer-events: auto;
+    user-select: none;
+    touch-action: pan-y;
+  }
+  .em-wipe-handle::before,
+  .em-wipe-handle::after {
+    content: "";
+    grid-area: 1 / 1;
+    background: var(--bg-raised);
+    box-shadow:
+      0 0 0 1px var(--fg-1),
+      var(--shadow-1);
+  }
+  .em-wipe-handle::before {
+    width: 2px;
+    height: 100%;
+  }
+  .em-wipe-handle::after {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+  }
+  .em-wipe-handle:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+  .em-wipe-handle:focus-visible::after {
+    box-shadow: var(--focus-ring);
   }
   .em-prose > :first-child {
     margin-top: 0;

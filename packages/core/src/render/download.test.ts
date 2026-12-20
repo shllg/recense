@@ -35,7 +35,7 @@ import {
   downloadDiffHunks,
 } from "./download-diff.ts";
 import { type DownloadThread, type FileThreads, routeDownloadThreads } from "./download-threads.ts";
-import { renderMarkdown } from "./markdown.ts";
+import { renderMarkdown, renderMarkdownWithBudget } from "./markdown.ts";
 import { renderWriteup } from "./writeup.ts";
 
 vi.mock("./download-css.ts", async (original) => ({
@@ -129,6 +129,20 @@ test("escapes titles and labels and builds in a media image with its caption", a
   expect(html).toContain("Sample · feature · Revision 2 · 2026-01-02");
   expect(resolve).toHaveBeenCalledExactlyOnceWith(sha);
   for (const path of ["/api/v1/", "/content/", "?tab=", "/r/"]) expect(html).not.toContain(path);
+});
+
+test("the download inlines all screenshots from every viewport, including Diff", async () => {
+  const labels = ["Before, desktop", "After, desktop", "Before, phone", "After, phone", "Diff, phone"];
+  const media = new Map(labels.map((_, i) => [`${i}.png`, String(i).repeat(64)]));
+  const md = labels.map((label, i) => `![${label}](${i}.png)`).join(" ");
+  const blocks = await renderMarkdownWithBudget(md, "overview", { highlightedBytes: 0 }, undefined, media);
+  expect(blocks[0]?.html).toContain("recense-media-views");
+  const html = await render(blocks, async (hash) => ({ ...png, bytes: Buffer.from(hash) }));
+  const images = parsed(html).filter((node) => node.tagName === "img");
+  expect(images.map((img) => img.properties.alt)).toEqual(labels);
+  expect(images.map((img) => img.properties.src)).toEqual(
+    [...media.values()].map((hash) => `data:image/png;base64,${Buffer.from(hash).toString("base64")}`),
+  );
 });
 
 test("removes unresolved images but keeps captions without a size note", async () => {

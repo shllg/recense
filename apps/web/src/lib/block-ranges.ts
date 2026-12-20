@@ -2,6 +2,49 @@ import { normalizeText } from "../../../../packages/core/src/render/normalize.ts
 
 type TextRun = { node: Text; start: number; end: number };
 let graphemes: Intl.Segmenter | undefined;
+const whiteSpace = /\p{White_Space}/u;
+
+/** Find the one viewport containing the entire normalized span. */
+export function viewportForSpan(block: HTMLElement, start: number, end: number) {
+  const blockText = block.dataset.blockText;
+  if (blockText === undefined || start < 0 || end <= start) return;
+  const offsets = new Map<HTMLElement, { first?: number; end?: number }>();
+  for (const view of block.querySelectorAll<HTMLElement>(".recense-media-view")) offsets.set(view, {});
+  if (!offsets.size) return;
+
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let raw = "";
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.textContent ?? "";
+    const view = node.parentElement?.closest<HTMLElement>(".recense-media-view");
+    const range = view && block.contains(view) ? offsets.get(view) : undefined;
+    if (range) {
+      let index = 0;
+      for (const char of value) {
+        if (!whiteSpace.test(char)) {
+          range.first ??= raw.length + index;
+          range.end = raw.length + index + char.length;
+        }
+        index += char.length;
+      }
+    }
+    raw += value;
+  }
+
+  const collapse = (text: string) => text.normalize("NFC").replace(/[\p{White_Space}]+/gu, " ");
+  if (normalizeText(raw) !== normalizeText(blockText)) return;
+  const full = collapse(raw);
+  const lead = full.length - full.trimStart().length;
+  for (const [view, range] of offsets) {
+    if (range.first === undefined || range.end === undefined) continue;
+    const first = collapse(raw.slice(0, range.first));
+    const last = collapse(raw.slice(0, range.end));
+    if (!full.startsWith(first) || !full.startsWith(last)) continue;
+    const normalizedStart = first.length - lead;
+    const normalizedEnd = last.length - lead;
+    if (start >= normalizedStart && end <= normalizedEnd) return view;
+  }
+}
 
 /** Read-only mapping from normalized UTF-16 offsets to the original text nodes. */
 export function mapBlockText(block: HTMLElement) {

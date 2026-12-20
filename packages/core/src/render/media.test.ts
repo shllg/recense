@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { blockText, type HtmlElement, visitElements } from "./blocks.ts";
 import { blockHash } from "./hash.ts";
 import { renderMarkdownWithBudget } from "./markdown.ts";
+import { mediaLabel } from "./media-view.ts";
 import { normalizeText } from "./normalize.ts";
 import { renderWriteup } from "./writeup.ts";
 
@@ -118,6 +119,7 @@ describe("writeup media", () => {
     const mixed = await html("See ![Before](media/a.png) here");
     expect(mixed).not.toContain("recense-media-row");
     expect(mixed).toContain('<span class="recense-media">');
+    expect(await html("See ![icon](media/a.png) here. ".repeat(4))).not.toContain("recense-media-row");
     const unresolved = await html("![Before](media/c.png)");
     expect(unresolved).not.toContain("recense-media-row");
   });
@@ -629,4 +631,183 @@ test.each([
   expect(blocks.map((block) => block.html).join("")).toContain('class="user-content-recense-media-pair"');
   expect(blocks.map((block) => block.html).join("")).toContain('class="user-content-recense-media-pair-diff"');
   expect(blocks.map((block) => block.html).join("")).toContain('class="user-content-recense-media-diff"');
+});
+
+describe("screenshot viewports", () => {
+  const desktop = "![Before, Desktop](media/a.png) ![After: desktop](media/b.png)";
+  const phone = "![Before (Phone)](media/a.png) ![After—phone](media/b.png) ![Diff, phone](media/x.png)";
+  const views = `${desktop}\n${phone}`;
+  const size = { width: 640, height: 480 };
+  const sized = async (md: string, after = size) => {
+    const [block] = await renderMarkdownWithBudget(
+      md,
+      "overview",
+      { highlightedBytes: 0 },
+      undefined,
+      media,
+      undefined,
+      "",
+      undefined,
+      new Map([
+        [shaA, size],
+        [shaB, after],
+      ]),
+    );
+    return block?.html;
+  };
+
+  test.each([
+    [" Before, :; -–—( Phone   Dark ) ) ", "before", "Phone Dark )", "phone dark )"],
+    ["Before, phone (dark)", "before", "phone (dark)", "phone (dark)"],
+    ["After (phone)", "after", "phone", "phone"],
+    ["Before (phone, dark)", "before", "phone, dark", "phone, dark"],
+    ["Before: phone)", "before", "phone)", "phone)"],
+    ["AFTER:Tablet-1", "after", "Tablet-1", "tablet-1"],
+    ["Diff (wide\tscreen)", "diff", "wide screen", "wide screen"],
+    ["Before, Ph\u202eone", "before", "Phone", "phone"],
+    ["After: Des\u200bktop", "after", "Desktop", "desktop"],
+    [" dIfF ", "diff", "", ""],
+  ])("reads the role, spelling and key from %j", (alt, kind, name, key) => {
+    expect(mediaLabel(alt)).toEqual({ kind, name, key });
+  });
+  test.each(["Beforehand", "After2", "Diff_small", "See Before", ""])("rejects %j", (alt) => {
+    expect(mediaLabel(alt)).toBeUndefined();
+  });
+
+  test("uses the cleaned Before name for the viewport attribute and comparison", async () => {
+    const out = await html(views.replace("Desktop", "Des\u202ektop"));
+    expect(out).toContain('data-recense-view="Desktop"');
+  });
+
+  test("caps the viewport name at 40 characters before grouping and display", async () => {
+    const name = "x".repeat(40);
+    const out = await html(views.replace("Desktop", "x".repeat(60)).replace("desktop", name));
+    expect(out).toContain(`data-recense-view="${name}"`);
+  });
+
+  test("groups spans without moving whitespace, changing the text or changing the block id", async () => {
+    const [block] = await render(`${views}\nThe **bar** moved.`);
+    const marker = (alt: string, path: string) => `\u0000media${JSON.stringify([alt, path, media.get(path)])}`;
+    const identity = [
+      `${marker("Before, Desktop", "media/a.png")} ${marker("After: desktop", "media/b.png")}`,
+      `${marker("Before (Phone)", "media/a.png")} ${marker("After—phone", "media/b.png")} ${marker("Diff, phone", "media/x.png")}`,
+      "The bar moved.",
+    ].join("\n");
+    expect(block?.id).toBe(`overview-${await blockHash(normalizeText(identity))}`);
+    expect(block?.text).toBe("Before, Desktop After: desktop\nBefore (Phone) After—phone Diff, phone\nThe bar moved.");
+    const out = block?.html ?? "";
+    expect(out).toContain(
+      '<p class="recense-media-row recense-media-pair recense-media-views"><span class="recense-media-view" data-recense-view="Desktop">',
+    );
+    expect(out).toContain(
+      '</span></span>\n<span class="recense-media-view recense-media-view-diff" data-recense-view="Phone">',
+    );
+    expect(out).toContain(
+      '</span></span>\n<span class="recense-media-effect">The <strong>bar</strong> moved.</span></p>',
+    );
+    expect(out.match(/class="recense-media recense-media-diff"/g)).toHaveLength(1);
+    expect(out).not.toMatch(/recense-media-pair-diff|recense-media-wipe/);
+    expect(await html(`${views}<br>Moved.`)).toContain('<br><span class="recense-media-effect">Moved.</span>');
+  });
+
+  const viewSet = (count: number, template: string) =>
+    Array.from({ length: count }, (_, i) => template.replace(/phone|desktop/gi, `View ${i}`)).join("\n");
+  test("accepts six viewports with a Diff each", async () => {
+    expect((await html(viewSet(6, phone))).match(/recense-media-view-diff/g)).toHaveLength(6);
+  });
+  test.each([
+    ["missing name", `${pairMarkdown}\n${phone}`],
+    ["invisible name", views.replace(/desktop/gi, "\u202e\u200b")],
+    ["duplicate after cleaning", `${desktop}\n${desktop.replaceAll("esk", "e\u200bsk")}`],
+    ["missing Diff name", views.replace("Diff, phone", "Diff")],
+    ["different After", views.replace("After—phone", "After—wide")],
+    ["different Diff", views.replace("Diff, phone", "Diff, wide")],
+    ["duplicate", `${desktop.replace(/desktop/gi, "Phone  dark")}\n${phone.replace(/phone/gi, "phone DARK")}`],
+    ["seven groups", viewSet(7, desktop)],
+    ["recording", views.replace("b.png", "demo.mp4")],
+    ["out of order", views.replace("After—phone", "Before—phone")],
+    ["extra image", `${views} ![Before, tablet](media/a.png)`],
+  ])("keeps every item in a plain row for %s", async (_, source) => {
+    const out = await sized(source);
+    expect(out).toContain('<p class="recense-media-row">');
+    expect(out).not.toMatch(/recense-media-(pair|view|diff|effect|wipe)/);
+    expect(out?.match(/<(?:img|video) /g)).toHaveLength(source.match(/!\[/g)?.length ?? 0);
+  });
+
+  test.each([
+    ["text between images", views.replace("\n", " text ")],
+    ["same-line effect", `${views} Moved.`],
+    ["leading text", `See ${views}`],
+    ["hard break", views.replace("\n", "<br>")],
+    ["mismatched names and an effect line", `${views.replace("After—phone", "After—wide")}\nThe bar moved.`],
+  ])("keeps all images in an ordinary paragraph for %s", async (_, source) => {
+    const out = await sized(source);
+    expect(out).toMatch(/^<p>/);
+    expect(out).not.toMatch(/recense-media-(row|pair|view|diff|effect|wipe)/);
+    expect(out?.match(/<img /g)).toHaveLength(5);
+  });
+
+  test("Wipe compares only the server sizes of Before and After in each group", async () => {
+    const out = await sized(views.replace("After—phone](media/b", "After—phone](media/x"));
+    expect(out).toContain('class="recense-media-view recense-media-wipe" data-recense-view="Desktop"');
+    expect(out).toContain('class="recense-media-view recense-media-view-diff" data-recense-view="Phone"');
+    expect(await sized(views)).toContain('class="recense-media-view recense-media-view-diff recense-media-wipe"');
+    expect(await sized(views, { ...size, width: 641 })).not.toContain("recense-media-wipe");
+    expect(await sized(pairMarkdown, { ...size, height: 481 })).not.toContain("recense-media-wipe");
+    expect(await html(pairMarkdown)).not.toContain("recense-media-wipe");
+    expect(await sized(pairMarkdown.replace("b.png", "demo.mp4"))).not.toContain("recense-media-wipe");
+  });
+
+  test("a single pair still ignores names and gets only the extra Wipe class", async () => {
+    const md = `${desktop.replace("After: desktop", "After: wide")} ![Diff](media/x.png)`;
+    const out = await sized(md);
+    const plain = out
+      ?.replace(" recense-media-wipe", "")
+      .replaceAll(" recense-media-sized", "")
+      .replaceAll(' width="640" height="480"', "");
+    expect(out).toContain(
+      '<p class="recense-media-row recense-media-pair recense-media-pair-diff recense-media-wipe">',
+    );
+    expect(plain).toBe(await html(md));
+  });
+
+  test("glossary viewports keep raw HTML inert beside a Mermaid click directive", async () => {
+    const source = 'graph TD; A-->B\nclick A "javascript:bad()"';
+    const glossary = [
+      views,
+      '<span class="recense-media-wipe" data-recense-view="fake">Fake<img src=x onerror=bad()></span>',
+      "<script>bad()</script>",
+      '<svg onload="bad()"></svg>',
+      "[bad](javascript:bad())",
+      `\`\`\`mermaid\n${source}\n\`\`\``,
+    ].join("\n\n");
+    const rendered = await renderWriteup({ overview: "", tldr: "", decisions: null, topics: {}, glossary }, [], {
+      media,
+    });
+    const blocks = rendered.sections.find((section) => section.key === "glossary")?.blocks ?? [];
+    const out = blocks.map((block) => block.html).join("");
+    expect(out).toContain("recense-media-views");
+    expect(out).toContain('class="user-content-recense-media-wipe"');
+    expect(out).not.toMatch(/data-recense-view="fake"|<script|<svg|onerror|onload|javascript:/i);
+    expect(blocks.find((block) => block.kind === "diagram")).toMatchObject({ html: "", source });
+  });
+
+  test("escapes viewport attributes and drops forged data and untrusted markup", async () => {
+    const source = views.replace(/desktop/gi, '"Small" < 600');
+    const out = await html(
+      [
+        `${source}\nMoved. <script>bad()</script><img src=x onerror=bad()> <svg onload=bad()></svg> [bad](javascript:bad())`,
+        '<p class="recense-media-views recense-media-wipe"><span class="recense-media-view recense-media-view-diff" data-recense-view="fake" data-recense-active>Fake</span></p>',
+      ].join("\n\n"),
+    );
+    expect(out).toContain('data-recense-view="&#x22;Small&#x22; < 600"');
+    const paragraph = fromHtml(out, { fragment: true }).children[0];
+    const view = paragraph?.type === "element" ? paragraph.children[0] : undefined;
+    if (view?.type !== "element") throw new Error("Missing viewport");
+    expect(view.properties).toEqual({ className: ["recense-media-view"], dataRecenseView: '"Small" < 600' });
+    expect(view.children.filter((child) => child.type === "element")).toHaveLength(2);
+    expect(out).toContain('class="user-content-recense-media-views user-content-recense-media-wipe"');
+    expect(out).toContain('class="user-content-recense-media-view user-content-recense-media-view-diff">Fake');
+    expect(out).not.toMatch(/data-recense-active|data-recense-view="fake"|<script|<svg|onerror|onload|javascript:/i);
+  });
 });

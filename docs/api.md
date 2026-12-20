@@ -478,7 +478,29 @@ An optional effect follows the last image after a newline in leading text whites
 Its content, including inline elements, goes in one `span.recense-media-effect` through the paragraph's end.
 The span starts at the first non-whitespace content; preceding whitespace and breaks stay outside it.
 Other text before the images or on the last image's line prevents a pair.
-The effect wrapper changes neither text nor block ids. Author classes keep the `user-content-`
+
+A paragraph can hold two to six viewports. Each group starts with Before, then After and an
+optional Diff. The same whitespace rules apply across groups, with one optional effect at the end.
+The renderer trims each alt and matches `^(before|after|diff)\b` case-insensitively. It strips
+leading whitespace and any leading `,`, `:`, `;`, `-`, `–`, `—` or `(` from the rest. Only if that
+step removed a `(` does it strip one trailing `)`, if present, with any whitespace around it.
+Thus `Before, phone (dark)` names `phone (dark)` and `After (phone)` names `phone`.
+The renderer cleans the viewport name like a doc title and caps it at 40 characters. Each image
+needs a non-empty cleaned name. Cleaned names must match within a group and differ between groups,
+ignoring case and treating runs of whitespace as one space.
+
+The paragraph gets `recense-media-row recense-media-pair recense-media-views`. Each group and its
+internal whitespace go in `<span class="recense-media-view" data-recense-view="…">` with the cleaned
+name from Before. Whitespace between groups and the final effect stay in the paragraph.
+A group with a Diff gets `recense-media-view-diff` and the Diff image span gets `recense-media-diff`.
+The paragraph never gets `recense-media-pair-diff` for several viewports. An invalid grouping leaves
+every image visible. A single pair keeps its markup and needs no matching names.
+
+The direct parent of Before and After (the single pair's paragraph or the viewport span) also gets
+`recense-media-wipe` exactly when both media spans have `recense-media-sized` and their widths and
+heights match. The reader offers Wipe only where this marker is present, so revisions stored before it show no Wipe.
+
+The viewport and effect wrappers change neither text nor block ids. Author classes keep the `user-content-`
 prefix, so they never match the generated classes. A block's id covers each image or recording's
 alt text, path and SHA-256, so replacing the file at the same path shows as a change. Markdown docs
 use the same markup for listed media resolved relative to the doc's folder. Remote media stays dropped.

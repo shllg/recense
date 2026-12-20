@@ -524,6 +524,19 @@ In a review writeup:
   Make the diff from the two shots on your machine, with an image diff tool the project or the
   user already provides. Never add a dependency to the repo under review or download a tool for it.
   Without such a tool, leave the Diff image out.
+- For two to six viewports, put all the pairs in one paragraph.
+  Add the viewport name after Before, After and any Diff.
+  Use the same name within a pair and a different name for each pair.
+  Case and extra spaces do not matter.
+  recense adds a viewport switcher and keeps the selected mode when available.
+
+  ```md
+  ![Before, desktop](media/before-desktop.png) ![After, desktop](media/after-desktop.png)
+  ![Before, phone](media/before-phone.png) ![After, phone](media/after-phone.png) ![Diff, phone](media/diff-phone.png)
+  The Save button now sits below the fields.
+  ```
+
+- Capture Before and After at the same pixel size, so recense can also offer Wipe: After laid over Before, with a divider the reader drags.
 - Every image path in the writeup must be listed under `media`.
 - Publish refuses an image path that is not listed, such as a typo in the file name.
 - `recense publish` names the path, so you can fix the link or list the file.
@@ -532,7 +545,7 @@ In a review writeup:
 
 In a Markdown document, put the image beside it and reference it with a relative path,
 `![Alt](shots/before.png)`. PNG, JPEG, GIF, WebP and AVIF show; remote image URLs do not.
-A Before and After pair, with or without a Diff image, shows the same way.
+A Before and After pair, with or without a Diff image or several viewports, shows the same way.
 An MP4 or WebM recording beside it plays when you reference it the same way, `![Alt](shots/flow.mp4)`.
 
 ### Recordings
