@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { ImportBundle, PublishResponse, RevisionView } from "@recense/contract";
+import { createHash, randomUUID } from "node:crypto";
+import { ImportBundle, LIMITS, PublishResponse, RevisionView } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { files, revisions, writeups } from "../../db/schema.ts";
@@ -7,13 +7,10 @@ import { STAGE_PIN_MS } from "../../store/blobs.ts";
 import { classicPdf } from "../../test/pdf.ts";
 import { avifNamedMp4, matroska, mp4, webm } from "../../test/recording.ts";
 import * as prepare from "../import/prepare.ts";
+import { error } from "../mailbox/test-support.ts";
 import { bundle, importFixture, required } from "./import-test-support.ts";
 
-test.each([false, true])("hub import preserves pin notes and their threads (removed: %s)", async (removed) => {
-  const f = await importFixture();
-  onTestFinished(() => f.cleanup());
-  const clock = vi.spyOn(Date, "now").mockImplementation(f.deps.now);
-  onTestFinished(() => clock.mockRestore());
+async function pinnedShot(f: Awaited<ReturnType<typeof importFixture>>) {
   const path = "shot.png";
   const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000040000000200806000000", "hex");
   const newBlob = await f.deps.blobs.put(f.ownerId, png, "image/png");
@@ -27,10 +24,11 @@ test.each([false, true])("hub import preserves pin notes and their threads (remo
     },
   ];
   const writeup = { overview: "![Shot](shot.png)", tldr: "", decisions: null, topics: {} };
-  const publish = await f.request(
-    "/publish",
-    "POST",
-    {
+  return {
+    path,
+    png,
+    newBlob,
+    request: {
       reviewKey: "d".repeat(64),
       repo: null,
       branch: null,
@@ -42,8 +40,45 @@ test.each([false, true])("hub import preserves pin notes and their threads (remo
       mediaPins,
       files: [{ path, role: "asset", oldPath: null, oldBlob: null, newBlob, flag: null }],
     },
-    "agent",
-  );
+  };
+}
+
+test("publish and import charge the stored writeup including metadata and measured pin sizes", async () => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const { path, png, newBlob, request } = await pinnedShot(f);
+  const { writeup, mediaPins } = request;
+  const links = [{ url: "https://example.test/save", label: "Save ✓" }];
+  const mediaPinSizes = [{ path, width: 64, height: 32 }];
+  const source = Buffer.from(JSON.stringify({ ...writeup, links, mediaPins, mediaPinSizes }));
+  const sourceBlob = createHash("sha256").update(source).digest("hex");
+  const publish = () => f.request("/publish", "POST", { ...request, links }, "agent");
+  const limit = LIMITS.revisionBytes;
+  const total = source.length + png.length;
+  try {
+    Object.assign(LIMITS, { revisionBytes: total - 1 });
+    await error(await publish(), 413, "too_large");
+    expect(await f.deps.blobs.has(f.ownerId, sourceBlob)).toBe(false);
+
+    Object.assign(LIMITS, { revisionBytes: total + 1 });
+    expect((await publish()).status).toBe(200);
+    const input = ImportBundle.parse(await bundle(f));
+    required(input.writeups[0]).sourceBlob = sourceBlob;
+    input.files[0] = { ...required(input.files[0]), path, role: "asset", newBlob };
+    expect((await f.importRequest("/import", input)).status).toBe(201);
+  } finally {
+    Object.assign(LIMITS, { revisionBytes: limit });
+  }
+});
+
+test.each([false, true])("hub import preserves pin notes and their threads (removed: %s)", async (removed) => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const clock = vi.spyOn(Date, "now").mockImplementation(f.deps.now);
+  onTestFinished(() => clock.mockRestore());
+  const { path, newBlob, request } = await pinnedShot(f);
+  const { writeup, mediaPins } = request;
+  const publish = await f.request("/publish", "POST", request, "agent");
   expect(publish.status).toBe(200);
   const published = PublishResponse.parse(await publish.json());
   expect(published.droppedPins).toEqual([{ path, pin: 1, reason: "outside" }]);

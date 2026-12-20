@@ -48,6 +48,12 @@ function imageHashes(media: [string, string][]) {
   return media.filter(([path]) => IMAGE_EXTENSIONS.has(mediaExtension(path))).map(([, sha]) => sha);
 }
 
+/** Publish checks this source before reading images, then stores it with any measured pin sizes. */
+export function writeupSourceJson(input: PublishRequest, mediaPinSizes?: MediaPinSizes) {
+  const mediaPins = input.mediaPins?.length ? input.mediaPins : undefined;
+  return JSON.stringify({ ...input.writeup, ...filledPublishMeta(input), mediaPins, mediaPinSizes });
+}
+
 export async function renderRevision(
   input: PublishRequest,
   execute: Executor,
@@ -58,6 +64,7 @@ export async function renderRevision(
   onRendered?: (bytes: number) => void,
   options: {
     refuseUnlistedMedia?: boolean;
+    writeupSourceLimit?: number;
     htmlParts?: HtmlPartBudget;
     removedMedia?: ReadonlyMap<string, string>;
     mediaPinSizes?: MediaPinSizes;
@@ -240,9 +247,9 @@ export async function renderRevision(
   await flushSizes();
   const mediaHeads = [...writeupHeads];
   writeupHeads.clear();
-  const meta = filledPublishMeta(input);
-  const mediaPins = input.mediaPins?.length ? input.mediaPins : undefined;
-  const pinsByPath = mediaPins && new Map(mediaPins.map(({ path, pins }) => [path, pins]));
+  const pinsByPath = input.mediaPins?.length
+    ? new Map(input.mediaPins.map(({ path, pins }) => [path, pins]))
+    : undefined;
   // Keep the fallback path-specific. Even the same hash can occur on a live asset.
   const removedPinSizes = new Map<string, ImageSize>();
   for (const { path, width, height } of options.mediaPinSizes ?? []) {
@@ -256,7 +263,7 @@ export async function renderRevision(
       source: input.writeup,
       topics: input.topics,
       diffTopics: [...diffTopics],
-      meta,
+      meta: filledPublishMeta(input),
       media,
       mediaHeads,
       mediaPins: pinsByPath,
@@ -289,10 +296,10 @@ export async function renderRevision(
   // Yield after charging the writeup and before serializing its source blob.
   await yieldToLoop("publish-render");
   checkPublishSignal(signal);
-  // The source blob keeps the publish-level fields beside the writeup so an export and import carry them.
-  const sourceBlob = await put(
-    Buffer.from(JSON.stringify({ ...input.writeup, ...meta, mediaPins, mediaPinSizes: rendered.mediaPinSizes })),
-  );
+  const writeupSource = Buffer.from(writeupSourceJson(input, rendered.mediaPinSizes));
+  if (options.writeupSourceLimit !== undefined && writeupSource.length > options.writeupSourceLimit)
+    throw new ApiError("too_large");
+  const sourceBlob = await put(writeupSource);
   const cache = new Map<string, string | null>();
   const folderCache = new Map<string, string>();
   const docBlobs = new Map<string, string>();

@@ -241,6 +241,7 @@ export async function checkBundleWriteups(
   scanned: ReadonlyMap<string, WriteupFeatures> = new Map(),
 ) {
   if (!needsWriteupCheck(features, bundle.files)) return;
+  let hasMediaPins = false;
   for (const hash of new Set(bundle.writeups.map((row) => row.sourceBlob))) {
     let found = scanned.get(hash);
     if (!found) {
@@ -248,10 +249,11 @@ export async function checkBundleWriteups(
       if (!bytes) throw new CliError("A required blob is missing");
       found = writeupFeatures(bytes);
     }
-    if (found.mediaPins && !features.includes(MEDIA_PINS_FEATURE)) return { kind: "unsupportedMediaPins" as const };
     if (found.newsIndex >= 0 && !features.includes(NEWS_TARGETS_FEATURE))
       throw new CliError(`writeup.newInRevision.${found.newsIndex}: Update the hub and retry.`);
+    hasMediaPins ||= found.mediaPins;
   }
+  if (hasMediaPins && !features.includes(MEDIA_PINS_FEATURE)) return { kind: "unsupportedMediaPins" as const };
 }
 
 export async function snapshot(

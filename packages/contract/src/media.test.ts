@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { LIMITS, MEDIA_EXTENSIONS, PublishManifest, PublishRequest } from "./index.ts";
+import { LIMITS, MEDIA_EXTENSIONS, PublishManifest, PublishRequest, WriteupArea } from "./index.ts";
 
 const writeup = { overview: "![Before](media/a.png)", tldr: "Summary", decisions: null, topics: {} };
 const manifest = { version: 1, title: "Synthetic review", topics: [], files: [], writeup };
@@ -205,6 +205,23 @@ describe("writeup image pins", () => {
       expect(PublishRequest.safeParse({ ...request, files: [image], mediaPins }).success).toBe(false);
     },
   );
+
+  test.each(["\u034f", "\ufe0f", "\u{e0100}", "\u034f \ufe0f"])(
+    "rejects a pin note of only default-ignorable marks and spaces %j without changing writeup areas",
+    (note) => {
+      const mediaPins = [{ ...entry, pins: [{ ...point, note }] }];
+      expect(PublishManifest.safeParse({ ...manifest, media: mediaPins }).success).toBe(false);
+      expect(PublishRequest.safeParse({ ...request, files: [image], mediaPins }).success).toBe(false);
+      expect(WriteupArea.safeParse(note).success).toBe(true);
+    },
+  );
+
+  test("keeps an emoji variation selector in a visible pin note", () => {
+    const note = "Save moved \u2714\ufe0f";
+    const mediaPins = [{ ...entry, pins: [{ ...point, note }] }];
+    expect(PublishManifest.parse({ ...manifest, media: mediaPins }).media).toEqual(mediaPins);
+    expect(PublishRequest.parse({ ...request, files: [image], mediaPins }).mediaPins).toEqual(mediaPins);
+  });
 
   test("requires unique paths of parentless image assets", () => {
     const parse = (files: unknown[], mediaPins: unknown[] = [entry]) =>

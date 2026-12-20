@@ -2772,7 +2772,8 @@ upload them first using HEAD/PUT blobs. A missing reference gives `400 blob_miss
 Import copies PDF resource blobs and derives their title and page count again on the hub.
 Attach to a hub without `pdf-resources` skips each review with a PDF in any revision.
 Without `pdf-page-comments`, attach skips reviews with a `pdf-page` thread before uploading any blobs.
-Without `media-pins`, attach likewise skips reviews with pins in any revision.
+Without `media-pins`, attach likewise skips reviews with pins in any revision. If the hub also
+lacks `news-targets`, the refusal for a doc or thread target takes precedence in either revision order.
 A later attach can copy the whole review after the hub updates.
 Media types are chosen on the hub. Rendered writeup and Markdown blobs are untrusted derived
 content: the hub regenerates them from source through the normal sanitizer and rendering budgets.
@@ -3020,8 +3021,9 @@ Only images accept `pins`, a list of 1–9 entries numbered from 1 in list order
 published image. Coordinates range from 0 to 65535. Supply both dimensions (1–65535 each) for
 a box, or omit both for a point. The note is plain text, 1–200 characters after trimming.
 Before trimming, the note follows the character rules of `WriteupArea`. It must be well-formed
-UTF-16 without line breaks, controls, format characters or blank fillers. Extra fields
-on a pin or request pin entry are refused. Dropped pins leave gaps in the numbering.
+UTF-16 without line breaks, controls, format characters or blank fillers. A note must also contain
+at least one character that is neither whitespace nor a Unicode default-ignorable code point.
+Extra fields on a pin or request pin entry are refused. Dropped pins leave gaps in the numbering.
 
 Only a `diff` entry accepts `notes`; docs and assets reject the field, even an empty array.
 `AgentNote = { side: "old" | "new", start?, end?, quote?, summary, rationale?, ref? }` requires a quote,
@@ -4331,7 +4333,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `downloadDocs` | 50 docs added to one download |
 | `assetBytes` | 26214400 bytes per asset or diff image side |
 | `htmlDocWithAssetsBytes` | 52428800 bytes per HTML or Markdown doc plus its listed assets |
-| `revisionBytes` | 268435456 bytes for writeup source JSON and unique referenced blobs; checked before reading content |
+| `revisionBytes` | 268435456 bytes for stored writeup source JSON and unique referenced blobs. Publish checks before reading content and again with measured pin image sizes before storing the source. |
 | `blocksPerRevision` | 100000 rendered blocks across every path, including the writeup |
 | `renderedBytesPerRevision` | 268435456 rendered JSON bytes across every path, including the writeup |
 | `filesPerRevision` | 10000 files, including HTML assets and Markdown doc media; parented doc assets do not count toward `mediaPerRevision` |

@@ -161,10 +161,8 @@ test("attach holds a PDF page comment before uploading until the hub supports it
   expect(JSON.parse(String(imported?.init.body)).threads).toMatchObject([{ target }]);
 });
 
-test("attach holds a review with pins in an earlier revision until the hub supports them", async () => {
-  const f = await fixture();
-  const original = await readFile(f.manifest);
-  const manifest = JSON.parse(original.toString());
+async function writePinnedShot(f: Awaited<ReturnType<typeof fixture>>) {
+  const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
   manifest.writeup.overview = "![Shot](shot.png)";
   manifest.media = [{ path: "shot.png", pins: [{ x: 0, y: 0, note: "Save" }] }];
   await writeFile(
@@ -172,6 +170,12 @@ test("attach holds a review with pins in an earlier revision until the hub suppo
     Buffer.from("89504e470d0a1a0a0000000d4948445200000040000000200806000000", "hex"),
   );
   await writeFile(f.manifest, JSON.stringify(manifest));
+}
+
+test("attach holds a review with pins in an earlier revision until the hub supports them", async () => {
+  const f = await fixture();
+  const original = await readFile(f.manifest);
+  await writePinnedShot(f);
   const { reviewId } = (await f.publish()).result;
   await writeFile(f.manifest, original);
   expect((await f.publish()).result).toMatchObject({ reviewId, revision: 2 });
@@ -193,6 +197,7 @@ test("attach holds a review with pins in an earlier revision until the hub suppo
   expect(JSON.parse(String(imported?.init.body)).writeups).toHaveLength(2);
   f.calls.length = 0;
   const resend = await f.command();
+  expect(resend.code, resend.text).toBe(0);
   expect(resend.stderr).toContain("recense: 1 review with media pins left out. Update the hub and retry.\n");
   expect(sentCopy()).toBe(false);
   await expect(takeDirect(f.stateDir, reviewId, 0)).rejects.toMatchObject({ code: "review_moved" });
@@ -251,6 +256,31 @@ async function writeNews(manifestPath: string, withDoc: boolean) {
   ];
   await writeFile(manifestPath, JSON.stringify(manifest));
 }
+
+test.each(["pins first", "news first", "same revision"])(
+  "attach refuses unsupported news targets even when the hub also lacks pins (%s)",
+  async (order) => {
+    const f = await fixture();
+    const original = await readFile(f.manifest);
+    if (order !== "news first") await writePinnedShot(f);
+    if (order !== "pins first") await writeNews(f.manifest, true);
+    const { reviewId } = (await f.publish()).result;
+    if (order !== "same revision") {
+      await writeFile(f.manifest, original);
+      if (order === "pins first") await writeNews(f.manifest, true);
+      else await writePinnedShot(f);
+      expect((await f.publish()).result).toMatchObject({ reviewId, revision: 2 });
+    }
+
+    const result = await f.command();
+    expect(result.code, result.text).toBe(1);
+    expect(result.text).toContain(
+      `could not copy review ${reviewId}: writeup.newInRevision.1: Update the hub and retry.\n`,
+    );
+    expect(f.calls.some(({ url }) => url.includes("/blobs/") || url.endsWith("/import"))).toBe(false);
+    expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "pending" });
+  },
+);
 
 async function writeupSourceHashes(db: Db, ownerId: string, reviewId: string) {
   const rows = await db.read((q) =>

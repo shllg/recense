@@ -216,7 +216,8 @@ Images alone can take `pins`. List 1 to 9 per image, numbered from 1 in list ord
 Measure `x` and `y` in whole pixels from the top left of the published image (0 to 65535).
 For a box, add both `width` and `height` in pixels (1 to 65535). For a point, omit both.
 Give each pin a plain-text `note` of 1 to 200 characters on one line. Use well-formed Unicode
-without controls, format characters or blank fillers.
+without controls, format characters or blank fillers. Include at least one character that is
+neither whitespace nor a Unicode default-ignorable code point.
 Publish names and drops pins outside the image, keeping the other numbers. If it cannot read
 the image size, it drops all pins on that image. A box pin and a point pin:
 `{ "path": "media/after.png", "pins": [{ "x": 32, "y": 644, "width": 326, "height": 60, "note": "Save now follows the last field." }, { "x": 130, "y": 115, "note": "The title stays in place." }] }`.

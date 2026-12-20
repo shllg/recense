@@ -16,7 +16,7 @@ export const MediaPin = z
       .string()
       .refine(isPlainWriteupLine, "pin note must be one line of plain visible text")
       .trim()
-      .min(1)
+      .regex(/[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u, "pin note must contain visible text")
       .max(LIMITS.pinNoteChars),
   })
   .refine(({ width, height }) => (width === undefined) === (height === undefined), "supply both width and height");
