@@ -11,7 +11,7 @@ A repo under review may try to run its own code through recense: under mise, its
 point `recense`, `node` or `git` at code it controls, and agents run recense with full rights. These
 checks catch a copy inside the repo.
 
-- `prepare`, `publish`, `tags`, `look`, `wait`, `feedback`, `read`, `reply`, `mcp`, `stop`, `service`, `update`, `skills` and `config project` refuse
+- `prepare`, `publish`, `tags`, `look`, `wait`, `feedback`, `read`, `reply`, `opinion`, `mcp`, `stop`, `service`, `update`, `skills` and `config project` refuse
   a recense whose Node.js or entry resolves inside a repository that holds the working directory
   (`apps/recense/src/cli.ts`, `runtime-repository.ts`). The refusal comes before `main.ts` loads.
   `status --line` runs the same check but stays silent: a refusal or a failed check prints nothing
@@ -80,3 +80,6 @@ checks catch a copy inside the repo.
   package's skills by real path only and reads nothing else there; each note line is inert prose
   starting with `recense: `.
   Tests use fake package managers on a fixture PATH.
+- `recense opinion` prints its guide, or with `--post` one `ContributionResult` line, and never
+  prints the code. It and MCP `post_second_opinion` refuse direct mode: only a server proves the
+  machine.
