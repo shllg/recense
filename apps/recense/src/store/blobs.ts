@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { lstatSync, readFileSync, rmSync } from "node:fs";
 import { open, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, notExists } from "drizzle-orm";
 import type { Db, Queries } from "../db/client.ts";
+import { pendingBlobCleanup, removeBlobCleanup } from "../db/repo/blob-cleanups.ts";
 import { blobs } from "../db/schema.ts";
 import { ensurePrivateDir, ensureStateDir, syncDirectory, tightenSecretFile, writeSecretFile } from "../state/files.ts";
 import { type BlobRead, BlobReadCache } from "./blob-read.ts";
@@ -16,8 +17,17 @@ export class BlobMismatchError extends Error {
 }
 export class BlobTooLargeError extends Error {}
 
-/** A staged file with no blobs row yet stays off limits to removal this long (the window of an import). */
+/** Protect staged files and recently confirmed owner rows for the duration of a publish or import. */
 export const STAGE_PIN_MS = 15 * 60 * 1000;
+
+// A re-upload may reuse an existing row. Cancel a pending cleanup even in that case.
+async function recordBlob(ownerId: string, q: Queries, sha: string, size: number, mediaType: string) {
+  await q
+    .insert(blobs)
+    .values({ ownerId, sha256: sha, size, mediaType })
+    .onConflictDoNothing({ target: [blobs.ownerId, blobs.sha256] });
+  await removeBlobCleanup(ownerId, q, sha);
+}
 
 export class BlobStore {
   private readonly db: Db;
@@ -30,6 +40,9 @@ export class BlobStore {
   // Reference-counted: each stage holds once and a release drops one hold. `until` is the newest
   // expiry of the newest hold, after which the pin no longer protects the file.
   private readonly pins = new Map<string, { holds: number; until: number }>();
+  // An owner may be about to publish or import a blob we just confirmed or received.
+  private readonly leases = new Map<string, number>();
+  private leasePruneThreshold = 4096;
 
   constructor(db: Db, dir: string) {
     ensureStateDir(dir);
@@ -63,22 +76,19 @@ export class BlobStore {
     const sha = createHash("sha256").update(content).digest("hex");
     if (expectedSha !== undefined && sha !== expectedSha) throw new BlobMismatchError();
     const size = content.length;
-    const record = async (q: Queries) => {
-      await q
-        .insert(blobs)
-        .values({ ownerId, sha256: sha, size, mediaType })
-        .onConflictDoNothing({ target: [blobs.ownerId, blobs.sha256] });
-    };
+    const record = (q: Queries) => recordBlob(ownerId, q, sha, size, mediaType);
     if (scope) {
       // The transaction of the caller commits the row later, so the lock cannot cover it: pin the file.
       this.pin(sha);
       this.writeFile(content, sha);
       await record(scope);
+      this.lease(ownerId, sha);
     } else {
       // Write the file and commit the row inside the lock, so a removal sees one or the other whole.
       await this.exclusive(sha, async () => {
         this.writeFile(content, sha);
         await this.db.transaction(record, { offThread: true });
+        this.lease(ownerId, sha);
       });
     }
     return sha;
@@ -116,6 +126,19 @@ export class BlobStore {
     // An expired pin starts over: its holds were abandoned.
     const holds = live && live.until > now ? live.holds + 1 : 1;
     this.pins.set(sha, { holds, until: now + STAGE_PIN_MS });
+  }
+
+  private lease(ownerId: string, sha: string): void {
+    const now = Date.now();
+    const previousSize = this.leases.size;
+    this.leases.set(`${ownerId}:${sha}`, now + STAGE_PIN_MS);
+    if (this.leases.size === previousSize || this.leases.size <= this.leasePruneThreshold) return;
+    for (const [key, until] of this.leases) if (until <= now) this.leases.delete(key);
+    this.leasePruneThreshold = Math.max(4096, 2 * this.leases.size);
+  }
+
+  leased(ownerId: string, sha: string): boolean {
+    return (this.leases.get(`${ownerId}:${sha}`) ?? 0) > Date.now();
   }
 
   private writeFile(content: Uint8Array, sha: string): void {
@@ -184,26 +207,42 @@ export class BlobStore {
     }
   }
 
-  /** True when the owner has the row and its file is present at the recorded size. */
+  /** HEAD lets the CLI skip upload. A pending cleanup needs a fresh put to cancel the retry. */
   async hasWhole(ownerId: string, sha: string): Promise<boolean> {
     if (!/^[0-9a-f]{64}$/.test(sha)) return false;
-    const row = await this.db.read((q) =>
-      q
-        .select({ size: blobs.size })
-        .from(blobs)
-        .where(and(eq(blobs.ownerId, ownerId), eq(blobs.sha256, sha)))
-        .get(),
-    );
-    return row ? this.hasContent(ownerId, sha, row.size) : false;
+    const available = () =>
+      this.db.read((q) =>
+        q
+          .select({ size: blobs.size })
+          .from(blobs)
+          .where(and(eq(blobs.ownerId, ownerId), eq(blobs.sha256, sha), notExists(pendingBlobCleanup(ownerId, q, sha))))
+          .get(),
+      );
+    // A miss must not wait for another owner's lock. Cleanup can race a hit, so check again inside.
+    if (!(await available())) return false;
+    return this.exclusive(sha, async () => {
+      const row = await available();
+      return row ? this.leaseIfPresent(ownerId, sha, row.size) : false;
+    });
   }
 
   /** Presence-only check for an already owner-validated reference; does not load its contents. */
   async hasContent(ownerId: string, sha: string, size: number): Promise<boolean> {
     if (!(await this.has(ownerId, sha))) return false;
+    return this.exclusive(sha, async () => {
+      if (!(await this.has(ownerId, sha))) return false;
+      return this.leaseIfPresent(ownerId, sha, size);
+    });
+  }
+
+  // The caller holds the sha lock and has checked the owner's row.
+  private async leaseIfPresent(ownerId: string, sha: string, size: number): Promise<boolean> {
     try {
       const file = this.path(sha);
       ensurePrivateDir(dirname(file), this.dir);
-      return tightenSecretFile(file) && (await stat(file)).size === size;
+      if (!tightenSecretFile(file) || (await stat(file)).size !== size) return false;
+      this.lease(ownerId, sha);
+      return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
       throw error;
@@ -241,17 +280,21 @@ export class BlobStore {
       await this.exclusive(sha, async () => {
         await rename(temporary, file);
         syncDirectory(dirname(file));
-        await this.db.query((q) =>
-          q
-            .insert(blobs)
-            .values({ ownerId, sha256: sha, size, mediaType: "application/octet-stream" })
-            .onConflictDoNothing({ target: [blobs.ownerId, blobs.sha256] }),
-        );
+        await this.db.transaction((q) => recordBlob(ownerId, q, sha, size, "application/octet-stream"), {
+          offThread: true,
+        });
+        this.lease(ownerId, sha);
       });
     } finally {
       await handle.close();
       await rm(temporary, { force: true });
     }
+  }
+
+  /** A retry after a failed unlink has no row left to supply the byte count. */
+  sizeOnDisk(sha: string): number {
+    if (!/^[0-9a-f]{64}$/.test(sha)) return 0;
+    return lstatSync(this.path(sha), { throwIfNoEntry: false })?.size ?? 0;
   }
 
   /**

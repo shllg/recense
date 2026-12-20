@@ -143,6 +143,7 @@ export function ReviewReading({
       depthSlot={depthSlot}
       {...props}
       writeup={revision.writeup}
+      removedMedia={revision.removedMedia}
       docs={revision.docs}
       changedSince={revision.changedSince}
       files={revision.files}

@@ -95,7 +95,8 @@ export {
   renderMetadataBlocks,
 } from "./render/markdown.ts";
 export { normalizeText } from "./render/normalize.ts";
-export { localMediaPath, type MediaSize } from "./render/sanitize.ts";
+export { markRemovedMediaSources } from "./render/removed-media.ts";
+export { localMediaPath, MEDIA_URL_PREFIX, type MediaSize } from "./render/sanitize.ts";
 export * from "./render/source.ts";
 export { matchQuoteBlock, normalizeMarkdownQuote, type RenderedWriteup, renderWriteup } from "./render/writeup.ts";
 export { buildSampleView } from "./sample/build.ts";

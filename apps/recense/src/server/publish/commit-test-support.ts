@@ -66,6 +66,7 @@ export async function commitFixture(during: During) {
       }
     }
     const app = createApp({
+      stateDir: join(f.dir, "state"),
       db,
       blobs: store,
       instance: { id: f.instanceId, name: "Synthetic" },

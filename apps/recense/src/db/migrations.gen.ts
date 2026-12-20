@@ -475,5 +475,23 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "ALTER TABLE `threads` ADD `question_id` text;",
       "CREATE UNIQUE INDEX `threads_owner_review_question_unique` ON `threads` (`owner_id`,`review_id`,`question_id`) WHERE \"threads\".\"question_id\" is not null;"
     ]
+  },
+  {
+    "tag": "0040_dear_george_stacy",
+    "when": 1797733895616,
+    "hash": "ccabb87eded3f7a6bba608d58a8466998806931da9e2d8b9ceb30527b36613d7",
+    "statements": [
+      "ALTER TABLE `files` ADD `removed_at` integer;",
+      "ALTER TABLE `files` ADD `removed_blob` text;"
+    ]
+  },
+  {
+    "tag": "0041_rapid_slapstick",
+    "when": 1797740992132,
+    "hash": "763f9134801b64c0e00f6ee490f4f74b9343bd84e54fff9ce5e902f427e53121",
+    "statements": [
+      "CREATE TABLE `blob_cleanups` (\n\t`owner_id` text NOT NULL,\n\t`sha256` text NOT NULL,\n\tPRIMARY KEY(`owner_id`, `sha256`),\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE INDEX `blob_cleanups_owner_idx` ON `blob_cleanups` (`owner_id`);"
+    ]
   }
 ];

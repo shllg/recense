@@ -32,6 +32,9 @@ with the reviewer's session can send instructions to the waiting agent in the re
 - `dangerouslySetInnerHTML` takes only server-rendered HTML, and only in `BlockView.tsx`: blocks
   from the pipeline above, and comment `html` from the same pipeline through the link hardener,
   without Shiki. Client code never sets `innerHTML`, `outerHTML` or `insertAdjacentHTML`.
+  The revision view changes stored block HTML in one step only: core's `markRemovedMediaSources`
+  turns a removed writeup media element's `src` into `data-removed`. Any change to it, or any
+  other edit of block HTML after sanitize, needs `recense-security-reviewer`.
 - A doc shown as source never becomes HTML. The server makes Shiki tokens: raw text and a syntax
   role (older revisions: hex colors) the contract checks, shown as React text styled only by the
   role's variable or `--shiki-light`/`--shiki-dark`. Its row is a `text/plain` doc that the content

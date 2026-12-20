@@ -11,7 +11,9 @@ import {
   renderData,
   visitElements,
 } from "./blocks.ts";
-import { mediaLabel } from "./media-view.ts";
+import { MEDIA_URL_PREFIX, mediaLabel } from "./media-view.ts";
+
+export { MEDIA_URL_PREFIX } from "./media-view.ts";
 
 const prefix = "user-content-";
 const forbiddenTags = [
@@ -183,8 +185,6 @@ export type MediaSize = { width: number; height: number };
 
 const validSide = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535;
-
-export const MEDIA_URL_PREFIX = "/api/v1/media/";
 
 /** Normalize a local image reference, rejecting ambiguous or unsafe paths. */
 export function localMediaPath(src: unknown): string | null {

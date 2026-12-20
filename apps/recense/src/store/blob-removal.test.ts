@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { removeUnreferencedBlob } from "../db/repo/blob-removal.ts";
 import { testDb } from "../db/test-support.ts";
@@ -31,12 +32,12 @@ function pausedRemoval(f: Awaited<ReturnType<typeof fixture>>, ownerId: string, 
   return { done, rowGone: rowGone.promise, release: () => gate.resolve() };
 }
 
-function observeQueuedPut(store: BlobStore, order: string[]) {
+function observeQueuedLock(store: BlobStore, onEnter?: () => void) {
   const queued = Promise.withResolvers<void>();
   const exclusive = store.exclusive.bind(store);
   vi.spyOn(store, "exclusive").mockImplementationOnce((sha, operation) => {
     const result = exclusive(sha, () => {
-      order.push("put entered");
+      onEnter?.();
       return operation();
     });
     queued.resolve();
@@ -44,6 +45,88 @@ function observeQueuedPut(store: BlobStore, order: string[]) {
   });
   return queued.promise;
 }
+
+test.each(["put", "scoped put", "putStream"])("%s leases the owner's row for 15 minutes", async (method) => {
+  const f = await fixture();
+  try {
+    vi.setSystemTime(Date.now());
+    if (method === "putStream")
+      await f.store.putStream(f.ownerId, Readable.from([bytes]), sha, bytes.length, bytes.length);
+    else if (method === "scoped put")
+      await f.db.transaction((q) => f.store.put(f.ownerId, bytes, "text/plain", sha, q));
+    else await f.store.put(f.ownerId, bytes, "text/plain");
+    expect(f.store.leased(f.ownerId, sha)).toBe(true);
+    expect(f.store.leased(f.otherOwnerId, sha)).toBe(false);
+    vi.setSystemTime(Date.now() + STAGE_PIN_MS);
+    expect(f.store.leased(f.ownerId, sha)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    await f.cleanup();
+  }
+});
+
+test("lease renewals skip pruning until the map grows past its next threshold", async () => {
+  const f = await fixture();
+  try {
+    vi.setSystemTime(Date.now());
+    // Exercise the map directly so thousands of leases need no file or database writes.
+    const store = f.store as unknown as { lease: BlobStore["lease"]; leases: BlobStore["leases"] };
+    const hash = (i: number) => i.toString(16).padStart(64, "0");
+    const renew = (i: number) => store.lease(f.ownerId, hash(i));
+    const count = 4097;
+    for (let i = 0; i < count; i++) renew(i);
+    vi.setSystemTime(Date.now() + 1);
+    renew(0);
+    vi.setSystemTime(Date.now() + STAGE_PIN_MS - 1);
+    for (let i = 0; i < 100; i++) renew(0);
+    expect(store.leases.size).toBe(count);
+    for (let i = count; i < 2 * count; i++) renew(i);
+    expect(store.leases.size).toBe(2 * count);
+    renew(2 * count);
+    expect(store.leases.size).toBe(count + 2);
+    expect(f.store.leased(f.ownerId, hash(0))).toBe(true);
+    expect(f.store.leased(f.ownerId, hash(1))).toBe(false);
+    expect(f.store.leased(f.ownerId, hash(2 * count))).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    await f.cleanup();
+  }
+});
+
+test.each(["hasWhole", "hasContent"])("%s returns false without waiting for another owner's lock", async (method) => {
+  const f = await fixture();
+  onTestFinished(() => f.cleanup());
+  await f.store.put(f.otherOwnerId, bytes, "text/plain");
+  const removal = pausedRemoval(f, f.otherOwnerId);
+  expect(await removal.rowGone).toBe(true);
+  const queued = observeQueuedLock(f.store);
+  const present =
+    method === "hasWhole" ? f.store.hasWhole(f.ownerId, sha) : f.store.hasContent(f.ownerId, sha, bytes.length);
+  expect(await Promise.race([present, queued])).toBe(false);
+  expect(f.store.leased(f.ownerId, sha)).toBe(false);
+  removal.release();
+  expect(await removal.done).toBe(true);
+});
+
+test.each(["hasWhole", "hasContent"])("%s establishes its lease before the next lock holder runs", async (method) => {
+  const f = await fixture();
+  try {
+    await f.store.put(f.ownerId, bytes, "text/plain");
+    vi.setSystemTime(Date.now() + STAGE_PIN_MS);
+    expect(await f.store.hasContent(f.ownerId, sha, bytes.length + 1)).toBe(false);
+    expect(f.store.leased(f.ownerId, sha)).toBe(false);
+    const queued = observeQueuedLock(f.store);
+    const present =
+      method === "hasWhole" ? f.store.hasWhole(f.ownerId, sha) : f.store.hasContent(f.ownerId, sha, bytes.length);
+    await queued;
+    const next = f.store.exclusive(sha, async () => f.store.leased(f.ownerId, sha));
+    expect(await present).toBe(true);
+    expect(await next).toBe(true);
+  } finally {
+    vi.useRealTimers();
+    await f.cleanup();
+  }
+});
 
 test("a put of the same content queues behind a removal, so its file and row survive together", async () => {
   const f = await fixture();
@@ -53,7 +136,7 @@ test("a put of the same content queues behind a removal, so its file and row sur
   const removal = pausedRemoval(f, f.ownerId, order);
   expect(await removal.rowGone).toBe(true);
   // The other owner's put arrives while the removal holds the lock: it must not run yet.
-  const queued = observeQueuedPut(f.store, order);
+  const queued = observeQueuedLock(f.store, () => order.push("put entered"));
   const putting = f.store.put(f.otherOwnerId, bytes, "text/plain");
   onTestFinished(async () => {
     removal.release();
@@ -87,7 +170,7 @@ test("a put queued first is whole before the removal checks for rows, so the fil
     gate.resolve();
     await holder;
   });
-  const queued = observeQueuedPut(f.store, order);
+  const queued = observeQueuedLock(f.store, () => order.push("put entered"));
   const putting = f.store.put(f.otherOwnerId, bytes, "text/plain");
   onTestFinished(async () => {
     gate.resolve();

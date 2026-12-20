@@ -28,6 +28,20 @@ function hasOtherBlockText(tail: Range, first: HTMLElement) {
   }
   return false;
 }
+// Removal notices are UI text. They have no offsets in the original block.
+function selectedText(range: Range, block: HTMLElement) {
+  if (!block.querySelector(".em-media-removal")) return range.toString();
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let text = "";
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!range.intersectsNode(node) || node.parentElement?.classList.contains("em-media-removal")) continue;
+    const start = node === range.startContainer ? range.startOffset : 0;
+    const end = node === range.endContainer ? range.endOffset : undefined;
+    text += (node as Text).data.slice(start, end);
+  }
+  return text;
+}
+
 export function selectionToAnchor(
   selection: Selection,
   root: HTMLElement,
@@ -57,13 +71,13 @@ export function selectionToAnchor(
   if ((!id && !topicPart) || text === undefined) return { error: "empty" };
   if (id && (first.dataset.blockKind === "diagram" || first.dataset.blockKind === "chart"))
     return normalizeText(text) ? blockAnchor({ id, text }) : { error: "empty" };
-  const quote = normalizeText(effective.toString());
+  const quote = normalizeText(selectedText(effective, first));
   if (quote.length > LIMITS.quoteChars) return { error: "too-long" };
   if (quote.length === 0 || !quote.isWellFormed()) return { error: "empty" };
   const through = effective.cloneRange();
   through.selectNodeContents(first);
   through.setEnd(effective.endContainer, effective.endOffset);
-  const end = normalizeText(through.toString()).length;
+  const end = normalizeText(selectedText(through, first)).length;
   const start = end - quote.length;
   if (start < 0 || normalizeText(text).slice(start, end) !== quote) return { error: "empty" };
   const anchor = makeSpan({ id: id ?? topicPart ?? "", text, html: "", kind: "paragraph", section: "" }, start, end);

@@ -13,6 +13,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { formatBytes } from "../../lib/bytes.ts";
 import { docFilename, docTitle } from "../../lib/doc-navigation.ts";
 import { docTldrRange } from "../../lib/doc-tldr.ts";
 import { docKey, docView, type ReadingDoc, threadOnDoc } from "../../lib/doc-view.ts";
@@ -36,12 +37,6 @@ import { IssueCards } from "./IssueCards.tsx";
 import { PdfDoc } from "./PdfDoc.tsx";
 import { ReadingMenu } from "./ReadingMenu.tsx";
 import { SourceView } from "./SourceView.tsx";
-
-function resourceSize(bytes: number) {
-  if (bytes < 1000) return `${bytes} B`;
-  const [unit, divisor] = bytes < 1_000_000 ? (["KB", 1000] as const) : (["MB", 1_000_000] as const);
-  return `${Number((bytes / divisor).toFixed(1))} ${unit}`;
-}
 
 export function DocView({
   docs,
@@ -257,7 +252,7 @@ export function DocView({
               </span>
               {doc.kind === "pdf" && (
                 <span className="text-fg-3 [font:var(--type-meta)]">
-                  {resourceSize(doc.bytes)}
+                  {formatBytes(doc.bytes)}
                   {doc.pages !== null && ` · ${doc.pages} ${doc.pages === 1 ? "page" : "pages"}`}
                 </span>
               )}

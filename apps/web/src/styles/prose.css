@@ -370,6 +370,20 @@
     border-radius: var(--radius-md);
     background: var(--bg-sunken);
   }
+  .em-prose [data-recense-removed] > [data-removed] {
+    display: none;
+  }
+  .em-prose .em-media-removal {
+    display: block;
+    width: 100%;
+    overflow-wrap: anywhere;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--bg-sunken);
+    color: var(--fg-reading-muted);
+    font: var(--type-body);
+    user-select: none;
+  }
   .em-prose .recense-media-recording[data-recense-unplayable]::after {
     content: "This device can't play this recording. Open it on a computer.";
     order: -1;

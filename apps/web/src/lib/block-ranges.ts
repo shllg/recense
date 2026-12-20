@@ -15,6 +15,7 @@ export function viewportForSpan(block: HTMLElement, start: number, end: number) 
   const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   let raw = "";
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.classList.contains("em-media-removal")) continue;
     const value = node.textContent ?? "";
     const view = node.parentElement?.closest<HTMLElement>(".recense-media-view");
     const range = view && block.contains(view) ? offsets.get(view) : undefined;
@@ -58,6 +59,7 @@ export function mapBlockText(block: HTMLElement) {
   const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   let raw = "";
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.classList.contains("em-media-removal")) continue;
     const start = raw.length;
     raw += node.textContent ?? "";
     if (raw.length > start) nodes.push({ node: node as Text, start, end: raw.length });

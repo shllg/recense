@@ -233,6 +233,7 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
                 : { look: r.look, colorScheme: r.look === "recense" ? (r.colorScheme ?? null) : null };
             return {
               ...r,
+              removedAt: r.removedAt === undefined ? null : Math.min(r.removedAt, now),
               oldHash: r.oldHash ?? null,
               newHash: r.newHash ?? null,
               ownerId,

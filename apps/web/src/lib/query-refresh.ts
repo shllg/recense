@@ -26,6 +26,14 @@ export function cancelFirstItemsRead(client: QueryClient) {
   });
 }
 
+export async function refreshMediaQueries(client: QueryClient) {
+  // A reopened revision must not render cached players while it refetches.
+  client.removeQueries({ queryKey: ["revision"], type: "inactive" });
+  const keys = [["revision"], ["storage"]];
+  await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
+  refreshQueries(client, keys);
+}
+
 /** Events and settled writes share one batch, even when the initiating page unmounts. */
 export function refreshQueries(
   client: QueryClient,

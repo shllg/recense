@@ -502,6 +502,26 @@ test("viewed events invalidate only the review's revision queries in every tab, 
   }
 });
 
+test("media immediately drops inactive revisions and refreshes open revisions and storage across tabs", async () => {
+  const leader = await mount();
+  const follower = await mount();
+  const current = observe(leader.client, ["revision", id, "1"], Date.now());
+  const otherReview = observe(follower.client, ["revision", other, "2"], Date.now());
+  const storage = observe(follower.client, ["storage"], Date.now());
+  const inactive = ["revision", other, 1];
+  for (const tab of [leader, follower]) tab.client.setQueryData(inactive, "cached");
+  act(() => source().emit("media", {}));
+  await tick(0);
+  for (const tab of [leader, follower]) expect(tab.client.getQueryState(inactive)).toBeUndefined();
+  await tick();
+  for (const tab of [leader, follower])
+    expect(tab.invalidate.mock.calls.map(([options]) => options?.queryKey)).toEqual([["revision"], ["storage"]]);
+  for (const query of [current, otherReview, storage]) {
+    expect(query.fetcher).toHaveBeenCalledOnce();
+    query.stop();
+  }
+});
+
 test("a burst of settled writes and viewed events share one refetch batch", async () => {
   const { client, invalidate } = await mount();
   const revision = observe(client, ["revision", id, "1"], Date.now());
@@ -793,6 +813,8 @@ test.each([{}, { reviewId: id }])(
 );
 
 test.each([
+  { type: "media", payload: {}, key: ["revision", id, 1] },
+  { type: "media", payload: {}, key: ["storage"] },
   { type: "tags", payload: {}, key: ["tags"] },
   { type: "delete", payload: { reviewId: id, revision: 1 }, key: ["tags"] },
   { type: "tags", payload: { reviewId: id }, key: ["items", { version: 1 }] },

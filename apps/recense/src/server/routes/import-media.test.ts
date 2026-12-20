@@ -1,9 +1,59 @@
 import { randomUUID } from "node:crypto";
 import { ImportBundle, RevisionView } from "@recense/contract";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { files } from "../../db/schema.ts";
+import { STAGE_PIN_MS } from "../../store/blobs.ts";
 import { classicPdf } from "../../test/pdf.ts";
 import { avifNamedMp4, matroska, mp4, webm } from "../../test/recording.ts";
+import * as prepare from "../import/prepare.ts";
 import { bundle, importFixture, required } from "./import-test-support.ts";
+
+test("a prepared attach import commits its recording after media removal marks the only other reference", async () => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  vi.spyOn(Date, "now").mockImplementation(f.deps.now);
+  const { ownerId, deps } = f;
+  const hash = await deps.blobs.put(ownerId, mp4, "video/mp4");
+  await f.db.query((q) =>
+    q.insert(files).values({
+      ownerId,
+      revisionId: f.revisionId,
+      path: "old.mp4",
+      role: "asset",
+      mediaType: "video/mp4",
+      ord: 0,
+      newBlob: hash,
+    }),
+  );
+  f.advance(7 * 86_400_000 + 1);
+  const input = ImportBundle.parse(await bundle(f));
+  input.files.push({
+    ...required(input.files[0]),
+    id: randomUUID(),
+    role: "asset",
+    path: "clip.mp4",
+    ord: 1,
+    newBlob: hash,
+  });
+  expect(deps.blobs.leased(ownerId, hash)).toBe(false);
+  const remove = () => f.request("/storage/media-removal", "POST", { kind: "recordings", olderThanDays: 7 });
+  const prepareImport = prepare.prepareImport;
+  let removal: Response | undefined;
+  vi.spyOn(prepare, "prepareImport").mockImplementationOnce(async (...args) => {
+    const prepared = await prepareImport(...args);
+    removal = await remove();
+    return prepared;
+  });
+  const imported = await f.importRequest("/import", input);
+  expect(await removal?.json()).toEqual({ files: 1, writeups: 1, bytes: 0 });
+  expect(imported.status).toBe(201);
+  f.advance(STAGE_PIN_MS);
+  expect(await (await remove()).json()).toEqual({ files: 0, writeups: 0, bytes: 0 });
+  expect(await deps.blobs.get(ownerId, hash)).toEqual(new Uint8Array(mp4));
+});
 
 test("imports a historical revision with an extension-only media path", async () => {
   const f = await importFixture();

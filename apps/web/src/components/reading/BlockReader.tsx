@@ -32,7 +32,7 @@ import { Lightbox } from "./Lightbox.tsx";
 import { ReadingGroup } from "./ReadingGroup.tsx";
 import { ReadingThreads } from "./ReadingThreads.tsx";
 import { threadAtPoint } from "./reader-thread-ranges.ts";
-import { type LightboxItem, useScreenshots } from "./screenshots.ts";
+import { type LightboxItem, RemovedMedia, useScreenshots } from "./screenshots.ts";
 import { hiddenByFold, useParagraphPicks } from "./use-paragraph-picks.ts";
 import { useReaderThreads } from "./use-reader-threads.ts";
 import { WriteupDetails } from "./WriteupDetails.tsx";
@@ -52,6 +52,7 @@ export type ReaderProps = {
   changedBlocks: RevisionView["changedBlocks"];
   threads: RevisionView["threads"];
   topics?: RevisionView["topics"];
+  removedMedia?: RevisionView["removedMedia"];
   resolvedBlockId?: string;
   resumedBlockId?: string;
   activeThreadId?: string;
@@ -127,6 +128,7 @@ export function BlockReader({
   activeThreadId,
   threadJump,
   files = emptyFiles,
+  removedMedia,
   onNote,
   lead,
   footer,
@@ -138,6 +140,10 @@ export function BlockReader({
   onNote?: (id: string) => void;
 }) {
   const readOnly = useReadOnlyReview();
+  const removed = useMemo(
+    () => (removedMedia?.length ? new Map(removedMedia.map(({ url, removedAt }) => [url, removedAt])) : undefined),
+    [removedMedia],
+  );
   const headingBase = useId();
   const hintId = useId();
   const hint = paragraphHint(useShortcutHints()("thread.comment").kbd);
@@ -167,8 +173,8 @@ export function BlockReader({
       return block?.kind === "diagram" ? (block.source ?? block.text) : undefined;
     },
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A gallery's DOM snapshot belongs to one review revision.
-  useLayoutEffect(() => closeGallery(), [reviewId, revision, closeGallery]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A gallery snapshot expires when the review, revision or removed media change.
+  useLayoutEffect(() => closeGallery(), [reviewId, revision, removedMedia, closeGallery]);
   const openComposer = (next: Target, from?: HTMLElement) => {
     if (readOnly) return;
     readingThreads.close();
@@ -584,7 +590,7 @@ export function BlockReader({
   );
   return (
     <>
-      {reader}
+      <RemovedMedia value={removed}>{reader}</RemovedMedia>
       <span hidden id={hintId}>
         {hint}
       </span>

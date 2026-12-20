@@ -323,6 +323,16 @@ export const blobs = sqliteTable(
   ],
 );
 
+// A failed unlink can outlive both the blob row and the review that held it.
+export const blobCleanups = sqliteTable(
+  "blob_cleanups",
+  {
+    ownerId: ownerId(),
+    sha256: text("sha256").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.sha256] }), index("blob_cleanups_owner_idx").on(t.ownerId)],
+);
+
 export const topics = sqliteTable(
   "topics",
   {
@@ -417,6 +427,8 @@ export const files = sqliteTable(
     mediaType: text("media_type").notNull(),
     oldBlob: text("old_blob"),
     newBlob: text("new_blob"),
+    removedAt: integer("removed_at"),
+    removedBlob: text("removed_blob"),
     oldHash: text("old_hash"),
     newHash: text("new_hash"),
     renderedBlob: text("rendered_blob"),

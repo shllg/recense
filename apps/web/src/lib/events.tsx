@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { subscribeReviewEvents } from "./event-stream.ts";
 import { InboxArrivalsProvider } from "./inbox-arrivals.tsx";
-import { refreshQueries } from "./query-refresh.ts";
+import { refreshMediaQueries, refreshQueries } from "./query-refresh.ts";
 import { requestThemeSync } from "./theme.ts";
 
 const PublishedRevisions = createContext<ReadonlyMap<string, number>>(new Map());
@@ -29,6 +29,10 @@ export function ReviewEventsProvider({ children, enabled = true }: { children: R
       return;
     }
     const receive = (event: ReviewEvent) => {
+      if (event.type === "media") {
+        void refreshMediaQueries(client);
+        return;
+      }
       if (event.type === "views") {
         void client.cancelQueries({ queryKey: ["views"] }).then(() => refreshQueries(client, [["views"]]));
         return;

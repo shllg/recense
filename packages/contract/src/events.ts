@@ -20,6 +20,7 @@ export const ReviewEventName = z.enum([
   "tags",
   "views",
   "themes",
+  "media",
 ]);
 export type ReviewEventName = z.infer<typeof ReviewEventName>;
 /** The SSE keepalive: sent as `event: ping` with `data: {}` every 25 s. It is not a ReviewEvent. */
@@ -47,5 +48,6 @@ export const ReviewEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("tags"), reviewId: z.uuid().optional() }),
   z.object({ type: z.literal("views") }),
   z.object({ type: z.literal("themes") }),
+  z.object({ type: z.literal("media") }),
 ]);
 export type ReviewEvent = z.infer<typeof ReviewEvent>;

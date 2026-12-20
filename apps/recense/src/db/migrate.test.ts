@@ -63,6 +63,7 @@ test("migrations apply to an empty file and a second run applies nothing", async
       "__recense_migrations",
       "agent_notes",
       "agent_waiters",
+      "blob_cleanups",
       "blobs",
       "changed_blocks",
       "comments",

@@ -84,6 +84,7 @@ interface CopyGateOptions {
   hubHasResources: boolean;
   hubHasPdfPage: boolean;
   hubHasQuestions?: boolean;
+  hubHasRemovedMedia?: boolean;
   hubHasFlaggedTextSide: boolean;
 }
 
@@ -99,6 +100,7 @@ async function copyGate(
     hubHasResources,
     hubHasPdfPage,
     hubHasQuestions,
+    hubHasRemovedMedia,
     hubHasFlaggedTextSide,
   }: CopyGateOptions,
   now: number,
@@ -117,6 +119,8 @@ async function copyGate(
     .select()
     .from(questionSets)
     .where(and(eq(questionSets.ownerId, ownerId), eq(questionSets.reviewId, reviewId)));
+  if (!hubHasRemovedMedia && fileRows.some((file) => file.removedBlob !== null))
+    return { kind: "unsupportedRemovedMedia" as const };
   if (!hubHasQuestions && sets.length) return { kind: "unsupportedQuestions" as const };
   if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
     return { kind: "unsupportedResources" as const };
@@ -236,6 +240,7 @@ export async function snapshot(
   hubHasQuestions = false,
   hubHasHistoricalChoices = false,
   hubHasPdfPage = false,
+  hubHasRemovedMedia = false,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   const gate = await copyGate(
@@ -251,6 +256,7 @@ export async function snapshot(
       hubHasPdfPage,
       hubHasFlaggedTextSide,
       hubHasQuestions,
+      hubHasRemovedMedia,
     },
     now,
   );
@@ -386,8 +392,9 @@ export async function snapshot(
     })),
     files: [
       ...questionFiles,
-      ...fileRows.map(({ headings: _headings, terms: _terms, oldHash, newHash, ...file }) => ({
+      ...fileRows.map(({ headings: _headings, terms: _terms, oldHash, newHash, removedAt, removedBlob, ...file }) => ({
         ...file,
+        ...(removedAt !== null && removedBlob !== null ? { removedAt, removedBlob } : {}),
         title: file.role === "doc" ? file.title : null,
         ...(file.flag ? { oldHash, newHash } : {}),
         ...(file.role === "doc" && file.mediaType === "text/plain" ? { view: "source" as const } : {}),

@@ -25,6 +25,7 @@ import {
   type DownloadRenderTheme,
   type DownloadThreadInput,
   type FileThreads,
+  MEDIA_URL_PREFIX,
   type ResolveResult,
   routeDownloadThreads,
   themeDownloadLook,
@@ -217,7 +218,11 @@ async function revisionDownload(
     .all();
   // Match the media route by keeping the first media type for each blob.
   const media = new Map<string, typeof files.$inferSelect>();
+  const removedMedia = new Map<string, string>();
   for (const file of mediaRows) {
+    // The static download has no reader locale or time zone. Use the UTC day of the same removal timestamp.
+    if (file.removedBlob && file.removedAt !== null)
+      removedMedia.set(MEDIA_URL_PREFIX + file.removedBlob, new Date(file.removedAt).toISOString().slice(0, 10));
     if (file.newBlob && !media.has(file.newBlob)) media.set(file.newBlob, file);
   }
   const resolveMedia = (sha: string) => resolveFile(media.get(sha));
@@ -498,6 +503,7 @@ async function revisionDownload(
           theme,
           details: { ...details, links: publishMeta(stored).links },
           writeup: rendered,
+          removedMedia,
           topics: parse(TopicMeta.array().max(LIMITS.topicsPerReview + 1), topicRows.map(topicView)),
           resolveMedia,
           inlineBudget: budget,

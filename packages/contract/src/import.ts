@@ -66,6 +66,8 @@ const ImportRows = z.object({
           .max(LIMITS.filesPerRevision - 1),
         oldBlob: Sha256.nullable(),
         newBlob: Sha256.nullable(),
+        removedBlob: Sha256.optional(),
+        removedAt: z.int().nonnegative().optional(),
         oldHash: Sha256.nullable().optional(),
         newHash: Sha256.nullable().optional(),
         renderedBlob: Sha256.nullable(),
@@ -76,7 +78,18 @@ const ImportRows = z.object({
         flag: FileFlag.nullable(),
         parentDocId: id.nullable(),
       })
-      .superRefine(validateDocView),
+      .superRefine(validateDocView)
+      .refine(
+        (file) =>
+          file.removedBlob === undefined
+            ? file.removedAt === undefined
+            : file.removedAt !== undefined &&
+              file.role === "asset" &&
+              file.newBlob === null &&
+              file.parentDocId === null &&
+              hasMediaExtension(file.path),
+        "only removed writeup media carry a removal hash and time",
+      ),
   ),
   docAssets: z.array(z.object({ revisionId: id, docId: id, assetId: id })),
   diffImages: z
@@ -226,6 +239,7 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
       doc?.role !== "doc" ||
       (!isRenderedHtmlDoc(doc) && !isRenderedMarkdownDoc(doc)) ||
       asset?.role !== "asset" ||
+      asset.removedBlob !== undefined ||
       (isRenderedMarkdownDoc(doc) && !hasMediaExtension(asset.path))
     )
       issue("invalid doc asset association");
@@ -291,6 +305,8 @@ export function importPublishInput(
     ...filledPublishMeta(meta),
     files: files.map((f) => ({
       ...f,
+      // Validate and render the original declaration. The bundle itself holds no live reference.
+      newBlob: f.removedBlob ?? f.newBlob,
       status: f.status ?? undefined,
       title: f.title ?? undefined,
       topic: f.topicSlug ?? undefined,

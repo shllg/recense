@@ -175,6 +175,45 @@ test.each(["writeup", "Markdown doc"])("replaces a %s recording with one note an
   expect(resolveMedia).not.toHaveBeenCalled();
 });
 
+test("removed images and recordings keep escaped hostile captions and dated notices without loading media", async () => {
+  const video = "b".repeat(64);
+  const media = new Map([
+    ["shot.png", sha],
+    ["clip.mp4", video],
+  ]);
+  const caption = '<script>alert(1)</script> <img src=x onerror=bad()> <a href="javascript:bad()">link</a>';
+  const alt = caption.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const blocks = await renderMarkdownWithBudget(
+    `![${alt}](shot.png) ![${alt}](clip.mp4) [bad](javascript:alert(1))`,
+    "overview",
+    { highlightedBytes: 0 },
+    undefined,
+    media,
+  );
+  const resolveMedia = vi.fn(async () => png);
+  const html = await buildWriteupDownload({
+    title: "Removed media",
+    details,
+    writeup: writeup(blocks),
+    topics: [],
+    resolveMedia,
+    removedMedia: new Map([
+      [`/api/v1/media/${sha}`, "2026-03-01"],
+      [`/api/v1/media/${video}`, "2026-03-02"],
+    ]),
+  });
+  const nodes = parsed(html);
+  expect(resolveMedia).not.toHaveBeenCalled();
+  expect(html).not.toMatch(/<img|<video|<script|\/api\/v1\/media\//i);
+  expect(nodes.some((el) => String(el.properties.href).startsWith("javascript:"))).toBe(false);
+  const textOf = (name: string) => nodes.filter((el) => el.properties.className?.toString() === name).map(hastText);
+  expect(textOf("recense-media-caption")).toEqual([caption, caption]);
+  expect(textOf("recense-media-note")).toEqual([
+    "Image removed to free space on 2026-03-01",
+    "Recording removed to free space on 2026-03-02",
+  ]);
+});
+
 test("leaves oversized images out with one visible note at the top", async () => {
   const html = await render([imageBlock, imageBlock], async () => "too-large");
   expect(parsed(html).some((el) => el.tagName === "img")).toBe(false);

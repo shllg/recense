@@ -64,7 +64,7 @@ export async function initializeServerState(stateDir: string, options: { tokens?
       },
       { offThread: true },
     );
-    return { db, instance, ownerId: setup.ownerId, blobs: new BlobStore(db, stateDir) };
+    return { db, stateDir, instance, ownerId: setup.ownerId, blobs: new BlobStore(db, stateDir) };
   } catch (error) {
     await db?.close();
     const { code, path } = error as NodeJS.ErrnoException;

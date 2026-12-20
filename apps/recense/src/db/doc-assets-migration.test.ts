@@ -73,6 +73,7 @@ test("migration backfills only parent-listed assets and keeps them serving", asy
       ),
     ).toEqual([[owner, revision, doc]]);
     const app = createApp({
+      stateDir: join(dir, "state"),
       db,
       blobs,
       instance: { id: instance, name: "Synthetic" },
