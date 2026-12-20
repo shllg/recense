@@ -8,7 +8,7 @@ export const MoreMenuItems = createContext<(items: MenuItem[] | undefined) => vo
 const emptyItems: MenuItem[] = [];
 
 export type ReviewFrameActions = {
-  opinions?: SecondOpinionMenu;
+  opinions?: Partial<SecondOpinionMenu>;
   onCommentReview?: () => void;
   downloadHref?: string;
   onDownload?: () => void;

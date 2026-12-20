@@ -246,14 +246,19 @@ function BinSettings() {
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {items.map((item) => (
             <li key={item.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-line-1 px-3 py-2">
-              <div className="min-w-0 flex-1">
-                <p className="m-0 truncate text-14 font-medium" dir="auto">
+              <Link
+                to="/r/$reviewId"
+                params={{ reviewId: item.id }}
+                aria-label={item.title}
+                className="flex min-h-(--touch-min) min-w-0 flex-1 flex-col justify-center"
+              >
+                <span className="truncate text-14 font-medium" dir="auto">
                   {item.title}
-                </p>
-                <p className="m-0 truncate text-13 text-fg-3" dir="auto">
+                </span>
+                <span className="truncate text-13 text-fg-3" dir="auto">
                   {item.machine} · Deleted {relativeTime(item.binnedAt, now)}
-                </p>
-              </div>
+                </span>
+              </Link>
               <Button disabled={pending} onClick={() => void restore(item)}>
                 Restore
               </Button>

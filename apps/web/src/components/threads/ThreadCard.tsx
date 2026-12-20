@@ -404,7 +404,6 @@ function Comment({
   };
   const agent = comment.author === "agent";
   const contributor = comment.contributor;
-  const name = contributor ? `${contributor.name} · ${contributor.label}` : agent ? "Agent" : "You";
   const editable = !readOnly && isUnsentComment(comment);
   useThreadComposer(editable && editing);
   return (
@@ -413,8 +412,19 @@ function Comment({
         <Icon icon={contributor ? MessageCircle : agent ? Bot : User} size={13} />
       </span>
       <header className="em-comment__head">
-        <span className="em-comment__name min-w-0 max-w-full truncate" title={contributor ? name : undefined}>
-          {name}
+        <span
+          className="em-comment__name min-w-0 max-w-full truncate"
+          title={contributor ? `${contributor.name} · ${contributor.label}` : undefined}
+        >
+          {contributor ? (
+            <>
+              <bdi>{contributor.name}</bdi> · <bdi>{contributor.label}</bdi>
+            </>
+          ) : agent ? (
+            "Agent"
+          ) : (
+            "You"
+          )}
         </span>
         {agent && comment.outcome && <OutcomeBadge outcome={comment.outcome} />}
         {editable && (

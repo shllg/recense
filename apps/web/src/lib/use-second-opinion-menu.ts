@@ -18,19 +18,35 @@ export type SecondOpinionMenu = {
   onOpenChange: (open: boolean) => void;
 };
 
+export function useRevokeGrantsItem(
+  reviewId: string,
+  onRevoke: (origin?: MenuOrigin) => void,
+  { load, pending }: { load: boolean; pending: boolean },
+): MenuItem | undefined {
+  const list = useQuery({ ...grantsQuery(reviewId), enabled: load, subscribed: load });
+  const grants = list.data?.grants;
+  useWakeTimer(load && grants ? grants.map((grant) => grant.expiresAt) : [], () => void list.refetch());
+  if (!grants?.length) return;
+  return {
+    label: "Revoke second-opinion codes",
+    icon: KeyRound,
+    disabled: pending,
+    danger: true,
+    opensDialog: true,
+    onSelect: onRevoke,
+  };
+}
+
 export function useSecondOpinionMenu(
   review: ReviewView,
   onRevoke: (origin?: MenuOrigin) => void,
 ): SecondOpinionMenu | undefined {
   const [open, setOpen] = useState(false);
-  const enabled = open && !review.movedTo;
-  const list = useQuery({ ...grantsQuery(review.id), enabled, subscribed: enabled });
   const issue = useIssueGrant(review.id);
+  const revoke = useRevokeGrantsItem(review.id, onRevoke, { load: open && !review.movedTo, pending: issue.isPending });
   const getOrigin = use(PublicOrigin);
   const router = useRouter();
   const toast = useToast();
-  const grants = list.data?.grants;
-  useWakeTimer(enabled && grants ? grants.map((grant) => grant.expiresAt) : [], () => void list.refetch());
   if (review.movedTo) return;
 
   const copy = async () => {
@@ -57,16 +73,7 @@ export function useSecondOpinionMenu(
       disabled: !getOrigin || issue.isPending,
       onSelect: () => void copy(),
     },
-    revoke: grants?.length
-      ? {
-          label: "Revoke second-opinion codes",
-          icon: KeyRound,
-          disabled: issue.isPending,
-          danger: true,
-          opensDialog: true,
-          onSelect: onRevoke,
-        }
-      : undefined,
+    revoke,
     onOpenChange: setOpen,
   };
 }

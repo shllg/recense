@@ -12,7 +12,7 @@ import { ReviewFacts } from "./ReviewFacts.tsx";
 
 export type ReviewDialog = { panel: "details" | "download" | "revoke"; origin?: MenuOrigin };
 
-function RevokeGrantsDialog({
+export function RevokeGrantsDialog({
   reviewId,
   origin,
   returnFocus,

@@ -88,7 +88,12 @@ test("a contributor starts an open thread with a literal byline and only the rev
   expect(article.dataset.state).toBe("open");
   expect(screen.getByText("Open")).toBeTruthy();
   expect(screen.queryByText(/^(Unsent|Sent|You|Agent)$/)).toBeNull();
-  expect(screen.getByText("Workshop · <img src=x onerror=alert(1)>")).toBeTruthy();
+  const byline = screen.getByTitle("Workshop · <img src=x onerror=alert(1)>");
+  expect(byline.textContent).toBe("Workshop · <img src=x onerror=alert(1)>");
+  expect(Array.from(byline.querySelectorAll("bdi"), (part) => part.textContent)).toEqual([
+    "Workshop",
+    "<img src=x onerror=alert(1)>",
+  ]);
   expect(article.querySelector("img, [data-agent]")).toBeNull();
   expect(screen.getByText("Check the route")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Edit|Delete/ })).toBeNull();

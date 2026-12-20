@@ -121,7 +121,7 @@ function AppFrameContent({
           onSelect: () => void runShortcut("palette.open"),
         },
         { label: "Copy link", icon: LinkIcon, disabled: !review.linksReady, onSelect: copyPageLink },
-        ...(actions?.opinions ? [actions.opinions.issue] : []),
+        ...(actions?.opinions?.issue ? [actions.opinions.issue] : []),
         ...(actions?.onCommentReview
           ? [{ label: "Comment on review", icon: MessageSquarePlus, onSelect: actions.onCommentReview }]
           : []),

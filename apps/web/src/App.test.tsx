@@ -793,14 +793,16 @@ test.each([1280, 390])("a moved item has no second-opinion actions at %i px", as
   expect(fetchMock.mock.calls.some(([path]) => path === grantPath)).toBe(false);
 });
 
-test("the phone More menu drops second-opinion actions when an open item enters the bin", async () => {
-  width = 390;
+test.each([1280, 390])("a binned item allows revoking codes but never issuing them at %i px", async (size) => {
+  width = size;
   mockGrants(true);
-  mount(`/r/${id}`);
-  await screen.findByRole("heading", { name: item.title, level: 1 });
-  const menu = await openItemMenu();
-  await menu.findByRole("menuitem", { name: revokeLabel });
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  if (size === 390) {
+    mount(`/r/${id}`);
+    await screen.findByRole("heading", { name: item.title, level: 1 });
+    const menu = await openItemMenu();
+    await menu.findByRole("menuitem", { name: revokeLabel });
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  }
   const fallback = fetchMock.getMockImplementation();
   if (!fallback) throw new Error("Missing synthetic fetch");
   fetchMock.mockImplementation(async (path, init) =>
@@ -808,11 +810,22 @@ test("the phone More menu drops second-opinion actions when an open item enters 
       ? Response.json({ error: { code: "review_in_bin", message: "In the bin." } }, { status: 409 })
       : fallback(path, init),
   );
-  await act(() => client.invalidateQueries({ queryKey: reviewQuery(id).queryKey }));
+  if (size === 390) await act(() => client.invalidateQueries({ queryKey: reviewQuery(id).queryKey }));
+  else mount(`/r/${id}`);
   await screen.findByText("This review is in the bin.");
   const binned = await openItemMenu();
   expect(binned.queryByRole("menuitem", { name: issueLabel })).toBeNull();
-  expect(binned.queryByRole("menuitem", { name: revokeLabel })).toBeNull();
+  fireEvent.click(await binned.findByRole("menuitem", { name: revokeLabel }));
+  const dialog = within(await screen.findByRole("alertdialog", { name: /Revoke second-opinion codes/ }));
+  fireEvent.click(dialog.getByRole("button", { name: "Revoke codes" }));
+  await screen.findByText("Second-opinion codes revoked");
+  expect(fetchMock).toHaveBeenCalledWith(grantPath, expect.objectContaining({ method: "DELETE" }));
+  expect(fetchMock.mock.calls.some(([path]) => path === `/api/v1/reviews/${id}/restore`)).toBe(false);
+  if (size === 390) {
+    const empty = await openItemMenu();
+    expect(empty.queryByRole("menuitem", { name: revokeLabel })).toBeNull();
+    expect(empty.queryByRole("menuitem", { name: issueLabel })).toBeNull();
+  } else expect(screen.queryByRole("button", { name: "More review actions" })).toBeNull();
 });
 
 test.each(["loaded", "failed"])("page and spot links wait for settings (%s) and copy on click", async (outcome) => {
@@ -5417,7 +5430,7 @@ test.each([false, true])(
     });
     fireEvent.click(await screen.findByRole("button", { name: "Later" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open comments" }));
-    if (hasOpinion) expect(await screen.findByText("Workshop · Routing")).toBeTruthy();
+    if (hasOpinion) expect((await screen.findByTitle("Workshop · Routing")).textContent).toBe("Workshop · Routing");
     const menu = await openItemMenu();
     expect(menu.getByRole("menuitem", { name: issueLabel })).toBeTruthy();
   },
