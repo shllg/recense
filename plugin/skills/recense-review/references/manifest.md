@@ -217,17 +217,8 @@ Measure `x` and `y` in whole pixels from the top left of the published image (0 
 For a box, add both `width` and `height` in pixels (1 to 65535). For a point, omit both.
 Give each pin a plain-text `note` of 1 to 200 characters on one line, without tabs or controls.
 Publish names and drops pins outside the image, keeping the other numbers. If it cannot read
-the image size, it drops all pins on that image.
-
-```json
-{
-  "path": "media/after.png",
-  "pins": [
-    { "x": 32, "y": 644, "width": 326, "height": 60, "note": "Save now follows the last field." },
-    { "x": 130, "y": 115, "note": "The title stays in place." }
-  ]
-}
-```
+the image size, it drops all pins on that image. A box pin and a point pin:
+`{ "path": "media/after.png", "pins": [{ "x": 32, "y": 644, "width": 326, "height": 60, "note": "Save now follows the last field." }, { "x": 130, "y": 115, "note": "The title stays in place." }] }`.
 
 How to show them in the writeup is in [the writing reference](writing.md).
 
