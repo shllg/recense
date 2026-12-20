@@ -462,8 +462,11 @@ export function hardenLinks() {
           file.data.docBaseUsed = true;
           const link = resolveDocLink(base, withoutDocQuery(src), docs);
           if (link && isPdfPath(link.path)) {
+            // Heading ids depend on the same author id counts as the metadata pass.
+            const { id } = element.properties;
             element.tagName = "a";
             element.properties = {
+              id,
               className: ["recense-pdf-card"],
               href: `?${new URLSearchParams({ tab: "docs", doc: link.path })}`,
             };

@@ -34,7 +34,7 @@ import { collectStructure } from "./headings.ts";
 import { imageGallery } from "./images.ts";
 import { issueFor, issueLinks, linkIssues, repoHost } from "./issues.ts";
 import { parentMessage } from "./messages.ts";
-import { isPdfHost, scanPdfEmbeds, updatePdfEmbeds } from "./pdf-embeds.ts";
+import { isPdfHost, pdfScrollTarget, scanPdfEmbeds, updatePdfEmbeds } from "./pdf-embeds.ts";
 import { captureSelection, clearPick, commenting, listenForPicks, syncStop } from "./pick.ts";
 import { goTo, holdPosition, onScroll, releasePin, schedulePosition, scroll, scrollTo } from "./position.ts";
 import { clearJump, clearSelection, highlight, jump, ranges } from "./selection.ts";
@@ -133,7 +133,7 @@ function fragmentTarget(fragment: string, link: Element) {
   for (const tree of roots) {
     const prototype = tree === document ? window.Document.prototype : window.DocumentFragment.prototype;
     const target = dom(prototype, "getElementById", tree as Document | DocumentFragment, fragment);
-    if (target && !descriptionSpans.has(target)) return target;
+    if (target && !descriptionSpans.has(target)) return pdfScrollTarget(target);
   }
   for (const tree of roots) {
     const prototype = tree === document ? window.Document.prototype : window.DocumentFragment.prototype;

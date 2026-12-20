@@ -1,6 +1,7 @@
 ---
 paths:
   - "packages/core/src/clean-doc-title.ts"
+  - "packages/contract/src/clean-doc-title.ts"
   - "packages/core/src/hover-card.ts"
   - "packages/core/src/passage/**"
   - "packages/core/src/html-rules.ts"

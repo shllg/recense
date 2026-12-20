@@ -155,7 +155,7 @@ test("only parent thumbnail jobs within bounds load and invalid page counts fail
   expect(getDocument).not.toHaveBeenCalled();
   send(96);
   await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:pdf-thumb-failed", request: 9 }, "*"));
-  expect(getDocument).toHaveBeenCalledOnce();
+  expect(getDocument).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ maxImageSize: 16_777_216 }));
   expect(getDocument.mock.results[0]?.value.destroy).toHaveBeenCalledOnce();
   for (const method of [
     pdf.getPage,

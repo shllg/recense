@@ -38,7 +38,9 @@ type Card = {
 type Preview = { cards: Card[]; url?: string };
 const previews = new Map<string, Preview>();
 const hosts = new WeakSet<EventTarget>();
+const hostBySource = new WeakMap<Node, HTMLElement>();
 export const isPdfHost = (node: EventTarget) => hosts.has(node);
+export const pdfScrollTarget = (target: Element) => hostBySource.get(target) ?? target;
 let request = 0;
 let sheet: CSSStyleSheet | undefined;
 
@@ -94,6 +96,9 @@ function label(card: Card, text: ReturnType<typeof pdfCardText>) {
 function place(source: Node, path: string, text: ReturnType<typeof pdfCardText>) {
   const host = createElement("div");
   hosts.add(host);
+  hostBySource.set(source, host);
+  const slot = elementCall("getAttribute", source, "slot");
+  if (slot !== null) elementCall("setAttribute", host, "slot", slot);
   elementCall("setAttribute", host, "data-recense-pdf-embed", "");
   important(host, {
     display: "block",
@@ -156,6 +161,7 @@ function removeCards() {
     revoke(preview);
     for (const { host, source, display, priority } of preview.cards) {
       hosts.delete(host);
+      hostBySource.delete(source);
       elementCall("remove", host);
       if (display) styleCall("setProperty", styleOf(source), "display", display, priority);
       else styleCall("removeProperty", styleOf(source), "display");

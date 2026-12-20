@@ -297,10 +297,8 @@
   .em-prose a.recense-pdf-card:focus-visible {
     box-shadow: var(--focus-ring);
   }
-  .recense-pdf-fallback:not(:only-child) {
-    display: none;
-  }
   .recense-pdf-picture {
+    grid-area: 1 / 1;
     display: grid;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
@@ -317,12 +315,15 @@
     object-fit: contain;
   }
   .recense-pdf-details {
+    grid-area: 1 / 2;
     display: grid;
     gap: var(--space-1-5);
     font: var(--type-meta);
     color: var(--fg-reading-muted);
   }
+  /* The portal appends a distinct title after the server filename. Show it first. */
   .recense-pdf-title {
+    order: -1;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;

@@ -128,6 +128,22 @@ test("all three embeds reserve the Markdown box, preserve fallback text and shar
   expect(sources[1]?.textContent).toBe("Keep me");
 });
 
+test("a slotted PDF card keeps the source's named slot", () => {
+  const b = bridge('<div><embed slot="report" src="../other.pdf"></div>', ({ document }) => {
+    const slot = document.createElement("slot");
+    slot.name = "report";
+    document.querySelector("div")?.attachShadow({ mode: "open" }).append(slot);
+  });
+  b.message(docs);
+  const source = b.document.querySelector("embed");
+  if (!source) throw new Error("Missing embed");
+  const { host } = b.hostFor(source);
+  expect(source.getAttribute("slot")).toBe("report");
+  expect(host.getAttribute("slot")).toBe("report");
+  const slot = source.parentElement?.shadowRoot?.querySelector("slot");
+  expect(slot?.assignedElements()).toEqual([host, source]);
+});
+
 test("click, touch, Enter and Space open page one even when an author link surrounds the embed", () => {
   const b = bridge('<a href="../other.pdf"><embed src="Garden%20guide.PDF#page=4"></a>');
   b.message(docs);

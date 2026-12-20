@@ -1743,6 +1743,7 @@ stops accepting messages on an unexpected load, a second ready or a second PDF l
   each dimension is an integer from 1 through 1024 pixels and pages is an integer from 1
   through 100000. The parent checks the pending request and PNG signature. It runs one job
   at a time, replacing the frame on failure or after a 20 second timeout.
+  Thumbnail jobs set pdf.js `maxImageSize` to 16,777,216 pixels per image.
 - After ready, the parent transfers `{ type: "recense:pdf-open", data, theme }`. The data is
   an ArrayBuffer of at most 25 MiB. The theme is `light` or `dark`. Later changes use
   `{ type: "recense:pdf-theme", theme }`.

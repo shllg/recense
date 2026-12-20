@@ -6,12 +6,15 @@ paths:
   - "apps/web/src/components/reading/Pdf*"
   - "apps/web/src/components/reading/pdf-bytes.ts"
   - "apps/web/src/components/reading/DocView.tsx"
+  - "apps/web/src/components/reading/HtmlDocFrame.tsx"
+  - "apps/web/src/components/reading/BlockView.tsx"
   - "apps/web/src/lib/doc-view.ts"
   - "apps/web/src/pdf-*"
   - "packages/contract/src/frame-pdf.ts"
   - "packages/contract/src/publish.ts"
   - "packages/contract/src/manifest.ts"
   - "packages/core/src/assets.ts"
+  - "packages/core/src/render/pdf-card.ts"
   - "apps/recense/src/server/http/headers.ts"
   - "apps/recense/src/server/publish/pdf-info.ts"
   - "apps/recense/src/server/publish/media.ts"
@@ -24,6 +27,7 @@ paths:
   - "apps/recense/src/server/routes/media.ts"
   - "apps/recense/src/server/content/bridge/dom.ts"
   - "apps/recense/src/server/content/bridge/main.ts"
+  - "apps/recense/src/server/content/bridge/pdf-embeds.ts"
   - "apps/recense/src/cli/publish/resources.ts"
   - "apps/recense/src/cli/publish/assets.ts"
   - "apps/recense/src/cli/publish/shortcut-assets.ts"
@@ -86,10 +90,10 @@ change here needs `recense-security-reviewer`.
 - Messages are defined once, in `packages/contract/src/frame-pdf.ts`; the parent accepts one only
   from its frame's `contentWindow`, after that frame's ready.
 - Only a Markdown doc's resolved PDF image outside a link gets a server-made card linking to
-  page 1. A separate hidden PDF frame draws one `recense:pdf-thumb` at a time with the viewer's
-  options (32–256 CSS px, up to 2×, 1024 px per side, 1 MiB PNG, 1–100000 pages). Check the
-  pending request and PNG signature. Replace the frame on failure or timeout (20 s). Keep the
-  file name and fixed box even without a picture.
+  page 1. Draw one `recense:pdf-thumb` at a time in a fresh hidden frame with viewer options
+  except `maxImageSize` (16,777,216 pixels). Limits are 32–256 CSS px, up to 2×, 1024 px per
+  side, 1 MiB PNG, 1–100000 pages and a 20 s timeout. Check the pending request and PNG signature.
+  Keep the file name and fixed box even without a picture.
 - The frame sends `recense:pdf-pick` for a page and `recense:pdf-mark` for a marker. The parent
   accepts either only after ready and `recense:pdf-loaded`, for a page within the loaded count.
   It accepts picks only while commenting is enabled.

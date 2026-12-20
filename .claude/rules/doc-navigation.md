@@ -3,6 +3,7 @@ paths:
   - "packages/core/src/links*.ts"
   - "packages/core/src/doc-title.ts"
   - "packages/core/src/clean-doc-title.ts"
+  - "packages/contract/src/clean-doc-title.ts"
   - "packages/core/src/hover-card.ts"
   - "packages/core/src/html-rules.ts"
   - "packages/core/src/render/**"

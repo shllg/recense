@@ -22,7 +22,6 @@ export const usePdfPreviews = () => use(Context);
 /** Keyed by review and revision. Only declared resources enter the queue, at one fixed CSS width. */
 export function PdfPreviews({ docs, children }: { docs: ReadingDoc[]; children: ReactNode }) {
   const [queue, setQueue] = useState<Job[]>([]);
-  const [generation, setGeneration] = useState(0);
   const [previews] = useState<Previews>(() => {
     const resources = new Map(docs.filter((doc) => doc.kind === "pdf").map((doc) => [doc.path, doc]));
     const cache = new Map<string, Promise<Thumbnail | null>>();
@@ -43,26 +42,25 @@ export function PdfPreviews({ docs, children }: { docs: ReadingDoc[]; children: 
   });
   const complete = useCallback((job: Job, result: Thumbnail | null) => {
     job.resolve(result);
-    if (!result) setGeneration((n) => n + 1);
     setQueue((pending) => pending.slice(1));
   }, []);
   return (
     <Context value={previews}>
       {children}
-      {queue[0] && <ThumbnailFrame key={generation} job={queue[0]} complete={complete} />}
+      {queue[0] && <ThumbnailFrame key={queue[0].request} job={queue[0]} complete={complete} />}
     </Context>
   );
 }
 
 function ThumbnailFrame({ job, complete }: { job: Job; complete: (job: Job, result: Thumbnail | null) => void }) {
   const iframe = useRef<HTMLIFrameElement>(null);
-  const loaded = useRef(false);
-  const ready = useRef(false);
   useLayoutEffect(() => {
     const frame = iframe.current;
     if (!frame) return;
     const controller = new AbortController();
     const { signal } = controller;
+    let loaded = false;
+    let ready = false;
     let sent = false;
     const finish = (result: Thumbnail | null) => {
       if (signal.aborted) return;
@@ -89,8 +87,8 @@ function ThumbnailFrame({ job, complete }: { job: Job; complete: (job: Job, resu
       if (!parsed.success) return;
       const message = parsed.data;
       if (message.type === "recense:pdf-ready") {
-        if (ready.current) return fail();
-        ready.current = true;
+        if (ready) return fail();
+        ready = true;
         void send();
       } else if (sent && "request" in message && message.request === job.request) {
         if (message.type === "recense:pdf-thumb-failed") return fail();
@@ -100,13 +98,12 @@ function ThumbnailFrame({ job, complete }: { job: Job; complete: (job: Job, resu
     frame.addEventListener(
       "load",
       () => {
-        if (loaded.current) fail();
-        loaded.current = true;
+        if (loaded) fail();
+        loaded = true;
       },
       { signal },
     );
     window.addEventListener("message", receive, { signal });
-    if (ready.current) void send();
     return () => {
       controller.abort();
       clearTimeout(timer);

@@ -35,26 +35,36 @@ function frame() {
 // happy-dom has no canvas backend. Leave PDF parsing, page selection and rendering to pdf.js.
 function canvasBackend() {
   const fillRect = vi.fn();
+  const fillText = vi.fn();
+  const noop = () => {};
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
-    return {
-      canvas: this,
-      fillRect,
-      save: vi.fn(),
-      restore: vi.fn(),
-      transform: vi.fn(),
-      getTransform: () => new DOMMatrix(),
-    } as unknown as CanvasRenderingContext2D;
+    return new Proxy(
+      {
+        canvas: this,
+        fillRect,
+        fillText,
+        getTransform: () => new DOMMatrix(),
+        getLineDash: () => [],
+        measureText: () => ({ width: 1 }),
+      },
+      { get: (target, key) => Reflect.get(target, key) ?? noop },
+    ) as unknown as CanvasRenderingContext2D;
   });
-  const encode = vi.spyOn(HTMLCanvasElement.prototype, "toBlob");
-  return { fillRect, encode };
+  // A single white pixel.
+  const png = Uint8Array.from(
+    atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg=="),
+    (c) => c.charCodeAt(0),
+  );
+  const encode = vi
+    .spyOn(HTMLCanvasElement.prototype, "toBlob")
+    .mockImplementation((callback) => callback(new Blob([png], { type: "image/png" })));
+  return { fillRect, fillText, encode, png };
 }
 
 test("draws only page one at bounded density, transfers the PNG and leaves the viewer untouched", async () => {
   const { root, send, post } = frame();
   vi.stubGlobal("devicePixelRatio", 4);
-  const { fillRect, encode } = canvasBackend();
-  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-  encode.mockImplementation((callback) => callback(new Blob([png], { type: "image/png" })));
+  const { fillRect, encode, png } = canvasBackend();
   send(twoPages());
   await waitFor(() => expect(post).toHaveBeenCalledOnce());
   expect(post).toHaveBeenCalledWith(
@@ -89,11 +99,19 @@ test("hostile PDF thumbnails run no actions, expose no forms or links and never 
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  canvasBackend().encode.mockImplementation((callback) => callback(null));
+  const before = window.location.href;
+  const { fillText, encode, png } = canvasBackend();
   send(hostilePdf().buffer);
   await waitFor(() => expect(post).toHaveBeenCalledOnce());
-  expect(post.mock.calls[0]?.[0].type).toMatch(/^recense:pdf-thumb-(drawn|failed)$/);
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "recense:pdf-thumb-drawn", request: 17, png: png.buffer, pages: 1 }),
+    "*",
+    [png.buffer],
+  );
+  expect(fillText).toHaveBeenCalled();
+  expect(encode).toHaveBeenCalledExactlyOnceWith(expect.any(Function), "image/png");
   expect(root.querySelector('a, [role="link"], input, form, canvas')).toBeNull();
+  expect(window.location.href).toBe(before);
   expect(alert).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();

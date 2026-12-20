@@ -4,7 +4,7 @@ type TextRun = { node: Text; start: number; end: number };
 let graphemes: Intl.Segmenter | undefined;
 const whiteSpace = /\p{White_Space}/u;
 // Client labels have no offsets in the server's block text. A card's server fallback does.
-export const blockUiText = ".em-media-removal, .recense-pdf-details";
+export const blockUiText = ".em-media-removal, .recense-pdf-details > :not(.recense-pdf-fallback)";
 
 /** Find the one viewport containing the entire normalized span. */
 export function viewportForSpan(block: HTMLElement, start: number, end: number) {

@@ -24,6 +24,8 @@ export class BundledPdfData {
 }
 
 const MAX_CANVAS_PIXELS = 16_777_216;
+const MAX_THUMB_IMAGE_PIXELS = 16_777_216;
+const MAX_VIEWER_IMAGE_PIXELS = 134_217_728;
 const MAX_CANVAS_SIDE = 16_384;
 const MAX_PIXEL_RATIO = 2;
 const MAX_DRAWN_PAGES = 24;
@@ -114,7 +116,7 @@ export function canvasSize({ width, height }: Size, zoom: number, pixelRatio: nu
   return { width: Math.max(1, Math.floor(width * density)), height: Math.max(1, Math.floor(height * density)) };
 }
 
-function loadPdf(data: ArrayBuffer) {
+function loadPdf(data: ArrayBuffer, maxImageSize: number) {
   return getDocument({
     data,
     enableXfa: false,
@@ -131,7 +133,7 @@ function loadPdf(data: ArrayBuffer) {
     standardFontDataUrl: null,
     wasmUrl: null,
     iccUrl: null,
-    maxImageSize: 134_217_728,
+    maxImageSize,
   });
 }
 
@@ -162,7 +164,7 @@ type ThumbJob = Extract<PdfToFrame, { type: "recense:pdf-thumb" }>;
 
 async function drawThumbnail({ data, width, request }: ThumbJob, signal: AbortSignal) {
   const canvas = document.createElement("canvas");
-  const loading = loadPdf(data);
+  const loading = loadPdf(data, MAX_THUMB_IMAGE_PIXELS);
   const destroy = () => void loading.destroy();
   signal.addEventListener("abort", destroy, { once: true });
   try {
@@ -529,7 +531,7 @@ export function startPdfFrame(root: HTMLElement) {
 
   async function open(data: ArrayBuffer) {
     try {
-      loading = loadPdf(data);
+      loading = loadPdf(data, MAX_VIEWER_IMAGE_PIXELS);
       const pdf = await checkedPdf(loading);
       pageCount = pdf.numPages;
       const fragment = document.createDocumentFragment();

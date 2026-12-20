@@ -1,12 +1,17 @@
 // @vitest-environment-options {"settings":{"disableIframePageLoading":true}}
-import { LIMITS, PDF_THUMB_LIMITS } from "@recense/contract";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { LIMITS, PDF_THUMB_LIMITS, type ThreadView } from "@recense/contract";
+import { act, cleanup, fireEvent, isInaccessible, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { placeSpan } from "../../../../../packages/core/src/place/span.ts";
+import { renderDoc } from "../../../../../packages/core/src/render/markdown.ts";
 import { mapBlockText } from "../../lib/block-ranges.ts";
 import type { PdfResource } from "../../lib/doc-view.ts";
-import { selectionToAnchor } from "../../lib/selection.ts";
+import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
 import { BlockView } from "./BlockView.tsx";
 import { PdfPreviews } from "./PdfPreviews.tsx";
+import { readerThreadRanges, threadChips } from "./reader-thread-ranges.ts";
 
 afterEach(() => {
   cleanup();
@@ -35,6 +40,10 @@ const drawn = {
   png: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer,
 };
 const frameTitle = "PDF preview renderer";
+// happy-dom doesn't apply cascade layers.
+const prose = readFileSync(resolve(import.meta.dirname, "../../styles/prose.css"), "utf8")
+  .replace("@layer components {", "")
+  .replace(/}\s*$/, "");
 
 function cards(...paths: string[]) {
   const html = paths
@@ -54,6 +63,52 @@ function cards(...paths: string[]) {
     </PdfPreviews>
   );
 }
+
+test.each([guide.title, null, "guide.pdf"])(
+  "a card-only paragraph pick marks the visible filename (title %s)",
+  async (title) => {
+    vi.stubGlobal("CSS", { highlights: new Map() });
+    vi.stubGlobal("Highlight", Set);
+    const path = "docs/plan.md";
+    const [block] = await renderDoc("![guide](guide.pdf)", path, undefined, new Map([[guide.path, new Map()]]));
+    if (!block) throw new Error("Missing card block");
+    const target = { kind: "doc-span" as const, path, ...blockAnchor(block) };
+    const thread: ThreadView = {
+      id: "11111111-1111-4111-8111-111111111111",
+      createdOn: 1,
+      state: "open",
+      target,
+      placement: placeSpan([block], target),
+      comments: [],
+    };
+    const { container } = render(
+      <PdfPreviews docs={[{ ...guide, title }]}>
+        <style>{prose}</style>
+        <BlockView block={block} />
+      </PdfPreviews>,
+    );
+    const link = screen.getByRole("link", { name: `Open PDF ${title ?? "guide.pdf"}, 8 pages` });
+    const filename = screen.getByText("guide.pdf");
+    expect(filename.classList.contains("recense-pdf-fallback")).toBe(true);
+    expect(filename.dir).toBe("auto");
+    expect(getComputedStyle(link).display).toBe("grid");
+    expect(isInaccessible(filename)).toBe(false);
+    const heading = screen.getByText(title ?? "guide.pdf");
+    expect(link.querySelector(".recense-pdf-title")).toBe(heading);
+    expect(getComputedStyle(heading).order).toBe("-1");
+    expect(link.querySelector(".recense-pdf-name")).toBe(title === guide.title ? filename : null);
+    expect(link.textContent).toContain("PDF · 8 pages");
+    const { entries, highlights } = readerThreadRanges(container, new Map([[block.id, [thread]]]), new Map());
+    const range = highlights[0]?.get(thread.id);
+    if (!range) throw new Error("Missing card highlight");
+    expect(range.toString()).toBe(block.text);
+    expect(range.startContainer).toBe(filename.firstChild);
+    expect(range.endContainer).toBe(filename.firstChild);
+    // happy-dom has no layout. Give the visible filename one line for the margin marker.
+    vi.spyOn(range, "getClientRects").mockReturnValue([new DOMRect(100, 30, 60, 16)] as unknown as DOMRectList);
+    expect(threadChips(entries, container)).toEqual([{ top: 30, entries }]);
+  },
+);
 
 test("card metadata leaves comment and highlight offsets in the surrounding prose intact", () => {
   const { container } = mount(guide.path);
@@ -143,7 +198,7 @@ test("two embeds share one draw and image, keep their boxes and release the URL 
   expect(revoke).toHaveBeenCalledTimes(2);
 });
 
-test("success reuses the ready renderer for the queue, ignoring a stale reply", async () => {
+test("success gives the next job a fresh renderer that needs its own ready and ignores stale replies", async () => {
   const { fetch } = mount(guide.path, other.path);
   const { frame, post, send } = renderer();
   fireEvent.load(frame);
@@ -151,12 +206,18 @@ test("success reuses the ready renderer for the queue, ignoring a stale reply", 
   await waitFor(() => expect(post).toHaveBeenCalledOnce());
   expect(fetch).toHaveBeenCalledOnce();
   send(drawn);
-  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-  expect(screen.getByTitle(frameTitle)).toBe(frame);
+  const next = renderer();
+  expect(next.frame).not.toBe(frame);
+  expect(frame.isConnected).toBe(false);
+  send(ready);
+  expect(fetch).toHaveBeenCalledOnce();
+  next.send(ready);
+  await waitFor(() => expect(next.post).toHaveBeenCalledOnce());
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([guide.url, other.url]);
-  send(drawn);
-  expect(screen.getByTitle(frameTitle)).toBe(frame);
-  send({ ...drawn, request: 2, pages: 3 });
+  send({ ...drawn, request: 2 });
+  next.send(drawn);
+  expect(screen.getByTitle(frameTitle)).toBe(next.frame);
+  next.send({ ...drawn, request: 2, pages: 3 });
   expect(await screen.findByRole("link", { name: "Open PDF plan.pdf, 3 pages" })).toBeTruthy();
   expect(screen.queryByTitle(frameTitle)).toBeNull();
 });

@@ -7,7 +7,7 @@ import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { MermaidBlock } from "./MermaidBlock.tsx";
-import { PdfCard } from "./PdfCard.tsx";
+import { PdfCard, type PdfCardHost } from "./PdfCard.tsx";
 import { cannotPlayRecording, markRemoved, markUnplayable, RemovedMedia } from "./screenshots.ts";
 
 /** A comment's server-rendered, sanitized Markdown. Like BlockView, the only other place that sets HTML. */
@@ -213,7 +213,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
   }, [html, removed]);
   const [comparison, setComparison] = useState<Comparison>();
   const [enlargeHosts, setEnlargeHosts] = useState<HTMLSpanElement[]>();
-  const [pdfHosts, setPdfHosts] = useState<{ host: HTMLAnchorElement; path: string }[]>();
+  const [pdfHosts, setPdfHosts] = useState<PdfCardHost[]>();
   useLayoutEffect(() => {
     const prose = ref.current;
     if (!prose || !html.includes("recense-pdf-card")) {
@@ -221,7 +221,13 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
       return;
     }
     const links = prose.querySelectorAll<HTMLAnchorElement>("a.recense-pdf-card[href]");
-    setPdfHosts(Array.from(links, (host) => ({ host, path: new URLSearchParams(host.search).get("doc") ?? "" })));
+    setPdfHosts(
+      Array.from(links, (host) => ({
+        host,
+        path: new URLSearchParams(host.search).get("doc") ?? "",
+        details: host.querySelector(":scope > .recense-pdf-details"),
+      })),
+    );
   }, [html]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: replacing the block HTML creates new players.
   useLayoutEffect(() => {
@@ -371,7 +377,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
         dangerouslySetInnerHTML={{ __html: html }}
       />
       {comparison?.pairs.hosts.length ? <WipeHandles key={block.id} hosts={comparison.pairs.hosts} /> : null}
-      {pdfHosts?.map(({ host, path }, index) => createPortal(<PdfCard host={host} path={path} />, host, index))}
+      {pdfHosts?.map((card, index) => createPortal(<PdfCard {...card} />, card.host, index))}
       {enlargeHosts?.map((host, index) =>
         createPortal(
           <IconButton

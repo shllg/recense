@@ -4,6 +4,7 @@ import { toString as hastText } from "hast-util-to-string";
 import { sectionBlockId } from "./block-id.ts";
 import { blockHash } from "./hash.ts";
 import { normalizeText } from "./normalize.ts";
+import { pdfCardText } from "./pdf-card.ts";
 import { childrenPosition } from "./source-positions.ts";
 
 export type Block = {
@@ -316,8 +317,15 @@ export async function blocksFromTree(
           {
             type: "element",
             tagName: "span",
-            properties: { className: ["recense-pdf-fallback"] },
-            children: [{ type: "text", value: path }],
+            properties: { className: ["recense-pdf-details"] },
+            children: [
+              {
+                type: "element",
+                tagName: "span",
+                properties: { className: ["recense-pdf-fallback"], dir: "auto" },
+                children: [{ type: "text", value: pdfCardText(path, null, null).heading }],
+              },
+            ],
           },
         ];
       });

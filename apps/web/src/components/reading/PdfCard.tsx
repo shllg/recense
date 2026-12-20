@@ -1,5 +1,6 @@
 import { FileText } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { pdfCardText } from "../../../../../packages/core/src/render/pdf-card.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { type Thumbnail, usePdfPreviews } from "./PdfPreviews.tsx";
@@ -40,7 +41,9 @@ function PagePicture({ preview }: { preview: Thumbnail | null }) {
   );
 }
 
-export function PdfCard({ host, path }: { host: HTMLAnchorElement; path: string }) {
+export type PdfCardHost = { host: HTMLAnchorElement; path: string; details: Element | null };
+
+export function PdfCard({ host, path, details }: PdfCardHost) {
   const previews = usePdfPreviews();
   const resource = previews?.resources.get(path);
   const [preview, setPreview] = useState<Thumbnail | null>();
@@ -57,28 +60,40 @@ export function PdfCard({ host, path }: { host: HTMLAnchorElement; path: string 
 
   const text = resource ? pdfCardText(path, resource.title, resource.pages ?? preview?.pages ?? null) : null;
   const label = text?.label;
+  const filenameClass = text?.name ? "recense-pdf-name" : "recense-pdf-title";
   useLayoutEffect(() => {
     if (!label) return;
     host.setAttribute("aria-label", label);
-    return () => host.removeAttribute("aria-label");
-  }, [host, label]);
+    const filename = details?.querySelector(".recense-pdf-fallback");
+    filename?.classList.add(filenameClass);
+    return () => {
+      filename?.classList.remove(filenameClass);
+      host.removeAttribute("aria-label");
+    };
+  }, [host, label, details, filenameClass]);
   if (!text) return null;
+  // In a card-only block the filename is already a live comment anchor in the server HTML.
+  const lines = (
+    <>
+      {(!details || text.name) && (
+        <span className="recense-pdf-title" dir="auto">
+          {text.heading}
+        </span>
+      )}
+      {!details && text.name && (
+        <span className="recense-pdf-name" dir="auto">
+          {text.name}
+        </span>
+      )}
+      <span>{text.summary}</span>
+    </>
+  );
   return (
     <>
       <span className="recense-pdf-picture" aria-hidden="true">
         {preview !== undefined && <PagePicture preview={preview} />}
       </span>
-      <span className="recense-pdf-details">
-        <span className="recense-pdf-title" dir="auto">
-          {text.heading}
-        </span>
-        {text.name && (
-          <span className="recense-pdf-name" dir="auto">
-            {text.name}
-          </span>
-        )}
-        <span>{text.summary}</span>
-      </span>
+      {details ? createPortal(lines, details) : <span className="recense-pdf-details">{lines}</span>}
     </>
   );
 }

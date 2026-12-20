@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { markdownHeadings } from "../doc-headings.ts";
 import { headingLookups } from "../heading-lookups.ts";
 import type { HtmlRoot } from "./blocks.ts";
-import { renderCommentHtml, renderDoc } from "./markdown.ts";
+import { renderCommentHtml, renderDoc, renderMetadataBlocks } from "./markdown.ts";
 import { hardenLinks } from "./sanitize.ts";
 import { renderWriteup } from "./writeup.ts";
 
@@ -61,14 +61,33 @@ test("only resolved doc images become PDF cards, with stable surrounding prose a
     found,
   );
   expect(found).toMatchObject({ docBaseUsed: true });
-  expect(cards.map((block) => block.text.trim())).toEqual(["docs/x.pdf", "docs/x.pdf"]);
+  expect(cards.map((block) => block.text.trim())).toEqual(["x.pdf", "x.pdf"]);
   expect(html(cards).match(/class="recense-pdf-card"/g)).toHaveLength(2);
   expect(html(cards)).not.toMatch(/onerror|evil|src=|data-path|y=1/);
-  const caption = "![a](x.pdf)\n\n## docs/x.pdf";
+  const caption = "![a](x.pdf)\n\n## x.pdf";
   const [heading] = await renderDoc(caption, "docs/a.md");
   expect((await renderDoc(caption, "docs/a.md", undefined, resources))[1]).toEqual(heading);
   expect(await renderDoc("![a](x.pdf)", "elsewhere/a.md", undefined, resources, missed)).toEqual([]);
   expect(missed).toMatchObject({ docBaseUsed: true });
+});
+
+test("a standalone card shows the filename and keeps its full-path block identity", async () => {
+  const resources = new Map([["docs/x.pdf", new Map<string, string>()]]);
+  const render = () => renderDoc("![a](x.pdf)", "docs/a.md", undefined, resources);
+  const first = await render();
+  expect(first[0]).toMatchObject({ id: "doc-5231f8a1-f86c540f", text: "x.pdf" });
+  expect(await render()).toEqual(first);
+});
+
+test.each(["h1", "h2"])("a PDF image sharing an id with an %s keeps the metadata heading id", async (tag) => {
+  const source = `<img id="report" src="x.pdf">\n\n<${tag} id="report">Report</${tag}>`;
+  const metadata = await renderMetadataBlocks(source);
+  const rendered = await renderDoc(source, "a.md", undefined, new Map([["x.pdf", new Map()]]));
+  expect(rendered[0]?.html).toContain('id="user-content-report"');
+  const declared = metadata.find((block) => block.kind === "heading");
+  expect(declared?.html).toContain('id="heading-');
+  expect(rendered.find((block) => block.kind === "heading")?.html).toBe(declared?.html);
+  expect(markdownHeadings(rendered)).toEqual(markdownHeadings(metadata));
 });
 
 test("author content cannot forge a PDF card or nest one in a link", async () => {
