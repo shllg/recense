@@ -334,6 +334,8 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | POST | `/api/v1/reviews/:id/bin` | Reviewer | Move the review to the bin (204); see "Snooze, retire, delete and the bin". |
 | POST | `/api/v1/reviews/:id/restore` | Reviewer | Take the review out of the bin (204). |
 | GET | `/api/v1/done` | Reviewer | Page through done reviews and pubs as `DoneView` (200). Requires `read`. |
+| GET | `/api/v1/storage` | Reviewer | Read `StorageView` on this server (scope `send`). |
+| POST | `/api/v1/storage/media-removal` | Reviewer | Apply `MediaRemovalRequest` and return `MediaRemovalResult` (scope `send`). |
 | GET | `/api/v1/bin` | Reviewer | Page through binned reviews as `BinView` (200), with optional `beforeAt` and `beforeId` together. |
 | DELETE | `/api/v1/bin` | Reviewer | Delete the confirmed bin if its version matches `EmptyBinRequest.version` (204). |
 | DELETE | `/api/v1/bin/:id` | Reviewer | Delete a review for good only while it is still in the bin (204). |
@@ -407,6 +409,13 @@ The CLI accepts SVG only as valid UTF-8 with an SVG start tag and no NUL byte.
 Symlinks, submodules and unrecognized sides cause the CLI to omit the image for the file.
 
 ### Writeup and Markdown doc media
+
+`RevisionView.removedMedia` defaults to an empty array. It holds up to `mediaPerRevision` entries
+`{ url, removedAt }` with a `/api/v1/media/<sha256>` URL and an ISO UTC timestamp. In this
+revision's writeup, the server replaces each matching image or recording's `src` with
+`data-removed="<sha256>"`. Match `/api/v1/media/<sha256>` against the list to show the removal
+date in place of the media. Keep the caption. Do not fetch the URL, even if a later revision
+uses it again. Downloads omit the file and keep the caption and removal notice with the date in UTC.
 
 `GET /api/v1/media/:sha256` serves a writeup or Markdown doc image or recording, or a parentless PDF resource.
 PDF responses use `application/pdf` with `Content-Disposition: attachment` on GET and HEAD.
@@ -828,6 +837,39 @@ after the write settled resolves. Each settled write requests a refresh through 
 batch as events. Errors drop their optimistic entry immediately and remain visible until
 dismissed or their affected paths or topics are successfully marked again. Revision queries retain
 their normal focus behavior; no unconditional focus refetch is required.
+
+### Storage and media removal
+
+Both routes require a reviewer session with scope `send`. They measure and free space only on
+the server serving the page. A hub never removes files on an attached machine. Removal runs
+only on request.
+
+`GET /api/v1/storage` returns `StorageView = { totalBytes, files: { recordings, images, other },
+databaseBytes, backupBytes, largestReviews: [{ id, title, bytes, binned }] }`. Byte counts are
+non-negative safe integers. The total adds the three file counts, the database (including WAL
+and shared memory) and update backups. Each owner blob counts once, first as a recording if
+used as video, then as an image if used as an image or diff picture, otherwise as another file.
+The five largest reviews include binned reviews. Each counts its distinct files across revisions,
+including rendered content, writeups, diff pictures, questions and viewed files. A shared file
+counts in each review. More recently updated reviews come first on ties.
+
+`POST /api/v1/storage/media-removal` takes exactly `{ kind, olderThanDays }`. The kind is
+`recordings` for video or `media` for video and images. The age is an integer from 1 to 3650.
+The revision must have been created strictly before the server time minus that many 24-hour days.
+Only writeup assets qualify. Local copies moved to a hub keep their media, including files
+shared with other reviews. A file stays visible everywhere if any reference by that owner falls
+outside the selection, including in another review, a newer revision, the bin, a doc, a diff or
+a viewed mark. Other owners keep their copies.
+
+`MediaRemovalResult = { files, writeups, bytes }` counts marked files, distinct affected revisions
+and bytes freed for the owner. The server records pending cleanups in the same transaction that
+marks the files. It then tries all pending cleanups for that owner, including those from earlier
+removals and review deletions. The byte count includes any files those retries free. Failed and
+deferred cleanups stay pending until the next media removal retries them or the owner uploads
+the same content to cancel them. When a request marks files, the server emits one
+`media` event as soon as the marks commit, before freeing the files. If no files matched but
+retries freed space, it emits one event after cleanup. Removal is permanent. Captions, text, topics,
+comments and diffs stay. Publishing the same content again leaves earlier removal notices in place.
 
 ### Settings
 
@@ -2456,7 +2498,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2631,7 +2673,7 @@ separately. Each addition checks the remaining budget first; excess stops with `
 and no database rows.
 
 The bundle's optional arrays are `agentTags`, `agentNotes` and `diffImages`. Other arrays
-are required and may be empty. UUID row ids are kept. All dates
+are required and may be empty. UUID row ids are kept. Dates other than `removedAt`
 are ISO UTC strings; nullable fields are explicitly null. Arrays preserve durable insertion order
 for comments, threads and Sends; revisions are complete and ordered by sequence starting at 1.
 Unknown keys, including owner ids, moved-to URLs, content keys, media types, `placements` and
@@ -2643,7 +2685,7 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `agentTags` | `TagName[]` with at most eight names, each distinct by normalized name key |
 | `revisions` | `id, reviewId, seq, base, head, main, writeupEmpty, createdAt` |
 | `topics` | `id, revisionId` plus `TopicMeta` (optional door and blastRadius) |
-| `files` | `id, revisionId, path, oldPath, role, status, topicSlug, ord, oldBlob, newBlob, oldHash?, newHash?, renderedBlob, flag, parentDocId, title?, view?: DocView, look?: "recense" \| "custom" \| null, colorScheme?: "light" \| null`; nullable sides, status, topic, flag, parent. Only flagged diff files carry non-null side hashes. |
+| `files` | `id, revisionId, path, oldPath, role, status, topicSlug, ord, oldBlob, newBlob, removedBlob?, removedAt?, oldHash?, newHash?, renderedBlob, flag, parentDocId, title?, view?: DocView, look?: "recense" \| "custom" \| null, colorScheme?: "light" \| null`; nullable sides, status, topic, flag, parent. Only flagged diff files carry non-null side hashes. |
 | `docAssets` | `revisionId, docId, assetId` |
 | `diffImages` | `fileId, side, blob, flag` per image side of a diff row in `files`. Each old or new side occurs once per file and carries either a SHA-256 blob or the oversized flag, with the other field null. |
 | `agentNotes` | `fileId, ord` plus `AgentNoteView`; optional array, ordered per file, at most 8 per file and 64 per revision |
@@ -2652,6 +2694,11 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `comments` | `id, reviewId, threadId, author, body, answer?, outcome, sendId, createdAt, updatedAt`; user outcome is null; agent outcome is required and sendId null |
 | `sends` | `id, reviewId, revisionId, kind, mode, instruction, deliveryId, setAsideAt, createdAt`; Go requires mode; Approve has null mode/instruction |
 | `deliveries` | `id, reviewId, leaseUntil, confirmedAt, createdAt` |
+
+Only a removed writeup asset with null `newBlob` carries `removedBlob` (the original SHA-256)
+and `removedAt` (integer milliseconds since the epoch). Both fields must appear together.
+The marker holds no blob reference. Attach requires a hub advertising `removed-media` for
+a bundle with markers and skips uploading the removed bytes.
 
 A question answer in a bundle carries `StoredAnswer = { choices, dropped?, fingerprint }`.
 The choice lists use the same id and label pairs as `AnswerView`. The fingerprint is the
@@ -2831,7 +2878,14 @@ viewed progress. Only assets have parents. Docs and assets have a new blob, no o
 A flagged diff can carry one text blob. Source filenames never leave the CLI.
 
 `HEAD /api/v1/blobs/:sha256` returns 204 for an owner's blob whose content is stored at the recorded
-size, otherwise 404 `not_found` (a row without its file counts as missing, so the client uploads it again).
+size and has no pending cleanup for that owner. Otherwise it returns 404 `not_found` so the client
+uploads it again. A successful upload cancels that owner's pending cleanup before publication.
+When the server confirms or receives a blob, it holds the file for that owner for 15 minutes.
+Only media removal defers cleanup of a held file until the next media removal. Review deletion
+ignores the hold. The hold lives in the server process, so a restart ends it. The file can be freed
+between the server's check and the commit if more than 15 minutes pass, the server restarts or a
+review is deleted. If that happens, a publish fails with `blob_missing` and an import with 400
+`invalid_request`. Publishing or importing the same content again uploads the file again.
 `PUT` takes raw bytes with a required nonnegative integer `Content-Length`, at most `assetBytes`,
 the largest limit for a doc, asset or diff side, and returns 204. Missing/malformed length or hash is
 400 `invalid_request`; hash or actual length mismatch is 400 `blob_mismatch`; excess size is 413 `too_large`.
@@ -3990,7 +4044,7 @@ endpoints use `text/event-stream`, `Cache-Control: no-store` and a keepalive eve
 data and is not a `ReviewEvent`. (A comment line would fire no browser event, and an event with
 an empty data buffer is never dispatched.) A client may treat about 40 seconds without any frame
 (`ping` or review event) as a dead stream and reconnect. `ReviewEventName` is
-`publish | send | thread | waiting | claimed | confirmed | viewed | snooze | unsnooze | retire | reopen | delete | bin | restore | groups | pins | tags | views | themes`. `ReviewEvent` has a `type`
+`publish | send | thread | waiting | claimed | confirmed | viewed | snooze | unsnooze | retire | reopen | delete | bin | restore | groups | pins | tags | views | themes | media`. `ReviewEvent` has a `type`
 discriminator and the same fields as its SSE payload. The SSE `event` line supplies
 `type`; the JSON `data` is:
 
@@ -4008,13 +4062,16 @@ discriminator and the same fields as its SSE payload. The SSE `event` line suppl
 | `tags` | `{ reviewId? }` |
 | `views` | `{}` on the owner's global stream |
 | `themes` | `{}`; global streams only, to every owner |
+| `media` | `{}` on the owner's global stream |
 | `snooze`, `unsnooze`, `retire`, `reopen`, `delete`, `bin`, `restore` | `{ reviewId, revision }` |
 
-Review events contain ids and, except for `viewed`, `groups`, `pins`, `tags`, `views` and `themes`, a positive revision sequence only,
+Review events contain ids and, except for `viewed`, `groups`, `pins`, `tags`, `views`, `themes` and `media`, a positive revision sequence only,
 never paths, text bodies or instructions. `themes` carries no fields and goes only to global streams.
 `claimed` follows a successful take; `confirmed` follows a successful
 delivery confirmation. `viewed` follows a successful viewed-mark PUT and invalidates that
-review's revision queries. These events are emitted after the transaction commits. Events have no
+review's revision queries. On `media`, discard inactive revision views and refresh active ones
+and the storage query.
+These events are emitted after the transaction commits. Events have no
 replay ids; clients refresh their cached state on every connection, including the first.
 The waiting event signals a change: `agentWaiting(ownerId, reviewId)` is true while a take waits
 for a Send, from the moment its first read finds nothing to return, and for 35 seconds after the

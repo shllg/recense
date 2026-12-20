@@ -49,6 +49,7 @@ import { sendRoutes } from "./routes/sends.ts";
 import { serverRoutes } from "./routes/server.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
+import { storageRoutes } from "./routes/storage.ts";
 import { tagRoutes } from "./routes/tags.ts";
 import { themeRoutes } from "./routes/themes.ts";
 import { threadRoutes } from "./routes/threads.ts";
@@ -57,6 +58,7 @@ import { viewRoutes } from "./routes/views.ts";
 
 export interface AppDeps {
   db: Db;
+  stateDir: string;
   blobs: BlobStore;
   instance: Instance;
   now: () => number;
@@ -66,7 +68,7 @@ export interface AppDeps {
   events?: ReviewEvents;
   onStopRequest?: () => void;
   /** Called with the background blob cleanup of a review delete; tests await it. */
-  onBlobCleanup?: (cleanup: Promise<void>) => void;
+  onBlobCleanup?: (cleanup: Promise<number>) => void;
   config: {
     serverKey: string;
     allowedHosts: string[];
@@ -149,6 +151,8 @@ export const ENDPOINTS = [
   { method: "POST", path: "/api/v1/reviews/:id/bin", scope: "send" },
   { method: "POST", path: "/api/v1/reviews/:id/restore", scope: "send" },
   { method: "GET", path: "/api/v1/done", scope: "read" },
+  { method: "GET", path: "/api/v1/storage", scope: "send" },
+  { method: "POST", path: "/api/v1/storage/media-removal", scope: "send" },
   { method: "GET", path: "/api/v1/bin", scope: "send" },
   { method: "DELETE", path: "/api/v1/bin", scope: "send" },
   { method: "DELETE", path: "/api/v1/bin/:id", scope: "send" },
@@ -243,6 +247,7 @@ export function createApp(deps: AppDeps) {
   pairingRoutes(app, deps);
   deviceRoutes(app, deps);
   settingsRoutes(app, deps);
+  storageRoutes(app, deps);
   sampleRoutes(app);
   themeRoutes(app, deps);
   const redemptions = pairingRedemptions(deps.now);

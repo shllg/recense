@@ -55,7 +55,11 @@ export async function renderRevision(
   put: (bytes: Buffer) => Promise<string>,
   signal?: AbortSignal,
   onRendered?: (bytes: number) => void,
-  options: { refuseUnlistedMedia?: boolean; htmlParts?: HtmlPartBudget } = {},
+  options: {
+    refuseUnlistedMedia?: boolean;
+    htmlParts?: HtmlPartBudget;
+    removedMedia?: ReadonlyMap<string, string>;
+  } = {},
 ) {
   const assets = new Map(input.files.filter((file) => file.role === "asset").map((file) => [file.path, file.newBlob]));
   const mediaByDoc = new Map<string, [string, string][]>();
@@ -167,7 +171,12 @@ export async function renderRevision(
   for (const file of input.files) {
     if (file.role === "diff" && file.topic && file.topic !== OTHER_TOPIC.slug && declaredTopics.has(file.topic))
       diffTopics.add(file.topic);
-    if (file.role !== "asset" || file.parent !== undefined || !file.newBlob) continue;
+    if (file.role !== "asset" || file.parent !== undefined) continue;
+    if (!file.newBlob) {
+      const removed = options.removedMedia?.get(file.path);
+      if (removed) media.push([file.path, removed]);
+      continue;
+    }
     if (!isPdfPath(file.path)) {
       media.push([file.path, file.newBlob]);
       continue;
@@ -186,7 +195,7 @@ export async function renderRevision(
   }
   // Writeup media stays on its bounded head path (at most 50 images).
   const writeupHeads = new Map<string, ArrayBuffer>();
-  for (const sha of new Set(imageHashes(media))) {
+  for (const sha of new Set(imageHashes(media.filter(([path]) => !options.removedMedia?.has(path))))) {
     checkPublishSignal(signal);
     const head = await readHead(sha);
     writeupHeads.set(sha, head.byteLength > IMAGE_HEAD_BYTES ? head.slice(0, IMAGE_HEAD_BYTES) : head);

@@ -12,6 +12,7 @@ import {
   LIMITS,
   PairingCreated,
   PublishResponse,
+  REMOVED_MEDIA_FEATURE,
   REVIEW_BIN_FEATURE,
   RevisionView,
   type Target,
@@ -33,6 +34,7 @@ import {
   itemTags,
   owners,
   reviews,
+  revisions,
   sends,
   tags,
   threads,
@@ -170,11 +172,16 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     return { Cookie: `recense_session=${session.secret}` };
   }
 
-  async function writeRecording(f: Awaited<ReturnType<typeof fixture>>) {
+  async function writeRecording(f: Awaited<ReturnType<typeof fixture>>, screenshot?: Buffer) {
     const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
     manifest.writeup.overview = "![Recorded flow](clip.mp4)";
     manifest.media = [{ path: "clip.mp4" }];
     await writeFile(join(f.source, "clip.mp4"), mp4);
+    if (screenshot) {
+      manifest.writeup.overview += "\n\n![Still frame](frame.png)";
+      manifest.media.push({ path: "frame.png" });
+      await writeFile(join(f.source, "frame.png"), screenshot);
+    }
     await writeFile(f.manifest, JSON.stringify(manifest));
     return createHash("sha256").update(mp4).digest("hex");
   }
@@ -209,6 +216,55 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
     expect(attached.text).toContain("copied 1 reviews, skipped 0.");
     expect(requests.mock.calls.some(([url, init]) => String(url) === blob && init?.method === "PUT")).toBe(true);
     await expectHubRecording(f, result.reviewId, hash);
+  });
+
+  test("attach requires a compatible hub and carries the removal marker without requesting the deleted bytes", async () => {
+    const f = await fixture();
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489", "hex");
+    const hashes = [await writeRecording(f, png), createHash("sha256").update(png).digest("hex")];
+    const { result } = await f.publish();
+    const local = await f.reviewer();
+    await local.db.query((q) =>
+      q
+        .update(revisions)
+        .set({ createdAt: Date.now() - 2 * 86_400_000 })
+        .where(and(eq(revisions.ownerId, local.ownerId), eq(revisions.reviewId, result.reviewId))),
+    );
+    const removed = await local.request("/storage/media-removal", { kind: "media", olderThanDays: 1 });
+    expect(await removed.json()).toMatchObject({ files: 2, bytes: mp4.length + png.length });
+    const path = `/reviews/${result.reviewId}/revisions/1`;
+    const before = RevisionView.parse(await (await local.request(path)).json());
+    const fetcher = globalThis.fetch;
+    const older = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (String(input) !== `${f.hub.url}/api/v1/capabilities`) return response;
+      const caps = Capabilities.parse(await response.json());
+      return Response.json({ ...caps, features: caps.features.filter((name) => name !== REMOVED_MEDIA_FEATURE) });
+    });
+    const refused = await f.command(["attach", f.pairing.url]);
+    expect(refused.code).toBe(1);
+    expect(refused.text).toContain("Update the hub and retry.");
+    expect(older.mock.calls.some(([url]) => String(url).endsWith("/import"))).toBe(false);
+    older.mockRestore();
+    const requests = vi.spyOn(globalThis, "fetch");
+    const attached = await f.command(["attach", f.pairing.url]);
+    expect(attached.code, attached.text).toBe(0);
+    const sent = requests.mock.calls.find(([url]) => String(url).endsWith("/import"));
+    const bundle = JSON.parse(String(sent?.[1]?.body));
+    const headers = await hubReviewerHeaders(f);
+    const response = await fetch(`${f.hub.url}/api/v1${path}`, { headers });
+    const imported = RevisionView.parse(await response.json());
+    expect(imported.removedMedia).toEqual(before.removedMedia);
+    const blocks = imported.writeup.sections.find((s) => s.key === "overview")?.blocks;
+    for (const hash of hashes) {
+      expect(requests.mock.calls.some(([url]) => String(url).endsWith(`/blobs/${hash}`))).toBe(false);
+      expect(bundle.files).toContainEqual(
+        expect.objectContaining({ removedBlob: hash, removedAt: expect.any(Number), newBlob: null }),
+      );
+      expect(blocks?.some((block) => block.html.includes(`data-removed="${hash}"`))).toBe(true);
+      expect(blocks?.some((block) => block.html.includes(`src="/api/v1/media/${hash}"`))).toBe(false);
+      expect((await fetch(`${f.hub.url}/api/v1/media/${hash}`, { headers })).status).toBe(404);
+    }
   });
 
   test("publishing after attach uploads the recording and serves both ranges from the hub", async () => {

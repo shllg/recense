@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { RenderedBlock, ThreadView } from "@recense/contract";
+import type { RenderedBlock, RevisionView, ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type Element as HappyElement, PropertySymbol } from "happy-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { mapBlockText } from "../../lib/block-ranges.ts";
 import { revealReadingTarget } from "../../lib/reading-reveal.ts";
-import { blockAnchor } from "../../lib/selection.ts";
+import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
+import { shortDate } from "../../lib/time.ts";
 import { CommentSurface } from "../../test/comment-surface.tsx";
 import { ToastProvider } from "../ui/Toast.tsx";
 import { BlockReader, type ReaderGroup } from "./BlockReader.tsx";
@@ -112,18 +114,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-function mount(readerGroups = groups, { threads = [], strict }: { threads?: ThreadView[]; strict?: boolean } = {}) {
-  const ui = (next: ReaderGroup[], id = reviewId, revision = 1) => (
+function mount(
+  readerGroups = groups,
+  {
+    threads = [],
+    strict,
+    removedMedia,
+  }: { threads?: ThreadView[]; strict?: boolean; removedMedia?: RevisionView["removedMedia"] } = {},
+) {
+  const ui = (next: ReaderGroup[], id = reviewId, revision = 1, nextRemovedMedia = removedMedia) => (
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <BlockReader reviewId={id} revision={revision} changedBlocks={[]} threads={threads} groups={next} />
+        <BlockReader
+          removedMedia={nextRemovedMedia}
+          reviewId={id}
+          revision={revision}
+          changedBlocks={[]}
+          threads={threads}
+          groups={next}
+        />
       </ToastProvider>
     </QueryClientProvider>
   );
   const result = render(ui(readerGroups), { wrapper: CommentSurface, reactStrictMode: strict });
   return {
     ...result,
-    replace: (next: ReaderGroup[], id = reviewId, revision = 1) => result.rerender(ui(next, id, revision)),
+    replace: (...args: Parameters<typeof ui>) => result.rerender(ui(...args)),
   };
 }
 function open(name = "Before") {
@@ -2083,3 +2099,83 @@ test.each([false, true])(
     expect(mediaDisplay(diff.parentElement)).not.toBe("none");
   },
 );
+
+const removedBefore = (hash: string) =>
+  `<span class="recense-media"><img data-removed="${hash.repeat(64)}" alt="Before"><span class="recense-media-caption">Before</span></span>`;
+
+test("refetching removed media for the same revision closes the open gallery", () => {
+  const { replace } = mount([{ key: "overview", blocks: [row] }], { removedMedia: [] });
+  open();
+  expect(dialog().querySelector("img")?.getAttribute("src")).toBe(media("a"));
+  const updated = { ...row, html: row.html.replace(imageHtml("a", "Before"), removedBefore("a")) };
+  const removed = [{ url: media("a"), removedAt: "2026-03-01T10:00:00Z" }];
+  replace([{ key: "overview", blocks: [updated] }], reviewId, 1, removed);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open screenshot: Before" })).toBeNull();
+});
+
+test("new groups with unchanged removed media keep the gallery open on the same screenshot", () => {
+  const { replace } = mount(groups, { removedMedia: [] });
+  open("After");
+  replace(groups.map((group) => ({ ...group })));
+  expect(dialog().querySelector("img")?.getAttribute("src")).toBe(media("b"));
+});
+
+test("a legacy media wrapper shows the date for its removed hash and keeps the caption", () => {
+  const removedAt = "2026-03-01T10:00:00Z";
+  const legacy = { ...row, text: "Before", html: removedBefore("a").replaceAll("recense-media", "emend-media") };
+  const { container } = mount([{ key: "overview", blocks: [legacy] }], {
+    removedMedia: [{ url: media("a"), removedAt }],
+  });
+  expect(screen.getByText(`Image removed to free space on ${shortDate(removedAt)}`)).toBeTruthy();
+  expect(screen.getByText("Before")).toBeTruthy();
+  expect(container.querySelector("img[src]")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open screenshot: Before" })).toBeNull();
+});
+
+test("the removed recording keeps its caption and quote offsets and is absent from the gallery", () => {
+  const removedAt = "2026-03-01T10:00:00Z";
+  const removedClip = {
+    ...clip,
+    html: `<p><span class="recense-media recense-media-recording"><video data-removed="${"d".repeat(64)}" controls></video><span class="recense-media-caption">Walkthrough</span></span></p>`,
+  };
+  const removedRow = { ...row, html: row.html.replace(imageHtml("a", "Before"), removedBefore("a")) };
+  const { container } = mount([{ key: "overview", blocks: [removedClip, removedRow] }], {
+    strict: true,
+    removedMedia: [
+      { url: media("d"), removedAt },
+      { url: media("a"), removedAt },
+    ],
+  });
+  expect(screen.getByText(`Recording removed to free space on ${shortDate(removedAt)}`)).toBeTruthy();
+  expect(screen.getByText(`Image removed to free space on ${shortDate(removedAt)}`)).toBeTruthy();
+  expect(container.querySelector("video[src], [data-recense-removed] [src], .recense-media-enlarge")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open screenshot: Before" })).toBeNull();
+  const caption = screen.getByText("Walkthrough");
+  const block = caption.closest<HTMLElement>("[data-block-id]");
+  if (!block) throw new Error("Missing recording block");
+  const range = mapBlockText(block)?.(0, clip.text.length);
+  const selection = window.getSelection();
+  if (!selection || !range) throw new Error("Missing caption range");
+  selection.addRange(range);
+  expect(selectionToAnchor(selection, container)).toMatchObject({ blockId: clip.id, quote: clip.text });
+  selection.removeAllRanges();
+  open("After");
+  expect(dialog().querySelector("img")?.getAttribute("src")).toBe(media("b"));
+  expect(screen.queryByRole("button", { name: "Next screenshot" })).toBeNull();
+});
+
+test("a removed side keeps its notice visible when another comparison is wiped", () => {
+  mountPairStyles();
+  const html = `<blockquote>${wipePair.html}${wipePair.html.replace(imageHtml("a", "Before"), removedBefore("d"))}</blockquote>`;
+  const { container } = mount([{ key: "overview", blocks: [{ ...mixedPairs, html }] }], {
+    removedMedia: [{ url: media("d"), removedAt: "2026-03-01T10:00:00Z" }],
+  });
+  selectMode("Wipe");
+  const removed = container.querySelector<HTMLElement>("[data-recense-removed]");
+  if (!removed) throw new Error("Missing removed image");
+  expect(removed.closest(".recense-media-wipe")).toBeNull();
+  expect(mediaDisplay(removed)).not.toBe("none");
+  expect(removed.textContent).toContain("Image removed to free space");
+  expect(container.querySelectorAll(".em-wipe-host")).toHaveLength(1);
+});

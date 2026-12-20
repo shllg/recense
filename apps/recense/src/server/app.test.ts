@@ -36,6 +36,7 @@ const origin = `http://${host}`;
 const day = 86_400_000;
 function makeApp(secureCookies = false, extraHost?: string, onStopRequest?: () => void) {
   return createApp({
+    stateDir: join(fixture.dir, "state"),
     db: fixture.db,
     blobs: new BlobStore(fixture.db, join(fixture.dir, "state")),
     instance: { id: fixture.instanceId, name: "Synthetic" },
@@ -167,6 +168,7 @@ test.each(["recense.example.com", "RECENSE.EXAMPLE.COM", "recense.example.com:84
   async (publicHost) => {
     const publicOrigin = `https://${publicHost.toLowerCase()}`;
     app = createApp({
+      stateDir: join(fixture.dir, "state"),
       db: fixture.db,
       blobs: new BlobStore(fixture.db, join(fixture.dir, "state")),
       instance: { id: fixture.instanceId, name: "Synthetic" },
@@ -276,11 +278,13 @@ test("every documented API endpoint enforces its scope even before its handler e
       else if (path === "/api/v1/tags" && endpoint.method === "GET") expect(response.status).toBe(200);
       else if (endpoint.method === "GET" && ["/api/v1/done", "/api/v1/item-kinds", "/api/v1/views"].includes(path))
         expect(response.status).toBe(200);
+      else if (path === "/api/v1/storage") expect(response.status).toBe(200);
       else if (path === "/api/v1/bin") expect(response.status).toBe(endpoint.method === "GET" ? 200 : 204);
       else if (path === "/api/v1/events") {
         expect(response.status).toBe(200);
         await response.body?.cancel();
       } else if (
+        path === "/api/v1/storage/media-removal" ||
         path === "/api/v1/publish" ||
         path === "/api/v1/items/query" ||
         path === "/api/v1/items/search" ||
@@ -462,6 +466,7 @@ test.each([undefined, "https://review.example"])(
   "paired settings expose the configured public origin %s on loopback",
   async (publicOrigin) => {
     app = createApp({
+      stateDir: join(fixture.dir, "state"),
       db: fixture.db,
       blobs: new BlobStore(fixture.db, join(fixture.dir, "state")),
       instance: { id: fixture.instanceId, name: "Synthetic" },
@@ -491,6 +496,7 @@ test.each([
   async ({ publicOrigin, method, requestHost, renewal }) => {
     const publicUrl = publicOrigin ? "https://recense.example.com" : undefined;
     app = createApp({
+      stateDir: join(fixture.dir, "state"),
       db: fixture.db,
       blobs: new BlobStore(fixture.db, join(fixture.dir, "state")),
       instance: { id: fixture.instanceId, name: "Synthetic" },
@@ -694,6 +700,7 @@ test("web files use a fixed type map, SPA fallbacks, and never escape through pa
   );
   expect((await app.request(`${origin}/content/synthetic/file.html`, { headers: { Host: host } })).status).toBe(404);
   app = createApp({
+    stateDir: join(fixture.dir, "state"),
     db: fixture.db,
     blobs: new BlobStore(fixture.db, join(fixture.dir, "state")),
     instance: { id: fixture.instanceId, name: "Synthetic" },
@@ -942,6 +949,7 @@ test("HEAD inherits GET scopes, including public capabilities", async () => {
 test("public capabilities proves a fresh challenge and refuses malformed challenges", async () => {
   const key = "A".repeat(43);
   app = createApp({
+    stateDir: join(fixture.dir, "state"),
     db: fixture.db,
     blobs: new BlobStore(fixture.db, join(fixture.dir, "state")),
     instance: { id: fixture.instanceId, name: "Synthetic" },

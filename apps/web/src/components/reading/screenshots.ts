@@ -1,4 +1,30 @@
-import { type RefObject, useCallback, useLayoutEffect, useState } from "react";
+import { createContext, type RefObject, useCallback, useLayoutEffect, useState } from "react";
+import { MEDIA_URL_PREFIX } from "../../../../../packages/core/src/render/media-view.ts";
+import { shortDate } from "../../lib/time.ts";
+
+export const RemovedMedia = createContext<ReadonlyMap<string, string> | undefined>(undefined);
+
+export function markRemoved(prose: HTMLElement, removed: ReadonlyMap<string, string>) {
+  const notes: HTMLElement[] = [];
+  for (const media of prose.querySelectorAll<HTMLElement>(":is(img, video)[data-removed]")) {
+    const wrapper = media.parentElement;
+    const at = removed.get(MEDIA_URL_PREFIX + media.dataset.removed);
+    if (!at || !wrapper?.matches("span:is(.recense-media, .emend-media)")) continue;
+    wrapper.setAttribute("data-recense-removed", "");
+    const note = document.createElement("span");
+    note.className = "em-media-removal";
+    const kind = media instanceof HTMLVideoElement ? "Recording" : "Image";
+    note.textContent = `${kind} removed to free space on ${shortDate(at)}`;
+    media.after(note);
+    notes.push(note);
+  }
+  return () => {
+    for (const note of notes) {
+      note.parentElement?.removeAttribute("data-recense-removed");
+      note.remove();
+    }
+  };
+}
 
 type ImageSubject = { kind: "image"; src: string; caption: string };
 type DiagramSubject = { kind: "diagram"; source: string };
@@ -13,6 +39,7 @@ export type ScreenshotGallery = { items: LightboxItem[]; index: number };
 type DiagramSource = (blockId: string) => string | undefined;
 
 function mediaSrc(element: HTMLImageElement | HTMLVideoElement) {
+  if (element.hasAttribute("data-removed")) return;
   const src = element.getAttribute("src");
   return src && src === src.trim() && /^\/api\/v1\/media\/[0-9a-f]{64}$/.test(src) ? src : undefined;
 }

@@ -1,13 +1,13 @@
 import type { RenderedBlock } from "@recense/contract";
 import { Maximize2 } from "lucide-react";
-import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
+import { type PointerEvent, use, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { viewportKey } from "../../../../../packages/core/src/render/media-view.ts";
 import { Button } from "../ui/Button.tsx";
 import { IconButton } from "../ui/IconButton.tsx";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { MermaidBlock } from "./MermaidBlock.tsx";
-import { cannotPlayRecording, markUnplayable } from "./screenshots.ts";
+import { cannotPlayRecording, markRemoved, markUnplayable, RemovedMedia } from "./screenshots.ts";
 
 /** A comment's server-rendered, sanitized Markdown. Like BlockView, the only other place that sets HTML. */
 export function CommentHtml({ html }: { html: string }) {
@@ -17,7 +17,7 @@ export function CommentHtml({ html }: { html: string }) {
 
 const SIDE = /^[1-9][0-9]{0,4}$/;
 const MAX_SIDE = 65535;
-const recording = "span.recense-media-recording > video";
+const recording = "span.recense-media-recording > video:not([data-removed])";
 
 type PairMode = "before" | "after" | "side" | "wipe" | "diff";
 type PairView = { element: HTMLElement; key: string; diff: boolean; wipe: boolean };
@@ -48,6 +48,10 @@ function readPairs(prose: HTMLElement): Pairs | undefined {
       const name = element.dataset.recenseView ?? "";
       const key = viewportKey(name);
       if (key && !names.has(key)) names.set(key, name);
+      // A wipe would clip the notice or cover it with the surviving shot. This pair
+      // stays side by side even when another pair in the block is in wipe mode.
+      if (element.querySelector(":scope > [data-recense-removed]:nth-child(-n + 2)"))
+        element.classList.remove("recense-media-wipe");
       const wipe = element.classList.contains("recense-media-wipe");
       if (wipe) {
         const host = document.createElement("span");
@@ -200,6 +204,11 @@ function WipeHandles({ hosts }: { hosts: HTMLSpanElement[] }) {
  */
 function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: Record<string, string> }) {
   const ref = useRef<HTMLDivElement>(null);
+  const removed = use(RemovedMedia);
+  const { html } = block;
+  useLayoutEffect(() => {
+    if (ref.current && removed && html.includes("data-removed")) return markRemoved(ref.current, removed);
+  }, [html, removed]);
   const [comparison, setComparison] = useState<Comparison>();
   const [enlargeHosts, setEnlargeHosts] = useState<HTMLSpanElement[]>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: replacing the block HTML creates new players.
@@ -238,7 +247,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
       prose.removeEventListener("canplay", onMediaEvent, true);
       prose.removeEventListener("loadeddata", onMediaEvent, true);
     };
-  }, [block.html]);
+  }, [html]);
   // CSS cannot read attribute numbers in every browser yet, so the app copies them into custom properties.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the images change only when the block's HTML does.
   useLayoutEffect(() => {
@@ -248,6 +257,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
       const width = image.getAttribute("width") ?? "";
       const height = image.getAttribute("height") ?? "";
       if (
+        !wrapper.hasAttribute("data-recense-removed") &&
         mediaHas(wrapper, "sized") &&
         SIDE.test(width) &&
         SIDE.test(height) &&
@@ -261,7 +271,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
         wrapper.style.removeProperty("--recense-media-h");
       }
     }
-  }, [block.html]);
+  }, [html]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: new HTML replaces every view and portal host.
   useLayoutEffect(() => {
     const prose = ref.current;
@@ -271,7 +281,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
     return () => {
       for (const host of pairs?.hosts ?? []) host.remove();
     };
-  }, [block.html]);
+  }, [html]);
 
   useLayoutEffect(() => {
     const prose = ref.current;
@@ -334,7 +344,7 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
         className="em-prose"
         data-pair-mode={comparison?.mode}
         // biome-ignore lint/security/noDangerouslySetInnerHtml: RenderedBlock.html is sanitized by the server; this is the sole rendering boundary.
-        dangerouslySetInnerHTML={{ __html: block.html }}
+        dangerouslySetInnerHTML={{ __html: html }}
       />
       {comparison?.pairs.hosts.length ? <WipeHandles key={block.id} hosts={comparison.pairs.hosts} /> : null}
       {enlargeHosts?.map((host, index) =>

@@ -79,13 +79,15 @@ test("activate also deletes every cache of the shell from before the rename", as
   expect(remove.mock.calls).toEqual([["emend-shell-0.17.0"]]);
 });
 
-test("settings, sample and integrations hard loads use the app shell", () => {
+test("settings and its subpages use the app shell on hard loads", () => {
   for (const path of [
     "/settings",
     "/settings/sample",
     "/settings/sample/",
     "/settings/integrations",
     "/settings/integrations/",
+    "/settings/storage",
+    "/settings/storage/",
   ])
     expect(routeShellRequest(request(path), origin, shell)).toBe("navigation");
   expect(routeShellRequest(request("/settings/unknown"), origin, shell)).toBeNull();

@@ -48,9 +48,10 @@ export async function mailboxFixture() {
   const session = await reviewer(f.ownerId);
   const foreign = await reviewer(f.otherOwnerId);
   const origin = "http://127.0.0.1:3636";
-  const cleanups: Promise<void>[] = [];
+  const cleanups: Promise<number>[] = [];
   const deps: AppDeps = {
     db: f.db,
+    stateDir: join(f.dir, "state"),
     blobs: new BlobStore(f.db, join(f.dir, "state")),
     instance: { id: f.instanceId, name: "Synthetic" },
     now: () => now,

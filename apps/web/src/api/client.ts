@@ -28,11 +28,28 @@ export async function get<T>(path: string, schema: { parse(value: unknown): T },
 export async function head(path: string, signal?: AbortSignal) {
   await request(path, { method: "HEAD", signal });
 }
-export async function change(path: string, method: "POST" | "PATCH" | "DELETE" | "PUT", body?: unknown) {
-  await request(path, {
+type ChangeMethod = "POST" | "PATCH" | "DELETE" | "PUT";
+export function change(path: string, method: ChangeMethod, body?: unknown): Promise<void>;
+export function change<T>(
+  path: string,
+  method: ChangeMethod,
+  body: unknown,
+  schema: { parse(value: unknown): T },
+  signal?: AbortSignal,
+): Promise<T>;
+export async function change<T>(
+  path: string,
+  method: ChangeMethod,
+  body?: unknown,
+  schema?: { parse(value: unknown): T },
+  signal?: AbortSignal,
+) {
+  const response = await request(path, {
+    ...(signal && { signal }),
     method,
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
+  if (schema) return schema.parse(await response.json());
 }
 export async function pair(input: SessionRequest) {
   await request(
@@ -52,28 +69,12 @@ export async function post<T>(
   schema: { parse(value: unknown): T },
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await request(path, {
-    method: "POST",
-    signal,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return schema.parse(await response.json());
+  return change(path, "POST", body, schema, signal);
 }
 
 export async function put<T>(path: string, body: unknown, schema: { parse(value: unknown): T }): Promise<T> {
-  const response = await request(path, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return schema.parse(await response.json());
+  return change(path, "PUT", body, schema);
 }
 export async function patch<T>(path: string, body: unknown, schema: { parse(value: unknown): T }): Promise<T> {
-  const response = await request(path, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return schema.parse(await response.json());
+  return change(path, "PATCH", body, schema);
 }

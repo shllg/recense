@@ -105,9 +105,17 @@ Other direct writes appear on the browser's next load. A direct wait polls every
 A killed wait's row stops counting after 30 seconds and the next wait removes expired rows for
 that owner. A challenge timeout or hidden pid can select direct mode while a server is running;
 shared claims and transactions keep writes safe, but a newer CLI may migrate the database under
-a running older server. Blob files are the exception: the lock that guards blob removal after a
-delete holds only inside the server, so a direct publish that reuses the same content at that
-moment can lose a file. Publishing that content again restores it.
+a running older server. The lock that guards blob cleanup after a review delete or media removal
+holds only inside the server, so a direct publish that reuses the same content at that moment
+can lose a file. Publishing that content again restores it.
+When the server confirms or receives a blob, it holds the file for that owner for 15 minutes.
+Only media removal defers cleanup of a held file. Review deletion ignores the hold.
+The hold lives in the server process, so a restart ends it. The file can be freed between the
+server's check and the commit if more than 15 minutes pass, the server restarts or a review
+is deleted. If that happens, a publish fails with `blob_missing` and an import with 400
+`invalid_request`. Publishing or importing the same content again uploads the file again.
+Failed or deferred cleanups stay pending. The next media removal retries them unless the owner
+uploads the same content, which cancels the cleanup.
 A signal after a hand-off is claimed leaves it unconfirmed, and it is offered again after the lease.
 
 State is one SQLite database and a content-addressed blob store with SHA-256 names. `RECENSE_HOME`
@@ -188,7 +196,9 @@ Attach copies existing local reviews, including revisions, files, threads, comme
 Sends and open deliveries, while retaining review ids. A hub without the `diff-images` feature
 receives reviews without their diff pictures and shows the affected files as text diffs or file
 summaries. Repeating attach skips reviews already on the hub, so they never gain the omitted pictures.
-Local copies become read-only links to the hub. Detach makes new reviews local;
+Local copies become read-only links to the hub. Once attach marks a local copy as moved,
+media removal on that machine keeps all its media, including files shared with other reviews.
+This protects the files while attach uploads them. Detach makes new reviews local;
 reviews already on the hub stay there. There is no two-way synchronization in the MVP.
 A copy whose outcome is unknown keeps the review read-only here and says "Run recense attach
 again"; the next attach finishes it. Only one attach runs at a time per state directory.

@@ -205,6 +205,17 @@ export async function prepareImport(
       if (!parsed.success) throw new ApiError("invalid_request");
       const input = parsed.data;
       if (deviations !== undefined) input.writeup.deviations = deviations;
+      // importPublishInput restores the original declaration for PublishRequest validation.
+      // Keep the hash for rendering, but never probe or charge a removed file as live content.
+      const removedMedia = new Map<string, string>();
+      for (const file of input.files) {
+        if (file.role !== "asset") continue;
+        const hash = rows?.docPaths.get(file.path)?.removedBlob;
+        if (hash) {
+          removedMedia.set(file.path, hash);
+          file.newBlob = null;
+        }
+      }
       const sources = new Set(
         input.files
           .flatMap((f) => [f.oldBlob, f.newBlob, ...diffImageBlobs(f.image)])
@@ -260,6 +271,7 @@ export async function prepareImport(
       previousMedia = media;
       const result = await renderRevision(input, execute, read, heads.read, put, signal, onRendered, {
         htmlParts: htmlPartBudget,
+        removedMedia,
       });
       const questionSet = await renderQuestionSet(input, execute, read, put, result, signal, onRendered);
       if (!rows) throw new ApiError("invalid_request");

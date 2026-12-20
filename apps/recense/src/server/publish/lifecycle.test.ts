@@ -122,6 +122,7 @@ test("the real Hono Node adapter aborts publish on client disconnect and commits
     const token = (await createToken(f.db, f.ownerId, "agent", { instanceId: f.instanceId })).secret;
     const origin = "http://127.0.0.1:3636";
     const app = createApp({
+      stateDir: join(f.dir, "state"),
       db: f.db,
       blobs: store,
       instance: { id: f.instanceId, name: "Synthetic" },

@@ -281,6 +281,20 @@
       "when": 1797545035544,
       "tag": "0039_questions",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1797733895616,
+      "tag": "0040_dear_george_stacy",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1797740992132,
+      "tag": "0041_rapid_slapstick",
+      "breakpoints": true
     }
   ]
 }

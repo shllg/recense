@@ -470,6 +470,11 @@ export const RevisionView = z
     issueRefs: IssueRefs.optional(),
     repoUrl: RepoUrl.nullable().optional(),
     // Older clients also construct views in memory. Parsing an omitted field supplies the default.
+    removedMedia: z
+      .array(z.object({ url: z.string().regex(/^\/api\/v1\/media\/[0-9a-f]{64}$/), removedAt: z.iso.datetime() }))
+      .max(LIMITS.mediaPerRevision)
+      .default([])
+      .optional(),
     resources: z
       .array(
         z.object({

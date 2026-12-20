@@ -195,6 +195,7 @@ export function resolverState(
   inlineBudget: number = LIMITS.downloadInlineBytes,
   pause?: () => Promise<void>,
   work: DownloadWork = createDownloadWork(),
+  removedMedia?: ReadonlyMap<string, string>,
 ) {
   const cache = new Map<string, Promise<DownloadAsset | null>>();
   let stylesheets = 0;
@@ -202,6 +203,7 @@ export function resolverState(
   let referencesSincePause = 0;
   let elementsSincePause = 0;
   const state = {
+    removedMedia,
     tooLarge: false,
     used: 0,
     pause,
@@ -408,6 +410,16 @@ async function transformBlocks(
     const visited = state.element();
     if (visited) await visited;
     if (blockRemoved.has(node.tagName.toLowerCase())) continue;
+    if (state.removedMedia && (node.tagName === "img" || node.tagName === "video")) {
+      const date = state.removedMedia.get(String(node.properties.src));
+      if (date) {
+        const label = node.tagName === "video" ? "Recording" : "Image";
+        children.push(
+          element("span", [text(`${label} removed to free space on ${date}`)], { className: ["recense-media-note"] }),
+        );
+        continue;
+      }
+    }
     if (node.tagName === "video") {
       children.push(
         element("span", [text("Recording not included in the download.")], { className: ["recense-media-note"] }),

@@ -8,6 +8,7 @@ import {
   OTHER_TOPIC,
   PublishMeta,
   QuestionSetView,
+  RenderedWriteup,
   type ReviewRevision,
   ReviewView,
   type RevisionPublishMeta,
@@ -16,7 +17,7 @@ import {
   type ThreadView,
   wireHtmlLook,
 } from "@recense/contract";
-import { topicDigest } from "@recense/core";
+import { MEDIA_URL_PREFIX, markRemovedMediaSources, topicDigest } from "@recense/core";
 import {
   and,
   asc,
@@ -346,6 +347,18 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .all();
   const changedById = new Map(changed.map(({ blockId, revision }) => [blockId, revision]));
   const divergent = divergentSourcePaths(fileRows);
+  const removed = await q
+    .select({ hash: files.removedBlob, at: files.removedAt })
+    .from(files)
+    .where(
+      and(
+        eq(files.ownerId, ownerId),
+        eq(files.revisionId, revisionId),
+        eq(files.role, "asset"),
+        isNotNull(files.removedAt),
+      ),
+    )
+    .orderBy(files.ord);
   const resources = await q
     .select({
       path: files.path,
@@ -521,6 +534,19 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
       .where(and(eq(revisionQuestions.ownerId, ownerId), eq(revisionQuestions.revisionId, newest.id))))
       fingerprints.set(row.id, row.fingerprint);
   }
+  const hashes = new Set<string>();
+  const removedMedia = removed.flatMap(({ hash, at }) => {
+    if (!hash || at === null) return [];
+    hashes.add(hash);
+    return [{ url: MEDIA_URL_PREFIX + hash, removedAt: new Date(at).toISOString() }];
+  });
+  let visibleWriteup = rendered;
+  if (hashes.size) {
+    const marked = RenderedWriteup.parse(rendered);
+    for (const section of marked.sections)
+      for (const block of section.blocks) block.html = markRemovedMediaSources(block.html, hashes);
+    visibleWriteup = marked;
+  }
   const view = RevisionView.parse({
     questionSet,
     seq,
@@ -564,9 +590,10 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
           : {}),
       };
     }),
-    writeup: rendered,
+    writeup: visibleWriteup,
     // The rendered blob carries the publish-level fields beside its sections; RenderedWriteup strips them.
     ...meta,
+    removedMedia,
     resources,
     docs,
     threads: threadRows.map(({ thread, createdOn, placement }) => ({

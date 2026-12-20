@@ -440,6 +440,15 @@ export function SettingsPage() {
               <Link to="/settings/integrations">Open integrations</Link>
             </p>
           </section>
+          <section aria-labelledby="storage-settings" className="mt-10">
+            <h2 id="storage-settings" className="mb-2 text-16 font-semibold">
+              Storage
+            </h2>
+            <p className="text-14 text-fg-3">Check disk use on this server and remove old writeup media.</p>
+            <p className="mt-2">
+              <Link to="/settings/storage">Open storage</Link>
+            </p>
+          </section>
           <DoneSettings
             sectionsAboveSettled={
               !settings.isPending && !themes.isPending && !tags.isPending && !views.isPlaceholderData

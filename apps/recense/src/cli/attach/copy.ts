@@ -7,6 +7,7 @@ import {
   PDF_PAGE_FEATURE,
   plural,
   QUESTIONS_FEATURE,
+  REMOVED_MEDIA_FEATURE,
   RESOURCES_FEATURE,
   REVIEW_BIN_FEATURE,
 } from "@recense/contract";
@@ -73,6 +74,7 @@ async function copy(
   const hubHasAgentTags = features.includes(AGENT_TAGS_FEATURE);
   const hubHasQuestions = features.includes(QUESTIONS_FEATURE);
   const hubHasHistoricalChoices = features.includes(HISTORICAL_ANSWER_CHOICES_FEATURE);
+  const hubHasRemovedMedia = features.includes(REMOVED_MEDIA_FEATURE);
   const hubHasResources = features.includes(RESOURCES_FEATURE);
   const hubHasPdfPage = features.includes(PDF_PAGE_FEATURE);
   const hubHasFlaggedTextSide = features.includes(FLAGGED_TEXT_SIDE_FEATURE);
@@ -109,6 +111,7 @@ async function copy(
           hubHasAgentTags,
           hubHasResources,
           hubHasPdfPage,
+          hubHasRemovedMedia,
           hubHasQuestions,
           hubHasFlaggedTextSide,
         },
@@ -133,6 +136,7 @@ async function copy(
             hubHasQuestions,
             hubHasHistoricalChoices,
             hubHasPdfPage,
+            hubHasRemovedMedia,
           );
           // A refusal rolls back a new move marker and preserves one from an earlier copy.
           if (snap.kind === "bundle")
@@ -165,7 +169,11 @@ async function copy(
         io.stderr(`recense: review ${id} has a running wait; run recense attach again when it ends.\n`);
         continue;
       }
-      if (result.kind === "unsupportedAgentTags" || result.kind === "unsupportedFlaggedTextSides") {
+      if (
+        result.kind === "unsupportedAgentTags" ||
+        result.kind === "unsupportedFlaggedTextSides" ||
+        result.kind === "unsupportedRemovedMedia"
+      ) {
         failed++;
         io.stderr(`recense: could not copy review ${id}: Update the hub and retry.\n`);
         continue;

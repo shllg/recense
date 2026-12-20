@@ -1,5 +1,7 @@
 import { cleanDocTitle } from "../clean-doc-title.ts";
 
+export const MEDIA_URL_PREFIX = "/api/v1/media/";
+
 /** The renderer and the reader compare viewport names the same way, keeping the spelling for display. */
 export function viewportKey(name: string) {
   return name.toLowerCase().replace(/\s+/g, " ");

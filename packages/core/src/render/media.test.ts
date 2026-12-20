@@ -1,12 +1,15 @@
 import type { TopicMeta, WriteupInput } from "@recense/contract";
 import { fromHtml } from "hast-util-from-html";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { blockText, type HtmlElement, visitElements } from "./blocks.ts";
 import { blockHash } from "./hash.ts";
 import { renderMarkdownWithBudget } from "./markdown.ts";
 import { mediaLabel } from "./media-view.ts";
 import { normalizeText } from "./normalize.ts";
+import { markRemovedMediaSources } from "./removed-media.ts";
 import { renderWriteup } from "./writeup.ts";
+
+vi.mock("hast-util-from-html", { spy: true });
 
 const shaA = "a".repeat(64);
 const shaB = "b".repeat(64);
@@ -19,6 +22,96 @@ const media = new Map([
 const render = (md: string, map: ReadonlyMap<string, string> | null = media) =>
   renderMarkdownWithBudget(md, "overview", { highlightedBytes: 0 }, undefined, map ?? undefined);
 const html = async (md: string) => (await render(md)).map((block) => block.html).join("\n");
+
+describe("removed writeup media", () => {
+  const image = `/api/v1/media/${shaA}`;
+  const recording = `/api/v1/media/${shaB}`;
+  const removed = new Set([shaA, shaB]);
+
+  test("does not parse a block without an exact removed source", () => {
+    vi.mocked(fromHtml).mockClear();
+    const kept = `<span class="recense-media"><img src="${image}"></span> src="${recording}?x"`;
+    expect(markRemovedMediaSources(kept, new Set([shaB]))).toBe(kept);
+    expect(fromHtml).not.toHaveBeenCalled();
+    expect(markRemovedMediaSources(kept, removed)).toContain(`data-removed="${shaA}"`);
+    expect(fromHtml).toHaveBeenCalledOnce();
+  });
+
+  test("preserves both stored pre newlines and the quote text of the same list item", async () => {
+    const [block] = await render("- Intro<pre>&#10;&#10;sample</pre> ![Shot](media/a.png)");
+    if (!block) throw new Error("Missing list item");
+    expect(block.html).toContain("<pre>\n\nsample</pre>");
+    const after = markRemovedMediaSources(block.html, removed);
+    expect(after).toBe(block.html.replace(`src="${image}"`, `data-removed="${shaA}"`));
+    expect(blockText(after)).toBe(block.text);
+    expect(normalizeText(blockText(after))).toBe("Intro sample Shot");
+  });
+
+  test("marks legacy media and leaves literal source text in a link title and body alone", () => {
+    const other = `<a title='src="${image}"'>🖼 src="${image}"</a>`;
+    const before = `${other}<span class="emend-media"><img alt="Shot"\nsrc="${image}"></span>`;
+    const after = markRemovedMediaSources(before, removed);
+    expect(after).toBe(`${other}<span class="emend-media"><img alt="Shot"\ndata-removed="${shaA}"></span>`);
+    expect(after.length).toBeLessThan(before.length);
+  });
+
+  test("splices only wrapped media even with raw hostile HTML and source lookalikes nearby", () => {
+    const raw = `<script>let s = 'src="${image}"'</script><img src="${image}" onerror=bad()>`;
+    const link = `<a href='javascript:bad()'>src="${recording}"</a>`;
+    const pair = (first: string, second: string) =>
+      `${raw}<span class="recense-media"><img ${first}></span>${link}<span class="recense-media"><video ${second} controls></video></span>`;
+    const before = pair(`src="${image}"`, `src="${recording}"`);
+    expect(markRemovedMediaSources(before, removed)).toBe(pair(`data-removed="${shaA}"`, `data-removed="${shaB}"`));
+  });
+
+  test("keeps a link title, quoted source and code sample intact beside a removed image", async () => {
+    const before = await html(
+      `[Example](https://example.com "<img") " src="${image}" \`<video src="${recording}">\` ![Shot](media/a.png)`,
+    );
+    expect(before).toContain('title="<img"');
+    expect(blockText(before)).toContain(`" src="${image}" <video src="${recording}">`);
+    const after = markRemovedMediaSources(before, removed);
+    expect(after).toBe(before.replace(`<img src="${image}"`, `<img data-removed="${shaA}"`));
+    expect(blockText(after)).toBe(blockText(before));
+  });
+
+  test("changes only the two sources in sanitized HTML with hostile neighbours and captions", async () => {
+    const before = await html(
+      'Start <script>alert(1)</script><svg onload="bad()"></svg> [bad](javascript:alert(1)) ' +
+        '<span class="recense-media" onclick="bad()"><img src="media/a.png" onerror="bad()" alt="&lt;script&gt;"></span> ' +
+        '<img src="media/demo.mp4" alt="&quot; onerror=bad() &lt;svg&gt;" data-removed="fake"> ' +
+        "![Kept](media/x.png) <strong>End</strong>",
+    );
+    visitElements(fromHtml(before, { fragment: true }), (node) => {
+      expect(["script", "svg"]).not.toContain(node.tagName);
+      expect(Object.keys(node.properties).some((key) => /^on/i.test(key))).toBe(false);
+      expect(node.properties.href).toBeUndefined();
+      expect(node.properties.dataRemoved).toBeUndefined();
+    });
+    expect(before).toContain(`<img src="${image}"`);
+    expect(before).toContain(`<video src="${recording}"`);
+    expect(before).toContain('class="user-content-recense-media"');
+    const after = markRemovedMediaSources(before, removed);
+    expect(after).toBe(
+      before
+        .replace(`src="${image}"`, `data-removed="${shaA}"`)
+        .replace(`src="${recording}"`, `data-removed="${shaB}"`),
+    );
+    expect(blockText(after)).toBe(blockText(before));
+    expect(after.length).toBeLessThan(before.length);
+    expect(markRemovedMediaSources(after, removed)).toBe(after);
+  });
+
+  test("requires an exact URL and a direct recense-media span parent", () => {
+    const other =
+      `<img src="${image}"><div class="recense-media"><img src="${image}"></div>` +
+      `<span class="recense-media"><em><img src="${image}"></em><img src="${image}?x"></span>`;
+    const before = `${other}<span class="recense-media"><video src="${recording}"></video></span>`;
+    expect(markRemovedMediaSources(before, removed)).toBe(
+      `${other}<span class="recense-media"><video data-removed="${shaB}"></video></span>`,
+    );
+  });
+});
 
 describe("writeup media", () => {
   test("resolves a declared image, wraps it with a caption and keeps lazy loading", async () => {
@@ -789,6 +882,10 @@ describe("screenshot viewports", () => {
     expect(out).toContain("recense-media-views");
     expect(out).toContain('class="user-content-recense-media-wipe"');
     expect(out).not.toMatch(/data-recense-view="fake"|<script|<svg|onerror|onload|javascript:/i);
+    for (const block of blocks)
+      expect(markRemovedMediaSources(block.html, new Set([shaA]))).toBe(
+        block.html.replaceAll(`src="/api/v1/media/${shaA}"`, `data-removed="${shaA}"`),
+      );
     expect(blocks.find((block) => block.kind === "diagram")).toMatchObject({ html: "", source });
   });
 

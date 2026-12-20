@@ -221,9 +221,14 @@ async function diffContent(
   return element("section", content);
 }
 export async function buildWriteupDownload(
-  input: PageInput & { writeup: RenderedWriteup; topics: TopicMeta[]; diff?: DownloadDiff },
+  input: PageInput & {
+    removedMedia?: ReadonlyMap<string, string>;
+    writeup: RenderedWriteup;
+    topics: TopicMeta[];
+    diff?: DownloadDiff;
+  },
 ): Promise<string> {
-  const state = resolverState(input.resolveMedia, input.inlineBudget, input.pause, input.work);
+  const state = resolverState(input.resolveMedia, input.inlineBudget, input.pause, input.work, input.removedMedia);
   const ranked = rankedTopics(input.topics);
   const openingCard = usesOpeningCard(input.writeup);
   const bySlug = new Map(ranked.map((entry) => [entry.topic.slug, entry]));

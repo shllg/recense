@@ -13,6 +13,7 @@ import {
   RevisionView,
   SampleView,
   SettingsView,
+  StorageView,
   TagList,
   ThemeList,
 } from "@recense/contract";
@@ -88,6 +89,11 @@ export const themesQuery = () =>
   queryOptions({
     queryKey: ["themes"],
     queryFn: ({ signal }) => get("/api/v1/themes", ThemeList, signal),
+  });
+export const storageQuery = () =>
+  queryOptions({
+    queryKey: ["storage"],
+    queryFn: ({ signal }) => get("/api/v1/storage", StorageView, signal),
   });
 export const binQuery = () =>
   infiniteQueryOptions({

@@ -508,3 +508,36 @@ test.each(["png", "a.png", "a.mp4", "a.webm"])("imports Markdown asset %s", asyn
   // The parent validator also rejects SVG without an association.
   expect(ImportBundle.safeParse({ ...input, files: [doc, { ...asset, path: "docs/a.svg" }] }).success).toBe(false);
 });
+
+test("only removed writeup assets carry a removal hash and epoch time together", () => {
+  const input = bundle();
+  const file = {
+    id: randomUUID(),
+    revisionId: input.revisions[0]?.id,
+    ord: 0,
+    path: "clip.mp4",
+    role: "asset",
+    status: null,
+    topicSlug: null,
+    parentDocId: null,
+    oldPath: null,
+    oldBlob: null,
+    newBlob: null,
+    renderedBlob: null,
+    flag: null,
+    removedBlob: "f".repeat(64),
+    removedAt: 123,
+  };
+  const parse = (patch: object) => ImportBundle.safeParse({ ...input, files: [{ ...file, ...patch }] });
+  expect(parse({}).data?.files[0]).toEqual(file);
+  for (const patch of [
+    { removedBlob: undefined },
+    { removedBlob: "invalid" },
+    { removedAt: undefined },
+    { removedAt: 1.5 },
+    { newBlob: file.removedBlob },
+    { role: "doc" },
+    { path: "doc.pdf" },
+  ])
+    expect(parse(patch).success).toBe(false);
+});

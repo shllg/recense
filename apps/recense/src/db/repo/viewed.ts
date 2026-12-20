@@ -50,7 +50,7 @@ export async function readTopicSources(
 /** The revision's declared writeup images: assets without a parent doc, as [path, sha] pairs. */
 export async function readTopicMedia(ownerId: string, q: Queries, revisionId: string): Promise<TopicMedia[]> {
   const rows = await q
-    .select({ path: files.path, sha: files.newBlob })
+    .select({ path: files.path, sha: sql<string | null>`coalesce(${files.newBlob}, ${files.removedBlob})` })
     .from(files)
     .where(
       and(

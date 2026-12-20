@@ -22,6 +22,7 @@ beforeEach(async () => {
   agent = (await createToken(f.db, f.ownerId, "agent", { instanceId: f.instanceId })).secret;
   foreign = (await createToken(f.db, f.otherOwnerId, "agent", { instanceId: f.instanceId })).secret;
   app = createApp({
+    stateDir: join(f.dir, "state"),
     db: f.db,
     blobs: new BlobStore(f.db, join(f.dir, "state")),
     instance: { id: f.instanceId, name: "Synthetic" },
@@ -237,6 +238,7 @@ test("slow doc computation leaves capabilities and authenticated blob requests r
   const store = new BlobStore(f.db, join(f.dir, "slow-state"));
   const hash = await store.put(f.ownerId, Buffer.from("# Slow"), "text/markdown");
   app = createApp({
+    stateDir: join(f.dir, "state"),
     db: f.db,
     blobs: store,
     instance: { id: f.instanceId, name: "Synthetic" },
@@ -286,6 +288,7 @@ test("slow doc computation leaves capabilities and authenticated blob requests r
 test.each([false, true])("writeup failure responses use fixed public stage messages (timeout=%s)", async (timeout) => {
   const { WorkTimeout } = await import("../publish/executor.ts");
   app = createApp({
+    stateDir: join(f.dir, "state"),
     db: f.db,
     blobs: new BlobStore(f.db, join(f.dir, "error-state")),
     instance: { id: f.instanceId, name: "Synthetic" },

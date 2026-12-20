@@ -1,6 +1,5 @@
 import { BinQuery, EmptyBinRequest, RetireRequest, SnoozeRequest } from "@recense/contract";
 import type { Hono } from "hono";
-import { removeUnreferencedBlob } from "../../db/repo/blob-removal.ts";
 import {
   binReview,
   binSnapshot,
@@ -14,31 +13,12 @@ import {
 } from "../../db/repo/lifecycle.ts";
 import type { AppDeps } from "../app.ts";
 import type { AppEnv } from "../auth/principal.ts";
+import { cleanBlobs } from "../clean-blobs.ts";
 import { parseBody } from "../http/body.ts";
 import { ApiError } from "../http/errors.ts";
 import { yieldToLoop } from "../pacing.ts";
 
-export const CLEANUP_BATCH = 16;
-
-/**
- * Free the blobs nothing of this owner uses any more, a batch at a time with a yield between
- * batches. Each blob goes under its sha's lock, so a put of the same content is whole before or
- * after the removal. Resolves always; failures are logged.
- */
-async function cleanBlobs(deps: AppDeps, ownerId: string, candidates: readonly string[]): Promise<void> {
-  try {
-    for (let i = 0; i < candidates.length; i += CLEANUP_BATCH) {
-      for (const hash of candidates.slice(i, i + CLEANUP_BATCH))
-        await deps.blobs.exclusive(hash, async () => {
-          const { removed } = await removeUnreferencedBlob(deps.db, ownerId, hash);
-          if (removed) await deps.blobs.unlinkIfUnheld(hash);
-        });
-      await yieldToLoop("lifecycle-blob-cleanup");
-    }
-  } catch {
-    console.error("recense: blob cleanup after a review delete failed");
-  }
-}
+export { CLEANUP_BATCH } from "../clean-blobs.ts";
 
 /** Reviewer-only (scope `send`) review lifecycle. Each emits its event after the commit. */
 export function lifecycleRoutes(app: Hono<AppEnv>, deps: AppDeps) {

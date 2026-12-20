@@ -20,6 +20,7 @@ import { PairPage } from "./routes/pair.tsx";
 import { PairDevicePage } from "./routes/pair-device.tsx";
 import { ReviewPage } from "./routes/review.tsx";
 import { SettingsPage } from "./routes/settings.tsx";
+import { StoragePage } from "./routes/storage.tsx";
 import { ThemeSamplePage } from "./routes/theme-sample.tsx";
 
 export type ReviewSearch = {
@@ -107,6 +108,7 @@ const review = createRoute({
 const pair = createRoute({ getParentRoute: () => root, path: "/pair", component: PairPage });
 const devices = createRoute({ getParentRoute: () => root, path: "/devices", component: DevicesPage });
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsPage });
+const storage = createRoute({ getParentRoute: () => root, path: "/settings/storage", component: StoragePage });
 const sample = createRoute({ getParentRoute: () => root, path: "/settings/sample", component: ThemeSamplePage });
 const integrations = createRoute({
   getParentRoute: () => root,
@@ -125,6 +127,7 @@ export const createWebRouter = (history?: RouterHistory) => {
       settings,
       sample,
       integrations,
+      storage,
     ]),
     history,
     parseSearch: parseWebSearch,
