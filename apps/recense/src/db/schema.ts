@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { DocHeading, GlossaryTerm, QuestionOption, StoredAnswer } from "@recense/contract";
 import {
+  CommentAuthor,
   FileFlag,
   FileRole,
   FileStatus,
   GoMode,
+  type GrantScope,
   Outcome,
   PairingPurpose,
   type PlacementLocation,
@@ -738,7 +740,8 @@ export const comments = sqliteTable(
     ownerId: ownerId(),
     reviewId: text("review_id").notNull(),
     threadId: text("thread_id").notNull(),
-    author: text("author", { enum: ["user", "agent"] }).notNull(),
+    author: text("author", { enum: enumValues(CommentAuthor.options) }).notNull(),
+    contributorId: text("contributor_id"),
     body: text("body").notNull(),
     answer: text("answer", { mode: "json" }).$type<StoredAnswer>(),
     outcome: text("outcome", { enum: enumValues(Outcome.options) }),
@@ -758,7 +761,12 @@ export const comments = sqliteTable(
       columns: [t.ownerId, t.reviewId, t.sendId],
       foreignColumns: [sends.ownerId, sends.reviewId, sends.id],
     }),
-    enumCheck("comments_author_check", t.author, ["user", "agent"]),
+    foreignKey({
+      columns: [t.ownerId, t.reviewId, t.contributorId],
+      foreignColumns: [contributors.ownerId, contributors.reviewId, contributors.id],
+    }),
+    enumCheck("comments_author_check", t.author, CommentAuthor.options),
+    check("comments_contributor_check", sql`(${t.author} = 'contributor') = (${t.contributorId} is not null)`),
     enumCheck("comments_outcome_check", t.outcome, Outcome.options),
   ],
 );
@@ -821,5 +829,55 @@ export const pairings = sqliteTable(
     enumCheck("pairings_purpose_check", t.purpose, PairingPurpose.options),
     unique("pairings_secret_hash_unique").on(t.secretHash),
     foreignKey({ columns: [t.ownerId, t.createdBy], foreignColumns: [tokens.ownerId, tokens.id] }),
+  ],
+);
+
+export const grants = sqliteTable(
+  "grants",
+  {
+    id: id(),
+    ownerId: ownerId(),
+    reviewId: text("review_id").notNull(),
+    scopes: text("scopes", { mode: "json" }).$type<GrantScope[]>().notNull(),
+    codeHash: text("code_hash").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: createdAt(),
+    expiresAt: integer("expires_at").notNull(),
+    revokedAt: integer("revoked_at"),
+  },
+  (t) => [
+    ...owned("grants", t),
+    index("grants_owner_review_idx").on(t.ownerId, t.reviewId),
+    unique("grants_code_hash_unique").on(t.codeHash),
+    unique("grants_owner_review_id_unique").on(t.ownerId, t.reviewId, t.id),
+    foreignKey({ columns: [t.ownerId, t.reviewId], foreignColumns: [reviews.ownerId, reviews.id] }),
+    foreignKey({ columns: [t.ownerId, t.createdBy], foreignColumns: [tokens.ownerId, tokens.id] }),
+  ],
+);
+
+export const contributors = sqliteTable(
+  "contributors",
+  {
+    id: id(),
+    ownerId: ownerId(),
+    reviewId: text("review_id").notNull(),
+    // Imported contributors keep their display identity without the original grant or token.
+    grantId: text("grant_id"),
+    tokenId: text("token_id"),
+    name: text("name").notNull(),
+    label: text("label").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    ...owned("contributors", t),
+    unique("contributors_owner_review_id_unique").on(t.ownerId, t.reviewId, t.id),
+    uniqueIndex("contributors_owner_grant_token_label_unique")
+      .on(t.ownerId, t.grantId, t.tokenId, t.label)
+      .where(sql`${t.grantId} is not null`),
+    foreignKey({ columns: [t.ownerId, t.reviewId], foreignColumns: [reviews.ownerId, reviews.id] }),
+    foreignKey({
+      columns: [t.ownerId, t.reviewId, t.grantId],
+      foreignColumns: [grants.ownerId, grants.reviewId, grants.id],
+    }),
   ],
 );

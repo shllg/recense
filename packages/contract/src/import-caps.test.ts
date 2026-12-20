@@ -5,6 +5,7 @@ import { ImportBundle } from "./import.ts";
 const id = randomUUID(),
   at = "2026-01-01T00:00:00.000Z";
 const cases = [
+  ["contributors", 600, { id, reviewId: id, name: "Synthetic laptop", label: "Routing", createdAt: at }],
   [
     "revisions",
     1000,

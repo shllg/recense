@@ -130,7 +130,7 @@ export const MachineRegistration = z.union(
           .regex(/^[a-zA-Z0-9 ._()/;-]*$/)
           .trim()
           .min(1)
-          .max(200),
+          .max(LIMITS.contributorNameChars),
       }),
     }),
   ),

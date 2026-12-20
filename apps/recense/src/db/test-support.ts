@@ -33,11 +33,28 @@ export async function testDb() {
   };
 }
 
-// Compare older DDL across migrate() while accounting for the additions in 0039 and 0040.
+// The 0042 rebuild quotes the table name differently and moves 0039's answer into the column list.
+// Undo only those changes and the exact contributor additions when comparing pre-0039 DDL.
+const originalComments = [
+  ['CREATE TABLE "comments"', "CREATE TABLE `comments`"],
+  [", `answer` text", ""],
+  ["\n\t`answer` text,", ""],
+  ["\n\t`contributor_id` text,", ""],
+  [
+    "\n\tFOREIGN KEY (`owner_id`,`review_id`,`contributor_id`) REFERENCES `contributors`(`owner_id`,`review_id`,`id`) ON UPDATE no action ON DELETE no action,",
+    "",
+  ],
+  ["('user', 'agent', 'contributor')", "('user', 'agent')"],
+  [
+    `\n\tCONSTRAINT "comments_contributor_check" CHECK(("comments"."author" = 'contributor') = ("comments"."contributor_id" is not null)),`,
+    "",
+  ],
+].reduce((ddl, [from, to]) => sql`replace(${ddl}, ${from}, ${to})`, sql`sql`);
+
 export const schemaBeforeQuestions = sql`(select name, tbl_name,
-  case name when 'comments' then replace(sql, ', \`answer\` text', '')
+  case name when 'comments' then ${originalComments}
     when 'files' then replace(sql, ', \`removed_at\` integer, \`removed_blob\` text', '')
     when 'threads' then replace(sql, ', \`question_id\` text', '')
     else sql end as sql
-  from sqlite_master where tbl_name not in ('revision_questions', 'question_sets')
+  from sqlite_master where tbl_name not in ('revision_questions', 'question_sets', 'grants', 'contributors')
     and name <> 'threads_owner_review_question_unique')`;

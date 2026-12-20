@@ -15,6 +15,7 @@ export function importRowCount(bundle: ImportBundle): number {
     bundle.docAssets.length +
     bundle.writeups.length +
     bundle.threads.length +
+    (bundle.contributors?.length ?? 0) +
     bundle.comments.length +
     bundle.sends.length +
     bundle.deliveries.filter((d) => d.confirmedAt !== null).length;

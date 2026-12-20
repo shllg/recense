@@ -435,7 +435,11 @@ export async function snapshot(
     ...(imageRows.length ? { diffImages: imageRows } : {}),
     writeups: writeupRows,
     threads: threadRows.map(dates),
-    comments: commentRows.map((row) => ({ ...dates(row), answer: copyAnswer(row.answer) })),
+    comments: commentRows.map((row) => ({
+      ...dates(row),
+      contributorId: row.contributorId ?? undefined,
+      answer: copyAnswer(row.answer),
+    })),
     sends: sendRows.map((s) => ({
       ...s,
       createdAt: iso(s.createdAt),

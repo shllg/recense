@@ -493,5 +493,33 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "CREATE TABLE `blob_cleanups` (\n\t`owner_id` text NOT NULL,\n\t`sha256` text NOT NULL,\n\tPRIMARY KEY(`owner_id`, `sha256`),\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action\n);",
       "CREATE INDEX `blob_cleanups_owner_idx` ON `blob_cleanups` (`owner_id`);"
     ]
+  },
+  {
+    "tag": "0042_second_opinion",
+    "when": 1797786454900,
+    "hash": "408d8bb5e6b0ffb4655d7360cf57ce955f845c4ed26727f3317e3b79bbbb6d2c",
+    "statements": [
+      "CREATE TABLE `contributors` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`owner_id` text NOT NULL,\n\t`review_id` text NOT NULL,\n\t`grant_id` text,\n\t`token_id` text,\n\t`name` text NOT NULL,\n\t`label` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`) REFERENCES `reviews`(`owner_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`,`grant_id`) REFERENCES `grants`(`owner_id`,`review_id`,`id`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE INDEX `contributors_owner_idx` ON `contributors` (`owner_id`);",
+      "CREATE UNIQUE INDEX `contributors_owner_grant_token_label_unique` ON `contributors` (`owner_id`,`grant_id`,`token_id`,`label`) WHERE \"contributors\".\"grant_id\" is not null;",
+      "CREATE UNIQUE INDEX `contributors_owner_id_unique` ON `contributors` (`owner_id`,`id`);",
+      "CREATE UNIQUE INDEX `contributors_owner_review_id_unique` ON `contributors` (`owner_id`,`review_id`,`id`);",
+      "CREATE TABLE `grants` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`owner_id` text NOT NULL,\n\t`review_id` text NOT NULL,\n\t`scopes` text NOT NULL,\n\t`code_hash` text NOT NULL,\n\t`created_by` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`expires_at` integer NOT NULL,\n\t`revoked_at` integer,\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`) REFERENCES `reviews`(`owner_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`created_by`) REFERENCES `tokens`(`owner_id`,`id`) ON UPDATE no action ON DELETE no action\n);",
+      "CREATE INDEX `grants_owner_idx` ON `grants` (`owner_id`);",
+      "CREATE INDEX `grants_owner_review_idx` ON `grants` (`owner_id`,`review_id`);",
+      "CREATE UNIQUE INDEX `grants_owner_id_unique` ON `grants` (`owner_id`,`id`);",
+      "CREATE UNIQUE INDEX `grants_code_hash_unique` ON `grants` (`code_hash`);",
+      "CREATE UNIQUE INDEX `grants_owner_review_id_unique` ON `grants` (`owner_id`,`review_id`,`id`);",
+      "PRAGMA foreign_keys=OFF;",
+      "CREATE TABLE `__new_comments` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`owner_id` text NOT NULL,\n\t`review_id` text NOT NULL,\n\t`thread_id` text NOT NULL,\n\t`author` text NOT NULL,\n\t`contributor_id` text,\n\t`body` text NOT NULL,\n\t`answer` text,\n\t`outcome` text,\n\t`send_id` text,\n\t`created_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tFOREIGN KEY (`owner_id`) REFERENCES `owners`(`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`,`thread_id`) REFERENCES `threads`(`owner_id`,`review_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`,`send_id`) REFERENCES `sends`(`owner_id`,`review_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tFOREIGN KEY (`owner_id`,`review_id`,`contributor_id`) REFERENCES `contributors`(`owner_id`,`review_id`,`id`) ON UPDATE no action ON DELETE no action,\n\tCONSTRAINT \"comments_author_check\" CHECK(\"__new_comments\".\"author\" in ('user', 'agent', 'contributor')),\n\tCONSTRAINT \"comments_contributor_check\" CHECK((\"__new_comments\".\"author\" = 'contributor') = (\"__new_comments\".\"contributor_id\" is not null)),\n\tCONSTRAINT \"comments_outcome_check\" CHECK(\"__new_comments\".\"outcome\" in ('fixed', 'explained', 'held', 'declined'))\n);",
+      "INSERT INTO `__new_comments`(\"id\", \"owner_id\", \"review_id\", \"thread_id\", \"author\", \"body\", \"answer\", \"outcome\", \"send_id\", \"created_at\", \"updated_at\") SELECT \"id\", \"owner_id\", \"review_id\", \"thread_id\", \"author\", \"body\", \"answer\", \"outcome\", \"send_id\", \"created_at\", \"updated_at\" FROM `comments`;",
+      "DROP TABLE `comments`;",
+      "ALTER TABLE `__new_comments` RENAME TO `comments`;",
+      "PRAGMA foreign_keys=ON;",
+      "CREATE INDEX `comments_owner_idx` ON `comments` (`owner_id`);",
+      "CREATE INDEX `comments_owner_review_thread_idx` ON `comments` (`owner_id`,`review_id`,`thread_id`);",
+      "CREATE INDEX `comments_owner_review_send_idx` ON `comments` (`owner_id`,`review_id`,`send_id`);",
+      "CREATE UNIQUE INDEX `comments_owner_id_unique` ON `comments` (`owner_id`,`id`);"
+    ]
   }
 ];

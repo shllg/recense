@@ -373,6 +373,7 @@ async function revisionDownload(
     const handoffAnswer = readHandoffAnswers(ownerId, q, reviewId);
     const byThread = new Map<string, DownloadThreadInput["comments"]>();
     for (const [index, row] of commentRows.entries()) {
+      if (row.author === "contributor") continue;
       const list = byThread.get(row.threadId) ?? [];
       list.push({
         author: row.author,

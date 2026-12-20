@@ -1,4 +1,4 @@
-import type { LinkRead, Outcome, PlacementLocation, RenderedWriteup, Target } from "@recense/contract";
+import type { CommentAuthor, LinkRead, Outcome, PlacementLocation, RenderedWriteup, Target } from "@recense/contract";
 import { blocksToMarkdown, codeFence, literal } from "./markdown.ts";
 
 export function singleLine(text: string) {
@@ -43,14 +43,14 @@ export function threadTargetMarkdown(
 }
 
 type ThreadComment = {
-  author: "user" | "agent";
+  author: CommentAuthor;
   outcome: Outcome | null;
   sendId: string | null;
   body: string;
 };
 
 export function threadCommentParts(comment: ThreadComment, choiceLine?: string, mode: "item" | "spot" = "item") {
-  const author = comment.author === "user" ? "reviewer" : "agent";
+  const author = comment.author === "user" ? "reviewer" : comment.author;
   const labels = [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "unsent" : null];
   const selection = choiceLine
     ? `Answer: ${singleLine(choiceLine).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`

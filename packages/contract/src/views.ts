@@ -12,11 +12,12 @@ import { Placement } from "./placement.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
 import { AnswerView, QuestionFields, QuestionSet, QuestionSlug, questionList } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
+import { Contributor } from "./second-opinion.ts";
 import { ApprovedActiveHours, ApprovedActiveLimit } from "./settings.ts";
 import { RevisionSourceContent } from "./source-doc-changes.ts";
 import { AgentItemTags, ItemTag, TagName } from "./tags.ts";
 import { BlockId, Target } from "./target.ts";
-import { CommentText, Outcome, ThreadState, validateAnswerComment } from "./thread.ts";
+import { CommentAuthor, CommentText, Outcome, ThreadState, validateAnswerComment } from "./thread.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
 
 export const AGENT_REVIEW_KEY_FEATURE = "agent-review-key";
@@ -398,7 +399,8 @@ export const ThreadView = z
       z
         .object({
           id: z.uuid(),
-          author: z.enum(["user", "agent"]),
+          author: CommentAuthor,
+          contributor: Contributor.optional(),
           body: CommentText,
           answer: AnswerView.optional(),
           // The body as server-rendered, sanitized HTML; null (or absent) means show `body` as plain text.
@@ -409,7 +411,15 @@ export const ThreadView = z
           // Last write time. Changes on every edit and when a new revision carries an unsent answer.
           updatedAt: z.iso.datetime().optional(),
         })
-        .superRefine(validateAnswerComment),
+        .superRefine(validateAnswerComment)
+        .refine((c) => (c.author === "contributor") === (c.contributor !== undefined), {
+          path: ["contributor"],
+          message: "only contributor comments require a contributor",
+        })
+        .refine(
+          (c) => c.author !== "contributor" || (c.outcome === undefined && !c.sent && c.sentOn === null),
+          "contributor comments cannot carry an outcome or be sent",
+        ),
     ),
   })
   .superRefine((thread, ctx) => {

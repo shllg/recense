@@ -64,8 +64,9 @@ comments and agent replies. `LINK_READ_MARKDOWN_BYTES` caps Markdown at 1048576 
 Clipping stops at a code point boundary and sets `truncated: true`.
 Thread Markdown starts with `On question: <questionId>` for a question thread and `On: <label>`
 for other targets. Any blockquoted target text or target lines in a code block follow, then `State: <state>`.
-Each comment starts with
-`Comment by <reviewer|agent>[, <outcome>][, unsent]:`. When a question answer has a choice summary,
+Reviewer comments and agent replies start with `Comment by <reviewer|agent>[, <outcome>][, unsent]:`.
+A second opinion starts with `Comment by contributor <name> (<label>):`, with the name and label
+each in inline code. When a question answer has a choice summary,
 the next paragraph is `Answer: <summary>`, with the summary escaped as Markdown text. The blockquoted
 comment body follows, preserving the reviewer's full note.
 Only reviewer comments awaiting a Send carry `unsent`. Target labels and topic and section
@@ -246,18 +247,19 @@ bind. There is no telemetry.
 | Token kind | Scopes |
 | --- | --- |
 | `admin` | `pairings:create`, `devices:manage`, `server:stop` |
-| `agent` | `publish`, `take`, `reply`, `links:read` |
+| `agent` | `publish`, `take`, `reply`, `links:read`, `contribute` |
 | `reviewer` | `read`, `comment`, `send`, `pairings:create`, `devices:manage`, `settings:manage` |
 
-`Scope` is the enum of all eleven scope strings; `SCOPES_BY_KIND` is typed against it.
+`Scope` is the enum of all twelve scope strings. `SCOPES_BY_KIND` is typed against it.
 
 Only the reviewer session creates user comments, Sends and approvals. An agent reply cannot resolve
 a thread or count as a Send. Every query filters the authenticated principal's `owner_id`.
 A review id that is missing, belongs to another owner, or falls outside the endpoint's instance scope for a machine
 token returns the same `404 unknown_review`. Every other missing or foreign id returns
 `404 not_found`. `403 forbidden` depends only on the principal's kind and scopes and is decided
-before any id lookup. The origin instance comes from the agent token, never the request body;
-a machine token reaches its own instance's reviews for instance-scoped operations and its owner's reviews for link reads.
+before any id lookup. The agent token supplies the origin instance. A machine token normally
+reaches only its own instance's reviews. Across instances it can read links to its owner's items
+and post a second opinion on an item for which it has a valid grant from that owner.
 
 ## Endpoints
 
@@ -310,7 +312,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | GET | `/api/v1/agent/reviews` | Agent | List the token's own instance's reviews, newest first, as `AgentReviewList`. `?head=<sha>` keeps those whose approved or newest revision has that head. `?key=<key>` keeps the review with that stored review key. `?diff=0` skips revision diffs. `?tag=NAME` filters by tag name. |
 | GET | `/api/v1/reviews/:id` | Reviewer | Read a review. |
 | GET | `/api/v1/reviews/:id/revisions/:seq` | Reviewer | Read one revision. |
-| GET | `/api/v1/reviews/:id/revisions/:seq/download` | Reviewer | Download one offline HTML file, or a ZIP with docs selected by repeated `doc` parameters. Optional `comments=1` adds sent comments and replies; an HTML pub with comments downloads as a ZIP. Optional `diff=1` adds the code diff after the writeup. Optional `theme=dark`, `theme=light` or `theme=<name>` sets the look of files recense draws. |
+| GET | `/api/v1/reviews/:id/revisions/:seq/download` | Reviewer | Download one offline HTML file, or a ZIP with docs selected by repeated `doc` parameters. Optional `comments=1` adds sent comments, replies and second opinions. An HTML pub with comments downloads as a ZIP. Optional `diff=1` adds the code diff after the writeup. Optional `theme=dark`, `theme=light` or `theme=<name>` sets the look of files recense draws. |
 | PUT | `/api/v1/reviews/:id/viewed` | Reviewer | Mark or unmark topics and diff files as viewed (204). |
 | GET | `/api/v1/files/:fileId/old` | Reviewer | Read the old file side. |
 | GET | `/api/v1/files/:fileId/new` | Reviewer | Read the new file side. |
@@ -319,6 +321,10 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | GET, HEAD | `/api/v1/media/:sha256` | Reviewer | Read a writeup or Markdown doc image, recording or PDF resource by content hash. |
 | GET | `/api/v1/events` | Reviewer | Subscribe to owner-wide review events using SSE. |
 | GET | `/api/v1/reviews/:id/events` | Reviewer | Subscribe to review events using SSE. |
+| POST | `/api/v1/reviews/:id/grants` | Reviewer | Issue a second-opinion code with `IssueGrantRequest` (201 `GrantIssued`). Requires `comment`. |
+| GET | `/api/v1/reviews/:id/grants` | Reviewer | List active grants (200 `GrantList`). Requires `comment`. |
+| DELETE | `/api/v1/reviews/:id/grants` | Reviewer | Revoke every active grant for this item (204). Requires `comment`. |
+| POST | `/api/v1/reviews/:id/contributions` | Agent | Post a batch with `ContributionRequest` (200 `ContributionResult`). Requires `contribute`. |
 | POST | `/api/v1/reviews/:id/threads` | Reviewer | Create a thread and user comment. |
 | POST | `/api/v1/threads/:id/comments` | Reviewer | Add a user comment to a thread. |
 | PATCH | `/api/v1/comments/:id` | Reviewer | Edit an unsent user comment. |
@@ -343,7 +349,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | POST | `/api/v1/reviews/:id/read-item` | Agent | Read a page of a whole item as `ItemRead`. |
 | POST | `/api/v1/reviews/:id/take` | Agent | Claim a delivery with `{waitSeconds?: 0..25, maxBytes?: 65536..16777216, accepts?: ["closed", "pdf-page"]}`. Send `"pdf-page"` only if the server lists `pdf-page-comments` in its capabilities. |
 | POST | `/api/v1/deliveries/:id/confirm` | Agent | Confirm receipt of a claimed delivery. |
-| POST | `/api/v1/comments/:id/reply` | Agent | Answer a comment with an outcome. |
+| POST | `/api/v1/comments/:id/reply` | Agent | Answer a sent user comment with an outcome. |
 | GET | `/content/:contentKey/*` | Holder of the key | Read isolated HTML docs and assets from a revision. The sole exception is `/content/sample/sample.html`: only the fixed synthetic sample doc, with the same look, bridge and headers; every other `/content/sample/` path is 404. |
 
 Only an admin bearer with `server:stop` may call `/api/v1/server/stop`. The server sends its
@@ -663,10 +669,11 @@ A missing HTML doc blob gets `404 not_found`.
 
 With `comments=1`, each file shows the threads of this review at their place, with their replies.
 Only threads made on this revision or an earlier one are included. Later replies on those
-threads stay. Only sent reviewer comments and all agent replies are included. A thread with no
-comment left is left out. Unsent comments never reach the file. Each thread shows its state (Open, Sent,
+threads stay. Downloads include sent reviewer comments, agent replies and contributor comments.
+They omit reviewer drafts and threads with no comments left. Each thread shows its state (Open, Sent,
 Answered or Resolved), the quoted text or the diff lines it was made on, and its comments,
-labelled "Reviewer" or "Agent", with an agent's outcome and the time in UTC. Comment bodies
+labelled "Reviewer", "Agent" or "Second opinion", with an agent's outcome or a contributor's
+name and label as text, and the time in UTC. Comment bodies
 are shown as recense renders them in the app and pass the same filtering as the rest of the file:
 scripts, styles, frames, event handlers and remote images are removed. An image in a comment
 that cannot be shown leaves its alt text. A body that cannot be rendered shows as plain text.
@@ -674,12 +681,12 @@ A body with no text or image after filtering also shows as escaped plain text.
 No thread id, comment id or address is in the file.
 For a copied review, each file that shows a thread card has a note before its threads:
 "This review was copied from another machine on YYYY-MM-DD HH:MM UTC. Comments, Sends and
-approvals before then were made there." No machine name, host or id is included.
+approvals before then were made there." The notice omits the source machine's name, host and id.
 A thread shows once, in the first file that holds its doc (the base file first). HTML docs never
 hold comments. Their threads go to the "Other comments" list, with the path and quote.
 For an HTML pub, `comments.html` holds whole-review threads and "Other comments". It has
 the review title followed by " — comments", the same meta line and no publish links.
-With no sent comments it says "No sent comments." When all comments are in selected doc files,
+With no included comments it says "No sent comments." When all comments are in selected doc files,
 it says "The comments are in the doc files of this download."
 Where a thread goes, by its placement on this revision:
 
@@ -2245,8 +2252,10 @@ Markdown uses `reading`. In slice A, HTML always renders Original layout and Mar
 blocks, regardless of the requested view. The link hardener never emits `view`.
 
 `ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, questionChanged?: true,
-comments: { id, author: "user" | "agent", body, answer?: AnswerView, html?: string | null, outcome?: Outcome, sent: boolean,
+comments: { id, author: CommentAuthor, contributor?: Contributor, body, answer?: AnswerView, html?: string | null, outcome?: Outcome, sent: boolean,
 sentOn: number | null, updatedAt?: string }[] }`.
+`CommentAuthor = "user" | "agent" | "contributor"`. Exactly the comments with `author: "contributor"`
+carry `contributor: { name, label }`, as described under Second opinions.
 A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
 Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
 keeps its note and moves that choice to `dropped` with its original label. If the remaining selection exceeds
@@ -2283,8 +2292,8 @@ queue. The server keeps an in-process cache of at most 2000 rendered comments an
 an absent placement is `unplaced/not-placed`. Comments are in durable insertion order,
 regardless of clock changes. `sent` means the comment has a Send; agent replies retain their outcome.
 `sentOn` is the positive revision sequence named by that comment's Send, derived from the stored
-Send/revision relationship, never from timestamps. It is `null` for unsent comments and agent
-replies, and stays the same when reading another revision.
+Send/revision relationship, never from timestamps. It is `null` for drafts, agent replies and
+contributor comments, and stays the same when reading another revision.
 `updatedAt` is the comment's last write time as an ISO 8601 UTC timestamp. It changes on every
 edit and when a new revision carries an unsent answer. Reading a different revision leaves it unchanged.
 `changedSince` is an optional positive revision sequence: the newest Send's revision, or 1
@@ -2514,7 +2523,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media", "media-pins"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media", "media-pins", "second-opinion"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2656,7 +2665,7 @@ lifetimes, which remain unbounded; histories exceeding these import ceilings can
 through this endpoint and stay local (part B reports this). There is no pagination or truncation of reviewer history.
 `importRows` (50000) bounds all inserted rows, including the review, any repo and generated blob
 metadata, revisions, topics, files, agent notes, doc assets, writeups, threads, hub-computed placements and
-changed blocks, comments, Sends, retained deliveries, tag names and item tag assignments.
+changed blocks, contributors, comments, Sends, retained deliveries, tag names and item tag assignments.
 Potential repo, blob and tag name inserts are counted conservatively even when already present.
 An excess is `400 invalid_request` before the writer
 transaction starts. `importRenderedBytes` (1073741824, 1 GiB) counts rendered writeups,
@@ -2696,7 +2705,7 @@ builds the job's JSON or parses its content on the main thread. Raw buffers are 
 separately. Each addition checks the remaining budget first; excess stops with `413 too_large`
 and no database rows.
 
-The bundle's optional arrays are `agentTags`, `agentNotes` and `diffImages`. Other arrays
+The bundle's optional arrays are `agentTags`, `agentNotes`, `diffImages` and `contributors`. Other arrays
 are required and may be empty. UUID row ids are kept. Dates other than `removedAt`
 are ISO UTC strings; nullable fields are explicitly null. Arrays preserve durable insertion order
 for comments, threads and Sends; revisions are complete and ordered by sequence starting at 1.
@@ -2715,9 +2724,15 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `agentNotes` | `fileId, ord` plus `AgentNoteView`; optional array, ordered per file, at most 8 per file and 64 per revision |
 | `writeups` | `id, revisionId, sourceBlob, renderedBlob` |
 | `threads` | `id, reviewId, target, state, createdRevisionId, createdAt, updatedAt` |
-| `comments` | `id, reviewId, threadId, author, body, answer?, outcome, sendId, createdAt, updatedAt`; user outcome is null; agent outcome is required and sendId null |
+| `contributors` | `id, reviewId, name, label, createdAt` (at most `itemContributorComments` rows) |
+| `comments` | `id, reviewId, threadId, author: CommentAuthor, contributorId?, body, answer?, outcome, sendId, createdAt, updatedAt`. Only agent replies have a non-null outcome. Only user comments can carry an answer or a non-null sendId. |
 | `sends` | `id, reviewId, revisionId, kind, mode, instruction, deliveryId, setAsideAt, createdAt`; Go requires mode; Approve has null mode/instruction |
 | `deliveries` | `id, reviewId, leaseUntil, confirmedAt, createdAt` |
+
+A contributor comment requires a `contributorId` naming a contributor of this review in the
+bundle. Other comments omit it. Older bundles may omit `contributors`. Attach skips items with
+contributor comments before uploading blobs if the hub lacks `second-opinion`. It copies the
+contributor identities without grants, codes or token ids.
 
 Only a removed writeup asset with null `newBlob` carries `removedBlob` (the original SHA-256)
 and `removedAt` (integer milliseconds since the epoch). Both fields must appear together.
@@ -4025,6 +4040,95 @@ needs a newer recense and never run its definition.
 
 Every successful write emits one `views` event with an empty payload on the owner's stream after commit.
 
+### Second opinions
+
+Servers advertise `second-opinion` (`SECOND_OPINION_FEATURE`) for reviews, pubs and Asks.
+Clients check for it before posting. Reading the item takes only `links:read`. Every batch
+requires both an agent bearer token of a machine paired with this server and a code the
+owner issued for this item. The grant lets the machine post even when another instance
+published the item. The token supplies the owner for every lookup.
+
+All three grant operations use the reviewer's session with scope `comment` under `/api/v1`.
+
+- `POST /reviews/:id/grants` takes `IssueGrantRequest = { scopes: ["comment"] }` and returns
+  201 `GrantIssued = { grant: GrantView, code: GrantCode }`. Scopes are a nonempty array
+  of distinct `GrantScope` values. The only scope today is `"comment"`.
+- `GET /reviews/:id/grants` returns 200 `GrantList = { grants: GrantView[] }`. It lists only
+  unexpired, unrevoked grants. Each `GrantView = { id, scopes, createdAt, expiresAt, contributors }`
+  gives the issue and expiry times in UTC and the number of contributors.
+- `DELETE /reviews/:id/grants` revokes all active grants on the item and returns 204.
+  Existing comments stay in their threads.
+
+A code is `op_` followed by 32 random bytes in unpadded base64url, matching
+`^op_[A-Za-z0-9_-]{43}$`. It works for 24 hours from issue unless revoked sooner. Only the
+issuing response returns it. The server stores only its SHA-256 hex digest and never logs
+the code or echoes it in an error.
+
+`POST /reviews/:id/contributions` requires `contribute` and takes a strict
+`ContributionRequest = { code, revision, label, summary?: CommentBody, comments: ContributorComment[] }`.
+Name the positive revision sequence you read, even if a newer revision exists. Supply at least
+one comment or a summary. Each `ContributorComment = { target: ContributorTarget, body: CommentBody }`
+is strict. A batch can include up to 30 comments plus one summary on the whole item.
+The bodies are nonblank Markdown, up to 20000 characters each and 200000 together including
+the summary. They pass through the usual comment sanitizer.
+
+Several sessions can use one code. The grant, agent token and label together identify a
+contributor. In `Contributor = { name, label }`, the token proves the machine name (up to 200
+characters). The agent claims the label. It must be 1 to 60 characters of well-formed UTF-16
+with no leading or trailing whitespace, C0 or C1 controls, DEL, line or paragraph separators,
+or bidi controls U+202A–U+202E and U+2066–U+2069.
+
+The server checks `requestJsonBytes` before parsing. A malformed batch returns
+`400 invalid_request`. A missing or foreign item returns `404 unknown_review` before any
+code check. Binned and moved items give `409 review_in_bin` and `409 review_moved`.
+Every failed grant check has the same `invalid_code` detail, whether the code is unknown,
+expired, revoked, missing the comment scope or belongs to another item or owner. The wire
+response is always HTTP 404 with
+`{"error":{"code":"not_found","message":"The code is unknown, expired, revoked or for another item."}}`.
+An unknown revision gives `400 invalid_target`. These errors reject the whole batch.
+
+The server checks each anchor against the named revision. `ContributorTarget` uses the
+fields under Targets and placement with the following rules.
+
+- A `writeup-span` or `doc-span` names a block by `blockId`. A doc also names its `path`.
+  The exact `quote` must occur once in the block's normalized text. For an `html-span`,
+  it must occur once in the text used for placement in the HTML doc at `path`.
+- A `topic` names a `slug`. For a passage include both `part` (`title` or `summary`) and
+  `quote`. The quote must occur once in that part.
+- Span and topic targets reject extra fields, including `prefix` and `suffix`. The server
+  derives up to 32 characters on each side of the match. Zero matches give `quote-missing`
+  and multiple matches give `quote-repeated`.
+- `lines` must match the inclusive range on the named side of the diff file. For
+  `source-lines` the range must match the source doc at that path. The quoted lines and
+  the immediately adjacent `before` and `after` lines must match exactly, allowing shorter
+  context at file edges. A mismatch gives `lines-mismatch`.
+- A `file` names a diff file. A missing file, doc, block or topic gives `target-missing`.
+- The request rejects `question`, `pdf-page` and `review` targets. Only the summary creates
+  a whole-item thread.
+
+Each accepted comment starts an open thread at its original location. A failure to place
+there refuses just that comment, with `quote-missing` for spans and topics, `lines-mismatch`
+for lines or `target-missing` otherwise. Later revisions use normal thread placement.
+The server rechecks the grant before writing and commits all accepted comments together.
+Concurrent publication retries placement up to three attempts, then returns `409 publish_conflict`.
+
+The response is 200 `ContributionResult = { reviewId, revision, contributor: Contributor,
+posted: { at, threadId, commentId }[], refused: { at, reason: ContributionRefusal, message }[] }`.
+`at` is the zero-based index in `comments` or `"summary"`. Each refusal gives a reason above
+and a one-line message. If all anchors fail, the response lists the refusals and the server
+writes nothing, including no contributor row.
+
+An item can have 10 active grants (`grant_limit`) and a grant can have 12 contributors
+(`contributor_count_limit`). Accepted comments, including summaries, count toward 150 per
+contributor (`contributor_limit`) and 600 per item across all grants (`item_contribution_limit`).
+Exceeding a limit returns `409 invalid_state` with a message naming the limit and writes nothing.
+
+Each comment has `author: "contributor"`, `contributor: { name, label }`, `sent: false` and
+`sentOn: null`. It carries no answer, outcome or Send id. It never counts as the owner's
+feedback for Send or the unsent count, never blocks or satisfies Approve and never enters a
+hand-off or its history. A contributor can only start threads. The author agent cannot reply
+to a contributor comment. The reviewer can reply in the thread, resolve it or reopen it.
+
 ### Sends, replies and waiting
 
 `CreateThreadRequest = { revision, target: Target, body, answer?: AnswerInput }` creates a thread
@@ -4034,8 +4138,8 @@ placed on every newer revision. Concurrent publication retries placement up to t
 then returns `409 publish_conflict` without creating anything.
 `AddCommentRequest = { body, revision?: number, answer?: AnswerInput }` returns 201 `CommentCreated = { commentId }`.
 `EditCommentRequest = { body, revision?: number, answer?: AnswerInput }` returns 204. Deletion, resolve and reopen return 204.
-Editing or deleting a sent user comment returns `409 comment_frozen`; an agent comment returns
-`404 not_found`. Deleting the last comment deletes the thread and its placements.
+Editing or deleting a sent user comment returns `409 comment_frozen`. An agent or contributor
+comment returns `404 not_found`. Deleting the last comment deletes the thread and its placements.
 Adding a user comment sets its thread to `open`, including from sent, answered, or resolved.
 Mutations on a moved review return `409 review_moved`, except confirmation of an existing
 delivery, which remains available so receipt can be recorded. Foreign or missing thread,
@@ -4171,7 +4275,7 @@ Comment bodies and Send instructions must be well-formed UTF-16. Lone surrogates
 `ReplyRequest = { outcome: Outcome, body }`. Bodies must contain non-whitespace text and are
 preserved without trimming. Sent user comments are frozen. Only the reviewer resolves or reopens
 threads; an agent reply leaves a resolved thread resolved, and other states become answered.
-Replies must target a sent user comment; a draft or an agent comment returns `404 not_found`.
+Replies must target a sent user comment. A draft, agent reply or contributor comment returns `404 not_found`.
 `POST /comments/:id/reply` returns 201 `ReplyCreated = { commentId, threadId, state: ThreadState }`,
 where `state` is the thread's state after the reply. It creates neither a Send nor a delivery.
 
@@ -4310,6 +4414,15 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `importPlacementBytes` | 1073741824 placement input and repeated text-work bytes per import |
 | `publicJsonBytes` | 4096 bytes per public session or machine registration JSON request body |
 | `commentBodyChars` | 20000 characters |
+| `contributionComments` | 30 targeted comments per batch, plus one summary |
+| `contributionBodyChars` | 200000 characters across all bodies in a batch, including the summary |
+| `contributorComments` | 150 accepted comments per contributor |
+| `itemContributorComments` | 600 contributor comments per item across all grants |
+| `contributorsPerGrant` | 12 contributors per grant |
+| `activeGrantsPerItem` | 10 active grants per item |
+| `contributorLabelChars` | 60 characters per contributor label |
+| `contributorNameChars` | 200 characters per machine name |
+| `grantMs` | 86400000 milliseconds (24 hours) per grant |
 | `instructionChars` | 4000 characters |
 | `quoteChars` | 2000 characters, non-empty |
 | `prefixSuffixChars` | 32 characters each |
@@ -4446,7 +4559,7 @@ prints the note message as one escaped line on stderr.
 | `forbidden` | 403 | The principal's kind or scopes forbid the operation; decided before any id lookup. |
 | `bad_host` | 403 | The Host header is outside the configured allowlist. |
 | `bad_origin` | 403 | A non-GET/HEAD request has a disallowed Origin, or carries a session cookie without Origin. |
-| `not_found` | 404 | Any id other than a review id is missing or belongs to another owner. |
+| `not_found` | 404 | A non-review id is missing or foreign, or a second-opinion grant check failed (`invalid_code`). |
 | `unknown_review` | 404 | The review id is missing, belongs to another owner, or belongs to another instance for an instance-scoped operation; identical in all three cases. |
 | `unknown_intent_review` | 404 | The intent review was not found. |
 | `invalid_request` | 400 | The request is malformed or violates its contract schema. |
@@ -4463,7 +4576,7 @@ prints the note message as one escaped line on stderr.
 | `review_in_bin` | 409 | The review is in the bin and the operation is not restore, delete for good or the settling of a delivery claimed before. |
 | `review_retired` | 409 | A publish with `keepRetired: true` targets a retired review. |
 | `review_closed` | 409 | A take finds the review retired or snoozed and the client did not list `closed` in `accepts`. |
-| `invalid_state` | 409 | A lifecycle action does not fit the review's state, or a Send targets a retired review. |
+| `invalid_state` | 409 | A lifecycle action does not fit the review's state, a Send targets a retired review or a second-opinion limit would be exceeded. |
 | `publish_conflict` | 409 | The revision or thread set changed during publish computation on three attempts; retry publishing. |
 | `too_large` | 413 | A JSON request body or uploaded content exceeds its byte limit; reject before parsing. |
 | `range_not_satisfiable` | 416 | The requested byte range selects no media bytes. |

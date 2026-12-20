@@ -136,6 +136,9 @@ export const ENDPOINTS = [
   { method: "GET", path: "/api/v1/media/:sha256", scope: "read" },
   { method: "GET", path: "/api/v1/events", scope: "read" },
   { method: "GET", path: "/api/v1/reviews/:id/events", scope: "read" },
+  { method: "POST", path: "/api/v1/reviews/:id/grants", scope: "comment" },
+  { method: "GET", path: "/api/v1/reviews/:id/grants", scope: "comment" },
+  { method: "DELETE", path: "/api/v1/reviews/:id/grants", scope: "comment" },
   { method: "POST", path: "/api/v1/reviews/:id/threads", scope: "comment" },
   { method: "POST", path: "/api/v1/threads/:id/comments", scope: "comment" },
   { method: "PATCH", path: "/api/v1/comments/:id", scope: "comment" },
@@ -158,7 +161,7 @@ export const ENDPOINTS = [
   { method: "DELETE", path: "/api/v1/bin/:id", scope: "send" },
   { method: "POST", path: "/api/v1/reviews/:id/read", scope: "links:read" },
   { method: "POST", path: "/api/v1/reviews/:id/read-item", scope: "links:read" },
-
+  { method: "POST", path: "/api/v1/reviews/:id/contributions", scope: "contribute" },
   { method: "POST", path: "/api/v1/reviews/:id/take", scope: "take" },
   { method: "POST", path: "/api/v1/deliveries/:id/confirm", scope: "take" },
   { method: "POST", path: "/api/v1/comments/:id/reply", scope: "reply" },

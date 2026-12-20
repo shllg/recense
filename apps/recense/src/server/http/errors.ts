@@ -32,6 +32,23 @@ const MESSAGES: Record<ErrorCode, string> = {
   rate_limited: "Code entry is temporarily locked.",
 };
 const DETAILS = {
+  invalid_code: { code: "not_found", message: "The code is unknown, expired, revoked or for another item." },
+  contributor_limit: {
+    code: "invalid_state",
+    message: `A contributor can post at most ${LIMITS.contributorComments} comments.`,
+  },
+  item_contribution_limit: {
+    code: "invalid_state",
+    message: `An item can have at most ${LIMITS.itemContributorComments} contributor comments.`,
+  },
+  contributor_count_limit: {
+    code: "invalid_state",
+    message: `At most ${LIMITS.contributorsPerGrant} contributors can use one code.`,
+  },
+  grant_limit: {
+    code: "invalid_state",
+    message: `An item can have at most ${LIMITS.activeGrantsPerItem} active second-opinion codes.`,
+  },
   own_intent_review: { code: "invalid_request", message: "a review cannot be its own intent review" },
   group_exists: { code: "invalid_state", message: "A group with this name exists." },
   group_limit: { code: "invalid_state", message: "You have the most groups allowed. Delete one first." },

@@ -94,6 +94,48 @@ test.each(["oldHash", "newHash"])("bundle files preserve %s only on flagged diff
   expect(parse({ [key]: null }).success).toBe(true);
 });
 
+test("bundle contributor ids refer to a unique contributor of this review, without grant or token data", () => {
+  const rows = bundle();
+  const legacy = ImportBundle.parse(rows);
+  expect(legacy.contributors).toBeUndefined();
+  const contributor = {
+    id: randomUUID(),
+    reviewId: rows.review.id,
+    name: "Synthetic machine",
+    label: "Routing",
+    createdAt: rows.review.createdAt,
+  };
+  const comment = { ...rows.comments[0], author: "contributor", contributorId: contributor.id };
+  const input = {
+    ...rows,
+    contributors: [{ ...contributor, tokenId: randomUUID(), grantId: randomUUID() }],
+    comments: [comment],
+  };
+  const parsed = ImportBundle.parse(input);
+  expect(parsed.contributors).toEqual([contributor]);
+  expect(parsed.comments).toEqual([comment]);
+  expect(importRowCount(parsed)).toBe(importRowCount(legacy) + 1);
+  for (const contributors of [
+    undefined,
+    [],
+    [{ ...contributor, id: randomUUID() }],
+    [contributor, contributor],
+    [contributor, { ...contributor, id: rows.review.id }],
+    [{ ...contributor, reviewId: randomUUID() }],
+    [{ ...contributor, label: " Routing" }],
+  ])
+    expect(ImportBundle.safeParse({ ...input, contributors }).success).toBe(false);
+  for (const patch of [
+    { contributorId: undefined },
+    { author: "user" },
+    { author: "agent", outcome: "held" },
+    { outcome: "held" },
+    { answer: { fingerprint: "e".repeat(64), choices: [] } },
+    { sendId: randomUUID() },
+  ])
+    expect(ImportBundle.shape.comments.safeParse([{ ...comment, ...patch }]).success).toBe(false);
+});
+
 test("attach carries question answers with their fingerprint and keeps questions out of the doc index", () => {
   const bundleRows = bundle();
   const baseThread = bundleRows.threads[0];

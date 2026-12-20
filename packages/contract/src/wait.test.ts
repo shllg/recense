@@ -40,6 +40,7 @@ test("validates handoff ids, comment bodies, history and nested placement", () =
     { body: "x".repeat(20001) },
     { history: [{ author: "agent", body: "Done.", outcome: "resolved" }] },
     { history: [{ author: "system", body: "Done." }] },
+    { history: [{ author: "contributor", body: "Check retries." }] },
   ]) {
     expect(HandoffComment.safeParse({ ...comment, ...change }).success).toBe(false);
   }
