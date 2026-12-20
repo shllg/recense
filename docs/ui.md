@@ -437,6 +437,20 @@ Agent content (detail in `.claude/rules/content-isolation.md`, `doc-navigation.m
 - Diff text renders through `@pierre/diffs` with the `recense` syntax theme on `--syn-*`
   (`components/diff/theme.ts`); style around it, never put HTML into it.
 
+### Before and After viewports and Wipe
+
+- In a writeup or Markdown doc, Viewport comes before the comparison modes. Its buttons follow
+  the order of the shots. Long names end in an ellipsis. The first viewport starts selected.
+  One choice applies to every pair in the block. A pair missing that viewport shows its first.
+- Changing viewport keeps the mode when available. Diff appears for a viewport with a Diff image.
+  Wipe appears between Side by side and Diff for Before and After shots of the same pixel size.
+  A pair without the selected mode stays side by side. When no pair offers it, Side by side
+  becomes selected.
+- Wipe shows Before on the left and After on the right, with the effect below. The divider starts
+  halfway across and keeps its position across viewports. Drag its line or round grip, or focus it
+  and use the arrow keys (2 percentage points), Page Up or Page Down (10), Home or End.
+  The line has a full-height `--touch-min` target. A tap to either side opens that shot in the lightbox.
+
 ## 7. Keyboard and focus
 
 - Every control is reachable with Tab in visual order and has an accessible name.

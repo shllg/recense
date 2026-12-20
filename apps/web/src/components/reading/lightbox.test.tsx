@@ -42,7 +42,7 @@ const mixedPairs: RenderedBlock = {
 function mountPairStyles() {
   // Load the production hide rules directly without needing the app stylesheet bundle.
   const css = readFileSync(resolve(import.meta.dirname, "../../styles/prose.css"), "utf8");
-  const modes = css.match(/\.em-prose\[data-pair-mode="before"\][^{]+\{[^}]+\}/)?.[0];
+  const modes = css.slice(css.indexOf('.em-prose[data-pair-mode="before"]'), css.indexOf(".em-prose > :first-child"));
   if (!modes) throw new Error("Missing screenshot mode styles");
   render(<style>{modes}</style>);
 }
@@ -1636,6 +1636,243 @@ test("a pair keeps both lightbox images and its complete comment anchor after ch
   fireEvent.click(button("Save comment"));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body).target).toEqual({ kind: "writeup-span", ...blockAnchor(pair) });
+});
+
+function shotView(name: string, { diff = false, wipe = false } = {}) {
+  const classes = [
+    "recense-media-view",
+    ...(diff ? ["recense-media-view-diff"] : []),
+    ...(wipe ? ["recense-media-wipe"] : []),
+  ];
+  const images = [imageHtml("a", `Before, ${name}`), imageHtml("b", `After, ${name}`)];
+  if (diff)
+    images.push(
+      imageHtml("c", `Diff, ${name}`).replace('class="recense-media"', 'class="recense-media recense-media-diff"'),
+    );
+  return `<span class="${classes.join(" ")}" data-recense-view="${name}">${images.join(" ")}</span>`;
+}
+
+function viewParagraph(...views: string[]) {
+  return `<p class="recense-media-row recense-media-pair recense-media-views">${views.join("\n")}\n<span class="recense-media-effect">The bar moved.</span></p>`;
+}
+
+const viewPair = {
+  ...pair,
+  html: viewParagraph(
+    shotView("Desktop", { wipe: true }),
+    shotView("Phone", { diff: true, wipe: true }),
+    shotView("Phone dark"),
+  ),
+};
+const wipePair = {
+  ...diffPair,
+  html: diffPair.html.replace("recense-media-pair-diff", "recense-media-pair-diff recense-media-wipe"),
+};
+const comparisonButtons = () => within(screen.getByRole("group", { name: "Compare screenshots" }));
+const viewportButtons = () => within(screen.getByRole("group", { name: "Viewport" }));
+const selectMode = (name: string) => fireEvent.click(comparisonButtons().getByRole("button", { name }));
+const selectViewport = (name: string) => fireEvent.click(viewportButtons().getByRole("button", { name }));
+const slider = () => screen.getByRole("slider", { name: "Before and After divider" });
+
+test("each viewport button label sets its own text direction", () => {
+  mount([{ key: "overview", blocks: [viewPair] }]);
+  for (const button of viewportButtons().getAllByRole("button")) {
+    expect(button.querySelector("span.truncate")?.getAttribute("dir")).toBe("auto");
+  }
+});
+
+test("viewport buttons preserve the mode when available and show Diff only on its view", () => {
+  mountPairStyles();
+  const { container } = mount([{ key: "overview", blocks: [viewPair] }]);
+  const views = [...container.querySelectorAll<HTMLElement>(".recense-media-view")];
+  const displays = () => views.map(mediaDisplay);
+  expect(
+    viewportButtons()
+      .getAllByRole("button")
+      .map((el) => el.textContent),
+  ).toEqual(["Desktop", "Phone", "Phone dark"]);
+  expect(viewportButtons().getByRole("button", { pressed: true }).textContent).toBe("Desktop");
+  expect(displays()).toEqual(["contents", "none", "none"]);
+  expect(comparisonButtons().queryByRole("button", { name: "Diff" })).toBeNull();
+  selectMode("After");
+  selectViewport("Phone");
+  expect(comparisonButtons().getByRole("button", { pressed: true }).textContent).toBe("After");
+  expect(displays()).toEqual(["none", "contents", "none"]);
+  const images = [...container.querySelectorAll<HTMLElement>('[data-recense-view="Phone"] > .recense-media')];
+  expect(images.map((el) => mediaDisplay(el) === "none")).toEqual([true, false, true]);
+  expect(
+    comparisonButtons()
+      .getAllByRole("button")
+      .map((el) => el.textContent),
+  ).toEqual(["Before", "After", "Side by side", "Wipe", "Diff"]);
+  selectMode("Diff");
+  expect(images.map((el) => mediaDisplay(el) === "none")).toEqual([true, true, false]);
+  selectViewport("Phone dark");
+  expect(comparisonButtons().getByRole("button", { pressed: true }).textContent).toBe("Side by side");
+  expect(comparisonButtons().queryByRole("button", { name: "Wipe" })).toBeNull();
+  expect(container.querySelectorAll("img")).toHaveLength(7);
+});
+
+test("viewports form one ordered union, match normalized names and fall back per paragraph", () => {
+  mountPairStyles();
+  const other = viewParagraph(shotView("&lt;img&gt;"), shotView("PHONE   DARK", { diff: true }));
+  const html = `<blockquote>${viewPair.html}${other}</blockquote>`;
+  const { container } = mount([{ key: "overview", blocks: [{ ...viewPair, html }] }]);
+  const active = () =>
+    [...container.querySelectorAll<HTMLElement>("[data-recense-active]")].map((el) => el.dataset.recenseView);
+  expect(
+    viewportButtons()
+      .getAllByRole("button")
+      .map((el) => el.textContent),
+  ).toEqual(["Desktop", "Phone", "Phone dark", "<img>"]);
+  expect(screen.getByRole("group", { name: "Viewport" }).querySelector("img")).toBeNull();
+  expect(active()).toEqual(["Desktop", "<img>"]);
+  selectViewport("Phone dark");
+  expect(active()).toEqual(["Phone dark", "PHONE   DARK"]);
+  selectMode("Diff");
+  const images = [...container.querySelectorAll<HTMLElement>("[data-recense-active] > .recense-media")];
+  expect(images.map((el) => mediaDisplay(el) === "none")).toEqual([false, false, true, true, false]);
+  selectViewport("<img>");
+  expect(active()).toEqual(["Desktop", "<img>"]);
+});
+
+test.each(["recense", "emend"])("stored %s pairs with equal dimensions still have just four modes", (prefix) => {
+  const html = diffPair.html
+    .replaceAll("><img ", '><img width="640" height="480" ')
+    .replaceAll('class="recense-media"', 'class="recense-media recense-media-sized"')
+    .replaceAll("recense-media", `${prefix}-media`);
+  const { container } = mount([{ key: "overview", blocks: [{ ...diffPair, html }] }]);
+  expect(
+    comparisonButtons()
+      .getAllByRole("button")
+      .map((el) => el.textContent),
+  ).toEqual(["Before", "After", "Side by side", "Diff"]);
+  expect(screen.queryByRole("group", { name: "Viewport" })).toBeNull();
+  expect(container.querySelector('[role="slider"]')).toBeNull();
+});
+
+test("Wipe stacks only eligible pairs, hides their captions and Diff, and resets on replacement", () => {
+  mountPairStyles();
+  const html = `<blockquote>${wipePair.html}${pair.html}</blockquote>`;
+  const { container, replace } = mount([{ key: "overview", blocks: [{ ...mixedPairs, html }] }], { strict: true });
+  expect(screen.queryByRole("slider")).toBeNull();
+  selectMode("Wipe");
+  const hosts = container.querySelectorAll(".em-wipe-host");
+  expect(hosts).toHaveLength(1);
+  const wipe = container.querySelector<HTMLElement>(".recense-media-wipe");
+  if (!wipe) throw new Error("Missing Wipe pair");
+  expect(mediaDisplay(wipe)).toBe("grid");
+  expect(
+    [...container.querySelectorAll<HTMLElement>(".recense-media-caption")].map((el) => mediaDisplay(el) === "none"),
+  ).toEqual([true, true, true, false, false]);
+  expect(
+    [...container.querySelectorAll<HTMLElement>(".recense-media")].map((el) => mediaDisplay(el) === "none"),
+  ).toEqual([false, false, true, false, false]);
+  const plainImage = container.querySelector<HTMLImageElement>("p:not(.recense-media-wipe) img");
+  if (!plainImage) throw new Error("Missing plain image");
+  act(() => revealReadingTarget(plainImage));
+  expect(comparisonButtons().getByRole("button", { pressed: true }).textContent).toBe("Wipe");
+  replace([{ key: "overview", blocks: [pair] }]);
+  expect(comparisonButtons().getByRole("button", { pressed: true }).textContent).toBe("Side by side");
+  expect(hosts[0]?.parentNode).toBeNull();
+});
+
+test("divider keys update the shared position, including on a newly visible viewport", () => {
+  mountPairStyles();
+  const { container } = mount([{ key: "overview", blocks: [viewPair] }]);
+  selectMode("Wipe");
+  const handle = slider();
+  expect(handle.tabIndex).toBe(0);
+  expect(handle.getAttribute("aria-valuemin")).toBe("0");
+  expect(handle.getAttribute("aria-valuemax")).toBe("100");
+  expect(handle.getAttribute("aria-valuenow")).toBe("50");
+  for (const [key, value] of [
+    ["ArrowLeft", 48],
+    ["ArrowDown", 46],
+    ["ArrowRight", 48],
+    ["ArrowUp", 50],
+    ["PageDown", 40],
+    ["PageUp", 50],
+    ["Home", 0],
+    ["ArrowLeft", 0],
+    ["End", 100],
+    ["PageUp", 100],
+    ["ArrowLeft", 98],
+  ] as const) {
+    expect(fireEvent.keyDown(handle, { key })).toBe(false);
+    expect(handle.getAttribute("aria-valuenow")).toBe(String(value));
+    expect(handle.getAttribute("aria-valuetext")).toBe(`${value}%`);
+  }
+  selectViewport("Phone");
+  expect(slider()).not.toBe(handle);
+  expect(slider().getAttribute("aria-valuenow")).toBe("98");
+  for (const view of container.querySelectorAll<HTMLElement>(".recense-media-wipe")) {
+    expect(view.style.getPropertyValue("--recense-wipe")).toBe("98%");
+  }
+  selectViewport("Phone dark");
+  expect(comparisonButtons().getByRole("button", { pressed: true }).textContent).toBe("Side by side");
+});
+
+test.each(["mouse", "touch"])("only the handle captures a %s drag and the images still open", (pointerType) => {
+  mountPairStyles();
+  viewport(pointerType === "touch");
+  const { container } = mount([{ key: "overview", blocks: [wipePair] }]);
+  selectMode("Wipe");
+  const handle = slider();
+  const host = handle.parentElement;
+  if (!host) throw new Error("Missing slider host");
+  vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 0, 400, 200));
+  const capture = vi.fn();
+  handle.setPointerCapture = capture;
+  const point = { pointerType, pointerId: 7, button: 0, clientX: 300 };
+  fireEvent.pointerDown(handle, point);
+  expect(capture).toHaveBeenCalledWith(7);
+  for (const [clientX, value] of [
+    [400, 75],
+    [600, 100],
+    [50, 0],
+    [200, 25],
+  ] as const) {
+    fireEvent.pointerMove(handle, { ...point, clientX });
+    expect(handle.getAttribute("aria-valuenow")).toBe(String(value));
+  }
+  fireEvent.pointerUp(handle, { ...point, clientX: 200 });
+  fireEvent.pointerMove(handle, point);
+  expect(handle.getAttribute("aria-valuenow")).toBe("25");
+  const listener = vi.fn();
+  for (const type of ["mouseup", "keyup", "click"]) container.addEventListener(type, listener);
+  fireEvent.mouseUp(handle);
+  fireEvent.keyUp(handle, { key: "ArrowRight" });
+  fireEvent.click(handle);
+  expect(listener).not.toHaveBeenCalled();
+  expect(container.querySelector("[data-picked]")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const name = pointerType === "touch" ? "After" : "Before";
+  open(name);
+  expect(within(dialog()).getByRole("heading", { name })).toBeTruthy();
+});
+
+test.each([
+  ["Before", "before"],
+  ["After", "after"],
+  ["Diff", "diff"],
+])("reveal switches to a hidden view's %s image before measuring", (name, mode) => {
+  mountPairStyles();
+  const { container } = mount([{ key: "overview", blocks: [viewPair] }]);
+  selectMode("Wipe");
+  const prose = container.querySelector<HTMLElement>(".em-prose");
+  const image = container.querySelector<HTMLImageElement>(`img[alt="${name}, Phone"]`);
+  if (!image?.parentElement || !prose) throw new Error("Missing phone image");
+  act(() => {
+    revealReadingTarget(image);
+    expect(image.closest("[data-recense-active]")?.getAttribute("data-recense-view")).toBe("Phone");
+    expect(prose.dataset.pairMode).toBe(mode);
+  });
+  expect(mediaDisplay(image.parentElement)).not.toBe("none");
+  expect(viewportButtons().getByRole("button", { pressed: true }).textContent).toBe("Phone");
+  act(() => revealReadingTarget(prose));
+  expect(prose.dataset.pairMode).toBe("side");
+  expect(viewportButtons().getByRole("button", { pressed: true }).textContent).toBe("Phone");
 });
 
 test("a diff pair offers four modes and keeps all three images mounted", () => {
