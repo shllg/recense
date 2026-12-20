@@ -4045,8 +4045,11 @@ Every successful write emits one `views` event with an empty payload on the owne
 Servers advertise `second-opinion` (`SECOND_OPINION_FEATURE`) for reviews, pubs and Asks.
 Clients check for it before posting. Reading the item takes only `links:read`. Every batch
 requires both an agent bearer token of a machine paired with this server and a code the
-owner issued for this item. The grant lets the machine post even when another instance
-published the item. The token supplies the owner for every lookup.
+owner issued for this item. The server's own machine counts as paired. Its local agent
+token must belong to the current self instance and have no device. Other machines need
+an unrevoked paired machine device. The token must be live in either case. The grant lets
+the machine post even when another instance published the item. The token supplies the
+owner for every lookup.
 
 All three grant operations use the reviewer's session with scope `comment` under `/api/v1`.
 
@@ -4073,8 +4076,9 @@ The bodies are nonblank Markdown, up to 20000 characters each and 200000 togethe
 the summary. They pass through the usual comment sanitizer.
 
 Several sessions can use one code. The grant, agent token and label together identify a
-contributor. In `Contributor = { name, label }`, the token proves the machine name (up to 200
-characters). The agent claims the label. It must be 1 to 60 characters of well-formed UTF-16
+contributor. In `Contributor = { name, label }`, the server takes the machine name (up to 200
+characters) from the self instance for a local token or the paired device for a remote token.
+The agent claims the label. It must be 1 to 60 characters of well-formed UTF-16
 with no leading or trailing whitespace, C0 or C1 controls, DEL, line or paragraph separators,
 or bidi controls U+202A–U+202E and U+2066–U+2069.
 
@@ -4095,13 +4099,18 @@ fields under Targets and placement with the following rules.
   it must occur once in the text used for placement in the HTML doc at `path`.
 - A `topic` names a `slug`. For a passage include both `part` (`title` or `summary`) and
   `quote`. The quote must occur once in that part.
-- Span and topic targets reject extra fields, including `prefix` and `suffix`. The server
-  derives up to 32 characters on each side of the match. Zero matches give `quote-missing`
-  and multiple matches give `quote-repeated`.
+- Span and topic targets reject extra fields, including `prefix` and `suffix`. Before exact
+  matching, the server normalizes the quote to NFC, collapses whitespace runs (including
+  line breaks) to single spaces and trims both ends. It stores the normalized quote and
+  derives up to 32 characters on each side of the match. The server returns `quote-missing`
+  if the normalized quote is empty, exceeds `quoteChars` or has no match. Multiple matches
+  give `quote-repeated`.
 - `lines` must match the inclusive range on the named side of the diff file. For
-  `source-lines` the range must match the source doc at that path. The quoted lines and
-  the immediately adjacent `before` and `after` lines must match exactly, allowing shorter
-  context at file edges. A mismatch gives `lines-mismatch`.
+  `source-lines` the range must match the source doc at that path. Supply zero to three lines
+  each in `before` and `after`. The quoted lines must match exactly, as must any supplied
+  context immediately before `start` and immediately after `end`, in file order. A mismatch
+  gives `lines-mismatch`. The server stores the full adjacent context from the file, up to
+  three lines on each side within the target text limits, even when both arrays are empty.
 - A `file` names a diff file. A missing file, doc, block or topic gives `target-missing`.
 - The request rejects `question`, `pdf-page` and `review` targets. Only the summary creates
   a whole-item thread.

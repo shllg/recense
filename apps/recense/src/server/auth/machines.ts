@@ -71,7 +71,7 @@ export async function registerMachine(db: Db, input: MachineRegistration, self: 
 export async function machineDevice(ownerId: string, q: Queries, principal: Principal, now: number) {
   if (!(await principalIsLive(q, principal, now))) throw new ApiError("unauthorized");
   const row = await q
-    .select({ id: devices.id })
+    .select({ id: devices.id, name: devices.name })
     .from(tokens)
     .innerJoin(
       devices,
@@ -86,13 +86,13 @@ export async function machineDevice(ownerId: string, q: Queries, principal: Prin
     .where(and(eq(tokens.ownerId, ownerId), eq(tokens.id, principal.tokenId), eq(tokens.kind, "agent")))
     .get();
   if (!row || principal.instanceId === null) throw new ApiError("not_found");
-  return row.id;
+  return row;
 }
 
 export function detachMachine(db: Db, principal: Principal, now: number) {
   const { ownerId } = principal;
   return db.transaction(async (q) => {
-    const id = await machineDevice(ownerId, q, principal, now);
+    const { id } = await machineDevice(ownerId, q, principal, now);
     await q
       .update(devices)
       .set({ revokedAt: now })

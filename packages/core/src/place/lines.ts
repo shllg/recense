@@ -1,4 +1,4 @@
-import type { LinesTarget, Placement, SourceLinesTarget } from "@recense/contract";
+import { LIMITS, type LinesTarget, type Placement, type SourceLinesTarget } from "@recense/contract";
 import { lineMap, splitLines } from "./linemap.ts";
 import { firstTwoMatches } from "./search.ts";
 
@@ -11,6 +11,42 @@ function matches(lines: string[], start: number, quote: string[]): boolean {
   return (
     start >= 0 && start + quote.length <= lines.length && quote.every((line, index) => lines[start + index] === line)
   );
+}
+
+/** Verify the supplied range and context, then fill both sides from the file. */
+export function completeLineTarget(target: LinesTarget | SourceLinesTarget, text: string) {
+  const lines = splitLines(text);
+  const start = target.start - 1;
+  if (
+    target.end - start !== target.lines.length ||
+    target.before.length > LIMITS.diffContextLines ||
+    target.after.length > LIMITS.diffContextLines ||
+    !matches(lines, start, target.lines) ||
+    !matches(lines, start - target.before.length, target.before) ||
+    !matches(lines, target.end, target.after)
+  )
+    return null;
+
+  // Give the nearest lines on both sides priority. Never skip over an oversized line.
+  const before: string[] = [];
+  const after: string[] = [];
+  let remaining = LIMITS.targetTextChars - target.lines.reduce((sum, line) => sum + line.length, 0);
+  function append(context: string[], offset: number, line: string | undefined) {
+    if (
+      context.length !== offset ||
+      line === undefined ||
+      line.length > LIMITS.contextLineChars ||
+      line.length > remaining
+    )
+      return;
+    context.push(line);
+    remaining -= line.length;
+  }
+  for (let offset = 0; offset < LIMITS.diffContextLines; offset++) {
+    append(before, offset, lines[start - 1 - offset]);
+    append(after, offset, lines[target.end + offset]);
+  }
+  return { ...target, before: before.reverse(), after };
 }
 
 export function placeLines(

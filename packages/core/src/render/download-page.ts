@@ -498,6 +498,7 @@ async function transformBlocks(
 /** Threads of one file and the ones a page has already shown. */
 type ThreadContext = { threads: FileThreads; emitted: Set<DownloadThread>; state: AssetState; hasCards?: boolean };
 const stateLabels = { open: "Open", sent: "Sent", answered: "Answered", resolved: "Resolved" } as const;
+const authorLabels = { user: "Reviewer", agent: "Agent", contributor: "Second opinion" } as const;
 const outcomeLabels = { fixed: "Fixed", explained: "Explained", held: "Held", declined: "Declined" } as const;
 function commentTime(ms: number): ElementContent {
   const iso = new Date(ms).toISOString();
@@ -584,7 +585,8 @@ async function threadCard(thread: DownloadThread, state: AssetState, showWhere: 
           element(
             "p",
             [
-              element("strong", [text(comment.author === "agent" ? "Agent" : "Reviewer")]),
+              element("strong", [text(authorLabels[comment.author])]),
+              ...(comment.contributor ? [text(` · ${comment.contributor.name} (${comment.contributor.label})`)] : []),
               ...(comment.outcome ? [text(` · ${outcomeLabels[comment.outcome]}`)] : []),
               text(" · "),
               commentTime(comment.createdAt),

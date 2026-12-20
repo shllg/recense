@@ -1,14 +1,59 @@
 import { randomUUID } from "node:crypto";
-import type { AnswerInput, CreateThreadRequest } from "@recense/contract";
-import { and, eq, gte } from "drizzle-orm";
+import type { AnswerInput, ContributorTarget, CreateThreadRequest, Target } from "@recense/contract";
+import { and, eq, gte, inArray } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
 import { computePlacements, type PlacementDeps } from "../../server/mailbox/placement.ts";
 import { publishSlots } from "../../server/publish/lifecycle.ts";
-import type { Db } from "../client.ts";
+import type { Db, Queries } from "../client.ts";
 import { comments, files, placements, revisions, threads, topics, writeups } from "../schema.ts";
 
 import { answerForWrite, placementQuestions } from "./questions.ts";
 import { eventInfo, newestRevision, requireComment, requireReview, requireThread } from "./thread-access.ts";
+
+/** Read a single revision history for all targets in a batch. */
+export async function placementSnapshots(
+  ownerId: string,
+  q: Queries,
+  reviewId: string,
+  seq: number,
+  targets: (Target | ContributorTarget)[],
+  answer = false,
+) {
+  const question = targets.some((target) => target.kind === "question");
+  const topicText = targets.some((target) => target.kind === "topic" && target.part);
+  const slugs = targets.flatMap((target) => (target.kind === "topic" ? [target.slug] : []));
+  const history = await q
+    .select()
+    .from(revisions)
+    .where(and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), gte(revisions.seq, seq)))
+    .orderBy(revisions.seq);
+  if (history[0]?.seq !== seq) throw new ApiError(answer ? "invalid_request" : "invalid_target");
+  const snapshots = [];
+  for (const revision of history)
+    snapshots.push({
+      revision,
+      questions: question ? await placementQuestions(ownerId, q, revision.id) : undefined,
+      files: await q
+        .select()
+        .from(files)
+        .where(and(eq(files.ownerId, ownerId), eq(files.revisionId, revision.id))),
+      topics: topicText
+        ? await q
+            .select({ slug: topics.slug, title: topics.title, summary: topics.summary })
+            .from(topics)
+            .where(and(eq(topics.ownerId, ownerId), eq(topics.revisionId, revision.id), inArray(topics.slug, slugs)))
+        : await q
+            .select({ slug: topics.slug })
+            .from(topics)
+            .where(and(eq(topics.ownerId, ownerId), eq(topics.revisionId, revision.id))),
+      writeup: await q
+        .select()
+        .from(writeups)
+        .where(and(eq(writeups.ownerId, ownerId), eq(writeups.revisionId, revision.id)))
+        .get(),
+    });
+  return snapshots;
+}
 
 export async function createThread(
   ownerId: string,
@@ -23,47 +68,14 @@ export async function createThread(
     for (let attempt = 0; attempt < 3; attempt++) {
       const snapshot = await db.query(async (q) => {
         await requireReview(ownerId, q, reviewId);
-        const history = await q
-          .select()
-          .from(revisions)
-          .where(
-            and(eq(revisions.ownerId, ownerId), eq(revisions.reviewId, reviewId), gte(revisions.seq, request.revision)),
-          )
-          .orderBy(revisions.seq);
-        if (history[0]?.seq !== request.revision)
-          throw new ApiError(request.answer ? "invalid_request" : "invalid_target");
-        const snapshots = [];
-        for (const revision of history)
-          snapshots.push({
-            revision,
-            questions:
-              request.target.kind === "question" ? await placementQuestions(ownerId, q, revision.id) : undefined,
-            files: await q
-              .select()
-              .from(files)
-              .where(and(eq(files.ownerId, ownerId), eq(files.revisionId, revision.id))),
-            topics:
-              request.target.kind === "topic" && request.target.part
-                ? await q
-                    .select({ slug: topics.slug, title: topics.title, summary: topics.summary })
-                    .from(topics)
-                    .where(
-                      and(
-                        eq(topics.ownerId, ownerId),
-                        eq(topics.revisionId, revision.id),
-                        eq(topics.slug, request.target.slug),
-                      ),
-                    )
-                : await q
-                    .select({ slug: topics.slug })
-                    .from(topics)
-                    .where(and(eq(topics.ownerId, ownerId), eq(topics.revisionId, revision.id))),
-            writeup: await q
-              .select()
-              .from(writeups)
-              .where(and(eq(writeups.ownerId, ownerId), eq(writeups.revisionId, revision.id)))
-              .get(),
-          });
+        const snapshots = await placementSnapshots(
+          ownerId,
+          q,
+          reviewId,
+          request.revision,
+          [request.target],
+          !!request.answer,
+        );
         if (
           request.target.kind === "question" &&
           snapshots[0]?.questions?.get(request.target.questionId) !== request.target.path

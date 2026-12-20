@@ -1,5 +1,13 @@
-import type { CommentAuthor, LinkRead, Outcome, PlacementLocation, RenderedWriteup, Target } from "@recense/contract";
-import { blocksToMarkdown, codeFence, literal } from "./markdown.ts";
+import type {
+  CommentAuthor,
+  Contributor,
+  LinkRead,
+  Outcome,
+  PlacementLocation,
+  RenderedWriteup,
+  Target,
+} from "@recense/contract";
+import { blocksToMarkdown, codeFence, inlineCode, literal } from "./markdown.ts";
 
 export function singleLine(text: string) {
   return text.replace(/[\s\p{Cc}]+/gu, (run) => (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(run) ? " " : run)).trim();
@@ -44,13 +52,20 @@ export function threadTargetMarkdown(
 
 type ThreadComment = {
   author: CommentAuthor;
+  contributor?: Contributor | null;
   outcome: Outcome | null;
   sendId: string | null;
   body: string;
 };
 
 export function threadCommentParts(comment: ThreadComment, choiceLine?: string, mode: "item" | "spot" = "item") {
-  const author = comment.author === "user" ? "reviewer" : comment.author;
+  const { contributor } = comment;
+  const author =
+    comment.author === "contributor" && contributor
+      ? `contributor ${inlineCode(singleLine(contributor.name))} (${inlineCode(contributor.label)})`
+      : comment.author === "user"
+        ? "reviewer"
+        : comment.author;
   const labels = [author, comment.outcome, comment.author === "user" && comment.sendId === null ? "unsent" : null];
   const selection = choiceLine
     ? `Answer: ${singleLine(choiceLine).replace(/[\\`*_{}[\]()<>#!|&~]/gu, "\\$&")}\n\n`

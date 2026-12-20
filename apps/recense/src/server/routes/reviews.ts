@@ -45,13 +45,14 @@ import { listGroups } from "../../db/repo/groups.ts";
 import { inboxRows, inboxSelection, isQuestionOpen } from "../../db/repo/items.ts";
 import { publicAnswer } from "../../db/repo/questions.ts";
 import { topicView } from "../../db/repo/reviews.ts";
-import { newestRevision } from "../../db/repo/thread-access.ts";
+import { commentContributor, contributorFields, newestRevision } from "../../db/repo/thread-access.ts";
 import { readTopicMedia, readTopicSources, viewedGroups } from "../../db/repo/viewed.ts";
 import {
   agentNotes,
   blobs,
   changedBlocks,
   comments,
+  contributors,
   deliveries,
   diffImages,
   docAssets,
@@ -459,8 +460,9 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
     .orderBy(sql`${threads}.rowid`)
     .all();
   const commentRows = await q
-    .select({ comment: comments, sentOn: revisions.seq })
+    .select({ comment: comments, sentOn: revisions.seq, contributor: contributorFields })
     .from(comments)
+    .leftJoin(contributors, commentContributor(ownerId, reviewId))
     .leftJoin(sends, and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, comments.sendId)))
     .leftJoin(
       revisions,
@@ -496,7 +498,7 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
   }
   const latestAnswers = new Map<string, string>();
   const byThread = new Map<string, ThreadView["comments"]>();
-  for (const { comment, sentOn } of commentRows) {
+  for (const { comment, sentOn, contributor } of commentRows) {
     const list = byThread.get(comment.threadId) ?? [];
     if (comment.answer) latestAnswers.set(comment.threadId, comment.answer.fingerprint);
     const viewed =
@@ -505,9 +507,10 @@ async function revisionView(ownerId: string, q: Queries, deps: AppDeps, reviewId
       ...(comment.answer && { answer: publicAnswer(comment.answer, viewed) }),
       id: comment.id,
       author: comment.author,
+      ...(contributor && { contributor }),
       body: comment.body,
       updatedAt: new Date(comment.updatedAt).toISOString(),
-      sent: comment.sendId !== null,
+      sent: comment.author === "user" && comment.sendId !== null,
       sentOn: comment.author === "user" ? sentOn : null,
       ...(comment.outcome === null ? {} : { outcome: comment.outcome }),
     });

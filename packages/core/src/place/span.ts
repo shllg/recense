@@ -23,6 +23,12 @@ export function makeSpan(block: Block, start: number, end: number): Span {
   return {
     blockId: block.id,
     quote: text.slice(start, end),
+    ...spanContext(text, start, end),
+  };
+}
+
+export function spanContext(text: string, start: number, end: number) {
+  return {
     prefix: text.slice(Math.max(0, start - LIMITS.prefixSuffixChars), start),
     suffix: text.slice(end, end + LIMITS.prefixSuffixChars),
   };

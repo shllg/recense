@@ -198,7 +198,7 @@ export async function loadHistory(
               length(cast(json_object('answer', json_remove(answer, '$.fingerprint')) as blob)) - 1 end
           from comments indexed by comments_owner_review_thread_idx
           where owner_id = ${ownerId} and review_id = ${reviewId} and thread_id = ${threadId}
-            and rowid < ${cursor} and (author = 'agent' or send_id is not null)
+            and rowid < ${cursor} and (author = 'agent' or (author = 'user' and send_id is not null))
           order by rowid desc limit ${limit}
         `);
         exhausted = rows.length < limit;

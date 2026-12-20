@@ -1,4 +1,6 @@
 import {
+  type CommentAuthor,
+  type Contributor,
   hidesWriteupBlock,
   type Outcome,
   type Placement,
@@ -10,7 +12,8 @@ import {
 import type { DownloadDiffFile, DownloadDiffReveal } from "./download-diff.ts";
 
 export type DownloadComment = {
-  author: "user" | "agent";
+  author: CommentAuthor;
+  contributor?: Contributor;
   sent: boolean;
   body: string;
   html: string | null;

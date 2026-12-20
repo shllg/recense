@@ -15,10 +15,12 @@ import {
   agentWaiters,
   changedBlocks,
   comments,
+  contributors,
   deliveries,
   diffImages,
   docAssets,
   files,
+  grants,
   instances,
   itemTags,
   placements,
@@ -249,6 +251,8 @@ export function deleteReview(ownerId: string, db: Db, reviewId: string, now: num
     await q.delete(reviewPins).where(and(eq(reviewPins.ownerId, ownerId), eq(reviewPins.reviewId, reviewId)));
     await q.delete(placements).where(and(eq(placements.ownerId, ownerId), eq(placements.reviewId, reviewId)));
     await q.delete(comments).where(and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId)));
+    await q.delete(contributors).where(and(eq(contributors.ownerId, ownerId), eq(contributors.reviewId, reviewId)));
+    await q.delete(grants).where(and(eq(grants.ownerId, ownerId), eq(grants.reviewId, reviewId)));
     await q.delete(sends).where(and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId)));
     await q.delete(deliveries).where(and(eq(deliveries.ownerId, ownerId), eq(deliveries.reviewId, reviewId)));
     await q.delete(threads).where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId)));

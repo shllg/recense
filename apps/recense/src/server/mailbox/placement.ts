@@ -1,4 +1,4 @@
-import type { Placement, Target } from "@recense/contract";
+import type { ContributionRefusal, ContributorTarget, Placement, ReviewTarget, Target } from "@recense/contract";
 import type { PlaceContext } from "@recense/core";
 import type { files, placements, revisions, writeups } from "../../db/schema.ts";
 import type { BlobStore } from "../../store/blobs.ts";
@@ -34,6 +34,41 @@ export async function computePlacements(
   snapshots: Snapshot[],
   deps: PlacementDeps,
 ) {
+  const result = await placeAcrossRevisions(ownerId, threadId, target, snapshots, deps, false);
+  if (typeof result === "string") throw new ApiError("invalid_target");
+  return result.rows;
+}
+
+export function computeContributionPlacements(
+  ownerId: string,
+  threadId: string,
+  target: ContributorTarget | ReviewTarget,
+  snapshots: Snapshot[],
+  deps: PlacementDeps,
+) {
+  // Context is filled by the worker before the first placement.
+  const input =
+    target.kind === "writeup-span" || target.kind === "doc-span" || target.kind === "html-span"
+      ? { ...target, prefix: "", suffix: "" }
+      : target;
+  return placeAcrossRevisions(ownerId, threadId, input, snapshots, deps, true);
+}
+
+function placementRefusal(target: Target): ContributionRefusal {
+  if (target.kind === "lines" || target.kind === "source-lines") return "lines-mismatch";
+  if (target.kind === "topic" || "quote" in target) return "quote-missing";
+  return "target-missing";
+}
+
+async function placeAcrossRevisions(
+  ownerId: string,
+  threadId: string,
+  initial: Target,
+  snapshots: Snapshot[],
+  deps: PlacementDeps,
+  contribution: boolean,
+) {
+  let target = initial;
   const worker = deps.executor ? undefined : workerExecutor();
   const run = deps.executor ?? worker;
   if (!run) throw new Error("Missing executor");
@@ -74,10 +109,9 @@ export async function computePlacements(
         await read(hash);
         return target.kind === "lines" && target.side === "old" ? { oldHash: hash } : { newHash: hash };
       };
+      const source = target.kind === "source-lines";
       const current = snapshot.files.find(
-        (f) =>
-          (target.kind === "source-lines" ? f.role === "doc" && f.mediaType === "text/plain" : f.role === "diff") &&
-          f.path === next.path,
+        (f) => (source ? f.role === "doc" && f.mediaType === "text/plain" : f.role === "diff") && f.path === next.path,
       );
       if (index === 0 && (target.kind === "lines" || target.kind === "source-lines")) {
         last = {
@@ -90,7 +124,9 @@ export async function computePlacements(
         anchor = current;
       } else if (last?.location.kind === "lines" || last?.location.kind === "source-lines")
         last = { location: last.location, sides: await sides(anchor) };
-      const fileMap = new Map<string, SharedSides>(snapshot.files.map((f) => [f.path, {}]));
+      const checkAnchor = contribution && index === 0;
+      // A file anchor requires a diff row, even when a doc or asset shares the path.
+      const fileMap = new Map<string, SharedSides>(checkAnchor ? [] : snapshot.files.map((f) => [f.path, {}]));
       if (current) fileMap.set(current.path, await sides(current));
       const sources = new Map<string, string>();
       if (target.kind === "source-lines" && current?.newBlob) {
@@ -99,9 +135,8 @@ export async function computePlacements(
       }
       const docs: Extract<Work, { kind: "place" }>["docs"] = new Map();
       if (target.kind === "doc-span" || target.kind === "html-span") {
-        const doc = snapshot.files.find(
-          (f) => f.role === "doc" && f.mediaType !== "text/plain" && f.path === target.path,
-        );
+        const path = target.path;
+        const doc = snapshot.files.find((f) => f.role === "doc" && f.mediaType !== "text/plain" && f.path === path);
         if (doc?.mediaType === "text/html" && doc.newBlob) {
           await read(doc.newBlob);
           docs.set(doc.path, { kind: "html", hash: doc.newBlob });
@@ -130,6 +165,7 @@ export async function computePlacements(
         placed = await abortable(deps.signal, () =>
           run({
             kind: "place",
+            ...(checkAnchor && { contribution: true }),
             writeup,
             docs,
             sources,
@@ -150,9 +186,15 @@ export async function computePlacements(
         if (error instanceof WorkTimeout) throw new ApiError("too_large", "placement_timeout");
         throw new ApiError("invalid_request", "placement_failed");
       }
-      if (placed.kind !== "place" || !placed.placements[0]) throw new ApiError("invalid_request", "placement_failed");
-      const placement = placed.placements[0].placement;
-      if (index === 0 && !originalLocation(target, placement)) throw new ApiError("invalid_target");
+      if (placed.kind !== "place") throw new ApiError("invalid_request", "placement_failed");
+      if (checkAnchor) {
+        if (!placed.anchor) throw new ApiError("invalid_request", "placement_failed");
+        if (typeof placed.anchor === "string") return placed.anchor;
+        target = placed.anchor;
+      }
+      const placement = placed.placements[0]?.placement;
+      if (!placement) throw new ApiError("invalid_request", "placement_failed");
+      if (index === 0 && !originalLocation(target, placement)) return placementRefusal(target);
       result.push({
         revisionId: snapshot.revision.id,
         status: placement.status,
@@ -172,7 +214,7 @@ export async function computePlacements(
       carried = next;
     }
     checkPublishSignal(deps.signal);
-    return result;
+    return { target, rows: result };
   } finally {
     deps.signal?.removeEventListener("abort", stop);
     await worker?.close();

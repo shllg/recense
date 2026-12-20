@@ -295,14 +295,15 @@ test("every documented API endpoint enforces its scope even before its handler e
         path === "/api/v1/tags" ||
         path.startsWith("/api/v1/blobs/") ||
         (endpoint.method === "PUT" && path.endsWith("/viewed")) ||
-        (endpoint.method === "POST" && /\/(threads|comments|sends|reply|snooze|read)$/.test(path)) ||
+        (endpoint.method === "POST" &&
+          /\/(grants|contributions|threads|comments|sends|reply|snooze|read)$/.test(path)) ||
         (endpoint.method === "PATCH" && path.startsWith("/api/v1/comments/"))
       )
         await error(response, "invalid_request", endpoint.method === "HEAD");
       else if (
         path === "/api/v1/bin/missing" ||
         path === "/api/v1/agent/reviews/missing/tags" ||
-        /\/reviews\/missing(?:$|\/(?:events|take|read-item|unsnooze|retire|reopen|bin|restore|revisions\/missing(?:\/download)?)$)/.test(
+        /\/reviews\/missing(?:$|\/(?:grants|events|take|read-item|unsnooze|retire|reopen|bin|restore|revisions\/missing(?:\/download)?)$)/.test(
           path,
         )
       )

@@ -45,6 +45,7 @@ import { pinRoutes } from "./routes/pins.ts";
 import { publishRoutes } from "./routes/publish.ts";
 import { reviewRoutes } from "./routes/reviews.ts";
 import { sampleRoutes } from "./routes/sample.ts";
+import { secondOpinionRoutes } from "./routes/second-opinion.ts";
 import { sendRoutes } from "./routes/sends.ts";
 import { serverRoutes } from "./routes/server.ts";
 import { sessionRoutes } from "./routes/session.ts";
@@ -274,6 +275,7 @@ export function createApp(deps: AppDeps) {
   viewedRoutes(app, deps);
   fileRoutes(app, deps);
   mediaRoutes(app, deps);
+  secondOpinionRoutes(app, deps);
   threadRoutes(app, deps);
   commentRoutes(app, deps);
   sendRoutes(app, deps);

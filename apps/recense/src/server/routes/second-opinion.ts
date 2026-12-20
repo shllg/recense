@@ -1,0 +1,38 @@
+import { ContributionRequest, IssueGrantRequest } from "@recense/contract";
+import type { Hono } from "hono";
+import { contribute } from "../../db/repo/contributions.ts";
+import { issueGrant, listGrants, revokeGrants } from "../../db/repo/grants.ts";
+import type { AppDeps } from "../app.ts";
+import type { AppEnv } from "../auth/principal.ts";
+import { parseBody } from "../http/body.ts";
+
+export function secondOpinionRoutes(app: Hono<AppEnv>, deps: AppDeps) {
+  app.post("/api/v1/reviews/:id/grants", async (c) => {
+    const { ownerId, tokenId } = c.get("principal");
+    const request = parseBody(c, IssueGrantRequest);
+    return c.json(await issueGrant(ownerId, deps.db, c.req.param("id"), tokenId, request, deps.now), 201);
+  });
+  app.get("/api/v1/reviews/:id/grants", async (c) => {
+    return c.json(await listGrants(c.get("principal").ownerId, deps.db, c.req.param("id"), deps.now));
+  });
+  app.delete("/api/v1/reviews/:id/grants", async (c) => {
+    await revokeGrants(c.get("principal").ownerId, deps.db, c.req.param("id"), deps.now);
+    return c.body(null, 204);
+  });
+  app.post("/api/v1/reviews/:id/contributions", async (c) => {
+    const principal = c.get("principal");
+    const reviewId = c.req.param("id");
+    const { result, newest } = await contribute(
+      principal.ownerId,
+      deps.db,
+      reviewId,
+      principal,
+      parseBody(c, ContributionRequest),
+      { blobs: deps.blobs, executor: deps.publishExecutor, signal: c.req.raw.signal },
+      deps.now,
+    );
+    for (const { threadId, commentId } of result.posted)
+      deps.events?.emit(principal.ownerId, { type: "thread", reviewId, revision: newest, threadId, commentId });
+    return c.json(result);
+  });
+}
