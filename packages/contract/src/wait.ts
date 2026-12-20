@@ -8,9 +8,10 @@ import { CommentText, Outcome, validateAnswerComment, validateCommentText } from
 
 export const LEASE_SECONDS = 120;
 export const MAX_TAKE_WAIT_SECONDS = 25;
+export const PDF_PAGE_FEATURE = "pdf-page-comments";
 
-/** Result kinds a client announces it can parse, beyond go, approve and pending. */
-export const TakeAccept = z.enum(["closed"]);
+/** Only servers advertising PDF_PAGE_FEATURE accept "pdf-page" for PDF page targets and locations. */
+export const TakeAccept = z.enum(["closed", "pdf-page"]);
 export type TakeAccept = z.infer<typeof TakeAccept>;
 
 export const TakeRequest = z.object({

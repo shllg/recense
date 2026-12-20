@@ -8,6 +8,20 @@ function context(): PlaceContext {
   return { writeup: [], docs: new Map(), files: new Map(), renamedFrom: new Map(), topics: new Set(), last: null };
 }
 
+test("PDF pages stay at the original path and page while the page exists", () => {
+  const target = { kind: "pdf-page", path: "plan.pdf", page: 3 } as const;
+  const ctx = context();
+  ctx.renamedFrom.set(target.path, "new.pdf");
+  for (const count of [3, null]) {
+    ctx.pdfs = new Map([[target.path, count]]);
+    expect(placeThread(target, ctx)).toEqual({ status: "placed", location: target });
+  }
+  ctx.pdfs = new Map([[target.path, 2]]);
+  expect(placeThread(target, ctx)).toEqual({ status: "unplaced", reason: "block-gone" });
+  ctx.pdfs = new Map([["new.pdf", 3]]);
+  expect(placeThread(target, ctx)).toEqual({ status: "unplaced", reason: "file-gone" });
+});
+
 const topicQuote = {
   kind: "topic",
   slug: "garden",

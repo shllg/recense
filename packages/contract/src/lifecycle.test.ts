@@ -81,6 +81,7 @@ test("retire takes an optional discardUnsent flag and nothing else", () => {
 test("a take announces what it can parse and announces nothing by default", () => {
   expect(TakeRequest.parse({})).toEqual({ waitSeconds: 0 });
   expect(TakeRequest.parse({ accepts: ["closed"] }).accepts).toEqual(["closed"]);
+  expect(TakeRequest.parse({ accepts: ["closed", "pdf-page"] }).accepts).toEqual(["closed", "pdf-page"]);
   expect(TakeRequest.safeParse({ accepts: ["other"] }).success).toBe(false);
 });
 

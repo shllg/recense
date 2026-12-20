@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ReadBuffer, STDIO_DEFAULT_MAX_BUFFER_SIZE, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
+import { PDF_PAGE_FEATURE } from "@recense/contract";
 import { eq } from "drizzle-orm";
 import { expect, onTestFinished, test } from "vitest";
 import { commandFixture } from "../cli/test-support.ts";
@@ -14,7 +15,7 @@ import { createMcpServer } from "./server.ts";
 
 const maxBytes = 3145728;
 async function fixture() {
-  const f = await commandFixture();
+  const f = await commandFixture([PDF_PAGE_FEATURE]);
   const mailbox = await mailboxFixture();
   onTestFinished(() => mailbox.cleanup());
   const token = await createToken(mailbox.db, mailbox.ownerId, "agent", { instanceId: mailbox.instanceId });
@@ -84,8 +85,8 @@ test("a quote-heavy handoff near 3 MiB fits the SDK's real stdio framing and out
   expect(
     f.fetcher.mock.calls
       .filter(([url]) => String(url).endsWith("/take"))
-      .map(([, init]) => JSON.parse(String(init?.body)).maxBytes),
-  ).toEqual([maxBytes]);
+      .map(([, init]) => JSON.parse(String(init?.body))),
+  ).toEqual([{ waitSeconds: 0, maxBytes, accepts: ["closed", "pdf-page"] }]);
 });
 
 test("a Send larger than the MCP budget stays queued for CLI feedback", async () => {
@@ -112,5 +113,5 @@ test("a Send larger than the MCP budget stays queued for CLI feedback", async ()
   expect(await run(["feedback", f.mailbox.reviewId], f.io)).toBe(0);
   expect(JSON.parse(f.stdout[0] ?? "").comments).toHaveLength(80);
   const takes = f.fetcher.mock.calls.filter(([url]) => String(url).endsWith("/take"));
-  expect(JSON.parse(String(takes.at(-1)?.[1]?.body))).toEqual({ waitSeconds: 0, accepts: ["closed"] });
+  expect(JSON.parse(String(takes.at(-1)?.[1]?.body))).toEqual({ waitSeconds: 0, accepts: ["closed", "pdf-page"] });
 });

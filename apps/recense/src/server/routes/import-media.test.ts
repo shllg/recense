@@ -110,6 +110,34 @@ test("imports previously published writeups with unlisted images unchanged", asy
   }
 });
 
+test("hub placement checks a PDF thread against the page count read from each revision", async () => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const input = ImportBundle.parse(await bundle(f));
+  const target = { kind: "pdf-page", path: "spec.pdf", page: 3 } as const;
+  required(input.threads[0]).target = target;
+  for (const [index, revision] of input.revisions.entries()) {
+    const newBlob = await f.deps.blobs.put(f.ownerId, classicPdf({ count: 3 - index }), "application/pdf");
+    input.files.push({
+      ...required(input.files[0]),
+      id: randomUUID(),
+      revisionId: revision.id,
+      path: target.path,
+      role: "asset",
+      ord: 1,
+      newBlob,
+    });
+  }
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  for (const seq of [1, 2]) {
+    const revision = await f.request(`/reviews/${input.review.id}/revisions/${seq}`, "GET");
+    const view = RevisionView.parse(await revision.json());
+    expect(view.threads[0]?.placement).toEqual(
+      seq === 1 ? { status: "placed", location: target } : { status: "unplaced", reason: "block-gone" },
+    );
+  }
+});
+
 test("hub import verifies every PDF signature and derives its stored metadata", async () => {
   const f = await importFixture();
   onTestFinished(() => f.cleanup());

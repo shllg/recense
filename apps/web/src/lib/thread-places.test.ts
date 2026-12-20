@@ -238,6 +238,25 @@ test("topic threads precede title, summary and writeup spans across all its sect
   expect(groups[0]?.threads.map((thread) => thread.id)).toEqual(ordered.map((thread) => thread.id));
 });
 
+test("PDF places follow page order and open the page thread even without a diff", () => {
+  const path = "garden.pdf";
+  const threads = [10, 3].map((page) => thread(String(page), { kind: "pdf-page", path, page }));
+  const groups = places(threads);
+  expect(groups.map(({ label, threads }) => [label, threads.map(({ id }) => id)])).toEqual([[path, ["3", "10"]]]);
+  for (const phone of [true, false]) {
+    expect(
+      threadPlaceDestination(
+        thread("third", { kind: "pdf-page", path, page: 3 }),
+        { rev: 2 },
+        { phone, hasDiff: false },
+      ),
+    ).toEqual({
+      search: { rev: 2, tab: "docs", doc: path, thread: "third" },
+      hash: "thread-third",
+    });
+  }
+});
+
 test("docs order rendered blocks and offsets before source lines, and HTML spans by offset", () => {
   const md = "garden.md";
   const html = "garden.html";

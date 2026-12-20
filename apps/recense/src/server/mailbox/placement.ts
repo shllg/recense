@@ -22,7 +22,7 @@ function originalLocation(target: Target, placement: Placement) {
   if (placement.status !== "placed") return false;
   const location = placement.location;
   if (target.kind !== location.kind) return false;
-  for (const key of ["questionId", "path", "blockId", "side", "slug", "part", "start", "end"] as const)
+  for (const key of ["questionId", "path", "blockId", "side", "slug", "part", "start", "end", "page"] as const)
     if (key in target && (!(key in location) || Reflect.get(target, key) !== Reflect.get(location, key))) return false;
   return true;
 }
@@ -135,6 +135,11 @@ export async function computePlacements(
             sources,
             texts,
             files: fileMap,
+            pdfs: new Map(
+              snapshot.files
+                .filter((f) => f.role === "asset" && f.parentDocId === null && f.mediaType === "application/pdf")
+                .map((f) => [f.path, f.pages]),
+            ),
             questions: snapshot.questions,
             topics: new Set(snapshot.topics.map((t) => t.slug)),
             ...(topicText ? { topicText } : {}),

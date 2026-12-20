@@ -143,6 +143,7 @@ export type Work =
       texts: Map<string, ArrayBuffer>;
       files: Map<string, SharedSides>;
       questions?: PlaceContext["questions"];
+      pdfs?: PlaceContext["pdfs"];
       topics: Set<string>;
       topicText?: ReadonlyMap<string, { title: string; summary: string }>;
       threads: {
@@ -531,6 +532,7 @@ export const executeWork: Executor = async (work) => {
           files,
           topics: work.topics,
           questions: work.questions,
+          pdfs: work.pdfs,
           topicText: work.topicText,
           topicAnchor: thread.topicAnchor,
           last:

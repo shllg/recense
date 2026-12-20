@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmod, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { LEASE_SECONDS, MODE_LABELS, WaitResult } from "@recense/contract";
+import { LEASE_SECONDS, MODE_LABELS, PDF_PAGE_FEATURE, WaitResult } from "@recense/contract";
 import { sql } from "drizzle-orm";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
@@ -204,28 +204,90 @@ test.each(["before the first take", "after a lost take"])("a denied local proof 
   expect(f.stderr).toEqual(["recense: Could not authenticate the recense server.\n"]);
 });
 
-test("a local restart on a different port sends the next take and confirm to the newly proven URL", async () => {
-  const f = await commandFixture();
+test("a local restart uses the newly proven server's URL and features for the next take", async () => {
+  const features = [PDF_PAGE_FEATURE];
+  const f = await commandFixture(features);
   const record = join(f.dir, "server.json");
   const original = JSON.parse(await readFile(record, "utf8"));
   const newUrl = "http://127.0.0.1:3637";
   clock();
   const requests: string[] = [];
-  f.setResponse(async (url) => {
+  const accepts: string[][] = [];
+  f.setResponse(async (url, init) => {
     requests.push(String(url));
+    if (String(url).endsWith("/take")) accepts.push(JSON.parse(String(init?.body)).accepts);
     if (requests.length === 1) {
+      features.length = 0;
       writeSecretFile(record, JSON.stringify({ ...original, url: newUrl }));
       throw refused();
     }
     return String(url).endsWith("/take") ? Response.json(go) : new Response(null, { status: 204 });
   });
   expect(await run(["wait", reviewId], f.io)).toBe(0);
+  expect(accepts).toEqual([["closed", "pdf-page"], ["closed"]]);
   expect(requests).toEqual([
     `${original.url}/api/v1/reviews/${reviewId}/take`,
     `${newUrl}/api/v1/reviews/${reviewId}/take`,
     `${newUrl}/api/v1/deliveries/${go.deliveryId}/confirm`,
   ]);
   expect(f.stderr).toEqual([]);
+});
+
+test.each([true, false])(
+  "a restarted hub changes page comment support to %s before the next take",
+  async (supported) => {
+    const features = supported ? [] : [PDF_PAGE_FEATURE];
+    const f = await commandFixture(features);
+    attach(f.dir);
+    clock();
+    const accepts: string[][] = [];
+    f.setResponse(async (url, init) => {
+      if (String(url).endsWith("/confirm")) return new Response(null, { status: 204 });
+      accepts.push(JSON.parse(String(init?.body)).accepts);
+      if (accepts.length === 1) {
+        if (supported) features.push(PDF_PAGE_FEATURE);
+        else features.length = 0;
+        throw refused();
+      }
+      return Response.json(go);
+    });
+    expect(await run(["wait", reviewId], f.io)).toBe(0);
+    const withPages = ["closed", "pdf-page"];
+    expect(accepts).toEqual(supported ? [["closed"], withPages] : [withPages, ["closed"]]);
+  },
+);
+
+test.each(["refused", "gateway", "cut"])("a %s hub capabilities retry backs off before taking again", async (loss) => {
+  const f = await commandFixture([PDF_PAGE_FEATURE]);
+  attach(f.dir);
+  vi.spyOn(Math, "random").mockReturnValue(1);
+  const pause = clock();
+  f.fetcher.mockRejectedValueOnce(refused());
+  if (loss === "refused") f.fetcher.mockRejectedValueOnce(refused());
+  else f.fetcher.mockResolvedValueOnce(loss === "gateway" ? new Response(null, { status: 503 }) : cutAnswer());
+  f.setResponse(async () => Response.json(go));
+  expect((await takeFeedback(f.dir, hub, reviewId, 10)).result).toEqual(go);
+  expect(f.fetcher.mock.calls.map(([url]) => new URL(url).pathname.split("/").at(-1))).toEqual([
+    "take",
+    "capabilities",
+    "capabilities",
+    "take",
+  ]);
+  expect(pause.mock.calls.map(([ms]) => ms)).toEqual([500, 1000]);
+});
+
+test.each(["denied", "invalid"])("a %s hub capabilities response stops a reconnect", async (failure) => {
+  const f = await commandFixture();
+  attach(f.dir);
+  const pause = clock();
+  f.fetcher.mockRejectedValueOnce(refused());
+  if (failure === "denied") f.fetcher.mockRejectedValueOnce(new Error("denied", { cause: { code: "EACCES" } }));
+  else f.fetcher.mockResolvedValueOnce(Response.json({}));
+  await expect(takeFeedback(f.dir, hub, reviewId, 10)).rejects.toThrow(
+    failure === "denied" ? "connection failed" : "not a recense hub",
+  );
+  expect(f.fetcher).toHaveBeenCalledTimes(2);
+  expect(pause).toHaveBeenCalledOnce();
 });
 
 test.each([502, 503, 504])("a hub %i retries and returns go", async (status) => {

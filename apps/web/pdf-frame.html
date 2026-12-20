@@ -17,7 +17,24 @@
       #viewport { overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; flex: 1; min-height: 0; }
       #bounds { margin: 0 auto; position: relative; overflow: clip; }
       #pages { position: absolute; transform-origin: top left; display: grid; justify-items: center; gap: 8px; }
+      .page-slot { position: relative; }
       .page { position: relative; background: white; overflow: hidden; }
+      .page[role="button"] { cursor: pointer; }
+      .page:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+      .page[data-picked]::after {
+        content: ""; pointer-events: none; position: absolute; top: 0; left: 0;
+        width: calc(100% * var(--zoom)); height: calc(100% * var(--zoom));
+        transform: scale(var(--inverse-zoom)); transform-origin: top left;
+        outline: 2px solid var(--ink); outline-offset: -2px;
+        box-shadow: inset 0 0 0 3px var(--bar);
+      }
+      .mark {
+        position: absolute; top: 0; right: 0; z-index: 1;
+        display: flex; align-items: center; justify-content: center; gap: 4px;
+        transform: scale(var(--inverse-zoom)) translate(-4px, 4px); transform-origin: top right;
+        background: var(--bar); border: 1px solid var(--edge); white-space: nowrap;
+      }
+      .mark:hover { background: var(--gutter); }
       canvas { display: block; width: 100%; height: 100%; }
       [role="link"] { position: absolute; cursor: pointer; }
       [role="link"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }

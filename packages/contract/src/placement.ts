@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { FilePath, TopicSlug } from "./review.ts";
-import { BlockId, FileTarget, QuestionTarget, ReviewTarget, TopicPart } from "./target.ts";
+import { BlockId, FileTarget, PdfPageTarget, QuestionTarget, ReviewTarget, type Target, TopicPart } from "./target.ts";
 
 export const UnplacedReason = z.enum([
   "block-gone",
@@ -11,6 +11,23 @@ export const UnplacedReason = z.enum([
   "not-placed",
 ]);
 export type UnplacedReason = z.infer<typeof UnplacedReason>;
+
+const reasons: Record<UnplacedReason, string> = {
+  "block-gone": "The block this comment was on is gone.",
+  ambiguous: "The quoted text now appears more than once.",
+  "topic-gone": "The topic this comment was on is gone.",
+  "file-gone": "The file this comment was on is no longer in the diff.",
+  "lines-gone": "The lines this comment was on are gone.",
+  "not-placed": "This comment has no place in this revision.",
+};
+export function unplacedReason(kind: Target["kind"], reason: UnplacedReason) {
+  if (kind === "question" && reason === "block-gone") return "No longer asked";
+  if (kind === "pdf-page") {
+    if (reason === "block-gone") return "The page this comment was on is no longer in the PDF.";
+    if (reason === "file-gone") return "The PDF this comment was on is no longer in this revision.";
+  }
+  return reasons[reason];
+}
 
 const spanRange = z
   .object({ start: z.int().nonnegative(), end: z.int().positive() })
@@ -52,6 +69,7 @@ export const PlacementLocation = z.discriminatedUnion("kind", [
       }
     }),
   ReviewTarget,
+  PdfPageTarget,
 ]);
 export type PlacementLocation = z.infer<typeof PlacementLocation>;
 

@@ -106,7 +106,7 @@ export function ReviewReading({
         writeup={revision.writeup}
         writeupEmpty={revision.writeupEmpty}
         main={revision.main}
-        docs={revision.docs}
+        docs={readingDocs(revision)}
         files={revision.files}
         search={search}
         addressedThreadId={addressedThreadId}

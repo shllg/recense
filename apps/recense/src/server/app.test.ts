@@ -16,9 +16,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { devices, pairings, tokens } from "../db/schema.ts";
 import { testDb } from "../db/test-support.ts";
 import { BlobStore } from "../store/blobs.ts";
+import { classicPdf } from "../test/pdf.ts";
 import { createApp, ENDPOINTS } from "./app.ts";
 import { createToken, hashSecret, verifyBearer } from "./auth/tokens.ts";
 import { APP_CSP } from "./http/headers.ts";
+import { ingest } from "./publish/ingest.ts";
+import { executeWork } from "./publish/work.ts";
 import { serverConfig } from "./serve.ts";
 
 let fixture: Awaited<ReturnType<typeof testDb>>;
@@ -309,6 +312,33 @@ test("every documented API endpoint enforces its scope even before its handler e
   for (const [, method, path] of documented.matchAll(/\| (GET|POST|DELETE|PATCH|PUT|HEAD) \| `([^`]+)`/g)) {
     expect(ENDPOINTS.some((entry) => entry.method === method && entry.path === path)).toBe(true);
   }
+});
+
+test("only a reviewer session can create a PDF page thread", async () => {
+  const blobs = new BlobStore(fixture.db, join(fixture.dir, "state"));
+  const newBlob = await blobs.put(fixture.ownerId, classicPdf(), "application/pdf");
+  const path = "spec.pdf";
+  const { reviewId, revision } = await ingest(
+    fixture.ownerId,
+    fixture.instanceId,
+    {
+      reviewKey: "a".repeat(64),
+      repo: null,
+      branch: null,
+      title: "Synthetic",
+      base: null,
+      head: null,
+      topics: [],
+      writeup: { overview: "Spec", tldr: "", decisions: null, topics: {} },
+      files: [{ path, role: "asset", newBlob, oldBlob: null, oldPath: null, flag: null }],
+    },
+    { db: fixture.db, blobs, baseUrl: origin, executor: executeWork },
+  );
+  const endpoint = `/reviews/${reviewId}/threads`;
+  const body = { revision, target: { kind: "pdf-page", path, page: 3 }, body: "Explain the table" };
+  await error(await request(endpoint, "POST", bearer(agent), body), "forbidden");
+  const response = await request(endpoint, "POST", { Cookie: await login(), Origin: origin }, body);
+  expect(response.status).toBe(201);
 });
 
 test("bearer kinds cannot create reviewer actions even with malformed bodies or absent rows", async () => {

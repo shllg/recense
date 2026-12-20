@@ -15,6 +15,7 @@ export type PlaceContext = {
   writeup: Block[];
   docs: Map<string, { kind: "markdown"; blocks: Block[] } | { kind: "html"; text: string | null }>;
   sources?: Map<string, { text: string; hash?: string }>;
+  pdfs?: ReadonlyMap<string, number | null>;
   files: Map<string, FileSides>;
   renamedFrom: Map<string, string | null>;
   questions?: ReadonlyMap<string, string>;
@@ -63,6 +64,13 @@ export function placeThread(target: Target, ctx: PlaceContext): Placement {
         ...target,
         blockId: last?.kind === "writeup-span" ? last.blockId : target.blockId,
       });
+    case "pdf-page": {
+      const { path, page } = target;
+      const count = ctx.pdfs?.get(path);
+      if (count === undefined) return { status: "unplaced", reason: "file-gone" };
+      if (count !== null && page > count) return { status: "unplaced", reason: "block-gone" };
+      return { status: "placed", location: { kind: "pdf-page", path, page } };
+    }
     default: {
       const previousPath = last?.kind === target.kind && "path" in last ? last.path : target.path;
       const renamed = ctx.renamedFrom.get(previousPath);

@@ -1,13 +1,65 @@
 import { LIMITS, PdfFromFrame, type PdfToFrame, pdfLinkUrl } from "@recense/contract";
-import { useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useResolvedTheme } from "../../lib/theme.ts";
 
-export function PdfFrame({ url, title }: { url: string; title: string }) {
-  const iframe = useRef<HTMLIFrameElement>(null);
+function allowsPageAction(frame: HTMLIFrameElement) {
+  if (document.activeElement !== frame) return false;
+  // Our browser floor includes Firefox 114–119, which lack navigator.userActivation.
+  const activation = navigator.userActivation;
+  return activation === undefined || activation.isActive;
+}
+
+export function PdfFrame({
+  ref,
+  url,
+  title,
+  commenting,
+  picked,
+  marks,
+  goto,
+  onPick,
+  onMark,
+  onLoaded,
+}: {
+  ref?: RefObject<HTMLIFrameElement | null>;
+  url: string;
+  title: string;
+  commenting: boolean;
+  picked: number | null;
+  marks: { page: number; count: number }[];
+  goto?: { page: number; seq: number };
+  onPick: (page: number, keyboard: boolean) => void;
+  onMark: (page: number) => void;
+  onLoaded: (pages: number) => void;
+}) {
+  const localFrame = useRef<HTMLIFrameElement>(null);
+  const iframe = ref ?? localFrame;
   const theme = useResolvedTheme();
   const currentTheme = useRef(theme);
   const send = useRef<((message: PdfToFrame) => void) | null>(null);
   const [status, setStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const lastGoto = useRef<number>(undefined);
+  const loadedPdf = useEffectEvent(onLoaded);
+  const pick = useEffectEvent((page: number, keyboard: boolean) => {
+    if (commenting) onPick(page, keyboard);
+  });
+  const mark = useEffectEvent(onMark);
+
+  useLayoutEffect(() => {
+    if (status === "loaded")
+      send.current?.({
+        type: "recense:pdf-comments",
+        commenting,
+        picked,
+        marks: marks.map(({ page, count }) => ({ page, count })),
+      });
+  }, [status, commenting, picked, marks]);
+
+  useLayoutEffect(() => {
+    if (status !== "loaded" || !goto || lastGoto.current === goto.seq) return;
+    lastGoto.current = goto.seq;
+    send.current?.({ type: "recense:pdf-goto", page: goto.page });
+  }, [status, goto]);
 
   useLayoutEffect(() => {
     currentTheme.current = theme;
@@ -22,6 +74,7 @@ export function PdfFrame({ url, title }: { url: string; title: string }) {
     let loaded = false;
     let ready = false;
     let opened = false;
+    let pages = 0;
 
     function fail() {
       controller.abort();
@@ -61,10 +114,17 @@ export function PdfFrame({ url, title }: { url: string; title: string }) {
         void open();
       } else if (opened) {
         if (message.type === "recense:pdf-error") fail();
-        else if (message.type === "recense:pdf-loaded") setStatus("loaded");
-        else {
+        else if (message.type === "recense:pdf-loaded") {
+          if (pages) return fail();
+          pages = message.pages;
+          setStatus("loaded");
+          loadedPdf(pages);
+        } else if (message.type === "recense:pdf-link") {
           const link = pdfLinkUrl(message.url);
           if (link) window.open(new URL(link).href, "_blank", "noopener,noreferrer");
+        } else if (message.page <= pages && allowsPageAction(frame)) {
+          if (message.type === "recense:pdf-pick") pick(message.page, message.keyboard);
+          else mark(message.page);
         }
       }
     };
@@ -74,7 +134,7 @@ export function PdfFrame({ url, title }: { url: string; title: string }) {
       controller.abort();
       send.current = null;
     };
-  }, [url]);
+  }, [iframe, url]);
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">

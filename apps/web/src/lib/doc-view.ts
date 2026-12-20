@@ -26,6 +26,8 @@ export function threadOnDoc(thread: ThreadView, doc: ReadingDoc) {
       return doc.kind === "markdown";
     case "html-span":
       return doc.kind === "html";
+    case "pdf-page":
+      return doc.kind === "pdf";
     default:
       return false;
   }

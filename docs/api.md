@@ -339,7 +339,7 @@ a machine token reaches its own instance's reviews for instance-scoped operation
 | DELETE | `/api/v1/bin/:id` | Reviewer | Delete a review for good only while it is still in the bin (204). |
 | POST | `/api/v1/reviews/:id/read` | Agent | Read a linked spot as `LinkRead`. |
 | POST | `/api/v1/reviews/:id/read-item` | Agent | Read a page of a whole item as `ItemRead`. |
-| POST | `/api/v1/reviews/:id/take` | Agent | Claim a delivery with `{waitSeconds?: 0..25, maxBytes?: 65536..16777216, accepts?: ["closed"]}`. |
+| POST | `/api/v1/reviews/:id/take` | Agent | Claim a delivery with `{waitSeconds?: 0..25, maxBytes?: 65536..16777216, accepts?: ["closed", "pdf-page"]}`. Send `"pdf-page"` only if the server lists `pdf-page-comments` in its capabilities. |
 | POST | `/api/v1/deliveries/:id/confirm` | Agent | Confirm receipt of a claimed delivery. |
 | POST | `/api/v1/comments/:id/reply` | Agent | Answer a comment with an outcome. |
 | GET | `/content/:contentKey/*` | Holder of the key | Read isolated HTML docs and assets from a revision. The sole exception is `/content/sample/sample.html`: only the fixed synthetic sample doc, with the same look, bridge and headers; every other `/content/sample/` path is 404. |
@@ -1668,7 +1668,7 @@ Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src '
 
 The strict messages in `packages/contract/src/frame-pdf.ts` accept only the fields listed here.
 The frame listens only to its parent. The parent listens only to its own frame window and
-stops accepting messages on an unexpected load or a second ready.
+stops accepting messages on an unexpected load, a second ready or a second PDF load report.
 
 - The frame sends `{ type: "recense:pdf-ready" }` once listening.
 - After ready, the parent transfers `{ type: "recense:pdf-open", data, theme }`. The data is
@@ -1676,6 +1676,21 @@ stops accepting messages on an unexpected load or a second ready.
   `{ type: "recense:pdf-theme", theme }`.
 - The frame reports `{ type: "recense:pdf-loaded", pages }` with an integer from 1 through
   100000, or `{ type: "recense:pdf-error", reason }` with `invalid` or `render`.
+- After load the parent sends `{ type: "recense:pdf-comments", commenting, picked, marks }`
+  and repeats it when the state changes. The boolean `commenting` enables page picks.
+  `picked` is a page or null. Up to 1000 distinct pages have marks, each
+  `{ page, count }` with an integer count from 1 through `commentsPerHandoff`. The frame
+  keeps the latest state received before load and draws marks only on existing pages.
+  No comment text crosses the frame boundary.
+- The frame sends `{ type: "recense:pdf-pick", page, keyboard }` on a page pick. The required
+  boolean `keyboard` is true for Enter or Space and false for a click or tap. A marker press
+  sends `{ type: "recense:pdf-mark", page }`. The parent accepts both only
+  after ready and load, within the reported page count, and picks only while commenting.
+  The parent accepts picks and marks only while the frame element holds focus in the parent
+  and during a user activation where the browser reports one. A mark never opens the Comments
+  sheet while the sheet or a composer is open.
+- The parent sends `{ type: "recense:pdf-goto", page }` to scroll to the top of a page.
+  The frame ignores it before load. All page numbers are integers from 1 through 100000.
 - Activating a link sends `{ type: "recense:pdf-link", url }`. Both ends check that the URL
   parses as an absolute HTTP, HTTPS or mailto URL of at most 2048 characters. The parent opens
   it in a new tab with `noopener,noreferrer`.
@@ -2441,7 +2456,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2685,6 +2700,7 @@ and comment limits. Each revision has exactly one writeup. Blob references are o
 upload them first using HEAD/PUT blobs. A missing reference gives `400 blob_missing` without writing.
 Import copies PDF resource blobs and derives their title and page count again on the hub.
 Attach to a hub without `pdf-resources` skips each review with a PDF in any revision.
+Without `pdf-page-comments`, attach skips reviews with a `pdf-page` thread before uploading any blobs.
 A later attach can copy the whole review after the hub updates.
 Media types are chosen on the hub. Rendered writeup and Markdown blobs are untrusted derived
 content: the hub regenerates them from source through the normal sanitizer and rendering budgets.
@@ -3365,6 +3381,7 @@ same way; an absent field imports as null.
 | `question` | `path` of the questions file on the revision named on screen, `questionId` from that set. A path mismatch returns `400 invalid_request`. |
 | `topic` | `slug`; for a quote on the title or summary also `part: "title" \| "summary"`, `quote`, `prefix`, `suffix` (all four or none) |
 | `review` | No additional fields. |
+| `pdf-page` | `path` of a PDF resource of the revision, `page` an integer from 1 through 100000. |
 
 Every span quote is non-empty; prefix and suffix may be empty. Line numbers are positive integers,
 1-based and inclusive: `end >= start`, and `lines.length === end - start + 1`. Blank lines are valid
@@ -3393,6 +3410,12 @@ doc spans retain `path` and `blockId`; HTML spans retain `path`. Line locations 
 `side`, `start`, `end`, using the same 1-based inclusive convention. Source-line locations omit `side`.
 Topic locations carry `slug`, plus `part`, `start`, `end` for a quote, with span offsets within the
 normalized title or summary text. File and review locations use the same fields as their targets.
+A PDF page location has the target's fields. Placement keeps the same path and page number.
+A missing PDF gives `file-gone` and a page past the PDF's page count gives `block-gone`.
+When the server cannot read the count, it places the comment on any valid page number.
+In that case, once the viewer loads the PDF, the app shows comments past its last page as unplaced.
+Creating a thread on a missing PDF or beyond a known page count returns `400 invalid_target`.
+Hand-offs carry the PDF target's `path` and `page`.
 A question location is `{ kind: "question", path, questionId }` on the placed revision. A thread
 follows the stable question id across edits and file renames. A revision that drops the question
 places the thread as `unplaced` with reason `block-gone`. For a `question` target this means “No longer asked”.
@@ -3936,8 +3959,12 @@ A second create for the same owner, review and question id returns
 `409 invalid_state`. After Send, adding another answer makes a draft in the same thread for
 the next Send. The agent can reply to a sent answer with the usual outcomes.
 
-`TakeRequest = { waitSeconds?, maxBytes?, accepts? }`: `accepts` lists result kinds the client can
-parse beyond Go, Approve and Pending; today only `"closed"`, default none. `waitSeconds` defaults to 0; finite values from 0 through
+In `TakeRequest = { waitSeconds?, maxBytes?, accepts? }`, `accepts` lists what the client can parse
+beyond Go, Approve and Pending. It defaults to an empty list. A client lists `"closed"` for Closed
+results and `"pdf-page"` for PDF page targets and locations. The client includes `"pdf-page"` only
+when the server advertises `pdf-page-comments`. If the hand-off contains a page comment, a take
+without `"pdf-page"` returns `426 client_outdated` and claims nothing.
+`waitSeconds` defaults to 0. Finite values from 0 through
 `MAX_TAKE_WAIT_SECONDS` (25), including fractions, are accepted. Optional `maxBytes` is an integer
 from 65536 through `handoffBytes` (16777216); out-of-range or non-integer values return
 `400 invalid_request`. It narrows both the claim's byte window and history trimming to
@@ -4333,7 +4360,7 @@ prints the note message as one escaped line on stderr.
 | `publish_conflict` | 409 | The revision or thread set changed during publish computation on three attempts; retry publishing. |
 | `too_large` | 413 | A JSON request body or uploaded content exceeds its byte limit; reject before parsing. |
 | `range_not_satisfiable` | 416 | The requested byte range selects no media bytes. |
-| `client_outdated` | 426 | The CLI version is below the minimum supported version. |
+| `client_outdated` | 426 | The CLI version is below the minimum supported version or a take lacks support for a PDF page comment in the hand-off. |
 | `rate_limited` | 429 | Pairing code entry is locked for 10 minutes after five wrong attempts. |
 
 ### Document metadata and links

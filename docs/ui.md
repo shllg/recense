@@ -451,6 +451,15 @@ Agent content (detail in `.claude/rules/content-isolation.md`, `doc-navigation.m
   and use the arrow keys (2 percentage points), Page Up or Page Down (10), Home or End.
   The line has a full-height `--touch-min` target. A tap to either side opens that shot in the lightbox.
 
+### PDF pages
+
+Click or tap a page, or focus it and press Enter or Space, to pick it. A 2 px outline
+marks the page and the comment bar shows “Page N” with Cancel and Comment. Comment opens
+the composer in the Comments sheet on the right, or at the bottom on a phone.
+Each page's top-right marker counts its open threads. Press it to open the sheet at
+that page's first thread. The sheet lists comments in page order. **Show page N** scrolls
+to the page and closes the sheet on a phone.
+
 ## 7. Keyboard and focus
 
 - Every control is reachable with Tab in visual order and has an accessible name.

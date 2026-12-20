@@ -139,6 +139,196 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
     expect(method).not.toHaveBeenCalled();
 });
 
+test("the parent controls page picks, marks and jumps independently of canvas redraws", async () => {
+  const { root, pane, post, send, intersect } = frame({ numPages: 3 });
+  const message = (data: unknown, source: Window | null = window.parent) =>
+    window.dispatchEvent(new MessageEvent("message", { source, data }));
+  const state = { type: "recense:pdf-comments", commenting: true, picked: 3, marks: [{ page: 3, count: 2 }] };
+  const jump = { type: "recense:pdf-goto", page: 3 };
+  message(jump);
+  message({ ...state, picked: 2, marks: [{ page: 2, count: 1 }] });
+  message(state);
+  send(new ArrayBuffer(16));
+  await waitFor(() => expect(root.querySelectorAll(".page")).toHaveLength(3));
+  const page = root.querySelectorAll<HTMLElement>(".page")[2];
+  if (!page) throw new Error("Missing page");
+  expect(pane.scrollTop).toBe(0);
+  expect(root.querySelectorAll("[data-picked]")).toHaveLength(1);
+  expect(page.hasAttribute("data-picked")).toBe(true);
+  expect(page.getAttribute("aria-label")).toBe("Page 3");
+  expect(page.getAttribute("role")).toBe("button");
+  expect(page.tabIndex).toBe(0);
+  const press = () => {
+    page.click();
+    for (const key of ["Enter", " "]) page.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  };
+  press();
+  const picks = () => post.mock.calls.filter(([m]) => m.type === "recense:pdf-pick");
+  expect(picks()).toEqual([
+    [{ type: "recense:pdf-pick", page: 3, keyboard: false }, "*"],
+    [{ type: "recense:pdf-pick", page: 3, keyboard: true }, "*"],
+    [{ type: "recense:pdf-pick", page: 3, keyboard: true }, "*"],
+  ]);
+  const marker = root.querySelector<HTMLButtonElement>(".mark");
+  expect(marker?.getAttribute("aria-label")).toBe("2 comments on page 3");
+  const bubble = marker?.querySelector("svg");
+  expect(bubble?.getAttribute("aria-hidden")).toBe("true");
+  expect(bubble?.getAttribute("fill")).toBe("none");
+  expect(bubble?.getAttribute("stroke")).toBe("currentColor");
+  expect(bubble?.querySelector("path")?.namespaceURI).toBe("http://www.w3.org/2000/svg");
+  expect(bubble?.nextSibling?.textContent).toBe("2");
+  marker?.click();
+  expect(post).toHaveBeenCalledWith({ type: "recense:pdf-mark", page: 3 }, "*");
+  intersect([{ target: page, isIntersecting: true }]);
+  await waitFor(() => expect(page.querySelector('[role="link"]')).toBeTruthy());
+  const link = page.querySelector<HTMLElement>('[role="link"]');
+  link?.click();
+  link?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(picks()).toHaveLength(3);
+  intersect([{ target: page, isIntersecting: false }]);
+  expect(root.querySelector(".mark")).toBe(marker);
+  intersect([{ target: page, isIntersecting: true }]);
+  expect(root.querySelector(".mark")).toBe(marker);
+  message(jump, null);
+  message({ ...jump, extra: true });
+  expect(pane.scrollTop).toBe(0);
+  message(jump);
+  expect(pane.scrollTop).toBe(2 * 1008 * 0.125);
+  const touches = [0, 60].map((clientX, identifier) => new Touch({ target: pane, identifier, clientX }));
+  pane.dispatchEvent(new TouchEvent("touchstart", { touches, cancelable: true }));
+  pane.dispatchEvent(new Event("touchend"));
+  page.click();
+  expect(picks()).toHaveLength(3);
+  expect(root.querySelector(".mark")).toBe(marker);
+  const disabled = {
+    ...state,
+    commenting: false,
+    picked: null,
+    marks: [
+      { page: 1, count: 1 },
+      { page: 4, count: 2 },
+    ],
+  };
+  message(disabled, null);
+  message({ ...disabled, extra: true });
+  expect(root.querySelector(".mark")).toBe(marker);
+  message(disabled);
+  expect(root.querySelectorAll(".mark")).toHaveLength(1);
+  expect(root.querySelector(".mark")?.getAttribute("aria-label")).toBe("1 comment on page 1");
+  expect(root.querySelector("[data-picked]")).toBeNull();
+  expect(page.hasAttribute("role")).toBe(false);
+  expect(page.hasAttribute("tabindex")).toBe(false);
+  expect(page.getAttribute("aria-label")).toBe("Page 3");
+  pane.dispatchEvent(new Event("pointerdown"));
+  press();
+  expect(picks()).toHaveLength(3);
+});
+
+test("updating a page marker keeps its button focused until the last comment goes away", async () => {
+  const { pane, send } = frame();
+  document.body.append(pane);
+  onTestFinished(() => pane.remove());
+  const comments = (count: number) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window.parent,
+        data: {
+          type: "recense:pdf-comments",
+          commenting: true,
+          picked: null,
+          marks: count ? [{ page: 1, count }] : [],
+        },
+      }),
+    );
+  comments(1);
+  send(new ArrayBuffer(16));
+  const marker = await waitFor(() => {
+    const button = pane.querySelector<HTMLButtonElement>(".mark");
+    if (!button) throw new Error("Missing marker");
+    return button;
+  });
+  marker.focus();
+  expect(document.activeElement).toBe(marker);
+  comments(2);
+  expect(pane.querySelector(".mark")).toBe(marker);
+  expect(marker.isConnected).toBe(true);
+  expect(document.activeElement).toBe(marker);
+  expect(marker.textContent).toBe("2");
+  expect(marker.getAttribute("aria-label")).toBe("2 comments on page 1");
+  comments(0);
+  expect(marker.isConnected).toBe(false);
+  expect(pane.querySelector(".mark")).toBeNull();
+});
+
+test("a jump after the load report waits for its page to join the stack", async () => {
+  const { root, send, pane, post } = frame({ numPages: 20, paneHeight: 200 });
+  post.mockImplementation((message) => {
+    if (message.type !== "recense:pdf-loaded") return;
+    expect(root.querySelectorAll(".page")).toHaveLength(1);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window.parent,
+        data: { type: "recense:pdf-goto", page: 19 },
+      }),
+    );
+  });
+  send(new ArrayBuffer(16));
+  await waitFor(() => expect(pane.scrollTop).toBe(18 * 1008 * 0.125));
+  const bounds = root.querySelector<HTMLElement>("#bounds");
+  expect(bounds?.style.height).toBe(`${(19 * 1008 + 1000) * 0.125}px`);
+  expect(bounds?.style.minHeight).toBe("");
+});
+
+test.each(["no input", "scroll", "new jump"])("a clamped page jump after the next batch with %s", async (input) => {
+  const { root, send, pane, pdf, page } = frame({
+    numPages: 50,
+    paneWidth: 390,
+    paneHeight: 600,
+    pageWidth: 780,
+    pageHeight: 400,
+  });
+  const bounds = root.querySelector<HTMLElement>("#bounds");
+  if (!bounds) throw new Error("Missing bounds");
+  let top = 0;
+  Object.defineProperties(pane, {
+    scrollHeight: { get: () => Number.parseFloat(bounds.style.height) },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, pane.scrollHeight - pane.clientHeight));
+      },
+    },
+  });
+  const next = Promise.withResolvers<typeof page>();
+  let afterNextBatch: number | undefined;
+  pdf.getPage.mockImplementation(async () => {
+    const number = pdf.getPage.mock.calls.length;
+    if (number === 33) return next.promise;
+    if (number === 49) afterNextBatch = pane.scrollTop;
+    return page;
+  });
+  send(new ArrayBuffer(16));
+  await waitFor(() => expect(pdf.getPage).toHaveBeenCalledTimes(33));
+  const jump = (page: number) =>
+    window.dispatchEvent(
+      new MessageEvent("message", { source: window.parent, data: { type: "recense:pdf-goto", page } }),
+    );
+  const target = 31 * 408 * 0.5;
+  jump(32);
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+  expect(pane.scrollTop).toBeLessThan(target);
+  pane.dispatchEvent(new Event("scroll"));
+  if (input === "scroll") {
+    pane.scrollTop = 100;
+    pane.dispatchEvent(new Event("scroll"));
+  } else if (input === "new jump") jump(1);
+  next.resolve(page);
+  await waitFor(() => expect(root.querySelectorAll(".page")).toHaveLength(50));
+  const expected = input === "scroll" ? 100 : input === "new jump" ? 0 : target;
+  expect(afterNextBatch).toBe(expected);
+  expect(pane.scrollTop).toBe(expected);
+});
+
 test("manual zoom can return to a 12.5% Fit with every zoom control", async () => {
   const { root, pane, send } = frame();
   send(new ArrayBuffer(16));

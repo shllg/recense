@@ -5,11 +5,11 @@ import { Capabilities, LIMITS, ReplyCreated } from "@recense/contract";
 import { isStateModeError, StateFolderWriteError, stateAccessError } from "../state/files.ts";
 import { readTokenFile } from "../state/token-file.ts";
 import { clientHeaders } from "./client-headers.ts";
-import { CliError, hubFailure, hubFailureReason } from "./http.ts";
+import { CliConnectionError, CliError, hubFailure, hubFailureReason } from "./http.ts";
 import { readRegular } from "./publish/read.ts";
-import { discoverCapabilities } from "./server-client.ts";
+import { connectionDenied, discoverCapabilities } from "./server-client.ts";
 
-export type HttpTarget = { url: string; token: string; via: "local" | "hub" };
+export type HttpTarget = { url: string; token: string; via: "local" | "hub"; features?: readonly string[] };
 export type Target = HttpTarget | { via: "direct" };
 
 export function attachmentUrl(input: unknown): string {
@@ -145,6 +145,8 @@ export async function hubCapabilities(
 ): Promise<Capabilities> {
   callerSignal?.throwIfAborted();
   const failure = (reason: string) => hubFailureReason(url, reason, stateDir);
+  const connectionFailure = (problem: CliError, cause?: unknown) =>
+    connectionDenied(cause) ? problem : new CliConnectionError(problem.message, stateDir);
   const timeout = AbortSignal.timeout(5000);
   const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
   let response: Response;
@@ -156,9 +158,13 @@ export async function hubCapabilities(
     });
   } catch (error) {
     callerSignal?.throwIfAborted();
-    throw hubFailure(url, error, signal, stateDir);
+    throw connectionFailure(hubFailure(url, error, signal, stateDir), error);
   }
-  if (!response.ok) throw failure("not a recense hub");
+  if (!response.ok) {
+    const problem = failure("not a recense hub");
+    throw [502, 503, 504].includes(response.status) ? connectionFailure(problem) : problem;
+  }
+  const invalid = () => failure(signal.aborted ? "timed out" : "not a recense hub");
   try {
     const reader = response.body?.getReader();
     if (!reader) throw new Error("invalid");
@@ -166,7 +172,9 @@ export async function hubCapabilities(
     let bytes = 0;
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await reader.read().catch((error) => {
+          throw connectionFailure(invalid(), error);
+        });
         if (done) break;
         bytes += value.byteLength;
         if (bytes > LIMITS.publicJsonBytes) {
@@ -179,9 +187,10 @@ export async function hubCapabilities(
       reader.releaseLock();
     }
     return Capabilities.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-  } catch {
+  } catch (error) {
     callerSignal?.throwIfAborted();
-    throw failure(signal.aborted ? "timed out" : "not a recense hub");
+    if (error instanceof CliConnectionError) throw error;
+    throw invalid();
   }
 }
 

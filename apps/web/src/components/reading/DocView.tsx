@@ -33,7 +33,7 @@ import { DocContents, useCurrentHeading } from "./DocContents.tsx";
 import { GlossaryTerms } from "./GlossaryTerms.tsx";
 import { HtmlDocFrame, type HtmlNavigation } from "./HtmlDocFrame.tsx";
 import { IssueCards } from "./IssueCards.tsx";
-import { PdfFrame } from "./PdfFrame.tsx";
+import { PdfDoc } from "./PdfDoc.tsx";
 import { ReadingMenu } from "./ReadingMenu.tsx";
 import { SourceView } from "./SourceView.tsx";
 
@@ -345,11 +345,9 @@ export function DocView({
                                 <small dir="auto">{docFilename(doc, docs)}</small>
                                 {doc.kind === "source" && <small>Source</small>}
                               </span>
-                              {doc.kind !== "pdf" && (
-                                <span>
-                                  {count} open {count === 1 ? "comment" : "comments"}
-                                </span>
-                              )}
+                              <span>
+                                {count} open {count === 1 ? "comment" : "comments"}
+                              </span>
                             </button>
                           </li>
                         );
@@ -359,7 +357,7 @@ export function DocView({
               )}
             </ReadingMenu>
           )}
-          {openDoc.kind === "html" && (
+          {(openDoc.kind === "html" || openDoc.kind === "pdf") && (
             <Button
               ref={commentsButton}
               variant="ghost"
@@ -411,7 +409,16 @@ export function DocView({
       </div>
       <div ref={body} className="em-doc-body" data-reading-doc={openDoc.path}>
         {openDoc.kind === "pdf" ? (
-          <PdfFrame key={openDoc.path} url={openDoc.url} title={docTitle(openDoc)} />
+          <PdfDoc
+            key={openDoc.path}
+            {...props}
+            doc={openDoc}
+            navigation={navigation}
+            composerOpen={composingPath === openDoc.path}
+            commentsOpen={commentsOpen}
+            onCommentsOpenChange={setCommentsOpen}
+            returnFocus={() => commentsButton.current}
+          />
         ) : openDoc.kind === "source" ? (
           <SourceView key={docKey(openDoc)} {...props} doc={openDoc} />
         ) : openDoc.kind === "html" ? (

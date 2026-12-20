@@ -9,6 +9,7 @@ import {
   importRowCount,
   LIMITS,
   NEWS_TARGETS_FEATURE,
+  PDF_PAGE_FEATURE,
   RESOURCES_FEATURE,
   REVIEW_BIN_FEATURE,
 } from "@recense/contract";
@@ -130,6 +131,33 @@ test.each([1, 2])("attach leaves %i PDF reviews local until the hub supports com
       ),
     ).toBe(true);
   }
+});
+
+test("attach holds a PDF page comment before uploading until the hub supports it", async () => {
+  const f = await fixture();
+  await writeFile(join(f.source, "spec.pdf"), classicPdf());
+  await writeFile(join(f.source, "plan.md"), "[Spec](spec.pdf)");
+  const { reviewId, revision } = (await f.publish()).result;
+  const { request } = await f.reviewer();
+  const target = { kind: "pdf-page", path: "spec.pdf", page: 3 };
+  const response = await request(`/reviews/${reviewId}/threads`, { revision, target, body: "Explain the table" });
+  expect(response.status).toBe(201);
+  const features = ["attach", RESOURCES_FEATURE];
+  f.handler.mockResolvedValueOnce(Response.json({ api: 1, version: "0.1.0", features }));
+  const older = await f.command();
+  expect(older.code, older.text).toBe(0);
+  expect(older.stderr).toContain("recense: 1 review with PDF page comments left out. Update the hub and retry.\n");
+  expect(f.calls.some(({ url }) => url.includes("/blobs/") || url.endsWith("/import"))).toBe(false);
+  expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "pending" });
+
+  f.handler.mockResolvedValueOnce(
+    Response.json({ api: 1, version: "0.1.0", features: [...features, PDF_PAGE_FEATURE] }),
+  );
+  const current = await f.command();
+  expect(current.code, current.text).toBe(0);
+  expect(f.calls.some(({ url, init }) => url.includes("/blobs/") && init.method === "PUT")).toBe(true);
+  const imported = f.calls.find(({ url }) => url.endsWith("/import"));
+  expect(JSON.parse(String(imported?.init.body)).threads).toMatchObject([{ target }]);
 });
 
 test.each(["doc", "thread", "section"])(

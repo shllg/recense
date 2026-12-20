@@ -20,6 +20,7 @@ import * as executors from "../server/publish/executor.ts";
 import { startServer } from "../server/serve.ts";
 import { advanceWhilePaused, trackPauses, untilReal } from "../test/advance-until-settled.ts";
 import { workInThread } from "../test/in-thread-worker.ts";
+import { classicPdf } from "../test/pdf.ts";
 import { itemTags } from "./commands/tags.ts";
 import { deliverFeedback, takeFeedback } from "./commands/wait.ts";
 import { itemTagsDirect } from "./direct/index.ts";
@@ -251,6 +252,24 @@ test("a tag change cancelled during direct state setup leaves the item untouched
     reason,
   );
   expect(await itemTagsDirect(f.stateDir, reviewId, null)).toEqual({ tags: [] });
+});
+
+test("direct feedback takes a PDF page target and its placement", async () => {
+  const f = await directFixture();
+  await writeFile(join(f.source, "plan.md"), "[Spec](spec.pdf)");
+  await writeFile(join(f.source, "spec.pdf"), classicPdf());
+  const { reviewId } = (await f.publish()).result;
+  const server = await f.reviewer();
+  const target = { kind: "pdf-page", path: "spec.pdf", page: 3 };
+  const body = { revision: 1, target, body: "Explain this chart." };
+  expect((await server.request(`/reviews/${reviewId}/threads`, body)).status).toBe(201);
+  expect((await server.request(`/reviews/${reviewId}/sends`, { revision: 1, kind: "go" })).status).toBe(201);
+  const out = f.output();
+  expect(await run(["feedback", reviewId], out.io)).toBe(0);
+  expect(WaitResult.parse(JSON.parse(out.stdout.join("")))).toMatchObject({
+    kind: "go",
+    comments: [{ target, placement: { status: "placed", location: target } }],
+  });
 });
 
 test("direct feedback and reply share API output, and confirm only after stdout flushes", async () => {

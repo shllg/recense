@@ -7,7 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
-import { MODE_LABELS } from "@recense/contract";
+import { MODE_LABELS, PDF_PAGE_FEATURE, RESOURCES_FEATURE } from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import * as pauses from "../cli/pause.ts";
 import { commandFixture, provenTestServer } from "../cli/test-support.ts";
@@ -19,9 +19,9 @@ import { createMcpServer } from "./server.ts";
 
 vi.mock("../cli/pause.ts", async (original) => ({ ...(await original<typeof import("../cli/pause.ts")>()) }));
 
-async function connected(withServer = true) {
-  const f = await commandFixture();
-  if (!withServer) {
+async function connected(features: string[] | false = []) {
+  const f = await commandFixture(features || []);
+  if (!features) {
     await rm(join(f.dir, "server.json"));
     await rm(join(f.dir, "agent.token"));
   }
@@ -83,6 +83,24 @@ test("MCP lists six schema-bearing tools without resolving a target, then discov
   expect(result.structuredContent).toEqual({ kind: "pending", reviewId, waitedSeconds: 0 });
   expect(result.content).toEqual([{ type: "text", text: JSON.stringify(result.structuredContent) }]);
   expect(f.fetcher).toHaveBeenCalled();
+});
+
+test.each([
+  { features: [RESOURCES_FEATURE], accepts: ["closed"] },
+  { features: [RESOURCES_FEATURE, PDF_PAGE_FEATURE], accepts: ["closed", "pdf-page"] },
+])("MCP takes negotiate PDF page comments with $features", async ({ features, accepts }) => {
+  const f = await connected(features);
+  const takes: string[][] = [];
+  f.setResponse(async (url, init) => {
+    if (String(url).endsWith("/confirm")) return new Response(null, { status: 204 });
+    takes.push(JSON.parse(String(init?.body)).accepts);
+    return Response.json(approve);
+  });
+  for (const name of ["wait_for_review", "get_feedback"]) {
+    const result = await f.client.callTool({ name, arguments: { reviewId } });
+    expect(result.structuredContent).toEqual(approve);
+  }
+  expect(takes).toEqual([accepts, accepts]);
 });
 
 test("the default MCP wait returns pending after 50 seconds without a Send", async () => {

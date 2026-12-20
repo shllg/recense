@@ -82,6 +82,7 @@ interface CopyGateOptions {
   hubHasBin: boolean;
   hubHasAgentTags: boolean;
   hubHasResources: boolean;
+  hubHasPdfPage: boolean;
   hubHasQuestions?: boolean;
   hubHasFlaggedTextSide: boolean;
 }
@@ -96,6 +97,7 @@ async function copyGate(
     hubHasBin,
     hubHasAgentTags,
     hubHasResources,
+    hubHasPdfPage,
     hubHasQuestions,
     hubHasFlaggedTextSide,
   }: CopyGateOptions,
@@ -118,6 +120,21 @@ async function copyGate(
   if (!hubHasQuestions && sets.length) return { kind: "unsupportedQuestions" as const };
   if (!hubHasResources && fileRows.some((file) => file.role === "asset" && isPdfPath(file.path)))
     return { kind: "unsupportedResources" as const };
+  if (!hubHasPdfPage) {
+    const pageThread = await q
+      .select({ id: threads.id })
+      .from(threads)
+      .where(
+        and(
+          eq(threads.ownerId, ownerId),
+          eq(threads.reviewId, reviewId),
+          sql`json_extract(${threads.target}, '$.kind') = 'pdf-page'`,
+        ),
+      )
+      .limit(1)
+      .get();
+    if (pageThread) return { kind: "unsupportedPdfPage" as const };
+  }
   if (
     !hubHasFlaggedTextSide &&
     fileRows.some(
@@ -218,6 +235,7 @@ export async function snapshot(
   hubHasFlaggedTextSide = false,
   hubHasQuestions = false,
   hubHasHistoricalChoices = false,
+  hubHasPdfPage = false,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   const gate = await copyGate(
@@ -230,6 +248,7 @@ export async function snapshot(
       hubHasBin,
       hubHasAgentTags,
       hubHasResources,
+      hubHasPdfPage,
       hubHasFlaggedTextSide,
       hubHasQuestions,
     },

@@ -57,6 +57,7 @@ export function resolveOpenDoc(
     (doc) =>
       (doc.kind !== "source" && intent.elementId === `doc-${doc.path}`) ||
       (doc.kind === "html" && intent.elementId === `html-doc-${doc.path}`) ||
+      (doc.kind === "pdf" && placement?.kind === "pdf-page" && placement.path === doc.path) ||
       (doc.kind === "markdown" && doc.blocks.some((block) => intent.elementId === `block-${block.id}`)) ||
       ((placement?.kind === "doc-span" || placement?.kind === "html-span" || placement?.kind === "source-lines") &&
         placement.path === doc.path &&

@@ -1,11 +1,12 @@
 import { OTHER_TOPIC, type PlacementLocation, type RevisionView, type ThreadView } from "@recense/contract";
 import type { ReviewSearch } from "../router.tsx";
 import { diffGroups } from "./diff-groups.ts";
+import type { ReadingDoc } from "./doc-view.ts";
 import { resolveFile } from "./resolve-file.ts";
 import { rankedTopics, topicLabel } from "./topics.ts";
 import { topicSlugFromBlockId, writeupSectionName } from "./writeup-sections.ts";
 
-type Input = Pick<RevisionView, "threads" | "topics" | "writeup" | "docs" | "files">;
+type Input = Pick<RevisionView, "threads" | "topics" | "writeup" | "files"> & { docs: ReadingDoc[] };
 export interface ThreadPlace {
   key: string;
   label: string;
@@ -44,10 +45,15 @@ export function threadPlaceDestination(
   let hash = `thread-${thread.id}`;
   if (location.kind === "writeup-span" || (location.kind === "topic" && writtenTopics?.has(location.slug)))
     next.tab = "writeup";
-  else if (location.kind === "doc-span" || location.kind === "html-span" || location.kind === "source-lines") {
+  else if (
+    location.kind === "doc-span" ||
+    location.kind === "html-span" ||
+    location.kind === "source-lines" ||
+    location.kind === "pdf-page"
+  ) {
     next.tab = "docs";
     next.doc = location.path;
-    if (location.kind === "html-span") next.thread = thread.id;
+    if (location.kind === "html-span" || location.kind === "pdf-page") next.thread = thread.id;
     if (location.kind === "source-lines") next.view = "source";
   } else {
     if (!hasDiff) return;
@@ -88,6 +94,7 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
       }
       case "doc-span":
       case "html-span":
+      case "pdf-page":
       case "source-lines":
         return `doc:${location.path}`;
       case "file":
@@ -105,6 +112,8 @@ export function threadPlaces({ threads, topics, writeup, docs, files }: Input): 
         return [0, docBlocks.get(location.path)?.get(location.blockId) ?? Number.MAX_SAFE_INTEGER, location.start];
       case "html-span":
         return [0, 0, location.start];
+      case "pdf-page":
+        return [0, 0, location.page];
       case "source-lines":
         return [1, location.start];
       case "file":

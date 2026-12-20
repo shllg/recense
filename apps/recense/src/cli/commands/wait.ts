@@ -1,8 +1,17 @@
-import { answerLine, MAX_TAKE_WAIT_SECONDS, WaitResult } from "@recense/contract";
+import { answerLine, MAX_TAKE_WAIT_SECONDS, PDF_PAGE_FEATURE, TakeAccept, WaitResult } from "@recense/contract";
 import type { Io } from "../../main.ts";
 import { stateFolderWritable } from "../../state/files.ts";
 import { confirmDirect, takeDirect } from "../direct/index.ts";
-import { apiRequest, CliError, CliSignalExit, CliUsageError, isServerLost, jsonLine, printJson } from "../http.ts";
+import {
+  apiRequest,
+  CliConnectionError,
+  CliError,
+  CliSignalExit,
+  CliUsageError,
+  isServerLost,
+  jsonLine,
+  printJson,
+} from "../http.ts";
 import { binnedError, deletedError, movedError } from "../moved.ts";
 import { pause } from "../pause.ts";
 import {
@@ -13,7 +22,7 @@ import {
   verifySavedFeedback,
 } from "../save-feedback.ts";
 import { discoverCapabilities } from "../server-client.ts";
-import { type HttpTarget, readAttachmentPair, resolveTarget, type Target } from "../target.ts";
+import { type HttpTarget, hubCapabilities, readAttachmentPair, resolveTarget, type Target } from "../target.ts";
 
 export const RETRY_FIRST_MS = 500;
 export const RETRY_CAP_MS = 10_000;
@@ -33,7 +42,7 @@ function parseFeedback(value: unknown, reviewId: string): WaitResult {
 
 function serverLost(error: unknown, target: HttpTarget, stateDir: string): boolean {
   return (
-    isServerLost(error) &&
+    (isServerLost(error) || error instanceof CliConnectionError) &&
     (target.via === "local" || new URL(target.url).protocol === "https:") &&
     stateFolderWritable(stateDir)
   );
@@ -85,12 +94,16 @@ export async function takeFeedback(
       if (!pair || pair.attachment.hubUrl !== current.url || pair.token !== current.token) throw lastLost;
     };
     const takeRound = async (waitSeconds: number) => {
+      if (current.via === "hub" && lastLost !== undefined) {
+        const { features } = await hubCapabilities(current.url, options.signal, stateDir);
+        current = { ...current, features };
+        waitSeconds = Math.min(waitSeconds, Math.max(0, (deadline - performance.now()) / 1000));
+      }
       const answer = await apiRequest(stateDir, current, `/reviews/${reviewId}/take`, {
         method: "POST",
         body: {
           waitSeconds,
-          // This CLI parses the closed result, so a retired or snoozed review may answer with it.
-          accepts: ["closed"],
+          accepts: current.features?.includes(PDF_PAGE_FEATURE) ? TakeAccept.options : ["closed"],
           ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
         },
         timeoutMs: Math.ceil((waitSeconds + 10) * 1000),
@@ -103,7 +116,7 @@ export async function takeFeedback(
       options.signal?.throwIfAborted();
       if (current.via === "local" && lostSince !== undefined) {
         const found = await discoverCapabilities(stateDir, 5000, undefined, "fail");
-        if (found) current = { ...current, url: found.url };
+        if (found) current = { ...current, url: found.url, features: found.capabilities.features };
         else if (performance.now() - lostSince >= LOCAL_GRACE_MS) {
           const remainingSeconds = (deadline - performance.now()) / 1000;
           if (remainingSeconds <= 0) break;

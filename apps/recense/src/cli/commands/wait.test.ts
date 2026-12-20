@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { LEASE_SECONDS, type WaitResult } from "@recense/contract";
+import { LEASE_SECONDS, PDF_PAGE_FEATURE, type WaitResult } from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
 import { createToken } from "../../server/auth/tokens.ts";
@@ -63,7 +63,7 @@ test("a final round under 50 ms waits to the deadline without another take", asy
 });
 
 test("wait prints one unchanged JSON line and confirms only after stdout has flushed", async () => {
-  const f = await commandFixture();
+  const f = await commandFixture([PDF_PAGE_FEATURE]);
   const events: string[] = [];
   let flush!: () => void;
   const writing = Promise.withResolvers<void>();
@@ -77,7 +77,7 @@ test("wait prints one unchanged JSON line and confirms only after stdout has flu
   };
   f.setResponse(async (url, init) => {
     if (String(url).endsWith("/take")) {
-      expect(JSON.parse(String(init?.body))).toEqual({ waitSeconds: 25, accepts: ["closed"] });
+      expect(JSON.parse(String(init?.body))).toEqual({ waitSeconds: 25, accepts: ["closed", "pdf-page"] });
       return Response.json(approve);
     }
     events.push("confirm");
@@ -98,15 +98,15 @@ test("wait uses remaining seconds, a round plus ten-second HTTP deadline, and wh
   let now = 0;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   const timeout = vi.spyOn(AbortSignal, "timeout");
-  const rounds: number[] = [];
+  const rounds: unknown[] = [];
   f.setResponse(async (_url, init) => {
-    const { waitSeconds } = JSON.parse(String(init?.body));
-    rounds.push(waitSeconds);
-    now += waitSeconds * 1000;
-    return Response.json({ kind: "pending", reviewId, waitedSeconds: waitSeconds });
+    const body = JSON.parse(String(init?.body));
+    rounds.push(body);
+    now += body.waitSeconds * 1000;
+    return Response.json({ kind: "pending", reviewId, waitedSeconds: body.waitSeconds });
   });
   expect(await run(["wait", reviewId, "--timeout", "54"], f.io)).toBe(0);
-  expect(rounds).toEqual([25, 25, 4]);
+  expect(rounds).toEqual([25, 25, 4].map((waitSeconds) => ({ waitSeconds, accepts: ["closed"] })));
   expect(timeout.mock.calls.map(([ms]) => ms).filter((ms) => ms > 5000)).toEqual([35000, 35000, 14000]);
   expect(f.stdout).toEqual([`${JSON.stringify({ kind: "pending", reviewId, waitedSeconds: 54 })}\n`]);
 });

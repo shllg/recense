@@ -11,6 +11,7 @@ import {
   ReplyRequest,
   type ReviewLink,
   SCOPES_BY_KIND,
+  TakeAccept,
   type WaitResult,
 } from "@recense/contract";
 import type { Queries } from "../../db/client.ts";
@@ -180,7 +181,15 @@ export function takeDirect(
           await renewWait(principal.ownerId, db, waiterId, Date.now());
           renewAt = performance.now() + 10000;
         }
-        const result = await takeDelivery(db, principal, reviewId, Date.now(), undefined, options.maxBytes, ["closed"]);
+        const result = await takeDelivery(
+          db,
+          principal,
+          reviewId,
+          Date.now(),
+          undefined,
+          options.maxBytes,
+          TakeAccept.options,
+        );
         options.signal?.throwIfAborted();
         if (result) return result;
         if (performance.now() >= deadline) break;

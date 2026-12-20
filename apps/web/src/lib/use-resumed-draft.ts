@@ -76,13 +76,13 @@ export function resumeDraft(
   if (thread) {
     if (thread.target.kind === "question") claimDraft(draft.key, "comments");
     const location = thread.placement.status === "placed" ? thread.placement.location : undefined;
+    const doc = location?.kind === "doc-span" || location?.kind === "html-span" || location?.kind === "pdf-page";
     setResumed(null);
     navigateReading({
       ...search,
       tab: "comments",
-      doc: location?.kind === "doc-span" || location?.kind === "html-span" ? location.path : search.doc,
-      view:
-        location?.kind === "doc-span" || location?.kind === "html-span" ? docView(undefined, search.view) : search.view,
+      doc: doc ? location.path : search.doc,
+      view: doc ? docView(undefined, search.view) : search.view,
       thread: draft.threadId,
     });
     return;
@@ -101,7 +101,7 @@ export function resumeDraft(
     navigateReading({ ...search, tab: "docs", doc: target.path, view: "source", thread: undefined }, "");
     return;
   }
-  if (target.kind === "html-span") {
+  if (target.kind === "html-span" || target.kind === "pdf-page") {
     setResumed({ ...draft, tab: "docs" });
     navigateReading(
       {
@@ -111,7 +111,7 @@ export function resumeDraft(
         view: docView(undefined, search.view),
         thread: undefined,
       },
-      `html-doc-${target.path}`,
+      `${target.kind === "pdf-page" ? "doc" : "html-doc"}-${target.path}`,
     );
     return;
   }
