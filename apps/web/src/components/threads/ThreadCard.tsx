@@ -413,7 +413,9 @@ function Comment({
         <Icon icon={contributor ? MessageCircle : agent ? Bot : User} size={13} />
       </span>
       <header className="em-comment__head">
-        <span className="em-comment__name wrap-anywhere">{name}</span>
+        <span className="em-comment__name min-w-0 max-w-full truncate" title={contributor ? name : undefined}>
+          {name}
+        </span>
         {agent && comment.outcome && <OutcomeBadge outcome={comment.outcome} />}
         {editable && (
           <span className="ml-auto flex gap-0.5">
