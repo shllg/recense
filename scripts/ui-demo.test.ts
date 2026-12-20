@@ -231,7 +231,7 @@ test("the shots demo publishes the same three viewports in a doc and writeup, pl
   assert.deepEqual(shots(paragraphs[2]), [["Before", desktop], ["After", [1280, 960]]]);
 });
 
-test("the PDF review carries a field guide and links to the two single-page samples", (t) => {
+test("the PDF review links to the samples and embeds PDFs in Markdown and HTML", (t) => {
   const folder = mkdtempSync(join(tmpdir(), "recense-pdf-review-test-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const manifest = JSON.parse(readFileSync(writePdfReview(folder), "utf8"));
@@ -239,13 +239,22 @@ test("the PDF review carries a field guide and links to the two single-page samp
   assert.deepEqual(manifest.resources, [{ path: "specs/field-guide.pdf" }]);
   assert.match(manifest.writeup.overview, /\]\(specs\/field-guide\.pdf\)/);
   assert.deepEqual(manifest.files, [{ path: "viewer-notes.md", role: "doc" }, { path: "survey.html", role: "doc" }]);
-  assert.match(readFileSync(join(folder, "viewer-notes.md"), "utf8"), /\]\(specs\/hostile\.pdf\)/);
-  assert.match(readFileSync(join(folder, "survey.html"), "utf8"), /href="specs\/survey-card\.pdf"/);
+  const notes = readFileSync(join(folder, "viewer-notes.md"), "utf8");
+  assert.match(notes, /\]\(specs\/hostile\.pdf\)/);
+  const paragraphs = notes.trim().split("\n\n");
+  assert(paragraphs.includes("![Synthetic field guide](specs/field-guide.pdf)"));
+  assert(paragraphs.includes("![Damaged scan](specs/damaged-scan.pdf)"));
+  const survey = readFileSync(join(folder, "survey.html"), "utf8");
+  assert.match(survey, /href="specs\/survey-card\.pdf"/);
+  assert(survey.includes('<embed src="specs/survey-card.pdf" type="application/pdf" width="600" height="400">'));
   const guide = readFileSync(join(folder, "specs", "field-guide.pdf"));
   assert(guide.length >= 9_000_000 && guide.length <= 11_000_000);
   assert.deepEqual(pdfInfo(guide), { title: "Synthetic field guide", pages: 20 });
   assert.deepEqual(pdfInfo(readFileSync(join(folder, "specs", "hostile.pdf"))), { title: "Hostile sample", pages: 1 });
   assert.deepEqual(pdfInfo(readFileSync(join(folder, "specs", "survey-card.pdf"))), { title: null, pages: 1 });
+  const damaged = readFileSync(join(folder, "specs", "damaged-scan.pdf"));
+  assert.match(damaged.toString("ascii"), /^%PDF-1\.7\n/);
+  assert.deepEqual(pdfInfo(damaged), { title: null, pages: null });
 });
 
 test("the process start tick count follows the complete command name", () => {

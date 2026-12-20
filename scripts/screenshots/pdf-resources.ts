@@ -42,16 +42,28 @@ export function writePdfReview(folder: string) {
   mkdirSync(specs, { mode: 0o700 });
   writeFileSync(join(specs, "field-guide.pdf"), fieldGuidePdf());
   writeFileSync(join(specs, "hostile.pdf"), hostilePdf());
+  writeFileSync(join(specs, "damaged-scan.pdf"), "%PDF-1.7\nField notes\nRidge transect 4\nScan interrupted.\n");
   const card = new FixturePdf();
   card.page([
     pdfText("Survey card", 724, 36),
     pdfText("Record the summit position for each transect.", 664, 22),
   ].join("\n"));
   writeFileSync(join(specs, "survey-card.pdf"), card.finish());
-  writeFileSync(join(folder, "viewer-notes.md"),
-    "# Viewer checks\n\nThe [hostile sample](specs/hostile.pdf) contains two labelled links.\n");
-  writeFileSync(join(folder, "survey.html"),
-    '<!doctype html><title>Survey notes</title><h1>Survey notes</h1><p>Use the <a href="specs/survey-card.pdf">survey card</a> to record a transect.</p>');
+  writeFileSync(join(folder, "viewer-notes.md"), [
+    "# Viewer checks",
+    "The [hostile sample](specs/hostile.pdf) contains two labelled links.",
+    "The field guide shows the ridge along twenty transects.",
+    "![Synthetic field guide](specs/field-guide.pdf)",
+    "The first summit lies 100 metres from the western edge. Each new transect places it 40 metres farther east.",
+    "The scan of the fourth transect was interrupted.",
+    "![Damaged scan](specs/damaged-scan.pdf)\n",
+  ].join("\n\n"));
+  writeFileSync(join(folder, "survey.html"), [
+    "<!doctype html><title>Survey notes</title><h1>Survey notes</h1>",
+    '<p>Use the <a href="specs/survey-card.pdf">survey card</a> to record a transect.</p>',
+    '<embed src="specs/survey-card.pdf" type="application/pdf" width="600" height="400">',
+    "<p>Measure from the western edge to the summit. Write the distance in metres beside the transect number.</p>",
+  ].join("\n"));
   const manifest = {
     version: 1, title: "PDF resources", topics: [],
     files: [{ path: "viewer-notes.md", role: "doc" }, { path: "survey.html", role: "doc" }],
