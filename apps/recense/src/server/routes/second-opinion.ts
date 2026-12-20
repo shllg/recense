@@ -1,12 +1,13 @@
 import { ContributionRequest, IssueGrantRequest } from "@recense/contract";
 import type { Hono } from "hono";
-import { contribute } from "../../db/repo/contributions.ts";
+import { contribute, grantBatchCounter } from "../../db/repo/contributions.ts";
 import { issueGrant, listGrants, revokeGrants } from "../../db/repo/grants.ts";
 import type { AppDeps } from "../app.ts";
 import type { AppEnv } from "../auth/principal.ts";
 import { parseBody } from "../http/body.ts";
 
 export function secondOpinionRoutes(app: Hono<AppEnv>, deps: AppDeps) {
+  const countBatch = grantBatchCounter();
   app.post("/api/v1/reviews/:id/grants", async (c) => {
     const { ownerId, tokenId } = c.get("principal");
     const request = parseBody(c, IssueGrantRequest);
@@ -28,7 +29,13 @@ export function secondOpinionRoutes(app: Hono<AppEnv>, deps: AppDeps) {
       reviewId,
       principal,
       parseBody(c, ContributionRequest),
-      { blobs: deps.blobs, executor: deps.publishExecutor, signal: c.req.raw.signal },
+      {
+        blobs: deps.blobs,
+        executor: deps.publishExecutor,
+        signal: c.req.raw.signal,
+        contributionMs: deps.contributionMs,
+        countBatch,
+      },
       deps.now,
     );
     for (const { threadId, commentId } of result.posted)

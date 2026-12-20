@@ -15,8 +15,8 @@ import { readStdin } from "../stdin.ts";
 import { resolveTarget } from "../target.ts";
 
 const USAGE = "Usage: recense opinion <link> --code <code> [--post <file | ->]";
-// Wait for the batch and publish slots, then budget three attempts at placing every comment and the summary.
-const CONTRIBUTION_TIMEOUT_MS = 2 * 30000 + 15000 + 3 * (LIMITS.contributionComments + 1) * 30000;
+// Leave time for the server's reply within fetch's 300 s response header timeout.
+const CONTRIBUTION_TIMEOUT_MS = LIMITS.contributionMs + 15_000;
 
 function guide(link: string) {
   const quoted = quoteShellArgument(link);
@@ -46,7 +46,7 @@ function batchBytes(path: string, io: Io) {
   return readRegular(file, LIMITS.requestJsonBytes, inside(cwd, file) ? [cwd] : undefined);
 }
 
-async function readRequest(path: string, code: GrantCode, io: Io): Promise<ContributionRequest> {
+async function readRequest(path: string, code: GrantCode, io: Io) {
   let batch: unknown;
   try {
     const bytes = await batchBytes(path, io);
@@ -57,9 +57,7 @@ async function readRequest(path: string, code: GrantCode, io: Io): Promise<Contr
   }
   if (!batch || typeof batch !== "object" || Array.isArray(batch) || Object.hasOwn(batch, "code"))
     throw new CliError("Expected a second-opinion batch without a code.");
-  const request = ContributionRequest.safeParse({ ...batch, code });
-  if (!request.success) throw new CliError("Invalid second-opinion batch.");
-  return request.data;
+  return { ...batch, code };
 }
 
 async function opinionTarget(stateDir: string) {
@@ -73,10 +71,12 @@ async function opinionTarget(stateDir: string) {
 export async function postSecondOpinion(
   stateDir: string,
   reviewId: string,
-  request: ContributionRequest,
+  input: unknown,
   signal?: AbortSignal,
 ): Promise<ContributionResult> {
-  const json = JSON.stringify(request);
+  const request = ContributionRequest.safeParse(input);
+  if (!request.success) throw new CliError("Invalid second-opinion batch.");
+  const json = JSON.stringify(request.data);
   if (Buffer.byteLength(json) > LIMITS.requestJsonBytes) throw new CliError("The second-opinion request is too large.");
   const target = await opinionTarget(stateDir);
   const result = ContributionResult.safeParse(
@@ -87,7 +87,7 @@ export async function postSecondOpinion(
       timeoutMs: CONTRIBUTION_TIMEOUT_MS,
     }),
   );
-  if (!result.success || JSON.stringify(result.data).includes(request.code))
+  if (!result.success || JSON.stringify(result.data).includes(request.data.code))
     throw new CliError("The recense server returned an invalid response.");
   return result.data;
 }

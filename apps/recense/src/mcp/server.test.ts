@@ -106,6 +106,7 @@ test("post_second_opinion validates a strict batch and posts with the agent cred
     { code: "bad" },
     { link: `${opinion.link}?tab=writeup&from=1#topic-seeds` },
     { batch: { ...opinion.batch, code: opinion.code } },
+    { batch: { ...opinion.batch, label: `Team ${opinion.code} A` } },
     { batch: { ...opinion.batch, summary: "" } },
   ]) {
     const result = await f.client.callTool({ name, arguments: { ...opinion, ...patch } });

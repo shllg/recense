@@ -66,6 +66,7 @@ export interface AppDeps {
   configFile?: string;
   themesDir?: string;
   publishExecutor?: Executor;
+  contributionMs?: number;
   events?: ReviewEvents;
   onStopRequest?: () => void;
   /** Called with the background blob cleanup of a review delete; tests await it. */

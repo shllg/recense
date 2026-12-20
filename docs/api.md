@@ -4089,12 +4089,13 @@ instance for a local token or the paired device for a remote token. Like machine
 after trimming. An invalid self-instance name becomes `This server`.
 The agent claims the label. It must be 1 to 60 characters of well-formed UTF-16
 with no leading or trailing whitespace, C0 or C1 controls, DEL, line or paragraph separators,
-or bidi controls U+202A–U+202E and U+2066–U+2069.
+or bidi controls U+202A–U+202E and U+2066–U+2069. A label containing the batch's code
+gives `400 invalid_request`. The CLI and MCP reject it before contacting the server.
 
 The server checks `requestJsonBytes` before parsing. A malformed batch returns
-`400 invalid_request`. A missing or foreign item returns `404 unknown_review` before any
-code check. Binned and moved items give `409 review_in_bin` and `409 review_moved`.
-Every failed grant check has the same `invalid_code` detail, whether the code is unknown,
+`400 invalid_request`. A missing or foreign item returns `404 unknown_review` before the
+grant lookup. Binned and moved items give `409 review_in_bin` and `409 review_moved`.
+Every failed grant lookup has the same `invalid_code` detail, whether the code is unknown,
 expired, revoked, missing the comment scope or belongs to another item or owner. The wire
 response is always HTTP 404 with
 `{"error":{"code":"not_found","message":"The code is unknown, expired, revoked or for another item."}}`.
@@ -4104,18 +4105,23 @@ The server checks each anchor against the named revision. `ContributorTarget` us
 fields under Targets and placement with the following rules.
 
 - A `writeup-span` or `doc-span` names a block by `blockId`. A doc also names its `path`.
-  The exact `quote` must occur once in the block's normalized text. For an `html-span`,
-  it must occur once in the text used for placement in the HTML doc at `path`.
+  The `quote` must match once in the block's normalized text. For an `html-span`,
+  it must match once in the text used for placement in the HTML doc at `path`.
 - A `topic` names a `slug`. For a passage include both `part` (`title` or `summary`) and
   `quote`. The quote must occur once in that part.
 - Span and topic targets reject extra fields, including `prefix` and `suffix`. Before exact
   matching, the server normalizes the quote to NFC, collapses whitespace runs (including
-  line breaks) to single spaces and trims both ends. Only when the literal quote has no match
-  does the server try the normalized plain text of the inline Markdown, so a quote can include
-  bold, inline code or a link copied from the read. The first form with a match must occur
-  exactly once or the comment gets `quote-repeated`. The server stores the matched text and
-  derives up to 32 characters on each side. An empty or overlong normalized quote (over
-  `quoteChars`) or no match gives `quote-missing`.
+  line breaks) to single spaces and trims both ends. Topic titles and summaries, code blocks,
+  diagrams and charts use only this literal match.
+- If the literal quote has no match in a writeup or Markdown doc heading, paragraph, list item,
+  table or blockquote, or in an HTML span, the server also tries the normalized plain text of
+  the inline Markdown. The parse may contain only a root, paragraphs, text, inline code,
+  emphasis, strong emphasis, strikethrough, links and line breaks. Any other node, including
+  an image or raw HTML, gives `quote-missing`. In table cells, `\|` inside inline code
+  stands for `|`. The first form with a match must occur exactly once or the comment gets
+  `quote-repeated`. The server stores the matched text and derives up to 32 characters on
+  each side. An empty or overlong normalized quote (over `quoteChars`) or no match gives
+  `quote-missing`.
 - `lines` must match the inclusive range on the named side of the diff file. For
   `source-lines` the range must match the source doc at that path. Supply zero to three lines
   each in `before` and `after`. The quoted lines must match exactly, as must any supplied
@@ -4142,16 +4148,25 @@ An item can have 10 active grants (`grant_limit`) and a grant can have 12 contri
 (`contributor_count_limit`). Accepted comments, including summaries, count toward 150 per
 contributor (`contributor_limit`) and 600 per item across all grants (`item_contribution_limit`).
 Before placement the server checks that the full batch, including any summary, fits those
-limits. It checks again at commit with the accepted count. Exceeding a limit returns
-`409 invalid_state` with a message naming the limit and writes nothing.
+limits. It checks again at commit with the accepted count.
+
+Each code admits up to 100 batches (`grantBatches`). The server counts a batch once after it
+passes the initial checks, before waiting for a publish slot, even if every comment is refused.
+Restarting the server resets the batch counts. Further batches on an exhausted code fail
+with `grant_batch_limit`.
+Exceeding a limit returns `409 invalid_state` with a message naming the limit and writes nothing.
 
 Each server runs one second-opinion batch at a time. A batch waits up to 30 seconds for
 its turn before requesting one of the two publish slots. If that first wait times out,
 the server returns `429 rate_limited` with the `contribution_busy` message
 "Another second-opinion batch is running. Try again when it finishes." A publish slot
-wait of 30 seconds returns `429 rate_limited` with `publish_busy`. The CLI and MCP set a
-2,865,000 ms post timeout for both waits, 15 seconds of overhead and three placement
-attempts of 30 seconds per comment for a full batch including the summary.
+wait of 30 seconds returns `429 rate_limited` with `publish_busy`.
+
+The server gives each batch one 240,000 ms deadline (`contributionMs`) covering both waits,
+all placements across revisions and any retries through the final commit check. If the
+deadline expires, the server commits nothing and returns `413 too_large` with the
+`contribution_timeout` message "Placing the batch timed out. Post fewer comments at a time."
+The CLI and MCP allow 15 seconds more for the post, for a total of 255,000 ms.
 
 Each comment has `author: "contributor"`, `contributor: { name, label }`, `sent: false` and
 `sentOn: null`. It carries no answer, outcome or Send id. It never counts as the owner's
@@ -4446,6 +4461,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `commentBodyChars` | 20000 characters |
 | `contributionComments` | 30 targeted comments per batch, plus one summary |
 | `contributionBodyChars` | 200000 characters across all bodies in a batch, including the summary |
+| `contributionMs` | 240000 milliseconds per batch, including slot waits and placement retries |
 | `contributorComments` | 150 accepted comments per contributor |
 | `itemContributorComments` | 600 contributor comments per item across all grants |
 | `contributorsPerGrant` | 12 contributors per grant |
@@ -4453,6 +4469,7 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `contributorLabelChars` | 60 characters per contributor label |
 | `contributorNameChars` | 200 characters per machine name |
 | `grantMs` | 86400000 milliseconds (24 hours) per grant |
+| `grantBatches` | 100 admitted batches per grant, reset on server restart |
 | `instructionChars` | 4000 characters |
 | `quoteChars` | 2000 characters, non-empty |
 | `prefixSuffixChars` | 32 characters each |
@@ -4608,7 +4625,7 @@ prints the note message as one escaped line on stderr.
 | `review_closed` | 409 | A take finds the review retired or snoozed and the client did not list `closed` in `accepts`. |
 | `invalid_state` | 409 | A lifecycle action does not fit the review's state, a Send targets a retired review or a second-opinion limit would be exceeded. |
 | `publish_conflict` | 409 | The revision or thread set changed during publish computation on three attempts; retry publishing. |
-| `too_large` | 413 | A JSON request body or uploaded content exceeds its byte limit; reject before parsing. |
+| `too_large` | 413 | A JSON request body or uploaded content exceeds its byte limit before parsing, or a second-opinion batch reaches its deadline (`contribution_timeout`). |
 | `range_not_satisfiable` | 416 | The requested byte range selects no media bytes. |
 | `client_outdated` | 426 | The CLI version is below the minimum supported version or a take lacks support for a PDF page comment in the hand-off. |
 | `rate_limited` | 429 | Pairing code entry is locked for 10 minutes after five wrong attempts, or a concurrency limit was reached, including `contribution_busy` and `publish_busy`. |

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   Capabilities,
   ContributionResult,
@@ -29,7 +30,7 @@ import {
 } from "../../db/schema.ts";
 import { publishReview } from "../mailbox/lifecycle-support.ts";
 import { error } from "../mailbox/test-support.ts";
-import { publishSlots } from "../publish/lifecycle.ts";
+import { contributionSlots, publishSlots } from "../publish/lifecycle.ts";
 import { executeWork } from "../publish/work.ts";
 import { importFixture, required } from "./import-test-support.ts";
 
@@ -586,6 +587,7 @@ test("scope, size and strict request validation run before contribution work", a
   await error(await f.request(grantPath(), "POST", "x".repeat(LIMITS.requestJsonBytes)), 413, "too_large");
   await error(await post("x".repeat(LIMITS.requestJsonBytes)), 413, "too_large");
   for (const body of [
+    { ...input, label: `Team ${code} A` },
     { ...input, threadId: randomUUID() },
     { ...input, comments: [{ target: file, body: "note", threadId: randomUUID() }] },
     { ...input, comments: notes([{ ...html, prefix: "Use " }]) },
@@ -594,7 +596,7 @@ test("scope, size and strict request validation run before contribution work", a
     { ...input, comments: notes([{ kind: "pdf-page", path: "page.pdf", page: 1 }]) },
   ])
     await error(await post(body), 400, "invalid_request");
-  expect(await counts()).toMatchObject({ contributors: 0, threads: 0, grants: 1 });
+  expect(await counts()).toMatchObject({ contributors: 0, threads: 0, comments: 0, grants: 1 });
 });
 
 test("each endpoint checks ownership and rejects moved items before checking the code", async () => {
@@ -767,6 +769,27 @@ test("active grant and contributor counts enforce their caps and allow returning
   expect(await list()).toHaveLength(1);
 });
 
+test("all-refused batches use up only their own code's batch limit before the publish slot", async () => {
+  const { code } = await issue();
+  const other = await issue();
+  const before = await counts();
+  const input = { code, revision: 1, label, comments: notes([{ ...file, path: "absent.txt" }]) };
+  for (let i = 0; i < LIMITS.grantBatches; i++) {
+    const result = await contribute(input);
+    expect(result.posted).toEqual([]);
+    expect(result.refused).toMatchObject([{ at: 0, reason: "target-missing" }]);
+  }
+  const acquire = vi.spyOn(publishSlots, "acquire");
+  onTestFinished(() => acquire.mockRestore());
+  const executor = vi.fn(executeWork);
+  f.deps.publishExecutor = executor;
+  await limit(await post({ ...batch(code), label: "Other session" }), `${LIMITS.grantBatches} batches`);
+  expect(acquire).not.toHaveBeenCalled();
+  expect(executor).not.toHaveBeenCalled();
+  expect(await counts()).toEqual(before);
+  expect((await contribute(batch(other.code))).posted).toHaveLength(1);
+});
+
 test("the full batch must fit contributor and cross-grant item limits before placement", async () => {
   const { reviewId } = await garden();
   const { code } = await issue(reviewId);
@@ -819,6 +842,65 @@ test("the full batch must fit contributor and cross-grant item limits before pla
   expect(acquire).not.toHaveBeenCalled();
   await contribute(batch(other.code), reviewId);
   expect((await counts(reviewId)).comments).toBe(LIMITS.itemContributorComments);
+});
+
+test.each(["contribution", "publish"])("the batch deadline covers the %s slot wait", async (slot) => {
+  const { code } = await issue();
+  const before = await counts();
+  const slots = slot === "contribution" ? [contributionSlots] : [publishSlots, publishSlots];
+  for (const pool of slots) onTestFinished(await pool.acquire());
+  f.deps.contributionMs = 30;
+  const executor = vi.fn(executeWork);
+  f.deps.publishExecutor = executor;
+  await error(await post(batch(code)), 413, "too_large");
+  expect(executor).not.toHaveBeenCalled();
+  expect(await counts()).toEqual(before);
+});
+
+test("the batch deadline stops a slow placement on a later revision without committing anything", async () => {
+  const { code } = await issue();
+  await f.revision(2);
+  await f.revision(3);
+  const before = await counts();
+  f.deps.contributionMs = 100;
+  let placements = 0;
+  f.deps.publishExecutor = async (work) => {
+    if (++placements === 2) await delay(250);
+    return executeWork(work);
+  };
+  const response = await post(batch(code));
+  expect(placements).toBe(2);
+  expect(response.status).toBe(413);
+  expect(await response.json()).toEqual({
+    error: { code: "too_large", message: "Placing the batch timed out. Post fewer comments at a time." },
+  });
+  expect(await counts()).toEqual(before);
+});
+
+test("the final commit check catches elapsed time even before the deadline timer fires", async () => {
+  const { code } = await issue();
+  const before = await counts();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  onTestFinished(() => clock.mockRestore());
+  f.deps.publishExecutor = async (work) => {
+    const result = await executeWork(work);
+    clock.mockReturnValue(LIMITS.contributionMs);
+    return result;
+  };
+  await error(await post(batch(code)), 413, "too_large");
+  expect(await counts()).toEqual(before);
+});
+
+test("a client abort during placement keeps its existing invalid_request response", async () => {
+  const { code } = await issue();
+  const before = await counts();
+  const client = new AbortController();
+  f.deps.publishExecutor = (work) => {
+    client.abort();
+    return executeWork(work);
+  };
+  await error(await f.importRequest(postPath(), batch(code), client.signal), 400, "invalid_request");
+  expect(await counts()).toEqual(before);
 });
 
 test("a second batch waits outside the publish slots while the owner can start a thread", async () => {

@@ -71,7 +71,10 @@ export const ContributionBatch = z
     "comment bodies and summary exceed the combined character limit",
   );
 export type ContributionBatch = z.infer<typeof ContributionBatch>;
-export const ContributionRequest = ContributionBatch.safeExtend({ code: GrantCode });
+export const ContributionRequest = ContributionBatch.safeExtend({ code: GrantCode }).refine(
+  ({ label, code }) => !label.includes(code),
+  "label must not contain the code",
+);
 export type ContributionRequest = z.infer<typeof ContributionRequest>;
 
 export const ContributionRefusal = z.enum(["quote-missing", "quote-repeated", "lines-mismatch", "target-missing"]);

@@ -49,6 +49,10 @@ const DETAILS = {
     code: "invalid_state",
     message: `An item can have at most ${LIMITS.activeGrantsPerItem} active second-opinion codes.`,
   },
+  grant_batch_limit: {
+    code: "invalid_state",
+    message: `This code has reached its limit of ${LIMITS.grantBatches} batches. Ask the owner for a new code.`,
+  },
   own_intent_review: { code: "invalid_request", message: "a review cannot be its own intent review" },
   group_exists: { code: "invalid_state", message: "A group with this name exists." },
   group_limit: { code: "invalid_state", message: "You have the most groups allowed. Delete one first." },
@@ -87,6 +91,10 @@ const DETAILS = {
   contribution_busy: {
     code: "rate_limited",
     message: "Another second-opinion batch is running. Try again when it finishes.",
+  },
+  contribution_timeout: {
+    code: "too_large",
+    message: "Placing the batch timed out. Post fewer comments at a time.",
   },
   link_read_busy: { code: "rate_limited", message: "Too many queued link reads. Try again when one finishes." },
   link_read_timeout: { code: "too_large", message: "Reading the link timed out." },

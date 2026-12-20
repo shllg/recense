@@ -99,10 +99,10 @@ export async function requireCommentGrant(
   now: number,
 ) {
   const grant = await q
-    .select({ id: grants.id, scopes: grants.scopes })
+    .select({ id: grants.id, scopes: grants.scopes, expiresAt: grants.expiresAt })
     .from(grants)
     .where(and(active(ownerId, reviewId, now), eq(grants.codeHash, codeHash)))
     .get();
   if (!grant?.scopes.includes("comment")) throw new ApiError("not_found", "invalid_code");
-  return grant.id;
+  return grant;
 }

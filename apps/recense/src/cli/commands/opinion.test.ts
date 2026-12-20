@@ -92,7 +92,7 @@ test.each(["guide", "post"])("opinion %s refuses direct mode and a server withou
   expect(f.stderr).toEqual(["recense opinion needs a running recense server.\n"]);
 });
 
-test("the opinion post allows both slot waits and placement of a full batch", async () => {
+test("the opinion post waits past the server deadline but stays below the fetch header timeout", async () => {
   const f = await commandFixture([SECOND_OPINION_FEATURE]);
   const request = vi.spyOn(http, "apiRequest");
   try {
@@ -103,8 +103,11 @@ test("the opinion post allows both slot waits and placement of a full batch", as
       f.dir,
       expect.anything(),
       `/reviews/${reviewId}/contributions`,
-      expect.objectContaining({ method: "POST", timeoutMs: 2_865_000 }),
+      expect.objectContaining({ method: "POST", timeoutMs: LIMITS.contributionMs + 15_000 }),
     );
+    const timeoutMs = request.mock.calls[0]?.[3].timeoutMs;
+    expect(timeoutMs).toBeGreaterThan(LIMITS.contributionMs);
+    expect(timeoutMs).toBeLessThan(300_000);
   } finally {
     request.mockRestore();
   }
@@ -145,6 +148,7 @@ test.each(["file", "stdin"])("opinion reads a byte-capped %s and prints exactly 
 test.each([
   `{"revision":${code}}`,
   JSON.stringify({ ...batch, code }),
+  JSON.stringify({ ...batch, label: `Team ${code} A` }),
   JSON.stringify({ ...batch, comments: [], summary: undefined }),
   JSON.stringify({ ...batch, revision: 0 }),
   JSON.stringify({ ...batch, extra: code }),
