@@ -109,6 +109,7 @@ test.each([
   ["config", "project", "set", "omitRepoUrl", "true"],
   ["wait", syntheticId],
   ["feedback", syntheticId],
+  ["opinion", `/r/${syntheticId}`, "--code", `op_${"s".repeat(43)}`],
   ["reply", syntheticId, "--status", "explained", "--body", "Synthetic reply"],
   ["mcp"],
   ["stop"],

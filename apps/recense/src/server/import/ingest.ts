@@ -26,6 +26,8 @@ const idTables = [
   t.writeups,
   t.changedBlocks,
   t.threads,
+  t.contributors,
+  t.grants,
   t.comments,
   t.sends,
   t.deliveries,
@@ -87,6 +89,7 @@ async function checkIds(ownerId: string, q: Queries, bundle: ImportBundle, signa
     ...(bundle.agentNotes ?? []),
     ...bundle.writeups,
     ...bundle.threads,
+    ...(bundle.contributors ?? []),
     ...bundle.comments,
     ...bundle.sends,
     ...bundle.deliveries,
@@ -308,6 +311,13 @@ export async function importReview(principal: Principal, bundle: ImportBundle, d
             createdAt: at(r.createdAt),
           };
         });
+        await insert(t.contributors, bundle.contributors ?? [], (r) => ({
+          ...r,
+          ownerId,
+          grantId: null,
+          tokenId: null,
+          createdAt: at(r.createdAt),
+        }));
         await insert(t.comments, bundle.comments, (r) => ({
           ...r,
           ownerId,

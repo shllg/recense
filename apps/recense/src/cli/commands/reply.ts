@@ -7,27 +7,21 @@ import { replyDirect } from "../direct/index.ts";
 import { apiRequest, CliError, CliUsageError, printJson } from "../http.ts";
 import { binnedError, movedError } from "../moved.ts";
 import { assertSaveFolder, checkSaveFolder } from "../save-feedback.ts";
+import { readStdin } from "../stdin.ts";
 import { resolveTarget, type Target } from "../target.ts";
 
 const maxBodyBytes = 80000;
 const invalidBodyFile = () =>
   new CliError("--body-file must be a .md or .txt file in a private folder you own (mode 0700).");
 export async function readReplyBody(path: string, io: Io, stateDir: string): Promise<string> {
-  const bytes = Buffer.alloc(maxBodyBytes + 1);
+  let bytes: Buffer;
   let length = 0;
   try {
     if (path === "-") {
-      for await (const chunk of io.stdin ?? process.stdin) {
-        const buffer =
-          typeof chunk === "string"
-            ? Buffer.from(chunk)
-            : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-        const count = Math.min(buffer.length, bytes.length - length);
-        bytes.set(buffer.subarray(0, count), length);
-        length += count;
-        if (length > maxBodyBytes) throw new Error("too large");
-      }
+      bytes = await readStdin(io, maxBodyBytes);
+      length = bytes.length;
     } else {
+      bytes = Buffer.alloc(maxBodyBytes + 1);
       const filePath = resolve(path);
       if (!/\.(md|txt)$/i.test(filePath)) throw invalidBodyFile();
       const folder = await checkSaveFolder(dirname(filePath), stateDir).catch(() => {

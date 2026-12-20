@@ -55,9 +55,8 @@ export type ContributorTarget = z.infer<typeof ContributorTarget>;
 
 export const ContributorComment = z.strictObject({ target: ContributorTarget, body: CommentBody });
 export type ContributorComment = z.infer<typeof ContributorComment>;
-export const ContributionRequest = z
+export const ContributionBatch = z
   .strictObject({
-    code: GrantCode,
     revision: z.int().positive(),
     label: ContributorLabel,
     summary: CommentBody.optional(),
@@ -70,6 +69,8 @@ export const ContributionRequest = z
       LIMITS.contributionBodyChars,
     "comment bodies and summary exceed the combined character limit",
   );
+export type ContributionBatch = z.infer<typeof ContributionBatch>;
+export const ContributionRequest = ContributionBatch.safeExtend({ code: GrantCode });
 export type ContributionRequest = z.infer<typeof ContributionRequest>;
 
 export const ContributionRefusal = z.enum(["quote-missing", "quote-repeated", "lines-mismatch", "target-missing"]);

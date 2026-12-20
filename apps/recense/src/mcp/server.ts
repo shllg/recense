@@ -14,6 +14,10 @@ import {
   AgentReviewItem,
   AgentReviewList,
   AgentReviewQuery,
+  ContributionBatch,
+  ContributionResult,
+  GrantCode,
+  parseItemUrl,
   ReadLinkInput,
   ReadResult,
   ReplyCreated,
@@ -21,6 +25,7 @@ import {
   WaitResult,
 } from "@recense/contract";
 import { listItems } from "../cli/commands/ls.ts";
+import { postSecondOpinion } from "../cli/commands/opinion.ts";
 import { readLink } from "../cli/commands/read.ts";
 import { sendReply } from "../cli/commands/reply.ts";
 import { itemTags } from "../cli/commands/tags.ts";
@@ -36,6 +41,7 @@ const WaitInput = FeedbackInput.extend({
   timeoutSeconds: WaitResult.options[2].shape.waitedSeconds.int().min(1).max(540).default(50),
 });
 const ReplyInput = ReplyRequest.extend({ commentId: ReplyCreated.shape.commentId });
+const OpinionInput = ReadLinkInput.pick({ link: true }).extend({ code: GrantCode, batch: ContributionBatch });
 function objectSchema(
   schema: { toJSONSchema(options: { io: "input" | "output" }): object },
   io: "input" | "output" = "output",
@@ -72,6 +78,13 @@ const tools: Tool[] = [
     outputSchema: objectSchema(ReadResult),
   },
   {
+    name: "post_second_opinion",
+    description:
+      "Read the whole item with read_link first. Post one batch for the revision you read using the owner's code. Copy each quote exactly from the text and choose one that appears exactly once in its block, doc or topic part.",
+    inputSchema: objectSchema(OpinionInput, "input"),
+    outputSchema: objectSchema(ContributionResult),
+  },
+  {
     name: "list_items",
     description: "List this machine’s reviews and pubs, optionally filtered by tag name.",
     inputSchema: objectSchema(ListInput, "input"),
@@ -100,7 +113,7 @@ export function createMcpServer(stateDir: string, stderr: (line: string) => void
     let feedbackReviewId: string | undefined;
     try {
       signal.throwIfAborted();
-      let result: WaitResult | ReplyCreated | ReadResult | AgentReviewList | AgentItemTags;
+      let result: WaitResult | ReplyCreated | ReadResult | ContributionResult | AgentReviewList | AgentItemTags;
       const name = request.params.name;
       if (name === "list_items") {
         const input = ListInput.safeParse(request.params.arguments ?? {});
@@ -117,6 +130,16 @@ export function createMcpServer(stateDir: string, stderr: (line: string) => void
         result = await readLink(stateDir, input.data, signal);
         if (Buffer.byteLength(JSON.stringify(result)) > 3145728)
           throw new CliUsageError("This link is too large for MCP. Read it with recense read in a shell.");
+      } else if (name === "post_second_opinion") {
+        const input = OpinionInput.safeParse(request.params.arguments);
+        const item = input.success && parseItemUrl(input.data.link);
+        if (!input.success || !item) throw new CliUsageError("Invalid post_second_opinion arguments.");
+        result = await postSecondOpinion(
+          stateDir,
+          item.reviewId,
+          { ...input.data.batch, code: input.data.code },
+          signal,
+        );
       } else if (name === "reply") {
         const input = ReplyInput.safeParse(request.params.arguments);
         if (!input.success) throw new CliUsageError("Invalid reply arguments.");

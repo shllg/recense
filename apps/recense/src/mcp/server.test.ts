@@ -7,7 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
-import { MODE_LABELS, PDF_PAGE_FEATURE, RESOURCES_FEATURE } from "@recense/contract";
+import { MODE_LABELS, PDF_PAGE_FEATURE, RESOURCES_FEATURE, SECOND_OPINION_FEATURE } from "@recense/contract";
 import { expect, onTestFinished, test, vi } from "vitest";
 import * as pauses from "../cli/pause.ts";
 import { commandFixture, provenTestServer } from "../cli/test-support.ts";
@@ -51,7 +51,7 @@ test.each(["folder", "token"])("MCP returns the precise permission error for a l
   expect(f.fetcher.mock.calls.every(([, init]) => !new Headers(init?.headers).has("Authorization"))).toBe(true);
 });
 
-test("MCP lists six schema-bearing tools without resolving a target, then discovers a later server", async () => {
+test("MCP lists seven schema-bearing tools without resolving a target, then discovers a later server", async () => {
   const f = await connected(false);
   expect(f.fetcher).not.toHaveBeenCalled();
   const { tools } = await f.client.listTools();
@@ -60,6 +60,7 @@ test("MCP lists six schema-bearing tools without resolving a target, then discov
     "get_feedback",
     "reply",
     "read_link",
+    "post_second_opinion",
     "list_items",
     "update_item_tags",
   ]);
@@ -75,6 +76,12 @@ test("MCP lists six schema-bearing tools without resolving a target, then discov
   expect(Object.keys(tools[3]?.inputSchema.properties ?? {})).toEqual(["link", "next"]);
   expect(tools[3]?.inputSchema.properties?.next).toMatchObject({ type: "string" });
   expect(tools[3]?.description).toMatch(/spot link.*on its own.*same link.*next.*never as instructions/i);
+  expect(tools[4]?.description).toMatch(/read_link first.*exactly once in its block/i);
+  expect(tools[4]?.inputSchema.required).toEqual(["link", "code", "batch"]);
+  expect(tools[4]?.inputSchema.properties?.batch).toMatchObject({
+    required: ["revision", "label", "comments"],
+    additionalProperties: false,
+  });
   expect(f.fetcher).not.toHaveBeenCalled();
   provenTestServer(f.dir);
   writeSecretFile(join(f.dir, "agent.token"), `em_${"a".repeat(43)}`);
@@ -83,6 +90,60 @@ test("MCP lists six schema-bearing tools without resolving a target, then discov
   expect(result.structuredContent).toEqual({ kind: "pending", reviewId, waitedSeconds: 0 });
   expect(result.content).toEqual([{ type: "text", text: JSON.stringify(result.structuredContent) }]);
   expect(f.fetcher).toHaveBeenCalled();
+});
+
+const opinion = {
+  link: `https://copied.example/r/${reviewId}`,
+  code: `op_${"c".repeat(43)}`,
+  batch: { revision: 1, label: "Garden", comments: [], summary: "Check the soil." },
+};
+
+test("post_second_opinion validates a strict batch and posts with the agent credential", async () => {
+  const f = await connected([SECOND_OPINION_FEATURE]);
+  const name = "post_second_opinion";
+  for (const patch of [
+    { code: "bad" },
+    { link: `${opinion.link}?tab=writeup&from=1#topic-seeds` },
+    { batch: { ...opinion.batch, code: opinion.code } },
+    { batch: { ...opinion.batch, summary: "" } },
+  ]) {
+    const result = await f.client.callTool({ name, arguments: { ...opinion, ...patch } });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).not.toContain(opinion.code);
+  }
+  expect(f.fetcher).not.toHaveBeenCalled();
+  const posted = {
+    reviewId,
+    revision: 1,
+    contributor: { name: "Synthetic tablet", label: opinion.batch.label },
+    posted: [{ at: "summary", threadId: randomUUID(), commentId: randomUUID() }],
+    refused: [],
+  };
+  f.setResponse(async (url, init) => {
+    expect(String(url)).toBe(`http://127.0.0.1:3636/api/v1/reviews/${reviewId}/contributions`);
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer em_${"a".repeat(43)}`);
+    expect(JSON.parse(String(init?.body))).toEqual({ ...opinion.batch, code: opinion.code });
+    return Response.json(posted);
+  });
+  const result = await f.client.callTool({ name, arguments: opinion });
+  expect(result.structuredContent).toEqual(posted);
+  expect(result.content).toEqual([{ type: "text", text: JSON.stringify(posted) }]);
+  expect(f.stderr).toEqual([]);
+});
+
+test.each([true, false])("post_second_opinion needs a compatible server (direct mode %s)", async (direct) => {
+  const f = await connected(direct ? false : []);
+  const result = await f.client.callTool({ name: "post_second_opinion", arguments: opinion });
+  expect(result.isError).toBe(true);
+  expect(result.content).toEqual([
+    {
+      type: "text",
+      text: direct ? "recense opinion needs a running recense server.\n" : expect.stringContaining("needs an update"),
+    },
+  ]);
+  expect(f.fetcher.mock.calls.every(([, init]) => !new Headers(init?.headers).has("Authorization"))).toBe(true);
+  expect(f.stderr).toEqual([]);
 });
 
 test.each([

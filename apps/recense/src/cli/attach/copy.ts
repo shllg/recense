@@ -10,6 +10,7 @@ import {
   REMOVED_MEDIA_FEATURE,
   RESOURCES_FEATURE,
   REVIEW_BIN_FEATURE,
+  SECOND_OPINION_FEATURE,
 } from "@recense/contract";
 import { and, asc, eq } from "drizzle-orm";
 import { reviews } from "../../db/schema.ts";
@@ -77,6 +78,7 @@ async function copy(
   const hubHasRemovedMedia = features.includes(REMOVED_MEDIA_FEATURE);
   const hubHasResources = features.includes(RESOURCES_FEATURE);
   const hubHasPdfPage = features.includes(PDF_PAGE_FEATURE);
+  const hubHasSecondOpinion = features.includes(SECOND_OPINION_FEATURE);
   const hubHasFlaggedTextSide = features.includes(FLAGGED_TEXT_SIDE_FEATURE);
   const candidates = await db.read((q) =>
     q
@@ -89,6 +91,7 @@ async function copy(
     skipped = 0,
     reviewsWithPdfs = 0,
     reviewsWithPageComments = 0,
+    reviewsWithSecondOpinions = 0,
     reviewsWithMediaPins = 0,
     reviewsWithQuestions = 0,
     failed = 0;
@@ -112,6 +115,7 @@ async function copy(
           hubHasAgentTags,
           hubHasResources,
           hubHasPdfPage,
+          hubHasSecondOpinion,
           hubHasRemovedMedia,
           hubHasQuestions,
           hubHasFlaggedTextSide,
@@ -138,6 +142,7 @@ async function copy(
             hubHasHistoricalChoices,
             hubHasPdfPage,
             hubHasRemovedMedia,
+            hubHasSecondOpinion,
             (bundle) => checkBundleWriteups(bundle, features, (hash) => blobs.get(ownerId, hash, q), scanned),
           ),
         { offThread: true },
@@ -154,6 +159,11 @@ async function copy(
       }
       if (result.kind === "unsupportedPdfPage") {
         reviewsWithPageComments++;
+        skipped++;
+        continue;
+      }
+      if (result.kind === "unsupportedSecondOpinion") {
+        reviewsWithSecondOpinions++;
         skipped++;
         continue;
       }
@@ -313,6 +323,10 @@ async function copy(
   if (reviewsWithPageComments)
     io.stderr(
       `recense: ${reviewsWithPageComments} ${plural(reviewsWithPageComments, "review")} with PDF page comments left out. Update the hub and retry.\n`,
+    );
+  if (reviewsWithSecondOpinions)
+    io.stderr(
+      `recense: ${reviewsWithSecondOpinions} ${plural(reviewsWithSecondOpinions, "review")} with second opinions left out. Update the hub and retry.\n`,
     );
   if (reviewsWithMediaPins)
     io.stderr(

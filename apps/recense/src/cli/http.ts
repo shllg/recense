@@ -25,6 +25,11 @@ export const sandboxHint =
 
 export class CliUsageError extends CliError {}
 export class CliConnectionError extends CliError {}
+export class RunningServerRequired extends CliError {
+  constructor(command: string) {
+    super(`recense ${command} needs a running recense server.`);
+  }
+}
 
 const serverLosses = new WeakSet<CliError>();
 function requestError(error: CliError, serverLost: boolean): CliError {
@@ -75,7 +80,7 @@ export function errorLine(error: unknown, command?: string): string {
     const quoted = quoteShellArgument(error.path);
     return `Token file ${path} has group or other permissions; fix it with chmod 600 ${quoted}\n`;
   }
-  if (error instanceof NewerDatabaseError) return `${error.message}\n`;
+  if (error instanceof NewerDatabaseError || error instanceof RunningServerRequired) return `${error.message}\n`;
   if (
     command === "publish" &&
     error instanceof CliApiError &&
