@@ -165,8 +165,8 @@ export function startPdfFrame(root: HTMLElement) {
   let commenting = false;
   let picked: number | null = null;
   let marks = new Map<number, number>();
-  const buttons = new Set<HTMLButtonElement>();
-  let pendingPage: number | undefined;
+  const buttons = new Map<number, { button: HTMLButtonElement; text: Text }>();
+  let pendingPage: { page: number; scrollTop: number } | undefined;
 
   function enablePick(element: HTMLElement) {
     if (commenting) {
@@ -177,10 +177,7 @@ export function startPdfFrame(root: HTMLElement) {
       element.removeAttribute("role");
     }
   }
-  function addMark(page: number) {
-    const count = marks.get(page);
-    const slot = pages[page - 1]?.element.parentElement;
-    if (!count || !slot) return;
+  function createMark(page: number) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "mark";
@@ -197,13 +194,26 @@ export function startPdfFrame(root: HTMLElement) {
     const path = document.createElementNS(svgNS, "path");
     path.setAttribute("d", "M3 2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6l-4 3v-3.27A2 2 0 0 1 1 10V4a2 2 0 0 1 2-2Z");
     bubble.append(path);
-    button.append(bubble, String(count));
-    button.setAttribute("aria-label", `${count} ${count === 1 ? "comment" : "comments"} on page ${page}`);
+    const text = document.createTextNode("");
+    button.append(bubble, text);
     button.addEventListener("click", () => {
       if (!failed && !signal.aborted) post({ type: "recense:pdf-mark", page });
     });
-    slot.append(button);
-    buttons.add(button);
+    return { button, text };
+  }
+  function updateMark(page: number) {
+    const count = marks.get(page);
+    const slot = pages[page - 1]?.element.parentElement;
+    if (!count || !slot) return;
+    let mark = buttons.get(page);
+    if (!mark) {
+      mark = createMark(page);
+      buttons.set(page, mark);
+      slot.append(mark.button);
+    }
+    if (mark.text.data === String(count)) return;
+    mark.text.data = String(count);
+    mark.button.setAttribute("aria-label", `${count} ${count === 1 ? "comment" : "comments"} on page ${page}`);
   }
   function updateComments(state: Extract<PdfToFrame, { type: "recense:pdf-comments" }>) {
     if (commenting !== state.commenting) {
@@ -213,11 +223,14 @@ export function startPdfFrame(root: HTMLElement) {
     if (picked) pages[picked - 1]?.element.removeAttribute("data-picked");
     picked = state.picked;
     if (picked) pages[picked - 1]?.element.setAttribute("data-picked", "");
-    // Include marks on pages in the next batch, still in the document fragment.
-    for (const button of buttons) button.remove();
-    buttons.clear();
     marks = new Map(state.marks.map(({ page, count }) => [page, count]));
-    for (const page of marks.keys()) addMark(page);
+    // Include marks on pages in the next batch, still in the document fragment.
+    for (const [page, { button }] of buttons) {
+      if (marks.has(page)) continue;
+      button.remove();
+      buttons.delete(page);
+    }
+    for (const page of marks.keys()) updateMark(page);
   }
   function pick(element: Element, keyboard: boolean) {
     if (!commenting || failed) return;
@@ -321,10 +334,17 @@ export function startPdfFrame(root: HTMLElement) {
   }
   function goToPage() {
     if (!pendingPage) return;
-    const page = pages[pendingPage - 1];
-    if (!page || !stack.contains(page.element)) return;
-    view.scrollTop = page.top * scale;
-    pendingPage = undefined;
+    const page = pages[pendingPage.page - 1];
+    if (!page || !stack.contains(page.element)) {
+      // Fitting a wider batch can move the viewport before the requested page arrives.
+      pendingPage.scrollTop = view.scrollTop;
+      return;
+    }
+    const top = page.top * scale;
+    view.scrollTop = top;
+    // Allow for subpixel rounding. A short stack may clamp the jump until the next batch.
+    if (view.scrollTop >= top - 1 || stack.childElementCount === pageCount) pendingPage = undefined;
+    else pendingPage.scrollTop = view.scrollTop;
     showPage();
   }
   function contentPoint(finger: Point) {
@@ -356,6 +376,7 @@ export function startPdfFrame(root: HTMLElement) {
   view.addEventListener(
     "scroll",
     () => {
+      if (pendingPage && view.scrollTop !== pendingPage.scrollTop) pendingPage = undefined;
       if (scrollFrame !== undefined) return;
       scrollFrame = requestAnimationFrame(() => {
         scrollFrame = undefined;
@@ -486,7 +507,7 @@ export function startPdfFrame(root: HTMLElement) {
         fragment.append(slot);
         if (commenting) enablePick(element);
         if (picked === n) element.setAttribute("data-picked", "");
-        addMark(n);
+        updateMark(n);
         observer.observe(element);
         if (n === 1 || n % 16 === 0 || n === pageCount) {
           stack.style.width = `${width}px`;
@@ -515,7 +536,7 @@ export function startPdfFrame(root: HTMLElement) {
       if (state.type === "recense:pdf-comments") updateComments(state);
       else if (state.type === "recense:pdf-goto") {
         if (pages.length && state.page <= pageCount) {
-          pendingPage = state.page;
+          pendingPage = { page: state.page, scrollTop: view.scrollTop };
           goToPage();
         }
       } else {

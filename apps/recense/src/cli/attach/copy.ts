@@ -4,6 +4,7 @@ import {
   FLAGGED_TEXT_SIDE_FEATURE,
   HISTORICAL_ANSWER_CHOICES_FEATURE,
   ImportResult,
+  PDF_PAGE_FEATURE,
   plural,
   QUESTIONS_FEATURE,
   RESOURCES_FEATURE,
@@ -73,6 +74,7 @@ async function copy(
   const hubHasQuestions = features.includes(QUESTIONS_FEATURE);
   const hubHasHistoricalChoices = features.includes(HISTORICAL_ANSWER_CHOICES_FEATURE);
   const hubHasResources = features.includes(RESOURCES_FEATURE);
+  const hubHasPdfPage = features.includes(PDF_PAGE_FEATURE);
   const hubHasFlaggedTextSide = features.includes(FLAGGED_TEXT_SIDE_FEATURE);
   const candidates = await db.read((q) =>
     q
@@ -84,6 +86,7 @@ async function copy(
   let copied = 0,
     skipped = 0,
     reviewsWithPdfs = 0,
+    reviewsWithPageComments = 0,
     reviewsWithQuestions = 0,
     failed = 0;
   for (const { id } of candidates) {
@@ -105,6 +108,7 @@ async function copy(
           hubHasBin,
           hubHasAgentTags,
           hubHasResources,
+          hubHasPdfPage,
           hubHasQuestions,
           hubHasFlaggedTextSide,
         },
@@ -128,6 +132,7 @@ async function copy(
             hubHasFlaggedTextSide,
             hubHasQuestions,
             hubHasHistoricalChoices,
+            hubHasPdfPage,
           );
           // A refusal rolls back a new move marker and preserves one from an earlier copy.
           if (snap.kind === "bundle")
@@ -143,6 +148,11 @@ async function copy(
       }
       if (result.kind === "unsupportedResources") {
         reviewsWithPdfs++;
+        skipped++;
+        continue;
+      }
+      if (result.kind === "unsupportedPdfPage") {
+        reviewsWithPageComments++;
         skipped++;
         continue;
       }
@@ -289,6 +299,10 @@ async function copy(
   if (reviewsWithPdfs)
     io.stderr(
       `recense: ${reviewsWithPdfs} ${plural(reviewsWithPdfs, "review")} with PDFs left out: the hub needs an update\n`,
+    );
+  if (reviewsWithPageComments)
+    io.stderr(
+      `recense: ${reviewsWithPageComments} ${plural(reviewsWithPageComments, "review")} with PDF page comments left out. Update the hub and retry.\n`,
     );
   return { copied, skipped, failed };
 }

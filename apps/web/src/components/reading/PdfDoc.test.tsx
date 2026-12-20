@@ -2,7 +2,7 @@
 import type { ThreadView } from "@recense/contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { useCommentSurface } from "../../lib/comment-offer.tsx";
 import { draftKey, saveDraft } from "../../lib/drafts.ts";
@@ -39,9 +39,10 @@ function Viewer({
   onCommentsOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
   return (
     <CommentSurface>
-      <button type="button" onClick={() => setOpen(true)}>
+      <button ref={opener} type="button" onClick={() => setOpen(true)}>
         Open comments
       </button>
       <PdfDoc
@@ -54,7 +55,7 @@ function Viewer({
         composerOpen={composerOpen}
         commentsOpen={open}
         onCommentsOpenChange={onCommentsOpenChange ?? setOpen}
-        returnFocus={() => null}
+        returnFocus={() => opener.current}
       />
     </CommentSurface>
   );
@@ -198,6 +199,28 @@ test("a pointer pick leaves focus in the PDF frame", async () => {
   expect(document.activeElement).toBe(frame);
 });
 
+test.each(["Cancel", "Save comment"])("%s keeps phone focus inside the open Comments sheet", async (action) => {
+  const existing = { ...thread, id: crypto.randomUUID() };
+  const { load, message, update } = mount({ width: 390, height: 844, threads: [existing] });
+  await load();
+  const opener = screen.getByRole("button", { name: "Open comments" });
+  message({ type: "recense:pdf-pick", page: 3, keyboard: false });
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+  const sheet = await screen.findByRole("dialog", { name: "Comments" });
+  const input = within(sheet).getByRole("textbox", { name: "Comment" });
+  expect(document.activeElement).toBe(input);
+  const outsideFocus = vi.spyOn(opener, "focus");
+  if (action === "Save comment") fireEvent.change(input, { target: { value: "Explain the table" } });
+  fireEvent.click(within(sheet).getByRole("button", { name: action }));
+  if (action === "Save comment") update([existing, thread]);
+  await waitFor(() => expect(input.isConnected).toBe(false));
+  expect(outsideFocus).not.toHaveBeenCalled();
+  expect(sheet.contains(document.activeElement)).toBe(true);
+  if (action === "Save comment") expect(document.activeElement?.id).toBe(`thread-${id}`);
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
 test.each([
   { width: 1280, height: 900 },
   { width: 390, height: 844 },
@@ -228,6 +251,7 @@ test.each([
   fireEvent.click(within(sheet).getByRole("button", { name: "Save comment" }));
   await waitFor(() => expect(requests).toEqual([{ revision: 1, target, body: "Explain the table" }]));
   await waitFor(() => expect(within(sheet).queryByRole("textbox")).toBeNull());
+  if (width === 390) expect(sheet.contains(document.activeElement)).toBe(true);
   update([thread]);
   expect(state()).toEqual({
     type: "recense:pdf-comments",

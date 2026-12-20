@@ -224,6 +224,42 @@ test("the parent controls page picks, marks and jumps independently of canvas re
   expect(picks()).toHaveLength(3);
 });
 
+test("updating a page marker keeps its button focused until the last comment goes away", async () => {
+  const { pane, send } = frame();
+  document.body.append(pane);
+  onTestFinished(() => pane.remove());
+  const comments = (count: number) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window.parent,
+        data: {
+          type: "recense:pdf-comments",
+          commenting: true,
+          picked: null,
+          marks: count ? [{ page: 1, count }] : [],
+        },
+      }),
+    );
+  comments(1);
+  send(new ArrayBuffer(16));
+  const marker = await waitFor(() => {
+    const button = pane.querySelector<HTMLButtonElement>(".mark");
+    if (!button) throw new Error("Missing marker");
+    return button;
+  });
+  marker.focus();
+  expect(document.activeElement).toBe(marker);
+  comments(2);
+  expect(pane.querySelector(".mark")).toBe(marker);
+  expect(marker.isConnected).toBe(true);
+  expect(document.activeElement).toBe(marker);
+  expect(marker.textContent).toBe("2");
+  expect(marker.getAttribute("aria-label")).toBe("2 comments on page 1");
+  comments(0);
+  expect(marker.isConnected).toBe(false);
+  expect(pane.querySelector(".mark")).toBeNull();
+});
+
 test("a jump after the load report waits for its page to join the stack", async () => {
   const { root, send, pane, post } = frame({ numPages: 20, paneHeight: 200 });
   post.mockImplementation((message) => {
@@ -241,6 +277,56 @@ test("a jump after the load report waits for its page to join the stack", async 
   const bounds = root.querySelector<HTMLElement>("#bounds");
   expect(bounds?.style.height).toBe(`${(19 * 1008 + 1000) * 0.125}px`);
   expect(bounds?.style.minHeight).toBe("");
+});
+
+test.each(["no input", "scroll", "new jump"])("a clamped page jump after the next batch with %s", async (input) => {
+  const { root, send, pane, pdf, page } = frame({
+    numPages: 50,
+    paneWidth: 390,
+    paneHeight: 600,
+    pageWidth: 780,
+    pageHeight: 400,
+  });
+  const bounds = root.querySelector<HTMLElement>("#bounds");
+  if (!bounds) throw new Error("Missing bounds");
+  let top = 0;
+  Object.defineProperties(pane, {
+    scrollHeight: { get: () => Number.parseFloat(bounds.style.height) },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(0, Math.min(value, pane.scrollHeight - pane.clientHeight));
+      },
+    },
+  });
+  const next = Promise.withResolvers<typeof page>();
+  let afterNextBatch: number | undefined;
+  pdf.getPage.mockImplementation(async () => {
+    const number = pdf.getPage.mock.calls.length;
+    if (number === 33) return next.promise;
+    if (number === 49) afterNextBatch = pane.scrollTop;
+    return page;
+  });
+  send(new ArrayBuffer(16));
+  await waitFor(() => expect(pdf.getPage).toHaveBeenCalledTimes(33));
+  const jump = (page: number) =>
+    window.dispatchEvent(
+      new MessageEvent("message", { source: window.parent, data: { type: "recense:pdf-goto", page } }),
+    );
+  const target = 31 * 408 * 0.5;
+  jump(32);
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+  expect(pane.scrollTop).toBeLessThan(target);
+  pane.dispatchEvent(new Event("scroll"));
+  if (input === "scroll") {
+    pane.scrollTop = 100;
+    pane.dispatchEvent(new Event("scroll"));
+  } else if (input === "new jump") jump(1);
+  next.resolve(page);
+  await waitFor(() => expect(root.querySelectorAll(".page")).toHaveLength(50));
+  const expected = input === "scroll" ? 100 : input === "new jump" ? 0 : target;
+  expect(afterNextBatch).toBe(expected);
+  expect(pane.scrollTop).toBe(expected);
 });
 
 test("manual zoom can return to a 12.5% Fit with every zoom control", async () => {

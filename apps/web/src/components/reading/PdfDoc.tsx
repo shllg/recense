@@ -73,6 +73,8 @@ export function PdfDoc({
   const [goto, setGoto] = useState<{ page: number; seq: number }>();
   const [focusId, setFocusId] = useState<string>();
   const initialFocus = useRef<HTMLElement>(null);
+  const sheetTitle = useRef<HTMLSpanElement>(null);
+  const existingCards = useRef(new Set<string>());
   const { rows, marks } = useMemo(() => pdfComments(threads, path, pages), [threads, path, pages]);
   const replyClaim = useDraftClaim(
     rows.map(({ thread }) => draftKey(reviewId, thread.target, thread.id)),
@@ -137,11 +139,21 @@ export function PdfDoc({
   }, []);
   function compose(page: number) {
     const target = { kind: "pdf-page", path, page } as const;
+    // The composer reports a save without a thread id. Only a new card on this page can receive focus.
+    existingCards.current = new Set(rows.map(({ thread }) => `thread-${thread.id}`));
     claimDraft(draftKey(reviewId, target), "reading");
     setFocusId(undefined);
     setFormTarget(target);
     dismiss();
     onCommentsOpenChange(true);
+  }
+  function composerFocus(saved: boolean) {
+    const sheet = sheetTitle.current?.closest<HTMLElement>('[role="dialog"]') ?? null;
+    if (!saved || !sheet || !formTarget) return sheet;
+    const cards = sheet.querySelectorAll<HTMLElement>(`[data-pdf-page="${formTarget.page}"] [data-thread-card]`);
+    const card = Array.from(cards).findLast((element) => !existingCards.current.has(element.id));
+    if (card) card.tabIndex = -1;
+    return card ?? sheet;
   }
   function pick(page: number, keyboard: boolean) {
     if (composerOpen || commentsOpen || focusEndsCommentOffer(document.activeElement)) return;
@@ -189,7 +201,7 @@ export function PdfDoc({
         onMark={mark}
       />
       <Sheet
-        title="Comments"
+        title={<span ref={sheetTitle}>Comments</span>}
         side={phone ? "bottom" : "right"}
         open={commentsOpen}
         initialFocus={initialFocus}
@@ -197,7 +209,12 @@ export function PdfDoc({
         returnFocus={returnFocus}
       >
         {rows.map(({ thread, page, placed }) => (
-          <div key={thread.id} className="space-y-2" ref={focusId === thread.id ? focusCard : undefined}>
+          <div
+            key={thread.id}
+            data-pdf-page={page}
+            className="space-y-2"
+            ref={focusId === thread.id ? focusCard : undefined}
+          >
             {placed && (
               <Button
                 onClick={() => {
@@ -234,7 +251,7 @@ export function PdfDoc({
             topics={topics}
             onSaved={() => setFormTarget(null)}
             onCancel={() => setFormTarget(null)}
-            returnFocus={returnFocus}
+            returnFocus={composerFocus}
           />
         )}
       </Sheet>

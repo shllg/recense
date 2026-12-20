@@ -2700,6 +2700,7 @@ and comment limits. Each revision has exactly one writeup. Blob references are o
 upload them first using HEAD/PUT blobs. A missing reference gives `400 blob_missing` without writing.
 Import copies PDF resource blobs and derives their title and page count again on the hub.
 Attach to a hub without `pdf-resources` skips each review with a PDF in any revision.
+Without `pdf-page-comments`, attach skips reviews with a `pdf-page` thread before uploading any blobs.
 A later attach can copy the whole review after the hub updates.
 Media types are chosen on the hub. Rendered writeup and Markdown blobs are untrusted derived
 content: the hub regenerates them from source through the normal sanitizer and rendering budgets.
