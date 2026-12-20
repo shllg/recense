@@ -42,6 +42,54 @@ test("writeup links start at the root; comments receive no doc context", async (
   expect(html(rendered.sections.flatMap((s) => s.blocks))).toContain('href="?tab=docs&#x26;doc=a+b%26c.html"');
   expect(await renderCommentHtml("[doc](docs/b.md#part)")).toBe("<p><a>doc</a></p>");
 });
+
+test("only resolved doc images become PDF cards, with stable surrounding prose and folder-dependent misses", async () => {
+  const resources = new Map([["docs/x.pdf", new Map<string, string>()]]);
+  const source = "Read ![a](x.pdf?y=1#part) here. [plain](x.pdf)";
+  const missed = {};
+  const found = {};
+  const before = await renderDoc(source, "docs/a.md");
+  const after = await renderDoc(source, "docs/a.md", undefined, resources);
+  expect(after[0]).toMatchObject({ text: before[0]?.text, id: before[0]?.id });
+  expect(html(after)).toContain('<a class="recense-pdf-card" href="?tab=docs&#x26;doc=docs%2Fx.pdf"></a>');
+  expect(html(after)).toContain('<a href="?tab=docs&#x26;doc=docs%2Fx.pdf">plain</a>');
+  const cards = await renderDoc(
+    "![a](x.pdf?y=1)\n\n<img src='x.pdf' onerror='evil()' data-path='bad'>",
+    "docs/a.md",
+    undefined,
+    resources,
+    found,
+  );
+  expect(found).toMatchObject({ docBaseUsed: true });
+  expect(cards.map((block) => block.text.trim())).toEqual(["docs/x.pdf", "docs/x.pdf"]);
+  expect(html(cards).match(/class="recense-pdf-card"/g)).toHaveLength(2);
+  expect(html(cards)).not.toMatch(/onerror|evil|src=|data-path|y=1/);
+  const caption = "![a](x.pdf)\n\n## docs/x.pdf";
+  const [heading] = await renderDoc(caption, "docs/a.md");
+  expect((await renderDoc(caption, "docs/a.md", undefined, resources))[1]).toEqual(heading);
+  expect(await renderDoc("![a](x.pdf)", "elsewhere/a.md", undefined, resources, missed)).toEqual([]);
+  expect(missed).toMatchObject({ docBaseUsed: true });
+});
+
+test("author content cannot forge a PDF card or nest one in a link", async () => {
+  const resources = new Map([["x.pdf", new Map<string, string>()], ...docs] as const);
+  const source = [
+    "Text ![a](javascript:alert(1)//x.pdf) ![a](../../../x.pdf) ![a](%2e%2e/x.pdf) ![a](docs/b.md)",
+    '[outer **![a](x.pdf)**](x.pdf) <a href="x.pdf"><span><img src="x.pdf"></span></a>',
+    '<span class="recense-pdf-card" data-doc="x.pdf">fake</span> <a class="recense-pdf-card" href="x.pdf">fake</a>',
+    '<embed src="x.pdf"><object data="x.pdf"></object><iframe src="x.pdf"></iframe>',
+  ].join("\n\n");
+  const rendered = html(await renderDoc(source, "a.md", undefined, resources));
+  expect(rendered).toContain('class="user-content-recense-pdf-card"');
+  expect(rendered).toContain("outer <strong><img");
+  expect(rendered).not.toMatch(/class="recense-pdf-card"|javascript:|src=|data-doc|<embed|<object|<iframe/);
+  const overview = 'Keep ![a](x.pdf) <img src="x.pdf">.';
+  const writeup = await renderWriteup({ overview, tldr: "", decisions: null, topics: {} }, [], { docs: resources });
+  for (const result of [html(writeup.sections.flatMap((s) => s.blocks)), await renderCommentHtml(overview)]) {
+    expect(result).toContain("<img");
+    expect(result).not.toMatch(/recense-pdf-card|href=|src=/);
+  }
+});
 test("doc context cannot bypass hostile content isolation, including glossary and diagrams", async () => {
   const source =
     '<script>evil()</script>\n\n<img src="x" onerror="evil()">\n\n[bad](javascript:evil) <svg><title>evil</title></svg> <a href="/docs/b.md" data-docs="x">root</a>\n\n```mermaid\ngraph TD; A-->B; click A "javascript:evil()"\n```';

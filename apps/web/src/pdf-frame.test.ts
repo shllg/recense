@@ -1,4 +1,4 @@
-import { LIMITS } from "@recense/contract";
+import { LIMITS, PDF_PAGE_LIMIT, PDF_THUMB_LIMITS } from "@recense/contract";
 import { waitFor } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vitest";
 import html from "../pdf-frame.html?raw";
@@ -136,6 +136,35 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
   expect(target.children).toHaveLength(0);
   expect(page.cleanup).toHaveBeenCalledOnce();
   for (const method of [pdf.getAttachments, pdf.getJSActions, pdf.getFieldObjects, pdf.saveDocument])
+    expect(method).not.toHaveBeenCalled();
+});
+
+test("only parent thumbnail jobs within bounds load and invalid page counts fail before rendering", async () => {
+  const { pdf, post, page } = frame({ numPages: PDF_PAGE_LIMIT + 1 });
+  const other = { postMessage: vi.fn() } as unknown as Window;
+  const send = (width: number, source = window.parent) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source,
+        data: { type: "recense:pdf-thumb", width, request: 9, data: new ArrayBuffer(16) },
+      }),
+    );
+  send(96, other);
+  send(PDF_THUMB_LIMITS.maxWidth + 1);
+  send(PDF_THUMB_LIMITS.minWidth - 1);
+  expect(getDocument).not.toHaveBeenCalled();
+  send(96);
+  await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:pdf-thumb-failed", request: 9 }, "*"));
+  expect(getDocument).toHaveBeenCalledOnce();
+  expect(getDocument.mock.results[0]?.value.destroy).toHaveBeenCalledOnce();
+  for (const method of [
+    pdf.getPage,
+    page.render,
+    pdf.getAttachments,
+    pdf.getJSActions,
+    pdf.getFieldObjects,
+    pdf.saveDocument,
+  ])
     expect(method).not.toHaveBeenCalled();
 });
 

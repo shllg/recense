@@ -86,7 +86,7 @@ test("collects parsed relative links from the writeup, Markdown and HTML", async
     await writeFile(join(f.source, name), classicPdf());
   await writeFile(
     join(f.source, "docs/plan.md"),
-    "[spec][ref]\n\n[ref]: md%20spec.pdf?v=2#one\n\n![skip](image.pdf)\n\n`[skip](code.pdf)` [outside](../outside.pdf) [alias](alias.pdf) [shared](shared.pdf)",
+    "[spec][ref]\n\n[ref]: md%20spec.pdf?v=2#one\n\n![preview](image.pdf)\n\n`[skip](code.pdf)` [outside](../outside.pdf) [alias](alias.pdf) [shared](shared.pdf)",
   );
   for (const name of ["alias.pdf", "shared.pdf"])
     await symlink(join(f.source, "outside.pdf"), join(f.source, "docs", name));
@@ -110,7 +110,8 @@ test("collects parsed relative links from the writeup, Markdown and HTML", async
       .filter((f) => f.role === "asset")
       .map((f) => f.path)
       .sort(),
-  ).toEqual(["docs/linked.pdf", "docs/md spec.pdf", "docs/shared.pdf", "writeup.pdf"]);
+  ).toEqual(["docs/image.pdf", "docs/linked.pdf", "docs/md spec.pdf", "docs/shared.pdf", "writeup.pdf"]);
+  expect(f.warnings.join("")).not.toContain("image.pdf");
   expect(f.warnings.filter((line) => line.includes("html.pdf"))).toEqual([
     "recense: skipped html.pdf?v=2: an HTML link to a PDF cannot carry a query\n",
   ]);
@@ -126,6 +127,41 @@ test("collects parsed relative links from the writeup, Markdown and HTML", async
   expect(markdown.request.files.filter((file) => file.role === "asset").map((file) => file.path)).toEqual([
     "docs/html.pdf",
   ]);
+});
+test("Markdown doc images use the PDF link guards in both publish paths, never in the writeup", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "docs"));
+  for (const name of ["docs/one.pdf", "docs/two.PDF", "outside.pdf", "writeup.pdf", "docs/credentials.pdf"])
+    await writeFile(join(f.source, name), classicPdf());
+  await writeFile(join(f.source, "docs/bad.pdf"), "not a PDF");
+  await symlink(join(f.source, "outside.pdf"), join(f.source, "docs/alias.pdf"));
+  await writeFile(
+    join(f.source, "docs/preview.md"),
+    '![one](one.pdf?x#part) <img src="two%2ePDF"> ![again](one.pdf)\n\n' +
+      "![](../outside.pdf) ![](alias.pdf) ![](credentials.pdf) ![](bad.pdf)",
+  );
+  const { manifest, ...options } = await f.shortcut(["docs/preview.md"]);
+  for (const publishOptions of [{}, options]) {
+    const { request } = await f.publish(
+      {
+        ...manifest,
+        writeup: { ...f.manifest.writeup, overview: "![unchanged](writeup.pdf)" },
+      },
+      publishOptions,
+    );
+    expect(request.files.map(({ path, role, parent }) => [path, role, parent])).toEqual([
+      ["preview.md", "doc", undefined],
+      ["one.pdf", "asset", undefined],
+      ["two.PDF", "asset", undefined],
+    ]);
+    expect(request.files[0]?.assets ?? []).toEqual([]);
+    const warnings = f.warnings.splice(0).join("");
+    expect(warnings).not.toMatch(/one\.pdf|two%2ePDF|not a supported image/);
+    expect(warnings).toContain("outside.pdf: not a local visible PDF");
+    expect(warnings).toContain("alias.pdf: target leaves the linking folder");
+    expect(warnings).toContain("credentials.pdf: not a local visible PDF");
+    expect(warnings).toContain("bad.pdf: invalid PDF signature");
+  }
 });
 test("HTML area and SVG links carry their PDFs", async () => {
   const f = await setup();

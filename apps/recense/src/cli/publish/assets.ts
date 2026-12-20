@@ -58,6 +58,8 @@ export function* assetCandidates(
   for (const raw of references) {
     if (seen.has(raw)) continue;
     seen.add(raw);
+    // Both publish paths pass the doc's guarded PDF link collector. It handles its own skips.
+    if (format === "markdown" && takeResource?.(raw)) continue;
     const skip = (reason: string) => warn(assetWarning(raw, reason));
     const local = format === "markdown" ? localMediaPath(raw) : undefined;
     if (local === null) {

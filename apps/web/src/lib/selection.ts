@@ -1,6 +1,7 @@
 import { LIMITS, type RenderedBlock, type TopicTarget } from "@recense/contract";
 import { makeSpan } from "../../../../packages/core/src/place/span.ts";
 import { normalizeText } from "../../../../packages/core/src/render/normalize.ts";
+import { blockUiText } from "./block-ranges.ts";
 
 export function clipText(text: string, limit: number) {
   const clipped = text.slice(0, limit);
@@ -19,7 +20,7 @@ function blockAt(node: Node) {
 function hasOtherBlockText(tail: Range, first: HTMLElement) {
   const walker = first.ownerDocument.createTreeWalker(tail.commonAncestorContainer, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!tail.intersectsNode(node)) continue;
+    if (!tail.intersectsNode(node) || node.parentElement?.closest(blockUiText)) continue;
     const block = blockAt(node);
     if (!block || block === first) continue;
     const start = node === tail.startContainer ? tail.startOffset : 0;
@@ -28,13 +29,12 @@ function hasOtherBlockText(tail: Range, first: HTMLElement) {
   }
   return false;
 }
-// Removal notices are UI text. They have no offsets in the original block.
 function selectedText(range: Range, block: HTMLElement) {
-  if (!block.querySelector(".em-media-removal")) return range.toString();
+  if (!block.querySelector(blockUiText)) return range.toString();
   const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   let text = "";
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!range.intersectsNode(node) || node.parentElement?.classList.contains("em-media-removal")) continue;
+    if (!range.intersectsNode(node) || node.parentElement?.closest(blockUiText)) continue;
     const start = node === range.startContainer ? range.startOffset : 0;
     const end = node === range.endContainer ? range.endOffset : undefined;
     text += (node as Text).data.slice(start, end);

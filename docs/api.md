@@ -410,6 +410,11 @@ Symlinks, submodules and unrecognized sides cause the CLI to omit the image for 
 
 ### Writeup and Markdown doc media
 
+In a Markdown doc, `![alt](guide.pdf)` or `<img src="guide.pdf">` naming a PDF resource
+outside an author link becomes a preview card. The card always shows the file name and adds
+the title, page count and first-page picture when available. The whole card opens the viewer
+at page 1. Plain links stay links. Writeups and comments have no PDF cards.
+
 `RevisionView.removedMedia` defaults to an empty array. It holds up to `mediaPerRevision` entries
 `{ url, removedAt }` with a `/api/v1/media/<sha256>` URL and an ISO UTC timestamp. In this
 revision's writeup, the server replaces each matching image or recording's `src` with
@@ -1729,6 +1734,15 @@ The frame listens only to its parent. The parent listens only to its own frame w
 stops accepting messages on an unexpected load, a second ready or a second PDF load report.
 
 - The frame sends `{ type: "recense:pdf-ready" }` once listening.
+- For a preview, the parent uses a separate hidden frame. After ready it transfers
+  `{ type: "recense:pdf-thumb", request, data, width }` with a nonnegative safe integer request,
+  an ArrayBuffer of at most 25 MiB and an integer width of 32 to 256 CSS pixels. The frame
+  draws page 1 at up to twice that resolution and transfers
+  `{ type: "recense:pdf-thumb-drawn", request, png, width, height, pages }` or sends
+  `{ type: "recense:pdf-thumb-failed", request }`. The PNG is an ArrayBuffer of at most 1 MiB,
+  each dimension is an integer from 1 through 1024 pixels and pages is an integer from 1
+  through 100000. The parent checks the pending request and PNG signature. It runs one job
+  at a time, replacing the frame on failure or after a 20 second timeout.
 - After ready, the parent transfers `{ type: "recense:pdf-open", data, theme }`. The data is
   an ArrayBuffer of at most 25 MiB. The theme is `light` or `dark`. Later changes use
   `{ type: "recense:pdf-theme", theme }`.
@@ -2906,7 +2920,8 @@ A parentless asset ending in `.pdf` (case-insensitive) is a resource. It has no 
 notes and no doc may list it as an asset. Its path follows the manifest resource rules. Each PDF
 must contain the signature `%PDF-` in the first 1024 bytes. Publish and import refuse a missing
 signature with `400 invalid_request` naming the resource path. Relative doc and writeup links can
-open a resource at `?tab=docs&doc=<path>`. The server advertises `pdf-resources` for this support.
+open a resource at `?tab=docs&doc=<path>`. Markdown doc image syntax naming a resource renders
+as a card linking to that same viewer without a fragment. The server advertises `pdf-resources` for this support.
 
 Every other asset with no `parent` is writeup media. Its extension is png, jpg, jpeg, gif, webp, avif, mp4 or webm
 (case insensitive), no segment starts with `.`, and it has no `topic`, `assets` or `notes`. No
@@ -2998,6 +3013,7 @@ Publish ignores `prepared` and omits it from the request.
 ends in `.pdf` ignoring case, contains no colon or hidden segment, and is unique across resources,
 docs and media. An optional source also ends in `.pdf` and follows the media source guards.
 The CLI also collects PDFs listed as docs, linked from writeup Markdown or docs, or found in a published folder.
+Markdown doc image syntax (including raw `img`) carries a PDF under the same rules as a doc link.
 A linked PDF must be inside the repository or published root for a writeup, or inside the linking
 document's folder for Markdown and HTML docs. The CLI warns and skips links outside that folder.
 

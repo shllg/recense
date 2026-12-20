@@ -1,6 +1,6 @@
 import "./src/lib/browser-validation-boot.ts";
 import "./src/pdf-polyfills.ts";
-import { type PdfFromFrame, PdfToFrame, pdfLinkUrl } from "@recense/contract";
+import { PDF_PAGE_LIMIT, PDF_THUMB_LIMITS, type PdfFromFrame, PdfToFrame, pdfLinkUrl } from "@recense/contract";
 import type { PageViewport, PDFDocumentLoadingTask, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { AnnotationMode, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.mjs";
@@ -24,6 +24,8 @@ export class BundledPdfData {
 }
 
 const MAX_CANVAS_PIXELS = 16_777_216;
+const MAX_CANVAS_SIDE = 16_384;
+const MAX_PIXEL_RATIO = 2;
 const MAX_DRAWN_PAGES = 24;
 const MAX_DRAWN_PIXELS = 2 * MAX_CANVAS_PIXELS;
 const MIN_FIT = 0.05;
@@ -103,29 +105,94 @@ function release(page: Page) {
 
 type Size = { width: number; height: number };
 
-export function canvasSize({ width, height }: Size, zoom: number, pixelRatio: number): Size {
+export function canvasSize({ width, height }: Size, zoom: number, pixelRatio: number, maxSide = MAX_CANVAS_SIDE): Size {
   const density = Math.min(
-    zoom * Math.min(pixelRatio || 1, 2),
+    zoom * Math.min(pixelRatio || 1, MAX_PIXEL_RATIO),
     Math.sqrt(MAX_CANVAS_PIXELS / (width * height)),
-    16384 / Math.max(width, height),
+    maxSide / Math.max(width, height),
   );
   return { width: Math.max(1, Math.floor(width * density)), height: Math.max(1, Math.floor(height * density)) };
 }
 
+function loadPdf(data: ArrayBuffer) {
+  return getDocument({
+    data,
+    enableXfa: false,
+    useWasm: false,
+    useSystemFonts: true,
+    stopAtErrors: false,
+    disableAutoFetch: true,
+    disableStream: true,
+    disableRange: true,
+    useWorkerFetch: false,
+    cMapPacked: true,
+    BinaryDataFactory: BundledPdfData,
+    cMapUrl: null,
+    standardFontDataUrl: null,
+    wasmUrl: null,
+    iccUrl: null,
+    maxImageSize: 134_217_728,
+  });
+}
+
+async function checkedPdf(loading: PDFDocumentLoadingTask) {
+  const pdf = await loading.promise;
+  if (!Number.isInteger(pdf.numPages) || pdf.numPages < 1 || pdf.numPages > PDF_PAGE_LIMIT)
+    throw new Error("Invalid page count");
+  return pdf;
+}
+
+function pageViewport(page: PDFPageProxy) {
+  const viewport = page.getViewport({ scale: 96 / 72 });
+  if (![viewport.width, viewport.height].every((v) => Number.isFinite(v) && v > 0))
+    throw new Error("Invalid page size");
+  return viewport;
+}
+
+function renderPage(pdf: PDFPageProxy, viewport: PageViewport, canvas: HTMLCanvasElement) {
+  return pdf.render({
+    canvas,
+    viewport,
+    transform: [canvas.width / viewport.width, 0, 0, canvas.height / viewport.height, 0, 0],
+    annotationMode: AnnotationMode.ENABLE,
+  });
+}
+
+type ThumbJob = Extract<PdfToFrame, { type: "recense:pdf-thumb" }>;
+
+async function drawThumbnail({ data, width, request }: ThumbJob, signal: AbortSignal) {
+  const canvas = document.createElement("canvas");
+  const loading = loadPdf(data);
+  const destroy = () => void loading.destroy();
+  signal.addEventListener("abort", destroy, { once: true });
+  try {
+    const pdf = await checkedPdf(loading);
+    const page = await pdf.getPage(1);
+    const viewport = pageViewport(page);
+    const size = canvasSize(viewport, width / viewport.width, devicePixelRatio, PDF_THUMB_LIMITS.maxSide);
+    canvas.width = size.width;
+    canvas.height = size.height;
+    await renderPage(page, viewport, canvas).promise;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob?.size || blob.size > PDF_THUMB_LIMITS.pngBytes) throw new Error("Invalid thumbnail");
+    const png = await blob.arrayBuffer();
+    const reply: PdfFromFrame = { type: "recense:pdf-thumb-drawn", request, png, ...size, pages: pdf.numPages };
+    if (!signal.aborted) window.parent.postMessage(reply, "*", [png]);
+  } finally {
+    canvas.width = canvas.height = 0;
+    signal.removeEventListener("abort", destroy);
+    if (!signal.aborted) await loading.destroy();
+  }
+}
+
 async function draw(page: Page, size: Size) {
-  const { width, height } = page.viewport;
   const canvas = document.createElement("canvas");
   canvas.width = size.width;
   canvas.height = size.height;
   page.canvas = canvas;
   page.element.replaceChildren(canvas);
   try {
-    page.task = page.pdf.render({
-      canvas,
-      viewport: page.viewport,
-      transform: [canvas.width / width, 0, 0, canvas.height / height, 0, 0],
-      annotationMode: AnnotationMode.ENABLE,
-    });
+    page.task = renderPage(page.pdf, page.viewport, canvas);
     await page.task.promise;
     if (canvas !== page.canvas) return;
     const annotations = await page.pdf.getAnnotations({ intent: "display" });
@@ -462,35 +529,15 @@ export function startPdfFrame(root: HTMLElement) {
 
   async function open(data: ArrayBuffer) {
     try {
-      loading = getDocument({
-        data,
-        enableXfa: false,
-        useWasm: false,
-        useSystemFonts: true,
-        stopAtErrors: false,
-        disableAutoFetch: true,
-        disableStream: true,
-        disableRange: true,
-        useWorkerFetch: false,
-        cMapPacked: true,
-        BinaryDataFactory: BundledPdfData,
-        cMapUrl: null,
-        standardFontDataUrl: null,
-        wasmUrl: null,
-        iccUrl: null,
-        maxImageSize: 134_217_728,
-      });
-      const pdf = await loading.promise;
-      if (pdf.numPages < 1 || pdf.numPages > 100000) throw new Error("Invalid page count");
+      loading = loadPdf(data);
+      const pdf = await checkedPdf(loading);
       pageCount = pdf.numPages;
       const fragment = document.createDocumentFragment();
       for (let n = 1; n <= pdf.numPages; n++) {
         if (signal.aborted || failed) return;
         const page = await pdf.getPage(n);
         if (signal.aborted || failed) return;
-        const viewport = page.getViewport({ scale: 96 / 72 });
-        if (![viewport.width, viewport.height].every((v) => Number.isFinite(v) && v > 0))
-          throw new Error("Invalid page size");
+        const viewport = pageViewport(page);
         const element = document.createElement("div");
         element.className = "page";
         element.dataset.index = String(n - 1);
@@ -533,7 +580,12 @@ export function startPdfFrame(root: HTMLElement) {
       const message = PdfToFrame.safeParse(event.data);
       if (!message.success) return;
       const state = message.data;
-      if (state.type === "recense:pdf-comments") updateComments(state);
+      if (state.type === "recense:pdf-thumb") {
+        if (!loading)
+          void drawThumbnail(state, signal).catch(() => {
+            if (!signal.aborted) post({ type: "recense:pdf-thumb-failed", request: state.request });
+          });
+      } else if (state.type === "recense:pdf-comments") updateComments(state);
       else if (state.type === "recense:pdf-goto") {
         if (pages.length && state.page <= pageCount) {
           pendingPage = { page: state.page, scrollTop: view.scrollTop };

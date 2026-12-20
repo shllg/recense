@@ -41,6 +41,7 @@ type RenderData = NonNullable<HtmlElement["data"]> & {
   recenseMedia?: string;
   recensePinNotes?: boolean;
   recenseMediaPath?: string;
+  recensePdfPath?: string;
   recenseUnlistedMediaPath?: string;
 };
 
@@ -253,6 +254,10 @@ function identityText(node: HtmlNode): string {
   // A re-shot image at the same path must show as changed.
   if (node.type === "element" && renderData(node).recenseMedia !== undefined)
     return `\u0000media${renderData(node).recenseMedia}`;
+  // Only cards in otherwise empty blocks have children. Keep their fallback from
+  // taking the identity of an existing caption or heading that names the file.
+  if (node.type === "element" && node.children.length && renderData(node).recensePdfPath)
+    return `\u0000pdf${JSON.stringify(renderData(node).recensePdfPath)}`;
   if (node.type === "text") return node.value;
   return "children" in node ? node.children.map(identityText).join("") : "";
 }
@@ -298,11 +303,32 @@ export async function blocksFromTree(
   const append = async ({ kind, node, source }: Fragment) => {
     let html = source !== undefined ? "" : stringifyBlock(node, stringify);
     // Diagrams and charts have no HTML; their source is the text of the whole commentable block.
-    const text = source ?? blockText(html);
+    let text = source ?? blockText(html);
     if (source === undefined && normalizeText(text) === "") {
-      // Even an empty chart spec has a visible code fallback.
-      const classes = fenceCode(node)?.properties.className;
-      if (!Array.isArray(classes) || !classes.includes("language-chart")) return;
+      // An image alone used to produce no block. Give just these new blocks a text
+      // fallback, leaving the text and identity of surrounding prose unchanged.
+      let cards = false;
+      visitElements(node, (element) => {
+        const path = renderData(element).recensePdfPath;
+        if (!path) return;
+        cards = true;
+        element.children = [
+          {
+            type: "element",
+            tagName: "span",
+            properties: { className: ["recense-pdf-fallback"] },
+            children: [{ type: "text", value: path }],
+          },
+        ];
+      });
+      if (cards) {
+        html = stringifyBlock(node, stringify);
+        text = blockText(html);
+      } else {
+        // Even an empty chart spec has a visible code fallback.
+        const classes = fenceCode(node)?.properties.className;
+        if (!Array.isArray(classes) || !classes.includes("language-chart")) return;
+      }
     }
     const hash = await blockHash(normalizeText(source ?? identityText(node)));
     const count = (occurrences.get(hash) ?? 0) + 1;

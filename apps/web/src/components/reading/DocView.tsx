@@ -35,10 +35,38 @@ import { GlossaryTerms } from "./GlossaryTerms.tsx";
 import { HtmlDocFrame, type HtmlNavigation } from "./HtmlDocFrame.tsx";
 import { IssueCards } from "./IssueCards.tsx";
 import { PdfDoc } from "./PdfDoc.tsx";
+import { PdfPreviews } from "./PdfPreviews.tsx";
 import { ReadingMenu } from "./ReadingMenu.tsx";
 import { SourceView } from "./SourceView.tsx";
 
-export function DocView({
+type DocViewProps = ReaderProps & {
+  entry?: ReadingEntry;
+  returning?: boolean;
+  headingTarget?: string;
+  visit?: unknown;
+  docs: ReadingDoc[];
+  repoUrl?: string | null;
+  issueRefs?: RevisionView["issueRefs"];
+  openDoc?: ReadingDoc;
+  search: ReviewSearch;
+  targeted: boolean;
+  onOpenDoc: (doc: ReadingDoc) => void;
+  navigation?: HtmlNavigation;
+  composingPath?: string;
+  jump?: PassageJump;
+  onHeading?: (id: string) => void;
+  back?: { title: string; go: () => void };
+};
+
+export function DocView(props: DocViewProps) {
+  return (
+    <PdfPreviews key={`${props.reviewId}:${props.revision}`} docs={props.docs}>
+      <DocContent {...props} />
+    </PdfPreviews>
+  );
+}
+
+function DocContent({
   docs,
   repoUrl,
   issueRefs,
@@ -56,24 +84,7 @@ export function DocView({
   headingTarget,
   visit,
   ...props
-}: ReaderProps & {
-  entry?: ReadingEntry;
-  returning?: boolean;
-  headingTarget?: string;
-  visit?: unknown;
-  docs: ReadingDoc[];
-  repoUrl?: string | null;
-  issueRefs?: RevisionView["issueRefs"];
-  openDoc?: ReadingDoc;
-  search: ReviewSearch;
-  targeted: boolean;
-  onOpenDoc: (doc: ReadingDoc) => void;
-  navigation?: HtmlNavigation;
-  composingPath?: string;
-  jump?: PassageJump;
-  onHeading?: (id: string) => void;
-  back?: { title: string; go: () => void };
-}) {
+}: DocViewProps) {
   const phone = useLayout() === "phone";
   const root = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
