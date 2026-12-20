@@ -51,6 +51,25 @@ test("resolves a moved quote only in blocks of the same kind and heading level",
   expect(resolveLinkedBlock(heading.id, 1, old, 2, [source(block(heading.id, "Heading", 3))])?.revision).toBe(1);
 });
 
+test("a paragraph link to a PDF card follows another copy of the card but skips identical prose", async () => {
+  const path = "plan.md";
+  const docs = new Map([["report.pdf", new Map<string, string>()]]);
+  const doc = async (markdown: string): Promise<BlockSource> => ({
+    where: { area: "doc", path },
+    blocks: await renderDoc(markdown, path, undefined, docs),
+  });
+  const original = await doc("![](report.pdf)\n\n![](report.pdf)");
+  const id = original.blocks[1]?.id ?? "";
+  expect(id).toMatch(/-2$/);
+  const read = (latest: BlockSource) => resolveLinkedBlock(id, 1, [original], 2, [latest]);
+  expect(read(await doc("report.pdf"))).toMatchObject({ spot: "paragraph", revision: 1 });
+  expect(read(await doc("report.pdf\n\n![](report.pdf)"))).toMatchObject({
+    spot: "paragraph",
+    revision: 2,
+    markdown: "report.pdf",
+  });
+});
+
 test("same-base renames follow the path in the base even across two renames", () => {
   const file = (path: string, oldPath: string | null) => ({ path, oldPath, role: "doc", mediaType: "text/html" });
   const original = { base: "a", files: [file("one.html", "base.html")] };

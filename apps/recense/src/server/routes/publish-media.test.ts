@@ -266,7 +266,7 @@ test("serves a review PDF as an owner-scoped attachment and rewrites document li
   const bytes = classicPdf();
   const resource = await recordingAsset("spec.pdf", bytes);
   const doc = {
-    ...(await recordingAsset("docs/read.md", Buffer.from("[Spec](../spec.pdf#part)"))),
+    ...(await recordingAsset("docs/read.md", Buffer.from("[Spec](../spec.pdf#part)\n\n![Spec](../spec.pdf)"))),
     role: "doc" as const,
   };
   const response = await publishFiles([resource, doc], "[Spec](spec.pdf)");
@@ -290,7 +290,10 @@ test("serves a review PDF as an owner-scoped attachment and rewrites document li
       .join(""),
   ).toContain(href);
   const md = read.docs[0];
-  expect(md?.kind === "markdown" && md.blocks.map((b) => b.html).join("")).toContain(href);
+  if (md?.kind !== "markdown") throw new Error("Missing Markdown doc");
+  expect(md.blocks[0]?.html).toContain(href);
+  expect(md.blocks[0]).not.toHaveProperty("pdfCard");
+  expect(md.blocks[1]).toMatchObject({ kind: "paragraph", text: "spec.pdf", pdfCard: true });
   const path = `/media/${resource.newBlob}`;
   const download = await f.request(path, "GET");
   expect(download.headers.get("content-disposition")).toBe("attachment");

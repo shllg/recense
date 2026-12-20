@@ -85,7 +85,12 @@ export function PdfCard({ host, path, details }: PdfCardHost) {
       )}
       {!details && text.name && (
         <span className="recense-pdf-name">
-          <bdi className="recense-pdf-path">{text.name}</bdi>
+          {text.folder && (
+            <span className="recense-pdf-folder">
+              <span className="recense-pdf-folder-text">{text.folder}</span>
+            </span>
+          )}
+          <span className="recense-pdf-file">{text.file}</span>
         </span>
       )}
       <span>{text.summary}</span>

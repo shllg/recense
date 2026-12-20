@@ -68,9 +68,10 @@ function cards(...paths: string[]) {
 
 test.each([
   { ...guide, heading: "Garden guide" },
-  { ...guide, path: "docs/archive/דוחות/guide.pdf", heading: "Garden guide" },
+  { ...guide, path: "ארכיון/סקרים/2026/guide.pdf", heading: "Garden guide" },
   { ...guide, title: null, heading: "guide.pdf" },
   { ...guide, title: "guide.pdf", heading: "guide.pdf" },
+  { ...guide, path: "guide.pdf", heading: "Garden guide" },
   { ...guide, path: "guide.pdf", title: null, heading: "guide.pdf" },
 ])("a card-only paragraph pick marks the visible path for $path (title $title)", async ({ heading, ...resource }) => {
   vi.stubGlobal("CSS", { highlights: new Map() });
@@ -96,28 +97,40 @@ test.each([
   const link = screen.getByRole("link", { name: `Open PDF ${heading}, 8 pages` });
   const fallback = link.querySelector<HTMLElement>(".recense-pdf-fallback");
   if (!fallback) throw new Error("Missing card fallback");
-  const pathText = screen.getByText(resource.path);
-  expect(fallback.querySelector("bdi")).toBe(pathText);
+  const folder = fallback.querySelector(".recense-pdf-folder");
+  const inner = folder?.querySelector(".recense-pdf-folder-text");
+  const file = fallback.querySelector(".recense-pdf-file");
+  if (!file) throw new Error("Missing file name");
+  expect(file.textContent).toBe("guide.pdf");
+  if (!resource.path.includes("/")) expect(folder).toBeNull();
+  else expect(inner?.textContent).toBe(resource.path.slice(0, resource.path.lastIndexOf("/") + 1));
   expect(fallback.textContent).toBe(resource.path);
   expect(fallback.dir).toBe("auto");
   expect(getComputedStyle(link).display).toBe("grid");
   expect(isInaccessible(fallback)).toBe(false);
-  const title = heading === resource.path ? fallback : screen.getByText(heading);
-  expect(link.querySelector(".recense-pdf-title")).toBe(title);
+  const title = link.querySelector(".recense-pdf-title");
+  if (!title) throw new Error("Missing card title");
+  expect(title.textContent).toBe(heading);
   expect(getComputedStyle(title).order).toBe("-1");
   expect(link.querySelector(".recense-pdf-name")).toBe(heading === resource.path ? null : fallback);
   if (heading !== resource.path) {
-    expect(getComputedStyle(fallback).direction).toBe("rtl");
-    expect(getComputedStyle(fallback).textAlign).toBe("left");
-    expect(getComputedStyle(pathText).unicodeBidi).toBe("plaintext");
-  }
+    expect(getComputedStyle(fallback).display).toBe("flex");
+    expect(getComputedStyle(fallback).direction).toBe("ltr");
+    expect(getComputedStyle(file).unicodeBidi).toBe("isolate");
+    if (folder && inner) {
+      expect(getComputedStyle(folder).direction).toBe("rtl");
+      expect(getComputedStyle(folder).textAlign).toBe("left");
+      expect(getComputedStyle(inner).direction).toBe("ltr");
+      expect(getComputedStyle(inner).unicodeBidi).toBe("isolate");
+    }
+  } else expect(title).toBe(fallback);
   expect(link.textContent).toContain("PDF · 8 pages");
   const { entries, highlights } = readerThreadRanges(container, new Map([[block.id, [thread]]]), new Map());
   const range = highlights[0]?.get(thread.id);
   if (!range) throw new Error("Missing card highlight");
   expect(range.toString()).toBe(block.text);
-  expect(range.startContainer).toBe(pathText.firstChild);
-  expect(range.endContainer).toBe(pathText.firstChild);
+  expect(range.startContainer).toBe((inner ?? file).firstChild);
+  expect(range.endContainer).toBe(file.firstChild);
   // happy-dom has no layout. Give the visible path one line for the margin marker.
   vi.spyOn(range, "getClientRects").mockReturnValue([new DOMRect(100, 30, 60, 16)] as unknown as DOMRectList);
   expect(threadChips(entries, container)).toEqual([{ top: 30, entries }]);
@@ -161,7 +174,10 @@ test("two embeds share one draw and image, keep their boxes and release the URL 
   for (const link of links) {
     expect(link.className).toBe("recense-pdf-card");
     expect(link.querySelector(".recense-pdf-title")?.getAttribute("dir")).toBe("auto");
-    expect(link.querySelector(".recense-pdf-name bdi")?.textContent).toBe(guide.path);
+    const name = link.querySelector(".recense-pdf-name");
+    expect(name?.querySelector(".recense-pdf-folder > .recense-pdf-folder-text")?.textContent).toBe("docs/");
+    expect(name?.querySelector(".recense-pdf-file")?.textContent).toBe("guide.pdf");
+    expect(name?.textContent).toBe(guide.path);
     expect(link.querySelector("img, svg")).toBeNull();
   }
   expect(screen.getAllByTitle(frameTitle)).toHaveLength(1);
@@ -348,7 +364,8 @@ test("a timeout aborts the fetch and the next job needs a new ready", async () =
   expect(first.post).not.toHaveBeenCalled();
   expect(screen.getByTitle(frameTitle)).not.toBe(first.frame);
   expect(fetch).toHaveBeenCalledOnce();
-  expect(screen.getByText(guide.path)).toBeTruthy();
+  const link = screen.getByRole("link", { name: /Garden guide/ });
+  expect(link.querySelector(".recense-pdf-name")?.textContent).toBe(guide.path);
 });
 
 test("unlisted paths never fetch and a PDF over the size limit never crosses the frame boundary", async () => {

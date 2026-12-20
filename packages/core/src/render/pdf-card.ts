@@ -4,12 +4,15 @@ import { plural } from "@recense/contract/rules";
 export const PDF_PICTURE_WIDTH = 96;
 
 export function pdfCardText(path: string, title: string | null, pages: number | null) {
-  const filename = path.slice(path.lastIndexOf("/") + 1);
-  const heading = title || filename;
+  const start = path.lastIndexOf("/") + 1;
+  const file = path.slice(start);
+  const heading = title || file;
   const count = pages ? `${pages} ${plural(pages, "page")}` : "";
   return {
     heading,
     name: heading === path ? "" : path,
+    folder: path.slice(0, start),
+    file,
     summary: count ? `PDF · ${count}` : "PDF",
     label: `Open PDF ${heading}${count ? `, ${count}` : ""}`,
   };

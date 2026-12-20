@@ -195,6 +195,22 @@ test("review views validate their states, limits, rendered blocks and doc varian
   ).toBe(false);
 });
 
+test("the optional PDF card marker survives parsing and older clients strip only the marker", () => {
+  const block = {
+    id: "doc-12345678-abcdef01",
+    section: "doc-12345678",
+    kind: "paragraph",
+    html: "<p>docs/report.pdf</p>",
+    text: "docs/report.pdf",
+  };
+  const card = { ...block, pdfCard: true };
+  expect(contract.RenderedBlock.parse(card)).toStrictEqual(card);
+  expect(contract.RenderedBlock.parse(block)).toStrictEqual(block);
+  expect(contract.RenderedBlock.omit({ pdfCard: true }).parse(card)).toStrictEqual(block);
+  expect(contract.RenderedBlock.safeParse({ ...block, pdfCard: false }).success).toBe(false);
+  expect(contract.RenderedBlockKind.safeParse("pdf").success).toBe(false);
+});
+
 test("project names are nullable and bounded, with an absent name defaulting to null", () => {
   for (const schema of [contract.InboxItem.shape.project, contract.ReviewView.shape.project]) {
     expect(schema.parse(null)).toBeNull();

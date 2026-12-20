@@ -1580,9 +1580,12 @@ revision-only rule above.
 `viewedOn` is the positive revision sequence when marked.
 Both are absent without a mark. Marks follow the current path, including for renames.
 
-`RenderedBlock = { id: BlockId, section, kind, html, text, source? }` mirrors core's `Block`.
+`RenderedBlock = { id: BlockId, section, kind, html, text, source?, pdfCard?: true }` mirrors core's `Block`.
 Kinds are `heading | paragraph | item | code | table | quote | diagram | chart`. Diagram and chart source is optional.
 A chart block has empty `html` and its fence text in `source`.
+The optional `pdfCard` field is additive under `/api/v1`. A Markdown doc block containing only
+PDF cards has `pdfCard: true` and keeps its original `kind`. Each card contributes the PDF's full
+path to the block's `text`. Other blocks omit the field. Older clients strip it.
 `RenderedWriteup = { area?: WriteupArea, newInRevision?: { topic?: TopicSlug, section?: NewInRevisionSection, thread?: UUID, blockId?: BlockId, blockIds: BlockId[] }[], needsYou?: { kind: NeedsYouKind, topic?: TopicSlug, blockIds: BlockId[] }[], checked?: { kind: CheckedKind, blockIds: BlockId[] }[], terms?: GlossaryTerm[], sections: { key, label, topic: string | null, blocks: RenderedBlock[] }[] }`
 mirrors core's rendered writeup. These are server-rendered blocks, never browser-rendered Markdown.
 Markdown docs are `{ path, kind: "markdown", title?, headings?, terms?: GlossaryTerm[], blocks: RenderedBlock[] }`

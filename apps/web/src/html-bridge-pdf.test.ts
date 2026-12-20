@@ -102,7 +102,9 @@ test("all three embeds reserve the Markdown box, preserve fallback text and shar
   for (const { button } of cards.filter((_, i) => i !== 1)) {
     expect(button.querySelector(".title")?.textContent).toBe(reply.title);
     expect(button.querySelector(".title")?.getAttribute("dir")).toBe("auto");
-    expect(button.querySelector(".name bdi")?.textContent).toBe(path);
+    expect(button.querySelector(".name .folder > .folder-text")?.textContent).toBe("my docs/");
+    expect(button.querySelector(".name .file")?.textContent).toBe("Garden guide.PDF");
+    expect(button.querySelector(".name")?.textContent).toBe(path);
     expect(button.textContent).toContain("PDF · 8 pages");
     expect(button.getAttribute("aria-label")).toBe(`Open PDF ${reply.title}, 8 pages`);
     expect(button.querySelector("img,svg")).toBeNull();
@@ -129,6 +131,20 @@ test("all three embeds reserve the Markdown box, preserve fallback text and shar
   expect(sources[0]?.getAttribute("width")).toBe("600");
   expect(sources[1]?.style.color).toBe("red");
   expect(sources[1]?.textContent).toBe("Keep me");
+});
+
+test("a root PDF shows just the file part while its title differs from its path", () => {
+  const b = bridge('<embed src="../other.pdf">');
+  b.message(docs);
+  const source = b.document.querySelector("embed");
+  if (!source) throw new Error("Missing embed");
+  const name = b.hostFor(source).button.querySelector(".name");
+  expect(name?.matches(":empty")).toBe(true);
+  b.message({ ...reply, path: "other.pdf", title: "Other" });
+  expect(name?.querySelector(".folder")).toBeNull();
+  expect(name?.querySelector(".file")?.textContent).toBe("other.pdf");
+  b.message({ ...reply, path: "other.pdf", title: null });
+  expect(name?.matches(":empty")).toBe(true);
 });
 
 test("a slotted PDF card keeps the source's named slot", () => {

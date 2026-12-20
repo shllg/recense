@@ -334,16 +334,31 @@
     text-decoration: underline;
   }
   .recense-pdf-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: flex;
+    direction: ltr;
     white-space: nowrap;
-    direction: rtl;
-    text-align: left;
+    min-width: 0;
     font: var(--type-path);
     font-feature-settings: var(--mono-features);
   }
-  .recense-pdf-path {
-    unicode-bidi: plaintext;
+  .recense-pdf-name .recense-pdf-folder {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    direction: rtl;
+    text-align: left;
+  }
+  .recense-pdf-name .recense-pdf-folder-text {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+  .recense-pdf-name .recense-pdf-file {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    unicode-bidi: isolate;
   }
   /* Writeup images: the server wraps each one with a caption and sends its pixel size, which the app
      copies into --recense-media-w and --recense-media-h. An image is never drawn above its own size

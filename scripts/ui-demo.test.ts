@@ -247,9 +247,13 @@ test("the PDF review links to the samples and embeds PDFs in Markdown and HTML",
   const transect = "specs/archive/2026/field-surveys/eastern-ridge/transect-notes.pdf";
   assert(paragraphs.includes(`![Transect notes](${transect})`));
   assert.deepEqual(pdfInfo(readFileSync(join(folder, transect))), { title: "Transect notes", pages: 1 });
+  const ridge = "specs/ארכיון/סקרים/2026/ridge-notes.pdf";
+  assert.equal(paragraphs[paragraphs.indexOf(`![Transect notes](${transect})`) + 1], `![Ridge notes](${ridge})`);
+  assert.deepEqual(pdfInfo(readFileSync(join(folder, ridge))), { title: "Ridge notes", pages: 1 });
   const survey = readFileSync(join(folder, "survey.html"), "utf8");
   assert.match(survey, /href="specs\/survey-card\.pdf"/);
   assert(survey.includes('<embed src="specs/survey-card.pdf" type="application/pdf" width="600" height="400">'));
+  assert(survey.includes(`<embed src="${transect}" type="application/pdf" width="600" height="400">`));
   const guide = readFileSync(join(folder, "specs", "field-guide.pdf"));
   assert(guide.length >= 9_000_000 && guide.length <= 11_000_000);
   assert.deepEqual(pdfInfo(guide), { title: "Synthetic field guide", pages: 20 });

@@ -72,12 +72,31 @@ test("only resolved doc images become PDF cards, with stable surrounding prose a
   expect(missed).toMatchObject({ docBaseUsed: true });
 });
 
-test("a standalone card shows the full path and keeps its block identity", async () => {
+test("card-only blocks keep their kind, markup, path and identity while mixed prose gets no PDF marker", async () => {
   const resources = new Map([["docs/x.pdf", new Map<string, string>()]]);
-  const render = () => renderDoc("![a](x.pdf)", "docs/a.md", undefined, resources);
+  const source = "![a](x.pdf)\n\n- ![a](x.pdf)\n\n> ![a](x.pdf)\n\nSee ![a](x.pdf) here.";
+  const render = () => renderDoc(source, "docs/a.md", undefined, resources);
   const first = await render();
-  expect(first[0]).toMatchObject({ id: "doc-5231f8a1-f86c540f", text: "docs/x.pdf" });
-  expect(first[0]?.html).toContain('<bdi class="recense-pdf-path">docs/x.pdf</bdi>');
+  const link = '<a class="recense-pdf-card" href="?tab=docs&#x26;doc=docs%2Fx.pdf">';
+  const card =
+    link +
+    '<span class="recense-pdf-details"><span class="recense-pdf-fallback" dir="auto">' +
+    '<span class="recense-pdf-folder"><span class="recense-pdf-folder-text">docs/</span></span>' +
+    '<span class="recense-pdf-file">x.pdf</span></span></span></a>';
+  const id = "doc-5231f8a1-f86c540f";
+  expect(first).toMatchObject([
+    { id, kind: "paragraph", pdfCard: true, text: "docs/x.pdf", html: `<p>${card}</p>` },
+    { id: `${id}-2`, kind: "item", pdfCard: true, text: "docs/x.pdf", html: `<ul><li>${card}</li></ul>` },
+    {
+      id: `${id}-3`,
+      kind: "quote",
+      pdfCard: true,
+      text: "\ndocs/x.pdf\n",
+      html: `<blockquote>\n<p>${card}</p>\n</blockquote>`,
+    },
+    { kind: "paragraph", text: "See  here.", html: `<p>See ${link}</a> here.</p>` },
+  ]);
+  expect(first[3]).not.toHaveProperty("pdfCard");
   expect(await render()).toEqual(first);
 });
 
@@ -92,27 +111,50 @@ test("a removed PDF card's quote does not move to a same-named PDF in another fo
   expect(placeTextSpan(remaining, quote)).toEqual({ status: "unplaced", reason: "block-gone" });
 });
 
-test("a root PDF card follows only its whole path across block ids", async () => {
+test("only whole paths match PDF cards across block ids, while prose still accepts a card's quote", async () => {
   const paths = ["report.pdf", "archive/report.pdf"];
   const resources = new Map(paths.map((path) => [path, new Map<string, string>()]));
-  const [card, nested, mention] = await renderDoc(
-    "![](report.pdf)\n\n![](archive/report.pdf)\n\nSee report.pdf for details.",
+  const [card, nested, mention, moved, copy] = await renderDoc(
+    "![](report.pdf)\n\n![](archive/report.pdf)\n\nSee report.pdf for details.\n\n> ![](report.pdf)\n\n- ![](report.pdf)",
     "plan.md",
     undefined,
     resources,
   );
-  if (!card || !nested || !mention) throw new Error("Missing card or paragraph");
+  if (!card || !nested || !mention || !moved || !copy) throw new Error("Missing card or paragraph");
   const quote = makeSpan(card, 0, card.text.length);
-  for (const other of [nested, mention]) {
-    expect(placeTextSpan([other], quote)).toEqual({ status: "unplaced", reason: "block-gone" });
-  }
-  const moved = { ...card, id: "moved", text: ` ${card.text}\n` };
-  expect(placeTextSpan([nested, moved, mention], quote)).toEqual({
+  expect(placeTextSpan([nested], quote)).toEqual({ status: "unplaced", reason: "block-gone" });
+  expect(placeTextSpan([nested, mention], quote)).toEqual({
+    status: "placed",
+    block: mention,
+    range: { start: 4, end: 4 + card.text.length },
+  });
+  expect(placeTextSpan([nested, moved], quote)).toEqual({
     status: "placed",
     block: moved,
     range: { start: 0, end: card.text.length },
   });
-  expect(placeTextSpan([moved, { ...card, id: "copy" }], quote)).toEqual({ status: "unplaced", reason: "ambiguous" });
+  expect(placeTextSpan([moved, copy], quote)).toEqual({ status: "unplaced", reason: "ambiguous" });
+  for (const partial of [makeSpan(card, 0, 6), makeSpan(card, 7, card.text.length)]) {
+    expect(placeTextSpan([card], partial)).toMatchObject({ status: "placed", block: card });
+    expect(placeTextSpan([moved], partial)).toEqual({ status: "unplaced", reason: "block-gone" });
+  }
+});
+
+test.each([
+  ["paragraph", ""],
+  ["item", "- "],
+])("a whole %s ending in .pdf still places after more words are added", async (kind, marker) => {
+  const text = "Attach the signed contract.pdf";
+  const [original] = await renderDoc(`${marker}${text}`, "plan.md");
+  const [edited] = await renderDoc(`${marker}${text} before Friday`, "plan.md");
+  if (!original || !edited) throw new Error("Missing text block");
+  expect(original).toMatchObject({ kind, text });
+  expect(edited).toMatchObject({ kind, text: `${text} before Friday` });
+  expect(placeTextSpan([edited], makeSpan(original, 0, text.length))).toEqual({
+    status: "placed",
+    block: edited,
+    range: { start: 0, end: text.length },
+  });
 });
 
 test("a whole paragraph quote still follows its text inside an edited paragraph", async () => {

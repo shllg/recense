@@ -74,10 +74,12 @@ img { width:100%; height:100%; object-fit:contain }
   overflow-wrap:anywhere; font:var(--type-h3,600 15px/1.35 system-ui,sans-serif);
   color:var(--fg-reading-strong,CanvasText); text-decoration:underline;
 }
-.name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left;
+.name { display:flex; direction:ltr; white-space:nowrap; min-width:0;
   font:var(--type-path,13px/1.35 monospace); font-feature-settings:var(--mono-features,normal) }
-.name bdi { unicode-bidi:plaintext }
-.name:has(> bdi:empty) { display:none }
+.name:empty { display:none }
+.folder { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; direction:rtl; text-align:left }
+.folder-text { direction:ltr; unicode-bidi:isolate }
+.file { flex:0 0 auto; max-width:100%; overflow:hidden; text-overflow:ellipsis; unicode-bidi:isolate }
 `;
 
 function span(parent: Node, name: string) {
@@ -89,7 +91,15 @@ function span(parent: Node, name: string) {
 
 function label(card: Card, text: ReturnType<typeof pdfCardText>) {
   write(window.Element.prototype, "textContent", card.title, text.heading);
-  write(window.Element.prototype, "textContent", card.name, text.name);
+  // The path is fixed for this card. A new title can reveal or hide it.
+  if (!text.name) elementCall("replaceChildren", card.name);
+  else if (!elementValue("firstElementChild", card.name)) {
+    if (text.folder) {
+      const inner = span(span(card.name, "folder"), "folder-text");
+      write(window.Element.prototype, "textContent", inner, text.folder);
+    }
+    write(window.Element.prototype, "textContent", span(card.name, "file"), text.file);
+  }
   write(window.Element.prototype, "textContent", card.summary, text.summary);
   elementCall("setAttribute", card.button, "aria-label", text.label);
 }
@@ -129,8 +139,7 @@ function place(source: Node, path: string, text: ReturnType<typeof pdfCardText>)
   elementCall("setAttribute", picture, "aria-hidden", "true");
   const details = span(button, "details");
   const title = span(details, "title");
-  const name = createElement("bdi");
-  dom(window.Node.prototype, "appendChild", span(details, "name"), name);
+  const name = span(details, "name");
   const summary = span(details, "summary");
   elementCall("setAttribute", title, "dir", "auto");
   const open = (event: Event) => {
