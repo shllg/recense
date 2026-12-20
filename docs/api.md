@@ -4104,24 +4104,18 @@ An unknown revision gives `400 invalid_target`. These errors reject the whole ba
 The server checks each anchor against the named revision. `ContributorTarget` uses the
 fields under Targets and placement with the following rules.
 
-- A `writeup-span` or `doc-span` names a block by `blockId`. A doc also names its `path`.
-  The `quote` must match once in the block's normalized text. For an `html-span`,
-  it must match once in the text used for placement in the HTML doc at `path`.
+- A `writeup-span` or `doc-span` names a block by `blockId`. A `doc-span` also names the
+  Markdown doc by `path`. An `html-span` names the HTML doc by `path`.
 - A `topic` names a `slug`. For a passage include both `part` (`title` or `summary`) and
-  `quote`. The quote must occur once in that part.
-- Span and topic targets reject extra fields, including `prefix` and `suffix`. Before exact
-  matching, the server normalizes the quote to NFC, collapses whitespace runs (including
-  line breaks) to single spaces and trims both ends. Topic titles and summaries, code blocks,
-  diagrams and charts use only this literal match.
-- If the literal quote has no match in a writeup or Markdown doc heading, paragraph, list item,
-  table or blockquote, or in an HTML span, the server also tries the normalized plain text of
-  the inline Markdown. The parse may contain only a root, paragraphs, text, inline code,
-  emphasis, strong emphasis, strikethrough, links and line breaks. Any other node, including
-  an image or raw HTML, gives `quote-missing`. In table cells, `\|` inside inline code
-  stands for `|`. The first form with a match must occur exactly once or the comment gets
-  `quote-repeated`. The server stores the matched text and derives up to 32 characters on
-  each side. An empty or overlong normalized quote (over `quoteChars`) or no match gives
-  `quote-missing`.
+  `quote`.
+- Span and topic targets reject extra fields, including `prefix` and `suffix`. The server
+  normalizes the quote to NFC, collapses each run of whitespace (including line breaks) to
+  one space and trims both ends. The normalized quote must have exactly one literal match in
+  the normalized plain text of the named block, HTML doc or topic part. Markdown markers,
+  link URLs and backslash escapes added by the item read are not part of that text.
+  An empty or overlong normalized quote (over `quoteChars`) or no match gives `quote-missing`.
+  Multiple matches give `quote-repeated`. The server stores the normalized quote and derives
+  up to 32 characters of context on each side.
 - `lines` must match the inclusive range on the named side of the diff file. For
   `source-lines` the range must match the source doc at that path. Supply zero to three lines
   each in `before` and `after`. The quoted lines must match exactly, as must any supplied

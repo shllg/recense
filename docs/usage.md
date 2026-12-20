@@ -391,8 +391,10 @@ The agent follows the printed guide and reads the item, using `--next` for any f
 recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111'
 ```
 
-Suppose revision 2 says “Retry every request after a timeout.” The agent copies the block ID
-and a quote that appears exactly once in that block, then writes `opinion.json`.
+Suppose `recense read` shows `Retry **every** request after a timeout.` in revision 2.
+The agent copies the block ID and quotes plain words that appear exactly once in that block.
+It leaves out Markdown markers, link URLs and backslash escapes, so the quote in
+`opinion.json` is `Retry every request`.
 
 ```json
 {

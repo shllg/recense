@@ -64,42 +64,6 @@ export function normalizeMarkdownQuote(quote: string): string {
   return normalizeText(parts.join(""));
 }
 
-/** A contribution must never match by silently discarding part of the quoted passage. */
-export function normalizeContributionQuote(quote: string, table: boolean): string | undefined {
-  // Keep the single-line quote inside a paragraph so leading list and heading markers stay literal.
-  const lead = "Quote ";
-  const tree = quoteParser.parse(lead + quote);
-  const parts: string[] = [];
-  const pending: (typeof tree | (typeof tree.children)[number])[] = [tree];
-  while (pending.length) {
-    const node = pending.pop();
-    if (!node) break;
-    switch (node.type) {
-      case "root":
-      case "paragraph":
-      case "emphasis":
-      case "strong":
-      case "delete":
-      case "link":
-        pending.push(...node.children.toReversed());
-        break;
-      case "text":
-        parts.push(node.value);
-        break;
-      case "inlineCode":
-        // GFM unescapes pipes in table code spans, even though we parse this fragment as a paragraph.
-        parts.push(table ? node.value.replaceAll("\\|", "|") : node.value);
-        break;
-      case "break":
-        parts.push(" ");
-        break;
-      default:
-        return undefined;
-    }
-  }
-  return normalizeText(parts.join("").slice(lead.length));
-}
-
 export function matchQuoteBlock(quote: string, blocks: readonly Block[]): string | undefined {
   for (const normalize of [normalizeText, normalizeMarkdownQuote]) {
     const needle = normalize(quote);

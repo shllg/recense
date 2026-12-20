@@ -180,7 +180,7 @@ test("a paired machine from another instance starts threads on every allowed tar
   const { reviewId } = await garden();
   const { code, grant } = await issue(reviewId);
   const { writeup, markdown } = await passages(reviewId);
-  const targets = [writeup, { ...markdown, quote: "*bed*" }, html, lines, source, file, topic, part];
+  const targets = [writeup, markdown, html, lines, source, file, topic, part];
   const events: ReviewEvent[] = [];
   const unsubscribe = f.deps.events?.subscribe(f.ownerId, reviewId, (event) => events.push(event));
   // Exercise the real placement worker, including transfer of every kind of anchor.
@@ -430,7 +430,9 @@ test("inexact and missing anchors refuse only those comments, including overlapp
     [{ ...writeup, quote: "soil" }, "quote-repeated"],
     [{ ...markdown, quote: ".." }, "quote-repeated"],
     [{ ...markdown, quote: "bad" }, "quote-missing"],
+    [{ ...markdown, quote: "*bed*" }, "quote-missing"],
     [{ ...html, quote: "wAter" }, "quote-missing"],
+    [{ ...html, quote: "**water**" }, "quote-missing"],
     [{ ...part, part: "title", quote: "often" }, "quote-missing"],
     [{ ...lines, lines: ["dry"] }, "lines-mismatch"],
     [{ ...lines, before: ["leaf"] }, "lines-mismatch"],
@@ -515,33 +517,26 @@ test("anchors normalize the block and quote before matching and deriving bounded
     });
 });
 
-test("quotes copied as Markdown anchor to plain text only when there is no literal match", async () => {
-  const overview = "Plant **seeds** with `tools` from [the shed](https://example.com). Soil Soil. `**raw**`";
+test("second opinions match plain words and keep markers that occur literally in code", async () => {
+  const overview = "Plant **seeds** with `tools` from [the shed](https://example.com). user_id. Soil Soil. `**raw**`";
   const { reviewId } = await publishReview(f, { writeup: { overview, tldr: "", decisions: null, topics: {} } });
   const { code } = await issue(reviewId);
   const blockId = required((await view(reviewId)).writeup.sections[0]?.blocks[0]).id;
-  const quotes = [
-    "**seeds**",
-    "`tools`",
-    "[the shed](https://example.com)",
-    "**raw**",
-    "**Soil**",
-    "**seeds",
-    "# seeds",
-  ];
+  const missing = ["**seeds**", "`tools`", "[the shed](https://example.com)", "user\\_id", "**Soil**"];
+  const quotes = [...missing, "Soil", "seeds", "tools", "the shed", "user_id", "**raw**"];
   const targets = quotes.map((quote) => ({ kind: "writeup-span", blockId, quote }));
   const result = await contribute({ code, revision: 1, label, comments: notes(targets) }, reviewId);
   expect(result.refused).toMatchObject([
-    { at: 4, reason: "quote-repeated" },
-    { at: 5, reason: "quote-missing" },
-    { at: 6, reason: "quote-missing" },
+    ...missing.map((_, at) => ({ at, reason: "quote-missing" })),
+    { at: missing.length, reason: "quote-repeated" },
   ]);
-  expect(result.posted.map(({ at }) => at)).toEqual([0, 1, 2, 3]);
+  expect(result.posted.map(({ at }) => at)).toEqual([6, 7, 8, 9, 10]);
   const { threads } = await view(reviewId);
   expect(result.posted.map(({ threadId }) => threads.find((t) => t.id === threadId)?.target)).toMatchObject([
     { quote: "seeds", prefix: "Plant " },
     { quote: "tools", prefix: "Plant seeds with " },
     { quote: "the shed", prefix: "Plant seeds with tools from " },
+    { quote: "user_id" },
     { quote: "**raw**" },
   ]);
 });
