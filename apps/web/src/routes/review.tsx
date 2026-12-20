@@ -1,6 +1,7 @@
 import { itemKind, RepoUrl, type ReviewView, reviewDownloadPath } from "@recense/contract";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { X } from "lucide-react";
 import {
   type MouseEvent,
   type ReactElement,
@@ -9,6 +10,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,6 +18,7 @@ import {
 import { ApiError, change } from "../api/client.ts";
 import { mutationMessage, useViewedErrors, useViewedMutation, useViewedRevision } from "../api/mutations.ts";
 import { reviewQuery, settingsQuery } from "../api/queries.ts";
+import { AnswerControls, useReviewBusy } from "../api/use-answer-write.ts";
 import { DiffWorkersHold } from "../components/diff/worker-hold.ts";
 import { AppFrame } from "../components/layout/AppFrame.tsx";
 import { useReviewFrameActions } from "../components/layout/more-menu.ts";
@@ -30,9 +33,13 @@ import { ReviewDiffPane } from "../components/review/ReviewDiffPane.tsx";
 import { ReviewPageHeader } from "../components/review/ReviewPageHeader.tsx";
 import { ReviewReadingPane } from "../components/review/ReviewReadingPane.tsx";
 import { ReviewSendBar } from "../components/review/ReviewSendBar.tsx";
+import { SentNotice } from "../components/send/HandOver.tsx";
 import { threadCounts } from "../components/status/ThreadStateBadge.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { IconButton } from "../components/ui/IconButton.tsx";
+import { LazyPane } from "../components/ui/LazyPane.tsx";
 import type { MenuOrigin } from "../components/ui/menu-origin.ts";
+import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
 import { Tooltip } from "../components/ui/Tooltip.tsx";
 import { CommentOfferProvider } from "../lib/comment-offer.tsx";
@@ -42,32 +49,46 @@ import { declaredHeading } from "../lib/doc-navigation.ts";
 import { docsCount } from "../lib/doc-view.ts";
 import { downloadDocChoices, downloadHasComments, downloadHasDiff } from "../lib/download.ts";
 import { requestDraftList } from "../lib/draft-list-request.ts";
-import { draftKey, hasDraft, type SavedDraft, saveDraft } from "../lib/drafts.ts";
+import { draftKey, hasDraft, reconcileDrafts, type SavedDraft, saveDraft } from "../lib/drafts.ts";
 import { usePublishedRevision } from "../lib/events.tsx";
 import { getHandoffNotice, useHasHandoffNotice } from "../lib/handoff-notices.ts";
 import { keepItemsOrigin } from "../lib/item-query-url.ts";
 import { useInboxCollapsed, useLayout, usePaneMode } from "../lib/layout.ts";
+import { loadQuestions } from "../lib/load-questions.ts";
+import { unsentFeedback } from "../lib/questions.ts";
 import { followReadingLink } from "../lib/reading-links.ts";
 import { ReviewIssues } from "../lib/review-issues.ts";
 import { leaveReviewSpot } from "../lib/review-link.ts";
 import { useDownloadTheme } from "../lib/theme.ts";
 import { TopicProgress, useTopicFoldDefaults } from "../lib/topic-folds.ts";
 import { useCodeFocus } from "../lib/use-code-focus.ts";
+import { useItemsBackLink } from "../lib/use-items-back-link.ts";
 import { useReadingIntent } from "../lib/use-reading-intent.ts";
 import { useReadingTarget } from "../lib/use-reading-target.ts";
 import { resumeDraft, useResumedDraft } from "../lib/use-resumed-draft.ts";
 import { useReviewAddress } from "../lib/use-review-address.ts";
 import { useReviewTab } from "../lib/use-review-tab.ts";
-import { useShortcutHints } from "../lib/use-shortcut.tsx";
+import { ReviewBlocked, useShortcutHints } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
+
+function CloseQuestions({ ref }: { ref: Ref<HTMLAnchorElement> }) {
+  const itemsLink = useItemsBackLink();
+  return (
+    <IconButton asChild size="lg" icon={X} label="Close questions">
+      <Link ref={ref} {...(itemsLink || { to: "/" })} />
+    </IconButton>
+  );
+}
 
 function LoadedReview({
   routeId,
+  setFullscreen,
   review,
   published,
   titleRef,
 }: {
   routeId: string;
+  setFullscreen: (on: boolean) => void;
   review: ReviewView;
   published: number;
   titleRef: Ref<HTMLHeadingElement>;
@@ -187,8 +208,16 @@ function LoadedReview({
       true,
     );
   };
-  const resume = (draftToResume: SavedDraft) =>
-    resumeDraft(draftToResume, { revision, search, readingTab, setResumed: draft.setResumed, navigateReading });
+  const [selection, select] = useState<{ id: string; key?: string; seq: number }>();
+  const openQuestion = (id: string, key?: string) => {
+    draft.setResumed(null);
+    select({ id, key, seq });
+    if (tabs.ask) navigateReading({ ...search, tab: "writeup", thread: undefined });
+  };
+  const resume = (note: SavedDraft) => {
+    if (note.target?.kind === "question" && !note.threadId) openQuestion(note.target.questionId, note.key);
+    else resumeDraft(note, { revision, search, readingTab, setResumed: draft.setResumed, navigateReading });
+  };
   const showDrafts = () => {
     requestDraftList(review.id);
     navigateReading({ ...search, tab: "comments", thread: undefined });
@@ -202,6 +231,7 @@ function LoadedReview({
   const tabProps = {
     id: review.id,
     search: { ...search, tab },
+    ask: tabs.ask,
     hasDocs,
     hasDiff,
     hasWriteup,
@@ -222,9 +252,68 @@ function LoadedReview({
   );
   const reviewProps = { review, revision, layout } as const;
   const paneProps = { ...reviewProps, address, tabs, paneMode, readingId, draft, onViewed };
+  const closeQuestions = useRef<HTMLAnchorElement>(null);
+  const showQuestions = tabs.ask && readingTab === "writeup";
+  const requested = selection?.seq === seq ? selection : undefined;
+  const sheet = !tabs.ask && !!requested;
+  const feedback =
+    revision && (revision.questionSet || revision.threads.some((t) => t.target.kind === "question"))
+      ? unsentFeedback(revision.threads)
+      : undefined;
+  // Recheck the active query when the review-wide save ends, even if the submitting card unmounted.
+  const busy = useReviewBusy(review.id);
+  const waiting = !!feedback && (busy || (query.isStale && query.isFetching));
+  const currentThreads = !busy && !query.isStale && !query.isRefetchError ? revision?.threads : undefined;
+  useLayoutEffect(() => {
+    if (currentThreads) reconcileDrafts(review.id, currentThreads);
+  }, [review.id, currentThreads]);
+  const retry =
+    feedback && !waiting && (query.isRefetchError || query.isStale || feedback.total !== review.unsentCount)
+      ? () => {
+          void client.invalidateQueries({ queryKey: ["revision", review.id, seq] });
+          void client.invalidateQueries({ queryKey: ["review", review.id] });
+        }
+      : undefined;
+  const fullScreen = showQuestions && layout === "phone" && !hasDiff && !hasDocs;
+  const close = fullScreen && <CloseQuestions ref={closeQuestions} />;
+  const questions = (showQuestions || sheet) && revision && (
+    <LazyPane
+      key={seq}
+      load={loadQuestions}
+      loading="Loading questions…"
+      error="Could not load questions."
+      fallbackHeader={close && <div className="pt-[env(safe-area-inset-top)]">{close}</div>}
+      paneProps={{
+        review,
+        revision,
+        ready,
+        phone: layout === "phone",
+        close,
+        selection: requested,
+        onResumed: sheet ? undefined : () => select(undefined),
+        visible: paneMode === "split" || tab !== "diff" || !hasDiff,
+        onRevisionChange: setRevision,
+        onShowDrafts: showDrafts,
+      }}
+    />
+  );
+  useLayoutEffect(() => {
+    setFullscreen(fullScreen);
+    return () => setFullscreen(false);
+  }, [setFullscreen, fullScreen]);
   const page = (
     <DiffWorkersHold value={holdDiffWorkers}>
       {diffWorkers}
+      {sheet && questions && (
+        <Sheet
+          open
+          side={layout === "phone" ? "full" : "right"}
+          title="Questions"
+          onOpenChange={() => select(undefined)}
+        >
+          {questions}
+        </Sheet>
+      )}
       <ReviewDialogs
         {...reviewProps}
         seq={seq}
@@ -246,90 +335,117 @@ function LoadedReview({
           focus={focus}
           onViewed={onViewed}
         />
-        <Panes
-          noticeSlot={setNoticeSlot}
-          blocked={blocked}
-          tab={tab}
-          hasDiff={hasDiff}
-          pending={!revision}
-          codePanel={panelOpen ? `Code: ${resolvedCode?.title}` : undefined}
-          readingLayout={docsVisible && (openDoc?.kind === "html" || openDoc?.kind === "pdf") ? "original" : undefined}
-          phoneTabs={<PhoneTabs {...tabProps} />}
-          tabs={
-            <ReviewTabs
-              {...tabProps}
-              docsCount={docsCount(revision)}
-              idBase={readingId}
-              toolbarSlot={setToolbarSlot}
-              depthSlot={layout !== "phone" ? setDepthSlot : undefined}
-            />
-          }
-          sendBar={
-            <ReviewSendBar
-              {...reviewProps}
-              ready={ready}
-              query={query}
-              noticeSlot={noticeSlot}
-              headerActions={headerActions}
-              actionsTrigger={actionsTrigger}
-              commentOnReview={commentOnReview}
-              onShowDrafts={showDrafts}
-              openDownload={openDownload}
-              downloadHref={downloadHref}
-              setDialog={setDialog}
-              navigate={navigate}
-              client={client}
-            />
-          }
-          header={
-            <ReviewPageHeader
-              {...reviewProps}
-              seq={seq}
-              diffCounts={diffCounts}
-              ready={ready}
-              tab={tab}
-              landing={landing}
-              titleRef={titleRef}
-              setDepthSlot={setDepthSlot}
-              setHeaderActions={setHeaderActions}
-              setRevision={setRevision}
-              viewedErrors={viewedErrors}
-            />
-          }
-          reading={
-            <ReaderRendered value={onPaneRendered}>
-              <ReviewReadingPane
-                {...paneProps}
-                diffCounts={diffCounts}
-                onHeading={onHeading}
-                depthSlot={depthSlot}
-                target={target}
-                navigation={navigation}
-                setCurrentTopic={setCurrentTopic}
-                code={focus.code}
-                onNote={onNote}
-                resume={resume}
+        {fullScreen ? (
+          <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <ReviewBlocked value={blocked}>
+              <div className="contents" inert={blocked}>
+                {questions}
+              </div>
+            </ReviewBlocked>
+            <SentNotice phone reviewId={review.id} agent={review} returnFocus={() => closeQuestions.current} />
+          </main>
+        ) : (
+          <Panes
+            noticeSlot={setNoticeSlot}
+            blocked={blocked}
+            tab={tab}
+            hasDiff={hasDiff}
+            pending={!revision}
+            codePanel={panelOpen ? `Code: ${resolvedCode?.title}` : undefined}
+            readingLayout={
+              docsVisible && (openDoc?.kind === "html" || openDoc?.kind === "pdf") ? "original" : undefined
+            }
+            phoneTabs={<PhoneTabs {...tabProps} />}
+            tabs={
+              <ReviewTabs
+                {...tabProps}
+                docsCount={docsCount(revision)}
+                idBase={readingId}
+                toolbarSlot={setToolbarSlot}
+                depthSlot={layout !== "phone" ? setDepthSlot : undefined}
               />
-            </ReaderRendered>
-          }
-          diff={
-            <ReviewDiffPane
-              {...paneProps}
-              focus={focus}
-              ref={focus.codePane}
-              diffChrome={diffChrome}
-              onDiffRendered={onPaneRendered}
-              onDiffNavigator={onDiffNavigator}
-              currentTopic={currentTopic}
-            />
-          }
-        />
+            }
+            sendBar={
+              <ReviewSendBar
+                {...reviewProps}
+                ready={ready}
+                query={query}
+                feedback={feedback}
+                noticeSlot={noticeSlot}
+                headerActions={headerActions}
+                actionsTrigger={actionsTrigger}
+                commentOnReview={commentOnReview}
+                onShowDrafts={showDrafts}
+                openDownload={openDownload}
+                downloadHref={downloadHref}
+                setDialog={setDialog}
+                navigate={navigate}
+                client={client}
+              />
+            }
+            header={
+              <ReviewPageHeader
+                {...reviewProps}
+                seq={seq}
+                diffCounts={diffCounts}
+                ready={ready}
+                tab={tab}
+                landing={landing}
+                titleRef={showQuestions ? null : titleRef}
+                setDepthSlot={setDepthSlot}
+                setHeaderActions={setHeaderActions}
+                setRevision={setRevision}
+                viewedErrors={viewedErrors}
+              />
+            }
+            reading={
+              showQuestions && questions ? (
+                <div
+                  role="tabpanel"
+                  id={`${readingId}-reading-panel`}
+                  aria-labelledby={`${readingId}-tab-writeup`}
+                  className="h-[calc(100%-var(--reading-tabs-height,0px))]"
+                >
+                  {questions}
+                </div>
+              ) : (
+                <ReaderRendered value={onPaneRendered}>
+                  <ReviewReadingPane
+                    {...paneProps}
+                    diffCounts={diffCounts}
+                    onHeading={onHeading}
+                    depthSlot={depthSlot}
+                    target={target}
+                    navigation={navigation}
+                    setCurrentTopic={setCurrentTopic}
+                    code={focus.code}
+                    onNote={onNote}
+                    resume={resume}
+                  />
+                </ReaderRendered>
+              )
+            }
+            diff={
+              <ReviewDiffPane
+                {...paneProps}
+                focus={focus}
+                ref={focus.codePane}
+                diffChrome={diffChrome}
+                onDiffRendered={onPaneRendered}
+                onDiffNavigator={onDiffNavigator}
+                currentTopic={currentTopic}
+              />
+            }
+          />
+        )}
       </div>
     </DiffWorkersHold>
   );
   return (
     <TopicProgress value={topicProgress}>
-      <ReviewIssues value={issues}>{page}</ReviewIssues>
+      <ReviewIssues value={issues}>
+        <AnswerControls value={{ openQuestion, waiting, retry, view: revision, ready }}>{page}</AnswerControls>
+      </ReviewIssues>
     </TopicProgress>
   );
 }
@@ -389,6 +505,7 @@ export function ReviewPage() {
   const { reviewId } = useParams({ from: "/r/$reviewId" });
   const query = useQuery(reviewQuery(reviewId));
   // ShortcutProvider starts the settings read in parallel with the review.
+  const [questionsFullscreen, setFullscreen] = useState(false);
   const linksReady = useQuery({ ...settingsQuery(), enabled: false }).isFetched;
   const published = usePublishedRevision(reviewId);
   const [collapsed, setCollapsed] = useInboxCollapsed();
@@ -423,7 +540,13 @@ export function ReviewPage() {
   else if (query.data)
     content = (
       <CommentOfferProvider key={reviewId}>
-        <LoadedReview routeId={reviewId} review={query.data} published={published} titleRef={titleRef} />
+        <LoadedReview
+          setFullscreen={setFullscreen}
+          routeId={reviewId}
+          review={query.data}
+          published={published}
+          titleRef={titleRef}
+        />
       </CommentOfferProvider>
     );
   else
@@ -442,7 +565,7 @@ export function ReviewPage() {
       </main>
     );
   return (
-    <AppFrame review={{ linksReady, id: reviewId }}>
+    <AppFrame review={{ linksReady, id: reviewId, questionsFullscreen }}>
       <PaneFrame inbox={<ReviewInbox collapsed={collapsed} onCollapsedChange={setCollapsed} />}>{content}</PaneFrame>
     </AppFrame>
   );

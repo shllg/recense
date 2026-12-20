@@ -2151,13 +2151,15 @@ blocks, regardless of the requested view. The link hardener never emits `view`.
 
 `ThreadView = { id, target: Target, state: ThreadState, placement: Placement, createdOn, questionChanged?: true,
 comments: { id, author: "user" | "agent", body, answer?: AnswerView, html?: string | null, outcome?: Outcome, sent: boolean,
-sentOn: number | null }[] }`.
+sentOn: number | null, updatedAt?: string }[] }`.
 A user comment on a question carries `AnswerView = { choices: [{ id, label }], dropped?: [{ id, label }] }`.
 Labels are the ones the reviewer chose. If an option disappears on a new revision, a draft
 keeps its note and moves that choice to `dropped` with its original label. If the remaining selection exceeds
 the new type's limit, every selected choice moves to `dropped`. If a later revision restores the question's
-original fingerprint, its unsent drafts recover their dropped choices and clear `dropped`. A question thread
-carries `questionChanged: true` when its newest answer's fingerprint differs from the current
+original fingerprint, its unsent drafts recover only the choices that version offers
+and keep the rest in `dropped`. When the viewed question matches an unsent answer's fingerprint,
+the revision view moves any options that question offers from `dropped` to `choices` without changing
+the stored answer. A question thread carries `questionChanged: true` when its newest answer's fingerprint differs from the current
 question. The fingerprint covers the prompt, type and ordered effective option ids and labels.
 Changes to context, topic or the recommendation alone leave it unchanged. Editing an answer
 records the fingerprint from the revision on the reviewer’s screen. The field is absent when there is no change
@@ -2188,6 +2190,8 @@ regardless of clock changes. `sent` means the comment has a Send; agent replies 
 `sentOn` is the positive revision sequence named by that comment's Send, derived from the stored
 Send/revision relationship, never from timestamps. It is `null` for unsent comments and agent
 replies, and stays the same when reading another revision.
+`updatedAt` is the comment's last write time as an ISO 8601 UTC timestamp. It changes on every
+edit and when a new revision carries an unsent answer. Reading a different revision leaves it unchanged.
 `changedSince` is an optional positive revision sequence: the newest Send's revision, or 1
 without a Send. It is the exclusive lower bound used by `changedBlocks`.
 `changedBlocks` contains each block once, paired with the newest positive revision sequence in
@@ -2415,7 +2419,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2617,8 +2621,13 @@ The choice lists use the same id and label pairs as `AnswerView`. The fingerprin
 lowercase hex SHA-256 of the UTF-8 compact JSON array `[prompt, type, [[id, label], ...]]`
 using effective options in order. The bundle carries the set in `files` with role `questions`.
 The hub derives revision questions from the source blob and checks each imported thread against its creation
-revision. It validates stored answer fingerprints and choices against those questions and applies the Ask Send
-rules. A sent answer's question version must appear at or before its Send's revision. If the newest
+revision. The question version named by the answer's fingerprint determines the labels and pick
+limit for both picks and set-aside ids it offers. The hub applies the Ask Send rules. A hub advertising
+`historical-answer-choices` also accepts set-aside ids absent from that version when the id
+and label match another version of the same question. For hubs without this feature, attach
+omits those choices from the copy and keeps at most one choice in total unless the type is `many`.
+The local answer stays unchanged. A sent answer's question version must appear at or before its
+Send's revision. If the newest
 revision is an Ask, an approved state or an `approvedRevision` returns `400 invalid_request`.
 
 A hub advertising `agent-tags` accepts `agentTags`. Attach includes each name the agent
@@ -3892,9 +3901,12 @@ omit it. The body is the note and can be `""` with a choice. An answer with no c
 a nonblank note. On a pick question this means none of the options. Choices must be distinct
 and belong to the question on the named revision. Every answer write names the revision on the reviewer's
 screen. The server stores its option labels and fingerprint. The server carries an answer from an older screen
-forward under the same rules as an existing draft. A yes-no or one question accepts at most one
-choice, many accepts any subset, and text accepts only a note. An invalid answer, missing revision or revision
-that does not ask the question returns `400 invalid_request`.
+forward under the same rules as an existing draft. An edit retains a previously set-aside choice
+only if neither the edit nor the question on the named revision includes its id. If the total would
+exceed six, the server discards the earliest retained choices first and keeps every new pick,
+including picks set aside on the newest revision. A yes-no or one question
+accepts at most one choice, many accepts any subset, and text accepts only a note. An invalid answer,
+missing revision or revision that does not ask the question returns `400 invalid_request`.
 
 Each question id has at most one thread in its review. Creation and import both take the stored
 `threads.question_id` from the question target's `questionId`. Other targets leave it null.

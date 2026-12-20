@@ -9,7 +9,7 @@
   },
   "review": {
     "roots": ["index.html", "src/App.tsx", "src/components/diff/DiffPane.tsx"],
-    "gzipBytes": 530000
+    "gzipBytes": 586000
   },
   "pub": {
     "roots": ["index.html", "src/App.tsx"],

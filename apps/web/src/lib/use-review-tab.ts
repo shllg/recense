@@ -1,4 +1,4 @@
-import type { RevisionView } from "@recense/contract";
+import { type RevisionView, revisionItemKind } from "@recense/contract";
 import { useState } from "react";
 import type { ReviewSearch } from "../router.tsx";
 import { docsCount } from "./doc-view.ts";
@@ -17,9 +17,10 @@ export function useReviewTab(
   // A resumed editor needs its destination even when the revision has no content there.
   const hasDocs = docsCount(revision) > 0 || resumed?.tab === "docs";
   const hasDiff = (revision?.files.some((file) => file.role === "diff") ?? false) || resumed?.tab === "diff";
+  const ask = !!revision && revisionItemKind(revision) === "ask";
   const hasWriteup =
-    (!!revision && (!revision.writeupEmpty || revision.main === "writeup")) || resumed?.tab === "writeup";
-  const opening = revision ? openingView(revision) : { tab: "writeup" as const };
+    ask || (!!revision && (!revision.writeupEmpty || revision.main === "writeup")) || resumed?.tab === "writeup";
+  const opening = revision && !ask ? openingView(revision) : { tab: "writeup" as const };
   const useOpening =
     !search.tab ||
     !{ writeup: hasWriteup, files: diffFiles.length > 0, diff: hasDiff, docs: hasDocs, comments: true }[search.tab];
@@ -31,7 +32,7 @@ export function useReviewTab(
       ? (layout !== "phone" && paneMode === "tabs" && lastReadingTab) ||
         (hasWriteup ? "writeup" : hasDocs ? "docs" : "comments")
       : tab;
-  return { tab, readingTab, hasDocs, hasDiff, hasWriteup, useOpening, opening };
+  return { ask, tab, readingTab, hasDocs, hasDiff, hasWriteup, useOpening, opening };
 }
 
 export type ReviewTab = ReturnType<typeof useReviewTab>;

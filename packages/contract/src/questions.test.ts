@@ -11,6 +11,7 @@ import {
   FileView,
   HandoffAnswer,
   HandoffComment,
+  HISTORICAL_ANSWER_CHOICES_FEATURE,
   InboxItem,
   ItemQueryDefinition,
   itemKind,
@@ -48,6 +49,7 @@ const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value
 
 test("a strict versioned set carries one to fifty questions with stable, unique ids", () => {
   expect(QUESTIONS_FEATURE).toBe("questions");
+  expect(HISTORICAL_ANSWER_CHOICES_FEATURE).toBe("historical-answer-choices");
   expect(QuestionSet.parse(set)).toEqual(set);
   for (const id of ["0", "constructor", `a${"-".repeat(63)}`]) expect(QuestionSlug.parse(id)).toBe(id);
   for (const id of ["", "-a", "A", "two words", "a_b", "a".repeat(65)])

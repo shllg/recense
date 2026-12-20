@@ -6,6 +6,7 @@ import { QuestionSlug, TopicSlug } from "./review.ts";
 import type { HandoffAnswer } from "./wait.ts";
 
 export const QUESTIONS_FEATURE = "questions";
+export const HISTORICAL_ANSWER_CHOICES_FEATURE = "historical-answer-choices";
 export { QuestionSlug } from "./review.ts";
 export const QuestionType = z.enum(["yes-no", "one", "many", "text"]);
 export type QuestionType = z.infer<typeof QuestionType>;
@@ -133,6 +134,15 @@ export const StoredAnswer = z.strictObject({
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
 });
 export type StoredAnswer = z.infer<typeof StoredAnswer>;
+
+/** When the question fingerprint matches, only its own choices can return as picks. */
+export function restoreAnswerChoices(answer: AnswerView, options: readonly QuestionOption[]): AnswerView {
+  if (!answer.dropped?.length) return answer;
+  const restored = answer.dropped.filter((choice) => options.some((option) => option.id === choice.id));
+  if (!restored.length) return answer;
+  const dropped = answer.dropped.filter((choice) => !restored.includes(choice));
+  return { choices: [...answer.choices, ...restored], ...(dropped.length && { dropped }) };
+}
 
 export const ANSWER_LINE_CHARS = 2000;
 export function answerLine(answer: HandoffAnswer): string {

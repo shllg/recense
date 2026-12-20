@@ -335,27 +335,45 @@ export async function prepareImport(
     for (const send of bundle.sends)
       if (askRevisions.has(send.revisionId) && (send.kind !== "go" || send.mode !== DEFAULT_MODE))
         throw new ApiError("invalid_request");
+    const optionKey = (questionId: string, { id, label }: QuestionRow["options"][number]) =>
+      JSON.stringify([questionId, id, label]);
+    const unmatched = new Set<string>();
     for (const comment of bundle.comments) {
       const answer = comment.answer;
       if (!answer) continue;
       const target = index.threads.get(comment.threadId)?.target;
       const question = target?.kind === "question" && versions.get(`${target.questionId}:${answer.fingerprint}`);
-      const original = [...answer.choices, ...(answer.dropped ?? [])];
+      const all = [...answer.choices, ...(answer.dropped ?? [])];
+      const ids = new Set(all.map((choice) => choice.id));
       if (
         !question ||
-        new Set(original.map((choice) => choice.id)).size !== original.length ||
-        (question.type !== "many" && original.length > 1) ||
-        original.some(
+        all.length > LIMITS.questionOptions ||
+        ids.size !== all.length ||
+        // A matching fingerprint restores every set-aside id this version offers.
+        (question.type !== "many" && question.options.filter((option) => ids.has(option.id)).length > 1) ||
+        answer.choices.some(
           (choice) => !question.options.some((option) => option.id === choice.id && option.label === choice.label),
         )
       )
         throw new ApiError("invalid_request");
+      for (const choice of answer.dropped ?? []) {
+        const offered = question.options.find((option) => option.id === choice.id);
+        if (!offered) unmatched.add(optionKey(question.questionId, choice));
+        else if (offered.label !== choice.label) throw new ApiError("invalid_request");
+      }
       if (comment.sendId !== null) {
         const send = index.sends.get(comment.sendId);
         const sentOn = send && index.revisions.get(send.revisionId)?.row.seq;
         if (sentOn === undefined || question.firstSeq > sentOn) throw new ApiError("invalid_request");
       }
     }
+    // Edits can retain options from other versions of the same question.
+    // Check all such pairs in one pass, without scanning the history per comment.
+    for (const { questionId, options } of versions.values()) {
+      if (!unmatched.size) break;
+      for (const option of options) unmatched.delete(optionKey(questionId, option));
+    }
+    if (unmatched.size) throw new ApiError("invalid_request");
     // Spend the shared counting budget on the revision the reviewer opens first.
     for (const revision of revisionsToCount.reverse())
       counted.set(

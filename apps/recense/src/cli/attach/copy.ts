@@ -2,6 +2,7 @@ import {
   AGENT_TAGS_FEATURE,
   DIFF_IMAGES_FEATURE,
   FLAGGED_TEXT_SIDE_FEATURE,
+  HISTORICAL_ANSWER_CHOICES_FEATURE,
   ImportResult,
   plural,
   QUESTIONS_FEATURE,
@@ -70,6 +71,7 @@ async function copy(
   const hubHasImages = features.includes(DIFF_IMAGES_FEATURE);
   const hubHasAgentTags = features.includes(AGENT_TAGS_FEATURE);
   const hubHasQuestions = features.includes(QUESTIONS_FEATURE);
+  const hubHasHistoricalChoices = features.includes(HISTORICAL_ANSWER_CHOICES_FEATURE);
   const hubHasResources = features.includes(RESOURCES_FEATURE);
   const hubHasFlaggedTextSide = features.includes(FLAGGED_TEXT_SIDE_FEATURE);
   const candidates = await db.read((q) =>
@@ -125,6 +127,7 @@ async function copy(
             hubHasResources,
             hubHasFlaggedTextSide,
             hubHasQuestions,
+            hubHasHistoricalChoices,
           );
           // A refusal rolls back a new move marker and preserves one from an earlier copy.
           if (snap.kind === "bundle")

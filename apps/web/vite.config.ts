@@ -137,6 +137,19 @@ export default defineConfig({
   build: {
     manifest: true,
     rolldownOptions: {
+      output: {
+        // Keep the initial library modules together, including the side effects
+        // that migrate storage and configure validation before stores and schemas load.
+        // Group the UI shared by App and lazy panes instead of splitting it into a
+        // new set of small chunks for each combination of Questions, Diff and Items.
+        codeSplitting: {
+          groups: [
+            { name: "boot", test: /[\\/]lib[\\/](?:legacy-storage|browser-validation)-boot\.ts$/ },
+            { name: "startup", tags: ["$initial"], minShareCount: 2 },
+            { name: "shared", test: /[\\/]apps[\\/]web[\\/]src[\\/]/, minShareCount: 2 },
+          ],
+        },
+      },
       input: {
         app: fileURLToPath(new URL("./index.html", import.meta.url)),
         pdf: fileURLToPath(new URL("./pdf-frame.html", import.meta.url)),

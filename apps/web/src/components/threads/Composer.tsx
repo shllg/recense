@@ -1,7 +1,17 @@
-import { LIMITS, type Placement, type Target, type TopicMeta } from "@recense/contract";
+import { LIMITS, type Placement, type Target, type ThreadView, type TopicMeta } from "@recense/contract";
 import { Lock } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { mutationMessage } from "../../api/mutations.ts";
+import { type AnswerEdit, useAnswerProblem, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { useComposerOwner } from "../../lib/composer-owner.ts";
 import {
   clearDraft,
@@ -9,12 +19,14 @@ import {
   editDraftKey,
   hasDraft,
   isDraftSaving,
+  isReviewSending,
   loadDraft,
   saveDraft,
   subscribeDrafts,
 } from "../../lib/drafts.ts";
 import { hidesThreadQuote } from "../../lib/hidden-writeup.ts";
 import { useLayout } from "../../lib/layout.ts";
+import { answerText, carriedAnswerReason } from "../../lib/questions.ts";
 import { useReadOnlyReview } from "../../lib/read-only-review.ts";
 import { clipText } from "../../lib/selection.ts";
 import { useCommentCard } from "../diff/comment-lines.ts";
@@ -23,6 +35,12 @@ import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { Sheet } from "../ui/Sheet.tsx";
 
+type AnswerNote = {
+  saved?: ThreadView["comments"][number];
+  error?: string;
+  write: (text: string, choices: string[]) => Promise<void>;
+};
+
 export function canRestoreInlineFocus(composer: HTMLElement | null | undefined) {
   const active = document.activeElement;
   return !active || active === document.body || !!composer?.contains(active);
@@ -30,7 +48,8 @@ export function canRestoreInlineFocus(composer: HTMLElement | null | undefined) 
 
 export function Composer(props: Parameters<typeof WritableComposer>[0]) {
   const readOnly = useReadOnlyReview();
-  return readOnly ? null : <WritableComposer {...props} />;
+  if (readOnly || (props.target.kind === "question" && !props.answerNote && !props.answerEdit)) return null;
+  return <WritableComposer {...props} />;
 }
 
 function WritableComposer({
@@ -41,6 +60,9 @@ function WritableComposer({
   topics,
   threadId,
   commentId,
+  commentBody,
+  answerNote,
+  answerEdit,
   storageKey,
   onSaved,
   onCancel,
@@ -59,6 +81,9 @@ function WritableComposer({
   topics?: TopicMeta[];
   threadId?: string;
   commentId?: string;
+  commentBody?: string;
+  answerNote?: AnswerNote;
+  answerEdit?: AnswerEdit;
   storageKey?: string;
   surface?: string;
   wrap?: (editor: ReactNode) => ReactNode;
@@ -72,7 +97,7 @@ function WritableComposer({
   returnFocus?: (saved: boolean) => HTMLElement | null;
 }) {
   const key = storageKey ?? (commentId ? editDraftKey(reviewId, commentId) : draftKey(reviewId, target, threadId));
-  const owner = useComposerOwner(key, surface, target, threadId, commentId);
+  const owner = useComposerOwner(key, surface, target, threadId, commentId, commentBody);
   const phone = useLayout() === "phone";
   const saved = useRef(false);
   const restored = useRef(false);
@@ -130,6 +155,8 @@ function WritableComposer({
       embedded={embedded}
       threadId={threadId}
       commentId={commentId}
+      answerNote={answerNote}
+      answerEdit={answerEdit}
       onSaved={() => {
         onSaved?.();
         const input = owner.input.current;
@@ -149,7 +176,17 @@ function WritableComposer({
     return (
       <Sheet
         side="bottom"
-        title={commentId ? "Edit comment" : threadId ? "Reply" : "New comment"}
+        title={
+          answerNote
+            ? answerNote.saved?.body
+              ? "Edit note"
+              : "Note"
+            : commentId
+              ? "Edit comment"
+              : threadId
+                ? "Reply"
+                : "New comment"
+        }
         open
         initialFocus={owner.input}
         returnFocus={() => returnFocus?.(saved.current) ?? null}
@@ -176,6 +213,8 @@ function DraftComposer({
   topics,
   threadId,
   commentId,
+  answerNote,
+  answerEdit,
   onSaved,
   onCancel,
   onDismiss,
@@ -193,15 +232,43 @@ function DraftComposer({
   topics?: TopicMeta[];
   threadId?: string;
   commentId?: string;
+  answerNote?: AnswerNote;
+  answerEdit?: AnswerEdit;
   onSaved?: () => void;
   onCancel?: () => void;
   onDismiss?: () => void;
 }) {
-  const body = useSyncExternalStore(subscribeDrafts, () => loadDraft(storageKey));
+  const saved = answerNote?.saved ?? answerEdit?.comment;
+  const body = useSyncExternalStore(subscribeDrafts, () =>
+    hasDraft(storageKey) ? loadDraft(storageKey) : (saved?.body ?? ""),
+  );
+  const sending = useSyncExternalStore(subscribeDrafts, () => !!commentId && isReviewSending(reviewId));
   const field = useId();
-  const mutation = useReviewMutation(reviewId, storageKey);
+  const [error, setError] = useState<{ message: string; showCurrentAnswer: boolean }>();
+  const { mutation, locked, write } = useAnswerWrite(reviewId, revision, storageKey, !!answerEdit || !!answerNote);
+  const saving = mutation.isPending || locked || sending;
   const { label, icon } = targetLabel(target, topics);
-  const saveLabel = commentId ? "Save changes" : "Save comment";
+  const answer = saved?.answer;
+  const note = body.trim() ? body : "";
+  const choices = answer?.choices.map((choice) => choice.id) ?? [];
+  const reason =
+    useAnswerProblem(reviewId, target, choices) ||
+    (answer?.dropped?.length && !choices.length && !note ? carriedAnswerReason : undefined);
+  const canSave =
+    !reason &&
+    body.length <= LIMITS.commentBodyChars &&
+    note !== saved?.body &&
+    (!!note || !!choices.length || (!!answerNote && !!saved));
+  const fieldLabel = answerNote
+    ? answerNote.saved?.body
+      ? "Edit note"
+      : "Note"
+    : commentId
+      ? "Edit comment"
+      : threadId
+        ? "Reply"
+        : "Comment";
+  const saveLabel = answerNote ? "Save note" : commentId ? "Save changes" : "Save comment";
   const shortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵";
   const bare = embedded && (!phone || inline);
   const highlightCard = useCommentCard(null, !bare && !phone ? target : null);
@@ -216,7 +283,7 @@ function DraftComposer({
         if (event.key === "Escape" && onDismiss && (!phone || inline)) {
           event.preventDefault();
           event.stopPropagation();
-          if (!mutation.isPending && !isDraftSaving(storageKey)) onDismiss();
+          if (!saving && !isDraftSaving(storageKey)) onDismiss();
         }
         if (
           event.key === "Enter" &&
@@ -230,8 +297,19 @@ function DraftComposer({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!body.trim() || body.length > LIMITS.commentBodyChars || mutation.isPending || isDraftSaving(storageKey))
+        if (!canSave || saving || isDraftSaving(storageKey)) return;
+        if (answerNote) {
+          void answerNote.write(body, choices);
           return;
+        }
+        if (answerEdit) {
+          setError(undefined);
+          void write(answerEdit, { body: note, choices }, { key: storageKey, text: body }).then((result) => {
+            if (result.error) setError({ message: result.error, showCurrentAnswer: !!result.current });
+            else if (!hasDraft(storageKey)) onSaved?.();
+          });
+          return;
+        }
         mutation.mutate(
           {
             path: commentId
@@ -261,7 +339,7 @@ function DraftComposer({
             </span>
           </span>
           <span className="em-card__pill" data-state="draft">
-            {commentId ? "Editing" : threadId ? "Reply" : "New comment"}
+            {answerNote ? fieldLabel : commentId ? "Editing" : threadId ? "Reply" : "New comment"}
           </span>
         </header>
       )}
@@ -272,7 +350,7 @@ function DraftComposer({
           </p>
         )}
         <label htmlFor={field} className="sr-only">
-          {commentId ? "Edit comment" : threadId ? "Reply" : "Comment"}
+          {fieldLabel}
         </label>
         <textarea
           ref={inputRef}
@@ -280,15 +358,31 @@ function DraftComposer({
           id={field}
           data-reply-composer={threadId ? true : undefined}
           className="em-composer__input"
-          placeholder={commentId ? undefined : "Comment. Saved as unsent until you press Send."}
+          placeholder={
+            answerNote ? "Add a note" : commentId ? undefined : "Comment. Saved as unsent until you press Send."
+          }
           maxLength={LIMITS.commentBodyChars}
+          readOnly={sending}
           value={body}
           onChange={(event) => {
+            if (commentId && isReviewSending(reviewId)) return;
             const next = clipText(event.target.value, LIMITS.commentBodyChars);
-            saveDraft(storageKey, next);
+            const clean = !isDraftSaving(storageKey) && next === (saved?.body ?? "");
+            if (!commentId && (answerNote || answerEdit) && clean) clearDraft(storageKey);
+            else saveDraft(storageKey, next);
           }}
         />
-        {mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
+        {answerNote?.error && <p role="alert">{answerNote.error}</p>}
+        {error && (
+          <div role="alert" className="mt-2 space-y-0.5 text-13">
+            <p className="text-danger-fg">{error.message}</p>
+            {error.showCurrentAnswer && saved && (
+              <p className="wrap-anywhere whitespace-pre-wrap text-fg-2">Current answer · {answerText(saved)}</p>
+            )}
+          </div>
+        )}
+        {!answerEdit && mutation.error && <p role="alert">{mutationMessage(mutation.error)}</p>}
+        {reason && <p id={`${field}-reason`}>{reason}</p>}
       </div>
       <div className="em-card__foot em-composer__foot">
         <span className="em-composer__hint">
@@ -296,7 +390,7 @@ function DraftComposer({
           Draft kept in this browser
         </span>
         {onCancel && (
-          <Button variant="ghost" size={phone ? "lg" : "sm"} disabled={mutation.isPending} onClick={onCancel}>
+          <Button variant="ghost" size={phone ? "lg" : "sm"} disabled={saving} onClick={onCancel}>
             Cancel
           </Button>
         )}
@@ -306,7 +400,8 @@ function DraftComposer({
           size={phone ? "lg" : "sm"}
           kbd={phone ? undefined : shortcut}
           aria-label={saveLabel}
-          disabled={!body.trim() || body.length > LIMITS.commentBodyChars || mutation.isPending}
+          aria-describedby={reason ? `${field}-reason` : undefined}
+          disabled={!canSave || saving}
         >
           {saveLabel}
         </Button>

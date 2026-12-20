@@ -54,7 +54,8 @@ to it. Any change here needs `recense-security-reviewer`.
   (`dir="auto"`). The filename always shows.
 - Position memory holds only the app's own block, thread and HTML-doc frame ids or declared
   headings, with fractions including an optional gap fraction, and the Files tab keeps only a pixel
-  offset in memory, never quote text, heading text or a content URL. Remembered focus names
+  offset in memory, never quote text, heading text or a content URL. Only the Questions key
+  holds a question id that passes the contract's id rule, or the summary with its revision number. Remembered focus names
   only the app's own block, thread or writeup topic ids or a declared heading, and stays in memory
   only.
 - The doc bar stays outside the frame and visible. Its sandbox label sits there too, on tablet and

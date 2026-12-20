@@ -1,0 +1,154 @@
+import { DEFAULT_MODE, type GoMode, LIMITS } from "@recense/contract";
+import { use, useRef, useState, useSyncExternalStore } from "react";
+import { useReviewMutation } from "../api/mutations.ts";
+import { AnswerControls } from "../api/use-answer-write.ts";
+import type { SendAgent } from "../components/send/HandOver.tsx";
+import {
+  beginReviewSend,
+  clearDraftIfUnchanged,
+  finishReviewSend,
+  instructionKey,
+  isReviewDraftSaving,
+  isReviewSending,
+  listDrafts,
+  loadDraft,
+  subscribeDrafts,
+} from "./drafts.ts";
+import { openHandoffNotice, type SendBaseline } from "./handoff-notices.ts";
+import { useReadOnlyReview } from "./read-only-review.ts";
+
+export function olderRevisionReason(revision: number | undefined, newest: number) {
+  return revision !== undefined && revision < newest
+    ? `Revision ${newest} is newer. Switch to it to send or approve.`
+    : undefined;
+}
+
+export function useReviewSend({
+  reviewId,
+  revision,
+  newestRevision,
+  unsentCount,
+  approved = false,
+  retired = false,
+  agent,
+  revisionError,
+  surface = "bar",
+}: {
+  reviewId: string;
+  revision: number | undefined;
+  newestRevision: number;
+  unsentCount: number;
+  approved?: boolean;
+  retired?: boolean;
+  agent?: SendAgent;
+  revisionError?: boolean;
+  surface?: "bar" | "summary";
+}) {
+  const { waiting, retry: retryFeedback } = use(AnswerControls);
+  const readOnly = useReadOnlyReview();
+  const [mode, setMode] = useState<GoMode>(DEFAULT_MODE);
+  const storageKey = instructionKey(reviewId);
+  const summary = surface === "summary";
+  const instruction = useSyncExternalStore(subscribeDrafts, () => (readOnly || summary ? "" : loadDraft(storageKey)));
+  const unsavedCount = useSyncExternalStore(subscribeDrafts, () => (readOnly ? 0 : listDrafts(reviewId).length));
+  const commentSaving = useSyncExternalStore(subscribeDrafts, () => isReviewDraftSaving(reviewId));
+  const reviewSending = useSyncExternalStore(subscribeDrafts, () => isReviewSending(reviewId));
+  const mutation = useReviewMutation(reviewId);
+  const submitting = useRef(false);
+  const sending = mutation.isPending || reviewSending;
+  const unavailable =
+    revision === undefined ? (revisionError ? "Could not load this revision." : "Loading revision…") : undefined;
+  const olderReason = olderRevisionReason(revision, newestRevision);
+  const disabled =
+    readOnly ||
+    sending ||
+    !!waiting ||
+    !!retryFeedback ||
+    commentSaving ||
+    unsavedCount > 0 ||
+    revision === undefined ||
+    !!olderReason ||
+    retired;
+  const unsavedReason = unsavedCount
+    ? unsavedCount === 1
+      ? "1 unsaved comment: save or discard it first."
+      : `${unsavedCount} unsaved comments: save or discard them first.`
+    : undefined;
+  const retiredReason = retired ? "This review is retired. Reopen it to send or approve." : undefined;
+  const sendReason =
+    (retryFeedback ? "Could not load the latest feedback." : undefined) ??
+    (readOnly ? "This is a sample. Nothing is sent." : undefined) ??
+    retiredReason ??
+    unsavedReason ??
+    (instruction.length > LIMITS.instructionChars
+      ? `Shorten the instructions to ${LIMITS.instructionChars} characters.`
+      : unsentCount === 0 && !instruction.trim()
+        ? summary
+          ? "Answer a question first."
+          : "Write a comment or an instruction first."
+        : undefined);
+  const submit = async (kind: "go" | "approve", onSettled?: (accepted: boolean) => void) => {
+    if (
+      submitting.current ||
+      disabled ||
+      listDrafts(reviewId).length > 0 ||
+      isReviewDraftSaving(reviewId) ||
+      isReviewSending(reviewId) ||
+      (kind === "go" ? !!sendReason : unsentCount > 0 || approved)
+    )
+      return;
+    if (!beginReviewSend(reviewId)) return;
+    submitting.current = true;
+    // Read at click time, before the request: the mutation's own refetch may change these while it
+    // runs, and "picked up" must compare against what the reader saw when they pressed Send.
+    const atSend: SendBaseline = {
+      waited: agent?.agentWaiting ?? false,
+      pickedUpAt: agent?.pickedUpAt ?? null,
+      newestRevision: agent?.newestRevision ?? 0,
+    };
+    let accepted = false;
+    try {
+      await mutation.mutateAsync({
+        path: `/api/v1/reviews/${encodeURIComponent(reviewId)}/sends`,
+        body: kind === "approve" || summary ? { revision, kind } : { revision, kind, mode, instruction },
+        // The server's answer finishes a Send; the refetch lands after and may be slow.
+        refresh: "background",
+        accepted: { kind: kind === "approve" ? "approve" : "send", revision },
+      });
+      if (kind === "go") {
+        if (!summary) clearDraftIfUnchanged(storageKey, instruction);
+        openHandoffNotice(reviewId, atSend);
+      }
+      accepted = true;
+    } catch {
+      // The mutation retains Send errors.
+    } finally {
+      try {
+        onSettled?.(accepted);
+      } finally {
+        submitting.current = false;
+        finishReviewSend(reviewId);
+      }
+    }
+  };
+  return {
+    mutation,
+    mode,
+    setMode,
+    submitting,
+    sending,
+    submit,
+    readOnly,
+    storageKey,
+    instruction,
+    unsavedCount,
+    commentSaving,
+    unavailable,
+    olderReason,
+    disabled,
+    unsavedReason,
+    retiredReason,
+    sendReason,
+    retryFeedback,
+  };
+}

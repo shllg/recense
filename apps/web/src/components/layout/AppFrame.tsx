@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import {
   ChevronLeft,
   Download,
@@ -19,12 +19,12 @@ import {
 import { type ComponentProps, type CSSProperties, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { settingsQuery } from "../../api/queries.ts";
 import { useAppUpdate } from "../../lib/app-update.ts";
-import { validateItemsSearch } from "../../lib/item-query-url.ts";
 import { useLayout } from "../../lib/layout.ts";
 import { layoutStore, readingMeasure, useLayoutPreferences, useReadingLayout } from "../../lib/layout-store.ts";
 import { requestPairingFromLink } from "../../lib/pairing-intent.ts";
 import { useRefresh } from "../../lib/refresh.ts";
 import { absoluteReviewLink, copyLink, PublicOrigin } from "../../lib/review-link.ts";
+import { useItemsBackLink } from "../../lib/use-items-back-link.ts";
 import { ShortcutProvider, useRunShortcut } from "../../lib/use-shortcut.tsx";
 import { CommandPalette } from "../CommandPalette.tsx";
 import { changesItems, readingWidthItems, textSizeItems, ViewMenu } from "../review/LayoutControls.tsx";
@@ -47,25 +47,19 @@ export function AppFrame(props: ComponentProps<typeof AppFrameContent>) {
   );
 }
 
-function AppFrameContent({ review, children }: { review?: { linksReady: boolean; id: string }; children: ReactNode }) {
+function AppFrameContent({
+  review,
+  children,
+}: {
+  review?: { linksReady: boolean; id: string; questionsFullscreen?: boolean };
+  children: ReactNode;
+}) {
   const layout = useLayout();
   const runShortcut = useRunShortcut();
   const preferences = useLayoutPreferences();
   const reading = useReadingLayout();
   const router = useRouter();
-  const itemsOrigin = useLocation({ select: (location) => location.state.itemsOrigin });
-  const itemsOriginKey = useLocation({ select: (location) => location.state.itemsOriginKey });
-  const origin =
-    review && itemsOrigin && /^\/items\/?(?:[?#]|$)/.test(itemsOrigin)
-      ? new URL(itemsOrigin, window.location.origin)
-      : null;
-  const itemsLink = origin && {
-    to: "/items" as const,
-    search: validateItemsSearch(router.options.parseSearch(origin.search)),
-    hash: origin.hash.slice(1),
-    // The way back is a new entry; it finds the position of the entry the reader left.
-    state: { itemsOriginKey },
-  };
+  const itemsLink = useItemsBackLink(!!review);
   const toast = useToast();
   const { refresh, busy } = useRefresh();
   const update = useAppUpdate();
@@ -227,80 +221,85 @@ function AppFrameContent({ review, children }: { review?: { linksReady: boolean;
         } as CSSProperties
       }
     >
-      <header
-        className={cn(
-          "relative flex shrink-0 items-center justify-between border-b border-line-1 bg-app pr-2 pl-4",
-          layout === "phone"
-            ? "h-[calc(var(--topbar-h)+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]"
-            : "h-(--topbar-h)",
-        )}
-      >
-        {layout === "phone" && review ? (
-          <Link
-            {...(itemsLink || { to: "/" })}
-            className="inline-flex min-h-11 items-center gap-1 text-13 font-medium text-fg-2 no-underline hover:text-fg-1"
-          >
-            <Icon icon={ChevronLeft} size={20} />
-            {itemsLink ? "Items" : "Inbox"}
-          </Link>
-        ) : (
-          <div className="flex items-center gap-4">
-            <Link to="/" className="font-mono text-15 font-medium leading-none text-fg-3 no-underline hover:text-fg-1">
-              recense
+      {!(layout === "phone" && review?.questionsFullscreen) && (
+        <header
+          className={cn(
+            "relative flex shrink-0 items-center justify-between border-b border-line-1 bg-app pr-2 pl-4",
+            layout === "phone"
+              ? "h-[calc(var(--topbar-h)+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]"
+              : "h-(--topbar-h)",
+          )}
+        >
+          {layout === "phone" && review ? (
+            <Link
+              {...(itemsLink || { to: "/" })}
+              className="inline-flex min-h-11 items-center gap-1 text-13 font-medium text-fg-2 no-underline hover:text-fg-1"
+            >
+              <Icon icon={ChevronLeft} size={20} />
+              {itemsLink ? "Items" : "Inbox"}
             </Link>
-            {itemsLink && (
+          ) : (
+            <div className="flex items-center gap-4">
               <Link
-                {...itemsLink}
-                className="inline-flex text-13 text-fg-2 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:items-center"
+                to="/"
+                className="font-mono text-15 font-medium leading-none text-fg-3 no-underline hover:text-fg-1"
               >
-                Back to items
+                recense
               </Link>
-            )}
-          </div>
-        )}
-        {layout !== "phone" && <PaletteButton />}
-        {layout === "phone" ? (
-          <Menu
-            label="More"
-            size="lg"
-            triggerRef={localMoreRef}
-            trigger={<IconButton label="More" icon={Ellipsis} size="lg" tooltip={false} />}
-            items={menuItems}
-          />
-        ) : (
-          <div className="flex items-center">
-            {
-              // aria-disabled, not disabled: the button keeps keyboard focus while it refreshes.
-              <IconButton
-                label="Refresh"
-                icon={RefreshCw}
-                aria-busy={busy}
-                aria-disabled={busy}
-                className={busy ? "[&>svg]:animate-spin" : undefined}
-                onClick={() => void refresh()}
-              />
-            }
-            <IconButton label="Devices" icon={Smartphone} asChild>
-              <Link to="/devices" />
-            </IconButton>
-            {review && (
-              <>
+              {itemsLink && (
+                <Link
+                  {...itemsLink}
+                  className="inline-flex text-13 text-fg-2 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:items-center"
+                >
+                  Back to items
+                </Link>
+              )}
+            </div>
+          )}
+          {layout !== "phone" && <PaletteButton />}
+          {layout === "phone" ? (
+            <Menu
+              label="More"
+              size="lg"
+              triggerRef={localMoreRef}
+              trigger={<IconButton label="More" icon={Ellipsis} size="lg" tooltip={false} />}
+              items={menuItems}
+            />
+          ) : (
+            <div className="flex items-center">
+              {
+                // aria-disabled, not disabled: the button keeps keyboard focus while it refreshes.
                 <IconButton
-                  label="Copy link"
-                  icon={LinkIcon}
-                  className="any-pointer-coarse:size-(--touch-min)"
-                  disabled={!review.linksReady}
-                  onClick={() => void copyPageLink()}
+                  label="Refresh"
+                  icon={RefreshCw}
+                  aria-busy={busy}
+                  aria-disabled={busy}
+                  className={busy ? "[&>svg]:animate-spin" : undefined}
+                  onClick={() => void refresh()}
                 />
-                <ViewMenu />
-              </>
-            )}
-            <IconButton label="Settings" icon={Settings} asChild>
-              <Link to="/settings" />
-            </IconButton>
-          </div>
-        )}
-      </header>
+              }
+              <IconButton label="Devices" icon={Smartphone} asChild>
+                <Link to="/devices" />
+              </IconButton>
+              {review && (
+                <>
+                  <IconButton
+                    label="Copy link"
+                    icon={LinkIcon}
+                    className="any-pointer-coarse:size-(--touch-min)"
+                    disabled={!review.linksReady}
+                    onClick={() => void copyPageLink()}
+                  />
+                  <ViewMenu />
+                </>
+              )}
+              <IconButton label="Settings" icon={Settings} asChild>
+                <Link to="/settings" />
+              </IconButton>
+            </div>
+          )}
+        </header>
+      )}
       <div role="status">
         {update.state === "reload-needed" && (
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line-1 bg-sunken py-1.5 pr-2 pl-4 text-13 text-fg-2">
