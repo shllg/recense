@@ -250,7 +250,7 @@ function BinSettings() {
                 to="/r/$reviewId"
                 params={{ reviewId: item.id }}
                 aria-label={item.title}
-                className="flex min-h-(--touch-min) min-w-0 flex-1 flex-col justify-center"
+                className="flex min-h-(--touch-min) min-w-0 grow basis-48 flex-col justify-center"
               >
                 <span className="truncate text-14 font-medium" dir="auto">
                   {item.title}
