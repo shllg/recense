@@ -451,6 +451,15 @@ Agent content (detail in `.claude/rules/content-isolation.md`, `doc-navigation.m
   and use the arrow keys (2 percentage points), Page Up or Page Down (10), Home or End.
   The line has a full-height `--touch-min` target. A tap to either side opens that shot in the lightbox.
 
+Pins
+
+- Numbered badges mark points and outlined boxes on After shots and standalone writeup images.
+  The badges stay the same size as the picture scales. Tapping the image opens the lightbox.
+- After, Side by side and Wipe show the active viewport's pins and selectable notes.
+  Before and Diff hide them. The Wipe divider leaves pins visible on both sides.
+- Notes follow the effect on a single pair. Each number matches its marker, even if publish
+  dropped another pin. Reviewers can select a note to comment on it.
+
 ### PDF pages
 
 Click or tap a page, or focus it and press Enter or Space, to pick it. A 2 px outline

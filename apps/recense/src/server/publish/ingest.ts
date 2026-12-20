@@ -278,10 +278,9 @@ async function computePublish(
         return bytes.buffer;
       return Uint8Array.from(bytes).buffer;
     };
-    if (
-      [...sizes.values()].reduce((sum, size) => sum + size, Buffer.byteLength(JSON.stringify(input.writeup))) >
-      LIMITS.revisionBytes
-    )
+    const mediaPins = input.mediaPins?.length ? input.mediaPins : undefined;
+    const writeupBytes = Buffer.byteLength(JSON.stringify({ ...input.writeup, mediaPins }));
+    if ([...sizes.values()].reduce((sum, size) => sum + size, writeupBytes) > LIMITS.revisionBytes)
       throw new ApiError("too_large");
     // Inspect metadata before reading any referenced blob, including cumulative HTML assets.
     const imageHashes = new Set<string>();
@@ -372,7 +371,7 @@ async function computePublish(
       throw new ApiError("too_large");
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
-    const { unrendered, unmatchedQuotes, missedDocs, threadLines } = prepared;
+    const { unrendered, droppedPins, unmatchedQuotes, missedDocs, threadLines } = prepared;
     const threadIds = new Set(threadSnapshots.map(({ thread }) => thread.id));
     const missedTargets = [...missedDocs];
     for (const { index, thread, jump } of threadLines) {
@@ -766,6 +765,7 @@ async function computePublish(
           unplaced: placedRows.filter((p) => p.placement.status === "unplaced").length,
           unrendered,
           htmlLooks,
+          ...(droppedPins.length ? { droppedPins } : {}),
           ...(revision.seq >= 2 && unmatchedQuotes.length ? { unmatchedQuotes } : {}),
           ...(revision.seq >= 2 && missedTargets.length ? { missedTargets } : {}),
         };

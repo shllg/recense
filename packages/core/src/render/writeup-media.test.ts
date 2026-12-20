@@ -192,3 +192,125 @@ test("Markdown docs may report the effect without changing their rendered output
   expect([...(effects.unlistedMedia ?? [])]).toEqual(["media/missing.png"]);
   expect(rendered).toEqual(await renderDoc(markdown, "doc.md"));
 });
+
+const path = "media/listed.png";
+const pair = "![Before](before.png) ![After](media/listed.png)";
+const shots = new Map([...media, ["before.png", "b".repeat(64)], ["other.png", "c".repeat(64)]] as const);
+const mediaSizes = new Map([...shots.values()].map((sha) => [sha, { width: 300, height: 200 }]));
+const point = { x: 10, y: 30, note: "Title" };
+const box = { x: 60, y: 150, width: 240, height: 50, note: "Save moved" };
+const mediaPins = new Map([[path, [point, box]]]);
+
+test("pins the After image, keeping Wipe, literal note text and paragraph structure", async () => {
+  const overview = `${pair}\nThe button moved.`;
+  const result = await renderWriteup(source(overview), [], { media: shots, mediaSizes, mediaPins });
+  const block = result.sections[0]?.blocks[0];
+  expect(result).not.toHaveProperty("mediaPins");
+  expect(block?.html).toContain("recense-media-pair recense-media-wipe");
+  expect(block?.html).toContain('recense-media-sized recense-media-pinned"');
+  expect(block?.html).toContain(
+    'height="200"><span class="recense-media-pins" aria-hidden="true"><span class="recense-media-pin" data-recense-pin="3.333 15 0 0" data-recense-pin-number="1"></span><span class="recense-media-pin" data-recense-pin="20 75 80 25" data-recense-pin-number="2"></span></span><span class="recense-media-caption">After',
+  );
+  expect(block?.html).toContain(
+    'recense-media-effect">The button moved.</span><span class="recense-media-pin-notes"><span class="recense-media-pin-note" data-recense-pin-number="1"><span class="recense-media-pin-number">1</span> <span class="recense-media-pin-text">Title</span>',
+  );
+  expect(block?.html).toMatch(/Save moved<\/span><\/span><\/span><\/p>$/);
+  expect(block?.html).not.toContain("style=");
+  expect(block?.text).toContain("2 Save moved");
+  expect((await renderDoc(overview, "plan.md", undefined, undefined, {}, shots, mediaSizes))[0]?.html).not.toContain(
+    "recense-media-pin",
+  );
+});
+
+test("each viewport keeps its notes, and unpaired images list theirs in image order", async () => {
+  const views = ["wide", "small"]
+    .map((name, i) => `![Before, ${name}](before.png) ![After, ${name}](${i ? "other.png" : path})`)
+    .join("\n");
+  const input = source(`${views}\nEffect.\n\n![One](other.png) ![Two](media/listed.png)`);
+  const result = await renderWriteup(input, [], {
+    media: shots,
+    mediaSizes,
+    mediaPins: new Map([
+      [path, [point]],
+      ["other.png", [box]],
+    ]),
+  });
+  const [group, row] = result.sections[0]?.blocks ?? [];
+  expect(group?.html).toMatch(
+    /data-recense-view="wide".*Title<\/span><\/span><\/span><\/span>\s*<span class="recense-media-view .*data-recense-view="small".*Save moved<\/span><\/span><\/span><\/span>\s*<span class="recense-media-effect">Effect\./s,
+  );
+  expect(row?.html).toMatch(/Two<\/span><\/span>.*Save moved.*Title/s);
+});
+
+test("ignores pins in Before, Diff and running text, including unsized pins", async () => {
+  const effects: RenderEffects = {};
+  const input = source(`![Before](${path}) ![After](before.png) ![Diff](${path})\n\nSee ![Title](${path})`);
+  const result = await renderWriteup(input, [], { media: shots, effects, mediaPins });
+  expect(effects.droppedPins).toBeUndefined();
+  expect(result).toEqual(await renderWriteup(input, [], { media: shots }));
+});
+
+test("reports outside and unsized pins once in first-seen order and preserves numbering", async () => {
+  const effects: RenderEffects = {};
+  const overview = `![One](${path})\n\n![Two](other.png)`;
+  const input = { ...source(overview), tldr: overview };
+  const result = await renderWriteup(input, [], {
+    media: shots,
+    effects,
+    mediaSizes: new Map([["a".repeat(64), { width: 300, height: 200 }]]),
+    mediaPins: new Map([
+      ["other.png", [point, box]],
+      [path, [{ ...box, x: 61 }, point, { ...point, y: 201 }]],
+    ]),
+  });
+  const [one, two] = result.sections[0]?.blocks ?? [];
+  expect(one?.html).toContain('data-recense-pin-number="2"');
+  expect(one?.html).not.toContain('data-recense-pin-number="1"');
+  expect(two?.html).not.toContain("recense-media-pin");
+  expect(effects.droppedPins).toEqual([
+    { path, pin: 1, reason: "outside" },
+    { path, pin: 3, reason: "outside" },
+    { path: "other.png", pin: 1, reason: "unsized" },
+    { path: "other.png", pin: 2, reason: "unsized" },
+  ]);
+});
+
+test("only kept pins affect a screenshot's identity", async () => {
+  const id = async (pins?: (typeof point)[]) =>
+    (
+      await renderWriteup(source(`![Shot](${path})`), [], {
+        media,
+        mediaSizes,
+        mediaPins: pins && new Map([[path, pins]]),
+      })
+    ).sections[0]?.blocks[0]?.id;
+  const original = await id();
+  expect(await id([{ ...point, x: 301 }])).toBe(original);
+  const pinned = await id([point]);
+  expect(pinned).not.toBe(original);
+  expect(await id([{ ...point, x: 11 }])).not.toBe(pinned);
+  expect(await id([{ ...point, note: "Edit" }])).not.toBe(pinned);
+});
+
+test("pin notes stay plain text even with markup, glossary terms and issue references", async () => {
+  const notes = [
+    "<script>alert(1)</script>",
+    "<img src=x onerror=alert(1)>",
+    "[x](javascript:alert(1))",
+    "**bold**",
+    "<svg onload=alert(1)>",
+    'click A "javascript:alert(1)"',
+    "Save #42",
+  ];
+  const input = { ...source(`![Shot](${path})`), glossary: [{ term: "Save", definition: "An action" }] };
+  const result = await renderWriteup(input, [], {
+    media,
+    mediaSizes,
+    repoUrl: "https://example.com/team/app",
+    mediaPins: new Map([[path, notes.map((note) => ({ ...point, note }))]]),
+  });
+  const block = result.sections[0]?.blocks[0];
+  for (const note of notes) expect(block?.text).toContain(note);
+  expect(block?.html?.match(/<img /g)).toHaveLength(1);
+  expect(block?.html).not.toMatch(/<(script|svg|strong|a )|recense-term|style=/);
+});

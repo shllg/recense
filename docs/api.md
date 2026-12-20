@@ -509,6 +509,19 @@ The direct parent of Before and After (the single pair's paragraph or the viewpo
 `recense-media-wipe` exactly when both media spans have `recense-media-sized` and their widths and
 heights match. The reader offers Wipe only where this marker is present, so revisions stored before it show no Wipe.
 
+In writeups only, pins appear on the After image of each pair or viewport and on each image
+in a media-only paragraph without a pair. Before, Diff and images in running text ignore pins.
+A sized image with surviving pins gains `recense-media-pinned` on its media span. Immediately after
+the image, `span.recense-media-pins` with `aria-hidden="true"` holds empty `span.recense-media-pin`
+markers. Each carries `data-recense-pin-number="N"` and `data-recense-pin="L T W H"` for left, top,
+width and height as percentages of the image, rounded to at most three decimals. Points use zero
+width and height. The matching `span.recense-media-pin-notes` ends the single pair's paragraph
+(after any effect) or its viewport span. Without a pair the notes end the paragraph in image order.
+Each `span.recense-media-pin-note` carries the same `data-recense-pin-number` and contains
+`span.recense-media-pin-number`, a space and `span.recense-media-pin-text` with literal, selectable
+text. Only an image with surviving pins adds them to its block identity after the alt, path and hash.
+Moving or editing a pin changes the id. Images without surviving pins keep their original identity.
+
 The viewport and effect wrappers change neither text nor block ids. Author classes keep the `user-content-`
 prefix, so they never match the generated classes. A block's id covers each image or recording's
 alt text, path and SHA-256, so replacing the file at the same path shows as a change. Markdown docs
@@ -2513,7 +2526,7 @@ expired sessions are unauthorized. Session deletion revokes both and clears the 
 If a code matches multiple live device pairings, redemption is unauthorized and consumes none;
 the individual secret links remain usable.
 
-`PublishResponse = { reviewId, revision, url, placed, unplaced, unrendered: FilePath[], htmlLooks?, unmatchedQuotes?: { index: number, jump: "topic" | "files" | "section" | "none" }[], missedTargets?: { index: number, target: "doc" | "thread", jump: "topic" | "files" | "section" | "none" }[] }`.
+`PublishResponse = { reviewId, revision, url, placed, unplaced, unrendered: FilePath[], htmlLooks?, droppedPins?, unmatchedQuotes?: { index: number, jump: "topic" | "files" | "section" | "none" }[], missedTargets?: { index: number, target: "doc" | "thread", jump: "topic" | "files" | "section" | "none" }[] }`.
 An omitted `unrendered` field defaults to `[]`.
 `htmlLooks` is an optional array of `{ path: FilePath, look: "emend" | "custom", colorScheme?: "light" }` (`"emend"` is the recense look on the wire, see "HTML docs"),
 with at most `filesPerRevision` entries. It lists every rendered HTML doc's look in the new revision,
@@ -2525,6 +2538,13 @@ Without it, the CLI prints no HTML look or outside-elements notes. With it, the 
 server's look, and a light-mode note when the server stored the doc as light-only. It adds a local
 reason and outside-elements advice only when its look and light-mode classification agree with the
 server's.
+
+`droppedPins?: { path: FilePath, pin: number, reason: "outside" | "unsized" }[]` lists each dropped
+pin once in first-seen order (at most `mediaPerRevision * pinsPerImage`, or 450). The pin number
+is its one-based position in the original list. A point or the bottom right corner of a box
+beyond the image bounds is `outside`. If the server cannot read the size, every pin on that
+image is `unsized`. Publish reports each omission on stderr. The server omits the field when
+nothing was dropped. Clients ignore a malformed list.
 
 `unmatchedQuotes` lists 1–12 entries `{ index, jump }` for items whose text rendered a block but
 whose writeup quote matched none in its scope. Doc and thread lines are omitted (see `missedTargets`).
@@ -2769,6 +2789,8 @@ before rendering. Placement timeouts are `413 too_large`; other placement worker
 source, a worker failure or a timeout of that step is `400 invalid_request`. Generated immutable bytes are written as produced; only
 hashes/sizes and one revision’s rendered buffers remain in memory, and owner blob references commit
 with the review. Failed imports may leave unreferenced immutable bytes, as publishing does.
+The worker reads optional `mediaPins` separately, ignoring a malformed list. Valid lists undergo
+the same path checks as publish. Import renders pins without returning drop notices.
 
 `ImportResult = { skipped, deleted? }`. A review the owner deleted on the hub is answered
 `{ skipped: true, deleted: true }` (200): the hub keeps a tombstone by review id, so a repeated
@@ -2809,7 +2831,11 @@ and sign-out; loopback HTTP on the same server receives cookies without `Secure`
 
 `PublishRequest = { reviewId?, keepRetired?: true, reviewKey, repo: { key, name } | null, branch: string | null,
 title, base: commit | null, head: commit | "worktree" | null, main?, topics, writeup, links?, repoUrl?, issueRefs?,
-intentReview?, tags?, files }`.
+intentReview?, tags?, files, mediaPins? }`.
+`mediaPins?: { path: FilePath, pins: MediaPin[] }[]` carries the manifest's pinned entries in media
+order, up to `mediaPerRevision`. Each path is unique and names a parentless image asset in this
+revision. The writeup source stores non-empty lists for import. The field stays out of publish
+metadata and the revision view.
 For pubs the CLI takes `repo` from `--project`, a configured folder name or the repository
 holding the working directory, in that order. A publish with a non-null `repo` sets the review's project to `repo.name`;
 a null `repo` keeps its current project. The repository row is linked once when the review
@@ -2962,7 +2988,7 @@ The CLI also collects PDFs listed as docs, linked from writeup Markdown or docs,
 A linked PDF must be inside the repository or published root for a writeup, or inside the linking
 document's folder for Markdown and HTML docs. The CLI warns and skips links outside that folder.
 
-`media?: { path: FilePath, source? }[]` lists images and recordings that the writeup embeds, at most
+`media?: { path: FilePath, source?, pins?: MediaPin[] }[]` lists images and recordings that the writeup embeds, at most
 `mediaPerRevision` (50). A `path` ends in png, jpg, jpeg, gif, webp, avif, mp4 or webm (case insensitive),
 has no segment starting with `.`, is unique among media, and never equals a doc's path. `source` follows the doc `source` rules. The CLI resolves `source ?? path`
 exactly like a doc source (the worktree or a `docRoots` folder, regular files only, no symlink
@@ -2976,6 +3002,13 @@ published as a parentless `asset` file and counts toward `filesPerRevision` and 
 that equals an HTML doc's asset path is refused; a rendered Markdown doc may list that same
 media row as an asset. The writeup references it with
 `![Alt](path)`.
+
+Only images accept `pins`, a list of 1–9 entries numbered from 1 in list order.
+`MediaPin = { x, y, width?, height?, note }` uses integer pixels from the top left of the
+published image. Coordinates range from 0 to 65535. Supply both dimensions (1–65535 each) for
+a box, or omit both for a point. The note is plain text, 1–200 characters after trimming.
+Line breaks, tabs and other C0, DEL or C1 controls are refused even at the ends. Extra fields
+on a pin or request pin entry are refused. Dropped pins leave gaps in the numbering.
 
 Only a `diff` entry accepts `notes`; docs and assets reject the field, even an empty array.
 `AgentNote = { side: "old" | "new", start?, end?, quote?, summary, rationale?, ref? }` requires a quote,
@@ -4290,6 +4323,8 @@ limit with `413 too_large` before parsing. Upload content also has the role's by
 | `renderedBytesPerRevision` | 268435456 rendered JSON bytes across every path, including the writeup |
 | `filesPerRevision` | 10000 files, including HTML assets and Markdown doc media; parented doc assets do not count toward `mediaPerRevision` |
 | `resourcesPerRevision` | 50 PDFs, each at most `assetBytes` (25 MiB), counted in `filesPerRevision` |
+| `pinsPerImage` | 9 pins per writeup image |
+| `pinNoteChars` | 200 characters per trimmed pin note |
 | `mediaPerRevision` | 50 writeup media files (counted in `filesPerRevision`; each at most `assetBytes`) |
 | `agentNotesPerFile` | 8 notes |
 | `agentNotesPerRevision` | 64 notes |

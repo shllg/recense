@@ -2,6 +2,7 @@ import {
   type CheckedKind,
   filledPublishMeta,
   type GlossaryTerm,
+  type MediaPin,
   type NeedsYouKind,
   type NewInRevisionItem,
   type NewInRevisionSection,
@@ -21,6 +22,7 @@ import type { Block } from "./blocks.ts";
 import { TERM_MATCH_STEP_BUDGET, termMatcher } from "./doc-terms.ts";
 import { limitDefinition } from "./glossary-definition.ts";
 import { type RenderEffects, renderMarkdownWithBudget } from "./markdown.ts";
+import type { PinOptions } from "./media-pins.ts";
 import { normalizeText } from "./normalize.ts";
 import type { MediaSize } from "./sanitize.ts";
 
@@ -82,9 +84,22 @@ export async function renderWriteup(
     effects?: RenderEffects;
     /** Displayed pixel size per media SHA-256, read by the server from the stored bytes. */
     mediaSizes?: ReadonlyMap<string, MediaSize>;
+    mediaPins?: ReadonlyMap<string, readonly MediaPin[]>;
   } = {},
 ): Promise<RenderedWriteup> {
   const sections: RenderedWriteup["sections"] = [];
+  const dropped = new Set(meta.effects?.droppedPins?.map(({ path, pin }) => `${path}:${pin}`));
+  const pins: PinOptions = {
+    mediaPins: meta.mediaPins,
+    onDropPin(notice) {
+      if (!meta.effects) return;
+      const key = `${notice.path}:${notice.pin}`;
+      if (dropped.has(key)) return;
+      dropped.add(key);
+      meta.effects.droppedPins ??= [];
+      meta.effects.droppedPins.push(notice);
+    },
+  };
   const highlightBudget = { highlightedBytes: 0 };
   const entries = Array.isArray(writeup.glossary) ? writeup.glossary : undefined;
   const terms: GlossaryTerm[] = [];
@@ -114,6 +129,7 @@ export async function renderWriteup(
         meta.effects,
         meta.mediaSizes,
         matcher,
+        pins,
       );
       if ((key === "newInRevision" || key === "checked") && !rendered.length) continue;
       for (const block of rendered) {
@@ -164,7 +180,7 @@ export async function renderWriteup(
         meta.effects,
         meta.mediaSizes,
         key === "glossary" ? undefined : matcher,
-        topic !== null && key === `t-${topic}-example` ? { exampleRows: true } : undefined,
+        { ...pins, exampleRows: topic !== null && key === `t-${topic}-example` },
       ),
     });
   };
@@ -219,6 +235,8 @@ export async function renderWriteup(
         "",
         meta.effects,
         meta.mediaSizes,
+        undefined,
+        pins,
       );
       for (const block of rendered) {
         const base = block.id.slice(0, "glossary-".length + 8);

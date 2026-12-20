@@ -10,6 +10,7 @@ import { run } from "../../main.ts";
 import * as executor from "../../server/publish/executor.ts";
 import { avifNamedMp4, matroska, mp4, webm } from "../../test/recording.ts";
 import * as direct from "../direct/index.ts";
+import { directFixture } from "../direct-test-support.ts";
 import * as http from "../http.ts";
 import { resolvePublish } from "../publish/resolve.ts";
 import { readBlob } from "../publish/upload.ts";
@@ -83,6 +84,34 @@ async function refused(f: Awaited<ReturnType<typeof fixture>>, extra: Record<str
   expect(f.uploaded).toEqual([]);
   expect(f.published).toEqual([]);
 }
+
+test("manifest publish keeps pin order in JSON and explains dropped pins on stderr", async () => {
+  const f = await directFixture();
+  const point = { x: 0, y: 1, note: "Save" };
+  await writeFile(join(f.source, "shot.png"), png);
+  await writeFile(join(f.source, "small.png"), "unknown size");
+  await writeFile(
+    f.manifest,
+    JSON.stringify({
+      version: 1,
+      title: "Screenshots",
+      topics: [],
+      files: [],
+      writeup: { overview: "![One](shot.png) ![Two](small.png)", tldr: "", decisions: null, topics: {} },
+      media: [
+        { path: "shot.png", pins: [point, { ...point, x: 2 }] },
+        { path: "small.png", pins: [point] },
+      ],
+    }),
+  );
+  const { result, stderr } = await f.publish();
+  expect(result.droppedPins).toEqual([
+    { path: "shot.png", pin: 2, reason: "outside" },
+    { path: "small.png", pin: 1, reason: "unsized" },
+  ]);
+  expect(stderr).toContain("recense: shot.png pin 2 lies outside the image and was dropped\n");
+  expect(stderr).toContain("recense: small.png pin 1 was dropped: recense could not read the image size\n");
+});
 
 test("a manifest without image markers publishes without creating a worker or rendering a writeup", async () => {
   const f = await fixture();

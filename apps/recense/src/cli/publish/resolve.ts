@@ -230,7 +230,9 @@ async function resolveWithWorker(
     topics.push({ ...OTHER_TOPIC, importance: 100, summary: "Changed files not assigned to a declared topic." });
   const blobs = new Map<string, BlobSource>();
   const rechecks = new Map<string, BlobSource["read"][]>();
-  let totalBytes = Buffer.byteLength(JSON.stringify(manifest.writeup));
+  const pinned = manifest.media?.flatMap(({ path, pins }) => (pins ? [{ path, pins }] : []));
+  const mediaPins = pinned?.length ? pinned : undefined;
+  let totalBytes = Buffer.byteLength(JSON.stringify({ ...manifest.writeup, mediaPins }));
   if (totalBytes > LIMITS.revisionBytes) throw new CliError("the docs pass the revision size limit");
   const addBlob = (hash: string, size: number, read: BlobSource["read"]) => {
     if (!blobs.has(hash)) {
@@ -694,6 +696,7 @@ async function resolveWithWorker(
     main: manifest.main && isPdfPath(manifest.main) ? undefined : manifest.main,
     topics,
     writeup: manifest.writeup,
+    ...(mediaPins ? { mediaPins } : {}),
     links: manifest.links,
     ...(tags.length ? { tags } : {}),
     // Titles show only beside a repoUrl, so none is sent without one.

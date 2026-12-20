@@ -31,6 +31,7 @@ export * from "./limits.ts";
 export * from "./link-read.ts";
 export * from "./links.ts";
 export * from "./manifest.ts";
+export * from "./media-pins.ts";
 export * from "./pins.ts";
 export * from "./placement.ts";
 export * from "./pub-stylesheet.ts";

@@ -58,6 +58,13 @@ function newsNotices<T extends z.ZodType<{ index: number }>>(entry: T) {
     .catch(undefined);
 }
 
+export const DroppedPin = z.object({
+  path: FilePath,
+  pin: z.int().min(1).max(LIMITS.pinsPerImage),
+  reason: z.enum(["outside", "unsized"]),
+});
+export type DroppedPin = z.infer<typeof DroppedPin>;
+
 export const PublishResponse = z
   .object({
     reviewId: z.uuid(),
@@ -72,9 +79,15 @@ export const PublishResponse = z
       .optional(),
     /** Fallback jumps for missed quotes from revision 2, in request writeup.newInRevision order. */
     unmatchedQuotes: newsNotices(UnmatchedQuote),
+    droppedPins: z
+      .array(DroppedPin)
+      .max(LIMITS.mediaPerRevision * LIMITS.pinsPerImage)
+      .optional()
+      .catch(undefined),
     missedTargets: newsNotices(MissedTarget),
   })
   .overwrite((response) => {
+    if (response.droppedPins === undefined) delete response.droppedPins;
     if (response.unmatchedQuotes === undefined) delete response.unmatchedQuotes;
     if (response.missedTargets === undefined) delete response.missedTargets;
     return response;

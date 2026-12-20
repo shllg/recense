@@ -445,6 +445,78 @@
   .em-prose p:is(.recense-media-pair, .emend-media-pair) > br {
     display: none;
   }
+  .em-prose .recense-media-pinned {
+    position: relative;
+  }
+  /* Match the image itself. The caption can make the wrapper wider than a small image. */
+  .em-prose .recense-media-pins {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: min(100%, var(--recense-media-fit));
+    aspect-ratio: var(--recense-media-w) / var(--recense-media-h);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .em-prose .recense-media-pin {
+    position: absolute;
+    left: var(--recense-pin-x);
+    top: var(--recense-pin-y);
+    width: var(--recense-pin-w);
+    height: var(--recense-pin-h);
+  }
+  .em-prose .recense-media-pin:not([data-recense-pin$=" 0 0"]) {
+    outline: 2px solid var(--bg-inverse);
+    box-shadow: 0 0 0 3px var(--fg-inverse);
+  }
+  .em-prose .recense-media-pin::before,
+  .em-prose .recense-media-pin-number {
+    display: grid;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: var(--radius-full);
+    background: var(--bg-inverse);
+    color: var(--fg-inverse);
+    font: var(--type-label);
+    font-weight: var(--weight-semibold);
+  }
+  .em-prose .recense-media-pin::before {
+    content: attr(data-recense-pin-number);
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform: translate(-50%, -50%);
+    box-shadow:
+      0 0 0 2px var(--fg-inverse),
+      var(--shadow-2);
+  }
+  .em-prose .recense-media-pin-notes {
+    display: grid;
+    flex: 1 0 100%;
+    min-width: 0;
+    gap: var(--space-1);
+    color: var(--fg-reading);
+    overflow-wrap: anywhere;
+  }
+  .em-prose .recense-media-pin-note {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+  .em-prose .recense-media-pin-number {
+    flex: none;
+  }
+  .em-prose .recense-media-pin[data-recense-invalid],
+  .em-prose [data-recense-removed] > .recense-media-pins,
+  .em-prose[data-pair-mode="before"]
+    :is(:is(.recense-media-pair, .emend-media-pair), .recense-media-view)
+    > .recense-media-pin-notes,
+  .em-prose[data-pair-mode="diff"]
+    :is(:is(.recense-media-pair-diff, .emend-media-pair-diff), .recense-media-view-diff)
+    > .recense-media-pin-notes {
+    display: none;
+  }
   .em-pair-modes[aria-label="Viewport"] {
     margin-inline-end: 0.5rem;
   }
@@ -468,6 +540,7 @@
     display: grid;
     grid-template-columns: minmax(0, max-content) 1fr;
     column-gap: 0;
+    row-gap: var(--space-3);
     width: 100%;
     min-width: 0;
   }
@@ -476,10 +549,16 @@
     grid-area: 1 / 1;
     min-width: 0;
   }
+  .em-prose[data-pair-mode="wipe"] .recense-media-wipe > .recense-media-pin-notes,
   .em-prose[data-pair-mode="wipe"] .recense-media-wipe > :is(.recense-media-effect, .emend-media-effect) {
     grid-column: 1 / -1;
   }
   .em-prose[data-pair-mode="wipe"] .recense-media-wipe > :is(.recense-media, .emend-media):nth-child(2) {
+    /* Let the uncovered side hit Before even though the After wrapper now spans both sides. */
+    pointer-events: none;
+  }
+  .em-prose[data-pair-mode="wipe"] .recense-media-wipe > :is(.recense-media, .emend-media):nth-child(2) > img {
+    pointer-events: auto;
     clip-path: inset(0 0 0 var(--recense-wipe, 50%));
   }
   .em-prose[data-pair-mode="wipe"]

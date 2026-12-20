@@ -1,12 +1,83 @@
 import { randomUUID } from "node:crypto";
-import { ImportBundle, RevisionView } from "@recense/contract";
+import { ImportBundle, PublishResponse, RevisionView } from "@recense/contract";
+import { and, eq } from "drizzle-orm";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { files } from "../../db/schema.ts";
+import { files, revisions, writeups } from "../../db/schema.ts";
 import { STAGE_PIN_MS } from "../../store/blobs.ts";
 import { classicPdf } from "../../test/pdf.ts";
 import { avifNamedMp4, matroska, mp4, webm } from "../../test/recording.ts";
 import * as prepare from "../import/prepare.ts";
 import { bundle, importFixture, required } from "./import-test-support.ts";
+
+test("publish stores pins only in the source and hub import recreates the markers", async () => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const path = "shot.png";
+  const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000040000000200806000000", "hex");
+  const newBlob = await f.deps.blobs.put(f.ownerId, png, "image/png");
+  const mediaPins = [
+    {
+      path,
+      pins: [
+        { x: 65, y: 0, note: "Outside" },
+        { x: 32, y: 8, note: "Title" },
+      ],
+    },
+  ];
+  const writeup = { overview: "![Shot](shot.png)", tldr: "", decisions: null, topics: {} };
+  const publish = await f.request(
+    "/publish",
+    "POST",
+    {
+      reviewKey: "d".repeat(64),
+      repo: null,
+      branch: null,
+      title: "Save",
+      base: null,
+      head: null,
+      topics: [],
+      writeup,
+      mediaPins,
+      files: [{ path, role: "asset", oldPath: null, oldBlob: null, newBlob, flag: null }],
+    },
+    "agent",
+  );
+  expect(publish.status).toBe(200);
+  const published = PublishResponse.parse(await publish.json());
+  expect(published.droppedPins).toEqual([{ path, pin: 1, reason: "outside" }]);
+  const stored = required(
+    await f.db.read((q) =>
+      q
+        .select({ source: writeups.sourceBlob, rendered: writeups.renderedBlob })
+        .from(writeups)
+        .innerJoin(revisions, and(eq(writeups.ownerId, revisions.ownerId), eq(writeups.revisionId, revisions.id)))
+        .where(and(eq(writeups.ownerId, f.ownerId), eq(revisions.reviewId, published.reviewId)))
+        .get(),
+    ),
+  );
+  const read = async (hash: string) => {
+    const bytes = await f.deps.blobs.get(f.ownerId, hash);
+    if (!bytes) throw new Error("Missing writeup blob");
+    return JSON.parse(new TextDecoder().decode(bytes));
+  };
+  expect(await read(stored.source)).toEqual({ ...writeup, mediaPins });
+  expect(await read(stored.rendered)).not.toHaveProperty("mediaPins");
+  const view = async (id: string) =>
+    RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
+  const original = (await view(published.reviewId)).writeup.sections[0]?.blocks[0];
+  expect(original?.html).toContain('data-recense-pin="50 25 0 0" data-recense-pin-number="2"');
+  const input = ImportBundle.parse(await bundle(f));
+  required(input.writeups[0]).sourceBlob = stored.source;
+  // A malformed optional extension in another source must not prevent import.
+  required(input.writeups[1]).sourceBlob = await f.deps.blobs.put(
+    f.ownerId,
+    Buffer.from(JSON.stringify({ ...writeup, overview: "Later", mediaPins: [{ path, pins: [] }] })),
+    "application/json",
+  );
+  input.files.push({ ...required(input.files[0]), id: randomUUID(), ord: 1, path, role: "asset", newBlob });
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  expect((await view(input.review.id)).writeup.sections[0]?.blocks[0]).toEqual(original);
+});
 
 test("a prepared attach import commits its recording after media removal marks the only other reference", async () => {
   const f = await importFixture();

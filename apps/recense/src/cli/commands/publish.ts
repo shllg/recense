@@ -368,6 +368,13 @@ export async function publishCommand(
       );
     }
   }
+  for (const { path, pin, reason } of result.data.droppedPins ?? []) {
+    const message =
+      reason === "outside"
+        ? "lies outside the image and was dropped"
+        : "was dropped: recense could not read the image size";
+    io.stderr(`recense: ${escapeReference(path)} pin ${pin} ${message}\n`);
+  }
   for (const line of quoteNotices(
     manifest.writeup?.newInRevision,
     result.data.unmatchedQuotes,

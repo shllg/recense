@@ -68,7 +68,11 @@ function inlineNeighbours(tree: HtmlRoot) {
       if (frame.breaksRun) previous = undefined;
       stack.pop();
     } else if (node.type === "element") {
-      if (renderData(node).recenseMedia !== undefined || renderData(node).recenseDiagram !== undefined) {
+      if (
+        renderData(node).recensePinNotes ||
+        renderData(node).recenseMedia !== undefined ||
+        renderData(node).recenseDiagram !== undefined
+      ) {
         previous = undefined;
         continue;
       }
@@ -104,6 +108,7 @@ export function markTerms() {
         if (
           skipped.has(node.tagName) ||
           renderData(node).recenseGlossary === true ||
+          renderData(node).recensePinNotes ||
           renderData(node).recenseMedia !== undefined ||
           renderData(node).recenseDiagram !== undefined ||
           (Array.isArray(node.properties.className) &&

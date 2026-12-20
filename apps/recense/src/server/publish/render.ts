@@ -239,6 +239,7 @@ export async function renderRevision(
   const mediaHeads = [...writeupHeads];
   writeupHeads.clear();
   const meta = filledPublishMeta(input);
+  const mediaPins = input.mediaPins?.length ? input.mediaPins : undefined;
   let rendered: Extract<WorkResult, { kind: "writeup" }>;
   try {
     const result = await execute({
@@ -250,6 +251,7 @@ export async function renderRevision(
       meta,
       media,
       mediaHeads,
+      mediaPins: mediaPins && new Map(mediaPins.map(({ path, pins }) => [path, pins])),
       docs,
     });
     if (result.kind !== "writeup") throw new Error("wrong result");
@@ -279,7 +281,7 @@ export async function renderRevision(
   await yieldToLoop("publish-render");
   checkPublishSignal(signal);
   // The source blob keeps the publish-level fields beside the writeup so an export and import carry them.
-  const sourceBlob = await put(Buffer.from(JSON.stringify({ ...input.writeup, ...meta })));
+  const sourceBlob = await put(Buffer.from(JSON.stringify({ ...input.writeup, ...meta, mediaPins })));
   const cache = new Map<string, string | null>();
   const folderCache = new Map<string, string>();
   const docBlobs = new Map<string, string>();
@@ -544,6 +546,7 @@ export async function renderRevision(
     unrendered,
     unlistedMedia,
     unmatchedQuotes: rendered.unmatchedQuotes ?? [],
+    droppedPins: rendered.droppedPins ?? [],
     missedDocs,
     threadLines,
     metadata,

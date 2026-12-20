@@ -6,6 +6,7 @@ import { LIMITS } from "./limits.ts";
 import { PublishMeta } from "./links.ts";
 import {
   hasMediaExtension,
+  IMAGE_EXTENSIONS,
   isPdfPath,
   MEDIA_EXTENSIONS,
   mediaExtension,
@@ -14,6 +15,7 @@ import {
   validateQuestionFileCount,
   WriteupInput,
 } from "./manifest.ts";
+import { MediaPinsEntry } from "./media-pins.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 
 export const ASSET_EXTENSIONS = new Set(
@@ -92,6 +94,7 @@ export const PublishRequest = z
     main: PublishManifest.shape.main,
     topics: z.array(TopicMeta).max(LIMITS.topicsPerReview + 1),
     writeup: WriteupInput,
+    mediaPins: z.array(MediaPinsEntry).max(LIMITS.mediaPerRevision).optional(),
     ...PublishMeta.shape,
     intentReview: z.uuid().optional(),
     files: z.array(PublishFile).max(LIMITS.filesPerRevision),
@@ -132,6 +135,23 @@ export const PublishRequest = z
       request.files.filter((file) => fileNamespace(file) === "doc").map((file) => [file.path, file]),
     );
     if (keys.size !== request.files.length) issue("duplicate file path in namespace");
+    const pinned = new Set<string>();
+    for (const [index, { path }] of (request.mediaPins ?? []).entries()) {
+      const file = paths.get(path);
+      if (
+        pinned.has(path) ||
+        file?.role !== "asset" ||
+        file.parent !== undefined ||
+        !IMAGE_EXTENSIONS.has(mediaExtension(path))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["mediaPins", index, "path"],
+          message: "pins name a media image of this revision",
+        });
+      }
+      pinned.add(path);
+    }
     const htmlAssets = new Set(request.files.filter(isRenderedHtmlDoc).flatMap((file) => file.assets ?? []));
     const docPaths = new Set(request.files.filter((file) => file.role === "doc").map((file) => file.path));
     let resourceCount = 0;

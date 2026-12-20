@@ -1,11 +1,15 @@
 import {
   type DocHeading,
+  type DroppedPin,
   type GlossaryTerm,
   LIMITS,
+  type MediaPin,
+  type MediaPinsEntry,
   type NewsJump,
   type Placement,
   type PlacementLocation,
   PublishMeta,
+  PublishRequest,
   type Target,
   type TopicMeta,
   type UnmatchedQuote,
@@ -108,6 +112,7 @@ export type Work =
       diffTopics?: string[];
       meta?: PublishMeta;
       media: [string, string][];
+      mediaPins?: ReadonlyMap<string, readonly MediaPin[]>;
       /** Each distinct media blob's SHA-256 and its first bytes, for reading image sizes in the worker. */
       mediaHeads?: [string, ArrayBuffer][];
       docs?: DocLinks;
@@ -177,7 +182,7 @@ export type WorkResult =
   | ({ kind: "doc-metadata" } & DocMetadata)
   | { kind: "note-quotes"; count: number; matches: Map<string, QuoteMatch> }
   | { kind: "line-count"; count: number }
-  | { kind: "writeup-source"; source: WriteupInput; meta?: PublishMeta }
+  | { kind: "writeup-source"; source: WriteupInput; meta?: PublishMeta; mediaPins?: MediaPinsEntry[] }
   | ({ kind: "placement-doc" } & EncodedPlacementDoc)
   | ({
       kind: "writeup";
@@ -186,6 +191,7 @@ export type WorkResult =
       newsIndexes?: number[];
       newsJumps?: NewsJump[];
       unmatchedQuotes?: UnmatchedQuote[];
+      droppedPins?: DroppedPin[];
     } & RenderedBytes)
   | ({ kind: "doc"; quoteMatches?: (string | null)[] } & RenderedBytes)
   | { kind: "news-patch"; bytes: ArrayBuffer }
@@ -355,7 +361,15 @@ export const executeWork: Executor = async (work) => {
     // The source blob holds the writeup and its publish-level fields. Each schema reads its own keys.
     const json: unknown = JSON.parse(decode(work.bytes));
     const meta = PublishMeta.parse(json);
-    return { kind: "writeup-source", source: WriteupInput.parse(json), ...(Object.keys(meta).length ? { meta } : {}) };
+    const mediaPins = PublishRequest.shape.mediaPins.safeParse(
+      json && typeof json === "object" && "mediaPins" in json ? json.mediaPins : undefined,
+    );
+    return {
+      kind: "writeup-source",
+      source: WriteupInput.parse(json),
+      ...(Object.keys(meta).length ? { meta } : {}),
+      ...(mediaPins.data?.length ? { mediaPins: mediaPins.data } : {}),
+    };
   }
   if (work.kind === "news-patch") {
     const writeup = JSON.parse(decode(work.bytes)) as RenderedWriteup;
@@ -388,6 +402,7 @@ export const executeWork: Executor = async (work) => {
           diffTopics: new Set(work.diffTopics ?? []),
           media: new Map(work.media),
           mediaSizes,
+          mediaPins: work.mediaPins,
           docs: work.docs,
           effects,
         });
@@ -400,6 +415,7 @@ export const executeWork: Executor = async (work) => {
       unlistedMediaCount: unlistedMedia.length,
       newsIndexes: (effects.newsIndexes ?? []).slice(0, LIMITS.newInRevisionItems),
       newsJumps: (effects.newsJumps ?? []).slice(0, LIMITS.newInRevisionItems),
+      droppedPins: (effects.droppedPins ?? []).slice(0, LIMITS.mediaPerRevision * LIMITS.pinsPerImage),
       unmatchedQuotes: (effects.unmatchedQuotes ?? []).slice(0, LIMITS.newInRevisionItems),
     };
   }

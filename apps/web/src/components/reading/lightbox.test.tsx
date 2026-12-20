@@ -1690,6 +1690,58 @@ const selectMode = (name: string) => fireEvent.click(comparisonButtons().getByRo
 const selectViewport = (name: string) => fireEvent.click(viewportButtons().getByRole("button", { name }));
 const slider = () => screen.getByRole("slider", { name: "Before and After divider" });
 
+test("pinned shots validate percentages and keep notes selectable across viewport and Wipe changes", () => {
+  mountPairStyles();
+  const marker = (value: string) =>
+    `<span class="recense-media-pin" data-recense-pin="${value}" data-recense-pin-number="1"></span>`;
+  const values = ["12.345 100 0 0", "100.001 1 1 1", "1 2 3", "-1 2 3 4", "1 2 3.0001 4", "1 2 3 4;top:0"];
+  const shot = imageHtml("b", "After, Phone");
+  const pinned = shot
+    .replace('class="recense-media"', 'class="recense-media recense-media-sized recense-media-pinned"')
+    .replace("<img ", '<img width="640" height="480" ')
+    .replace(
+      '<span class="recense-media-caption">',
+      `<span class="recense-media-pins" aria-hidden="true">${values.map(marker).join("")}</span><span class="recense-media-caption">`,
+    );
+  const notes =
+    '<span class="recense-media-pin-notes"><span class="recense-media-pin-note" data-recense-pin-number="1"><span class="recense-media-pin-number">1</span> <span class="recense-media-pin-text">Save moved down.</span></span></span>';
+  const phone = shotView("Phone", { wipe: true, diff: true })
+    .replace(shot, pinned)
+    .replace(/<\/span>$/, `${notes}</span>`);
+  const html = viewParagraph(shotView("Wide", { wipe: true }), phone);
+  const text = "Before, Wide After, Wide\nBefore, Phone After, Phone Diff, Phone1 Save moved down.\nThe bar moved.";
+  const { container } = mount([{ key: "overview", blocks: [{ ...pair, html, text }] }], { strict: true });
+  const markers = [...container.querySelectorAll<HTMLElement>(".recense-media-pin")];
+  const properties = (pin: HTMLElement) =>
+    ["x", "y", "w", "h"].map((key) => pin.style.getPropertyValue(`--recense-pin-${key}`));
+  expect(markers.map(properties)).toEqual([
+    ["12.345%", "100%", "0%", "0%"],
+    ...values.slice(1).map(() => ["", "", "", ""]),
+  ]);
+  for (const invalid of markers.slice(1)) expect(mediaDisplay(invalid)).toBe("none");
+  selectMode("Wipe");
+  selectViewport("Phone");
+  expect(slider()).toBeTruthy();
+  const note = screen.getByText("Save moved down.");
+  const list = note.closest<HTMLElement>(".recense-media-pin-notes");
+  const block = note.closest<HTMLElement>("[data-block-id]");
+  if (!list || !block) throw new Error("Missing pin notes");
+  expect(list.closest("[data-recense-active]")?.getAttribute("data-recense-view")).toBe("Phone");
+  const start = text.indexOf("moved down");
+  const range = mapBlockText(block)?.(start, start + "moved down".length);
+  expect(range?.toString()).toBe("moved down");
+  expect(range?.startContainer.parentElement).toBe(note);
+  const selection = window.getSelection();
+  if (!selection || !range) throw new Error("Missing pin note range");
+  selection.addRange(range);
+  expect(selectionToAnchor(selection, container)).toMatchObject({ blockId: pair.id, quote: "moved down" });
+  selection.removeAllRanges();
+  for (const mode of ["Before", "After", "Diff", "Side by side", "Wipe"]) {
+    selectMode(mode);
+    expect(mediaDisplay(list) === "none", mode).toBe(mode === "Before" || mode === "Diff");
+  }
+});
+
 test("each viewport button label sets its own text direction", () => {
   mount([{ key: "overview", blocks: [viewPair] }]);
   for (const button of viewportButtons().getAllByRole("button")) {
