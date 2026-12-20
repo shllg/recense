@@ -1,5 +1,6 @@
 import {
   BlockId,
+  type DroppedPin,
   type GlossaryTerm,
   LIMITS,
   type NewsJump,
@@ -27,6 +28,7 @@ import { HIGHLIGHT_LINE_CHARS, type HighlightBudget, limitHighlighting } from ".
 import { sharedHighlighter } from "./highlighter.ts";
 import { linkIssueRefs } from "./issue-refs.ts";
 import { commentLineBreaks } from "./line-breaks.ts";
+import type { PinOptions } from "./media-pins.ts";
 import { limitReferences } from "./reference-limit.ts";
 import {
   FOOTNOTE_NODE,
@@ -46,6 +48,7 @@ export type RenderEffects = {
   docPathUsed?: boolean;
   /** Normalized local image paths without declared media, in first-seen order. */
   unlistedMedia?: Set<string>;
+  droppedPins?: DroppedPin[];
   /** Request index of each rendered newInRevision entry. */
   newsIndexes?: number[];
   /** Fallback jump for each rendered entry, in the same order as newsIndexes. */
@@ -237,7 +240,7 @@ export async function renderMarkdownWithBudget(
   effects?: RenderEffects,
   mediaSizes?: ReadonlyMap<string, MediaSize>,
   terms?: TermMatcher,
-  options?: { exampleRows?: boolean; docGlossary?: boolean },
+  options?: PinOptions & { exampleRows?: boolean; docGlossary?: boolean },
 ): Promise<Block[]> {
   // Check even an empty document: every emitted id must satisfy the contract.
   BlockId.parse(`${section}-00000000`);
@@ -249,6 +252,9 @@ export async function renderMarkdownWithBudget(
     repoUrl,
     media,
     mediaSizes,
+    mediaPins: options?.mediaPins,
+    removedPinSizes: options?.removedPinSizes,
+    onDropPin: options?.onDropPin,
     terms,
     exampleRows: options?.exampleRows,
     docGlossary: options?.docGlossary,

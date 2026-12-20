@@ -478,6 +478,31 @@ test("writeup images keep their own size, stay under half the screen and show a 
   expect(media).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|oklch\(/i);
 });
 
+test("screenshot pins stay on their regions as the image scales", () => {
+  const prose = readFileSync(join(webSource, "styles/prose.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = withoutLegacyTwins(prose);
+  const rule = (selector: string) =>
+    declarationsFor(css, selector)
+      .split(";")
+      .map((declaration) => declaration.trim());
+  expect(rule(".em-prose .recense-media")).toContain("width: var(--recense-media-fit)");
+  expect(rule(".em-prose .recense-media img")).toContain("width: var(--recense-media-fit)");
+  expect(rule(".em-prose .recense-media-pinned")).toContain("position: relative");
+
+  const layer = rule(".em-prose .recense-media-pins");
+  expect(layer).toContain("position: absolute");
+  expect(layer).toContain("top: 0");
+  expect(layer).toContain("left: 0");
+  expect(layer).toContain("width: min(100%, var(--recense-media-fit))");
+  expect(layer).toContain("aspect-ratio: var(--recense-media-w) / var(--recense-media-h)");
+
+  const pin = rule(".em-prose .recense-media-pin");
+  expect(pin).toContain("left: var(--recense-pin-x)");
+  expect(pin).toContain("top: var(--recense-pin-y)");
+  expect(pin).toContain("width: var(--recense-pin-w)");
+  expect(pin).toContain("height: var(--recense-pin-h)");
+});
+
 test("screenshot effect lines shrink and wrap unbroken tokens on phones", () => {
   const css = withoutLegacyTwins(readFileSync(join(webSource, "styles/prose.css"), "utf8"));
   const effect = /\.em-prose \.recense-media-effect\s*\{([^}]+)\}/.exec(css)?.[1];
@@ -490,8 +515,8 @@ test("selectors for stored blocks also match their names before the rename", () 
     const css = readFileSync(join(webSource, file), "utf8");
     const withoutTwins = css
       .replace(/:is\(\.recense-[a-z-]+, \.emend-[a-z-]+\)/g, "")
-      // Viewports and Wipe were introduced after the rename.
-      .replace(/\.recense-media-(?:views|view-diff|view|wipe)\b/g, "");
+      // Viewports, Wipe and screenshot pins were introduced after the rename.
+      .replace(/\.recense-media-(?:views|view-diff|view|wipe|pinned|pins|pin(?:-notes?|-number|-text)?)\b/g, "");
     for (const selector of withoutTwins.split(/[{},]/)) {
       // Only new blocks can match a selector that requires a recording.
       if (selector.includes(".recense-media-recording")) continue;

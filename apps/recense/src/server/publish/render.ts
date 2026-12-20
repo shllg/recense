@@ -6,6 +6,7 @@ import {
   isPdfPath,
   isRenderedHtmlDoc,
   LIMITS,
+  type MediaPinSizes,
   type MissedTarget,
   mediaExtension,
   OTHER_TOPIC,
@@ -47,6 +48,12 @@ function imageHashes(media: [string, string][]) {
   return media.filter(([path]) => IMAGE_EXTENSIONS.has(mediaExtension(path))).map(([, sha]) => sha);
 }
 
+/** Publish checks this source before reading images, then stores it with any measured pin sizes. */
+export function writeupSourceJson(input: PublishRequest, mediaPinSizes?: MediaPinSizes) {
+  const mediaPins = input.mediaPins?.length ? input.mediaPins : undefined;
+  return JSON.stringify({ ...input.writeup, ...filledPublishMeta(input), mediaPins, mediaPinSizes });
+}
+
 export async function renderRevision(
   input: PublishRequest,
   execute: Executor,
@@ -57,8 +64,10 @@ export async function renderRevision(
   onRendered?: (bytes: number) => void,
   options: {
     refuseUnlistedMedia?: boolean;
+    writeupSourceLimit?: number;
     htmlParts?: HtmlPartBudget;
     removedMedia?: ReadonlyMap<string, string>;
+    mediaPinSizes?: MediaPinSizes;
   } = {},
 ) {
   const assets = new Map(input.files.filter((file) => file.role === "asset").map((file) => [file.path, file.newBlob]));
@@ -238,7 +247,14 @@ export async function renderRevision(
   await flushSizes();
   const mediaHeads = [...writeupHeads];
   writeupHeads.clear();
-  const meta = filledPublishMeta(input);
+  const pinsByPath = input.mediaPins?.length
+    ? new Map(input.mediaPins.map(({ path, pins }) => [path, pins]))
+    : undefined;
+  // Keep the fallback path-specific. Even the same hash can occur on a live asset.
+  const removedPinSizes = new Map<string, ImageSize>();
+  for (const { path, width, height } of options.mediaPinSizes ?? []) {
+    if (options.removedMedia?.has(path) && pinsByPath?.has(path)) removedPinSizes.set(path, { width, height });
+  }
   let rendered: Extract<WorkResult, { kind: "writeup" }>;
   try {
     const result = await execute({
@@ -247,9 +263,11 @@ export async function renderRevision(
       source: input.writeup,
       topics: input.topics,
       diffTopics: [...diffTopics],
-      meta,
+      meta: filledPublishMeta(input),
       media,
       mediaHeads,
+      mediaPins: pinsByPath,
+      removedPinSizes: removedPinSizes.size ? removedPinSizes : undefined,
       docs,
     });
     if (result.kind !== "writeup") throw new Error("wrong result");
@@ -278,8 +296,10 @@ export async function renderRevision(
   // Yield after charging the writeup and before serializing its source blob.
   await yieldToLoop("publish-render");
   checkPublishSignal(signal);
-  // The source blob keeps the publish-level fields beside the writeup so an export and import carry them.
-  const sourceBlob = await put(Buffer.from(JSON.stringify({ ...input.writeup, ...meta })));
+  const writeupSource = Buffer.from(writeupSourceJson(input, rendered.mediaPinSizes));
+  if (options.writeupSourceLimit !== undefined && writeupSource.length > options.writeupSourceLimit)
+    throw new ApiError("too_large");
+  const sourceBlob = await put(writeupSource);
   const cache = new Map<string, string | null>();
   const folderCache = new Map<string, string>();
   const docBlobs = new Map<string, string>();
@@ -544,6 +564,7 @@ export async function renderRevision(
     unrendered,
     unlistedMedia,
     unmatchedQuotes: rendered.unmatchedQuotes ?? [],
+    droppedPins: rendered.droppedPins ?? [],
     missedDocs,
     threadLines,
     metadata,

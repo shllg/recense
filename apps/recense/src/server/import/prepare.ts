@@ -201,7 +201,9 @@ export async function prepareImport(
       // The worker already validated the full WriteupInput, including deviations and its byte budget.
       // Historical deviations need no current relation: later publishes may have cleared or changed it.
       const { deviations, ...writeupInput } = source.source;
-      const parsed = PublishRequest.safeParse(importPublishInput(bundle, revision.id, writeupInput, source.meta));
+      const parsed = PublishRequest.safeParse(
+        importPublishInput(bundle, revision.id, writeupInput, source.meta, source.mediaPins),
+      );
       if (!parsed.success) throw new ApiError("invalid_request");
       const input = parsed.data;
       if (deviations !== undefined) input.writeup.deviations = deviations;
@@ -221,11 +223,9 @@ export async function prepareImport(
           .flatMap((f) => [f.oldBlob, f.newBlob, ...diffImageBlobs(f.image)])
           .filter((s): s is string => s !== null),
       );
-      if (
-        [...sources].reduce((total, hash) => total + (sizes.get(hash) ?? 0), sizes.get(writeup.sourceBlob) ?? 0) >
-        LIMITS.revisionBytes
-      )
-        throw new ApiError("too_large");
+      const fileBytes = [...sources].reduce((total, hash) => total + (sizes.get(hash) ?? 0), 0);
+      const writeupSourceLimit = LIMITS.revisionBytes - fileBytes;
+      if ((sizes.get(writeup.sourceBlob) ?? 0) > writeupSourceLimit) throw new ApiError("too_large");
       for (const file of input.files) {
         for (const hash of diffImageBlobs(file.image))
           if ((sizes.get(hash) ?? 0) > LIMITS.assetBytes) throw new ApiError("too_large");
@@ -272,6 +272,8 @@ export async function prepareImport(
       const result = await renderRevision(input, execute, read, heads.read, put, signal, onRendered, {
         htmlParts: htmlPartBudget,
         removedMedia,
+        mediaPinSizes: source.mediaPinSizes,
+        writeupSourceLimit,
       });
       const questionSet = await renderQuestionSet(input, execute, read, put, result, signal, onRendered);
       if (!rows) throw new ApiError("invalid_request");

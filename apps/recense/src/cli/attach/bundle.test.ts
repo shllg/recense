@@ -8,7 +8,7 @@ import { addItemTag, createTag } from "../../db/repo/tags.ts";
 import { files, repos, reviews, revisions } from "../../db/schema.ts";
 import { classicPdf } from "../../test/pdf.ts";
 import { directFixture } from "../direct-test-support.ts";
-import { checkBundleNewsTargets, snapshot } from "./bundle.ts";
+import { checkBundleWriteups, snapshot } from "./bundle.ts";
 
 test("the bundle check uses scanned target indices and reads uncovered sources", async () => {
   const f = await directFixture();
@@ -21,17 +21,17 @@ test("the bundle check uses scanned target indices and reads uncovered sources",
   const [writeup] = snap.bundle.writeups;
   if (!writeup) throw new Error("Missing writeup");
   const readBlob = vi.fn(async (_hash: string) => Buffer.from("{}"));
-  const scanned = new Map([[writeup.sourceBlob, 2]]);
-  await expect(checkBundleNewsTargets(snap.bundle, [], readBlob, scanned)).rejects.toThrow(
+  const scanned = new Map([[writeup.sourceBlob, { newsIndex: 2, mediaPins: false }]]);
+  await expect(checkBundleWriteups(snap.bundle, [], readBlob, scanned)).rejects.toThrow(
     "writeup.newInRevision.2: Update the hub and retry.",
   );
   expect(readBlob).not.toHaveBeenCalled();
 
-  scanned.set(writeup.sourceBlob, -1);
-  await checkBundleNewsTargets(snap.bundle, [], readBlob, scanned);
+  scanned.set(writeup.sourceBlob, { newsIndex: -1, mediaPins: false });
+  await checkBundleWriteups(snap.bundle, [], readBlob, scanned);
   expect(readBlob).not.toHaveBeenCalled();
   scanned.clear();
-  await checkBundleNewsTargets(snap.bundle, [], readBlob, scanned);
+  await checkBundleWriteups(snap.bundle, [], readBlob, scanned);
   expect(readBlob.mock.calls).toEqual([[writeup.sourceBlob]]);
 });
 

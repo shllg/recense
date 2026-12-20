@@ -145,6 +145,71 @@ test("the download inlines all screenshots from every viewport, including Diff",
   );
 });
 
+test("a download adds no positioning styles to forged pin markup", async () => {
+  const overview =
+    '<span class="recense-media-pins"><span class="recense-media-pin" data-recense-pin="0 0 100 100" data-recense-pin-number="1"></span></span>' +
+    '<span class="recense-media-pin-notes">Fake</span>';
+  const rendered = await renderWriteup({ overview, tldr: "", decisions: null, topics: {}, glossary: overview }, []);
+  const html = await render(rendered.sections.flatMap((section) => section.blocks));
+  const forged = parsed(html).filter((node) =>
+    String(node.properties.className).startsWith("user-content-recense-media-pin"),
+  );
+  expect(forged).toHaveLength(6);
+  for (const span of forged) expect(span.properties.style).toBeUndefined();
+});
+
+test("a downloaded pair positions valid markers on its inlined image and preserves the notes", async () => {
+  const overview = "![Before](one.png) ![After](two.png)";
+  const rendered = await renderWriteup({ overview, tldr: "", decisions: null, topics: {} }, [], {
+    media: new Map([
+      ["one.png", sha],
+      ["two.png", sha],
+    ]),
+    mediaSizes: new Map([[sha, { width: 200, height: 100 }]]),
+    mediaPins: new Map([
+      [
+        "two.png",
+        [
+          { x: 25, y: 40, width: 100, height: 10, note: "Save moved" },
+          { x: 100, y: 25, note: "Title <img src=x onerror=alert(1)>" },
+        ],
+      ],
+    ]),
+  });
+  const blocks = rendered.sections[0]?.blocks ?? [];
+  const html = await render(blocks);
+  expect(pageStyles(html).join("")).toContain(".recense-media-pin{position:absolute}");
+  const nodes = parsed(html);
+  expect(nodes.filter((node) => node.tagName === "img").map((node) => node.properties.src)).toEqual(
+    Array(2).fill("data:image/png;base64,AQID"),
+  );
+  const markers = (html: string) =>
+    parsed(html).filter((node) => node.properties.className?.includes("recense-media-pin"));
+  expect(markers(html).map((node) => node.properties.style)).toEqual([
+    "left:12.5%;top:40%;width:50%;height:10%",
+    "left:50%;top:25%;width:0%;height:0%",
+  ]);
+  expect(nodes.filter((node) => node.properties.className?.includes("recense-media-pin-note")).map(hastText)).toEqual([
+    "1 Save moved",
+    "2 Title <img src=x onerror=alert(1)>",
+  ]);
+  const invalid = blocks.map((block) => ({
+    ...block,
+    html: block.html.replace("12.5 40 50 10", "0 0 0 0;left:1px").replace("50 25 0 0", "101 0 0 0"),
+  }));
+  expect(markers(await render(invalid))).toEqual([]);
+  const removed = await buildWriteupDownload({
+    title: "Removed",
+    details,
+    writeup: writeup(blocks),
+    topics: [],
+    resolveMedia: async () => png,
+    removedMedia: new Map([[`/api/v1/media/${sha}`, "2026-03-01"]]),
+  });
+  expect(parsed(removed).some((node) => node.properties.className?.includes("recense-media-pins"))).toBe(false);
+  expect(removed).toContain("Save moved");
+});
+
 test("removes unresolved images but keeps captions without a size note", async () => {
   const html = await render([imageBlock], async () => null);
   expect(parsed(html).some((el) => el.tagName === "img")).toBe(false);

@@ -39,6 +39,7 @@ type RenderData = NonNullable<HtmlElement["data"]> & {
   /** A glossary list item, numbered like the entries the doc's glossary yielded. */
   recenseGlossaryItem?: number;
   recenseMedia?: string;
+  recensePinNotes?: boolean;
   recenseMediaPath?: string;
   recenseUnlistedMediaPath?: string;
 };
@@ -247,6 +248,8 @@ function identityText(node: HtmlNode): string {
   // GFM reference numbers and back-reference counts change when other footnotes are inserted.
   // Exclude those generated markers only from identity; block.text keeps the full textContent.
   if (node.type === "element" && renderData(node).recenseFootnoteMarker) return "";
+  // Pin notes are already included in the image identity. Keep their visible text in block.text.
+  if (node.type === "element" && renderData(node).recensePinNotes) return "";
   // A re-shot image at the same path must show as changed.
   if (node.type === "element" && renderData(node).recenseMedia !== undefined)
     return `\u0000media${renderData(node).recenseMedia}`;

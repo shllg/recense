@@ -48,7 +48,7 @@ import { checkPdfSignatures, checkRecordingSignatures, fileMediaType } from "./m
 import { ownerHead } from "./media-head.ts";
 import { resolveNoteRanges } from "./notes.ts";
 import { renderQuestionSet } from "./questions.ts";
-import { renderRevision } from "./render.ts";
+import { renderRevision, writeupSourceJson } from "./render.ts";
 import { revisionTransition } from "./transitions.ts";
 import type { Executor, SharedSides, Work, WorkLast } from "./work.ts";
 
@@ -278,11 +278,9 @@ async function computePublish(
         return bytes.buffer;
       return Uint8Array.from(bytes).buffer;
     };
-    if (
-      [...sizes.values()].reduce((sum, size) => sum + size, Buffer.byteLength(JSON.stringify(input.writeup))) >
-      LIMITS.revisionBytes
-    )
-      throw new ApiError("too_large");
+    const fileBytes = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+    const writeupSourceLimit = LIMITS.revisionBytes - fileBytes;
+    if (Buffer.byteLength(writeupSourceJson(input)) > writeupSourceLimit) throw new ApiError("too_large");
     // Inspect metadata before reading any referenced blob, including cumulative HTML assets.
     const imageHashes = new Set<string>();
     for (const file of input.files) {
@@ -349,7 +347,7 @@ async function computePublish(
       (bytes) => deps.blobs.put(ownerId, bytes, "application/json"),
       deps.signal,
       undefined,
-      { refuseUnlistedMedia: true },
+      { refuseUnlistedMedia: true, writeupSourceLimit },
     );
     questionRender ??= renderQuestionSet(
       input,
@@ -372,7 +370,7 @@ async function computePublish(
       throw new ApiError("too_large");
     counted ??= await countDiffFiles(ownerId, input.files, read, execute, deps.signal);
     const { renderedBlob, sourceBlob, docBlobs, sourceBlobs, metadata, sourceMetadata, pdfMetadata } = prepared;
-    const { unrendered, unmatchedQuotes, missedDocs, threadLines } = prepared;
+    const { unrendered, droppedPins, unmatchedQuotes, missedDocs, threadLines } = prepared;
     const threadIds = new Set(threadSnapshots.map(({ thread }) => thread.id));
     const missedTargets = [...missedDocs];
     for (const { index, thread, jump } of threadLines) {
@@ -766,6 +764,7 @@ async function computePublish(
           unplaced: placedRows.filter((p) => p.placement.status === "unplaced").length,
           unrendered,
           htmlLooks,
+          ...(droppedPins.length ? { droppedPins } : {}),
           ...(revision.seq >= 2 && unmatchedQuotes.length ? { unmatchedQuotes } : {}),
           ...(revision.seq >= 2 && missedTargets.length ? { missedTargets } : {}),
         };

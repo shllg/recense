@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ISSUE_REFS, ISSUE_STATES, isPlainIssueTitle, plainIssueTitle } from "./issue-refs.ts";
-
+import { isPlainVisible } from "./plain-text.ts";
 import { isRepoUrl, LINKS, parseHttps } from "./url-rules.ts";
 
 export { LINKS } from "./url-rules.ts";
@@ -9,8 +9,6 @@ export const HttpsUrl = z.string().refine((value) => parseHttps(value) !== null,
 
 export const RepoUrl = z.string().refine((value) => isRepoUrl(value), "expected https://host/owner/name");
 export type RepoUrl = z.infer<typeof RepoUrl>;
-
-const isPlainVisible = (value: string): boolean => value.trim() !== "" && !/[\p{Cc}\p{Cf}]/u.test(value);
 
 export const PublishLink = z.object({
   url: HttpsUrl,

@@ -4,6 +4,8 @@ import { DocTitle, DocView, docViewOf, fileNamespace, validateDocView } from "./
 import { normalizeGlossaryForm, validGlossaryForm } from "./glossary-form.ts";
 import { LIMITS } from "./limits.ts";
 import { ManifestIssueRefs, PublishLinks, RepoUrl } from "./links.ts";
+import { MediaPins } from "./media-pins.ts";
+import { isPlainWriteupLine } from "./plain-text.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 import { PublishTags } from "./tags.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
@@ -87,10 +89,7 @@ export const WriteupArea = z
   .max(LIMITS.areaChars)
   .refine((text) => /\S/.test(text), "area must not be blank")
   .refine((text) => text.isWellFormed(), "area must be well-formed UTF-16")
-  .refine(
-    (text) => !/[\p{Cc}\p{Cf}\u2028\u2029\u115f\u1160\u3164\uffa0\u2800]/u.test(text),
-    "area must be plain visible text",
-  );
+  .refine(isPlainWriteupLine, "area must be plain visible text");
 export type WriteupArea = z.infer<typeof WriteupArea>;
 
 export const NEWS_TARGETS_FEATURE = "news-targets";
@@ -484,7 +483,7 @@ export const PublishManifest = z
       .max(LIMITS.resourcesPerRevision)
       .optional(),
     media: z
-      .array(z.object({ path: FilePath, source: source.optional() }))
+      .array(z.object({ path: FilePath, source: source.optional(), pins: MediaPins.optional() }))
       .max(LIMITS.mediaPerRevision)
       .optional(),
     writeup: WriteupInput,
@@ -556,6 +555,7 @@ export const PublishManifest = z
     const mediaPaths = new Set<string>();
     for (const [index, item] of (manifest.media ?? []).entries()) {
       const issue = (message: string) => ctx.addIssue({ code: "custom", path: ["media", index, "path"], message });
+      if (item.pins && VIDEO_EXTENSIONS.has(mediaExtension(item.path))) issue("pins apply only to images");
       if (!hasMediaExtension(item.path)) issue("media must be an image or a recording (MP4 or WebM)");
       if (item.path.split("/").some((part) => part.startsWith("."))) issue("media path must not be hidden");
       if (item.path.includes(":")) issue("media path must not contain a colon");

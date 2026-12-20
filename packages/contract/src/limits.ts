@@ -90,6 +90,8 @@ export const LIMITS = {
   sourceLinesPerRevision: 200000,
   sourceBytesPerRevision: 16777216,
   mediaPerRevision: 50,
+  pinsPerImage: 9,
+  pinNoteChars: 200,
   resourcesPerRevision: 50,
   agentNotesPerFile: 8,
   agentNotesPerRevision: 64,

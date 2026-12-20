@@ -1,6 +1,7 @@
 import {
   LIMITS,
   type PublishLinks,
+  parsePinPercentages,
   type RenderedBlock,
   type RenderedWriteup,
   ThemeBase,
@@ -79,6 +80,17 @@ export const READING_STYLES = {
 `,
   dark: `:root{--bg:oklch(.18 .004 260);--sunken:oklch(.125 .004 260);--fg:oklch(.79 .004 260);--strong:oklch(.895 .003 260);--muted:oklch(.7 .004 260);--border:oklch(.25 .004 260);--link:oklch(.85 .14 81);${syntaxStyles("dark")}}.shiki{background-color:var(--shiki-dark-bg,var(--sunken))}.shiki,.shiki span{color:var(--shiki-dark,var(--syn-plain))}`,
 };
+const PIN_STYLES = `
+.recense-media-pinned{display:inline-grid;grid-template-columns:minmax(0,1fr)}
+.recense-media-pinned>img,.recense-media-pins{grid-area:1/1}
+.recense-media-pinned>.recense-media-caption{width:0;min-width:100%}
+.recense-media-pins{position:relative;pointer-events:none}
+.recense-media-pin{position:absolute}
+.recense-media-pin:not([data-recense-pin$=" 0 0"]){outline:2px solid var(--strong);box-shadow:0 0 0 3px var(--bg)}
+.recense-media-pin::before,.recense-media-pin-number{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;font-size:12px;font-weight:600;background:var(--strong);color:var(--bg)}
+.recense-media-pin::before{content:attr(data-recense-pin-number);position:absolute;top:0;left:0;transform:translate(-50%,-50%);box-shadow:0 0 0 2px var(--bg)}
+.recense-media-pin-notes,.recense-media-pin-note,.recense-media-effect{display:block;margin-top:6px;overflow-wrap:anywhere}
+`;
 const PROOF_STYLES = `
 .em-proofs{list-style:none;padding-left:0;margin-left:0}
 .em-proofs>li{display:flow-root}
@@ -311,6 +323,9 @@ export function frame(
 ): string {
   const lookStyles = downloadLookStyles(input.theme);
   const { title, details } = input;
+  const hasPins = input.writeup?.sections.some(({ blocks }) =>
+    blocks.some(({ html }) => html.includes("recense-media-pinned")),
+  );
   const links = (details.links ?? []).flatMap((link) => {
     try {
       const url = new URL(link.url);
@@ -346,6 +361,7 @@ export function frame(
             element("meta", [], { name: "color-scheme", content: downloadThemeBase(input.theme) ?? "light dark" }),
             element("title", [text(title)]),
             style(downloadStyles(READING_STYLES, input.theme)),
+            ...(hasPins ? [style(PIN_STYLES)] : []),
             ...(input.writeup?.checked ? [style(PROOF_STYLES)] : []),
             ...(threadStyles ? [style(downloadStyles(THREAD_STYLES, input.theme))] : []),
             ...(diffStyles ? [style(downloadStyles(DIFF_STYLES, input.theme))] : []),
@@ -410,6 +426,27 @@ async function transformBlocks(
     const visited = state.element();
     if (visited) await visited;
     if (blockRemoved.has(node.tagName.toLowerCase())) continue;
+    if (node.tagName === "span" && node.properties.className?.includes("recense-media-pins")) {
+      // Only a successfully inlined image still immediately precedes its layer.
+      const image = children.at(-1);
+      if (
+        parent.type !== "element" ||
+        parent.tagName !== "span" ||
+        !parent.properties.className?.includes("recense-media") ||
+        !parent.properties.className.includes("recense-media-sized") ||
+        image?.type !== "element" ||
+        image.tagName !== "img"
+      )
+        continue;
+    }
+    if (node.tagName === "span" && node.properties.className?.includes("recense-media-pin")) {
+      if (parent.type !== "element" || !parent.properties.className?.includes("recense-media-pins")) continue;
+      const value = node.properties.dataRecensePin;
+      const percentages = typeof value === "string" && parsePinPercentages(value);
+      if (!percentages) continue;
+      const [left, top, width, height] = percentages;
+      node.properties.style = `left:${left}%;top:${top}%;width:${width}%;height:${height}%`;
+    }
     if (state.removedMedia && (node.tagName === "img" || node.tagName === "video")) {
       const date = state.removedMedia.get(String(node.properties.src));
       if (date) {

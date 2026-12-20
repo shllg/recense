@@ -11,6 +11,7 @@ import {
   renderData,
   visitElements,
 } from "./blocks.ts";
+import { type PinOptions, pinMediaRow } from "./media-pins.ts";
 import { MEDIA_URL_PREFIX, mediaLabel } from "./media-view.ts";
 
 export { MEDIA_URL_PREFIX } from "./media-view.ts";
@@ -378,6 +379,7 @@ function wrapMedia(
   node: HtmlNode,
   media: ReadonlyMap<string, string>,
   sizes: ReadonlyMap<string, MediaSize> | undefined,
+  pins: PinOptions,
 ) {
   if (!("children" in node)) return;
   for (const [index, child] of node.children.entries()) {
@@ -385,8 +387,8 @@ function wrapMedia(
     const marked = renderData(child).recenseMediaPath;
     if (child.tagName === "img" && typeof marked === "string") {
       const sha = media.get(marked) ?? "";
-      node.children[index] = mediaSpan(child, marked, sha, sizes?.get(sha));
-    } else wrapMedia(child, media, sizes);
+      node.children[index] = mediaSpan(child, marked, sha, sizes?.get(sha) ?? pins.removedPinSizes?.get(marked));
+    } else wrapMedia(child, media, sizes, pins);
   }
   node.children = node.children.flatMap((child) =>
     child.type === "element" && child.tagName === "a" && containsVideo(child) ? child.children : [child],
@@ -398,13 +400,14 @@ function wrapMedia(
     if (pair || node.children.every((child) => isMediaSpan(child) || isWhitespace(child))) {
       const classes = Array.isArray(node.properties.className) ? node.properties.className : [];
       node.properties.className = [...classes, "recense-media-row", ...(pair ?? [])];
+      if (pins.mediaPins?.size) pinMediaRow(node, !!pair, media, pins);
     }
   }
 }
 
 /** Runs only after sanitize. AST metadata cannot be supplied through raw HTML attributes. */
 export function hardenLinks() {
-  return (tree: HtmlRoot, file: { data: Record<string, unknown> }) => {
+  return (tree: HtmlRoot, file: { data: Record<string, unknown> & PinOptions }) => {
     const media = file.data.media as ReadonlyMap<string, string> | undefined;
     const sizes = file.data.mediaSizes as ReadonlyMap<string, MediaSize> | undefined;
     const docs = file.data.docs as DocLinks | undefined;
@@ -466,6 +469,6 @@ export function hardenLinks() {
       } else if (!isAbsoluteUrl(src, false)) delete element.properties.src;
     });
     // Generated classes are set after the namespaced author classes, on nodes made here.
-    if (media && media.size > 0) wrapMedia(tree, media, sizes);
+    if (media && media.size > 0) wrapMedia(tree, media, sizes, file.data);
   };
 }

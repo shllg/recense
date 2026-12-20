@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { LIMITS, MEDIA_EXTENSIONS, PublishManifest, PublishRequest } from "./index.ts";
+import { LIMITS, MEDIA_EXTENSIONS, PublishManifest, PublishRequest, WriteupArea } from "./index.ts";
 
 const writeup = { overview: "![Before](media/a.png)", tldr: "Summary", decisions: null, topics: {} };
 const manifest = { version: 1, title: "Synthetic review", topics: [], files: [], writeup };
@@ -146,5 +146,97 @@ describe("publish request media", () => {
     const files = (count: number) => Array.from({ length: count }, (_, i) => ({ ...image, path: `media/${i}.png` }));
     expect(PublishRequest.safeParse({ ...request, files: files(LIMITS.mediaPerRevision) }).success).toBe(true);
     expect(PublishRequest.safeParse({ ...request, files: files(LIMITS.mediaPerRevision + 1) }).success).toBe(false);
+  });
+});
+
+describe("writeup image pins", () => {
+  const point = { x: 0, y: 65535, note: "Title" };
+  const entry = { path: image.path, pins: [point] };
+
+  test("accepts points and rectangles, trimming the note", () => {
+    const box = { ...point, width: 1, height: 65535, note: "  Save bar  " };
+    const media = [{ ...entry, pins: [point, box] }];
+    expect(PublishManifest.parse({ ...manifest, media }).media?.[0]?.pins).toEqual([
+      point,
+      { ...box, note: "Save bar" },
+    ]);
+    expect(PublishRequest.parse({ ...request, files: [image], mediaPins: media }).mediaPins?.[0]?.pins).toHaveLength(2);
+  });
+
+  test("rejects malformed, empty and oversized lists and recording pins", () => {
+    const parse = (pins: unknown[], path = image.path) =>
+      PublishManifest.safeParse({ ...manifest, media: [{ path, pins }] });
+    for (const patch of [
+      { x: -1 },
+      { y: 65536 },
+      { x: 0.1 },
+      { width: 1 },
+      { height: 1 },
+      { width: 0, height: 2 },
+      { extra: true },
+    ]) {
+      expect(parse([{ ...point, ...patch }]).success).toBe(false);
+    }
+    for (const note of [
+      "",
+      "  ",
+      "x".repeat(201),
+      "a\nb",
+      "a\t",
+      "\rtitle",
+      "a\u007f",
+      "b\u009b",
+      "c\u2028d",
+      "\u0000",
+    ]) {
+      expect(parse([{ ...point, note }]).success).toBe(false);
+    }
+    expect(parse([]).success).toBe(false);
+    expect(parse(Array(9).fill(point)).success).toBe(true);
+    expect(parse(Array(10).fill(point)).success).toBe(false);
+    expect(parse([point], "demo.mp4").error?.issues[0]?.message).toBe("pins apply only to images");
+  });
+
+  test.each(["\u202e", "\u200b", "\u3164", "\ud800", "\ufeff"])(
+    "rejects invisible or malformed note text %j",
+    (char) => {
+      const mediaPins = [{ ...entry, pins: [{ ...point, note: `${char}Title` }] }];
+      expect(PublishManifest.safeParse({ ...manifest, media: mediaPins }).success).toBe(false);
+      expect(PublishRequest.safeParse({ ...request, files: [image], mediaPins }).success).toBe(false);
+    },
+  );
+
+  test.each(["\u034f", "\ufe0f", "\u{e0100}", "\u034f \ufe0f"])(
+    "rejects a pin note of only default-ignorable marks and spaces %j without changing writeup areas",
+    (note) => {
+      const mediaPins = [{ ...entry, pins: [{ ...point, note }] }];
+      expect(PublishManifest.safeParse({ ...manifest, media: mediaPins }).success).toBe(false);
+      expect(PublishRequest.safeParse({ ...request, files: [image], mediaPins }).success).toBe(false);
+      expect(WriteupArea.safeParse(note).success).toBe(true);
+    },
+  );
+
+  test("keeps an emoji variation selector in a visible pin note", () => {
+    const note = "Save moved \u2714\ufe0f";
+    const mediaPins = [{ ...entry, pins: [{ ...point, note }] }];
+    expect(PublishManifest.parse({ ...manifest, media: mediaPins }).media).toEqual(mediaPins);
+    expect(PublishRequest.parse({ ...request, files: [image], mediaPins }).mediaPins).toEqual(mediaPins);
+  });
+
+  test("requires unique paths of parentless image assets", () => {
+    const parse = (files: unknown[], mediaPins: unknown[] = [entry]) =>
+      PublishRequest.safeParse({ ...request, files, mediaPins });
+    for (const result of [
+      parse([]),
+      parse([{ ...image, role: "diff" }]),
+      parse([{ ...image, path: "demo.mp4" }], [{ ...entry, path: "demo.mp4" }]),
+      parse([
+        { ...html, path: "plan.html", assets: [image.path] },
+        { ...image, parent: "plan.html" },
+      ]),
+      parse([image], [entry, entry]),
+    ])
+      expect(result.error?.issues.map((issue) => issue.message)).toContain("pins name a media image of this revision");
+    expect(parse([image], [{ ...entry, extra: true }]).success).toBe(false);
   });
 });

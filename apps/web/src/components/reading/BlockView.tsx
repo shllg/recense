@@ -1,4 +1,4 @@
-import type { RenderedBlock } from "@recense/contract";
+import { parsePinPercentages, type RenderedBlock } from "@recense/contract";
 import { Maximize2 } from "lucide-react";
 import { type PointerEvent, use, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -17,6 +17,7 @@ export function CommentHtml({ html }: { html: string }) {
 
 const SIDE = /^[1-9][0-9]{0,4}$/;
 const MAX_SIDE = 65535;
+const pinProperties = ["--recense-pin-x", "--recense-pin-y", "--recense-pin-w", "--recense-pin-h"];
 const recording = "span.recense-media-recording > video:not([data-removed])";
 
 type PairMode = "before" | "after" | "side" | "wipe" | "diff";
@@ -269,6 +270,18 @@ function ProseBlock({ block, attributes }: { block: RenderedBlock; attributes: R
       } else {
         wrapper.style.removeProperty("--recense-media-w");
         wrapper.style.removeProperty("--recense-media-h");
+      }
+    }
+  }, [html]);
+  useLayoutEffect(() => {
+    if (!html.includes("recense-media-pin")) return;
+    const selector = "span.recense-media.recense-media-sized:not([data-recense-removed]) .recense-media-pin";
+    for (const marker of ref.current?.querySelectorAll<HTMLElement>(selector) ?? []) {
+      const values = parsePinPercentages(marker.dataset.recensePin);
+      marker.toggleAttribute("data-recense-invalid", !values);
+      for (const [i, property] of pinProperties.entries()) {
+        if (values) marker.style.setProperty(property, `${values[i]}%`);
+        else marker.style.removeProperty(property);
       }
     }
   }, [html]);

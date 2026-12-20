@@ -1,17 +1,26 @@
-import { OTHER_TOPIC, type TopicMeta } from "@recense/contract";
+import { type MediaPin, OTHER_TOPIC, type TopicMeta } from "@recense/contract";
 
 /** A writeup image: the declared asset path and the SHA-256 of its bytes. */
 export type TopicMedia = readonly [path: string, sha: string];
 
-/** A topic's writeup text; every field may be absent. */
-export type TopicContent = { why?: string; example?: string; body?: string };
+/** A topic's Markdown and the revision's pins, shared across topics. */
+export type TopicContent = {
+  why?: string;
+  example?: string;
+  body?: string;
+  mediaPins?: ReadonlyMap<string, readonly MediaPin[]>;
+};
 
 /** Media whose path occurs in the topic's own Markdown, sorted by path. */
-function topicMedia(content: TopicContent | undefined, media: readonly TopicMedia[]): TopicMedia[] {
+function topicMedia(content: TopicContent | undefined, media: readonly TopicMedia[]) {
   const texts = [content?.why, content?.example, content?.body].filter((text): text is string => !!text);
   return media
     .filter(([path]) => path !== "" && texts.some((text) => text.includes(path)))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map((image) => {
+      const pins = content?.mediaPins?.get(image[0]);
+      return pins?.length ? [...image, pins] : image;
+    });
 }
 
 export async function topicDigest(

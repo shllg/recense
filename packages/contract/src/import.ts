@@ -6,6 +6,7 @@ import { indexImportBundle } from "./import-index.ts";
 import { LIMITS } from "./limits.ts";
 import { filledPublishMeta, type PublishMeta } from "./links.ts";
 import { hasMediaExtension, isBareRecordingPath } from "./manifest.ts";
+import type { MediaPinsEntry } from "./media-pins.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
 import { StoredAnswer } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
@@ -287,6 +288,7 @@ export function importPublishInput(
   revisionId: string,
   writeup: unknown,
   meta: PublishMeta = {},
+  mediaPins?: MediaPinsEntry[],
 ): unknown {
   const index = indexImportBundle(bundle);
   const rows = index.revisions.get(revisionId);
@@ -303,6 +305,7 @@ export function importPublishInput(
     topics: rows?.topics ?? [],
     writeup,
     ...filledPublishMeta(meta),
+    ...(mediaPins?.length ? { mediaPins } : {}),
     files: files.map((f) => ({
       ...f,
       // Validate and render the original declaration. The bundle itself holds no live reference.

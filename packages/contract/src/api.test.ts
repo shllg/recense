@@ -121,6 +121,8 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     renderedBytesPerRevision: 268435456,
     filesPerRevision: 10000,
     mediaPerRevision: 50,
+    pinsPerImage: 9,
+    pinNoteChars: 200,
     resourcesPerRevision: 50,
     agentNotesPerFile: 8,
     agentNotesPerRevision: 64,
@@ -408,4 +410,27 @@ test("a publish response from a server before the rename names the look `recense
   expect(PublishResponse.parse(response).htmlLooks).toEqual([
     { path: "old.html", look: "recense", colorScheme: "light" },
   ]);
+});
+
+test("publish keeps dropped pin notices and ignores a malformed list", () => {
+  const response = {
+    reviewId: "11111111-1111-4111-8111-111111111111",
+    revision: 1,
+    url: "http://127.0.0.1:3636",
+    placed: 0,
+    unplaced: 0,
+    unrendered: [],
+  };
+  const first = { path: "shot.png", pin: 1, reason: "outside" };
+  const droppedPins = [first, { ...first, pin: 2 }, { path: "tiny.png", pin: 1, reason: "unsized" }];
+  expect(PublishResponse.parse({ ...response, droppedPins }).droppedPins).toEqual(droppedPins);
+  for (const invalid of [
+    [...droppedPins, { ...first, reason: "unsized" }],
+    [{ ...first, reason: "unknown" }],
+    [{ ...first, pin: 0 }],
+    [{ ...first, pin: 10 }],
+    Array(451).fill(first),
+  ]) {
+    expect(PublishResponse.parse({ ...response, droppedPins: invalid })).toStrictEqual(response);
+  }
 });

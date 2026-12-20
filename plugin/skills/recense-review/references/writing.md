@@ -513,6 +513,8 @@ For example, a change moves the Save button of a settings form below its fields:
 In a review writeup:
 
 - List each image under `media`, as [the manifest reference](manifest.md) says.
+- When a change is small or easy to miss, add `pins` to the After shot or a single screenshot
+  under `media`. Give a single shot its own paragraph. Keep each note short and say what changed.
 - Reference it from any writeup section with `![Alt](path)`. The alt text becomes the caption.
 - Put the pair in one paragraph, with alt text "Before" and "After":
   `![Before](media/before.png) ![After](media/after.png)`.

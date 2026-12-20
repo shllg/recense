@@ -5,6 +5,7 @@ import {
   FLAGGED_TEXT_SIDE_FEATURE,
   isPdfPath,
   KEEP_RETIRED_FEATURE,
+  MEDIA_PINS_FEATURE,
   NEWS_TARGETS_FEATURE,
   type PublishRequest,
   plural,
@@ -77,7 +78,13 @@ export function publishForDestination(
     const compatible = files.map(withoutFlaggedTextSide);
     if (compatible.some((file, i) => file !== files[i])) files = compatible;
   }
-  if (files === request.files) return { request, blobs };
+  let destination = request;
+  if (request.mediaPins && !features.includes(MEDIA_PINS_FEATURE)) {
+    const { mediaPins, ...withoutPins } = request;
+    destination = withoutPins;
+    if (mediaPins.length) warn("pins left out: the recense server needs an update\n");
+  }
+  if (files === request.files) return { request: destination, blobs };
   const referenced = new Set(files.flatMap((file) => [file.oldBlob, file.newBlob, ...diffImageBlobs(file.image)]));
-  return { request: { ...request, files }, blobs: new Map([...blobs].filter(([hash]) => referenced.has(hash))) };
+  return { request: { ...destination, files }, blobs: new Map([...blobs].filter(([hash]) => referenced.has(hash))) };
 }

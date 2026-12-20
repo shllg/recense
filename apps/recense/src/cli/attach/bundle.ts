@@ -1,4 +1,12 @@
-import { ImportBundle, importRowCount, isPdfPath, LIMITS, NEWS_TARGETS_FEATURE, wireHtmlLook } from "@recense/contract";
+import {
+  ImportBundle,
+  importRowCount,
+  isPdfPath,
+  LIMITS,
+  MEDIA_PINS_FEATURE,
+  NEWS_TARGETS_FEATURE,
+  wireHtmlLook,
+} from "@recense/contract";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Db, Queries } from "../../db/client.ts";
 import {
@@ -55,15 +63,34 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function newsTargetIndex(bytes: Uint8Array): number {
-  // Earlier revisions were validated against the writeup schema in use at publish time.
-  const source: unknown = JSON.parse(new TextDecoder().decode(bytes));
+function newsTargetIndex(source: unknown): number {
   if (!isJsonObject(source) || !Array.isArray(source.newInRevision)) return -1;
   return source.newInRevision.findIndex(
     (item: unknown) =>
       isJsonObject(item) &&
       ((Object.hasOwn(item, "doc") && item.doc !== undefined) ||
         (Object.hasOwn(item, "thread") && item.thread !== undefined)),
+  );
+}
+
+// Earlier revisions were validated against the writeup schema in use at publish time.
+function writeupFeatures(bytes: Uint8Array) {
+  const source: unknown = JSON.parse(new TextDecoder().decode(bytes));
+  return {
+    newsIndex: newsTargetIndex(source),
+    mediaPins: isJsonObject(source) && Array.isArray(source.mediaPins) && source.mediaPins.length > 0,
+  };
+}
+type WriteupFeatures = ReturnType<typeof writeupFeatures>;
+
+function needsWriteupCheck(
+  features: readonly string[],
+  files?: readonly { role: string; parentDocId: string | null }[],
+) {
+  return (
+    !features.includes(NEWS_TARGETS_FEATURE) ||
+    (!features.includes(MEDIA_PINS_FEATURE) &&
+      (!files || files.some((file) => file.role === "asset" && file.parentDocId === null)))
   );
 }
 
@@ -170,21 +197,21 @@ async function copyGate(
 }
 
 /** The scan skips reviews the copy gate turns away. The transaction checks every source the scan missed. */
-export async function scanNewsTargets(
+export async function scanWriteupFeatures(
   db: Db,
   options: CopyGateOptions,
   features: readonly string[],
   readBlob: (hash: string) => Promise<Uint8Array | null>,
   signal: AbortSignal,
-): Promise<ReadonlyMap<string, number>> {
-  const scanned = new Map<string, number>();
-  if (features.includes(NEWS_TARGETS_FEATURE)) return scanned;
+): Promise<ReadonlyMap<string, WriteupFeatures>> {
+  const scanned = new Map<string, WriteupFeatures>();
+  if (!needsWriteupCheck(features)) return scanned;
   signal.throwIfAborted();
   let rows: { sourceBlob: string }[];
   try {
     rows = await db.read(async (q) => {
       const gate = await copyGate(q, options, Date.now());
-      if (gate.kind !== "ready") return [];
+      if (gate.kind !== "ready" || !needsWriteupCheck(features, gate.fileRows)) return [];
       return q
         .selectDistinct({ sourceBlob: writeups.sourceBlob })
         .from(writeups)
@@ -198,7 +225,7 @@ export async function scanNewsTargets(
     signal.throwIfAborted();
     try {
       const bytes = await readBlob(sourceBlob);
-      if (bytes) scanned.set(sourceBlob, newsTargetIndex(bytes));
+      if (bytes) scanned.set(sourceBlob, writeupFeatures(bytes));
     } catch {
       // Leave unreadable sources for the transaction to retry if the snapshot includes them.
     }
@@ -207,22 +234,26 @@ export async function scanNewsTargets(
   return scanned;
 }
 
-export async function checkBundleNewsTargets(
+export async function checkBundleWriteups(
   bundle: ImportBundle,
   features: readonly string[],
   readBlob: (hash: string) => Promise<Uint8Array | null>,
-  scanned: ReadonlyMap<string, number> = new Map(),
+  scanned: ReadonlyMap<string, WriteupFeatures> = new Map(),
 ) {
-  if (features.includes(NEWS_TARGETS_FEATURE)) return;
+  if (!needsWriteupCheck(features, bundle.files)) return;
+  let hasMediaPins = false;
   for (const hash of new Set(bundle.writeups.map((row) => row.sourceBlob))) {
-    let index = scanned.get(hash);
-    if (index === undefined) {
+    let found = scanned.get(hash);
+    if (!found) {
       const bytes = await readBlob(hash);
       if (!bytes) throw new CliError("A required blob is missing");
-      index = newsTargetIndex(bytes);
+      found = writeupFeatures(bytes);
     }
-    if (index >= 0) throw new CliError(`writeup.newInRevision.${index}: Update the hub and retry.`);
+    if (found.newsIndex >= 0 && !features.includes(NEWS_TARGETS_FEATURE))
+      throw new CliError(`writeup.newInRevision.${found.newsIndex}: Update the hub and retry.`);
+    hasMediaPins ||= found.mediaPins;
   }
+  if (hasMediaPins && !features.includes(MEDIA_PINS_FEATURE)) return { kind: "unsupportedMediaPins" as const };
 }
 
 export async function snapshot(
@@ -241,6 +272,7 @@ export async function snapshot(
   hubHasHistoricalChoices = false,
   hubHasPdfPage = false,
   hubHasRemovedMedia = false,
+  checkWriteups?: (bundle: ImportBundle) => ReturnType<typeof checkBundleWriteups>,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
   const gate = await copyGate(
@@ -263,8 +295,6 @@ export async function snapshot(
   if (gate.kind !== "ready") return gate;
   const { review, fileRows, agentTags, where, revisionIds } = gate;
   const resend = review.movedToUrl === movedToUrl;
-  // The caller holds the writer transaction through the marker and snapshot.
-  if (!resend) await q.update(reviews).set({ movedToUrl }).where(where);
   const repo = review.repoId
     ? await q
         .select({ key: repos.key, name: repos.name })
@@ -421,5 +451,9 @@ export async function snapshot(
         confirmedAt: d.confirmedAt === null ? null : iso(d.confirmedAt),
       })),
   });
+  // Still under the writer lock, check any source the scan missed before marking the review moved.
+  const unsupported = await checkWriteups?.(prepared.bundle);
+  if (unsupported) return unsupported;
+  if (!resend) await q.update(reviews).set({ movedToUrl }).where(where);
   return { kind: "bundle" as const, resend, ...prepared };
 }

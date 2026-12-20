@@ -174,7 +174,7 @@ test("start prints the Ask link after issue cards and before the optional tag, P
   ]);
 });
 
-test("the shots demo publishes the same three viewports in a doc and writeup, plus two single pairs", async (t) => {
+test("the shots demo publishes the same three viewports in a doc and writeup, plus two single pairs and a pinned shot", async (t) => {
   const sealedRoot = mkdtempSync(join(tmpdir(), "recense-shots-test-"));
   t.after(() => rmSync(sealedRoot, { recursive: true, force: true }));
   const folder = join(sealedRoot, "shots");
@@ -197,11 +197,19 @@ test("the shots demo publishes the same three viewports in a doc and writeup, pl
   ]);
   const manifest = JSON.parse(readFileSync(file, "utf8"));
   const paragraphs = manifest.writeup.overview.split("\n\n");
-  assert.equal(paragraphs.length, 3);
+  assert.equal(paragraphs.length, 4);
+  assert.equal(paragraphs[3], "![Save on a phone](media/after-phone.png)");
   assert.equal(readFileSync(join(folder, "doc.md"), "utf8").split("\n\n")[1]?.trim(), paragraphs[0]);
   const dimensions = new Map<string, number[]>();
   const contents = new Set<string>();
-  for (const { path } of manifest.media) {
+  for (const { path, pins } of manifest.media) {
+    if (path === "media/after-desktop.png" || path === "media/after-phone.png") {
+      const [x, y, width, titleX] = path.includes("desktop") ? [200, 600, 880, 464] : [32, 644, 326, 130];
+      assert.deepEqual(pins, [
+        { x, y, width, height: 60, note: "Save now follows the last field." },
+        { x: titleX, y: 115, note: "The title stays in place." },
+      ]);
+    } else assert.equal(pins, undefined);
     const png = readFileSync(join(folder, path));
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     dimensions.set(path, [png.readUInt32BE(16), png.readUInt32BE(20)]);

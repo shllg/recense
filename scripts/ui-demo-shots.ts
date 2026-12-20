@@ -14,6 +14,11 @@ function chunk(type: string, data: Buffer) {
   return bytes;
 }
 
+function layout(width: number) {
+  const inset = width > 600 ? 200 : 32;
+  return { inset, field: width - 2 * inset };
+}
+
 // RGB scanlines with filter byte zero. The bar moves from above the fields to below them.
 function shot(width: number, height: number, phase: "before" | "after" | "diff", dark = false) {
   const stride = 1 + width * 3;
@@ -25,8 +30,7 @@ function shot(width: number, height: number, phase: "before" | "after" | "diff",
       pixels.fill(rgb, start, start + w * 3);
     }
   }
-  const inset = width > 600 ? 200 : 32;
-  const field = width - 2 * inset;
+  const { inset, field } = layout(width);
   rect(0, 0, width, height, "f3f5fa");
   rect(inset - 20, 52, field + 40, height - 104, dark ? "202c42" : "ffffff");
   rect(inset, 100, Math.round(field * 0.6), 30, dark ? "eef0ff" : "243456");
@@ -53,19 +57,27 @@ export async function seedShots({ sealed, sealedRoot, env, server }: Parameters<
   mkdirSync(folder, { mode: 0o700 });
   sealed.git(folder, env, "init", "-q");
   mkdirSync(join(folder, "media"), { mode: 0o700 });
-  const media: { path: string }[] = [];
-  function save(name: string, png: Buffer) {
+  const media: NonNullable<PublishManifest["media"]> = [];
+  function save(name: string, png: Buffer, pins?: (typeof media)[number]["pins"]) {
     const path = `media/${name}.png`;
     writeFileSync(join(folder, path), png);
-    media.push({ path });
+    media.push({ path, pins });
     return path;
   }
 
+  function saveAfter(name: string, width: number, height: number) {
+    const { inset, field } = layout(width);
+    return save(name, shot(width, height, "after"), [
+      { x: inset, y: height - 200, width: field, height: 60, note: "Save now follows the last field." },
+      { x: inset + Math.round(field * 0.3), y: 115, note: "The title stays in place." },
+    ]);
+  }
+
   const before = save("before-desktop", shot(1280, 800, "before"));
-  const after = save("after-desktop", shot(1280, 800, "after"));
+  const after = saveAfter("after-desktop", 1280, 800);
   const tall = save("after-tall", shot(1280, 960, "after"));
   const phone = save("before-phone", shot(390, 844, "before"));
-  const phoneAfter = save("after-phone", shot(390, 844, "after"));
+  const phoneAfter = saveAfter("after-phone", 390, 844);
   const diff = save("diff-phone", shot(390, 844, "diff"));
   const dark = save("before-dark", shot(390, 844, "before", true));
   const darkAfter = save("after-dark", shot(390, 844, "after", true));
@@ -85,6 +97,7 @@ export async function seedShots({ sealed, sealedRoot, env, server }: Parameters<
         views,
         `![Before](${before}) ![After](${after})\nThe Save bar moved down on desktop.`,
         `![Before](${before}) ![After](${tall})\nThe taller page leaves more room below the fields.`,
+        `![Save on a phone](${phoneAfter})`,
       ].join("\n\n"),
       tldr: "", decisions: null, topics: {},
     },
