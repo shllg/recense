@@ -71,6 +71,30 @@ test("publish and import charge the stored writeup including metadata and measur
   }
 });
 
+test("import charges pin sizes measured from the live image when the incoming writeup lacks them", async () => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const { path, png, newBlob, request } = await pinnedShot(f);
+  expect((await f.request("/publish", "POST", request, "agent")).status).toBe(200);
+  const source = { ...request.writeup, mediaPins: request.mediaPins };
+  const incoming = Buffer.from(JSON.stringify(source));
+  const mediaPinSizes = [{ path, width: 64, height: 32 }];
+  const regeneratedBytes = Buffer.byteLength(JSON.stringify({ ...source, mediaPinSizes }));
+  const input = ImportBundle.parse(await bundle(f));
+  required(input.writeups[0]).sourceBlob = await f.deps.blobs.put(f.ownerId, incoming, "application/json");
+  input.files[0] = { ...required(input.files[0]), path, role: "asset", newBlob };
+  const limit = LIMITS.revisionBytes;
+  try {
+    Object.assign(LIMITS, { revisionBytes: incoming.length + png.length });
+    await error(await f.importRequest("/import", input), 413, "too_large");
+
+    Object.assign(LIMITS, { revisionBytes: regeneratedBytes + png.length });
+    expect((await f.importRequest("/import", input)).status).toBe(201);
+  } finally {
+    Object.assign(LIMITS, { revisionBytes: limit });
+  }
+});
+
 test.each([false, true])("hub import preserves pin notes and their threads (removed: %s)", async (removed) => {
   const f = await importFixture();
   onTestFinished(() => f.cleanup());

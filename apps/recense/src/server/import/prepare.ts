@@ -223,11 +223,9 @@ export async function prepareImport(
           .flatMap((f) => [f.oldBlob, f.newBlob, ...diffImageBlobs(f.image)])
           .filter((s): s is string => s !== null),
       );
-      if (
-        [...sources].reduce((total, hash) => total + (sizes.get(hash) ?? 0), sizes.get(writeup.sourceBlob) ?? 0) >
-        LIMITS.revisionBytes
-      )
-        throw new ApiError("too_large");
+      const fileBytes = [...sources].reduce((total, hash) => total + (sizes.get(hash) ?? 0), 0);
+      const writeupSourceLimit = LIMITS.revisionBytes - fileBytes;
+      if ((sizes.get(writeup.sourceBlob) ?? 0) > writeupSourceLimit) throw new ApiError("too_large");
       for (const file of input.files) {
         for (const hash of diffImageBlobs(file.image))
           if ((sizes.get(hash) ?? 0) > LIMITS.assetBytes) throw new ApiError("too_large");
@@ -275,6 +273,7 @@ export async function prepareImport(
         htmlParts: htmlPartBudget,
         removedMedia,
         mediaPinSizes: source.mediaPinSizes,
+        writeupSourceLimit,
       });
       const questionSet = await renderQuestionSet(input, execute, read, put, result, signal, onRendered);
       if (!rows) throw new ApiError("invalid_request");
