@@ -63,7 +63,7 @@ test("grant lists bound active grants and contributor counts", () => {
     expect(GrantList.safeParse({ grants: [{ ...grant, contributors }] }).success).toBe(false);
 });
 
-test("labels keep well-formed, trimmed text and names use the machine registration limit", () => {
+test("labels keep well-formed, trimmed text and names follow machine registration", () => {
   for (const label of ["A", "Projet été 🚲", "x".repeat(60)]) expect(ContributorLabel.parse(label)).toBe(label);
   for (const label of ["", " ", "  \t", " A", "A ", "x".repeat(61), "\ud800", "\udfff"])
     expect(ContributorLabel.safeParse(label).success).toBe(false);
@@ -83,7 +83,9 @@ test("labels keep well-formed, trimmed text and names use the machine registrati
   ])
     expect(ContributorLabel.safeParse(`A${control}B`).success).toBe(false);
   expect(Contributor.parse({ ...contributor, name: "x".repeat(200) }).name).toHaveLength(200);
-  expect(Contributor.safeParse({ ...contributor, name: "x".repeat(201) }).success).toBe(false);
+  expect(Contributor.parse({ ...contributor, name: "  Laptop (work)/1;._-  " }).name).toBe("Laptop (work)/1;._-");
+  for (const name of ["", " ", "x".repeat(201), "Desk\n", "Desk\u202e", "Desk\u200d", "Desk!"])
+    expect(Contributor.safeParse({ ...contributor, name }).success).toBe(false);
 });
 
 const quote = "Retry";

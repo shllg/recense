@@ -84,6 +84,10 @@ const DETAILS = {
   waiting_takes: { code: "rate_limited", message: "Too many waiting takes." },
   event_streams: { code: "rate_limited", message: "Too many open event streams." },
   publish_busy: { code: "rate_limited", message: "The server is busy publishing; try again." },
+  contribution_busy: {
+    code: "rate_limited",
+    message: "Another second-opinion batch is running. Try again when it finishes.",
+  },
   link_read_busy: { code: "rate_limited", message: "Too many queued link reads. Try again when one finishes." },
   link_read_timeout: { code: "too_large", message: "Reading the link timed out." },
   item_read_timeout: { code: "too_large", message: "Reading the item timed out." },

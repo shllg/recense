@@ -14,11 +14,22 @@ import {
   RevisionView,
   SECOND_OPINION_FEATURE,
 } from "@recense/contract";
-import { and, count, eq } from "drizzle-orm";
-import { beforeEach, expect, onTestFinished, test } from "vitest";
-import { comments, contributors, devices, grants, placements, reviews, threads, tokens } from "../../db/schema.ts";
+import { and, count, eq, inArray } from "drizzle-orm";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import {
+  comments,
+  contributors,
+  devices,
+  grants,
+  instances,
+  placements,
+  reviews,
+  threads,
+  tokens,
+} from "../../db/schema.ts";
 import { publishReview } from "../mailbox/lifecycle-support.ts";
 import { error } from "../mailbox/test-support.ts";
+import { publishSlots } from "../publish/lifecycle.ts";
 import { executeWork } from "../publish/work.ts";
 import { importFixture, required } from "./import-test-support.ts";
 
@@ -168,7 +179,7 @@ test("a paired machine from another instance starts threads on every allowed tar
   const { reviewId } = await garden();
   const { code, grant } = await issue(reviewId);
   const { writeup, markdown } = await passages(reviewId);
-  const targets = [writeup, markdown, html, lines, source, file, topic, part];
+  const targets = [writeup, { ...markdown, quote: "*bed*" }, html, lines, source, file, topic, part];
   const events: ReviewEvent[] = [];
   const unsubscribe = f.deps.events?.subscribe(f.ownerId, reviewId, (event) => events.push(event));
   // Exercise the real placement worker, including transfer of every kind of anchor.
@@ -250,6 +261,33 @@ test("the local agent posts under the self instance's name without a paired devi
   const { threads } = await view(reviewId);
   expect(threads.map((thread) => thread.comments[0]?.contributor)).toEqual([contributor, contributor]);
 });
+
+test.each(["x".repeat(LIMITS.contributorNameChars + 1), "Garden\u202edesk"])(
+  "an invalid self name falls back to This server in the result and stored thread (%#)",
+  async (name) => {
+    const { reviewId } = await garden();
+    const { code } = await issue(reviewId);
+    await f.db.query((q) =>
+      q
+        .update(instances)
+        .set({ name })
+        .where(
+          and(
+            eq(instances.id, f.instanceId),
+            inArray(
+              instances.id,
+              q.select({ id: tokens.instanceId }).from(tokens).where(eq(tokens.ownerId, f.ownerId)),
+            ),
+          ),
+        ),
+    );
+    const response = await f.request(postPath(reviewId), "POST", batch(code), "agent");
+    expect(response.status).toBe(200);
+    const contributor = { name: "This server", label };
+    expect(ContributionResult.parse(await response.json()).contributor).toEqual(contributor);
+    expect((await view(reviewId)).threads[0]?.comments[0]?.contributor).toEqual(contributor);
+  },
+);
 
 test("a revoked machine device cannot contribute even with an unrevoked token", async () => {
   const { code } = await issue();
@@ -476,6 +514,37 @@ test("anchors normalize the block and quote before matching and deriving bounded
     });
 });
 
+test("quotes copied as Markdown anchor to plain text only when there is no literal match", async () => {
+  const overview = "Plant **seeds** with `tools` from [the shed](https://example.com). Soil Soil. `**raw**`";
+  const { reviewId } = await publishReview(f, { writeup: { overview, tldr: "", decisions: null, topics: {} } });
+  const { code } = await issue(reviewId);
+  const blockId = required((await view(reviewId)).writeup.sections[0]?.blocks[0]).id;
+  const quotes = [
+    "**seeds**",
+    "`tools`",
+    "[the shed](https://example.com)",
+    "**raw**",
+    "**Soil**",
+    "**seeds",
+    "# seeds",
+  ];
+  const targets = quotes.map((quote) => ({ kind: "writeup-span", blockId, quote }));
+  const result = await contribute({ code, revision: 1, label, comments: notes(targets) }, reviewId);
+  expect(result.refused).toMatchObject([
+    { at: 4, reason: "quote-repeated" },
+    { at: 5, reason: "quote-missing" },
+    { at: 6, reason: "quote-missing" },
+  ]);
+  expect(result.posted.map(({ at }) => at)).toEqual([0, 1, 2, 3]);
+  const { threads } = await view(reviewId);
+  expect(result.posted.map(({ threadId }) => threads.find((t) => t.id === threadId)?.target)).toMatchObject([
+    { quote: "seeds", prefix: "Plant " },
+    { quote: "tools", prefix: "Plant seeds with " },
+    { quote: "the shed", prefix: "Plant seeds with tools from " },
+    { quote: "**raw**" },
+  ]);
+});
+
 test("a failed first placement refuses one target even after its quote or range checked out", async () => {
   const { reviewId } = await garden();
   const { code } = await issue(reviewId);
@@ -528,7 +597,7 @@ test("scope, size and strict request validation run before contribution work", a
   expect(await counts()).toMatchObject({ contributors: 0, threads: 0, grants: 1 });
 });
 
-test("each endpoint checks ownership and rejects binned and moved items before checking the code", async () => {
+test("each endpoint checks ownership and rejects moved items before checking the code", async () => {
   const code = `op_${"B".repeat(43)}`;
   async function refused(id: string, status: number, reason: string) {
     for (const method of ["GET", "POST", "DELETE"])
@@ -537,8 +606,6 @@ test("each endpoint checks ownership and rejects binned and moved items before c
   }
   await refused(await foreignItem(), 404, "unknown_review");
   await refused(randomUUID(), 404, "unknown_review");
-  expect((await f.request(`/reviews/${f.reviewId}/bin`)).status).toBe(204);
-  await refused(f.reviewId, 409, "review_in_bin");
   const { reviewId } = await publishReview(f);
   await f.db.query((q) =>
     q
@@ -547,6 +614,18 @@ test("each endpoint checks ownership and rejects binned and moved items before c
       .where(and(eq(reviews.ownerId, f.ownerId), eq(reviews.id, reviewId))),
   );
   await refused(reviewId, 409, "review_moved");
+});
+
+test("a binned item allows listing and revoking codes, and restore keeps them revoked", async () => {
+  const { grant, code } = await issue();
+  expect((await f.request(`/reviews/${f.reviewId}/bin`)).status).toBe(204);
+  await error(await f.request(grantPath(), "POST", scopes), 409, "review_in_bin");
+  await error(await post(batch(code)), 409, "review_in_bin");
+  expect(await list()).toEqual([grant]);
+  expect((await f.request(grantPath(), "DELETE")).status).toBe(204);
+  expect(await list()).toEqual([]);
+  expect((await f.request(`/reviews/${f.reviewId}/restore`)).status).toBe(204);
+  await invalidCode(await post(batch(code)));
 });
 
 async function inboxItem(id: string = f.reviewId) {
@@ -676,7 +755,10 @@ test("active grant and contributor counts enforce their caps and allow returning
   expect(await counts()).toEqual(full);
   for (let i = 0; i < LIMITS.contributorsPerGrant; i++) await contribute({ ...batch(code), label: `session ${i}` });
   const used = await counts();
+  const executor = vi.fn(executeWork);
+  f.deps.publishExecutor = executor;
   await limit(await post(batch(code)), `${LIMITS.contributorsPerGrant} contributors`);
+  expect(executor).not.toHaveBeenCalled();
   expect(await counts()).toEqual(used);
   await contribute({ ...batch(code), label: "session 0" });
   expect((await counts()).contributors).toBe(LIMITS.contributorsPerGrant);
@@ -685,7 +767,7 @@ test("active grant and contributor counts enforce their caps and allow returning
   expect(await list()).toHaveLength(1);
 });
 
-test("the entire accepted batch counts toward contributor and cross-grant item limits", async () => {
+test("the full batch must fit contributor and cross-grant item limits before placement", async () => {
   const { reviewId } = await garden();
   const { code } = await issue(reviewId);
   const input = (code: string, label: string, n: number) => ({
@@ -700,11 +782,21 @@ test("the entire accepted batch counts toward contributor and cross-grant item l
     }
   }
   await fill(code, label, LIMITS.contributorComments - 1);
+  const acquire = vi.spyOn(publishSlots, "acquire");
+  onTestFinished(() => acquire.mockRestore());
+  const executor = vi.fn(executeWork);
+  f.deps.publishExecutor = executor;
   const before = await counts(reviewId);
   await limit(await post(input(code, label, 2), reviewId), `${LIMITS.contributorComments} comments`);
-  expect(await counts(reviewId)).toEqual(before);
   const partial = { ...batch(code), comments: notes([{ ...file, path: "absent.txt" }]) };
-  expect((await contribute(partial, reviewId)).posted).toHaveLength(1);
+  await limit(await post(partial, reviewId), `${LIMITS.contributorComments} comments`);
+  expect(await counts(reviewId)).toEqual(before);
+  expect(acquire).not.toHaveBeenCalled();
+  expect(executor).not.toHaveBeenCalled();
+  await contribute(batch(code), reviewId);
+  executor.mockClear();
+  await limit(await post(batch(code), reviewId), `${LIMITS.contributorComments} comments`);
+  expect(executor).not.toHaveBeenCalled();
   const other = await issue(reviewId);
   for (
     let total = LIMITS.contributorComments;
@@ -718,13 +810,57 @@ test("the entire accepted batch counts toward contributor and cross-grant item l
     );
   const almostFull = await counts(reviewId);
   expect(almostFull.comments).toBe(LIMITS.itemContributorComments - 1);
+  acquire.mockClear();
   await limit(
     await post(input(other.code, label, 2), reviewId),
     `${LIMITS.itemContributorComments} contributor comments`,
   );
   expect(await counts(reviewId)).toEqual(almostFull);
+  expect(acquire).not.toHaveBeenCalled();
   await contribute(batch(other.code), reviewId);
   expect((await counts(reviewId)).comments).toBe(LIMITS.itemContributorComments);
+});
+
+test("a second batch waits outside the publish slots while the owner can start a thread", async () => {
+  const { code } = await issue();
+  const other = await publishReview(f);
+  const otherGrant = await issue(other.reviewId);
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let placements = 0;
+  f.deps.publishExecutor = async (work) => {
+    if (work.kind === "place" && work.contribution && ++placements === 1) {
+      entered.resolve();
+      await resume.promise;
+    }
+    return executeWork(work);
+  };
+  const first = post(batch(code));
+  await entered.promise;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let settled = false;
+    const second = Promise.resolve(post(batch(otherGrant.code), other.reviewId)).finally(() => {
+      settled = true;
+    });
+    await f.thread();
+    expect(placements).toBe(1);
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const response = await second;
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({
+      error: { code: "rate_limited", message: "Another second-opinion batch is running. Try again when it finishes." },
+    });
+    expect(placements).toBe(1);
+  } finally {
+    vi.useRealTimers();
+    resume.resolve();
+    expect((await first).status).toBe(200);
+  }
+  await contribute(batch(code));
+  expect(placements).toBe(2);
 });
 
 test("publishing and posting against an older revision both follow normal line placement", async () => {

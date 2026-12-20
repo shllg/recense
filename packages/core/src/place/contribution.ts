@@ -1,5 +1,6 @@
 import { type ContributionRefusal, LIMITS, type Target } from "@recense/contract";
 import { normalizeText } from "../render/normalize.ts";
+import { normalizeMarkdownQuote } from "../render/writeup.ts";
 import { completeLineTarget } from "./lines.ts";
 import type { PlaceContext } from "./place.ts";
 import { firstTwoMatches } from "./search.ts";
@@ -54,9 +55,17 @@ export function contributionAnchor(
     default:
       return "target-missing";
   }
-  const quote = normalizeText(target.quote ?? "");
+  let quote = normalizeText(target.quote ?? "");
   if (!quote || quote.length > LIMITS.quoteChars) return "quote-missing";
-  const matches = firstTwoMatches(text, quote);
+  let matches = firstTwoMatches(text, quote);
+  if (!matches.length) {
+    // Keep the single-line quote inside a paragraph so leading list and heading markers stay literal.
+    const lead = "Quote ";
+    const plain = normalizeMarkdownQuote(lead + quote).slice(lead.length);
+    if (!plain || plain === quote || plain.length > LIMITS.quoteChars) return "quote-missing";
+    quote = plain;
+    matches = firstTwoMatches(text, quote);
+  }
   const start = matches[0];
   if (start === undefined) return "quote-missing";
   if (matches.length > 1) return "quote-repeated";

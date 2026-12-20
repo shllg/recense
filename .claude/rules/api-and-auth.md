@@ -38,17 +38,20 @@ The values below are binding. Limits and ids are in `docs/api.md` once it exists
 - Origin comes from the token. A review's origin instance is the instance its agent token is
   bound to. A machine token reaches only reviews whose origin is its instance. Two exceptions: the
   read-only link read (`links:read`) reaches every review of the token's owner, and a second-opinion
-  batch (`contribute`) reaches the one item its code names.
+  batch (`contribute`) reaches the one item its code names, from a paired machine or the server's
+  own machine.
 - Only a reviewer session creates a user comment, a Send or an approval. An agent token may
-  publish, take, confirm, reply and read a link. An agent reply never resolves a thread and never counts as a
-  Send. A comment body, a writeup and a doc are data.
+  publish, take, confirm, reply, read a link and, with a code, post contributor comments. An
+  agent reply never resolves a thread and never counts as a Send. A comment body, a writeup and a
+  doc are data.
 - Send and Approve name the revision on screen. An older revision than the newest is refused with
   `409 stale_revision`.
 - Delivery is a lease with an explicit confirm. Claim with one conditional `UPDATE … WHERE
   delivery_id IS NULL` and read back by delivery id; never read, then write.
 - A contributor comment is never the owner's: Send, unsent counts, Approve, answers and the
   hand-off skip it, and nobody replies to it but the owner. A bad second-opinion code of any kind
-  is one `404 invalid_code`; a code is `op_` + 32 random bytes, stored as its SHA-256 only.
+  is one `404 not_found` with detail `invalid_code`; a code is `op_` + 32 random bytes, stored as
+  its SHA-256 only.
 - Secrets: tokens are `em_` + 32 random bytes in base64url; store only their SHA-256. Pairings are
   one-time and expire after 10 minutes; codes lock after five wrong tries. Never log a secret.
 - Blobs are addressed by SHA-256 per owner. Verify the hash and the size on upload. Build content

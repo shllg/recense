@@ -55,7 +55,7 @@ export function issueGrant(
 
 export function listGrants(ownerId: string, db: Db, reviewId: string, now: () => number): Promise<GrantList> {
   return db.readSnapshot(async (q) => {
-    await requireReview(ownerId, q, reviewId);
+    await requireReview(ownerId, q, reviewId, undefined, true, false, true);
     const rows = await q
       .select({
         id: grants.id,
@@ -82,7 +82,7 @@ export function listGrants(ownerId: string, db: Db, reviewId: string, now: () =>
 
 export function revokeGrants(ownerId: string, db: Db, reviewId: string, now: () => number) {
   return db.transaction(async (q) => {
-    await requireReview(ownerId, q, reviewId);
+    await requireReview(ownerId, q, reviewId, undefined, true, false, true);
     const revokedAt = now();
     await q
       .update(grants)

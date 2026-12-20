@@ -120,18 +120,17 @@ export const PairingCreated = z.object({
 });
 export type PairingCreated = z.infer<typeof PairingCreated>;
 
+export const MachineName = z
+  .string()
+  .regex(/^[a-zA-Z0-9 ._()/;-]*$/)
+  .trim()
+  .min(1)
+  .max(LIMITS.contributorNameChars);
+
 export const MachineRegistration = z.union(
   SessionRequest.options.map((option) =>
     option.extend({
-      instance: z.object({
-        id: z.uuid(),
-        name: z
-          .string()
-          .regex(/^[a-zA-Z0-9 ._()/;-]*$/)
-          .trim()
-          .min(1)
-          .max(LIMITS.contributorNameChars),
-      }),
+      instance: z.object({ id: z.uuid(), name: MachineName }),
     }),
   ),
 );

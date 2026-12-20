@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MachineName } from "./api.ts";
 import { LIMITS } from "./limits.ts";
 import {
   DocSpanTarget,
@@ -28,7 +29,7 @@ export const ContributorLabel = z
   .refine((label) => !/[\u202a-\u202e\u2066-\u2069]/u.test(label), "label must not contain bidi controls");
 export type ContributorLabel = z.infer<typeof ContributorLabel>;
 export const Contributor = z.object({
-  name: z.string().max(LIMITS.contributorNameChars),
+  name: MachineName,
   label: ContributorLabel,
 });
 export type Contributor = z.infer<typeof Contributor>;

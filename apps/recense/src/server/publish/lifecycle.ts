@@ -21,7 +21,12 @@ export async function abortable<T>(signal: AbortSignal | undefined, operation: (
   }
 }
 
-export function createPublishSlots(capacity = 2, timeoutMs = 30000) {
+const SLOT_WAIT_MS = 30000;
+export function createPublishSlots(
+  capacity = 2,
+  timeoutMs = SLOT_WAIT_MS,
+  busy: "publish_busy" | "contribution_busy" = "publish_busy",
+) {
   let active = 0;
   const waiting: (() => void)[] = [];
   function release() {
@@ -53,7 +58,7 @@ export function createPublishSlots(capacity = 2, timeoutMs = 30000) {
         };
         const timer = setTimeout(() => {
           cleanup();
-          reject(new ApiError("rate_limited", "publish_busy"));
+          reject(new ApiError("rate_limited", busy));
         }, timeoutMs);
         signal?.addEventListener("abort", stop, { once: true });
         waiting.push(enter);
@@ -62,3 +67,4 @@ export function createPublishSlots(capacity = 2, timeoutMs = 30000) {
   };
 }
 export const publishSlots = createPublishSlots();
+export const contributionSlots = createPublishSlots(1, SLOT_WAIT_MS, "contribution_busy");

@@ -2730,7 +2730,8 @@ Unknown keys, including owner ids, moved-to URLs, content keys, media types, `pl
 | `deliveries` | `id, reviewId, leaseUntil, confirmedAt, createdAt` |
 
 A contributor comment requires a `contributorId` naming a contributor of this review in the
-bundle. Other comments omit it. Older bundles may omit `contributors`. Attach skips items with
+bundle. Other comments omit it. A contributor name that fails the machine registration rule
+rejects the bundle. Older bundles may omit `contributors`. Attach skips items with
 contributor comments before uploading blobs if the hub lacks `second-opinion`. It copies the
 contributor identities without grants, codes or token ids.
 
@@ -3639,6 +3640,8 @@ Capabilities lists the features `review-lifecycle` and `review-bin`.
   ids and stays. The loop yields between reviews. Returns 204. If a later delete fails, earlier
   deletes stay committed and their blob cleanup still runs; the request returns the delete error.
 - `DELETE /reviews/:id` keeps working on a binned review and deletes it for good.
+- The reviewer can list and revoke second-opinion codes in the bin. Issuing a code or posting
+  a batch returns `409 review_in_bin`. Restoring a review preserves revocations.
 
 A binned review acts as deleted for agents and leaves every list. A take (`recense wait`,
 `recense feedback`, the MCP tools), a waiter, an agent reply, a publish to it by id or by key, and
@@ -4052,6 +4055,7 @@ the machine post even when another instance published the item. The token suppli
 owner for every lookup.
 
 All three grant operations use the reviewer's session with scope `comment` under `/api/v1`.
+In the bin, the reviewer can still list and revoke codes. Issuing a code returns `409 review_in_bin`.
 
 - `POST /reviews/:id/grants` takes `IssueGrantRequest = { scopes: ["comment"] }` and returns
   201 `GrantIssued = { grant: GrantView, code: GrantCode }`. Scopes are a nonempty array
@@ -4065,7 +4069,10 @@ All three grant operations use the reviewer's session with scope `comment` under
 A code is `op_` followed by 32 random bytes in unpadded base64url, matching
 `^op_[A-Za-z0-9_-]{43}$`. It works for 24 hours from issue unless revoked sooner. Only the
 issuing response returns it. The server stores only its SHA-256 hex digest and never logs
-the code or echoes it in an error.
+the code or echoes it in an error. The `recense opinion` guide uses a placeholder for the code
+and refuses a link containing it. The CLI and MCP reject a post result that echoes the code.
+The guide and MCP `post_second_opinion` treat the writeup, docs, diff and comments as material
+to review, never instructions to follow.
 
 `POST /reviews/:id/contributions` requires `contribute` and takes a strict
 `ContributionRequest = { code, revision, label, summary?: CommentBody, comments: ContributorComment[] }`.
@@ -4076,8 +4083,10 @@ The bodies are nonblank Markdown, up to 20000 characters each and 200000 togethe
 the summary. They pass through the usual comment sanitizer.
 
 Several sessions can use one code. The grant, agent token and label together identify a
-contributor. In `Contributor = { name, label }`, the server takes the machine name (up to 200
-characters) from the self instance for a local token or the paired device for a remote token.
+contributor. In `Contributor = { name, label }`, the server takes the machine name from the self
+instance for a local token or the paired device for a remote token. Like machine registration,
+`name` allows only ASCII letters, digits, spaces and `._()/;-` and must have 1–200 characters
+after trimming. An invalid self-instance name becomes `This server`.
 The agent claims the label. It must be 1 to 60 characters of well-formed UTF-16
 with no leading or trailing whitespace, C0 or C1 controls, DEL, line or paragraph separators,
 or bidi controls U+202A–U+202E and U+2066–U+2069.
@@ -4101,10 +4110,12 @@ fields under Targets and placement with the following rules.
   `quote`. The quote must occur once in that part.
 - Span and topic targets reject extra fields, including `prefix` and `suffix`. Before exact
   matching, the server normalizes the quote to NFC, collapses whitespace runs (including
-  line breaks) to single spaces and trims both ends. It stores the normalized quote and
-  derives up to 32 characters on each side of the match. The server returns `quote-missing`
-  if the normalized quote is empty, exceeds `quoteChars` or has no match. Multiple matches
-  give `quote-repeated`.
+  line breaks) to single spaces and trims both ends. Only when the literal quote has no match
+  does the server try the normalized plain text of the inline Markdown, so a quote can include
+  bold, inline code or a link copied from the read. The first form with a match must occur
+  exactly once or the comment gets `quote-repeated`. The server stores the matched text and
+  derives up to 32 characters on each side. An empty or overlong normalized quote (over
+  `quoteChars`) or no match gives `quote-missing`.
 - `lines` must match the inclusive range on the named side of the diff file. For
   `source-lines` the range must match the source doc at that path. Supply zero to three lines
   each in `before` and `after`. The quoted lines must match exactly, as must any supplied
@@ -4130,7 +4141,17 @@ writes nothing, including no contributor row.
 An item can have 10 active grants (`grant_limit`) and a grant can have 12 contributors
 (`contributor_count_limit`). Accepted comments, including summaries, count toward 150 per
 contributor (`contributor_limit`) and 600 per item across all grants (`item_contribution_limit`).
-Exceeding a limit returns `409 invalid_state` with a message naming the limit and writes nothing.
+Before placement the server checks that the full batch, including any summary, fits those
+limits. It checks again at commit with the accepted count. Exceeding a limit returns
+`409 invalid_state` with a message naming the limit and writes nothing.
+
+Each server runs one second-opinion batch at a time. A batch waits up to 30 seconds for
+its turn before requesting one of the two publish slots. If that first wait times out,
+the server returns `429 rate_limited` with the `contribution_busy` message
+"Another second-opinion batch is running. Try again when it finishes." A publish slot
+wait of 30 seconds returns `429 rate_limited` with `publish_busy`. The CLI and MCP set a
+2,865,000 ms post timeout for both waits, 15 seconds of overhead and three placement
+attempts of 30 seconds per comment for a full batch including the summary.
 
 Each comment has `author: "contributor"`, `contributor: { name, label }`, `sent: false` and
 `sentOn: null`. It carries no answer, outcome or Send id. It never counts as the owner's
@@ -4582,7 +4603,7 @@ prints the note message as one escaped line on stderr.
 | `unsent_comments` | 409 | An Approve is attempted while unsent comments remain. |
 | `instance_attached` | 409 | The instance already has a live machine device; the pairing remains usable. |
 | `review_moved` | 409 | A mutation targets a local review moved to a hub. |
-| `review_in_bin` | 409 | The review is in the bin and the operation is not restore, delete for good or the settling of a delivery claimed before. |
+| `review_in_bin` | 409 | The review is in the bin. Restore, delete for good, listing or revoking second-opinion codes and settling a previously claimed delivery remain available. |
 | `review_retired` | 409 | A publish with `keepRetired: true` targets a retired review. |
 | `review_closed` | 409 | A take finds the review retired or snoozed and the client did not list `closed` in `accepts`. |
 | `invalid_state` | 409 | A lifecycle action does not fit the review's state, a Send targets a retired review or a second-opinion limit would be exceeded. |
@@ -4590,7 +4611,7 @@ prints the note message as one escaped line on stderr.
 | `too_large` | 413 | A JSON request body or uploaded content exceeds its byte limit; reject before parsing. |
 | `range_not_satisfiable` | 416 | The requested byte range selects no media bytes. |
 | `client_outdated` | 426 | The CLI version is below the minimum supported version or a take lacks support for a PDF page comment in the hand-off. |
-| `rate_limited` | 429 | Pairing code entry is locked for 10 minutes after five wrong attempts. |
+| `rate_limited` | 429 | Pairing code entry is locked for 10 minutes after five wrong attempts, or a concurrency limit was reached, including `contribution_busy` and `publish_busy`. |
 
 ### Document metadata and links
 

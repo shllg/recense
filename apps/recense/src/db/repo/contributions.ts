@@ -3,8 +3,8 @@ import {
   type ContributionRefusal,
   type ContributionRequest,
   type ContributionResult,
-  type Contributor,
   LIMITS,
+  MachineName,
 } from "@recense/contract";
 import { and, count, eq, isNull, sql } from "drizzle-orm";
 import { machineDevice } from "../../server/auth/machines.ts";
@@ -12,8 +12,8 @@ import type { Principal } from "../../server/auth/principal.ts";
 import { hashSecret, principalIsLive } from "../../server/auth/tokens.ts";
 import { ApiError } from "../../server/http/errors.ts";
 import { computeContributionPlacements, type PlacementDeps } from "../../server/mailbox/placement.ts";
-import { workerExecutor } from "../../server/publish/executor.ts";
-import { checkPublishSignal, publishSlots } from "../../server/publish/lifecycle.ts";
+import { type WorkerExecutor, workerExecutor } from "../../server/publish/executor.ts";
+import { checkPublishSignal, contributionSlots, publishSlots } from "../../server/publish/lifecycle.ts";
 import type { Db, Queries } from "../client.ts";
 import { comments, contributors, instances, placements, threads, tokens } from "../schema.ts";
 import { requireCommentGrant } from "./grants.ts";
@@ -43,7 +43,7 @@ async function contributionMachine(ownerId: string, q: Queries, principal: Princ
     .get();
   if (!local) return machineDevice(ownerId, q, principal, now);
   if (!(await principalIsLive(q, principal, now))) throw new ApiError("unauthorized");
-  return local;
+  return { name: MachineName.safeParse(local.name).data ?? "This server" };
 }
 
 async function prepareBatch(
@@ -68,15 +68,14 @@ async function prepareBatch(
   return { accepted, refused };
 }
 
-async function admitContributor(
+async function checkContributionLimits(
   ownerId: string,
   q: Queries,
   reviewId: string,
   grantId: string,
   tokenId: string,
-  contributor: Contributor,
+  label: string,
   added: number,
-  now: number,
 ) {
   const people = await q
     .select({ id: contributors.id, tokenId: contributors.tokenId, label: contributors.label, name: contributors.name })
@@ -84,13 +83,12 @@ async function admitContributor(
     .where(
       and(eq(contributors.ownerId, ownerId), eq(contributors.reviewId, reviewId), eq(contributors.grantId, grantId)),
     );
-  const existing = people.find((row) => row.tokenId === tokenId && row.label === contributor.label);
+  const existing = people.find((row) => row.tokenId === tokenId && row.label === label);
   if (!existing && people.length >= LIMITS.contributorsPerGrant)
     throw new ApiError("invalid_state", "contributor_count_limit");
-  const id = existing?.id ?? randomUUID();
   const totals = await q
     .select({
-      person: count(sql`case when ${comments.contributorId} = ${id} then 1 end`),
+      person: count(sql`case when ${comments.contributorId} = ${existing?.id ?? null} then 1 end`),
       item: count(),
     })
     .from(comments)
@@ -100,9 +98,7 @@ async function admitContributor(
     throw new ApiError("invalid_state", "contributor_limit");
   if ((totals?.item ?? 0) + added > LIMITS.itemContributorComments)
     throw new ApiError("invalid_state", "item_contribution_limit");
-  if (!existing)
-    await q.insert(contributors).values({ id, ownerId, reviewId, grantId, tokenId, ...contributor, createdAt: now });
-  return { id, name: existing?.name ?? contributor.name };
+  return existing;
 }
 
 export async function contribute(
@@ -117,15 +113,27 @@ export async function contribute(
   const codeHash = hashSecret(request.code);
   const { revision, label } = request;
   const targets = request.comments.map(({ target }) => target);
-  const release = await publishSlots.acquire(deps.signal);
-  const worker = deps.executor ? undefined : workerExecutor();
+  async function checkAccess(q: Queries) {
+    // The grant admits a paired machine from any instance of this owner.
+    await requireReview(ownerId, q, reviewId);
+    await contributionMachine(ownerId, q, principal, now());
+    return requireCommentGrant(ownerId, q, reviewId, codeHash, now());
+  }
+  const releaseBatch = await contributionSlots.acquire(deps.signal);
+  let releasePublish: (() => void) | undefined;
+  let worker: WorkerExecutor | undefined;
   try {
+    // Check after any preceding batch commits, before competing with owner threads for a publish slot.
+    await db.read(async (q) => {
+      const grantId = await checkAccess(q);
+      const size = targets.length + (request.summary === undefined ? 0 : 1);
+      await checkContributionLimits(ownerId, q, reviewId, grantId, principal.tokenId, label, size);
+    });
+    releasePublish = await publishSlots.acquire(deps.signal);
+    if (!deps.executor) worker = workerExecutor();
     for (let attempt = 0; attempt < 3; attempt++) {
       const snapshots = await db.query(async (q) => {
-        // The grant admits a paired machine from any instance of this owner.
-        await requireReview(ownerId, q, reviewId);
-        await contributionMachine(ownerId, q, principal, now());
-        await requireCommentGrant(ownerId, q, reviewId, codeHash, now());
+        await checkAccess(q);
         return placementSnapshots(ownerId, q, reviewId, revision, targets);
       });
       const createdRevisionId = snapshots[0]?.revision.id;
@@ -150,23 +158,33 @@ export async function contribute(
           refused,
         };
         if (accepted.length) {
-          const person = await admitContributor(
+          const existing = await checkContributionLimits(
             ownerId,
             q,
             reviewId,
             grantId,
             principal.tokenId,
-            result.contributor,
+            label,
             accepted.length,
-            time,
           );
-          result.contributor.name = person.name;
+          const contributorId = existing?.id ?? randomUUID();
+          if (existing) result.contributor.name = existing.name;
+          else
+            await q.insert(contributors).values({
+              id: contributorId,
+              ownerId,
+              reviewId,
+              grantId,
+              tokenId: principal.tokenId,
+              ...result.contributor,
+              createdAt: time,
+            });
           for (const { at, threadId, commentId, target, body, rows } of accepted) {
             const scope = { ownerId, reviewId, createdAt: time, updatedAt: time };
             await q.insert(threads).values({ ...scope, id: threadId, target, createdRevisionId });
             await q
               .insert(comments)
-              .values({ ...scope, id: commentId, threadId, author: "contributor", contributorId: person.id, body });
+              .values({ ...scope, id: commentId, threadId, author: "contributor", contributorId, body });
             for (const row of rows) await q.insert(placements).values({ ownerId, reviewId, threadId, ...row });
             result.posted.push({ at, threadId, commentId });
           }
@@ -180,7 +198,8 @@ export async function contribute(
     try {
       await worker?.close();
     } finally {
-      release();
+      releasePublish?.();
+      releaseBatch();
     }
   }
 }

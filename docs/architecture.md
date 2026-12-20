@@ -87,15 +87,18 @@ explicitly widens access. `recense serve --public-url <url>` names the HTTPS ori
 user's own proxy and widens no bind. There is no telemetry.
 If `XDG_CONFIG_HOME` is absolute, the service install records it. Reinstall after changing it.
 
-Agent commands (`publish`, `wait`, `feedback`, `read`, `reply` and the MCP tools) work with or without a
-running server and never start one. They use a discovered server's API, or open the same local
-state directly when discovery finds no server. A running wait retries a dropped, refused or
-cut-off connection to a local server or an HTTPS hub, and a 502, 503 or 504 from an HTTPS hub.
+Agent commands never start a server. `publish`, `wait`, `feedback`, `read`, `reply` and the MCP
+tools except `post_second_opinion` use a discovered server's API or open the same local state
+directly when discovery finds no server. `recense opinion` and MCP `post_second_opinion`
+require a running server to verify the machine and refuse direct mode.
+A running wait retries a dropped, refused or cut-off connection to a local server or an HTTPS
+hub, and a 502, 503 or 504 from an HTTPS hub.
 An OS or sandbox denial ends the wait at once, and so does losing a plain-HTTP hub. Retry pauses
 grow with jitter. Each local retry finds the server again and checks its proof. After 30 seconds
 of retries, the wait switches to direct mode if discovery still finds no proven server. Attached
-publish, wait, feedback, read, reply and MCP tools use the hub; pairing a phone happens on the hub. Only the reviewer command `recense`, explicit
-`recense serve`, and the service start a server. While an owner has an open stream, the server reads
+publish, wait, feedback, read, reply, opinion and MCP tools use the hub. Pairing a phone happens
+on the hub. Only the reviewer command `recense`, explicit `recense serve`, and the service start
+a server. While an owner has an open stream, the server reads
 direct waits every 2 seconds and emits `waiting` for each review that has an unexpired direct wait
 in one of two successive reads but not in the other, so an ended or expired wait emits too.
 One read sends at most 32 such events per owner. The rest follow on later reads.
@@ -126,6 +129,11 @@ A `question_sets` row references a revision's source and rendered question blobs
 `revision_questions` holds each question's prompt, options and fingerprint. `threads.question_id`
 identifies its single thread in the review. `comments.answer` stores the selected and dropped choices
 with their labels and the fingerprint of the question the reviewer answered. The comment body holds the note.
+
+`grants` stores each item's second-opinion code hash, scopes, issuer, expiry and revocation.
+`contributors` records the machine name and session label. The grant, agent token and label
+identify a session. `comments.contributor_id` identifies the contributor on comments with author
+`contributor`. Attach copies these identities and comments without grants or token ids.
 
 Each instance has a stable id and a name, defaulting to the hostname.
 Both live in the state folder's `instance.json`, which recense creates once and never rewrites. If
@@ -204,8 +212,9 @@ A copy whose outcome is unknown keeps the review read-only here and says "Run re
 again"; the next attach finishes it. Only one attach runs at a time per state directory.
 
 Reviews on the hub belong to its owner. Each records its origin instance, shown as an inbox
-badge. A machine token reads links to every review of the owner on the hub. Take and reply stay
-with the machine's own reviews. If the hub is unreachable,
+badge. A machine token can cross instances to read links to any of the owner's items or to post
+a second-opinion batch with a valid code for that one item. Take and reply stay with the
+machine's own reviews. If the hub is unreachable,
 publish fails at once with one error line and changes nothing. A wait that cannot reach the hub
 at startup also fails at once. A running wait that loses its HTTPS hub retries until its timeout;
 if the hub is still unreachable then, the wait fails with the hub error line. Offline queuing is

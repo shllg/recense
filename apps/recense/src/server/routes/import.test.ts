@@ -503,6 +503,9 @@ test("import requires a contributor in the same bundle and keeps only its displa
   expect(await snapshot(f)).toEqual(before);
 
   comment.contributorId = contributor.id;
+  const disguised = { ...contributor, name: "Synthetic\u202etablet" };
+  await error(await f.importRequest("/import", { ...input, contributors: [disguised] }), 400, "invalid_request");
+  expect(await snapshot(f)).toEqual(before);
   const contributors = [{ ...contributor, grantId: randomUUID(), tokenId: randomUUID() }];
   expect((await f.importRequest("/import", { ...input, contributors })).status).toBe(201);
   const rows = await f.db.read((q) =>

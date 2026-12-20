@@ -11,7 +11,7 @@ export async function requireReview(
   principal?: Principal,
   mutation = true,
   nested = false,
-  /** Only restore, delete for good and the settling of an already-claimed delivery reach a binned review. */
+  /** Restore, delete for good, grant listing and revocation, and settling an already-claimed delivery. */
   allowBinned = false,
 ) {
   const review = await q
