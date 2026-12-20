@@ -1,4 +1,5 @@
 import { createContext, type RefObject, useContext, useLayoutEffect, useRef } from "react";
+import type { SecondOpinionMenu } from "../../lib/use-second-opinion-menu.ts";
 import { ReviewBlocked } from "../../lib/use-shortcut.tsx";
 import type { MenuItem } from "../ui/Menu.tsx";
 
@@ -7,6 +8,7 @@ export const MoreMenuItems = createContext<(items: MenuItem[] | undefined) => vo
 const emptyItems: MenuItem[] = [];
 
 export type ReviewFrameActions = {
+  opinions?: SecondOpinionMenu;
   onCommentReview?: () => void;
   downloadHref?: string;
   onDownload?: () => void;

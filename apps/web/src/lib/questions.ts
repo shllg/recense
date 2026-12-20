@@ -1,4 +1,5 @@
 import type { ThreadView } from "@recense/contract";
+import { isUnsentComment } from "./comments.ts";
 import { plural } from "./count.ts";
 
 export const carriedAnswerReason = "An answer with set-aside choices needs a choice or a note.";
@@ -25,7 +26,7 @@ export function answerText(comment: Comment) {
 }
 
 export function isDraftAnswer(comment: ThreadView["comments"][number]) {
-  return comment.author === "user" && !comment.sent && !!comment.answer;
+  return isUnsentComment(comment) && !!comment.answer;
 }
 
 export function draftAnswer(thread?: ThreadView) {
@@ -37,7 +38,7 @@ export function unsentFeedback(threads: ThreadView[]) {
   let answers = 0;
   for (const thread of threads) {
     for (const comment of thread.comments) {
-      if (comment.author !== "user" || comment.sent) continue;
+      if (!isUnsentComment(comment)) continue;
       total++;
       if (comment.answer) answers++;
     }

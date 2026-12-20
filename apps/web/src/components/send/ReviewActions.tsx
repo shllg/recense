@@ -498,11 +498,13 @@ export function ReviewActionDialogs({
 export function ReviewActions({
   phone,
   leadingItems,
+  onOpenChange,
   triggerRef,
   ...options
 }: ReviewActionsOptions & {
   phone: boolean;
   leadingItems?: MenuItem[];
+  onOpenChange?: (open: boolean) => void;
   triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const hint = useShortcutHints();
@@ -536,6 +538,7 @@ export function ReviewActions({
     <>
       <Menu
         label="More review actions"
+        onOpenChange={onOpenChange}
         size={phone ? "lg" : "md"}
         triggerRef={trigger}
         trigger={

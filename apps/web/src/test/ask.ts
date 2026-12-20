@@ -5,6 +5,7 @@ import {
   restoreAnswerChoices,
   type ThreadView,
 } from "@recense/contract";
+import { isUnsentComment } from "../lib/comments.ts";
 
 function fingerprint(question: QuestionSetView["questions"][number]) {
   const options = effectiveQuestionOptions(question).map(({ id, label }) => [id, label]);
@@ -38,10 +39,7 @@ export function askFixture() {
       const question = questionSet.questions.find((q) => target.kind === "question" && q.id === target.questionId);
       if (!question) return thread;
       const comments = thread.comments.map((comment) =>
-        comment.author === "user" &&
-        !comment.sent &&
-        comment.answer &&
-        fingerprints.get(comment.id) === fingerprint(question)
+        isUnsentComment(comment) && comment.answer && fingerprints.get(comment.id) === fingerprint(question)
           ? { ...comment, answer: restoreAnswerChoices(comment.answer, effectiveQuestionOptions(question)) }
           : comment,
       );
@@ -60,6 +58,7 @@ export function askFixture() {
     if (path.endsWith("/sends")) {
       for (const t of threads) {
         for (const c of t.comments) {
+          if (!isUnsentComment(c)) continue;
           c.sent = true;
           c.sentOn = 1;
         }

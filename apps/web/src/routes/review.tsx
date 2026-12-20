@@ -68,6 +68,7 @@ import { useReadingTarget } from "../lib/use-reading-target.ts";
 import { resumeDraft, useResumedDraft } from "../lib/use-resumed-draft.ts";
 import { useReviewAddress } from "../lib/use-review-address.ts";
 import { useReviewTab } from "../lib/use-review-tab.ts";
+import { useSecondOpinionMenu } from "../lib/use-second-opinion-menu.ts";
 import { ReviewBlocked, useShortcutHints } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
@@ -241,10 +242,12 @@ function LoadedReview({
   };
   const ready = Math.max(published, review.newestRevision);
   const downloadHref = reviewDownloadPath(review.id, seq, [], { theme });
+  const opinions = useSecondOpinionMenu(review, (origin) => setDialog({ panel: "revoke", origin }));
   const downloadReturnFocus = useReviewFrameActions(
     blocked
       ? undefined
       : {
+          opinions,
           onCommentReview: revision ? commentOnReview : undefined,
           downloadHref,
           onDownload: openDownload ? () => openDownload() : undefined,
@@ -374,6 +377,7 @@ function LoadedReview({
                 noticeSlot={noticeSlot}
                 headerActions={headerActions}
                 actionsTrigger={actionsTrigger}
+                opinions={opinions}
                 commentOnReview={commentOnReview}
                 onShowDrafts={showDrafts}
                 openDownload={openDownload}

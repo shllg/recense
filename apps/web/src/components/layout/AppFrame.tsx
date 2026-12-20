@@ -23,7 +23,7 @@ import { useLayout } from "../../lib/layout.ts";
 import { layoutStore, readingMeasure, useLayoutPreferences, useReadingLayout } from "../../lib/layout-store.ts";
 import { requestPairingFromLink } from "../../lib/pairing-intent.ts";
 import { useRefresh } from "../../lib/refresh.ts";
-import { absoluteReviewLink, copyLink, PublicOrigin } from "../../lib/review-link.ts";
+import { copyLink, itemLink, PublicOrigin } from "../../lib/review-link.ts";
 import { useItemsBackLink } from "../../lib/use-items-back-link.ts";
 import { ShortcutProvider, useRunShortcut } from "../../lib/use-shortcut.tsx";
 import { CommandPalette } from "../CommandPalette.tsx";
@@ -88,10 +88,7 @@ function AppFrameContent({
   const copyPageLink = () => {
     if (!review) return;
     return copyLink(
-      (origin) => {
-        const { href } = router.buildLocation({ to: "/r/$reviewId", params: { reviewId: review.id } });
-        return absoluteReviewLink(href, origin);
-      },
+      (origin) => itemLink(router, review.id, origin),
       toast.show,
       getPublicOrigin,
       "Could not copy the link. Copy it from the address bar.",
@@ -124,6 +121,7 @@ function AppFrameContent({
           onSelect: () => void runShortcut("palette.open"),
         },
         { label: "Copy link", icon: LinkIcon, disabled: !review.linksReady, onSelect: copyPageLink },
+        ...(actions?.opinions?.items ?? []),
         ...(actions?.onCommentReview
           ? [{ label: "Comment on review", icon: MessageSquarePlus, onSelect: actions.onCommentReview }]
           : []),
@@ -262,6 +260,7 @@ function AppFrameContent({
               label="More"
               size="lg"
               triggerRef={localMoreRef}
+              onOpenChange={actions?.opinions?.onOpenChange}
               trigger={<IconButton label="More" icon={Ellipsis} size="lg" tooltip={false} />}
               items={menuItems}
             />

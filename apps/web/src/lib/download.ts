@@ -1,4 +1,5 @@
 import { type RevisionView, revisionItemKind } from "@recense/contract";
+import { isUnsentComment } from "./comments.ts";
 
 function baseDoc(revision: RevisionView) {
   // The server builds docs in file order (ord, id), including both views of a path.
@@ -38,11 +39,9 @@ export function downloadBaseLabel(revision: RevisionView): { title?: string; pat
   return doc ? { title: doc.title, path: doc.path } : null;
 }
 
-/** True when a download could show comments: any sent reviewer comment or any agent reply. */
+/** Downloads can include sent feedback, agent replies and second opinions. */
 export function downloadHasComments(revision: RevisionView): boolean {
-  return revision.threads.some((thread) =>
-    thread.comments.some((comment) => comment.author === "agent" || comment.sent),
-  );
+  return revision.threads.some((thread) => thread.comments.some((comment) => !isUnsentComment(comment)));
 }
 
 export function downloadBaseIsHtml(revision: RevisionView): boolean {

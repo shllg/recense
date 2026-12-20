@@ -144,6 +144,7 @@ beforeEach(() => {
         serverTime: new Date().toISOString(),
       });
     if (path.includes("/revisions/")) return Response.json(revision);
+    if (entry && match?.[2] === "grants") return Response.json({ grants: [] });
     if (entry) return Response.json({ ...entry, revisions: [{ seq: 1, createdAt: entry.updatedAt }] });
     throw new Error(`Unexpected request ${path}`);
   });
@@ -234,7 +235,9 @@ for (const pixels of [1280, 390]) {
         );
     }
     expect(labels(reviewMenu)).toEqual(
-      pixels === 390 ? expected : ["Comment on review", "Download…", "Review details…", ...expected],
+      pixels === 390
+        ? expected
+        : ["Comment on review", "Download…", "Review details…", "Get a second opinion", ...expected],
     );
   });
 }

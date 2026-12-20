@@ -1,5 +1,5 @@
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
-import { copyText } from "./clipboard.ts";
+import { copyPromisedText, copyText } from "./clipboard.ts";
 
 const execCommandDescriptor = Object.getOwnPropertyDescriptor(document, "execCommand");
 
@@ -49,6 +49,49 @@ test("writing to the clipboard succeeds without touching the selection", async (
   expect(select).not.toHaveBeenCalled();
   expect(execCommand).not.toHaveBeenCalled();
   expect(selection.getRangeAt(0)).toBe(range);
+});
+
+test("a clipboard that rejects promised items falls back to copying the resolved text", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const write = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { writeText, write } });
+  vi.stubGlobal(
+    "ClipboardItem",
+    class {
+      constructor() {
+        throw new TypeError("Only immediate values are supported");
+      }
+    },
+  );
+  const pending = Promise.withResolvers<string>();
+  const copied = copyPromisedText(pending.promise);
+  expect(writeText).not.toHaveBeenCalled();
+  pending.resolve("Ready");
+  expect(await copied).toBe(true);
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("Ready");
+  expect(write).not.toHaveBeenCalled();
+});
+
+test("a delayed clipboard fallback cannot overwrite a newer copy", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  stubClipboard({ writeText });
+  const pending = Promise.withResolvers<string>();
+  const copied = copyPromisedText(pending.promise);
+  copyText("Newer", vi.fn());
+  pending.resolve("Earlier");
+  expect(await copied).toBe(false);
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("Newer");
+});
+
+test("an early clipboard refusal still handles a rejected text promise", async () => {
+  const write = vi.fn().mockRejectedValue(new Error("Clipboard unavailable"));
+  vi.stubGlobal("navigator", { clipboard: { write } });
+  vi.stubGlobal("ClipboardItem", class {});
+  const pending = Promise.withResolvers<string>();
+  const copied = copyPromisedText(pending.promise);
+  expect(write).toHaveBeenCalledTimes(1);
+  pending.reject(new Error("Request failed"));
+  await expect(copied).rejects.toThrow("Request failed");
 });
 
 test.each(["supplied node", "temporary node"])(

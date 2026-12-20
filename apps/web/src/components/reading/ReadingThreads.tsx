@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useState } from "react";
+import { isUnsentComment } from "../../lib/comments.ts";
 import { useDraftClaim } from "../../lib/composer-owner.ts";
 import { draftKey, editDraftKey } from "../../lib/drafts.ts";
 import type { ReaderProps } from "./BlockReader.tsx";
@@ -89,9 +90,7 @@ function ThreadDraftIntent({
   open: State["open"];
 }) {
   const reply = draftKey(reviewId, entry.thread.target, entry.thread.id);
-  const edits = entry.thread.comments
-    .filter((comment) => comment.author === "user" && !comment.sent)
-    .map((comment) => editDraftKey(reviewId, comment.id));
+  const edits = entry.thread.comments.filter(isUnsentComment).map((comment) => editDraftKey(reviewId, comment.id));
   const claim = useDraftClaim([reply, ...edits], "reading");
   const [handled, setHandled] = useState<typeof claim>();
   useEffect(() => {

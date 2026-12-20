@@ -15,11 +15,12 @@ import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { claimDraft } from "../../lib/composer-owner.ts";
 import { plural } from "../../lib/count.ts";
-import { draftKey, editDraftKey, hasDraft, loadDraft, saveDraft } from "../../lib/drafts.ts";
+import { canResumeEdit, draftKey, editDraftKey, hasDraft, loadDraft, saveDraft } from "../../lib/drafts.ts";
 import { createLayoutStore, layoutKey } from "../../lib/layout-store.ts";
+import { unsentFeedback } from "../../lib/questions.ts";
 import { cancelThreadActionFocus, useThreadActionFocus } from "../../lib/thread-action-focus.ts";
 import { OutcomeBadge } from "../status/OutcomeBadge.tsx";
-import { shownThreadState, ThreadStateBadge } from "../status/ThreadStateBadge.tsx";
+import { shownThreadState, ThreadStateBadge, threadCounts } from "../status/ThreadStateBadge.tsx";
 import { Composer } from "./Composer.tsx";
 import { DraftList } from "./DraftList.tsx";
 import { ThreadCard, threadPlaceLink } from "./ThreadCard.tsx";
@@ -65,6 +66,58 @@ function mount(children: ReactNode) {
 function card(thread = base) {
   return <ThreadCard reviewId={id} revision={2} thread={thread} changedBlocks={[]} />;
 }
+
+const opinion: ThreadView = {
+  ...base,
+  state: "open",
+  comments: [
+    {
+      id,
+      author: "contributor",
+      contributor: { name: "Workshop", label: "<img src=x onerror=alert(1)>" },
+      body: "Check the route",
+      sent: false,
+      sentOn: null,
+    },
+  ],
+};
+
+test("a contributor starts an open thread with a literal byline and only the reviewer can reply or resolve", () => {
+  mount(card(opinion));
+  const article = screen.getByRole("article");
+  expect(article.dataset.state).toBe("open");
+  expect(screen.getByText("Open")).toBeTruthy();
+  expect(screen.queryByText(/^(Unsent|Sent|You|Agent)$/)).toBeNull();
+  expect(screen.getByText("Workshop · <img src=x onerror=alert(1)>")).toBeTruthy();
+  expect(article.querySelector("img, [data-agent]")).toBeNull();
+  expect(screen.getByText("Check the route")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Edit|Delete/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Resolve" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Reply" })).toBeTruthy();
+  expect(threadCounts([opinion])).toEqual({ unsent: 0, open: 1, all: 1 });
+  expect(unsentFeedback([opinion])).toEqual({ total: 0, answers: 0 });
+});
+
+test("only the reviewer's draft reply to a contributor counts as unsent and offers editing", () => {
+  const thread: ThreadView = {
+    ...opinion,
+    comments: [...opinion.comments, { id: "reply", author: "user", body: "Will check", sent: false, sentOn: null }],
+  };
+  mount(card(thread));
+  expect(screen.getByText("Unsent")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit" }).closest("li")?.textContent).toContain("Will check");
+  expect(screen.getByRole("button", { name: "Delete" }).closest("li")?.textContent).toContain("Will check");
+  expect(unsentFeedback([thread])).toEqual({ total: 1, answers: 0 });
+});
+
+test("a local edit cannot resume on a contributor comment", () => {
+  const key = editDraftKey(id, id);
+  saveDraft(key, "A local edit");
+  expect(canResumeEdit(key, opinion.comments[0])).toBe(false);
+  mount(<DraftList reviewId={id} threads={[opinion]} onResume={vi.fn()} />);
+  expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Copy text" })).toBeTruthy();
+});
 
 test.each([
   ["review-12345678", "overview-12345678"],

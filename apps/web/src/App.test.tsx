@@ -647,6 +647,162 @@ function settingsWithPublicOrigin(publicOrigin: string) {
   });
 }
 
+const grantPath = `/api/v1/reviews/${id}/grants`;
+const grant = {
+  id,
+  scopes: ["comment"],
+  createdAt: new Date().toISOString(),
+  expiresAt: new Date(Date.now() + LIMITS.grantMs).toISOString(),
+  contributors: 0,
+};
+const opinionCode = `op_${"a".repeat(43)}`;
+const issueLabel = "Get a second opinion";
+const revokeLabel = "Revoke second-opinion codes";
+
+function mockGrants(active = false) {
+  const pending = Promise.withResolvers<Response>();
+  const fallback = fetchMock.getMockImplementation();
+  if (!fallback) throw new Error("Missing synthetic fetch");
+  fetchMock.mockImplementation(async (path, init) => {
+    if (path !== grantPath) return fallback(path, init);
+    if (init?.method === "POST") {
+      const response = await pending.promise;
+      if (response.ok) active = true;
+      return response;
+    }
+    if (init?.method === "DELETE") {
+      active = false;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({ grants: active ? [grant] : [] });
+  });
+  return pending;
+}
+
+async function openItemMenu() {
+  const name = width === 390 ? "More" : "More review actions";
+  const trigger = await screen.findByRole("button", { name });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  return within(await screen.findByRole("menu", { name }));
+}
+
+test.each([1280, 390])(
+  "second opinions copy the plain item command and revoke all active codes at %i px",
+  async (size) => {
+    width = size;
+    const settings = pendingLinkSettings();
+    const pending = mockGrants();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    let contents: Promise<Blob> | undefined;
+    class PromisedItem {
+      constructor(data: Record<string, Promise<Blob>>) {
+        contents = data["text/plain"];
+      }
+    }
+    const write = vi.fn(async () => {
+      await contents;
+    });
+    vi.stubGlobal("ClipboardItem", size === 390 ? PromisedItem : undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText, write } });
+    mount(`/r/${id}?tab=docs&doc=plan.md&rev=1#thread-${id}`);
+    await screen.findByRole("heading", { name: "plan.md" });
+    const menu = await openItemMenu();
+    const issue = menu.getByRole("menuitem", { name: issueLabel });
+    expect(issue.getAttribute("aria-disabled")).toBe("true");
+    expect(menu.queryByRole("menuitem", { name: revokeLabel })).toBeNull();
+    settings.resolve(settingsWithPublicOrigin("https://team's.example"));
+    await waitFor(() => expect(issue.getAttribute("aria-disabled")).not.toBe("true"));
+    fireEvent.click(issue);
+    if (size === 390) {
+      expect(write).toHaveBeenCalledExactlyOnceWith([expect.any(PromisedItem)]);
+      expect(contents).toBeInstanceOf(Promise);
+    }
+    expect(writeText).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        grantPath,
+        expect.objectContaining({ method: "POST", body: JSON.stringify({ scopes: ["comment"] }) }),
+      ),
+    );
+    pending.resolve(Response.json({ grant, code: opinionCode }, { status: 201 }));
+    expect(await screen.findByText(/command copied/i)).toBeTruthy();
+    expect(screen.getByText(/code works for 24 hours/i)).toBeTruthy();
+    const expected = `recense opinion 'https://team'\\''s.example/r/${id}' --code ${opinionCode}`;
+    if (size === 390) expect(await (await contents)?.text()).toBe(expected);
+    else expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(document.body.textContent).not.toContain(opinionCode);
+
+    const again = await openItemMenu();
+    fireEvent.click(await again.findByRole("menuitem", { name: revokeLabel }));
+    const dialog = within(await screen.findByRole("alertdialog", { name: /Revoke second-opinion codes/ }));
+    expect(fetchMock).not.toHaveBeenCalledWith(grantPath, expect.objectContaining({ method: "DELETE" }));
+    fireEvent.click(dialog.getByRole("button", { name: /Revoke/ }));
+    expect(await screen.findByText("Second-opinion codes revoked")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(grantPath, expect.objectContaining({ method: "DELETE" }));
+    const last = await openItemMenu();
+    await waitFor(() => expect(last.queryByRole("menuitem", { name: revokeLabel })).toBeNull());
+    expect(last.getByRole("menuitem", { name: issueLabel })).toBeTruthy();
+  },
+);
+
+test.each(["issue", "copy"])(
+  "a second-opinion %s failure uses a fixed error and never displays the code",
+  async (failure) => {
+    const pending = mockGrants();
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard unavailable"));
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    mount(`/r/${id}`);
+    const menu = await openItemMenu();
+    const issue = menu.getByRole("menuitem", { name: issueLabel });
+    await waitFor(() => expect(issue.getAttribute("aria-disabled")).not.toBe("true"));
+    fireEvent.click(issue);
+    pending.resolve(
+      failure === "issue"
+        ? new Response(null, { status: 409 })
+        : Response.json({ grant, code: opinionCode }, { status: 201 }),
+    );
+    expect(await screen.findByText(/Could not issue or copy the second-opinion code/)).toBeTruthy();
+    expect(writeText).toHaveBeenCalledTimes(failure === "issue" ? 0 : 1);
+    expect(document.body.textContent).not.toContain(opinionCode);
+    if (failure === "copy")
+      expect(await (await openItemMenu()).findByRole("menuitem", { name: revokeLabel })).toBeTruthy();
+  },
+);
+
+test.each([1280, 390])("a moved item has no second-opinion actions at %i px", async (size) => {
+  width = size;
+  review = { ...item, movedTo: "https://hub.example" };
+  mockGrants(true);
+  mount(`/r/${id}`);
+  await screen.findByRole("heading", { name: item.title, level: 1 });
+  const menu = await openItemMenu();
+  expect(menu.queryByRole("menuitem", { name: issueLabel })).toBeNull();
+  expect(menu.queryByRole("menuitem", { name: revokeLabel })).toBeNull();
+  expect(fetchMock.mock.calls.some(([path]) => path === grantPath)).toBe(false);
+});
+
+test("the phone More menu drops second-opinion actions when an open item enters the bin", async () => {
+  width = 390;
+  mockGrants(true);
+  mount(`/r/${id}`);
+  await screen.findByRole("heading", { name: item.title, level: 1 });
+  const menu = await openItemMenu();
+  await menu.findByRole("menuitem", { name: revokeLabel });
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  const fallback = fetchMock.getMockImplementation();
+  if (!fallback) throw new Error("Missing synthetic fetch");
+  fetchMock.mockImplementation(async (path, init) =>
+    path === `/api/v1/reviews/${id}`
+      ? Response.json({ error: { code: "review_in_bin", message: "In the bin." } }, { status: 409 })
+      : fallback(path, init),
+  );
+  await act(() => client.invalidateQueries({ queryKey: reviewQuery(id).queryKey }));
+  await screen.findByText("This review is in the bin.");
+  const binned = await openItemMenu();
+  expect(binned.queryByRole("menuitem", { name: issueLabel })).toBeNull();
+  expect(binned.queryByRole("menuitem", { name: revokeLabel })).toBeNull();
+});
+
 test.each(["loaded", "failed"])("page and spot links wait for settings (%s) and copy on click", async (outcome) => {
   width = 390;
   newest = 2;
@@ -5222,6 +5378,38 @@ test("an empty Ask folds sent answers, changed and removed questions, and render
 function onlyStart({ set }: ReturnType<typeof askFixture>) {
   set.questions = set.questions.filter((q) => q.id === "start");
 }
+
+test.each([false, true])(
+  "a full-screen Ask reaches More with only a second opinion or no comments (opinion %s)",
+  async (hasOpinion) => {
+    openAsk(390, "", (fixture) => {
+      onlyStart(fixture);
+      if (hasOpinion)
+        fixture.threads.push({
+          id,
+          target: { kind: "review" },
+          state: "open",
+          createdOn: 1,
+          placement: { status: "placed", location: { kind: "review" } },
+          comments: [
+            {
+              id,
+              author: "contributor",
+              contributor: { name: "Workshop", label: "Routing" },
+              body: "Check this",
+              sent: false,
+              sentOn: null,
+            },
+          ],
+        });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Later" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open comments" }));
+    if (hasOpinion) expect(await screen.findByText("Workshop · Routing")).toBeTruthy();
+    const menu = await openItemMenu();
+    expect(menu.getByRole("menuitem", { name: issueLabel })).toBeTruthy();
+  },
+);
 
 test.each(["card", "summary"])(
   "both unsent answers show and the earlier one can be deleted from the %s",

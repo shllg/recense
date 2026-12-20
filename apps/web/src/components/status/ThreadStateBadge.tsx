@@ -1,11 +1,10 @@
 import type { ThreadState, ThreadView } from "@recense/contract";
+import { isUnsentComment } from "../../lib/comments.ts";
 import { plural } from "../../lib/count.ts";
 
 export type ShownThreadState = ThreadState | "unsent";
 export function shownThreadState(thread: ThreadView): ShownThreadState {
-  return thread.comments.some((comment) => comment.author === "user" && comment.sent === false)
-    ? "unsent"
-    : thread.state;
+  return thread.comments.some(isUnsentComment) ? "unsent" : thread.state;
 }
 
 export function threadListGroup(thread: ThreadView): ShownThreadState | "unplaced" {
