@@ -1870,6 +1870,30 @@ test("only a ready HTML frame can request this revision's PDF previews and recei
   for (const [data] of view.post.mock.calls) expect(ParentToFrame.safeParse(data).success).toBe(true);
 });
 
+test("Off sends the HTML card's glyph state without a fetch and re-enabling redraws in place", async () => {
+  layoutStore.update({ pdfPreviews: "off" });
+  const view = mountEmbeds();
+  view.message({ type: "recense:ready" });
+  view.post.mockClear();
+  view.message(pdfJob);
+  await waitFor(() => expect(view.post).toHaveBeenCalledTimes(2));
+  expect(view.post.mock.calls).toEqual([
+    [pdfDrawing, "*"],
+    [{ ...pdfDrawing, state: "failed" }, "*"],
+  ]);
+  expect(screen.queryByTitle("PDF preview renderer")).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  act(() => layoutStore.update({ pdfPreviews: "light" }));
+  const renderer = view.renderer();
+  renderer.message({ type: "recense:pdf-ready" });
+  await waitFor(() => expect(renderer.post).toHaveBeenCalledOnce());
+  renderer.message(thumb);
+  await waitFor(() => expect(view.post).toHaveBeenLastCalledWith({ ...pdfDrawing, state: "drawn", png }, "*"));
+  expect(frameByTitle()).toBe(view.frame);
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
 test("a failed shared draw answers only the current HTML preview request", async () => {
   const view = mountEmbeds();
   view.message({ type: "recense:ready" });
@@ -1878,10 +1902,12 @@ test("a failed shared draw answers only the current HTML preview request", async
   renderer.message({ type: "recense:pdf-ready" });
   await waitFor(() => expect(renderer.post).toHaveBeenCalledOnce());
   view.post.mockClear();
-  view.message({ ...pdfJob, request: 2 });
-  view.message(pdfJob);
-  renderer.message({ type: "recense:pdf-thumb-failed", request: 1 });
-  await waitFor(() => expect(view.post).toHaveBeenCalledTimes(2));
+  // The shared draw can finish before React commits the newer request.
+  await act(async () => {
+    view.message({ ...pdfJob, request: 2 });
+    view.message(pdfJob);
+    renderer.message({ type: "recense:pdf-thumb-failed", request: 1 });
+  });
   expect(view.post.mock.calls).toEqual([
     [{ ...pdfDrawing, request: 2 }, "*"],
     [{ ...pdfDrawing, request: 2, state: "failed" }, "*"],

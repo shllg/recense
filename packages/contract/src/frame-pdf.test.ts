@@ -26,7 +26,7 @@ test("PDF messages are strict and directional", () => {
     { type: "recense:pdf-goto", page: 3 },
     { type: "recense:pdf-comments", commenting: true, picked: 3, marks: [{ page: 3, count: 2 }] },
     { type: "recense:pdf-open", theme: "light", data: new ArrayBuffer(LIMITS.assetBytes) },
-    { type: "recense:pdf-thumb", request: 0, width: 96, data: new ArrayBuffer(8) },
+    { type: "recense:pdf-thumb", request: 0, width: 96, imagePixels: 134_217_728, data: new ArrayBuffer(8) },
   ]) {
     expect(PdfToFrame.safeParse(message).success).toBe(true);
     expect(PdfToFrame.safeParse({ ...message, extra: true }).success).toBe(false);
@@ -42,7 +42,13 @@ test("PDF messages are strict and directional", () => {
 
 test("thumbnail jobs bound the PDF, PNG, CSS width, pixel dimensions, page count and request", () => {
   const { minWidth, maxWidth, maxSide, pngBytes } = PDF_THUMB_LIMITS;
-  const job = { type: "recense:pdf-thumb", request: 1, data: new ArrayBuffer(LIMITS.assetBytes), width: minWidth };
+  const job = {
+    type: "recense:pdf-thumb",
+    request: 1,
+    data: new ArrayBuffer(LIMITS.assetBytes),
+    width: minWidth,
+    imagePixels: 16_777_216,
+  };
   const reply = {
     type: "recense:pdf-thumb-drawn",
     request: 1,
@@ -53,6 +59,10 @@ test("thumbnail jobs bound the PDF, PNG, CSS width, pixel dimensions, page count
   };
   expect(PdfToFrame.safeParse(job).success).toBe(true);
   expect(PdfToFrame.safeParse({ ...job, width: maxWidth }).success).toBe(true);
+  for (const imagePixels of [32_000_000, 134_217_728])
+    expect(PdfToFrame.safeParse({ ...job, imagePixels }).success).toBe(true);
+  for (const imagePixels of [undefined, "16777216", 16_777_215, 16_777_216.5, 134_217_729])
+    expect(PdfToFrame.safeParse({ ...job, imagePixels }).success).toBe(false);
   expect(PdfFromFrame.safeParse(reply).success).toBe(true);
   for (const request of [-1, 0.1, "1", Number.MAX_SAFE_INTEGER + 1]) {
     expect(PdfToFrame.safeParse({ ...job, request }).success).toBe(false);

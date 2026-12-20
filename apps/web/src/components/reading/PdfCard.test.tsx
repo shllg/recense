@@ -8,6 +8,7 @@ import { placeSpan } from "../../../../../packages/core/src/place/span.ts";
 import { renderDoc } from "../../../../../packages/core/src/render/markdown.ts";
 import { mapBlockText } from "../../lib/block-ranges.ts";
 import type { PdfResource } from "../../lib/doc-view.ts";
+import { setPdfPreviews } from "../../lib/layout-store.ts";
 import { blockAnchor, selectionToAnchor } from "../../lib/selection.ts";
 import { BlockView } from "./BlockView.tsx";
 import { PdfPreviews } from "./PdfPreviews.tsx";
@@ -15,6 +16,7 @@ import { readerThreadRanges, threadChips } from "./reader-thread-ranges.ts";
 
 afterEach(() => {
   cleanup();
+  setPdfPreviews("full");
   window.getSelection()?.removeAllRanges();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -163,9 +165,11 @@ test("two embeds share one draw and image, keep their boxes and release the URL 
   expect(fetch).not.toHaveBeenCalled();
   send(ready);
   await waitFor(() =>
-    expect(post).toHaveBeenCalledExactlyOnceWith({ type: "recense:pdf-thumb", request: 1, width: 96, data }, "*", [
-      data,
-    ]),
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      { type: "recense:pdf-thumb", request: 1, width: 96, imagePixels: 134_217_728, data },
+      "*",
+      [data],
+    ),
   );
   expect(fetch).toHaveBeenCalledExactlyOnceWith(guide.url, { signal: expect.any(AbortSignal) });
   send(drawn, window);
@@ -198,6 +202,59 @@ test("two embeds share one draw and image, keep their boxes and release the URL 
   expect(screen.queryByTitle(frameTitle)).toBeNull();
   unmount();
   expect(revoke).toHaveBeenCalledTimes(2);
+});
+
+test("Off keeps the card and glyph without fetching a PDF or starting a renderer", async () => {
+  setPdfPreviews("off");
+  const { fetch } = mount(guide.path);
+  const link = screen.getByRole("link", { name: "Open PDF Garden guide, 8 pages" });
+  await waitFor(() => expect(link.querySelector(".recense-pdf-picture svg")).toBeTruthy());
+  expect(link.querySelector("img")).toBeNull();
+  expect(screen.queryByTitle(frameTitle)).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("Lighter redraws an existing card with a smaller image limit and Off releases the picture", async () => {
+  const { fetch, revoke, data } = mount(guide.path);
+  const link = screen.getByRole("link", { name: /Garden guide/ });
+  const full = renderer();
+  full.send(ready);
+  await waitFor(() => expect(full.post).toHaveBeenCalledOnce());
+  full.send(drawn);
+  await waitFor(() => expect(link.querySelector("img")?.src).toBe("blob:first"));
+
+  act(() => setPdfPreviews("light"));
+  const light = renderer();
+  expect(light.frame).not.toBe(full.frame);
+  expect(revoke).toHaveBeenCalledWith("blob:first");
+  light.send(ready);
+  await waitFor(() =>
+    expect(light.post).toHaveBeenCalledExactlyOnceWith(
+      { type: "recense:pdf-thumb", request: 1, width: 96, imagePixels: 16_777_216, data },
+      "*",
+      [data],
+    ),
+  );
+  light.send(drawn);
+  await waitFor(() => expect(link.querySelector("img")?.src).toBe("blob:next"));
+  act(() => setPdfPreviews("off"));
+  await waitFor(() => expect(link.querySelector(".recense-pdf-picture svg")).toBeTruthy());
+  expect(revoke).toHaveBeenCalledWith("blob:next");
+  expect(screen.queryByTitle(frameTitle)).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("switching to Off aborts the current fetch and discards queued jobs", async () => {
+  const { fetch } = mount(guide.path, other.path);
+  fetch.mockImplementation(() => new Promise(() => {}));
+  const first = renderer();
+  first.send(ready);
+  act(() => setPdfPreviews("off"));
+  expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+  expect(screen.queryByTitle(frameTitle)).toBeNull();
+  for (const link of screen.getAllByRole("link"))
+    await waitFor(() => expect(link.querySelector(".recense-pdf-picture svg")).toBeTruthy());
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 test("success gives the next job a fresh renderer that needs its own ready and ignores stale replies", async () => {

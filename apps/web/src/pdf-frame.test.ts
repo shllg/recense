@@ -76,9 +76,13 @@ function frame({ numPages = 1, pageWidth = 800, pageHeight = 1000, paneWidth = 1
 }
 
 test.each([
-  { type: "recense:pdf-open", theme: "dark" },
-  { type: "recense:pdf-thumb", width: 96, request: 1 },
-])("$type passes the same getDocument options for the viewer and thumbnails", (message) => {
+  { message: { type: "recense:pdf-open", theme: "dark" }, maxImageSize: 134_217_728 },
+  {
+    message: { type: "recense:pdf-thumb", width: 96, request: 1, imagePixels: 134_217_728 },
+    maxImageSize: 134_217_728,
+  },
+  { message: { type: "recense:pdf-thumb", width: 96, request: 1, imagePixels: 16_777_216 }, maxImageSize: 16_777_216 },
+])("$message.type shares all getDocument options except maxImageSize ($maxImageSize)", ({ message, maxImageSize }) => {
   frame();
   const data = new ArrayBuffer(16);
   window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: { ...message, data } }));
@@ -98,7 +102,7 @@ test.each([
     standardFontDataUrl: null,
     wasmUrl: null,
     iccUrl: null,
-    maxImageSize: 134_217_728,
+    maxImageSize,
   });
 });
 
@@ -151,16 +155,18 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
 test("only parent thumbnail jobs within bounds load and invalid page counts fail before rendering", async () => {
   const { pdf, post, page } = frame({ numPages: PDF_PAGE_LIMIT + 1 });
   const other = { postMessage: vi.fn() } as unknown as Window;
-  const send = (width: number, source = window.parent) =>
+  const send = (width: number, source = window.parent, imagePixels = 134_217_728) =>
     window.dispatchEvent(
       new MessageEvent("message", {
         source,
-        data: { type: "recense:pdf-thumb", width, request: 9, data: new ArrayBuffer(16) },
+        data: { type: "recense:pdf-thumb", width, request: 9, imagePixels, data: new ArrayBuffer(16) },
       }),
     );
   send(96, other);
   send(PDF_THUMB_LIMITS.maxWidth + 1);
   send(PDF_THUMB_LIMITS.minWidth - 1);
+  send(96, window.parent, 16_777_215);
+  send(96, window.parent, 134_217_729);
   expect(getDocument).not.toHaveBeenCalled();
   send(96);
   await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:pdf-thumb-failed", request: 9 }, "*"));

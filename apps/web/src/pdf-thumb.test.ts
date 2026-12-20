@@ -1,4 +1,4 @@
-import { PDF_THUMB_LIMITS } from "@recense/contract";
+import { PDF_FULL_IMAGE_PIXELS, PDF_THUMB_LIMITS } from "@recense/contract";
 import { waitFor } from "@testing-library/react";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import html from "../pdf-frame.html?raw";
@@ -26,7 +26,7 @@ function frame() {
     window.dispatchEvent(
       new MessageEvent("message", {
         source: window.parent,
-        data: { type: "recense:pdf-thumb", request: 17, data, width: 96 },
+        data: { type: "recense:pdf-thumb", request: 17, data, width: 96, imagePixels: PDF_FULL_IMAGE_PIXELS },
       }),
     );
   return { root, send, post };

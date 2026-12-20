@@ -1,6 +1,13 @@
 import "./src/lib/browser-validation-boot.ts";
 import "./src/pdf-polyfills.ts";
-import { PDF_PAGE_LIMIT, PDF_THUMB_LIMITS, type PdfFromFrame, PdfToFrame, pdfLinkUrl } from "@recense/contract";
+import {
+  PDF_FULL_IMAGE_PIXELS,
+  PDF_PAGE_LIMIT,
+  PDF_THUMB_LIMITS,
+  type PdfFromFrame,
+  PdfToFrame,
+  pdfLinkUrl,
+} from "@recense/contract";
 import type { PageViewport, PDFDocumentLoadingTask, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { AnnotationMode, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { WorkerMessageHandler } from "pdfjs-dist/legacy/build/pdf.worker.mjs";
@@ -114,7 +121,7 @@ export function canvasSize({ width, height }: Size, zoom: number, pixelRatio: nu
   return { width: Math.max(1, Math.floor(width * density)), height: Math.max(1, Math.floor(height * density)) };
 }
 
-function loadPdf(data: ArrayBuffer) {
+function loadPdf(data: ArrayBuffer, maxImageSize = PDF_FULL_IMAGE_PIXELS) {
   return getDocument({
     data,
     enableXfa: false,
@@ -131,7 +138,7 @@ function loadPdf(data: ArrayBuffer) {
     standardFontDataUrl: null,
     wasmUrl: null,
     iccUrl: null,
-    maxImageSize: 134_217_728,
+    maxImageSize,
   });
 }
 
@@ -160,9 +167,9 @@ function renderPage(pdf: PDFPageProxy, viewport: PageViewport, canvas: HTMLCanva
 
 type ThumbJob = Extract<PdfToFrame, { type: "recense:pdf-thumb" }>;
 
-async function drawThumbnail({ data, width, request }: ThumbJob, signal: AbortSignal) {
+async function drawThumbnail({ data, width, request, imagePixels }: ThumbJob, signal: AbortSignal) {
   const canvas = document.createElement("canvas");
-  const loading = loadPdf(data);
+  const loading = loadPdf(data, imagePixels);
   const destroy = () => void loading.destroy();
   signal.addEventListener("abort", destroy, { once: true });
   try {

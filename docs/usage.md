@@ -276,6 +276,11 @@ A review can carry up to 50 PDFs of up to 25 MiB each. List a PDF in the manifes
 For writeup links, keep the PDF inside the repository or published root and use a path from that root.
 For Markdown and HTML links, keep it inside the linking document's folder and use a path from there.
 
+Embed a PDF with Markdown image syntax (`![Spec](spec.pdf)`) or an HTML `embed`, `object` or
+`iframe` to show a card with the first page, title and page count. Tap the card to open the viewer.
+If your device is short on memory, go to **Settings → PDF previews** and choose **Lighter**
+to skip large images or **Off** to skip drawing previews.
+
 The files and folders you name must include at least one text document or PDF.
 You can publish a folder of PDFs on its own. With only PDFs, recense opens the first PDF in
 review path order. Use `--title` to name the pub. Otherwise recense uses that PDF's title

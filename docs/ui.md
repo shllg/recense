@@ -59,7 +59,8 @@ differs from a principle, that rule describes today's code and stays until an is
      (`VISION.md`). Agent state is one word, a mark and a time. No motion that never ends.
    - Check: after five seconds, nothing on screen moves without the reader's action.
 9. **Configurable within guarantees.**
-   - Rule: the default theme is the product. Few settings: theme, text size, width, density and Changes level.
+   - Rule: the default theme is the product. Keep settings to theme, text size, width, density,
+     Changes level and PDF previews.
      Themes change semantic tokens only; contrast is checked when a theme loads; density changes
      chrome, never reading text or touch targets.
    - Check: every theme passes the readability pairs; tap targets stay 40 px or more at every
@@ -86,8 +87,8 @@ differs from a principle, that rule describes today's code and stays until an is
    or shifts the pane being read.
 7. **Nothing essential hides behind hover.** Keyboard focus reveals the action. On touch, tapping a paragraph
    or Markdown heading picks it. The bottom bar offers Cancel, Copy link and Comment for a pick or selection.
-8. **Choices stay in the browser**: pane mode, widths, text sizes, Changes level, diff layout, wrap, agent notes,
-   resolved threads, file order, topic details and inbox collapse in `localStorage` key
+8. **Choices stay in the browser**: pane mode, widths, text sizes, Changes level, PDF previews,
+   diff layout, wrap, agent notes, resolved threads, file order, topic details and inbox collapse in `localStorage` key
    `recense.layout.v1` (`lib/layout-store.ts`), with the Tabs move marked in
    `recense.layout.tabs-default`; the theme in `recense.theme`, an own theme's text in
    `recense.theme.custom`. **One URL, one view**: `?tab=` and the other parameters work on any

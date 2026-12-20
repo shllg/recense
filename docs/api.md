@@ -1738,9 +1738,12 @@ stops accepting messages on an unexpected load, a second ready or a second PDF l
 - The frame sends `{ type: "recense:pdf-ready" }` once listening.
 - The parent runs one preview job at a time, each in a fresh hidden frame. It gives up on
   the job after a 20-second timeout. Once the frame is ready, the parent transfers
-  `{ type: "recense:pdf-thumb", request, data, width }` with a nonnegative safe integer request,
-  an ArrayBuffer of at most 25 MiB and an integer width of 32 to 256 CSS pixels. The frame
-  draws page 1 at up to twice that resolution and transfers
+  `{ type: "recense:pdf-thumb", request, data, width, imagePixels }` with a nonnegative safe integer
+  request, an ArrayBuffer of at most 25 MiB and an integer width of 32 to 256 CSS pixels.
+  `imagePixels` is an integer from 16,777,216 through 134,217,728. The frame skips page images
+  above this pixel count. Full (the default) uses the viewer's limit of 134,217,728. Lighter
+  uses 16,777,216. With previews Off on this device, the parent skips the job and the PDF
+  fetch. The frame draws page 1 at up to twice the requested width and transfers
   `{ type: "recense:pdf-thumb-drawn", request, png, width, height, pages }` or sends
   `{ type: "recense:pdf-thumb-failed", request }`. The PNG is an ArrayBuffer of at most 1 MiB,
   each dimension is an integer from 1 through 1024 pixels and pages is an integer from 1
@@ -2060,7 +2063,9 @@ increases from 1 through 2147483647. The list holds 1 to 50 distinct `FilePath` 
 order. Only the current ready frame can ask. For each PDF resource of this revision in the list,
 the parent sends `{ type: "recense:pdf-embed", request, path, title, pages, state: "drawing" }`
 immediately, then the same fields with state `"drawn"` and an additional `png` field, or
-`"failed"` without it. Both directions use strict objects. The path ends in `.pdf` ignoring case.
+`"failed"` without it. `"failed"` also covers previews turned off on this device. Changing the
+device setting repeats this sequence for the current request.
+Both directions use strict objects. The path ends in `.pdf` ignoring case.
 The title is a nonempty `cleanDocTitle` result or null. Pages is an integer from 1 through 100000
 or null, with the renderer's count filling a missing count on success.
 

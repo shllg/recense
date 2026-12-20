@@ -15,6 +15,8 @@ export function pdfLinkUrl(raw: unknown): string | null {
 const theme = z.enum(["light", "dark"]);
 
 export { PDF_PAGE_LIMIT, PDF_THUMB_LIMITS };
+export const PDF_LIGHT_IMAGE_PIXELS = 16_777_216;
+export const PDF_FULL_IMAGE_PIXELS = 134_217_728;
 
 const page = z.int().min(1).max(PDF_PAGE_LIMIT);
 const pdfData = z.instanceof(ArrayBuffer).refine((buffer) => buffer.byteLength <= LIMITS.assetBytes);
@@ -54,6 +56,7 @@ export const PdfToFrame = z.discriminatedUnion("type", [
     request,
     data: pdfData,
     width: z.int().min(PDF_THUMB_LIMITS.minWidth).max(PDF_THUMB_LIMITS.maxWidth),
+    imagePixels: z.int().min(PDF_LIGHT_IMAGE_PIXELS).max(PDF_FULL_IMAGE_PIXELS),
   }),
   z.strictObject({ type: z.literal("recense:pdf-theme"), theme }),
   z.strictObject({

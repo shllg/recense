@@ -9,8 +9,10 @@ import {
   layoutStore,
   type ReadingWidth,
   setChangeLevel,
+  setPdfPreviews,
   tabsDefaultKey,
   useChangeLevel,
+  usePdfPreviewMode,
   useReadingLayout,
 } from "./layout-store.ts";
 
@@ -35,10 +37,30 @@ test("defaults include independent pane choices and D.4's 13px code size", () =>
     details: { phone: false, tablet: true, desktop: true },
     inboxCollapsed: false,
     proseSize: 16,
+    pdfPreviews: "full",
     codePx: 13,
   });
   expect(JSON.parse(localStorage.getItem(layoutKey) ?? "{}")).toMatchObject({ codePx: 13, codeSize: 12 });
   expect(createLayoutStore().getSnapshot().codePx).toBe(13);
+});
+
+function PdfPreviewMode() {
+  return <output>{usePdfPreviewMode()}</output>;
+}
+
+test("PDF previews fall back to Full, persist on this device and follow other tabs", () => {
+  localStorage.setItem(layoutKey, JSON.stringify({ pdfPreviews: "invalid", wrap: true }));
+  render(<PdfPreviewMode />);
+  const mode = screen.getByRole("status");
+  expect(mode.textContent).toBe("full");
+  act(() => setPdfPreviews("light"));
+  expect(mode.textContent).toBe("light");
+  expect(createLayoutStore().getSnapshot()).toMatchObject({ pdfPreviews: "light", wrap: true });
+  act(() => {
+    localStorage.setItem(layoutKey, JSON.stringify({ pdfPreviews: "off" }));
+    window.dispatchEvent(new StorageEvent("storage", { key: layoutKey, storageArea: localStorage }));
+  });
+  expect(mode.textContent).toBe("off");
 });
 
 test("the change level persists independently of the other layout choices", () => {

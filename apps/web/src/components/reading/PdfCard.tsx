@@ -49,6 +49,7 @@ export function PdfCard({ host, path, details }: PdfCardHost) {
   const [preview, setPreview] = useState<Thumbnail | null>();
   useEffect(() => {
     if (!previews || !resource) return;
+    setPreview(undefined);
     let active = true;
     void previews.draw(path).then((result) => {
       if (active) setPreview(result);

@@ -30,6 +30,7 @@ export const layoutSchema = z.object({
     .catch({ phone: false, tablet: true, desktop: true }),
   inboxCollapsed: z.boolean().catch(false),
   proseSize: ProseSize.catch(16),
+  pdfPreviews: z.enum(["full", "light", "off"]).catch("full"),
   // Code in diffs inherits --type-code, currently 13px.
   codePx: CodePx.catch(13),
 });
@@ -206,6 +207,14 @@ export function useChangeLevel() {
   return useSyncExternalStore(layoutStore.subscribeReading, layoutStore.getChangeLevel, () => defaultLayout.changes);
 }
 
+export function usePdfPreviewMode() {
+  return useSyncExternalStore(
+    layoutStore.subscribe,
+    () => layoutStore.getSnapshot().pdfPreviews,
+    () => defaultLayout.pdfPreviews,
+  );
+}
+
 export function useReadingLayout() {
   return useSyncExternalStore(layoutStore.subscribeReading, layoutStore.getReadingLayout, () => defaultReadingLayout);
 }
@@ -232,4 +241,9 @@ function holdReadingPosition(update: () => void, preferText: boolean, local: boo
 export function setChangeLevel(changes: ChangeLevel) {
   if (changes === layoutStore.getSnapshot().changes) return;
   layoutStore.update({ changes });
+}
+
+export function setPdfPreviews(pdfPreviews: LayoutPreferences["pdfPreviews"]) {
+  if (pdfPreviews === layoutStore.getSnapshot().pdfPreviews) return;
+  layoutStore.update({ pdfPreviews });
 }
