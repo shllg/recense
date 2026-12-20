@@ -5,6 +5,7 @@ import {
   Capabilities,
   DIFF_IMAGES_FEATURE,
   FLAGGED_TEXT_SIDE_FEATURE,
+  MEDIA_PINS_FEATURE,
   NEWS_TARGETS_FEATURE,
   type PublishFile,
   PublishManifest,
@@ -64,6 +65,42 @@ test("older servers refuse a PDF alone and warn when files or a writeup can stil
   expect(result.request).toEqual({ ...request, files: [] });
   expect(result.blobs.has(hash)).toBe(false);
   expect(warnings).toEqual(["1 PDF left out: the recense server needs an update\n"]);
+});
+
+test("publish omits pins with one warning for an older server and keeps the images", () => {
+  const hash = "b".repeat(64);
+  const files = ["one.png", "two.png"].map((path) => ({
+    path,
+    role: "asset" as const,
+    newBlob: hash,
+    oldPath: null,
+    oldBlob: null,
+    flag: null,
+  }));
+  const mediaPins = files.map(({ path }) => ({ path, pins: [{ x: 1, y: 1, note: "Save" }] }));
+  const request: PublishRequest = {
+    reviewKey: "a".repeat(64),
+    repo: null,
+    branch: null,
+    title: "Synthetic",
+    base: null,
+    head: null,
+    topics: [],
+    writeup: { overview: "![One](one.png) ![Two](two.png)", tldr: "", decisions: null, topics: {} },
+    files,
+    mediaPins,
+  };
+  const blobs = new Map([[hash, { size: 0, read: async () => Buffer.alloc(0) }]]);
+  const warnings: string[] = [];
+  const publish = (features: string[]) =>
+    publishForDestination(request, blobs, features, (line) => warnings.push(line));
+  const older = publish([]);
+  expect(older.request).not.toHaveProperty("mediaPins");
+  expect(older.request.files).toEqual(files);
+  expect(older.blobs).toBe(blobs);
+  expect(warnings.splice(0)).toEqual(["pins left out: the recense server needs an update\n"]);
+  expect(publish([MEDIA_PINS_FEATURE]).request.mediaPins).toEqual(mediaPins);
+  expect(warnings).toEqual([]);
 });
 
 test("legacy destinations receive text, docs and assets even when images share their hashes", () => {
@@ -244,6 +281,7 @@ test("direct publish renders revision news targets and the server advertises sup
   const reviewer = await f.reviewer();
   const capabilities = Capabilities.parse(await (await reviewer.request("/capabilities")).json());
   expect(capabilities.features).toContain(NEWS_TARGETS_FEATURE);
+  expect(capabilities.features).toContain(MEDIA_PINS_FEATURE);
   const view = RevisionView.parse(
     await (await reviewer.request(`/reviews/${result.reviewId}/revisions/${result.revision}`)).json(),
   );

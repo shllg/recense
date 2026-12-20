@@ -4,6 +4,7 @@ import {
   type GlossaryTerm,
   LIMITS,
   type MediaPin,
+  MediaPinSizes,
   type MediaPinsEntry,
   type NewsJump,
   type Placement,
@@ -113,6 +114,7 @@ export type Work =
       meta?: PublishMeta;
       media: [string, string][];
       mediaPins?: ReadonlyMap<string, readonly MediaPin[]>;
+      removedPinSizes?: ReadonlyMap<string, ImageSize>;
       /** Each distinct media blob's SHA-256 and its first bytes, for reading image sizes in the worker. */
       mediaHeads?: [string, ArrayBuffer][];
       docs?: DocLinks;
@@ -182,7 +184,13 @@ export type WorkResult =
   | ({ kind: "doc-metadata" } & DocMetadata)
   | { kind: "note-quotes"; count: number; matches: Map<string, QuoteMatch> }
   | { kind: "line-count"; count: number }
-  | { kind: "writeup-source"; source: WriteupInput; meta?: PublishMeta; mediaPins?: MediaPinsEntry[] }
+  | {
+      kind: "writeup-source";
+      source: WriteupInput;
+      meta?: PublishMeta;
+      mediaPins?: MediaPinsEntry[];
+      mediaPinSizes?: MediaPinSizes;
+    }
   | ({ kind: "placement-doc" } & EncodedPlacementDoc)
   | ({
       kind: "writeup";
@@ -192,6 +200,7 @@ export type WorkResult =
       newsJumps?: NewsJump[];
       unmatchedQuotes?: UnmatchedQuote[];
       droppedPins?: DroppedPin[];
+      mediaPinSizes?: MediaPinSizes;
     } & RenderedBytes)
   | ({ kind: "doc"; quoteMatches?: (string | null)[] } & RenderedBytes)
   | { kind: "news-patch"; bytes: ArrayBuffer }
@@ -364,11 +373,16 @@ export const executeWork: Executor = async (work) => {
     const mediaPins = PublishRequest.shape.mediaPins.safeParse(
       json && typeof json === "object" && "mediaPins" in json ? json.mediaPins : undefined,
     );
+    const mediaPinSizes =
+      json && typeof json === "object" && "mediaPinSizes" in json
+        ? MediaPinSizes.safeParse(json.mediaPinSizes).data
+        : undefined;
     return {
       kind: "writeup-source",
       source: WriteupInput.parse(json),
       ...(Object.keys(meta).length ? { meta } : {}),
       ...(mediaPins.data?.length ? { mediaPins: mediaPins.data } : {}),
+      ...(mediaPinSizes?.length ? { mediaPinSizes } : {}),
     };
   }
   if (work.kind === "news-patch") {
@@ -395,6 +409,12 @@ export const executeWork: Executor = async (work) => {
   if (work.kind === "writeup") {
     const effects: RenderEffects = {};
     const mediaSizes = readImageSizes(work.mediaHeads);
+    const mediaPinSizes: MediaPinSizes = [];
+    for (const [path, sha] of work.media) {
+      if (!work.mediaPins?.has(path)) continue;
+      const size = mediaSizes.get(sha) ?? work.removedPinSizes?.get(path);
+      if (size) mediaPinSizes.push({ path, ...size });
+    }
     const rendered = work.ask
       ? { ...work.meta, sections: [] }
       : await renderWriteup(work.source, work.topics, {
@@ -403,6 +423,7 @@ export const executeWork: Executor = async (work) => {
           media: new Map(work.media),
           mediaSizes,
           mediaPins: work.mediaPins,
+          removedPinSizes: work.removedPinSizes,
           docs: work.docs,
           effects,
         });
@@ -416,6 +437,7 @@ export const executeWork: Executor = async (work) => {
       newsIndexes: (effects.newsIndexes ?? []).slice(0, LIMITS.newInRevisionItems),
       newsJumps: (effects.newsJumps ?? []).slice(0, LIMITS.newInRevisionItems),
       droppedPins: (effects.droppedPins ?? []).slice(0, LIMITS.mediaPerRevision * LIMITS.pinsPerImage),
+      ...(mediaPinSizes.length ? { mediaPinSizes } : {}),
       unmatchedQuotes: (effects.unmatchedQuotes ?? []).slice(0, LIMITS.newInRevisionItems),
     };
   }

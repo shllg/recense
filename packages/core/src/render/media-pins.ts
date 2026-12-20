@@ -1,8 +1,10 @@
 import type { DroppedPin, MediaPin } from "@recense/contract";
 import { type HtmlElement, renderData } from "./blocks.ts";
+import type { MediaSize } from "./sanitize.ts";
 
 export type PinOptions = {
   mediaPins?: ReadonlyMap<string, readonly MediaPin[]>;
+  removedPinSizes?: ReadonlyMap<string, MediaSize>;
   onDropPin?: (notice: DroppedPin) => void;
 };
 
@@ -34,7 +36,7 @@ function pinImage(parent: HtmlElement, wrapper: HtmlElement, media: ReadonlyMap<
   const layer = span("recense-media-pins");
   layer.properties.ariaHidden = "true";
   const notes = span("recense-media-pin-notes");
-  const kept: MediaPin[] = [];
+  const kept: [number, MediaPin][] = [];
   for (const [index, pin] of pins.entries()) {
     const number = index + 1;
     const w = pin.width ?? 0;
@@ -43,7 +45,7 @@ function pinImage(parent: HtmlElement, wrapper: HtmlElement, media: ReadonlyMap<
       options.onDropPin?.({ path, pin: number, reason: "outside" });
       continue;
     }
-    kept.push(pin);
+    kept.push([number, pin]);
     const marker = span("recense-media-pin");
     marker.properties.dataRecensePin = [
       percent(pin.x, width),
@@ -59,6 +61,7 @@ function pinImage(parent: HtmlElement, wrapper: HtmlElement, media: ReadonlyMap<
       span("recense-media-pin-text", [{ type: "text", value: pin.note }]),
     ]);
     note.properties.dataRecensePinNumber = number;
+    if (notes.children.length) notes.children.push({ type: "text", value: " " });
     notes.children.push(note);
   }
   if (!kept.length) return;
@@ -66,7 +69,7 @@ function pinImage(parent: HtmlElement, wrapper: HtmlElement, media: ReadonlyMap<
   wrapper.children.splice(1, 0, layer);
   renderData(wrapper).recenseMedia = JSON.stringify([alt ?? "", path, media.get(path), kept]);
   renderData(notes).recensePinNotes = true;
-  parent.children.push(notes);
+  parent.children.push({ type: "text", value: " " }, notes);
 }
 
 /** Pair detection already established the order of the direct media children. */

@@ -85,12 +85,15 @@ export async function renderWriteup(
     /** Displayed pixel size per media SHA-256, read by the server from the stored bytes. */
     mediaSizes?: ReadonlyMap<string, MediaSize>;
     mediaPins?: ReadonlyMap<string, readonly MediaPin[]>;
+    /** Sizes saved at publish for removed pinned images, keyed by path. */
+    removedPinSizes?: ReadonlyMap<string, MediaSize>;
   } = {},
 ): Promise<RenderedWriteup> {
   const sections: RenderedWriteup["sections"] = [];
   const dropped = new Set(meta.effects?.droppedPins?.map(({ path, pin }) => `${path}:${pin}`));
   const pins: PinOptions = {
     mediaPins: meta.mediaPins,
+    removedPinSizes: meta.removedPinSizes,
     onDropPin(notice) {
       if (!meta.effects) return;
       const key = `${notice.path}:${notice.pin}`;

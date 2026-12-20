@@ -773,40 +773,49 @@ test.each(["failure", "timeout"])(
   },
 );
 
-test("media heads come from readHead once per distinct hash and never from read", async () => {
-  const sha = "c".repeat(64);
-  // Synthetic 3x2 PNG header.
-  const header = Buffer.from("89504e470d0a1a0a0000000d4948445200000003000000020806000000", "hex");
-  const read = vi.fn(async (hash: string): Promise<ArrayBuffer> => {
-    if (hash === sha) throw new Error("media blob must not be read whole");
-    return new ArrayBuffer(0);
-  });
-  const readHead = vi.fn(async () => Uint8Array.from(header).buffer);
-  const request: PublishRequest = {
-    ...input([]),
-    writeup: { overview: "![A](media/a.png) ![B](media/b.png)", tldr: "", decisions: null, topics: {} },
-    files: ["media/a.png", "media/b.png"].map((path) => ({
-      path,
-      role: "asset" as const,
-      oldPath: null,
-      oldBlob: null,
-      newBlob: sha,
-      flag: null,
-    })),
-  };
-  const stored = new Map<string, Buffer>();
-  const result = await renderRevision(request, executeWork, read, readHead, async (bytes) => {
-    const key = String(stored.size);
-    stored.set(key, bytes);
-    return key;
-  });
-  expect(readHead).toHaveBeenCalledTimes(1);
-  expect(readHead).toHaveBeenCalledWith(sha);
-  expect(read.mock.calls.some(([hash]) => hash === sha)).toBe(false);
-  const html = stored.get(result.renderedBlob)?.toString() ?? "";
-  expect(html).toContain('width=\\"3\\"');
-  expect(html).toContain('height=\\"2\\"');
-});
+test.each([false, true])(
+  "media heads are read once per hash and only pinned paths store sizes (pins: %s)",
+  async (pinned) => {
+    const sha = "c".repeat(64);
+    // Synthetic 3x2 PNG header.
+    const header = Buffer.from("89504e470d0a1a0a0000000d4948445200000003000000020806000000", "hex");
+    const read = vi.fn(async (hash: string): Promise<ArrayBuffer> => {
+      if (hash === sha) throw new Error("media blob must not be read whole");
+      return new ArrayBuffer(0);
+    });
+    const readHead = vi.fn(async () => Uint8Array.from(header).buffer);
+    const mediaPins = [{ path: "media/a.png", pins: [{ x: 1, y: 1, note: "Save" }] }];
+    const request: PublishRequest = {
+      ...input([]),
+      writeup: { overview: "![A](media/a.png) ![B](media/b.png)", tldr: "", decisions: null, topics: {} },
+      ...(pinned ? { mediaPins } : {}),
+      files: ["media/a.png", "media/b.png"].map((path) => ({
+        path,
+        role: "asset" as const,
+        oldPath: null,
+        oldBlob: null,
+        newBlob: sha,
+        flag: null,
+      })),
+    };
+    const stored = new Map<string, Buffer>();
+    const result = await renderRevision(request, executeWork, read, readHead, async (bytes) => {
+      const key = String(stored.size);
+      stored.set(key, bytes);
+      return key;
+    });
+    expect(readHead).toHaveBeenCalledTimes(1);
+    expect(readHead).toHaveBeenCalledWith(sha);
+    expect(read.mock.calls.some(([hash]) => hash === sha)).toBe(false);
+    const source = pinned
+      ? { ...request.writeup, mediaPins, mediaPinSizes: [{ path: "media/a.png", width: 3, height: 2 }] }
+      : request.writeup;
+    expect(stored.get(result.sourceBlob)).toEqual(Buffer.from(JSON.stringify(source)));
+    const html = stored.get(result.renderedBlob)?.toString() ?? "";
+    expect(html).toContain('width=\\"3\\"');
+    expect(html).toContain('height=\\"2\\"');
+  },
+);
 
 test("shared Markdown sources keep their own image maps and share bounded heads with the writeup", async () => {
   const request = input(["one/a.md", "one/b.md", "two/a.md", "plain.md"]);

@@ -253,6 +253,7 @@ export async function renderMarkdownWithBudget(
     media,
     mediaSizes,
     mediaPins: options?.mediaPins,
+    removedPinSizes: options?.removedPinSizes,
     onDropPin: options?.onDropPin,
     terms,
     exampleRows: options?.exampleRows,

@@ -387,7 +387,7 @@ function wrapMedia(
     const marked = renderData(child).recenseMediaPath;
     if (child.tagName === "img" && typeof marked === "string") {
       const sha = media.get(marked) ?? "";
-      node.children[index] = mediaSpan(child, marked, sha, sizes?.get(sha));
+      node.children[index] = mediaSpan(child, marked, sha, sizes?.get(sha) ?? pins.removedPinSizes?.get(marked));
     } else wrapMedia(child, media, sizes, pins);
   }
   node.children = node.children.flatMap((child) =>

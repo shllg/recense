@@ -422,9 +422,10 @@ test("publish keeps dropped pin notices and ignores a malformed list", () => {
     unrendered: [],
   };
   const first = { path: "shot.png", pin: 1, reason: "outside" };
-  const droppedPins = [first, { path: "tiny.png", pin: 9, reason: "unsized" }];
+  const droppedPins = [first, { ...first, pin: 2 }, { path: "tiny.png", pin: 1, reason: "unsized" }];
   expect(PublishResponse.parse({ ...response, droppedPins }).droppedPins).toEqual(droppedPins);
   for (const invalid of [
+    [...droppedPins, { ...first, reason: "unsized" }],
     [{ ...first, reason: "unknown" }],
     [{ ...first, pin: 0 }],
     [{ ...first, pin: 10 }],

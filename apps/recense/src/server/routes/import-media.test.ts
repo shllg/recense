@@ -9,9 +9,11 @@ import { avifNamedMp4, matroska, mp4, webm } from "../../test/recording.ts";
 import * as prepare from "../import/prepare.ts";
 import { bundle, importFixture, required } from "./import-test-support.ts";
 
-test("publish stores pins only in the source and hub import recreates the markers", async () => {
+test.each([false, true])("hub import preserves pin notes and their threads (removed: %s)", async (removed) => {
   const f = await importFixture();
   onTestFinished(() => f.cleanup());
+  const clock = vi.spyOn(Date, "now").mockImplementation(f.deps.now);
+  onTestFinished(() => clock.mockRestore());
   const path = "shot.png";
   const png = Buffer.from("89504e470d0a1a0a0000000d4948445200000040000000200806000000", "hex");
   const newBlob = await f.deps.blobs.put(f.ownerId, png, "image/png");
@@ -60,23 +62,92 @@ test("publish stores pins only in the source and hub import recreates the marker
     if (!bytes) throw new Error("Missing writeup blob");
     return JSON.parse(new TextDecoder().decode(bytes));
   };
-  expect(await read(stored.source)).toEqual({ ...writeup, mediaPins });
-  expect(await read(stored.rendered)).not.toHaveProperty("mediaPins");
+  const source = await read(stored.source);
+  const rendered = await read(stored.rendered);
+  expect(rendered).not.toHaveProperty("mediaPins");
+  expect(rendered).not.toHaveProperty("mediaPinSizes");
   const view = async (id: string) =>
     RevisionView.parse(await (await f.request(`/reviews/${id}/revisions/1`, "GET")).json());
-  const original = (await view(published.reviewId)).writeup.sections[0]?.blocks[0];
-  expect(original?.html).toContain('data-recense-pin="50 25 0 0" data-recense-pin-number="2"');
+  const original = required((await view(published.reviewId)).writeup.sections[0]?.blocks[0]);
+  expect(original.html).toContain('data-recense-pin="50 25 0 0" data-recense-pin-number="2"');
+  if (removed) {
+    f.advance(8 * 86_400_000);
+    const response = await f.request("/storage/media-removal", "POST", { kind: "media", olderThanDays: 7 });
+    expect(await response.json()).toMatchObject({ files: 1, writeups: 1 });
+    expect(await f.deps.blobs.has(f.ownerId, newBlob)).toBe(false);
+  }
   const input = ImportBundle.parse(await bundle(f));
-  required(input.writeups[0]).sourceBlob = stored.source;
+  // Live bytes take precedence over any dimensions supplied in an imported source.
+  required(input.writeups[0]).sourceBlob = removed
+    ? stored.source
+    : await f.deps.blobs.put(
+        f.ownerId,
+        Buffer.from(JSON.stringify({ ...source, mediaPinSizes: [{ path, width: 1, height: 1 }] })),
+        "application/json",
+      );
+  const start = original.text.indexOf("Title");
+  required(input.threads[0]).target = {
+    kind: "writeup-span",
+    blockId: original.id,
+    quote: "Title",
+    prefix: original.text.slice(0, start),
+    suffix: "",
+  };
   // A malformed optional extension in another source must not prevent import.
   required(input.writeups[1]).sourceBlob = await f.deps.blobs.put(
     f.ownerId,
     Buffer.from(JSON.stringify({ ...writeup, overview: "Later", mediaPins: [{ path, pins: [] }] })),
     "application/json",
   );
-  input.files.push({ ...required(input.files[0]), id: randomUUID(), ord: 1, path, role: "asset", newBlob });
+  input.files.push({
+    ...required(input.files[0]),
+    id: randomUUID(),
+    ord: 1,
+    path,
+    role: "asset",
+    ...(removed ? { newBlob: null, removedBlob: newBlob, removedAt: f.deps.now() } : { newBlob }),
+  });
   expect((await f.importRequest("/import", input)).status).toBe(201);
-  expect((await view(input.review.id)).writeup.sections[0]?.blocks[0]).toEqual(original);
+  const imported = await view(input.review.id);
+  const block = imported.writeup.sections[0]?.blocks[0];
+  expect(block).toEqual(removed ? (await view(published.reviewId)).writeup.sections[0]?.blocks[0] : original);
+  expect(block).toMatchObject({ id: original.id, text: original.text });
+  expect(imported.threads[0]?.placement).toEqual({
+    status: "placed",
+    location: { kind: "writeup-span", blockId: original.id, start, end: start + 5 },
+  });
+  expect(source).toEqual({ ...writeup, mediaPins, mediaPinSizes: [{ path, width: 64, height: 32 }] });
+});
+
+test("import ignores invalid sizes and never sizes live images from the source, even with unreadable bytes", async () => {
+  const f = await importFixture();
+  onTestFinished(() => f.cleanup());
+  const input = ImportBundle.parse(await bundle(f));
+  const path = "shot.png";
+  const newBlob = await f.deps.blobs.put(f.ownerId, Buffer.from("unreadable"), "image/png");
+  const mediaPins = [{ path, pins: [{ x: 1, y: 1, note: "Title" }] }];
+  for (const [index, row] of input.writeups.entries()) {
+    const mediaPinSizes = [{ path, width: 64, height: 32 }];
+    if (index) mediaPinSizes.push({ path: "bad.png", width: 65536, height: 32 });
+    const source = { overview: "![Shot](shot.png)", tldr: "", decisions: null, topics: {}, mediaPins, mediaPinSizes };
+    row.sourceBlob = await f.deps.blobs.put(f.ownerId, Buffer.from(JSON.stringify(source)), "application/json");
+    input.files.push({
+      ...required(input.files[0]),
+      id: randomUUID(),
+      revisionId: row.revisionId,
+      ord: 1,
+      path,
+      role: "asset",
+      ...(index ? { newBlob: null, removedBlob: newBlob, removedAt: f.deps.now() } : { newBlob }),
+    });
+  }
+  expect((await f.importRequest("/import", input)).status).toBe(201);
+  for (const { seq } of input.revisions) {
+    const revision = await f.request(`/reviews/${input.review.id}/revisions/${seq}`, "GET");
+    const block = RevisionView.parse(await revision.json()).writeup.sections[0]?.blocks[0];
+    expect(block?.text).toBe("Shot");
+    expect(block?.html).not.toContain("recense-media-sized");
+  }
 });
 
 test("a prepared attach import commits its recording after media removal marks the only other reference", async () => {

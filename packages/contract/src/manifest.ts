@@ -5,6 +5,7 @@ import { normalizeGlossaryForm, validGlossaryForm } from "./glossary-form.ts";
 import { LIMITS } from "./limits.ts";
 import { ManifestIssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { MediaPins } from "./media-pins.ts";
+import { isPlainWriteupLine } from "./plain-text.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 import { PublishTags } from "./tags.ts";
 import { WriteupSectionKey } from "./writeup-sections.ts";
@@ -88,10 +89,7 @@ export const WriteupArea = z
   .max(LIMITS.areaChars)
   .refine((text) => /\S/.test(text), "area must not be blank")
   .refine((text) => text.isWellFormed(), "area must be well-formed UTF-16")
-  .refine(
-    (text) => !/[\p{Cc}\p{Cf}\u2028\u2029\u115f\u1160\u3164\uffa0\u2800]/u.test(text),
-    "area must be plain visible text",
-  );
+  .refine(isPlainWriteupLine, "area must be plain visible text");
 export type WriteupArea = z.infer<typeof WriteupArea>;
 
 export const NEWS_TARGETS_FEATURE = "news-targets";

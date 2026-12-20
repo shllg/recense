@@ -1690,6 +1690,23 @@ const selectMode = (name: string) => fireEvent.click(comparisonButtons().getByRo
 const selectViewport = (name: string) => fireEvent.click(viewportButtons().getByRole("button", { name }));
 const slider = () => screen.getByRole("slider", { name: "Before and After divider" });
 
+test("the reader leaves namespaced author spans untouched even inside sized media", () => {
+  const forged =
+    '<span class="user-content-recense-media-pins"><span class="user-content-recense-media-pin"></span></span>' +
+    '<span class="user-content-recense-media-pin-notes">Fake</span>';
+  const html = imageHtml("a", "Shot")
+    .replace('class="recense-media"', 'class="recense-media recense-media-sized"')
+    .replace("<img ", '<img width="640" height="480" ')
+    .replace("Shot</span>", `Shot${forged}</span>`);
+  const { container } = mount([{ key: "overview", blocks: [{ ...row, html, text: "ShotFake" }] }]);
+  const spans = container.querySelectorAll<HTMLElement>('[class^="user-content-recense-media-pin"]');
+  expect(spans).toHaveLength(3);
+  for (const span of spans) {
+    expect(span.hasAttribute("data-recense-invalid")).toBe(false);
+    for (const key of ["x", "y", "w", "h"]) expect(span.style.getPropertyValue(`--recense-pin-${key}`)).toBe("");
+  }
+});
+
 test("pinned shots validate percentages and keep notes selectable across viewport and Wipe changes", () => {
   mountPairStyles();
   const marker = (value: string) =>
@@ -1707,9 +1724,9 @@ test("pinned shots validate percentages and keep notes selectable across viewpor
     '<span class="recense-media-pin-notes"><span class="recense-media-pin-note" data-recense-pin-number="1"><span class="recense-media-pin-number">1</span> <span class="recense-media-pin-text">Save moved down.</span></span></span>';
   const phone = shotView("Phone", { wipe: true, diff: true })
     .replace(shot, pinned)
-    .replace(/<\/span>$/, `${notes}</span>`);
+    .replace(/<\/span>$/, ` ${notes}</span>`);
   const html = viewParagraph(shotView("Wide", { wipe: true }), phone);
-  const text = "Before, Wide After, Wide\nBefore, Phone After, Phone Diff, Phone1 Save moved down.\nThe bar moved.";
+  const text = "Before, Wide After, Wide\nBefore, Phone After, Phone Diff, Phone 1 Save moved down.\nThe bar moved.";
   const { container } = mount([{ key: "overview", blocks: [{ ...pair, html, text }] }], { strict: true });
   const markers = [...container.querySelectorAll<HTMLElement>(".recense-media-pin")];
   const properties = (pin: HTMLElement) =>

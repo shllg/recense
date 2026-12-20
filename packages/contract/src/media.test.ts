@@ -197,6 +197,15 @@ describe("writeup image pins", () => {
     expect(parse([point], "demo.mp4").error?.issues[0]?.message).toBe("pins apply only to images");
   });
 
+  test.each(["\u202e", "\u200b", "\u3164", "\ud800", "\ufeff"])(
+    "rejects invisible or malformed note text %j",
+    (char) => {
+      const mediaPins = [{ ...entry, pins: [{ ...point, note: `${char}Title` }] }];
+      expect(PublishManifest.safeParse({ ...manifest, media: mediaPins }).success).toBe(false);
+      expect(PublishRequest.safeParse({ ...request, files: [image], mediaPins }).success).toBe(false);
+    },
+  );
+
   test("requires unique paths of parentless image assets", () => {
     const parse = (files: unknown[], mediaPins: unknown[] = [entry]) =>
       PublishRequest.safeParse({ ...request, files, mediaPins });

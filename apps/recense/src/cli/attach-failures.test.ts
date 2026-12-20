@@ -8,6 +8,7 @@ import {
   type ImportBundle,
   importRowCount,
   LIMITS,
+  MEDIA_PINS_FEATURE,
   NEWS_TARGETS_FEATURE,
   PDF_PAGE_FEATURE,
   RESOURCES_FEATURE,
@@ -158,6 +159,43 @@ test("attach holds a PDF page comment before uploading until the hub supports it
   expect(f.calls.some(({ url, init }) => url.includes("/blobs/") && init.method === "PUT")).toBe(true);
   const imported = f.calls.find(({ url }) => url.endsWith("/import"));
   expect(JSON.parse(String(imported?.init.body)).threads).toMatchObject([{ target }]);
+});
+
+test("attach holds a review with pins in an earlier revision until the hub supports them", async () => {
+  const f = await fixture();
+  const original = await readFile(f.manifest);
+  const manifest = JSON.parse(original.toString());
+  manifest.writeup.overview = "![Shot](shot.png)";
+  manifest.media = [{ path: "shot.png", pins: [{ x: 0, y: 0, note: "Save" }] }];
+  await writeFile(
+    join(f.source, "shot.png"),
+    Buffer.from("89504e470d0a1a0a0000000d4948445200000040000000200806000000", "hex"),
+  );
+  await writeFile(f.manifest, JSON.stringify(manifest));
+  const { reviewId } = (await f.publish()).result;
+  await writeFile(f.manifest, original);
+  expect((await f.publish()).result).toMatchObject({ reviewId, revision: 2 });
+  const features = ["attach", NEWS_TARGETS_FEATURE];
+  f.handler.mockResolvedValueOnce(Response.json({ api: 1, version: "0.1.0", features }));
+  const older = await f.command();
+  expect(older.code, older.text).toBe(0);
+  expect(older.stderr).toContain("recense: 1 review with media pins left out. Update the hub and retry.\n");
+  const sentCopy = () => f.calls.some(({ url }) => url.includes("/blobs/") || url.endsWith("/import"));
+  expect(sentCopy()).toBe(false);
+  expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "pending" });
+
+  f.handler.mockResolvedValueOnce(
+    Response.json({ api: 1, version: "0.1.0", features: [...features, MEDIA_PINS_FEATURE] }),
+  );
+  const current = await f.command();
+  expect(current.code, current.text).toBe(0);
+  const imported = f.calls.find(({ url }) => url.endsWith("/import"));
+  expect(JSON.parse(String(imported?.init.body)).writeups).toHaveLength(2);
+  f.calls.length = 0;
+  const resend = await f.command();
+  expect(resend.stderr).toContain("recense: 1 review with media pins left out. Update the hub and retry.\n");
+  expect(sentCopy()).toBe(false);
+  await expect(takeDirect(f.stateDir, reviewId, 0)).rejects.toMatchObject({ code: "review_moved" });
 });
 
 test.each(["doc", "thread", "section"])(

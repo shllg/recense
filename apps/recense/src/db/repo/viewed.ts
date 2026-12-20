@@ -1,4 +1,4 @@
-import { OTHER_TOPIC, type TopicMeta, type ViewedRequest } from "@recense/contract";
+import { OTHER_TOPIC, PublishRequest, type TopicMeta, type ViewedRequest } from "@recense/contract";
 import { type TopicContent, type TopicMedia, topicDigest } from "@recense/core";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { ApiError } from "../../server/http/errors.ts";
@@ -13,7 +13,7 @@ type Topic = Omit<TopicMeta, "importance">;
 type TopicSources = Record<string, TopicContent>;
 
 /**
- * Reads only the topic Markdown the digest needs. A stored source that is not JSON or has no
+ * Reads only the topic Markdown and image pins the digest needs. A source that is not JSON or has no
  * readable topics gives no content for any topic, the same on the writer and the reader path.
  */
 export async function readTopicSources(
@@ -30,12 +30,16 @@ export async function readTopicSources(
   } catch {
     return {};
   }
-  const raw = (parsed as { topics?: unknown } | null)?.topics;
+  const source = parsed as { topics?: unknown; mediaPins?: unknown } | null;
+  const raw = source?.topics;
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const entries = PublishRequest.shape.mediaPins.safeParse(source?.mediaPins).data;
+  const mediaPins = entries?.length ? new Map(entries.map(({ path, pins }) => [path, pins])) : undefined;
   const sources: TopicSources = Object.create(null);
   for (const [slug, value] of Object.entries(raw)) {
     if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
     const entry: TopicSources[string] = {};
+    if (mediaPins) entry.mediaPins = mediaPins;
     for (const key of ["why", "example", "body"] as const) {
       const text = (value as Record<string, unknown>)[key];
       if (text === undefined) continue;

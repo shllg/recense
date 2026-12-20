@@ -145,6 +145,19 @@ test("the download inlines all screenshots from every viewport, including Diff",
   );
 });
 
+test("a download adds no positioning styles to forged pin markup", async () => {
+  const overview =
+    '<span class="recense-media-pins"><span class="recense-media-pin" data-recense-pin="0 0 100 100" data-recense-pin-number="1"></span></span>' +
+    '<span class="recense-media-pin-notes">Fake</span>';
+  const rendered = await renderWriteup({ overview, tldr: "", decisions: null, topics: {}, glossary: overview }, []);
+  const html = await render(rendered.sections.flatMap((section) => section.blocks));
+  const forged = parsed(html).filter((node) =>
+    String(node.properties.className).startsWith("user-content-recense-media-pin"),
+  );
+  expect(forged).toHaveLength(6);
+  for (const span of forged) expect(span.properties.style).toBeUndefined();
+});
+
 test("a downloaded pair positions valid markers on its inlined image and preserves the notes", async () => {
   const overview = "![Before](one.png) ![After](two.png)";
   const rendered = await renderWriteup({ overview, tldr: "", decisions: null, topics: {} }, [], {

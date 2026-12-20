@@ -519,8 +519,10 @@ width and height. The matching `span.recense-media-pin-notes` ends the single pa
 (after any effect) or its viewport span. Without a pair the notes end the paragraph in image order.
 Each `span.recense-media-pin-note` carries the same `data-recense-pin-number` and contains
 `span.recense-media-pin-number`, a space and `span.recense-media-pin-text` with literal, selectable
-text. Only an image with surviving pins adds them to its block identity after the alt, path and hash.
-Moving or editing a pin changes the id. Images without surviving pins keep their original identity.
+text. Spaces separate the notes from preceding text and from each other in block text.
+Only an image with surviving pins adds them and their displayed numbers to its block identity
+after the alt, path and hash. Moving, editing or renumbering a surviving pin changes the id.
+Images without surviving pins keep their original identity.
 
 The viewport and effect wrappers change neither text nor block ids. Author classes keep the `user-content-`
 prefix, so they never match the generated classes. A block's id covers each image or recording's
@@ -838,7 +840,8 @@ A topic mark covers its title, summary, attention, door, blast radius (scope and
 diff paths. These fields also apply to Other changes. For a declared topic, the mark additionally
 covers its original `why`, `example` and `body` Markdown (each `null` when absent) and, sorted by
 path, each declared writeup image (an asset without a parent doc) whose path occurs in that Markdown,
-as its path and the SHA-256 of its bytes. Other changes covers no writeup content. A change to any covered value or a stale file makes the topic stale.
+as its path, the SHA-256 of its bytes and, when present, its ordered list of pins.
+Other changes covers no writeup content. A change to any covered value or a stale file makes the topic stale.
 Otherwise the topic stays viewed when every member file is viewed, including topics with no
 files. Unmarking a file removes its topic mark. Marking files individually never marks the topic.
 Viewed marks are reviewer state and are excluded from export and import. A successful PUT
@@ -2511,7 +2514,7 @@ object construction (when Zod captures this setting), so validation never probes
 `Function` under the app CSP. The normal contract index also exports the function.
 
 `Capabilities = { api: 1, version: string, features: string[] }`. The current feature list is
-`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media"]`,
+`["attach", "html-docs", "mcp", "review-lifecycle", "review-bin", "review-groups", "review-pins", "review-pin-order", "agent-review-key", "diff-images", "flagged-text-side", "pdf-resources", "pdf-page-comments", "note-quotes", "news-targets", "link-read", "item-read", "agent-tags", "questions", "keep-retired", "historical-answer-choices", "removed-media", "media-pins"]`,
 plus `server-stop` when the server supports stopping through the API; clients accept additional feature strings.
 
 `PairingPurpose = "device" | "machine"`. `PairingRequest = { purpose? }` defaults to `"device"`.
@@ -2544,7 +2547,8 @@ pin once in first-seen order (at most `mediaPerRevision * pinsPerImage`, or 450)
 is its one-based position in the original list. A point or the bottom right corner of a box
 beyond the image bounds is `outside`. If the server cannot read the size, every pin on that
 image is `unsized`. Publish reports each omission on stderr. The server omits the field when
-nothing was dropped. Clients ignore a malformed list.
+nothing was dropped. Clients ignore the entire list if it is malformed or repeats a path and
+pin number, even with a different reason.
 
 `unmatchedQuotes` lists 1–12 entries `{ index, jump }` for items whose text rendered a block but
 whose writeup quote matched none in its scope. Doc and thread lines are omitted (see `missedTargets`).
@@ -2768,6 +2772,7 @@ upload them first using HEAD/PUT blobs. A missing reference gives `400 blob_miss
 Import copies PDF resource blobs and derives their title and page count again on the hub.
 Attach to a hub without `pdf-resources` skips each review with a PDF in any revision.
 Without `pdf-page-comments`, attach skips reviews with a `pdf-page` thread before uploading any blobs.
+Without `media-pins`, attach likewise skips reviews with pins in any revision.
 A later attach can copy the whole review after the hub updates.
 Media types are chosen on the hub. Rendered writeup and Markdown blobs are untrusted derived
 content: the hub regenerates them from source through the normal sanitizer and rendering budgets.
@@ -2790,7 +2795,13 @@ source, a worker failure or a timeout of that step is `400 invalid_request`. Gen
 hashes/sizes and one revision’s rendered buffers remain in memory, and owner blob references commit
 with the review. Failed imports may leave unreferenced immutable bytes, as publishing does.
 The worker reads optional `mediaPins` separately, ignoring a malformed list. Valid lists undergo
-the same path checks as publish. Import renders pins without returning drop notices.
+the same path checks as publish. The source also stores
+`mediaPinSizes?: { path: FilePath, width: number, height: number }[]` for pinned images whose size
+the server could read. The list has at most
+`mediaPerRevision` distinct paths and integer dimensions from 1 to 65535. It is omitted when empty
+and never accepted as a size override in `PublishRequest`. Import ignores a malformed list and uses
+a stored size only for a removed pinned image without a measured size. Import renders pins without
+returning drop notices.
 
 `ImportResult = { skipped, deleted? }`. A review the owner deleted on the hub is answered
 `{ skipped: true, deleted: true }` (200): the hub keeps a tombstone by review id, so a repeated
@@ -2835,7 +2846,8 @@ intentReview?, tags?, files, mediaPins? }`.
 `mediaPins?: { path: FilePath, pins: MediaPin[] }[]` carries the manifest's pinned entries in media
 order, up to `mediaPerRevision`. Each path is unique and names a parentless image asset in this
 revision. The writeup source stores non-empty lists for import. The field stays out of publish
-metadata and the revision view.
+metadata and the revision view. When the destination lacks `media-pins`, the CLI omits the field
+and warns once with `pins left out: the recense server needs an update`.
 For pubs the CLI takes `repo` from `--project`, a configured folder name or the repository
 holding the working directory, in that order. A publish with a non-null `repo` sets the review's project to `repo.name`;
 a null `repo` keeps its current project. The repository row is linked once when the review
@@ -3007,7 +3019,8 @@ Only images accept `pins`, a list of 1–9 entries numbered from 1 in list order
 `MediaPin = { x, y, width?, height?, note }` uses integer pixels from the top left of the
 published image. Coordinates range from 0 to 65535. Supply both dimensions (1–65535 each) for
 a box, or omit both for a point. The note is plain text, 1–200 characters after trimming.
-Line breaks, tabs and other C0, DEL or C1 controls are refused even at the ends. Extra fields
+Before trimming, the note follows the character rules of `WriteupArea`. It must be well-formed
+UTF-16 without line breaks, controls, format characters or blank fillers. Extra fields
 on a pin or request pin entry are refused. Dropped pins leave gaps in the numbering.
 
 Only a `diff` entry accepts `notes`; docs and assets reject the field, even an empty array.

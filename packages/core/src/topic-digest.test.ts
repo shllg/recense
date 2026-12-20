@@ -25,6 +25,24 @@ test.each([
   expect(await topicDigest(topic, before, [], [])).not.toBe(await topicDigest(topic, after, [], []));
 });
 
+test("pins only affect the digest of topics that name their image", async () => {
+  const why = "![Shot](a.png)";
+  const media = [
+    ["a.png", a],
+    ["b.png", b],
+  ] as const;
+  const original = await topicDigest(topic, { why }, media, []);
+  expect(original).toBe("e44e43f43fd9f6163109ef41dff10c9daa875ab84687161092ae96427d51d003");
+  const digest = (path: string, x: number) => {
+    const mediaPins = new Map([[path, [{ x, y: 1, note: "Save" }]]]);
+    return topicDigest(topic, { why, mediaPins }, media, []);
+  };
+  expect(await digest("b.png", 1)).toBe(original);
+  const pinned = await digest("a.png", 1);
+  expect(pinned).not.toBe(original);
+  expect(await digest("a.png", 2)).not.toBe(pinned);
+});
+
 test("a changed image behind a path the topic names changes the digest; other images do not", async () => {
   const content = { why: "![First](a.png)", body: "![Next](b.png)" };
   const digest = await topicDigest(topic, content, [["a.png", a]], []);

@@ -274,6 +274,7 @@ export async function prepareImport(
       const result = await renderRevision(input, execute, read, heads.read, put, signal, onRendered, {
         htmlParts: htmlPartBudget,
         removedMedia,
+        mediaPinSizes: source.mediaPinSizes,
       });
       const questionSet = await renderQuestionSet(input, execute, read, put, result, signal, onRendered);
       if (!rows) throw new ApiError("invalid_request");

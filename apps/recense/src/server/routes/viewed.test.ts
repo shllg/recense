@@ -543,6 +543,29 @@ test("new bytes behind a media path the topic names make it stale; a path it doe
   expect((await view(3)).viewedTopics).toEqual([{ slug: "first", viewed: "stale", viewedOn: 1 }]);
 });
 
+test("a pin edit makes a viewed topic stale only for an image in its Markdown", async () => {
+  const image = await f.deps.blobs.put(f.ownerId, Buffer.from("same bytes"), "image/png");
+  const revision = async (seq: number, title: string, unused: string) => {
+    const writeup = {
+      ...emptyWriteup,
+      topics: { first: { why: "![Shot](media/x.png)" } },
+      mediaPins: [
+        { path: "media/x.png", pins: [{ x: 1, y: 2, note: title }] },
+        { path: "media/unused.png", pins: [{ x: 1, y: 2, note: unused }] },
+      ],
+    };
+    const { revisionId } = await topicRevision(seq, { writeup });
+    await addMedia(revisionId, image);
+    await addMedia(revisionId, image, "media/unused.png");
+  };
+  await revision(1, "Save", "Close");
+  expect((await topicMark()).status).toBe(204);
+  await revision(2, "Save", "Cancel");
+  expect((await view(2)).viewedTopics).toEqual([{ slug: "first", viewed: "viewed", viewedOn: 1 }]);
+  await revision(3, "Apply", "Cancel");
+  expect((await view(3)).viewedTopics).toEqual([{ slug: "first", viewed: "stale", viewedOn: 1 }]);
+});
+
 test("the revision reads the writeup source only when comparing a declared topic mark", async () => {
   const { sourceBlob } = await topicRevision(1);
   const get = vi.spyOn(f.deps.blobs, "get");

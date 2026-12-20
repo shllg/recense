@@ -82,6 +82,10 @@ export const PublishResponse = z
     droppedPins: z
       .array(DroppedPin)
       .max(LIMITS.mediaPerRevision * LIMITS.pinsPerImage)
+      .refine(
+        (entries) => new Set(entries.map(({ path, pin }) => `${path}:${pin}`)).size === entries.length,
+        "each dropped pin at most once",
+      )
       .optional()
       .catch(undefined),
     missedTargets: newsNotices(MissedTarget),

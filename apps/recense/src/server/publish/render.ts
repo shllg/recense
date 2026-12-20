@@ -6,6 +6,7 @@ import {
   isPdfPath,
   isRenderedHtmlDoc,
   LIMITS,
+  type MediaPinSizes,
   type MissedTarget,
   mediaExtension,
   OTHER_TOPIC,
@@ -59,6 +60,7 @@ export async function renderRevision(
     refuseUnlistedMedia?: boolean;
     htmlParts?: HtmlPartBudget;
     removedMedia?: ReadonlyMap<string, string>;
+    mediaPinSizes?: MediaPinSizes;
   } = {},
 ) {
   const assets = new Map(input.files.filter((file) => file.role === "asset").map((file) => [file.path, file.newBlob]));
@@ -240,6 +242,12 @@ export async function renderRevision(
   writeupHeads.clear();
   const meta = filledPublishMeta(input);
   const mediaPins = input.mediaPins?.length ? input.mediaPins : undefined;
+  const pinsByPath = mediaPins && new Map(mediaPins.map(({ path, pins }) => [path, pins]));
+  // Keep the fallback path-specific. Even the same hash can occur on a live asset.
+  const removedPinSizes = new Map<string, ImageSize>();
+  for (const { path, width, height } of options.mediaPinSizes ?? []) {
+    if (options.removedMedia?.has(path) && pinsByPath?.has(path)) removedPinSizes.set(path, { width, height });
+  }
   let rendered: Extract<WorkResult, { kind: "writeup" }>;
   try {
     const result = await execute({
@@ -251,7 +259,8 @@ export async function renderRevision(
       meta,
       media,
       mediaHeads,
-      mediaPins: mediaPins && new Map(mediaPins.map(({ path, pins }) => [path, pins])),
+      mediaPins: pinsByPath,
+      removedPinSizes: removedPinSizes.size ? removedPinSizes : undefined,
       docs,
     });
     if (result.kind !== "writeup") throw new Error("wrong result");
@@ -281,7 +290,9 @@ export async function renderRevision(
   await yieldToLoop("publish-render");
   checkPublishSignal(signal);
   // The source blob keeps the publish-level fields beside the writeup so an export and import carry them.
-  const sourceBlob = await put(Buffer.from(JSON.stringify({ ...input.writeup, ...meta, mediaPins })));
+  const sourceBlob = await put(
+    Buffer.from(JSON.stringify({ ...input.writeup, ...meta, mediaPins, mediaPinSizes: rendered.mediaPinSizes })),
+  );
   const cache = new Map<string, string | null>();
   const folderCache = new Map<string, string>();
   const docBlobs = new Map<string, string>();

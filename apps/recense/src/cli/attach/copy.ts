@@ -19,7 +19,7 @@ import { VERSION } from "../../version.ts";
 import { apiRequest, CliApiError, CliConnectionError, CliError } from "../http.ts";
 import { pause } from "../pause.ts";
 import type { HttpTarget } from "../target.ts";
-import { checkBundleNewsTargets, scanNewsTargets, snapshot } from "./bundle.ts";
+import { checkBundleWriteups, scanWriteupFeatures, snapshot } from "./bundle.ts";
 import { withAttachSignals } from "./signals.ts";
 
 export function safeMessage(message: string): string {
@@ -89,6 +89,7 @@ async function copy(
     skipped = 0,
     reviewsWithPdfs = 0,
     reviewsWithPageComments = 0,
+    reviewsWithMediaPins = 0,
     reviewsWithQuestions = 0,
     failed = 0;
   for (const { id } of candidates) {
@@ -100,7 +101,7 @@ async function copy(
     let snapshotted = false;
     try {
       // Scan before taking the writer lock so only missed sources need a read during the copy transaction.
-      const scanned = await scanNewsTargets(
+      const scanned = await scanWriteupFeatures(
         db,
         {
           ownerId,
@@ -120,8 +121,8 @@ async function copy(
         signal,
       );
       const result = await db.transaction(
-        async (q) => {
-          const snap = await snapshot(
+        (q) =>
+          snapshot(
             q,
             ownerId,
             instance.id,
@@ -137,12 +138,8 @@ async function copy(
             hubHasHistoricalChoices,
             hubHasPdfPage,
             hubHasRemovedMedia,
-          );
-          // A refusal rolls back a new move marker and preserves one from an earlier copy.
-          if (snap.kind === "bundle")
-            await checkBundleNewsTargets(snap.bundle, features, (hash) => blobs.get(ownerId, hash, q), scanned);
-          return snap;
-        },
+            (bundle) => checkBundleWriteups(bundle, features, (hash) => blobs.get(ownerId, hash, q), scanned),
+          ),
         { offThread: true },
       );
       if (result.kind === "unsupportedQuestions") {
@@ -157,6 +154,11 @@ async function copy(
       }
       if (result.kind === "unsupportedPdfPage") {
         reviewsWithPageComments++;
+        skipped++;
+        continue;
+      }
+      if (result.kind === "unsupportedMediaPins") {
+        reviewsWithMediaPins++;
         skipped++;
         continue;
       }
@@ -311,6 +313,10 @@ async function copy(
   if (reviewsWithPageComments)
     io.stderr(
       `recense: ${reviewsWithPageComments} ${plural(reviewsWithPageComments, "review")} with PDF page comments left out. Update the hub and retry.\n`,
+    );
+  if (reviewsWithMediaPins)
+    io.stderr(
+      `recense: ${reviewsWithMediaPins} ${plural(reviewsWithMediaPins, "review")} with media pins left out. Update the hub and retry.\n`,
     );
   return { copied, skipped, failed };
 }
