@@ -4,7 +4,6 @@ import { toString as hastText } from "hast-util-to-string";
 import { sectionBlockId } from "./block-id.ts";
 import { blockHash } from "./hash.ts";
 import { normalizeText } from "./normalize.ts";
-import { pdfCardText } from "./pdf-card.ts";
 import { childrenPosition } from "./source-positions.ts";
 
 export type Block = {
@@ -306,8 +305,8 @@ export async function blocksFromTree(
     // Diagrams and charts have no HTML; their source is the text of the whole commentable block.
     let text = source ?? blockText(html);
     if (source === undefined && normalizeText(text) === "") {
-      // An image alone used to produce no block. Give just these new blocks a text
-      // fallback, leaving the text and identity of surrounding prose unchanged.
+      // Only a card without surrounding prose needs fallback text. Quote the full
+      // path so PDFs with the same filename in different folders stay distinct.
       let cards = false;
       visitElements(node, (element) => {
         const path = renderData(element).recensePdfPath;
@@ -323,7 +322,7 @@ export async function blocksFromTree(
                 type: "element",
                 tagName: "span",
                 properties: { className: ["recense-pdf-fallback"], dir: "auto" },
-                children: [{ type: "text", value: pdfCardText(path, null, null).heading }],
+                children: [{ type: "text", value: path }],
               },
             ],
           },

@@ -83,6 +83,9 @@ test("all three embeds reserve the Markdown box, preserve fallback text and shar
   expect(b.post).toHaveBeenLastCalledWith(job, "*");
   expect(sources).toHaveLength(3);
   const cards = sources.map(b.hostFor);
+  expect(cards[0]?.button.querySelector(".title")?.textContent).toBe("Garden guide.PDF");
+  expect(cards[0]?.button.querySelector(".name")?.textContent).toBe(path);
+  expect(cards[1]?.button.querySelector(".name")?.textContent).toBe("");
   for (const source of sources) {
     expect(source.style.display).toBe("none");
     expect(source.style.getPropertyPriority("display")).toBe("important");
@@ -99,7 +102,7 @@ test("all three embeds reserve the Markdown box, preserve fallback text and shar
   for (const { button } of cards.filter((_, i) => i !== 1)) {
     expect(button.querySelector(".title")?.textContent).toBe(reply.title);
     expect(button.querySelector(".title")?.getAttribute("dir")).toBe("auto");
-    expect(button.querySelector(".name")?.textContent).toBe("Garden guide.PDF");
+    expect(button.querySelector(".name")?.textContent).toBe(path);
     expect(button.textContent).toContain("PDF · 8 pages");
     expect(button.getAttribute("aria-label")).toBe(`Open PDF ${reply.title}, 8 pages`);
     expect(button.querySelector("img,svg")).toBeNull();

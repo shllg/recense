@@ -321,7 +321,7 @@
     font: var(--type-meta);
     color: var(--fg-reading-muted);
   }
-  /* The portal appends a distinct title after the server filename. Show it first. */
+  /* The portal appends a distinct heading after the server's path. Show it first. */
   .recense-pdf-title {
     order: -1;
     display: -webkit-box;

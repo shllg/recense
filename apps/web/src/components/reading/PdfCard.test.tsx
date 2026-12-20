@@ -64,51 +64,53 @@ function cards(...paths: string[]) {
   );
 }
 
-test.each([guide.title, null, "guide.pdf"])(
-  "a card-only paragraph pick marks the visible filename (title %s)",
-  async (title) => {
-    vi.stubGlobal("CSS", { highlights: new Map() });
-    vi.stubGlobal("Highlight", Set);
-    const path = "docs/plan.md";
-    const [block] = await renderDoc("![guide](guide.pdf)", path, undefined, new Map([[guide.path, new Map()]]));
-    if (!block) throw new Error("Missing card block");
-    const target = { kind: "doc-span" as const, path, ...blockAnchor(block) };
-    const thread: ThreadView = {
-      id: "11111111-1111-4111-8111-111111111111",
-      createdOn: 1,
-      state: "open",
-      target,
-      placement: placeSpan([block], target),
-      comments: [],
-    };
-    const { container } = render(
-      <PdfPreviews docs={[{ ...guide, title }]}>
-        <style>{prose}</style>
-        <BlockView block={block} />
-      </PdfPreviews>,
-    );
-    const link = screen.getByRole("link", { name: `Open PDF ${title ?? "guide.pdf"}, 8 pages` });
-    const filename = screen.getByText("guide.pdf");
-    expect(filename.classList.contains("recense-pdf-fallback")).toBe(true);
-    expect(filename.dir).toBe("auto");
-    expect(getComputedStyle(link).display).toBe("grid");
-    expect(isInaccessible(filename)).toBe(false);
-    const heading = screen.getByText(title ?? "guide.pdf");
-    expect(link.querySelector(".recense-pdf-title")).toBe(heading);
-    expect(getComputedStyle(heading).order).toBe("-1");
-    expect(link.querySelector(".recense-pdf-name")).toBe(title === guide.title ? filename : null);
-    expect(link.textContent).toContain("PDF · 8 pages");
-    const { entries, highlights } = readerThreadRanges(container, new Map([[block.id, [thread]]]), new Map());
-    const range = highlights[0]?.get(thread.id);
-    if (!range) throw new Error("Missing card highlight");
-    expect(range.toString()).toBe(block.text);
-    expect(range.startContainer).toBe(filename.firstChild);
-    expect(range.endContainer).toBe(filename.firstChild);
-    // happy-dom has no layout. Give the visible filename one line for the margin marker.
-    vi.spyOn(range, "getClientRects").mockReturnValue([new DOMRect(100, 30, 60, 16)] as unknown as DOMRectList);
-    expect(threadChips(entries, container)).toEqual([{ top: 30, entries }]);
-  },
-);
+test.each([
+  { ...guide, heading: "Garden guide" },
+  { ...guide, title: null, heading: "guide.pdf" },
+  { ...guide, title: "guide.pdf", heading: "guide.pdf" },
+  { ...guide, path: "guide.pdf", title: null, heading: "guide.pdf" },
+])("a card-only paragraph pick marks the visible path for $path (title $title)", async ({ heading, ...resource }) => {
+  vi.stubGlobal("CSS", { highlights: new Map() });
+  vi.stubGlobal("Highlight", Set);
+  const path = "plan.md";
+  const [block] = await renderDoc(`![guide](${resource.path})`, path, undefined, new Map([[resource.path, new Map()]]));
+  if (!block) throw new Error("Missing card block");
+  const target = { kind: "doc-span" as const, path, ...blockAnchor(block) };
+  const thread: ThreadView = {
+    id: "11111111-1111-4111-8111-111111111111",
+    createdOn: 1,
+    state: "open",
+    target,
+    placement: placeSpan([block], target),
+    comments: [],
+  };
+  const { container } = render(
+    <PdfPreviews docs={[resource]}>
+      <style>{prose}</style>
+      <BlockView block={block} />
+    </PdfPreviews>,
+  );
+  const link = screen.getByRole("link", { name: `Open PDF ${heading}, 8 pages` });
+  const fallback = screen.getByText(resource.path);
+  expect(fallback.classList.contains("recense-pdf-fallback")).toBe(true);
+  expect(fallback.dir).toBe("auto");
+  expect(getComputedStyle(link).display).toBe("grid");
+  expect(isInaccessible(fallback)).toBe(false);
+  const title = screen.getByText(heading);
+  expect(link.querySelector(".recense-pdf-title")).toBe(title);
+  expect(getComputedStyle(title).order).toBe("-1");
+  expect(link.querySelector(".recense-pdf-name")).toBe(heading === resource.path ? null : fallback);
+  expect(link.textContent).toContain("PDF · 8 pages");
+  const { entries, highlights } = readerThreadRanges(container, new Map([[block.id, [thread]]]), new Map());
+  const range = highlights[0]?.get(thread.id);
+  if (!range) throw new Error("Missing card highlight");
+  expect(range.toString()).toBe(block.text);
+  expect(range.startContainer).toBe(fallback.firstChild);
+  expect(range.endContainer).toBe(fallback.firstChild);
+  // happy-dom has no layout. Give the visible path one line for the margin marker.
+  vi.spyOn(range, "getClientRects").mockReturnValue([new DOMRect(100, 30, 60, 16)] as unknown as DOMRectList);
+  expect(threadChips(entries, container)).toEqual([{ top: 30, entries }]);
+});
 
 test("card metadata leaves comment and highlight offsets in the surrounding prose intact", () => {
   const { container } = mount(guide.path);
@@ -148,7 +150,7 @@ test("two embeds share one draw and image, keep their boxes and release the URL 
   for (const link of links) {
     expect(link.className).toBe("recense-pdf-card");
     expect(link.querySelector(".recense-pdf-title")?.getAttribute("dir")).toBe("auto");
-    expect(link.querySelector(".recense-pdf-name")?.textContent).toBe("guide.pdf");
+    expect(link.querySelector(".recense-pdf-name")?.textContent).toBe(guide.path);
     expect(link.querySelector("img, svg")).toBeNull();
   }
   expect(screen.getAllByTitle(frameTitle)).toHaveLength(1);
@@ -222,7 +224,7 @@ test("success gives the next job a fresh renderer that needs its own ready and i
   expect(screen.queryByTitle(frameTitle)).toBeNull();
 });
 
-test("a failure keeps the filename and uses a fresh frame for the next job and its page count", async () => {
+test("a failure keeps the path and uses a fresh frame for the next job and its page count", async () => {
   const { fetch } = mount(guide.path, other.path);
   const first = renderer();
   first.send(ready);
@@ -230,7 +232,7 @@ test("a failure keeps the filename and uses a fresh frame for the next job and i
   first.send({ type: "recense:pdf-thumb-failed", request: 1 });
   const link = screen.getByRole("link", { name: /Garden guide/ });
   await waitFor(() => expect(link.querySelector(".recense-pdf-picture svg")).toBeTruthy());
-  expect(link.textContent).toContain("guide.pdf");
+  expect(link.textContent).toContain(guide.path);
   expect(link.querySelector("img")).toBeNull();
   const next = renderer();
   expect(next.frame).not.toBe(first.frame);
@@ -256,7 +258,7 @@ test("a timeout aborts the fetch and the next job needs a new ready", async () =
   expect(first.post).not.toHaveBeenCalled();
   expect(screen.getByTitle(frameTitle)).not.toBe(first.frame);
   expect(fetch).toHaveBeenCalledOnce();
-  expect(screen.getByText("guide.pdf")).toBeTruthy();
+  expect(screen.getByText(guide.path)).toBeTruthy();
 });
 
 test("unlisted paths never fetch and a PDF over the size limit never crosses the frame boundary", async () => {

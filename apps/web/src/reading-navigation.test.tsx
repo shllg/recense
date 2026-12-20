@@ -5471,7 +5471,7 @@ test("a Markdown preview link opens a fresh PDF viewer at page one in the same r
     await waitFor(() => expect(preview.post).toHaveBeenCalledOnce());
     const request = preview.post.mock.calls[0]?.[0].request;
     frameMessage(preview.frame, { type: "recense:pdf-thumb-failed", request });
-    fireEvent.click(await screen.findByText("spec.pdf"));
+    fireEvent.click(within(card).getByText(pdfResource.path));
     await screen.findByTitle(pdfResource.title);
     expect(searchParams(history).get("tab")).toBe("docs");
     expect(searchParams(history).get("doc")).toBe(pdfResource.path);

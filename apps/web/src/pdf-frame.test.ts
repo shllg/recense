@@ -75,6 +75,33 @@ function frame({ numPages = 1, pageWidth = 800, pageHeight = 1000, paneWidth = 1
   return { root, pane, post, observe, intersect, send, page, pdf };
 }
 
+test.each([
+  { type: "recense:pdf-open", theme: "dark" },
+  { type: "recense:pdf-thumb", width: 96, request: 1 },
+])("$type passes the same getDocument options for the viewer and thumbnails", (message) => {
+  frame();
+  const data = new ArrayBuffer(16);
+  window.dispatchEvent(new MessageEvent("message", { source: window.parent, data: { ...message, data } }));
+  expect(getDocument).toHaveBeenCalledExactlyOnceWith({
+    data,
+    enableXfa: false,
+    useWasm: false,
+    useSystemFonts: true,
+    stopAtErrors: false,
+    disableAutoFetch: true,
+    disableStream: true,
+    disableRange: true,
+    useWorkerFetch: false,
+    cMapPacked: true,
+    BinaryDataFactory: BundledPdfData,
+    cMapUrl: null,
+    standardFontDataUrl: null,
+    wasmUrl: null,
+    iccUrl: null,
+    maxImageSize: 134_217_728,
+  });
+});
+
 test("only parent bytes reach the static renderer and only nearby pages keep canvases and link overlays", async () => {
   const { root, post, observe, intersect, send, page, pdf } = frame({ numPages: 40 });
   expect(post).toHaveBeenCalledWith({ type: "recense:pdf-ready" }, "*");
@@ -95,24 +122,6 @@ test("only parent bytes reach the static renderer and only nearby pages keep can
   expect(root.querySelectorAll(".page").length).toBeGreaterThan(shown);
   expect(pdf.getPage.mock.calls.length).toBeLessThan(pdf.numPages);
   await waitFor(() => expect(observe).toHaveBeenCalledTimes(pdf.numPages));
-  expect(getDocument).toHaveBeenCalledExactlyOnceWith({
-    data,
-    enableXfa: false,
-    useWasm: false,
-    useSystemFonts: true,
-    stopAtErrors: false,
-    disableAutoFetch: true,
-    disableStream: true,
-    disableRange: true,
-    useWorkerFetch: false,
-    cMapPacked: true,
-    BinaryDataFactory: BundledPdfData,
-    cMapUrl: null,
-    standardFontDataUrl: null,
-    wasmUrl: null,
-    iccUrl: null,
-    maxImageSize: 134_217_728,
-  });
   expect(post).toHaveBeenCalledWith({ type: "recense:pdf-loaded", pages: pdf.numPages }, "*");
   expect(root.querySelector<HTMLElement>("#bounds")?.style.width).toBe("100px");
   root.querySelector<HTMLElement>("#fit")?.click();
@@ -155,7 +164,7 @@ test("only parent thumbnail jobs within bounds load and invalid page counts fail
   expect(getDocument).not.toHaveBeenCalled();
   send(96);
   await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:pdf-thumb-failed", request: 9 }, "*"));
-  expect(getDocument).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ maxImageSize: 16_777_216 }));
+  expect(getDocument).toHaveBeenCalledOnce();
   expect(getDocument.mock.results[0]?.value.destroy).toHaveBeenCalledOnce();
   for (const method of [
     pdf.getPage,

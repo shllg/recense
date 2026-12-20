@@ -60,19 +60,19 @@ export function PdfCard({ host, path, details }: PdfCardHost) {
 
   const text = resource ? pdfCardText(path, resource.title, resource.pages ?? preview?.pages ?? null) : null;
   const label = text?.label;
-  const filenameClass = text?.name ? "recense-pdf-name" : "recense-pdf-title";
+  const fallbackClass = text?.name ? "recense-pdf-name" : "recense-pdf-title";
   useLayoutEffect(() => {
     if (!label) return;
     host.setAttribute("aria-label", label);
-    const filename = details?.querySelector(".recense-pdf-fallback");
-    filename?.classList.add(filenameClass);
+    const fallback = details?.querySelector(".recense-pdf-fallback");
+    fallback?.classList.add(fallbackClass);
     return () => {
-      filename?.classList.remove(filenameClass);
+      fallback?.classList.remove(fallbackClass);
       host.removeAttribute("aria-label");
     };
-  }, [host, label, details, filenameClass]);
+  }, [host, label, details, fallbackClass]);
   if (!text) return null;
-  // In a card-only block the filename is already a live comment anchor in the server HTML.
+  // In a card-only block the path is already a live comment anchor in the server HTML.
   const lines = (
     <>
       {(!details || text.name) && (

@@ -411,9 +411,11 @@ Symlinks, submodules and unrecognized sides cause the CLI to omit the image for 
 ### Writeup and Markdown doc media
 
 In a Markdown doc, `![alt](guide.pdf)` or `<img src="guide.pdf">` naming a PDF resource
-outside an author link becomes a preview card. The card always shows the file name and adds
-the title, page count and first-page picture when available. The whole card opens the viewer
-at page 1. Plain links stay links. Writeups and comments have no PDF cards.
+outside an author link becomes a preview card. The heading shows the title if available or
+the file name otherwise. The full resource path appears below the heading when they differ.
+In a card-only block the path anchors comments. The card adds the page count and first-page
+picture when available. The whole card opens the viewer at page 1. Plain links stay links.
+Writeups and comments have no PDF cards.
 
 `RevisionView.removedMedia` defaults to an empty array. It holds up to `mediaPerRevision` entries
 `{ url, removedAt }` with a `/api/v1/media/<sha256>` URL and an ISO UTC timestamp. In this
@@ -1734,16 +1736,15 @@ The frame listens only to its parent. The parent listens only to its own frame w
 stops accepting messages on an unexpected load, a second ready or a second PDF load report.
 
 - The frame sends `{ type: "recense:pdf-ready" }` once listening.
-- For a preview, the parent uses a separate hidden frame. After ready it transfers
+- The parent runs one preview job at a time, each in a fresh hidden frame. It gives up on
+  the job after a 20-second timeout. Once the frame is ready, the parent transfers
   `{ type: "recense:pdf-thumb", request, data, width }` with a nonnegative safe integer request,
   an ArrayBuffer of at most 25 MiB and an integer width of 32 to 256 CSS pixels. The frame
   draws page 1 at up to twice that resolution and transfers
   `{ type: "recense:pdf-thumb-drawn", request, png, width, height, pages }` or sends
   `{ type: "recense:pdf-thumb-failed", request }`. The PNG is an ArrayBuffer of at most 1 MiB,
   each dimension is an integer from 1 through 1024 pixels and pages is an integer from 1
-  through 100000. The parent checks the pending request and PNG signature. It runs one job
-  at a time, replacing the frame on failure or after a 20 second timeout.
-  Thumbnail jobs set pdf.js `maxImageSize` to 16,777,216 pixels per image.
+  through 100000. The parent checks the pending request and PNG signature.
 - After ready, the parent transfers `{ type: "recense:pdf-open", data, theme }`. The data is
   an ArrayBuffer of at most 25 MiB. The theme is `light` or `dark`. Later changes use
   `{ type: "recense:pdf-theme", theme }`.
@@ -2066,8 +2067,8 @@ or null, with the renderer's count filling a missing count on success.
 Only the latest request in the same frame generation receives results from the shared hidden
 PDF renderer. The bridge checks the request and listed path and accepts only a PNG-signature
 ArrayBuffer of at most 1 MiB. It shows the picture through a local `image/png` blob URL inside
-the shadow root and revokes it on replacement or removal. Labels are text. A failed preview
-keeps its file name and remains usable.
+the shadow root and revokes it on replacement or removal. Labels use the same heading and path
+as Markdown cards, both as text. A failed preview keeps its path and remains usable.
 
 HTML diagrams use `<pre class="mermaid">` in both recense's look and custom pages. Only
 HTML-namespace `pre` elements qualify. A `pre` qualifies with the exact `mermaid` class token

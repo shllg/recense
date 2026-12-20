@@ -9,7 +9,7 @@ export function pdfCardText(path: string, title: string | null, pages: number | 
   const count = pages ? `${pages} ${plural(pages, "page")}` : "";
   return {
     heading,
-    name: heading === filename ? "" : filename,
+    name: heading === path ? "" : path,
     summary: count ? `PDF · ${count}` : "PDF",
     label: `Open PDF ${heading}${count ? `, ${count}` : ""}`,
   };

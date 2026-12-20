@@ -90,10 +90,10 @@ change here needs `recense-security-reviewer`.
 - Messages are defined once, in `packages/contract/src/frame-pdf.ts`; the parent accepts one only
   from its frame's `contentWindow`, after that frame's ready.
 - Only a Markdown doc's resolved PDF image outside a link gets a server-made card linking to
-  page 1. Draw one `recense:pdf-thumb` at a time in a fresh hidden frame with viewer options
-  except `maxImageSize` (16,777,216 pixels). Limits are 32–256 CSS px, up to 2×, 1024 px per
-  side, 1 MiB PNG, 1–100000 pages and a 20 s timeout. Check the pending request and PNG signature.
-  Keep the file name and fixed box even without a picture.
+  page 1. Draw one `recense:pdf-thumb` at a time, each in a fresh hidden frame with the viewer's
+  options. Limits are 32–256 CSS px, up to 2×, 1024 px per side, 1 MiB PNG, 1–100000 pages and
+  a 20 s timeout. Check the pending request and PNG signature. Keep the full path and fixed box
+  even without a picture.
 - The frame sends `recense:pdf-pick` for a page and `recense:pdf-mark` for a marker. The parent
   accepts either only after ready and `recense:pdf-loaded`, for a page within the loaded count.
   It accepts picks only while commenting is enabled.
