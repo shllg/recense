@@ -1,4 +1,4 @@
-import { answerLine, MAX_TAKE_WAIT_SECONDS, WaitResult } from "@recense/contract";
+import { answerLine, MAX_TAKE_WAIT_SECONDS, PDF_PAGE_FEATURE, TakeAccept, WaitResult } from "@recense/contract";
 import type { Io } from "../../main.ts";
 import { stateFolderWritable } from "../../state/files.ts";
 import { confirmDirect, takeDirect } from "../direct/index.ts";
@@ -89,8 +89,7 @@ export async function takeFeedback(
         method: "POST",
         body: {
           waitSeconds,
-          // This CLI parses the closed result, so a retired or snoozed review may answer with it.
-          accepts: ["closed"],
+          accepts: current.features?.includes(PDF_PAGE_FEATURE) ? TakeAccept.options : ["closed"],
           ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
         },
         timeoutMs: Math.ceil((waitSeconds + 10) * 1000),
@@ -103,7 +102,7 @@ export async function takeFeedback(
       options.signal?.throwIfAborted();
       if (current.via === "local" && lostSince !== undefined) {
         const found = await discoverCapabilities(stateDir, 5000, undefined, "fail");
-        if (found) current = { ...current, url: found.url };
+        if (found) current = { ...current, url: found.url, features: found.capabilities.features };
         else if (performance.now() - lostSince >= LOCAL_GRACE_MS) {
           const remainingSeconds = (deadline - performance.now()) / 1000;
           if (remainingSeconds <= 0) break;

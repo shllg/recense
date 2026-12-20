@@ -87,6 +87,13 @@ export type TopicTarget = z.infer<typeof TopicTarget>;
 export const ReviewTarget = z.object({ kind: z.literal("review") });
 export type ReviewTarget = z.infer<typeof ReviewTarget>;
 
+export const PdfPageTarget = z.object({
+  kind: z.literal("pdf-page"),
+  path: FilePath,
+  page: z.int().min(1).max(100000),
+});
+export type PdfPageTarget = z.infer<typeof PdfPageTarget>;
+
 export const Target = z.discriminatedUnion("kind", [
   WriteupSpanTarget,
   DocSpanTarget,
@@ -97,5 +104,6 @@ export const Target = z.discriminatedUnion("kind", [
   QuestionTarget,
   TopicTarget,
   ReviewTarget,
+  PdfPageTarget,
 ]);
 export type Target = z.infer<typeof Target>;

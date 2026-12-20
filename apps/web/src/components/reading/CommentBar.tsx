@@ -23,12 +23,16 @@ export function CommentBar() {
   const [rowHeight, setRowHeight] = useState(0);
   const [lingering, setLingering] = useState(false);
   const placeholder = useRef<HTMLDivElement>(null);
+  const commentButton = useRef<HTMLButtonElement>(null);
   const pointerHeld = useRef(false);
   // Keeping the row between clicks prevents the growing reading pane from clamping scrollTop and moving the text.
   if (hadOffer !== hasOffer) {
     setHadOffer(hasOffer);
     setLingering(!hasOffer);
   }
+  useLayoutEffect(() => {
+    if (offer?.kind === "pick" && offer.focus) commentButton.current?.focus({ preventScroll: true });
+  }, [offer]);
   useLayoutEffect(() => {
     const section = bar.current;
     if (!hasOffer || !section) return;
@@ -124,7 +128,7 @@ export function CommentBar() {
     ) : null;
   }
   const commentHint = hint("thread.comment");
-  const noun = offer.kind === "pick" && offer.heading ? "heading" : "paragraph";
+  const noun = offer.kind === "pick" ? (offer.noun ?? (offer.heading ? "heading" : "paragraph")) : undefined;
   const passage = offer.kind === "pick" ? `the picked ${noun}` : "the selected text";
   const words = offer.quote.trim().split(/\s+/, 13);
   const preview = words.length > 12 ? `${words.slice(0, 12).join(" ")}…` : offer.quote;
@@ -175,6 +179,7 @@ export function CommentBar() {
       {offer.comment && (
         <Tooltip content={`Comment on ${passage}`} kbd={commentHint.kbd}>
           <Button
+            ref={commentButton}
             aria-keyshortcuts={commentHint["aria-keyshortcuts"]}
             variant="primary"
             icon={MessageSquarePlus}

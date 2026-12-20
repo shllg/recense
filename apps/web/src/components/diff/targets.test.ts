@@ -39,6 +39,7 @@ const cases: [Target, string, unknown][] = [
   [{ ...lines, side: "old" }, "garden.ts · line 5 (old)", FileCode],
   [{ ...lines, side: "old", start: 12, end: 18 }, "garden.ts · lines 12–18 (old)", FileCode],
   [{ kind: "file", path: "garden.ts" }, "garden.ts", FileText],
+  [{ kind: "pdf-page", path: "garden.pdf", page: 3 }, "garden.pdf · page 3", FileText],
   [{ kind: "topic", slug: "seed-water" }, "Topic 02 · Water seedlings", ListTree],
   [{ kind: "topic", slug: OTHER_TOPIC.slug }, `Topic · ${OTHER_TOPIC.title}`, ListTree],
   [{ kind: "topic", slug: "missing" }, "Topic · missing", ListTree],

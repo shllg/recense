@@ -1,4 +1,4 @@
-import type { RevisionView, ThreadView, TopicMeta, UnplacedReason } from "@recense/contract";
+import { type RevisionView, type ThreadView, type TopicMeta, unplacedReason } from "@recense/contract";
 import {
   ArrowUpRight,
   Bot,
@@ -98,14 +98,6 @@ export function threadPlaceLink(
     if (value !== undefined) params.set(key, String(value));
   return `/r/${encodeURIComponent(reviewId)}?${params}#${encodeURIComponent(destination.hash)}`;
 }
-const reasons: Record<UnplacedReason, string> = {
-  "block-gone": "The block this comment was on is gone.",
-  ambiguous: "The quoted text now appears more than once.",
-  "topic-gone": "The topic this comment was on is gone.",
-  "file-gone": "The file this comment was on is no longer in the diff.",
-  "lines-gone": "The lines this comment was on are gone.",
-  "not-placed": "This comment has no place in this revision.",
-};
 export function canReplyToThread(thread: ThreadView) {
   return thread.state !== "resolved" && thread.comments.some((comment) => comment.author === "agent" || comment.sent);
 }
@@ -208,7 +200,7 @@ export function ThreadCard({
       data-collapsed={collapsed ? "" : undefined}
     >
       <header className="em-card__head em-thread__head">
-        <span className="em-card__target" title={label}>
+        <span className="em-card__target" title={label} data-wrap={thread.target.kind === "pdf-page" ? "" : undefined}>
           <Icon icon={icon} size={13} />
           <span>{label}</span>
         </span>
@@ -265,9 +257,7 @@ export function ThreadCard({
             <div className="flex items-start gap-2 border-b border-line-1 bg-warning-bg px-3 py-2 text-warning-fg [font:var(--type-meta)]">
               <Icon icon={Unlink} size={14} className="mt-px" />
               <span>
-                {thread.target.kind === "question" && thread.placement.reason === "block-gone"
-                  ? "No longer asked"
-                  : reasons[thread.placement.reason]}
+                {unplacedReason(thread.target.kind, thread.placement.reason)}
                 {!readOnly && thread.createdOn !== revision && (
                   <>
                     {" "}

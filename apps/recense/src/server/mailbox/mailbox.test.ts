@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { LIMITS } from "@recense/contract";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { comments, deliveries, placements, reviews, sends, threads } from "../../db/schema.ts";
+import { comments, deliveries, files, placements, reviews, sends, threads } from "../../db/schema.ts";
+import { takeAs } from "./lifecycle-support.ts";
 import { takeDelivery } from "./take.ts";
 import { error, mailboxFixture, seedComments } from "./test-support.ts";
 
@@ -24,6 +25,22 @@ async function rows() {
   }));
 }
 
+async function pageTarget() {
+  const target = { kind: "pdf-page", path: "plan.pdf", page: 3 } as const;
+  await f.db.query((q) =>
+    q.insert(files).values({
+      ownerId: f.ownerId,
+      revisionId: f.revisionId,
+      path: target.path,
+      role: "asset",
+      ord: 0,
+      mediaType: "application/pdf",
+      pages: 3,
+    }),
+  );
+  return target;
+}
+
 test("nothing to take returns pending without creating a delivery", async () => {
   expect(
     await takeDelivery(
@@ -36,6 +53,37 @@ test("nothing to take returns pending without creating a delivery", async () => 
   expect(await f.take()).toEqual({ kind: "pending", reviewId: f.reviewId, waitedSeconds: 0 });
   expect((await rows()).deliveries).toHaveLength(0);
 });
+
+test("a take must accept page comments before claiming any Send in the hand-off", async () => {
+  const target = await pageTarget();
+  await f.thread("First");
+  await f.send();
+  await f.thread("Page comment", target);
+  await f.send();
+  for (const accepts of [undefined, ["closed"]]) {
+    await error(await takeAs(f, f.reviewId, accepts), 426, "client_outdated");
+    const { sends, deliveries } = await rows();
+    expect(sends.map((send) => send.deliveryId)).toEqual([null, null]);
+    expect(deliveries).toEqual([]);
+  }
+  const response = await takeAs(f, f.reviewId, ["closed", "pdf-page"]);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ kind: "go", comments: [{ body: "First" }, { target }] });
+});
+
+test("an older client can take a hand-off before a page comment outside its byte window", async () => {
+  const target = await pageTarget();
+  const body = '"'.repeat(20000);
+  await f.thread(body);
+  await f.send();
+  await f.thread(body, target);
+  await f.send();
+  const response = await f.request(`/reviews/${f.reviewId}/take`, "POST", { maxBytes: 65536 }, "agent");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ kind: "go", comments: [{ target: { kind: "review" } }] });
+  await error(await takeAs(f, f.reviewId, ["closed"]), 426, "client_outdated");
+});
+
 test("two Sends merge instructions in creation order and use the newest go mode and sentOn", async () => {
   const first = await f.thread("First");
   await f.send(go("First instruction", "explain"));

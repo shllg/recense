@@ -36,6 +36,7 @@ import * as readingPosition from "./lib/reading-position.ts";
 import { cancelThreadActionFocus } from "./lib/thread-action-focus.ts";
 import * as webRouter from "./router.tsx";
 import { validateReviewSearch } from "./router.tsx";
+import { FixturePdf } from "./test/pdf.ts";
 import { selectReviewAction } from "./test/review-actions.ts";
 
 const loading = vi.hoisted(() => ({
@@ -200,6 +201,11 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === pdfResource.url) {
+        const pdf = new FixturePdf();
+        for (let i = 0; i < pdfResource.pages; i++) pdf.page("");
+        return new Response(pdf.finish());
+      }
       if (path === `/api/v1/reviews/${id}/threads` && init?.method === "POST")
         return Response.json({ threadId: id, commentId: id }, { status: 201 });
       if (path === "/api/v1/session") return new Response(null, { status: 204 });
@@ -5448,6 +5454,39 @@ const pdfResource = {
   bytes: 2_400_000,
   url: `/api/v1/media/${"a".repeat(64)}`,
 };
+
+test.each(["Show in place", "thread link"])("%s opens the PDF at the page and focuses its thread", async (via) => {
+  const target = { kind: "pdf-page", path: pdfResource.path, page: 3 } as const;
+  currentRevision.resources = [pdfResource];
+  currentRevision.threads = [{ ...placedWriteupThread(), target, placement: { status: "placed", location: target } }];
+  const { history } = mount(via === "thread link" ? threadLink : "?tab=comments&rev=1");
+  if (via === "Show in place") fireEvent.click(await screen.findByRole("link", { name: via }));
+  await screen.findByTitle(pdfResource.title);
+  expect(searchParams(history).get("doc")).toBe(target.path);
+  expect(screen.getByRole("button", { name: "Comments (1)" })).toBeTruthy();
+  const { frame, post } = prepareFrame(pdfResource.title);
+  frameMessage(frame, { type: "recense:pdf-ready" });
+  await waitFor(() => expect(post).toHaveBeenCalledOnce());
+  frameMessage(frame, { type: "recense:pdf-loaded", pages: pdfResource.pages });
+  await waitFor(() => expect(post).toHaveBeenCalledWith({ type: "recense:pdf-goto", page: 3 }, "*", []));
+  const sheet = await screen.findByRole("dialog", { name: "Comments" });
+  await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByRole("article")));
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Docs" }));
+  const menu = await screen.findByRole("dialog", { name: "Docs" });
+  expect(within(menu).getByRole("button", { name: /Garden specification.*1 open comment/ })).toBeTruthy();
+});
+
+test("resuming a saved PDF page draft opens the resource from Comments", async () => {
+  currentRevision.resources = [pdfResource];
+  saveDraft(draftKey(id, { kind: "pdf-page", path: pdfResource.path, page: 3 }), "Unfinished PDF feedback");
+  const { history } = mount("?tab=comments");
+  fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  await screen.findByTitle(pdfResource.title);
+  expect(searchParams(history).get("doc")).toBe(pdfResource.path);
+  expect(screen.getByDisplayValue("Unfinished PDF feedback")).toBeTruthy();
+});
 
 test("Resources rows open the PDF viewer and All docs returns to the list", async () => {
   currentRevision.resources = [

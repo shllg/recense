@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { Target } from "@recense/contract";
+import { type Target, WaitResult } from "@recense/contract";
 import { type PlaceContext, placeThread } from "@recense/core";
 import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { files, placements, revisions, topics, writeups } from "../../db/schema.ts";
+import { classicPdf } from "../../test/pdf.ts";
 import { ApiError } from "../http/errors.ts";
 import { ingest } from "../publish/ingest.ts";
 import { topicQuote, topicQuoteHistory } from "../publish/topic-test-support.ts";
 import { executeWork } from "../publish/work.ts";
+import { takeAs } from "./lifecycle-support.ts";
 import { computePlacements } from "./placement.ts";
 import { error, mailboxFixture } from "./test-support.ts";
 
@@ -27,6 +29,75 @@ const line = (start = 1): Target => ({
   lines: ["needle"],
   before: [],
   after: [],
+});
+
+test("a PDF page must exist on a PDF resource of the creation revision", async () => {
+  const scope = { ownerId: f.ownerId, revisionId: f.revisionId };
+  await f.db.query((q) =>
+    q.insert(files).values([
+      { ...scope, path: "plan.pdf", role: "asset", ord: 0, mediaType: "application/pdf", pages: 3 },
+      { ...scope, path: "plan.md", role: "doc", ord: 1, mediaType: "text/markdown" },
+      { ...scope, path: "plan.png", role: "asset", ord: 2, mediaType: "image/png" },
+    ]),
+  );
+  const target = { kind: "pdf-page", path: "plan.pdf", page: 3 } as const;
+  await f.thread("Explain", target);
+  for (const change of [{ page: 4 }, { path: "plan.md" }, { path: "missing.pdf" }, { path: "plan.png" }]) {
+    const request = { revision: 1, target: { ...target, ...change }, body: "Explain" };
+    await error(await f.request(`/reviews/${f.reviewId}/threads`, "POST", request), 400, "invalid_target");
+  }
+});
+
+test("page three survives a publish, reaches the agent and loses placement when the PDF shrinks", async () => {
+  const target = { kind: "pdf-page", path: "spec.pdf", page: 3 } as const;
+  const publish = async (count: number) => {
+    const newBlob = await f.deps.blobs.put(f.ownerId, classicPdf({ count }), "application/pdf");
+    return ingest(
+      f.ownerId,
+      f.instanceId,
+      {
+        reviewKey: "a".repeat(64),
+        repo: null,
+        branch: null,
+        title: "Synthetic review",
+        base: null,
+        head: null,
+        topics: [],
+        writeup: { overview: "Spec", tldr: "", decisions: null, topics: {} },
+        files: [{ path: target.path, role: "asset", newBlob, oldBlob: null, oldPath: null, flag: null }],
+      },
+      { db: f.db, blobs: f.deps.blobs, baseUrl: "http://127.0.0.1:3636", executor: executeWork },
+    );
+  };
+  const view = async (seq: number) => (await f.request(`/reviews/${f.reviewId}/revisions/${seq}`, "GET")).json();
+  const first = await publish(3);
+  const body = "Explain the table";
+  const { threadId, commentId } = await f.thread(body, target, first.revision);
+  const kept = await publish(3);
+  expect(kept.placed).toBe(1);
+  await f.send({ revision: kept.revision, kind: "go" });
+  const delivery = await takeAs(f, f.reviewId, ["closed", "pdf-page"]);
+  expect(WaitResult.parse(await delivery.json())).toMatchObject({
+    kind: "go",
+    comments: [{ threadId, body, target, placement: { status: "placed", location: target } }],
+  });
+  const reply = { outcome: "explained", body: "These are totals." };
+  expect((await f.request(`/comments/${commentId}/reply`, "POST", reply, "agent")).status).toBe(201);
+  expect(await view(kept.revision)).toMatchObject({
+    threads: [
+      {
+        id: threadId,
+        comments: [
+          { author: "user", body },
+          { author: "agent", ...reply },
+        ],
+      },
+    ],
+  });
+  const shorter = await publish(2);
+  expect(await view(shorter.revision)).toMatchObject({
+    threads: [{ id: threadId, target, placement: { status: "unplaced", reason: "block-gone" } }],
+  });
 });
 
 test("topic quote creation replays core placements and loads only its topic text", async () => {

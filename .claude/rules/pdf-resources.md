@@ -82,5 +82,14 @@ change here needs `recense-security-reviewer`.
   `noopener,noreferrer` in a new tab; anything else does nothing. The frame never navigates.
 - Messages are defined once, in `packages/contract/src/frame-pdf.ts`; the parent accepts one only
   from its frame's `contentWindow`, after that frame's ready.
+- The frame sends `recense:pdf-pick` for a page and `recense:pdf-mark` for a marker. The parent
+  accepts either only after ready and `recense:pdf-loaded`, for a page within the loaded count.
+  It accepts picks only while commenting is enabled.
+  The parent accepts picks and marks only while the frame element holds focus in the parent
+  and during a user activation where the browser reports one. A mark never opens the Comments
+  sheet while the sheet or a composer is open.
+- The parent sends `recense:pdf-comments` for commenting state, the picked page and per-page counts,
+  and `recense:pdf-goto` to show a page. The frame takes only page numbers and counts for
+  comments, never comment text. It keeps the latest state before load and drops early jumps.
 - `PdfFrame.tsx` and the PDF frame tests are content boundaries for the UI finisher.
 - Tests build their PDFs in code; no PDF file is committed.

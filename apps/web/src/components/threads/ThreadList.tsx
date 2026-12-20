@@ -1,5 +1,6 @@
 import type { RevisionView } from "@recense/contract";
 import { useSyncExternalStore } from "react";
+import type { ReadingDoc } from "../../lib/doc-view.ts";
 import { listDrafts, type SavedDraft, subscribeDrafts } from "../../lib/drafts.ts";
 import { layoutStore, useLayoutPreferences } from "../../lib/layout-store.ts";
 import { threadPlaces, writtenTopicSlugs } from "../../lib/thread-places.ts";
@@ -33,7 +34,7 @@ export function ThreadList({
   writeup?: RevisionView["writeup"];
   writeupEmpty?: boolean;
   main?: RevisionView["main"];
-  docs?: RevisionView["docs"];
+  docs?: ReadingDoc[];
   files?: RevisionView["files"];
   search?: ReviewSearch;
   addressedThreadId?: string;

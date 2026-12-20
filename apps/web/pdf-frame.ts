@@ -161,6 +161,88 @@ export function startPdfFrame(root: HTMLElement) {
   let scale = 1;
   let fitting = true;
   let pinch: { distance: number; scale: number; point: Point } | undefined;
+  let pinched = false;
+  let commenting = false;
+  let picked: number | null = null;
+  let marks = new Map<number, number>();
+  const buttons = new Set<HTMLButtonElement>();
+  let pendingPage: number | undefined;
+
+  function enablePick(element: HTMLElement) {
+    if (commenting) {
+      element.tabIndex = 0;
+      element.setAttribute("role", "button");
+    } else {
+      element.removeAttribute("tabindex");
+      element.removeAttribute("role");
+    }
+  }
+  function addMark(page: number) {
+    const count = marks.get(page);
+    const slot = pages[page - 1]?.element.parentElement;
+    if (!count || !slot) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mark";
+    const svgNS = "http://www.w3.org/2000/svg";
+    const bubble = document.createElementNS(svgNS, "svg");
+    bubble.setAttribute("aria-hidden", "true");
+    bubble.setAttribute("viewBox", "0 0 16 16");
+    bubble.setAttribute("width", "14");
+    bubble.setAttribute("height", "14");
+    bubble.setAttribute("fill", "none");
+    bubble.setAttribute("stroke", "currentColor");
+    bubble.setAttribute("stroke-width", "1.5");
+    bubble.setAttribute("stroke-linejoin", "round");
+    const path = document.createElementNS(svgNS, "path");
+    path.setAttribute("d", "M3 2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6l-4 3v-3.27A2 2 0 0 1 1 10V4a2 2 0 0 1 2-2Z");
+    bubble.append(path);
+    button.append(bubble, String(count));
+    button.setAttribute("aria-label", `${count} ${count === 1 ? "comment" : "comments"} on page ${page}`);
+    button.addEventListener("click", () => {
+      if (!failed && !signal.aborted) post({ type: "recense:pdf-mark", page });
+    });
+    slot.append(button);
+    buttons.add(button);
+  }
+  function updateComments(state: Extract<PdfToFrame, { type: "recense:pdf-comments" }>) {
+    if (commenting !== state.commenting) {
+      commenting = state.commenting;
+      for (const { element } of pages) enablePick(element);
+    }
+    if (picked) pages[picked - 1]?.element.removeAttribute("data-picked");
+    picked = state.picked;
+    if (picked) pages[picked - 1]?.element.setAttribute("data-picked", "");
+    // Include marks on pages in the next batch, still in the document fragment.
+    for (const button of buttons) button.remove();
+    buttons.clear();
+    marks = new Map(state.marks.map(({ page, count }) => [page, count]));
+    for (const page of marks.keys()) addMark(page);
+  }
+  function pick(element: Element, keyboard: boolean) {
+    if (!commenting || failed) return;
+    const index = Number(element.getAttribute("data-index"));
+    if (pages[index]?.element === element) post({ type: "recense:pdf-pick", page: index + 1, keyboard });
+  }
+  stack.addEventListener(
+    "click",
+    (event) => {
+      if (pinched || !(event.target instanceof Element) || event.target.closest('[role="link"], button')) return;
+      const page = event.target.closest(".page");
+      if (page) pick(page, false);
+    },
+    { signal },
+  );
+  stack.addEventListener(
+    "keydown",
+    (event) => {
+      if (!commenting || (event.key !== "Enter" && event.key !== " ")) return;
+      if (!(event.target instanceof Element) || !event.target.matches(".page")) return;
+      event.preventDefault();
+      pick(event.target, true);
+    },
+    { signal },
+  );
 
   function fail(reason: "invalid" | "render") {
     if (failed || signal.aborted) return;
@@ -237,6 +319,14 @@ export function startPdfFrame(root: HTMLElement) {
   function margin() {
     return Math.max(0, (view.clientWidth - width * scale) / 2);
   }
+  function goToPage() {
+    if (!pendingPage) return;
+    const page = pages[pendingPage - 1];
+    if (!page || !stack.contains(page.element)) return;
+    view.scrollTop = page.top * scale;
+    pendingPage = undefined;
+    showPage();
+  }
   function contentPoint(finger: Point) {
     return { x: (view.scrollLeft + finger.x - margin()) / scale, y: (view.scrollTop + finger.y) / scale };
   }
@@ -246,6 +336,8 @@ export function startPdfFrame(root: HTMLElement) {
     bounds.style.width = `${width * scale}px`;
     bounds.style.height = `${height * scale}px`;
     stack.style.transform = `scale(${scale})`;
+    stack.style.setProperty("--zoom", String(scale));
+    stack.style.setProperty("--inverse-zoom", String(1 / scale));
     view.scrollLeft = focusScroll(point.x, scale, margin(), finger.x);
     view.scrollTop = focusScroll(point.y, scale, 0, finger.y);
     fit.textContent = `${Math.round(scale * 100)}%`;
@@ -314,9 +406,11 @@ export function startPdfFrame(root: HTMLElement) {
   );
 
   function touch(event: TouchEvent) {
+    if (event.type === "touchstart" && event.touches.length === 1) pinched = false;
     const [a, b] = Array.from(event.touches);
     if (event.touches.length !== 2 || !a || !b || !width) return;
     event.preventDefault();
+    pinched = true;
     const rect = view.getBoundingClientRect();
     const finger = { x: (a.clientX + b.clientX) / 2 - rect.left, y: (a.clientY + b.clientY) / 2 - rect.top };
     const distance = Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
@@ -333,6 +427,13 @@ export function startPdfFrame(root: HTMLElement) {
     pinch = undefined;
     redraw();
   }
+  view.addEventListener(
+    "pointerdown",
+    () => {
+      if (!pinch) pinched = false;
+    },
+    { signal },
+  );
   view.addEventListener("touchstart", touch, { signal, passive: false });
   view.addEventListener("touchmove", touch, { signal, passive: false });
   view.addEventListener("touchend", endPinch, { signal });
@@ -378,7 +479,14 @@ export function startPdfFrame(root: HTMLElement) {
         pages.push({ pdf: page, viewport, element, top: height });
         width = Math.max(width, viewport.width);
         height += viewport.height + (n === pdf.numPages ? 0 : GAP);
-        fragment.append(element);
+        // The marker is a sibling so redraws and releases only replace the page's contents.
+        const slot = document.createElement("div");
+        slot.className = "page-slot";
+        slot.append(element);
+        fragment.append(slot);
+        if (commenting) enablePick(element);
+        if (picked === n) element.setAttribute("data-picked", "");
+        addMark(n);
         observer.observe(element);
         if (n === 1 || n % 16 === 0 || n === pageCount) {
           stack.style.width = `${width}px`;
@@ -388,6 +496,7 @@ export function startPdfFrame(root: HTMLElement) {
           if (before !== scale) redraw();
           else drawNearest();
           if (n === 1) post({ type: "recense:pdf-loaded", pages: pageCount });
+          goToPage();
           // The in-frame worker resolves page reads in microtasks. Give input and paint a turn.
           if (n < pageCount) await new Promise<void>((resolve) => setTimeout(resolve, 0));
         }
@@ -402,8 +511,17 @@ export function startPdfFrame(root: HTMLElement) {
       if (event.source !== window.parent || failed) return;
       const message = PdfToFrame.safeParse(event.data);
       if (!message.success) return;
-      document.documentElement.dataset.theme = message.data.theme;
-      if (message.data.type === "recense:pdf-open" && !loading) void open(message.data.data);
+      const state = message.data;
+      if (state.type === "recense:pdf-comments") updateComments(state);
+      else if (state.type === "recense:pdf-goto") {
+        if (pages.length && state.page <= pageCount) {
+          pendingPage = state.page;
+          goToPage();
+        }
+      } else {
+        document.documentElement.dataset.theme = state.theme;
+        if (state.type === "recense:pdf-open" && !loading) void open(state.data);
+      }
     },
     { signal },
   );

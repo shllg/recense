@@ -26,6 +26,8 @@ export function targetLabel(target: Target, topics: TopicMeta[] = []) {
       };
     case "file":
       return { label: target.path, icon: FileText };
+    case "pdf-page":
+      return { label: `${target.path} · page ${target.page}`, icon: FileText };
     case "topic":
       return { label: topicLabel(target.slug, topics), icon: ListTree };
     case "question":

@@ -21,7 +21,16 @@ type Offer = {
   cancel: () => void;
   returnFocus: () => HTMLElement | null;
 } & (
-  | { kind: "pick"; blockId?: string; heading?: boolean; comment: () => void; link?: SpotLink; error?: never }
+  | {
+      kind: "pick";
+      blockId?: string;
+      heading?: boolean;
+      noun?: "page";
+      focus?: true;
+      comment: () => void;
+      link?: SpotLink;
+      error?: never;
+    }
   | { kind: "selection"; error?: never; comment: () => void; link?: SpotLink }
   | { kind: "selection"; error: string; comment?: never; link?: never }
 );

@@ -500,6 +500,11 @@ async function computePublish(
           sources,
           texts: sideTexts,
           files: currentSides,
+          pdfs: new Map(
+            input.files
+              .filter((f) => f.role === "asset" && f.parent === undefined && fileMediaType(f) === "application/pdf")
+              .map((f) => [f.path, pdfMetadata.get(f.newBlob ?? "")?.pages ?? null]),
+          ),
           topics: new Set(input.topics.map((t) => t.slug)),
           ...(needsTopicText
             ? { topicText: new Map(input.topics.map((t) => [t.slug, { title: t.title, summary: t.summary }])) }

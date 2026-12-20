@@ -171,6 +171,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* A PDF page label wraps so the page number never falls into the ellipsis. */
+  .em-card__target[data-wrap] {
+    white-space: normal;
+    align-items: flex-start;
+  }
+  .em-card__target[data-wrap] > svg {
+    margin-top: 3px;
+  }
+  :where(.em-card__target)[data-wrap] > span {
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
   .em-card__body {
     padding: 12px;
     font: var(--type-body);

@@ -55,6 +55,9 @@ function placementReserve(target: Target) {
     case "file":
       location = { kind: target.kind, path };
       break;
+    case "pdf-page":
+      location = target;
+      break;
     case "lines":
       location = { kind: target.kind, path, side: target.side, ...range };
       break;

@@ -42,6 +42,7 @@ async function claimSends(
   principal: Principal,
   reviewId: string,
   now: number,
+  accepts: readonly TakeAccept[],
   authorize?: (q: Queries) => Promise<void>,
   maxBytes: number = LIMITS.handoffBytes,
 ): Promise<Exclude<WaitResult, { kind: "pending" }> | null> {
@@ -108,19 +109,9 @@ async function claimSends(
         stale.map((s) => s.revisionId),
       );
     if (!(await q.select({ id: sends.id }).from(sends).where(unclaimed).limit(1).get())) return null;
-    const deliveryId = randomUUID();
-    await q
-      .insert(deliveries)
-      .values({ id: deliveryId, ownerId, reviewId, leaseUntil: now + LEASE_SECONDS * 1000, createdAt: now });
-    // Select a FIFO prefix inside the guarded UPDATE itself. The running sums count
-    // whole Sends, so a cap never strands part of a claimed Send or loses a comment.
-    await q
-      .update(sends)
-      .set({ deliveryId })
-      .where(
-        and(
-          unclaimed,
-          sql`${sends.id} in (
+    // Both the compatibility check and the guarded UPDATE select the same FIFO
+    // prefix of whole Sends. A page comment beyond this window can wait.
+    const nextSends = sql`
       with pending_comments as materialized (${pendingCommentSizes(ownerId, reviewId, newest.id)}),
         send_sizes as materialized (${sendSizes()})
       select id from (
@@ -137,10 +128,26 @@ async function claimSends(
           and s.delivery_id is null and s.set_aside_at is null
       ) where position = 1 or (comment_count <= ${LIMITS.commentsPerHandoff}
         and instruction_count <= ${LIMITS.instructionsPerHandoff}
-        and payload_bytes + ${envelopeBytes} <= ${byteLimit})
-    )`,
-        ),
-      );
+        and payload_bytes + ${envelopeBytes} <= ${byteLimit})`;
+    if (!accepts.includes("pdf-page")) {
+      // Probe the selected Sends by index, just as when loading their comments below.
+      const pageComment = await q.values(sql`
+        select 1 from (${nextSends}) next
+        cross join comments c indexed by comments_owner_review_send_idx
+          on c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.send_id = next.id
+        join threads t on t.owner_id = ${ownerId} and t.review_id = ${reviewId} and t.id = c.thread_id
+        where c.author = 'user' and json_extract(t.target, '$.kind') = 'pdf-page'
+        limit 1`);
+      if (pageComment.length) throw new ApiError("client_outdated");
+    }
+    const deliveryId = randomUUID();
+    await q
+      .insert(deliveries)
+      .values({ id: deliveryId, ownerId, reviewId, leaseUntil: now + LEASE_SECONDS * 1000, createdAt: now });
+    await q
+      .update(sends)
+      .set({ deliveryId })
+      .where(and(unclaimed, sql`${sends.id} in (${nextSends})`));
     const claimed = await q
       .select({ send: sends, seq: revisions.seq })
       .from(sends)
@@ -298,7 +305,7 @@ export async function takeDelivery(
   maxBytes: number = LIMITS.handoffBytes,
   accepts: readonly TakeAccept[] = [],
 ): Promise<Exclude<WaitResult, { kind: "pending" }> | null> {
-  const claimed = await claimSends(db, principal, reviewId, now, authorize, maxBytes);
+  const claimed = await claimSends(db, principal, reviewId, now, accepts, authorize, maxBytes);
   if (claimed) return claimed;
   const review = await db.read((q) => requireReview(principal.ownerId, q, reviewId, principal));
   if (!closing(review, now)) return null;

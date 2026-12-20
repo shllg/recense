@@ -173,25 +173,32 @@ function redirectSourceThread(
   return false;
 }
 
-function redirectHtmlThread(
+function redirectFrameThread(
   intent: PendingReadingIntent,
   thread: ThreadView,
   { search, hash, seq, replaceAddress, revision, landingThreadId, docPath, setHtmlNavigation }: ThreadPlacement,
 ) {
   const location = thread.placement.status === "placed" ? thread.placement.location : undefined;
   const placed =
-    location?.kind === "html-span" && revision.docs.some((doc) => doc.kind === "html" && doc.path === location.path);
+    (location?.kind === "html-span" &&
+      revision.docs.some((doc) => doc.kind === "html" && doc.path === location.path)) ||
+    (location?.kind === "pdf-page" && revision.resources?.some((doc) => doc.path === location.path));
   const next: ReviewSearch = {
     ...(landingThreadId ? search : leaveReviewSpot(search)),
     tab: placed ? "docs" : "comments",
-    doc: placed ? (docPath ?? location.path) : search.doc,
+    doc: placed ? (location.kind === "pdf-page" ? location.path : (docPath ?? location.path)) : search.doc,
     view: placed ? docView(undefined, search.view) : search.view,
   };
   const nextHash = `thread-${thread.id}`;
-  intent.elementId = placed ? `html-doc-${location.path}` : nextHash;
+  intent.elementId = placed ? `${location.kind === "pdf-page" ? "doc" : "html-doc"}-${location.path}` : nextHash;
   if (placed) intent.block = "start";
   intent.reply ||= !placed;
-  if (placed) setHtmlNavigation({ threadId: thread.id, intent, openCard: landingThreadId === thread.id });
+  if (placed)
+    setHtmlNavigation({
+      threadId: thread.id,
+      intent,
+      openCard: location.kind === "pdf-page" || landingThreadId === thread.id,
+    });
   if (search.tab !== next.tab || search.doc !== next.doc || search.view !== next.view || hash !== nextHash) {
     // The redirect continues this intent; it does not create another one.
     intent.navigation = readingIntent(next, nextHash, seq).navigation;
@@ -234,8 +241,11 @@ function placeRouteThread(
     if (thread?.target.kind === "source-lines" && (search.tab !== "comments" || search.thread)) {
       if (redirectSourceThread(intent, thread, placement)) return true;
     }
-    if (thread?.target.kind === "html-span" && (search.tab !== "comments" || search.thread)) {
-      if (redirectHtmlThread(intent, thread, placement)) return true;
+    if (
+      (thread?.target.kind === "html-span" || thread?.target.kind === "pdf-page") &&
+      (search.tab !== "comments" || search.thread)
+    ) {
+      if (redirectFrameThread(intent, thread, placement)) return true;
     }
   }
   return false;

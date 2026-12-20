@@ -12,14 +12,18 @@ export function pdfLinkUrl(raw: unknown): string | null {
 }
 
 const theme = z.enum(["light", "dark"]);
+const page = z.int().min(1).max(100000);
+export const PDF_MARK_LIMIT = 1000;
 export const PdfFromFrame = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("recense:pdf-ready") }),
-  z.strictObject({ type: z.literal("recense:pdf-loaded"), pages: z.int().min(1).max(100000) }),
+  z.strictObject({ type: z.literal("recense:pdf-loaded"), pages: page }),
   z.strictObject({ type: z.literal("recense:pdf-error"), reason: z.enum(["invalid", "render"]) }),
   z.strictObject({
     type: z.literal("recense:pdf-link"),
     url: z.string().refine((value) => pdfLinkUrl(value) !== null),
   }),
+  z.strictObject({ type: z.literal("recense:pdf-pick"), page, keyboard: z.boolean() }),
+  z.strictObject({ type: z.literal("recense:pdf-mark"), page }),
 ]);
 export type PdfFromFrame = z.infer<typeof PdfFromFrame>;
 
@@ -30,5 +34,15 @@ export const PdfToFrame = z.discriminatedUnion("type", [
     theme,
   }),
   z.strictObject({ type: z.literal("recense:pdf-theme"), theme }),
+  z.strictObject({
+    type: z.literal("recense:pdf-comments"),
+    commenting: z.boolean(),
+    picked: page.nullable(),
+    marks: z
+      .array(z.strictObject({ page, count: z.int().min(1).max(LIMITS.commentsPerHandoff) }))
+      .max(PDF_MARK_LIMIT)
+      .refine((marks) => new Set(marks.map((mark) => mark.page)).size === marks.length),
+  }),
+  z.strictObject({ type: z.literal("recense:pdf-goto"), page }),
 ]);
 export type PdfToFrame = z.infer<typeof PdfToFrame>;

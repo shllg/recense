@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmod, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { LEASE_SECONDS, MODE_LABELS, WaitResult } from "@recense/contract";
+import { LEASE_SECONDS, MODE_LABELS, PDF_PAGE_FEATURE, WaitResult } from "@recense/contract";
 import { sql } from "drizzle-orm";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { run } from "../../main.ts";
@@ -204,22 +204,27 @@ test.each(["before the first take", "after a lost take"])("a denied local proof 
   expect(f.stderr).toEqual(["recense: Could not authenticate the recense server.\n"]);
 });
 
-test("a local restart on a different port sends the next take and confirm to the newly proven URL", async () => {
-  const f = await commandFixture();
+test("a local restart uses the newly proven server's URL and features for the next take", async () => {
+  const features = [PDF_PAGE_FEATURE];
+  const f = await commandFixture(features);
   const record = join(f.dir, "server.json");
   const original = JSON.parse(await readFile(record, "utf8"));
   const newUrl = "http://127.0.0.1:3637";
   clock();
   const requests: string[] = [];
-  f.setResponse(async (url) => {
+  const accepts: string[][] = [];
+  f.setResponse(async (url, init) => {
     requests.push(String(url));
+    if (String(url).endsWith("/take")) accepts.push(JSON.parse(String(init?.body)).accepts);
     if (requests.length === 1) {
+      features.length = 0;
       writeSecretFile(record, JSON.stringify({ ...original, url: newUrl }));
       throw refused();
     }
     return String(url).endsWith("/take") ? Response.json(go) : new Response(null, { status: 204 });
   });
   expect(await run(["wait", reviewId], f.io)).toBe(0);
+  expect(accepts).toEqual([["closed", "pdf-page"], ["closed"]]);
   expect(requests).toEqual([
     `${original.url}/api/v1/reviews/${reviewId}/take`,
     `${newUrl}/api/v1/reviews/${reviewId}/take`,

@@ -86,3 +86,10 @@ test("viewed events carry only a review id, with no revision or content", () => 
   });
   expect(ReviewEvent.safeParse({ type: "viewed", reviewId: "invalid" }).success).toBe(false);
 });
+test("a reviewer can target a PDF path and a one-based page", () => {
+  const target = { kind: "pdf-page", path: "plan.pdf", page: 3 };
+  const request = { revision: 1, target, body: "Clarify this" };
+  expect(CreateThreadRequest.parse(request).target).toEqual(target);
+  for (const change of [{ path: undefined }, { page: 0 }, { page: 100001 }, { page: 1.5 }])
+    expect(CreateThreadRequest.safeParse({ ...request, target: { ...target, ...change } }).success).toBe(false);
+});

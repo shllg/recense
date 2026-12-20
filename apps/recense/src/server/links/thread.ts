@@ -36,6 +36,7 @@ async function threadWhere(
       return { area: "diff", path: place.path };
     case "doc-span":
     case "html-span":
+    case "pdf-page":
     case "source-lines":
       return { area: "doc", path: place.path };
     case "topic":

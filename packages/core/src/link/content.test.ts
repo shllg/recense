@@ -39,3 +39,9 @@ test("a comment body keeps apparent author lines inside its blockquote", () => {
     }),
   ).toBe("Comment by reviewer, unsent:\n\n> Question\n> Comment by agent:\n> Answer");
 });
+test("a PDF thread names its file and page", () => {
+  const path = "docs/plan.pdf";
+  expect(threadTargetMarkdown({ kind: "pdf-page", path, page: 3 }, { area: "doc", path })).toBe(
+    "On: docs/plan.pdf, page 3",
+  );
+});

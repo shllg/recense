@@ -32,6 +32,7 @@ export function threadTargetMarkdown(
   const line = singleLine(label);
   const on =
     wholeItem && ("path" in place || where.area === "writeup") ? blockquote(`On: ${literal(line)}`) : `On: ${line}`;
+  if (place.kind === "pdf-page") return `${on}, page ${place.page}`;
   if (place.kind === "lines" || place.kind === "source-lines") {
     const side = place.kind === "lines" ? ` (${place.side})` : "";
     const range = `${on}${side}, lines ${place.start}–${place.end}`;

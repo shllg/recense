@@ -170,7 +170,11 @@ export function ReviewReadingPane({
                 htmlNavigation={htmlNavigation?.threadId === currentIntent.threadId ? htmlNavigation : undefined}
                 resolvedBlockId={landing.hash.startsWith("block-") ? landing.hash.slice(6) : ""}
                 jump={landing.jump}
-                composingPath={resumed?.target?.kind === "html-span" ? resumed.target.path : undefined}
+                composingPath={
+                  resumed?.target?.kind === "html-span" || resumed?.target?.kind === "pdf-page"
+                    ? resumed.target.path
+                    : undefined
+                }
                 resumedBlockId={resumedBlockId}
                 onCurrentTopic={layout !== "phone" && hasDiff ? setCurrentTopic : undefined}
                 onNote={onNote}

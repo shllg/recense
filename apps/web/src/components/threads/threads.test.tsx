@@ -1190,6 +1190,34 @@ test.each([
   expect(screen.getAllByText(hostile).length).toBeGreaterThanOrEqual(4);
   expect(container.querySelector('script, img, [onerror], [onload], a[href^="javascript:"], iframe')).toBeNull();
 });
+test("Comments shows a PDF page without a quote and links back to the page thread", () => {
+  const target = { kind: "pdf-page", path: "plan.pdf", page: 3 } as const;
+  const thread: ThreadView = { ...base, target, placement: { status: "placed", location: target } };
+  const { container } = mount(
+    <ThreadList reviewId={id} revision={2} threads={[thread]} changedBlocks={[]} onResume={() => {}} />,
+  );
+  expect(screen.getByText("plan.pdf · page 3")).toBeTruthy();
+  expect(container.querySelector(".em-thread-quote")).toBeNull();
+  expect(screen.getByRole("link", { name: /Show/ }).getAttribute("href")).toContain(
+    `tab=docs&doc=plan.pdf&thread=${id}#thread-${id}`,
+  );
+});
+
+test.each([
+  ["block-gone", "The page this comment was on is no longer in the PDF."],
+  ["file-gone", "The PDF this comment was on is no longer in this revision."],
+] as const)("a PDF page explains %s", (reason, sentence) => {
+  mount(
+    card({
+      ...base,
+      createdOn: 2,
+      target: { kind: "pdf-page", path: "plan.pdf", page: 3 },
+      placement: { status: "unplaced", reason },
+    }),
+  );
+  expect(screen.getByText(sentence)).toBeTruthy();
+});
+
 test("Show in place uses placement, preserves revision and encodes doc paths", () => {
   const path = "docs/a b#c.md";
   const options = { phone: false, hasDiff: false };

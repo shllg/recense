@@ -5,7 +5,7 @@ import {
   type Target,
   type ThreadState,
   type TopicMeta,
-  type UnplacedReason,
+  unplacedReason,
 } from "@recense/contract";
 import type { DownloadDiffFile, DownloadDiffReveal } from "./download-diff.ts";
 
@@ -61,14 +61,6 @@ export type DownloadFile = { kind: "writeup" } | { kind: "markdown" | "source" |
 
 // Same sentences as the thread card in the app.
 const hiddenNote = "The writeup no longer shows the text this comment is on.";
-const reasons: Record<UnplacedReason, string> = {
-  "block-gone": "The block this comment was on is gone.",
-  ambiguous: "The quoted text now appears more than once.",
-  "topic-gone": "The topic this comment was on is gone.",
-  "file-gone": "The file this comment was on is no longer in the diff.",
-  "lines-gone": "The lines this comment was on are gone.",
-  "not-placed": "This comment has no place in this revision.",
-};
 
 const emptyThreads = (): FileThreads => ({
   top: [],
@@ -93,6 +85,7 @@ type Spot =
   | { kind: "writeup-span"; blockId: string }
   | { kind: "doc-span"; path: string; blockId: string }
   | { kind: "html-span"; path: string }
+  | { kind: "pdf-page"; path: string; page: number }
   | { kind: "source-lines"; path: string; start: number; end: number }
   | { kind: "lines"; path: string; side: "old" | "new"; start: number; end: number }
   | { kind: "file"; path: string };
@@ -111,6 +104,8 @@ function whereLabel(spot: Spot, titles: Map<string, string>): string {
     case "html-span":
     case "file":
       return spot.path;
+    case "pdf-page":
+      return `${spot.path}, page ${spot.page}`;
     case "source-lines":
       return `${spot.path} · ${range(spot.start, spot.end)} (source)`;
     case "lines":
@@ -168,11 +163,7 @@ export function routeDownloadThreads(input: {
 
     if (placement.status === "unplaced") {
       thread.where = whereLabel(target, titles);
-      const reason = hiddenTarget
-        ? hiddenNote
-        : target.kind === "question" && placement.reason === "block-gone"
-          ? "No longer asked"
-          : reasons[placement.reason];
+      const reason = hiddenTarget ? hiddenNote : unplacedReason(target.kind, placement.reason);
       thread.note = item.createdOn === input.seq ? reason : `${reason} Made on revision ${item.createdOn}.`;
       home.end.push(thread);
       continue;
@@ -202,6 +193,7 @@ export function routeDownloadThreads(input: {
         break;
       }
       case "html-span":
+      case "pdf-page":
         home.end.push(thread);
         break;
       case "source-lines": {

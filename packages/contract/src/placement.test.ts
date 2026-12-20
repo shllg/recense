@@ -12,8 +12,14 @@ test.each([
   { kind: "topic", slug: "routing", part: "title", start: 0, end: 5 },
   { kind: "topic", slug: "routing", part: "summary", start: 1, end: 5 },
   { kind: "review" },
+  { kind: "pdf-page", path: "plan.pdf", page: 3 },
 ])("describes a placed location: %j", (location) => {
   expect(Placement.parse({ status: "placed", location, extra: true })).toEqual({ status: "placed", location });
+});
+
+test("PDF placements require a bounded page and a file path", () => {
+  for (const fields of [{ page: 1 }, ...[0, 100001, 1.5].map((page) => ({ page, path: "plan.pdf" }))])
+    expect(Placement.safeParse({ status: "placed", location: { kind: "pdf-page", ...fields } }).success).toBe(false);
 });
 
 test("accepts the placement reasons and the missing-row fallback", () => {

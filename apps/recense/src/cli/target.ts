@@ -9,7 +9,7 @@ import { CliError, hubFailure, hubFailureReason } from "./http.ts";
 import { readRegular } from "./publish/read.ts";
 import { discoverCapabilities } from "./server-client.ts";
 
-export type HttpTarget = { url: string; token: string; via: "local" | "hub" };
+export type HttpTarget = { url: string; token: string; via: "local" | "hub"; features?: readonly string[] };
 export type Target = HttpTarget | { via: "direct" };
 
 export function attachmentUrl(input: unknown): string {

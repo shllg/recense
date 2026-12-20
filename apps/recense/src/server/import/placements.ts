@@ -12,6 +12,7 @@ import type { placements } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
 import { yieldToLoop } from "../pacing.ts";
 import { WorkTimeout } from "../publish/executor.ts";
+import { fileMediaType } from "../publish/media.ts";
 import { revisionTransition } from "../publish/transitions.ts";
 import type { EncodedPlacementDoc, Executor, SharedSides, Work, WorkLast } from "../publish/work.ts";
 import { checkImportSignal } from "./lifecycle.ts";
@@ -32,7 +33,7 @@ type State = {
 
 function originalLocation(target: Thread["target"], placement: Placement) {
   if (placement.status !== "placed" || target.kind !== placement.location.kind) return false;
-  for (const key of ["questionId", "path", "blockId", "side", "slug", "part", "start", "end"] as const)
+  for (const key of ["questionId", "path", "blockId", "side", "slug", "part", "start", "end", "page"] as const)
     if (key in target && Reflect.get(target, key) !== Reflect.get(placement.location, key)) return false;
   return true;
 }
@@ -96,6 +97,7 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
       questionSet?: { path: string; rows: { questionId: string }[] };
       renderedBlob: string;
       docBlobs: Map<string, string>;
+      pdfMetadata?: ReadonlyMap<string, { pages: number | null }>;
     },
     read: (hash: string) => Promise<ArrayBuffer>,
     execute: Executor,
@@ -273,6 +275,11 @@ export function importPlacements(sizes: ReadonlyMap<string, number>) {
         parsedDocs,
         texts,
         files,
+        pdfs: new Map(
+          revision.files
+            .filter((f) => f.role === "asset" && f.parentDocId === null && fileMediaType(f) === "application/pdf")
+            .map((f) => [f.path, rendered.pdfMetadata?.get(f.newBlob ?? "")?.pages ?? null]),
+        ),
         ...(questionSet && { questions: new Map(questionSet.rows.map((row) => [row.questionId, questionSet.path])) }),
         topics: revision.topicSlugs,
         ...(workThreads.some(({ target }) => target.kind === "topic" && target.part)

@@ -62,6 +62,20 @@ const docs: DownloadFile[] = [
   { kind: "source", path: "s.ts" },
 ];
 
+test("PDF comments go at the end with the path and page", () => {
+  const target = { kind: "pdf-page", path: "plan.pdf", page: 3 } as const;
+  expect(route([thread(target, target)]).base.end).toMatchObject([{ where: "plan.pdf, page 3" }]);
+});
+
+test.each([
+  ["block-gone", "The page this comment was on is no longer in the PDF."],
+  ["file-gone", "The PDF this comment was on is no longer in this revision."],
+] as const)("an unplaced PDF comment explains %s in the download", (reason, note) => {
+  const target = { kind: "pdf-page", path: "plan.pdf", page: 3 } as const;
+  const { base } = route([thread(target, null, { placement: { status: "unplaced", reason } })]);
+  expect(base.end).toMatchObject([{ where: "plan.pdf, page 3", note }]);
+});
+
 test("routes each placed thread to its place in a code review with all docs selected", () => {
   const { base, docs: routed } = route(
     [review, topic, writeupSpan, docSpan, htmlSpan, sourceLines, diffLines, file],
