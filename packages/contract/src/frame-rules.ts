@@ -1,3 +1,4 @@
+import { cleanDocTitle } from "./clean-doc-title.ts";
 import { FRAME_LIMITS } from "./frame-limits.ts";
 
 export const FRAME_TO_PARENT = {
@@ -14,6 +15,7 @@ export const FRAME_TO_PARENT = {
   jumped: "recense:jumped",
   image: "recense:image",
   diagrams: "recense:diagrams",
+  pdfEmbeds: "recense:pdf-embeds",
   threadClick: "recense:thread-click",
   threadRect: "recense:thread-rect",
 } as const;
@@ -30,6 +32,7 @@ export const PARENT_TO_FRAME = {
   goto: "recense:goto",
   changed: "recense:changed",
   diagram: "recense:diagram",
+  pdfEmbed: "recense:pdf-embed",
   commenting: "recense:commenting",
   clearSelection: "recense:clear-selection",
   showThread: "recense:show-thread",
@@ -57,6 +60,8 @@ export const FRAME_FIELDS = {
   mark: ["index", "revision"],
   diagram: ["type", "request", "index", "svg", "width", "height"],
   diagramFailure: ["type", "request", "index", "svg"],
+  pdfEmbed: ["type", "request", "path", "title", "pages", "state"],
+  pdfDrawn: ["type", "request", "path", "title", "pages", "state", "png"],
   commenting: { required: ["type", "enabled", "key"], optional: "hint", allowUndefined: false },
   commentKey: ["key", "mod", "altKey", "shiftKey"],
   clearSelection: ["type"],
@@ -111,4 +116,32 @@ export function isFrameHint(value: unknown): value is string {
 
 export function isDiagramSvg(text: string) {
   return text.startsWith("<svg") && text.isWellFormed();
+}
+
+export const PDF_EMBED_REQUEST_MAX = 2_147_483_647;
+export const PDF_PAGE_LIMIT = 100000;
+export const PDF_THUMB_LIMITS = {
+  minWidth: 32,
+  maxWidth: 256,
+  maxSide: 1024,
+  pngBytes: 1024 * 1024,
+} as const;
+const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+export function isPdfPreviewPng(value: unknown): value is ArrayBuffer {
+  if (
+    !(value instanceof ArrayBuffer) ||
+    value.byteLength < PNG_SIGNATURE.length ||
+    value.byteLength > PDF_THUMB_LIMITS.pngBytes
+  )
+    return false;
+  const bytes = new Uint8Array(value);
+  return PNG_SIGNATURE.every((byte, i) => bytes[i] === byte);
+}
+export function isCleanDocTitle(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= FRAME_LIMITS.titleChars &&
+    cleanDocTitle(value) === value
+  );
 }

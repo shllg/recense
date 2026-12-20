@@ -31,6 +31,8 @@ test("the content path serves exactly the current self-contained strict bridge",
   expect(sharedInputs.sort(), hint).toEqual(
     [
       ...[
+        "clean-doc-title",
+        "count",
         "diagrams",
         "frame-limits",
         "frame-rules",
@@ -52,6 +54,7 @@ test("the content path serves exactly the current self-contained strict bridge",
         "render/glossary-definition",
         "render/glossary-rules",
         "render/issue-reference",
+        "render/pdf-card",
         "render/phrasing",
       ].map((name) => `packages/core/src/${name}.ts`),
     ].sort(),
@@ -120,6 +123,7 @@ test("the bridge bundles exactly the limits it reads, with their contract values
     prefixSuffixChars: 32,
     quoteChars: 2000,
     rectPx: 1_000_000,
+    resourcesPerRevision: 50,
     titleChars: 200,
   });
   expect(LIMITS).toMatchObject(FRAME_LIMITS);

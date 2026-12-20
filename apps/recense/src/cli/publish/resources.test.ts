@@ -163,6 +163,46 @@ test("Markdown doc images use the PDF link guards in both publish paths, never i
     expect(warnings).toContain("bad.pdf: invalid PDF signature");
   }
 });
+test("HTML embeds use the guarded PDF collector in both publish paths", async () => {
+  const f = await setup();
+  await mkdir(join(f.source, "docs"));
+  const names = ["one.pdf", "two.PDF", "three.pdf", "shadow.pdf"];
+  for (const name of [...names, "hidden.pdf", "query.pdf", "credentials.pdf", "other.png"])
+    await writeFile(join(f.source, "docs", name), classicPdf());
+  await writeFile(join(f.source, "outside.pdf"), classicPdf());
+  await symlink(join(f.source, "outside.pdf"), join(f.source, "docs/alias.pdf"));
+  await writeFile(join(f.source, "docs/bad.pdf"), "not a PDF");
+  await writeFile(
+    join(f.source, "docs/plan.html"),
+    `
+    <embed src="one.pdf#page=8"><object data="two%2ePDF">fallback</object><iframe src="three.pdf"></iframe>
+    <div><template shadowrootmode="open"><embed src="shadow.pdf"><object data="one.pdf"></object>
+      <iframe src="two.PDF"></iframe></template></div>
+    <div><template shadowrootmode="closed"><object data="hidden.pdf"></object></template></div>
+    <template><embed src="hidden.pdf"></template><iframe src="hidden.pdf" srcdoc=""></iframe>
+    <iframe srcdoc="&lt;embed src='hidden.pdf'>"></iframe><iframe src="query.pdf?v"></iframe>
+    <embed src="data:application/pdf;base64,QQ=="><object data="javascript:bad()"></object>
+    <embed src="other.png"><object data="../outside.pdf"></object><iframe src="alias.pdf"></iframe>
+    <embed src="credentials.pdf"><object data="bad.pdf"></object>`,
+  );
+  const { manifest, ...options } = await f.shortcut(["docs/plan.html"]);
+  for (const publishOptions of [{}, options]) {
+    const { request } = await f.publish(manifest, publishOptions);
+    expect(request.files.map(({ path, role, parent }) => [path, role, parent])).toEqual([
+      ["plan.html", "doc", undefined],
+      ...names.map((name) => [name, "asset", undefined]),
+    ]);
+    expect(request.files[0]?.assets ?? []).toEqual([]);
+    const warnings = f.warnings.splice(0).join("");
+    expect(warnings).not.toMatch(/hidden|javascript|base64|other.png/);
+    expect(warnings).toContain("query.pdf?v: an HTML link to a PDF cannot carry a query");
+    expect(warnings).toContain("outside.pdf: not a local visible PDF");
+    expect(warnings).toContain("alias.pdf: target leaves the linking folder");
+    expect(warnings).toContain("credentials.pdf: not a local visible PDF");
+    expect(warnings).toContain("bad.pdf: invalid PDF signature");
+  }
+});
+
 test("HTML area and SVG links carry their PDFs", async () => {
   const f = await setup();
   for (const name of ["map.pdf", "svg.pdf", "drawing.pdf"]) await writeFile(join(f.source, name), classicPdf());
@@ -187,7 +227,8 @@ test("a base URL skips anchor PDFs and warns once per distinct PDF href on each 
   await writeFile(
     join(f.source, "plan.html"),
     '<a href="guide.pdf"></a><area href="guide.pdf"><a href="page.html#guide.pdf"></a><base href="specs/">' +
-      '<svg><a xlink:href="guide.pdf?draft#p1"/><a href="guide.pdf#p2"/></svg>',
+      '<svg><a xlink:href="guide.pdf?draft#p1"/><a href="guide.pdf#p2"/></svg>' +
+      '<embed src="guide.pdf"><object data="object.pdf"></object><iframe src="frame.pdf"></iframe>',
   );
   const { manifest, ...options } = await f.shortcut(["plan.html"]);
   for (const publishOptions of [{}, options]) {
@@ -197,6 +238,8 @@ test("a base URL skips anchor PDFs and warns once per distinct PDF href on each 
       "recense: skipped guide.pdf: the HTML doc sets a base URL\n",
       "recense: skipped guide.pdf?draft#p1: the HTML doc sets a base URL\n",
       "recense: skipped guide.pdf#p2: the HTML doc sets a base URL\n",
+      "recense: skipped object.pdf: the HTML doc sets a base URL\n",
+      "recense: skipped frame.pdf: the HTML doc sets a base URL\n",
     ]);
   }
 });

@@ -9,6 +9,7 @@ import {
   type ParentToFrame,
   RepoUrl,
 } from "@recense/contract";
+import { cleanDocTitle, isPdfPath } from "@recense/contract/rules";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { focusEndsCommentOffer, useCommentSurface } from "../../lib/comment-offer.tsx";
 import { claimDraft, useDraftClaim } from "../../lib/composer-owner.ts";
@@ -31,6 +32,7 @@ import { Sheet } from "../ui/Sheet.tsx";
 import type { ReaderProps } from "./BlockReader.tsx";
 import { HtmlDiagramRenderer } from "./HtmlDiagramRenderer.tsx";
 import { Lightbox } from "./Lightbox.tsx";
+import { usePdfPreviews } from "./PdfPreviews.tsx";
 import { visibleReadingArea } from "./reader-thread-ranges.ts";
 import type { LightboxSubject } from "./screenshots.ts";
 import { ThreadPopover } from "./ThreadPopover.tsx";
@@ -158,6 +160,8 @@ export function HtmlDocFrame({
   const linkedCard = useRef<HTMLButtonElement>(null);
   const [gallery, setGallery] = useState<{ items: LightboxSubject[]; index: number } | null>(null);
   const [diagramJob, setDiagramJob] = useState<DiagramJob | null>(null);
+  const previews = usePdfPreviews();
+  const pdfRequest = useRef(0);
   const closeGallery = useCallback(() => setGallery(null), []);
   const lastScroll = useRef<HtmlNavigation | undefined>(undefined);
   const latestDismiss = useRef(dismiss);
@@ -246,6 +250,7 @@ export function HtmlDocFrame({
         latestDismiss.current();
         setGallery(null);
         setDiagramJob(null);
+        pdfRequest.current = 0;
         loads.current = 0;
         gone.current = false;
         readyNow.current = false;
@@ -360,6 +365,24 @@ export function HtmlDocFrame({
         }
       },
       diagrams: setDiagramJob,
+      pdfEmbeds({ request, paths }) {
+        const source = frame.current?.contentWindow;
+        if (!source || !previews || request <= pdfRequest.current) return;
+        pdfRequest.current = request;
+        for (const path of paths) {
+          const resource = previews.resources.get(path);
+          if (!resource || !isPdfPath(path)) continue;
+          const title = cleanDocTitle(resource.title ?? "") || null;
+          const reply = { type: "recense:pdf-embed", request, path, title, pages: resource.pages } as const;
+          post({ ...reply, state: "drawing" });
+          void previews.draw(path).then((picture) => {
+            if (source !== frame.current?.contentWindow || request !== pdfRequest.current) return;
+            // Structured clone keeps the cached buffer available to this and other docs.
+            if (picture) post({ ...reply, state: "drawn", pages: resource.pages ?? picture.pages, png: picture.png });
+            else post({ ...reply, state: "failed" });
+          });
+        }
+      },
       image(message) {
         const allowed = new Set(images);
         const clicked = message.images[message.index];

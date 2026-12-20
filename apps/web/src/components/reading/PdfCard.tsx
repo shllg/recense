@@ -1,7 +1,6 @@
 import { FileText } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
-import { plural } from "../../lib/count.ts";
-import { docTitle } from "../../lib/doc-navigation.ts";
+import { pdfCardText } from "../../../../../packages/core/src/render/pdf-card.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { type Thumbnail, usePdfPreviews } from "./PdfPreviews.tsx";
 
@@ -56,16 +55,14 @@ export function PdfCard({ host, path }: { host: HTMLAnchorElement; path: string 
     };
   }, [previews, resource, path]);
 
-  const title = resource ? docTitle(resource) : "";
-  const pages = resource?.pages ?? preview?.pages;
-  const count = pages ? `${pages} ${plural(pages, "page")}` : "";
+  const text = resource ? pdfCardText(path, resource.title, resource.pages ?? preview?.pages ?? null) : null;
+  const label = text?.label;
   useLayoutEffect(() => {
-    if (!title) return;
-    host.setAttribute("aria-label", `Open PDF ${title}${count ? `, ${count}` : ""}`);
+    if (!label) return;
+    host.setAttribute("aria-label", label);
     return () => host.removeAttribute("aria-label");
-  }, [host, title, count]);
-  if (!resource) return null;
-  const filename = path.split("/").at(-1);
+  }, [host, label]);
+  if (!text) return null;
   return (
     <>
       <span className="recense-pdf-picture" aria-hidden="true">
@@ -73,14 +70,14 @@ export function PdfCard({ host, path }: { host: HTMLAnchorElement; path: string 
       </span>
       <span className="recense-pdf-details">
         <span className="recense-pdf-title" dir="auto">
-          {title}
+          {text.heading}
         </span>
-        {filename !== title && (
+        {text.name && (
           <span className="recense-pdf-name" dir="auto">
-            {filename}
+            {text.name}
           </span>
         )}
-        <span>PDF{count && ` · ${count}`}</span>
+        <span>{text.summary}</span>
       </span>
     </>
   );

@@ -16,6 +16,7 @@ function makeHandlers() {
     issue: vi.fn(),
     position: vi.fn(),
     diagrams: vi.fn(),
+    pdfEmbeds: vi.fn(),
     image: vi.fn(),
     threadClick: vi.fn(),
     threadRect: vi.fn(),

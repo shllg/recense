@@ -5,6 +5,7 @@ import { normalizeGlossaryForm, validGlossaryForm } from "./glossary-form.ts";
 import { LIMITS } from "./limits.ts";
 import { ManifestIssueRefs, PublishLinks, RepoUrl } from "./links.ts";
 import { MediaPins } from "./media-pins.ts";
+import { isPdfPath } from "./path-rules.ts";
 import { isPlainWriteupLine } from "./plain-text.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, OTHER_TOPIC, TopicMeta, TopicSlug } from "./review.ts";
 import { PublishTags } from "./tags.ts";
@@ -314,9 +315,7 @@ export function mediaExtension(path: string): string {
 export const RESOURCES_FEATURE = "pdf-resources";
 export const PDF_HEAD_BYTES = 1024;
 
-export function isPdfPath(path: string): boolean {
-  return path.toLowerCase().endsWith(".pdf");
-}
+export { isPdfPath };
 
 export function pdfSignatureError(head: Uint8Array): string | undefined {
   if (!String.fromCharCode(...head.subarray(0, PDF_HEAD_BYTES)).includes("%PDF-")) return "resource is not a PDF";

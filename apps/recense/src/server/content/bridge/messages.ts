@@ -14,15 +14,20 @@ import {
   FRAME_FIELDS as fields,
   ISSUE_REFS,
   ISSUE_STATES,
+  isCleanDocTitle,
   isDiagramSvg,
   isFilePath,
   isFrameHint,
   isFrameRecord,
   isFrameShortcut,
   isFrameThemeRecord,
+  isPdfPath,
+  isPdfPreviewPng,
   isPlainIssueTitle,
   isRepoUrl,
   isThemeColor,
+  PDF_EMBED_REQUEST_MAX,
+  PDF_PAGE_LIMIT,
   PROSE_SIZES,
   READING_WIDTHS,
   THEME_SCALE_STEPS,
@@ -139,6 +144,18 @@ function diagram(data: Data) {
     integer(data.height, 1, DIAGRAM_DIMENSION_MAX)
   );
 }
+function pdfEmbed(data: Data) {
+  return (
+    integer(data.request, 1, PDF_EMBED_REQUEST_MAX) &&
+    isFilePath(data.path) &&
+    isPdfPath(data.path) &&
+    (data.title === null || isCleanDocTitle(data.title)) &&
+    (data.pages === null || integer(data.pages, 1, PDF_PAGE_LIMIT)) &&
+    (data.state === "drawn"
+      ? exact(data, fields.pdfDrawn) && isPdfPreviewPng(data.png)
+      : (data.state === "drawing" || data.state === "failed") && exact(data, fields.pdfEmbed))
+  );
+}
 const checks = {
   [toFrame.layout]: (data) =>
     typeof data.wide === "boolean" &&
@@ -180,6 +197,7 @@ const checks = {
     (data.fraction === undefined || (typeof data.fraction === "number" && data.fraction >= 0 && data.fraction <= 1)),
   [toFrame.changed]: changed,
   [toFrame.diagram]: diagram,
+  [toFrame.pdfEmbed]: pdfEmbed,
   [toFrame.commenting]: (data) =>
     exact(data, fields.commenting) &&
     typeof data.enabled === "boolean" &&

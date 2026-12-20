@@ -47,7 +47,8 @@ change here needs `recense-security-reviewer`.
   takes images; one the writeup links to from inside the repo or published root. Every asset
   guard applies (real path, Git, published folders, symlinks, secrets). An HTML doc's links are
   the bridge's, read from a tree parsed as the frame parses it (scripting on, real namespaces,
-  open declarative shadow roots): `a` and `area` `href`, SVG `a` `href` or `xlink:href`. Not
+  open declarative shadow roots): `a` and `area` `href`, SVG `a` `href` or `xlink:href`,
+  HTML `embed src`, `object data` and `iframe src` without `srcdoc`. Not
   carried: a link with a query, or any PDF link of an HTML doc with a `<base href>`, which the
   bridge may resolve elsewhere. Two names for one real file are one PDF. A Markdown doc's
   image syntax (including `img`) takes a PDF under the same guards as a link.

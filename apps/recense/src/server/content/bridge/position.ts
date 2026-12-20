@@ -251,10 +251,11 @@ function changeAtPosition(change: () => void, held?: Position) {
   schedulePosition();
 }
 
-export function holdPosition(change: () => void, changed = true) {
+export function holdPosition(change: () => void, mode: "heading" | "layout" | "fixed" = "heading") {
+  if (mode === "layout") return holdLayoutPosition(change);
   const root = documentElement();
   let held: Position | undefined;
-  if (changed && root && headings.length && laidOut(root)) {
+  if (mode === "heading" && root && headings.length && laidOut(root)) {
     const current = position(measure());
     if (pinnedPosition && samePosition(current, landing as Position)) held = pinnedPosition;
     else held = scrolledHeading(current, root);
@@ -366,7 +367,7 @@ function holdAnchor(change: () => void, anchor: ReturnType<typeof readingAnchor>
   return false;
 }
 
-export function holdLayoutPosition(change: () => void) {
+function holdLayoutPosition(change: () => void) {
   const root = documentElement();
   if (!root || !laidOut(root)) return changeAtPosition(change);
   const current = position(measure());

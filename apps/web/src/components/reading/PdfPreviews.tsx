@@ -1,11 +1,11 @@
 import { PdfFromFrame, type PdfToFrame } from "@recense/contract";
+import { isPdfPreviewPng } from "@recense/contract/rules";
 import { createContext, type ReactNode, use, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { PDF_PICTURE_WIDTH } from "../../../../../packages/core/src/render/pdf-card.ts";
 import type { PdfResource, ReadingDoc } from "../../lib/doc-view.ts";
 import { fetchPdf } from "./pdf-bytes.ts";
 
-const THUMB_WIDTH = 96;
 const DRAW_TIMEOUT_MS = 20_000;
-const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 
 export type Thumbnail = Pick<
   Extract<PdfFromFrame, { type: "recense:pdf-thumb-drawn" }>,
@@ -76,7 +76,7 @@ function ThumbnailFrame({ job, complete }: { job: Job; complete: (job: Job, resu
       try {
         const data = await fetchPdf(job.url, signal);
         if (signal.aborted) return;
-        const message: PdfToFrame = { type: "recense:pdf-thumb", request: job.request, data, width: THUMB_WIDTH };
+        const message: PdfToFrame = { type: "recense:pdf-thumb", request: job.request, data, width: PDF_PICTURE_WIDTH };
         frame?.contentWindow?.postMessage(message, "*", [data]);
         sent = true;
       } catch {
@@ -94,8 +94,7 @@ function ThumbnailFrame({ job, complete }: { job: Job; complete: (job: Job, resu
         void send();
       } else if (sent && "request" in message && message.request === job.request) {
         if (message.type === "recense:pdf-thumb-failed") return fail();
-        const bytes = new Uint8Array(message.png);
-        if (PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)) finish(message);
+        if (isPdfPreviewPng(message.png)) finish(message);
       }
     };
     frame.addEventListener(

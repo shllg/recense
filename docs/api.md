@@ -1951,7 +1951,7 @@ with its own dark rules follows the pick in those browsers.
 After `recense:ready`, the parent sends `{ type: "recense:docs", paths: FilePath[] }`, the exact doc and PDF resource
 paths in this revision. One invalid path rejects the whole message and preserves the previous
 paths. Bridge links resolve against the existing document base, decode each segment once, and use the same rejection rules as the core resolver. The parent validates the
-destination again before navigating.
+destination again before navigating. Each valid list also refreshes PDF preview cards.
 
 After ready, before highlights, the parent sends `{ type: "recense:repo", url: RepoUrl }` when a
 repository URL is available. It adds `issues` containing the revision's `issueRefs` only when there
@@ -2046,6 +2046,27 @@ text `oklch(0.44 0.14 295)`. Dark uses `oklch(0.7 0.13 295)` for line and text,
 `oklch(0.6 0.16 295 / 0.14)` for the Full label background and opaque `oklch(0.26 0.04 295)`
 for the Quiet overlay label. A doc's own CSS or markup can still hide marks or show look-alike
 ones, so marks are a reading aid, not proof.
+
+For PDF previews the bridge scans HTML `embed[src]`, `object[data]` and `iframe[src]` without
+`srcdoc`, including open declarative shadow roots. A document `<base href>` disables previews.
+Only a relative reference resolving through the same resolver to a known PDF path gets a card.
+The bridge hides the source in place and puts a fixed-size button in a closed shadow root before
+it. Activation sends `recense:navigate` with that path and an empty fragment to open page 1.
+
+For a nonempty scan the bridge sends `{ type: "recense:pdf-embeds", request, paths }`. The request
+increases from 1 through 2147483647. The list holds 1 to 50 distinct `FilePath` values in document
+order. Only the current ready frame can ask. For each PDF resource of this revision in the list,
+the parent sends `{ type: "recense:pdf-embed", request, path, title, pages, state: "drawing" }`
+immediately, then the same fields with state `"drawn"` and an additional `png` field, or
+`"failed"` without it. Both directions use strict objects. The path ends in `.pdf` ignoring case.
+The title is a nonempty `cleanDocTitle` result or null. Pages is an integer from 1 through 100000
+or null, with the renderer's count filling a missing count on success.
+
+Only the latest request in the same frame generation receives results from the shared hidden
+PDF renderer. The bridge checks the request and listed path and accepts only a PNG-signature
+ArrayBuffer of at most 1 MiB. It shows the picture through a local `image/png` blob URL inside
+the shadow root and revokes it on replacement or removal. Labels are text. A failed preview
+keeps its file name and remains usable.
 
 HTML diagrams use `<pre class="mermaid">` in both recense's look and custom pages. Only
 HTML-namespace `pre` elements qualify. A `pre` qualifies with the exact `mermaid` class token
@@ -3013,7 +3034,8 @@ Publish ignores `prepared` and omits it from the request.
 ends in `.pdf` ignoring case, contains no colon or hidden segment, and is unique across resources,
 docs and media. An optional source also ends in `.pdf` and follows the media source guards.
 The CLI also collects PDFs listed as docs, linked from writeup Markdown or docs, or found in a published folder.
-Markdown doc image syntax (including raw `img`) carries a PDF under the same rules as a doc link.
+Markdown doc image syntax (including raw `img`) and HTML doc embeds (`embed src`, `object data`
+and `iframe src` without `srcdoc`) carry a PDF under the same rules as a doc link.
 A linked PDF must be inside the repository or published root for a writeup, or inside the linking
 document's folder for Markdown and HTML docs. The CLI warns and skips links outside that folder.
 

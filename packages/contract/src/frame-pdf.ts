@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PDF_PAGE_LIMIT, PDF_THUMB_LIMITS } from "./frame-rules.ts";
 import { LIMITS } from "./limits.ts";
 
 export function pdfLinkUrl(raw: unknown): string | null {
@@ -12,13 +13,9 @@ export function pdfLinkUrl(raw: unknown): string | null {
 }
 
 const theme = z.enum(["light", "dark"]);
-export const PDF_PAGE_LIMIT = 100000;
-export const PDF_THUMB_LIMITS = {
-  minWidth: 32,
-  maxWidth: 256,
-  maxSide: 1024,
-  pngBytes: 1024 * 1024,
-} as const;
+
+export { PDF_PAGE_LIMIT, PDF_THUMB_LIMITS };
+
 const page = z.int().min(1).max(PDF_PAGE_LIMIT);
 const pdfData = z.instanceof(ArrayBuffer).refine((buffer) => buffer.byteLength <= LIMITS.assetBytes);
 const request = z.int().nonnegative();

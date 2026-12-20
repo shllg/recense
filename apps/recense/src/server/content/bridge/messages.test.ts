@@ -12,6 +12,9 @@ import {
   FRAME_THEME_ENTRIES,
   FRAME_THEME_KEY_CHARS,
   ISSUE_REFS,
+  PDF_EMBED_REQUEST_MAX,
+  PDF_PAGE_LIMIT,
+  PDF_THUMB_LIMITS,
 } from "@recense/contract/rules";
 import { expect, test } from "vitest";
 import { parentMessage } from "./messages.ts";
@@ -60,6 +63,15 @@ const jump = {
 const goto = { type: "recense:goto", heading: 0, label: "Seed", fraction: 0.5 } as const;
 const diagramFailure = { type: "recense:diagram", request: 1, index: 0, svg: null } as const;
 const diagramResult = { ...diagramFailure, svg: "<svg/>", width: 1, height: 1 };
+const pdf = {
+  type: "recense:pdf-embed",
+  request: 1,
+  path: "docs/guide.PDF",
+  title: "Guide",
+  pages: 1,
+  state: "drawing",
+} as const;
+const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer;
 const toFrame: Examples<ParentToFrame>[] = [
   { message: { type: "recense:layout", wide: false } },
   {
@@ -181,6 +193,29 @@ const toFrame: Examples<ParentToFrame>[] = [
   },
   { message: diagramFailure, invalid: [{ width: 1 }, { svg: "<svg/>" }] },
   {
+    message: pdf,
+    valid: [{ title: null, pages: null, state: "failed" }, { title: '<img src=x onerror="bad()">' }],
+    invalid: [
+      { png },
+      { png: undefined },
+      { path: "../guide.pdf" },
+      { path: "x.png" },
+      { state: "drawn" },
+      { state: "bad" },
+      ...["", " ", "a  b", "a\tb", "a\u202eb", "\ud800", long(LIMITS.titleChars)].map((title) => ({ title })),
+    ],
+  },
+  {
+    message: { ...pdf, state: "drawn", png },
+    invalid: [
+      { state: "failed" },
+      { png: new Uint8Array(png) },
+      { png: new ArrayBuffer(8) },
+      { png: new ArrayBuffer(PDF_THUMB_LIMITS.pngBytes + 1) },
+      { png: "data:image/png;base64,abc" },
+    ],
+  },
+  {
     message: { type: "recense:commenting", enabled: true, key, hint: "Comment" },
     optional: "hint",
     valid: [{ key: null }, { key: { ...key, key: "?", shiftKey: null } }],
@@ -212,6 +247,17 @@ const fromFrame: Examples<FrameToParent>[] = [
   { message: { type: "recense:unpick" } },
   { message: { type: "recense:comment" } },
   { message: { type: "recense:deselect" } },
+  {
+    message: { type: "recense:pdf-embeds", request: 1, paths: ["docs/guide.pdf"] },
+    invalid: [
+      { request: 0 },
+      { request: PDF_EMBED_REQUEST_MAX + 1 },
+      { paths: [] },
+      { paths: ["a.pdf", "a.pdf"] },
+      { paths: ["../x.pdf"] },
+      { paths: Array.from({ length: LIMITS.resourcesPerRevision + 1 }, (_, i) => `${i}.pdf`) },
+    ],
+  },
   {
     message: { type: "recense:navigate", path: "seed.html", fragment: "part" },
     invalid: [
@@ -361,6 +407,7 @@ test("bridge and schema agree at numeric boundaries for every parent message fie
   }));
   const address = { request: [1, DIAGRAM_REQUEST_MAX], index: [0, DIAGRAM_COUNT_MAX - 1] } as const;
   sweep(diagramFailure, address);
+  sweep(pdf, { request: [1, PDF_EMBED_REQUEST_MAX], pages: [1, PDF_PAGE_LIMIT] });
   sweep(diagramResult, { ...address, width: [1, DIAGRAM_DIMENSION_MAX], height: [1, DIAGRAM_DIMENSION_MAX] });
   sweep(goto, { heading: [0, LIMITS.headingsPerDoc - 1], fraction: [0, 1] });
   sweep(jump, {
