@@ -56,6 +56,7 @@ interface ReviewActionsOptions {
   reviewId: string;
   lifecycle: ReviewLifecycle;
   unsentCount: number;
+  revokeItem?: MenuItem;
   howToResume?: { disabled: boolean; onSelect: (origin?: MenuOrigin) => void };
 }
 
@@ -63,6 +64,7 @@ export function useReviewActions({
   reviewId,
   lifecycle,
   unsentCount,
+  revokeItem,
   howToResume,
   keyLabels,
 }: ReviewActionsOptions & {
@@ -254,6 +256,7 @@ export function useReviewActions({
   });
   items.push({ label: "Edit tags…", icon: Tag, opensDialog: true, onSelect: (origin) => open("tags", origin) });
   items.push({ separator: true });
+  if (revokeItem) items.push(revokeItem);
   items.push({
     label: "Delete",
     icon: Trash2,

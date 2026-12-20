@@ -59,6 +59,7 @@ export function ReviewSendBar({
       headerActions={layout !== "phone" ? headerActions : undefined}
       actionsTrigger={layout !== "phone" ? actionsTrigger : undefined}
       onActionsOpenChange={layout !== "phone" ? opinions?.onOpenChange : undefined}
+      revokeItem={layout !== "phone" ? opinions?.revoke : undefined}
       leadingItems={
         layout !== "phone"
           ? [
@@ -87,7 +88,7 @@ export function ReviewSendBar({
                 opensDialog: true,
                 onSelect: (origin) => setDialog({ panel: "details", origin }),
               },
-              ...(opinions?.items ?? []),
+              ...(opinions ? [opinions.issue] : []),
             ]
           : undefined
       }

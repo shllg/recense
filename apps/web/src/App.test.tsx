@@ -708,6 +708,9 @@ test.each([1280, 390])(
     await screen.findByRole("heading", { name: "plan.md" });
     const menu = await openItemMenu();
     const issue = menu.getByRole("menuitem", { name: issueLabel });
+    const comment = menu.getByRole("menuitem", { name: "Comment on review" });
+    expect(issue.querySelector("svg.lucide-messages-square")).not.toBeNull();
+    expect(comment.querySelector("svg.lucide-message-square-plus")).not.toBeNull();
     expect(issue.getAttribute("aria-disabled")).toBe("true");
     expect(menu.queryByRole("menuitem", { name: revokeLabel })).toBeNull();
     settings.resolve(settingsWithPublicOrigin("https://team's.example"));
@@ -733,7 +736,16 @@ test.each([1280, 390])(
     expect(document.body.textContent).not.toContain(opinionCode);
 
     const again = await openItemMenu();
-    fireEvent.click(await again.findByRole("menuitem", { name: revokeLabel }));
+    const revoke = await again.findByRole("menuitem", { name: revokeLabel });
+    expect(revoke.previousElementSibling?.getAttribute("role")).toBe("separator");
+    if (size === 390) {
+      const download = again.getByRole("menuitem", { name: "Download" });
+      expect(revoke.previousElementSibling?.previousElementSibling).toBe(download);
+      expect(revoke.nextElementSibling?.getAttribute("role")).toBe("separator");
+    } else {
+      expect(revoke.nextElementSibling).toBe(again.getByRole("menuitem", { name: "Delete" }));
+    }
+    fireEvent.click(revoke);
     const dialog = within(await screen.findByRole("alertdialog", { name: /Revoke second-opinion codes/ }));
     expect(fetchMock).not.toHaveBeenCalledWith(grantPath, expect.objectContaining({ method: "DELETE" }));
     fireEvent.click(dialog.getByRole("button", { name: /Revoke/ }));

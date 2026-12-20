@@ -121,7 +121,7 @@ function AppFrameContent({
           onSelect: () => void runShortcut("palette.open"),
         },
         { label: "Copy link", icon: LinkIcon, disabled: !review.linksReady, onSelect: copyPageLink },
-        ...(actions?.opinions?.items ?? []),
+        ...(actions?.opinions ? [actions.opinions.issue] : []),
         ...(actions?.onCommentReview
           ? [{ label: "Comment on review", icon: MessageSquarePlus, onSelect: actions.onCommentReview }]
           : []),
@@ -142,6 +142,7 @@ function AppFrameContent({
               ]
             : []),
         { separator: true },
+        ...(actions?.opinions?.revoke ? [actions.opinions.revoke, { separator: true } as const] : []),
         ...textSizeItems(preferences),
         ...changesItems(preferences),
         ...(layout !== "phone" ? readingWidthItems(preferences) : []),
