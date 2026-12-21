@@ -1,12 +1,18 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type RequestListener } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { AGENT_REVIEW_KEY_FEATURE } from "@recense/contract";
+import {
+  AGENT_REVIEW_KEY_FEATURE,
+  CONTRIBUTOR_CONTEXT_FEATURE,
+  DEFAULT_MODE,
+  MODE_LABELS,
+  WaitResult,
+} from "@recense/contract";
 import { expect, onTestFinished, test } from "vitest";
 import { escapeReference } from "./cli/escape.ts";
 
@@ -404,14 +410,9 @@ syncBuiltinESMExports();`,
   30000,
 );
 
-test("the real status line exits silently when stdout is already closed", async () => {
-  const f = await entryFixture();
-  f.env.RECENSE_STATUS_LINE_DEADLINE_MS = "10000";
-  const repo = await statusRepository(f);
+async function localEntryServer(f: Awaited<ReturnType<typeof entryFixture>>, feature: string, handle: RequestListener) {
   const key = Buffer.alloc(32, 3).toString("base64url");
-  const requests: string[] = [];
   const server = createServer((request, response) => {
-    requests.push(request.url ?? "");
     response.setHeader("Content-Type", "application/json");
     if (request.url === "/api/v1/capabilities") {
       const challenge = request.headers["x-recense-challenge"];
@@ -420,27 +421,9 @@ test("the real status line exits silently when stdout is already closed", async 
           "X-Recense-Proof",
           createHmac("sha256", Buffer.from(key, "base64url")).update(challenge).digest("base64url"),
         );
-      response.end(JSON.stringify({ api: 1, version: "0.1.0", features: [AGENT_REVIEW_KEY_FEATURE] }));
-    } else if (request.url?.startsWith("/api/v1/agent/reviews?key=")) {
-      response.end(
-        JSON.stringify({
-          items: [
-            {
-              id: syntheticId,
-              title: "Synthetic review",
-              branch: "synthetic-feature",
-              state: "open",
-              turn: "reviewer",
-              newest: { revision: 3, head: null },
-              approved: null,
-              updatedAt: "2026-01-01T00:00:00.000Z",
-              url: `http://127.0.0.1:3636/r/${syntheticId}`,
-            },
-          ],
-        }),
-      );
+      response.end(JSON.stringify({ api: 1, version: "0.1.0", features: [feature] }));
     } else {
-      response.writeHead(404).end();
+      handle(request, response);
     }
   });
   onTestFinished(async () => {
@@ -464,6 +447,37 @@ test("the real status line exits silently when stdout is already closed", async 
     }),
     writeFile(join(f.state, "agent.token"), `em_${"a".repeat(43)}`, { mode: 0o600 }),
   ]);
+}
+
+test("the real status line exits silently when stdout is already closed", async () => {
+  const f = await entryFixture();
+  f.env.RECENSE_STATUS_LINE_DEADLINE_MS = "10000";
+  const repo = await statusRepository(f);
+  const requests: string[] = [];
+  await localEntryServer(f, AGENT_REVIEW_KEY_FEATURE, (request, response) => {
+    requests.push(request.url ?? "");
+    if (request.url?.startsWith("/api/v1/agent/reviews?key=")) {
+      response.end(
+        JSON.stringify({
+          items: [
+            {
+              id: syntheticId,
+              title: "Synthetic review",
+              branch: "synthetic-feature",
+              state: "open",
+              turn: "reviewer",
+              newest: { revision: 3, head: null },
+              approved: null,
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              url: `http://127.0.0.1:3636/r/${syntheticId}`,
+            },
+          ],
+        }),
+      );
+    } else {
+      response.writeHead(404).end();
+    }
+  });
   // Prove this fixture reaches the write before testing a real closed pipe.
   expect(await f.invoke(repo, ["status", "--line"], [], 12000)).toEqual({
     code: null,
@@ -493,6 +507,65 @@ test("the real status line exits silently when stdout is already closed", async 
   expect(Buffer.concat(stderr).toString()).toBe("");
   expect(requests.filter((url) => url.startsWith("/api/v1/agent/reviews?key="))).toHaveLength(2);
 }, 30000);
+
+test("the real feedback entry confirms once when stderr is already closed", async () => {
+  const f = await entryFixture();
+  const deliveryId = randomUUID();
+  const go = WaitResult.parse({
+    kind: "go",
+    reviewId: syntheticId,
+    deliveryId,
+    revision: 1,
+    sentOn: 1,
+    mode: DEFAULT_MODE,
+    modeLabel: MODE_LABELS[DEFAULT_MODE],
+    instructions: [],
+    approvalSetAside: false,
+    comments: [],
+    contributorContext: [
+      {
+        id: randomUUID(),
+        threadId: randomUUID(),
+        target: { kind: "review" },
+        placement: { status: "placed", location: { kind: "review" } },
+        body: "Check retries.",
+        contributor: { name: "Synthetic laptop", label: "Routing" },
+      },
+    ],
+  });
+  let confirms = 0;
+  await localEntryServer(f, CONTRIBUTOR_CONTEXT_FEATURE, (request, response) => {
+    if (request.method === "POST" && request.url === `/api/v1/reviews/${syntheticId}/take`) {
+      response.end(JSON.stringify(go));
+    } else if (request.method === "POST" && request.url === `/api/v1/deliveries/${deliveryId}/confirm`) {
+      confirms++;
+      response.writeHead(204).end();
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  const child = spawn(process.execPath, [f.entry, "feedback", syntheticId], {
+    cwd: f.directory,
+    env: f.env,
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 12000,
+    killSignal: "SIGKILL",
+  });
+  child.stderr.destroy();
+  const stdout: Buffer[] = [];
+  child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+  const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => resolve({ code, signal }));
+  });
+  onTestFinished(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await closed;
+  });
+  const result = await closed;
+  expect(Buffer.concat(stdout).toString()).toBe(`${JSON.stringify(go)}\n`);
+  expect({ ...result, confirms }).toEqual({ code: 0, signal: null, confirms: 1 });
+}, 15000);
 
 test("the CLI prints its version through a symlink without the caller's NODE_OPTIONS preload", async () => {
   const directory = await mkdtemp(join(tmpdir(), "recense-cli-test-"));

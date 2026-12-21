@@ -60,7 +60,8 @@ if (refusal) {
   if (statusLine || ["wait", "feedback", "read", "opinion", "reply", "mcp", "serve"].includes(process.argv[2] ?? ""))
     process.stdout.on("error", () => {});
   const serving = process.argv[2] === "serve";
-  if (serving) process.stderr.on("error", () => {});
+  // A closed stderr pipe during an advisory write must not prevent confirmation after the Go JSON.
+  if (serving || ["wait", "feedback"].includes(process.argv[2] ?? "")) process.stderr.on("error", () => {});
   process.exitCode = await run(process.argv.slice(2), {
     statusLineSignal: statusLineController?.signal,
     isTTY: process.stdout.isTTY === true,
