@@ -1,0 +1,1 @@
+CREATE INDEX `comments_owner_review_contributor_idx` ON `comments` (`owner_id`,`review_id`) WHERE "comments"."author" = 'contributor';

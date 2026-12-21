@@ -753,6 +753,7 @@ export const comments = sqliteTable(
     ...owned("comments", t),
     index("comments_owner_review_thread_idx").on(t.ownerId, t.reviewId, t.threadId),
     index("comments_owner_review_send_idx").on(t.ownerId, t.reviewId, t.sendId),
+    index("comments_owner_review_contributor_idx").on(t.ownerId, t.reviewId).where(sql`${t.author} = 'contributor'`),
     foreignKey({
       columns: [t.ownerId, t.reviewId, t.threadId],
       foreignColumns: [threads.ownerId, threads.reviewId, threads.id],

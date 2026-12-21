@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { DEFAULT_MODE, LIMITS, MODE_LABELS, type WaitResult } from "@recense/contract";
+import { DEFAULT_MODE, GrantIssued, LIMITS, MODE_LABELS, type TakeAccept, type WaitResult } from "@recense/contract";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { reviews, revisions } from "../../db/schema.ts";
 import { jsonBytes } from "./payload.ts";
@@ -28,7 +28,7 @@ async function seed(threadId: string, count: number, offset = 0, length = 7, rev
   });
 }
 
-async function take() {
+async function take(accepts: readonly TakeAccept[] = []) {
   const result = await takeDelivery(
     f.db,
     {
@@ -40,6 +40,9 @@ async function take() {
     },
     f.reviewId,
     f.deps.now(),
+    undefined,
+    undefined,
+    accepts,
   );
   if (result?.kind !== "go") throw new Error("not go");
   return { result };
@@ -86,18 +89,34 @@ function comment(
 // Seeding 200,000 indexed replies is required to compare bounded history reads at both scales.
 test("200,000 replies read the same bounded history as 2,000 replies, keeping the newest 500", async () => {
   const t = await sentThread();
+  const grant = await f.request(`/reviews/${f.reviewId}/grants`, "POST", { scopes: ["comment"] });
+  expect(grant.status).toBe(201);
+  const { code } = GrantIssued.parse(await grant.json());
+  const summary = "Check retries.";
+  const contribution = await f.request(
+    `/reviews/${f.reviewId}/contributions`,
+    "POST",
+    { code, revision: 1, label: "Routing", comments: [], summary },
+    "agent",
+  );
+  expect(contribution.status).toBe(200);
+  const takeWithContext = async () => (await take(["closed", "contributor"])).result;
   await seed(t.threadId, 2000);
   await f.comment(t.threadId, "Small history feedback");
   await f.send();
-  const small = await observeTake(async () => (await take()).result);
+  const small = await observeTake(takeWithContext);
   await confirm(small.result);
   await seed(t.threadId, 198000, 2000);
   await f.comment(t.threadId, "Large history feedback");
   await f.send();
-  const large = await observeTake(async () => (await take()).result);
+  const large = await observeTake(takeWithContext);
   expect(large.rows).toBe(small.rows);
-  expectIndexedTake(small.plans);
-  expectIndexedTake(large.plans);
+  for (const { result, plans } of [small, large]) {
+    expect(result.contributorContext).toMatchObject([{ body: summary }]);
+    expectIndexedTake(plans);
+    const details = plans.flatMap(({ steps }) => steps.map(({ detail }) => detail));
+    expect(details).toContainEqual(expect.stringContaining("comments_owner_review_contributor_idx"));
+  }
   const delivered = large.result.comments[0];
   expect(delivered?.history.map((h) => h.body)).toEqual(Array.from({ length: 500 }, (_, i) => replyBody(199501 + i)));
   expect(delivered?.historyTrimmed).toBe(true);

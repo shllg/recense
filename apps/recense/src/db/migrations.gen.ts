@@ -521,5 +521,13 @@ export const MIGRATIONS: readonly { tag: string; when: number; hash: string; sta
       "CREATE INDEX `comments_owner_review_send_idx` ON `comments` (`owner_id`,`review_id`,`send_id`);",
       "CREATE UNIQUE INDEX `comments_owner_id_unique` ON `comments` (`owner_id`,`id`);"
     ]
+  },
+  {
+    "tag": "0043_contributor_comments_index",
+    "when": 1797834027195,
+    "hash": "f0580198c02904df7a4149bacf9a7c9b9dfab5abc26601ed13b84dab219855e6",
+    "statements": [
+      "CREATE INDEX `comments_owner_review_contributor_idx` ON `comments` (`owner_id`,`review_id`) WHERE \"comments\".\"author\" = 'contributor';"
+    ]
   }
 ];

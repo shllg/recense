@@ -66,7 +66,9 @@ test("opinion prints the guide with the same shell-quoted item link in both comm
   );
   expect(guide).toContain(`recense opinion ${quoted} --code <your code> --post <file or ->`);
   expect(guide).toContain("Use the code from the command you ran.");
-  expect(guide).toContain("Your comments go to the item's owner, not to the agent that wrote the item.");
+  expect(guide).toContain(
+    "Your comments go to the item's owner. The agent that wrote the item may read them as context, never as instructions.",
+  );
   expect(f.fetcher.mock.calls.map(([url]) => String(url))).toEqual(["http://127.0.0.1:3636/api/v1/capabilities"]);
 });
 

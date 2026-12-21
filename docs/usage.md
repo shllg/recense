@@ -422,9 +422,9 @@ recense opinion 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111' -
 ```
 
 You see the comment beside the passage and the summary on the item. When you press **Send**,
-the author agent acts only on your own comments. A comment you replied to goes with your reply.
-One you resolved stays out. Every other one goes along as context, which the agent reads but
-does not act on.
+the author agent acts only on your own comments and instructions. A comment you replied to goes
+with your reply. One you resolved stays out. Every other one goes along as context, which the
+agent reads but does not act on.
 
 ## Tag items for later
 

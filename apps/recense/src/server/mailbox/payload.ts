@@ -310,14 +310,14 @@ export async function loadContributorContext(
     join threads t on t.owner_id = ${ownerId} and t.review_id = ${reviewId} and t.id = c.thread_id
     left join placements p on p.owner_id = ${ownerId} and p.review_id = ${reviewId}
       and p.thread_id = c.thread_id and p.revision_id = ${revisionId}`;
-  // Contributor comments never have a Send. Its index gives these rows in insertion order.
+  // The partial index gives only contributor comments in insertion order, skipping agent replies.
   const sizes = await q.values<[number, number]>(sql`
     select c.rowid, length(cast(json_object(
       'id', c.id, 'threadId', c.thread_id, 'target', json(t.target), 'placement', ${placementJson},
       'body', c.body, 'contributor', ${contributorJson}) as blob))
-    from comments c indexed by comments_owner_review_send_idx
+    from comments c indexed by comments_owner_review_contributor_idx
     ${joins}
-    where c.owner_id = ${ownerId} and c.review_id = ${reviewId} and c.send_id is null
+    where c.owner_id = ${ownerId} and c.review_id = ${reviewId}
       and c.author = 'contributor' and t.state <> 'resolved' ${pageFilter}
       and not exists (
         select 1 from comments u where u.owner_id = ${ownerId} and u.review_id = ${reviewId}
