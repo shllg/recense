@@ -28,7 +28,7 @@ import { ReviewInbox } from "../components/layout/ReviewInbox.tsx";
 import { ReviewTabs } from "../components/layout/ReviewTabs.tsx";
 import { ReaderRendered } from "../components/reading/reader-rendered.ts";
 import { ReviewCodeSheet } from "../components/review/ReviewCodeSheet.tsx";
-import { type ReviewDialog, ReviewDialogs } from "../components/review/ReviewDialogs.tsx";
+import { type ReviewDialog, ReviewDialogs, RevokeGrantsDialog } from "../components/review/ReviewDialogs.tsx";
 import { ReviewDiffPane } from "../components/review/ReviewDiffPane.tsx";
 import { ReviewPageHeader } from "../components/review/ReviewPageHeader.tsx";
 import { ReviewReadingPane } from "../components/review/ReviewReadingPane.tsx";
@@ -38,6 +38,7 @@ import { threadCounts } from "../components/status/ThreadStateBadge.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { LazyPane } from "../components/ui/LazyPane.tsx";
+import { Menu } from "../components/ui/Menu.tsx";
 import type { MenuOrigin } from "../components/ui/menu-origin.ts";
 import { Sheet } from "../components/ui/Sheet.tsx";
 import { useToast } from "../components/ui/Toast.tsx";
@@ -68,6 +69,7 @@ import { useReadingTarget } from "../lib/use-reading-target.ts";
 import { resumeDraft, useResumedDraft } from "../lib/use-resumed-draft.ts";
 import { useReviewAddress } from "../lib/use-review-address.ts";
 import { useReviewTab } from "../lib/use-review-tab.ts";
+import { useRevokeGrantsItem, useSecondOpinionMenu } from "../lib/use-second-opinion-menu.ts";
 import { ReviewBlocked, useShortcutHints } from "../lib/use-shortcut.tsx";
 import { useWakeTimer } from "../lib/wake-timer.ts";
 
@@ -241,10 +243,12 @@ function LoadedReview({
   };
   const ready = Math.max(published, review.newestRevision);
   const downloadHref = reviewDownloadPath(review.id, seq, [], { theme });
+  const opinions = useSecondOpinionMenu(review, (origin) => setDialog({ panel: "revoke", origin }));
   const downloadReturnFocus = useReviewFrameActions(
     blocked
       ? undefined
       : {
+          opinions,
           onCommentReview: revision ? commentOnReview : undefined,
           downloadHref,
           onDownload: openDownload ? () => openDownload() : undefined,
@@ -374,6 +378,7 @@ function LoadedReview({
                 noticeSlot={noticeSlot}
                 headerActions={headerActions}
                 actionsTrigger={actionsTrigger}
+                opinions={opinions}
                 commentOnReview={commentOnReview}
                 onShowDrafts={showDrafts}
                 openDownload={openDownload}
@@ -469,6 +474,11 @@ function BinNotice({ reviewId }: { reviewId: string }) {
   const toast = useToast();
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  const phone = useLayout() === "phone";
+  const restoreButton = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<{ origin?: MenuOrigin }>();
+  const revoke = useRevokeGrantsItem(reviewId, (origin) => setDialog({ origin }), { load: true, pending });
+  const more = useReviewFrameActions({ opinions: { revoke } });
   const restore = async () => {
     if (busy.current) return;
     busy.current = true;
@@ -492,9 +502,20 @@ function BinNotice({ reviewId }: { reviewId: string }) {
     <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
       <div className="flex flex-col items-start gap-3 p-5">
         <p role="status">This review is in the bin.</p>
-        <Button variant="primary" loading={pending} onClick={() => void restore()}>
-          Restore
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button ref={restoreButton} variant="primary" loading={pending} onClick={() => void restore()}>
+            Restore
+          </Button>
+          {!phone && revoke && <Menu label="More review actions" items={[revoke]} />}
+        </div>
+        {dialog && (
+          <RevokeGrantsDialog
+            reviewId={reviewId}
+            origin={dialog.origin}
+            returnFocus={phone ? more : restoreButton}
+            close={() => setDialog(undefined)}
+          />
+        )}
         <Link to="/settings">Open the bin</Link>
         <BackToInbox />
       </div>
@@ -536,7 +557,7 @@ export function ReviewPage() {
     );
   // Same reason: a refetch that answers 409 keeps the old data.
   else if (query.error instanceof ApiError && query.error.status === 409 && query.error.code === "review_in_bin")
-    content = <BinNotice reviewId={reviewId} />;
+    content = <BinNotice key={reviewId} reviewId={reviewId} />;
   else if (query.data)
     content = (
       <CommentOfferProvider key={reviewId}>

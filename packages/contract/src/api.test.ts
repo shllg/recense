@@ -78,6 +78,17 @@ test("exports the v1 API, limits, file vocabulary and reserved fallback", () => 
     chartValueMax: 1_000_000_000_000,
     publicJsonBytes: 4096,
     commentBodyChars: 20000,
+    contributionComments: 30,
+    contributionBodyChars: 200000,
+    contributionMs: 240_000,
+    contributorComments: 150,
+    itemContributorComments: 600,
+    contributorsPerGrant: 12,
+    activeGrantsPerItem: 10,
+    contributorLabelChars: 60,
+    contributorNameChars: 200,
+    grantMs: 86_400_000,
+    grantBatches: 100,
     instructionChars: 4000,
     quoteChars: 2000,
     rectPx: 1000000,
@@ -183,6 +194,7 @@ test("assigns only the specified scopes to each token kind", () => {
       "take",
       "reply",
       "links:read",
+      "contribute",
       "read",
       "comment",
       "send",
@@ -195,7 +207,7 @@ test("assigns only the specified scopes to each token kind", () => {
   expect(TokenKind.options).toEqual(["admin", "agent", "reviewer"]);
   expect(SCOPES_BY_KIND).toEqual({
     admin: ["pairings:create", "devices:manage", "server:stop"],
-    agent: ["publish", "take", "reply", "links:read"],
+    agent: ["publish", "take", "reply", "links:read", "contribute"],
     reviewer: ["read", "comment", "send", "pairings:create", "devices:manage", "settings:manage"],
   });
 });

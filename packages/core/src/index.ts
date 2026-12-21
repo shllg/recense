@@ -38,6 +38,7 @@ export {
 export { type DocLinks, resolveDocLink, withoutDocQuery } from "./links.ts";
 export { isLockfile } from "./lockfiles.ts";
 export { findPassage, passageFingerprint } from "./passage/passage.ts";
+export { contributionAnchor } from "./place/contribution.ts";
 export { docText, parseDocHtml, placeHtmlSpan } from "./place/html.ts";
 export { lineMap } from "./place/linemap.ts";
 export { type FileSides, placeLines } from "./place/lines.ts";

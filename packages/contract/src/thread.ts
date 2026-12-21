@@ -6,6 +6,9 @@ import { Target } from "./target.ts";
 export const ThreadState = z.enum(["open", "sent", "answered", "resolved"]);
 export type ThreadState = z.infer<typeof ThreadState>;
 
+export const CommentAuthor = z.enum(["user", "agent", "contributor"]);
+export type CommentAuthor = z.infer<typeof CommentAuthor>;
+
 export const Outcome = z.enum(["fixed", "explained", "held", "declined"]);
 export type Outcome = z.infer<typeof Outcome>;
 
@@ -28,7 +31,7 @@ export function validateCommentText(
 ) {
   if (comment.body === "" && comment.answer === undefined)
     ctx.addIssue({ code: "custom", path: ["body"], message: "comment body must not be blank" });
-  if (comment.answer !== undefined && comment.author === "agent")
+  if (comment.answer !== undefined && comment.author !== undefined && comment.author !== "user")
     ctx.addIssue({ code: "custom", path: ["answer"], message: "only user comments can carry answers" });
 }
 

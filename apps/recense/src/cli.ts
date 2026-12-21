@@ -27,6 +27,7 @@ if (
     "wait",
     "feedback",
     "read",
+    "opinion",
     "reply",
     "mcp",
     "stop",
@@ -56,7 +57,7 @@ if (refusal) {
 } else {
   const { run } = await import("./main.ts");
   // The callback reports failed writes; consume the matching stream error event too.
-  if (statusLine || ["wait", "feedback", "read", "reply", "mcp", "serve"].includes(process.argv[2] ?? ""))
+  if (statusLine || ["wait", "feedback", "read", "opinion", "reply", "mcp", "serve"].includes(process.argv[2] ?? ""))
     process.stdout.on("error", () => {});
   const serving = process.argv[2] === "serve";
   if (serving) process.stderr.on("error", () => {});

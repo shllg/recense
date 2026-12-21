@@ -7,6 +7,7 @@ import { removeReviewQueries } from "../../api/mutations.ts";
 import type { useLayout } from "../../lib/layout.ts";
 import type { unsentFeedback } from "../../lib/questions.ts";
 import type { ReviewAddress } from "../../lib/use-review-address.ts";
+import type { SecondOpinionMenu } from "../../lib/use-second-opinion-menu.ts";
 import { SendBar } from "../send/SendBar.tsx";
 import type { MenuOrigin } from "../ui/menu-origin.ts";
 import type { ReviewDialog } from "./ReviewDialogs.tsx";
@@ -21,6 +22,7 @@ interface ReviewSendBarProps {
   noticeSlot: HTMLElement | null;
   headerActions: HTMLElement | null;
   actionsTrigger: RefObject<HTMLButtonElement | null>;
+  opinions?: SecondOpinionMenu;
   commentOnReview: () => void;
   onShowDrafts: () => void;
   openDownload: ((origin?: MenuOrigin) => void) | undefined;
@@ -40,6 +42,7 @@ export function ReviewSendBar({
   noticeSlot,
   headerActions,
   actionsTrigger,
+  opinions,
   commentOnReview,
   onShowDrafts,
   openDownload,
@@ -55,6 +58,8 @@ export function ReviewSendBar({
       noticeContainer={noticeSlot}
       headerActions={layout !== "phone" ? headerActions : undefined}
       actionsTrigger={layout !== "phone" ? actionsTrigger : undefined}
+      onActionsOpenChange={layout !== "phone" ? opinions?.onOpenChange : undefined}
+      revokeItem={layout !== "phone" ? opinions?.revoke : undefined}
       leadingItems={
         layout !== "phone"
           ? [
@@ -83,6 +88,7 @@ export function ReviewSendBar({
                 opensDialog: true,
                 onSelect: (origin) => setDialog({ panel: "details", origin }),
               },
+              ...(opinions ? [opinions.issue] : []),
             ]
           : undefined
       }

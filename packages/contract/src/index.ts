@@ -40,6 +40,7 @@ export * from "./questions.ts";
 export * from "./review.ts";
 export * from "./review-link.ts";
 export * from "./sample.ts";
+export * from "./second-opinion.ts";
 export * from "./send.ts";
 export * from "./settings.ts";
 export * from "./storage.ts";

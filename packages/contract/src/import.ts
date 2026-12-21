@@ -10,10 +10,11 @@ import type { MediaPinsEntry } from "./media-pins.ts";
 import { PublishRequest, Sha256 } from "./publish.ts";
 import { StoredAnswer } from "./questions.ts";
 import { FileFlag, FilePath, FileRole, FileStatus, TopicMeta, TopicSlug } from "./review.ts";
+import { Contributor } from "./second-opinion.ts";
 import { GoMode, SendRequest } from "./send.ts";
 import { PublishTags } from "./tags.ts";
 import { Target } from "./target.ts";
-import { CommentText, Outcome, ThreadState, validateAnswerComment } from "./thread.ts";
+import { CommentAuthor, CommentText, Outcome, ThreadState, validateAnswerComment } from "./thread.ts";
 
 const id = z.uuid();
 const time = z.iso.datetime();
@@ -120,12 +121,17 @@ const ImportRows = z.object({
     .optional(),
   writeups: z.array(z.object({ ...revisionRow, sourceBlob: Sha256, renderedBlob: Sha256 })),
   threads: z.array(z.object({ ...reviewRow, target: Target, state: ThreadState, createdRevisionId: id, ...dates })),
+  contributors: z
+    .array(Contributor.extend({ ...reviewRow, createdAt: time }))
+    .max(LIMITS.itemContributorComments)
+    .optional(),
   comments: z.array(
     z
       .object({
         ...reviewRow,
         threadId: id,
-        author: z.enum(["user", "agent"]),
+        author: CommentAuthor,
+        contributorId: id.optional(),
         body: CommentText,
         answer: StoredAnswer.optional(),
         outcome: Outcome.nullable(),
@@ -133,7 +139,12 @@ const ImportRows = z.object({
         ...dates,
       })
       .superRefine(validateAnswerComment)
-      .refine((c) => (c.author === "user" ? c.outcome === null : c.outcome !== null && c.sendId === null)),
+      .refine((c) => (c.author === "contributor") === (c.contributorId !== undefined), {
+        path: ["contributorId"],
+        message: "only contributor comments require a contributor id",
+      })
+      .refine((c) => (c.author === "agent") === (c.outcome !== null), "only agent replies require an outcome")
+      .refine((c) => c.author === "user" || c.sendId === null, "only user comments can be sent"),
   ),
   sends: z.array(
     z
@@ -171,6 +182,7 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
     ...(bundle.agentNotes ?? []),
     ...bundle.writeups,
     ...bundle.threads,
+    ...(bundle.contributors ?? []),
     ...bundle.comments,
     ...bundle.sends,
     ...bundle.deliveries,
@@ -189,7 +201,14 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
     if (new Set(notes.map((note) => note.ord)).size !== notes.length) issue("duplicate agent note order");
     if (!files.has(fileId)) issue("missing agent note file");
   }
-  for (const r of [...bundle.revisions, ...bundle.threads, ...bundle.comments, ...bundle.sends, ...bundle.deliveries])
+  for (const r of [
+    ...bundle.revisions,
+    ...bundle.threads,
+    ...(bundle.contributors ?? []),
+    ...bundle.comments,
+    ...bundle.sends,
+    ...bundle.deliveries,
+  ])
     if (r.reviewId !== bundle.review.id) issue("foreign review reference");
   for (const r of [...bundle.files, ...bundle.topics, ...bundle.writeups, ...bundle.sends, ...bundle.docAssets])
     if (!revisions.has(r.revisionId)) issue("missing revision");
@@ -204,6 +223,7 @@ export const ImportBundle = BundleRows.superRefine((bundle, ctx) => {
     }
   }
   for (const c of bundle.comments) {
+    if (c.contributorId !== undefined && !index.contributors.has(c.contributorId)) issue("missing comment contributor");
     const thread = threads.get(c.threadId);
     if (!thread) issue("missing comment thread");
     else if ((thread.target.kind === "question" && c.author === "user") !== (c.answer !== undefined))

@@ -1,4 +1,5 @@
 import { Target, type ThreadView } from "@recense/contract";
+import { isUnsentComment } from "./comments.ts";
 import { answerBaseline, draftAnswer } from "./questions.ts";
 
 const prefix = "recense.draft.";
@@ -78,7 +79,7 @@ export function listDrafts(reviewId: string): SavedDraft[] {
 type Comment = ThreadView["comments"][number];
 // Both Resume and a settled read can discover a remote Send or deletion.
 export function canResumeEdit(key: string, comment?: Comment): comment is Comment & { sent: false } {
-  if (comment && !comment.sent) return true;
+  if (comment && isUnsentComment(comment)) return true;
   if (isCleanEdit(key, comment?.body, comment?.sent)) clearDraft(key);
   return false;
 }

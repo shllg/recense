@@ -17,8 +17,8 @@ import {
 } from "@recense/core";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { readHandoffAnswers } from "../../db/repo/questions.ts";
-import { commentOrder } from "../../db/repo/thread-access.ts";
-import { comments, placements, revisions, threads } from "../../db/schema.ts";
+import { commentContributor, commentOrder, contributorFields } from "../../db/repo/thread-access.ts";
+import { comments, contributors, placements, revisions, threads } from "../../db/schema.ts";
 import { ApiError } from "../http/errors.ts";
 import { type ReadContext, type Revision, readTopic, writeupBytes } from "./sources.ts";
 
@@ -119,12 +119,14 @@ export async function readThread(
         body: comments.body,
         answer: comments.answer,
         author: comments.author,
+        contributor: contributorFields,
         outcome: comments.outcome,
         sendId: comments.sendId,
         id: comments.id,
         ord: order,
       })
       .from(comments)
+      .leftJoin(contributors, commentContributor(ownerId, reviewId))
       .where(
         and(
           eq(comments.ownerId, ownerId),

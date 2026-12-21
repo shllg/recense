@@ -2,8 +2,10 @@ import {
   APPROVED_ACTIVE_HOURS,
   APPROVED_ACTIVE_LIMIT,
   type CreateItemViewRequest,
+  GrantIssued,
   InboxGroup,
   type InboxItem,
+  type IssueGrantRequest,
   type ItemTagsChange,
   ItemView,
   ItemViewList,
@@ -27,6 +29,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useMemo, useSyncExternalStore } from "react";
+import { isUnsentComment } from "../lib/comments.ts";
 import {
   beginDraftSave,
   clearDraft,
@@ -43,7 +46,7 @@ import { useReadOnlyReview } from "../lib/read-only-review.ts";
 import { viewedState } from "../lib/viewed-state.ts";
 import { viewedTargets } from "../lib/viewed-targets.ts";
 import { ApiError, change, patch, post } from "./client.ts";
-import { type InboxData, serverNow, viewsQuery } from "./queries.ts";
+import { grantsPath, grantsQuery, type InboxData, serverNow, viewsQuery } from "./queries.ts";
 
 function applyViewed(view: RevisionView, body: ViewedRequest): RevisionView {
   if (view.seq !== body.revision) return view;
@@ -228,14 +231,12 @@ function applyAccepted(client: QueryClient, reviewId: string, { kind, revision }
         ? {
             ...view,
             threads: view.threads.map((thread) =>
-              thread.comments.some((comment) => comment.author === "user" && comment.sent === false)
+              thread.comments.some(isUnsentComment)
                 ? {
                     ...thread,
                     state: "sent",
                     comments: thread.comments.map((comment) =>
-                      comment.author === "user" && comment.sent === false
-                        ? { ...comment, sent: true, sentOn: revision }
-                        : comment,
+                      isUnsentComment(comment) ? { ...comment, sent: true, sentOn: revision } : comment,
                     ),
                   }
                 : thread,
@@ -337,10 +338,39 @@ export function useReviewMutation(reviewId: string, key?: string) {
   return { ...mutation, isPending: pending || mutation.isPending };
 }
 
-/** Drop a deleted review's cached detail and revisions after leaving its route. */
+/** Drop a deleted review's cached data after leaving its route. */
 export function removeReviewQueries(client: QueryClient, reviewId: string) {
   client.removeQueries({ queryKey: ["review", reviewId] });
   client.removeQueries({ queryKey: ["revision", reviewId] });
+  client.removeQueries({ queryKey: grantsQuery(reviewId).queryKey });
+}
+
+function refreshGrants(client: QueryClient, reviewId: string, action: "issue" | "revoke") {
+  const { queryKey } = grantsQuery(reviewId);
+  // A first read started when the menu opened may still predate the write.
+  void client.cancelQueries({ queryKey });
+  if (action === "revoke") client.setQueryData(queryKey, { grants: [] });
+  void client.invalidateQueries({ queryKey, refetchType: "all" });
+}
+
+export function useIssueGrant(reviewId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    // Never queue a clipboard operation for a later reconnect or keep the issued code after reset.
+    networkMode: "always",
+    gcTime: 0,
+    mutationFn: () => post(grantsPath(reviewId), { scopes: ["comment"] } satisfies IssueGrantRequest, GrantIssued),
+    onSuccess: () => refreshGrants(client, reviewId, "issue"),
+  });
+}
+
+export function useRevokeGrants(reviewId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: () => change(grantsPath(reviewId), "DELETE"),
+    onSuccess: () => refreshGrants(client, reviewId, "revoke"),
+  });
 }
 
 export function isMissingView(error: unknown) {

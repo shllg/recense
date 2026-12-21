@@ -1,0 +1,63 @@
+import { type ContributionRefusal, LIMITS, type Target } from "@recense/contract";
+import { normalizeText } from "../render/normalize.ts";
+import { completeLineTarget } from "./lines.ts";
+import type { PlaceContext } from "./place.ts";
+import { firstTwoMatches } from "./search.ts";
+import { spanContext } from "./span.ts";
+
+/** Check only the named location. Ordinary placement can search elsewhere on later revisions. */
+export function contributionAnchor(
+  target: Target,
+  ctx: Pick<PlaceContext, "writeup" | "docs" | "sources" | "files" | "topics" | "topicText">,
+): Target | ContributionRefusal {
+  let text: string;
+  switch (target.kind) {
+    case "review":
+      return target;
+    case "file":
+      return ctx.files.has(target.path) ? target : "target-missing";
+    case "source-lines": {
+      const source = ctx.sources?.get(target.path);
+      if (!source) return "target-missing";
+      return completeLineTarget(target, source.text) ?? "lines-mismatch";
+    }
+    case "lines": {
+      const file = ctx.files.get(target.path);
+      if (!file) return "target-missing";
+      const side = target.side === "old" ? file.oldText : file.newText;
+      if (side === undefined) return "lines-mismatch";
+      return completeLineTarget(target, side) ?? "lines-mismatch";
+    }
+    case "topic": {
+      if (!ctx.topics.has(target.slug)) return "target-missing";
+      if (!target.part) return target;
+      const topic = ctx.topicText?.get(target.slug);
+      if (!topic) return "target-missing";
+      text = normalizeText(topic[target.part]);
+      break;
+    }
+    case "html-span": {
+      const doc = ctx.docs.get(target.path);
+      if (doc?.kind !== "html") return "target-missing";
+      text = doc.text ?? "";
+      break;
+    }
+    case "writeup-span":
+    case "doc-span": {
+      const doc = target.kind === "doc-span" ? ctx.docs.get(target.path) : undefined;
+      const blocks = target.kind === "writeup-span" ? ctx.writeup : doc?.kind === "markdown" ? doc.blocks : [];
+      const block = blocks.find((b) => b.id === target.blockId);
+      if (!block) return "target-missing";
+      text = normalizeText(block.text);
+      break;
+    }
+    default:
+      return "target-missing";
+  }
+  const quote = normalizeText(target.quote ?? "");
+  if (!quote || quote.length > LIMITS.quoteChars) return "quote-missing";
+  const [start, second] = firstTwoMatches(text, quote);
+  if (start === undefined) return "quote-missing";
+  if (second !== undefined) return "quote-repeated";
+  return { ...target, quote, ...spanContext(text, start, start + quote.length) };
+}

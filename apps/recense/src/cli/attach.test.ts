@@ -5,8 +5,10 @@ import { join } from "node:path";
 import {
   AGENT_TAGS_FEATURE,
   Capabilities,
+  ContributionResult,
   DIFF_IMAGES_FEATURE,
   FLAGGED_TEXT_SIDE_FEATURE,
+  GrantIssued,
   HISTORICAL_ANSWER_CHOICES_FEATURE,
   InboxList,
   LIMITS,
@@ -15,6 +17,7 @@ import {
   REMOVED_MEDIA_FEATURE,
   REVIEW_BIN_FEATURE,
   RevisionView,
+  SECOND_OPINION_FEATURE,
   type Target,
   ThreadCreated,
   WaitResult,
@@ -380,6 +383,83 @@ describe.each(["HTTP", "in-process"])("%s transport", (mode) => {
       expect(original?.answer?.dropped).toEqual([alpha, gamma]);
     },
   );
+
+  test("attach holds second opinions until the hub can import them without credentials", async () => {
+    const f = await fixture();
+    const { reviewId, revision } = (await f.publish()).result;
+    const local = await f.reviewer();
+    const path = `/reviews/${reviewId}/revisions/${revision}`;
+    const view = RevisionView.parse(await (await local.request(path)).json());
+    const blockId = view.writeup.sections.find((s) => s.key === "overview")?.blocks[0]?.id;
+    const issued = await local.request(`/reviews/${reviewId}/grants`, { scopes: ["comment"] });
+    const { code, grant } = GrantIssued.parse(await issued.json());
+    const batch = {
+      revision,
+      label: "Garden",
+      summary: "Check the plan.",
+      comments: [{ target: { kind: "writeup-span", blockId, quote: "overview" }, body: "Add a diagram." }],
+    };
+    const file = join(f.source, "comments.json");
+    await writeFile(file, JSON.stringify(batch));
+    const opinion = await f.command(["opinion", `/r/${reviewId}`, "--code", code, "--post", file]);
+    expect(opinion.code, opinion.text).toBe(0);
+    const result = ContributionResult.parse(JSON.parse(opinion.stdout.join("")));
+    expect(result.posted.map((row) => row.at)).toEqual([0, "summary"]);
+    expect(result.contributor).toEqual({ name: local.instance.name, label: batch.label });
+
+    const fetcher = globalThis.fetch;
+    const older = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetcher(input, init);
+      if (String(input) !== `${f.hub.url}/api/v1/capabilities`) return response;
+      const caps = Capabilities.parse(await response.json());
+      return Response.json({ ...caps, features: caps.features.filter((name) => name !== SECOND_OPINION_FEATURE) });
+    });
+    const attach = () => f.command(["attach", f.pairing.url]);
+    const held = await attach();
+    expect(held.code, held.text).toBe(0);
+    expect(held.stderr).toContain("recense: 1 review with second opinions left out. Update the hub and retry.\n");
+    expect(held.text).toContain("copied 0 reviews, skipped 1.");
+    expect(older.mock.calls.some(([url]) => /\/blobs\/|\/import$/.test(String(url)))).toBe(false);
+    expect(await takeDirect(f.stateDir, reviewId, 0)).toMatchObject({ kind: "pending" });
+    older.mockRestore();
+
+    const requests = vi.spyOn(globalThis, "fetch");
+    const copied = await attach();
+    expect(copied.code, copied.text).toBe(0);
+    expect(copied.text).toContain("copied 1 reviews, skipped 0.");
+    const json = String(requests.mock.calls.find(([url]) => String(url).endsWith("/import"))?.[1]?.body);
+    expect(json).not.toContain(code);
+    expect(json).not.toContain(grant.id);
+    expect(json).not.toMatch(/"(grants|codeHash|grantId|tokenId)"/);
+    const bundle = JSON.parse(json);
+    expect(bundle.contributors).toEqual([
+      { id: expect.any(String), reviewId, ...result.contributor, createdAt: expect.any(String) },
+    ]);
+    expect(bundle.comments).toMatchObject(
+      result.posted.map(({ commentId }) => ({
+        id: commentId,
+        author: "contributor",
+        contributorId: bundle.contributors[0].id,
+      })),
+    );
+    const headers = await hubReviewerHeaders(f);
+    const imported = RevisionView.parse(await (await fetch(`${f.hub.url}/api/v1${path}`, { headers })).json());
+    for (const { threadId, commentId, at } of result.posted) {
+      expect(imported.threads.find((thread) => thread.id === threadId)).toMatchObject({
+        placement: { status: "placed" },
+        comments: [
+          {
+            id: commentId,
+            author: "contributor",
+            contributor: result.contributor,
+            body: at === "summary" ? batch.summary : batch.comments[at]?.body,
+            sent: false,
+            sentOn: null,
+          },
+        ],
+      });
+    }
+  });
 
   test("an older hub copies only the reviewer-tagged item until it supports agent tags", async () => {
     const f = await fixture();

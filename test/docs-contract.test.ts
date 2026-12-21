@@ -172,6 +172,13 @@ test("the API documents the standalone link-read constants under Reading a link"
   expect(reading).toContain(`${linkRead.LINK_READ_MARKDOWN_BYTES} UTF-8 bytes`);
 });
 
+test("the architecture documents second-opinion access and storage", () => {
+  const doc = readFileSync(join(repo, "docs/architecture.md"), "utf8").replace(/\s+/g, " ");
+  expect(doc).toMatch(/`post_second_opinion`[^.]*refuse direct mode/);
+  expect(doc).toMatch(/machine token[^.]*cross instances[^.]*second-opinion batch[^.]*code for that one item/i);
+  for (const field of ["grants", "contributors", "comments.contributor_id"]) expect(doc).toContain(`\`${field}\``);
+});
+
 test.each(["setup/attach.md", "setup/hub-network.md", "setup/hub-tailscale.md", "architecture.md"])(
   "%s explains which reviews an agent can reach with a copied link",
   (path) => {

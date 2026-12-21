@@ -44,6 +44,8 @@ export function SendBar({
   noticeContainer,
   headerActions,
   leadingItems,
+  revokeItem,
+  onActionsOpenChange,
   actionsTrigger,
   onShowDrafts,
 }: {
@@ -61,6 +63,8 @@ export function SendBar({
   phone?: boolean;
   headerActions?: HTMLElement | null;
   leadingItems?: MenuItem[];
+  revokeItem?: MenuItem;
+  onActionsOpenChange?: (open: boolean) => void;
   actionsTrigger?: RefObject<HTMLButtonElement | null>;
   noticeContainer?: HTMLElement | null;
   onShowDrafts?: () => void;
@@ -320,6 +324,8 @@ export function SendBar({
       unsentCount={unsentCount}
       phone={phone}
       leadingItems={leadingItems}
+      revokeItem={revokeItem}
+      onOpenChange={onActionsOpenChange}
       triggerRef={actionsTrigger}
       howToResume={
         !phone && agent ? { disabled: !canResume || sending, onSelect: (origin) => setResume({ origin }) } : undefined

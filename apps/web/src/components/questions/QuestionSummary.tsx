@@ -180,7 +180,8 @@ export function QuestionSummary(props: SummaryProps) {
         </div>
       )}
       {fullScreen && <SummarySend {...props} />}
-      {fullScreen && (answered.length > 0 || deck.some((card) => card.thread) || removed.length > 0) && (
+      {/* Comments also leads to the item's More menu when the full-screen Ask has no header. */}
+      {fullScreen && (
         <Button size="lg" variant="ghost" onClick={props.onShowDrafts}>
           Open comments
         </Button>

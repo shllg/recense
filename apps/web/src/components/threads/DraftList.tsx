@@ -17,7 +17,7 @@ function Discard({ draft, className }: { draft: SavedDraft; className?: string }
   );
 }
 
-function UnavailableEdit({ draft, reason }: { draft: SavedDraft; reason: "sent" | "deleted" }) {
+function UnavailableEdit({ draft, reason }: { draft: SavedDraft; reason: "sent" | "deleted" | "read-only" }) {
   const body = loadDraft(draft.key);
   const { text, copy, result, status } = useCopyText(body, "text");
   return (
@@ -26,7 +26,8 @@ function UnavailableEdit({ draft, reason }: { draft: SavedDraft; reason: "sent" 
         <span ref={text}>{body}</span>
       </p>
       <p className="my-2 text-fg-2 [font:var(--type-ui)]">
-        This comment was {reason}, so this edit can no longer be saved. Copy the text if you need it, then discard it.
+        This comment {reason === "read-only" ? "is read-only" : `was ${reason}`}, so this edit can no longer be saved.
+        Copy the text if you need it, then discard it.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" icon={Copy} className="any-pointer-coarse:min-h-(--touch-min)" onClick={copy}>
@@ -68,10 +69,11 @@ export function DraftList({
     if (takeDraftListRequest(reviewId)) heading?.focus();
   });
   if (!drafts.length) return null;
-  const comments = new Map<string, "sent" | "editable">();
+  const comments = new Map<string, "sent" | "editable" | "read-only">();
   if (threads && drafts.some((draft) => draft.commentId)) {
     for (const thread of threads)
-      for (const comment of thread.comments) comments.set(comment.id, comment.sent ? "sent" : "editable");
+      for (const comment of thread.comments)
+        comments.set(comment.id, comment.author !== "user" ? "read-only" : comment.sent ? "sent" : "editable");
   }
   return (
     <section aria-label="Unsaved comments" className="space-y-3">

@@ -55,3 +55,23 @@ export function copyText(text: string, settle: (copied: boolean) => void, select
     fallback();
   }
 }
+
+/** Safari needs the write itself inside the gesture, even when the text comes from a request. */
+export async function copyPromisedText(text: Promise<string>): Promise<boolean> {
+  const currentCopy = ++latestCopy;
+  if (typeof ClipboardItem === "function" && typeof navigator.clipboard?.write === "function") {
+    const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
+    try {
+      const item = new ClipboardItem({ "text/plain": blob });
+      await Promise.all([blob, navigator.clipboard.write([item])]);
+      return true;
+    } catch (error) {
+      // Some implementations accept only immediate values and throw before reading the promise.
+      await blob;
+      if (!(error instanceof TypeError)) return false;
+    }
+  }
+  const value = await text;
+  if (currentCopy !== latestCopy) return false;
+  return new Promise((resolve) => copyText(value, resolve));
+}

@@ -12,6 +12,7 @@ import type { Db, Queries } from "../../db/client.ts";
 import {
   agentNotes,
   comments,
+  contributors,
   deliveries,
   diffImages,
   docAssets,
@@ -110,6 +111,7 @@ interface CopyGateOptions {
   hubHasAgentTags: boolean;
   hubHasResources: boolean;
   hubHasPdfPage: boolean;
+  hubHasSecondOpinion: boolean;
   hubHasQuestions?: boolean;
   hubHasRemovedMedia?: boolean;
   hubHasFlaggedTextSide: boolean;
@@ -126,6 +128,7 @@ async function copyGate(
     hubHasAgentTags,
     hubHasResources,
     hubHasPdfPage,
+    hubHasSecondOpinion,
     hubHasQuestions,
     hubHasRemovedMedia,
     hubHasFlaggedTextSide,
@@ -165,6 +168,15 @@ async function copyGate(
       .limit(1)
       .get();
     if (pageThread) return { kind: "unsupportedPdfPage" as const };
+  }
+  if (!hubHasSecondOpinion) {
+    const opinion = await q
+      .select({ id: comments.id })
+      .from(comments)
+      .where(and(eq(comments.ownerId, ownerId), eq(comments.reviewId, reviewId), eq(comments.author, "contributor")))
+      .limit(1)
+      .get();
+    if (opinion) return { kind: "unsupportedSecondOpinion" as const };
   }
   if (
     !hubHasFlaggedTextSide &&
@@ -272,6 +284,7 @@ export async function snapshot(
   hubHasHistoricalChoices = false,
   hubHasPdfPage = false,
   hubHasRemovedMedia = false,
+  hubHasSecondOpinion = false,
   checkWriteups?: (bundle: ImportBundle) => ReturnType<typeof checkBundleWriteups>,
 ) {
   // Recheck under the writer lock: binning can race registration and earlier copies, even on a resend.
@@ -286,6 +299,7 @@ export async function snapshot(
       hubHasAgentTags,
       hubHasResources,
       hubHasPdfPage,
+      hubHasSecondOpinion,
       hubHasFlaggedTextSide,
       hubHasQuestions,
       hubHasRemovedMedia,
@@ -344,6 +358,17 @@ export async function snapshot(
     .from(threads)
     .where(and(eq(threads.ownerId, ownerId), eq(threads.reviewId, reviewId)))
     .orderBy(sql`${threads}.rowid`);
+  const contributorRows = await q
+    .select({
+      id: contributors.id,
+      reviewId: contributors.reviewId,
+      name: contributors.name,
+      label: contributors.label,
+      createdAt: contributors.createdAt,
+    })
+    .from(contributors)
+    .where(and(eq(contributors.ownerId, ownerId), eq(contributors.reviewId, reviewId)))
+    .orderBy(sql`${contributors}.rowid`);
   const commentRows = await q
     .select()
     .from(comments)
@@ -435,7 +460,14 @@ export async function snapshot(
     ...(imageRows.length ? { diffImages: imageRows } : {}),
     writeups: writeupRows,
     threads: threadRows.map(dates),
-    comments: commentRows.map((row) => ({ ...dates(row), answer: copyAnswer(row.answer) })),
+    ...(contributorRows.length && {
+      contributors: contributorRows.map((row) => ({ ...row, createdAt: iso(row.createdAt) })),
+    }),
+    comments: commentRows.map((row) => ({
+      ...dates(row),
+      contributorId: row.contributorId ?? undefined,
+      answer: copyAnswer(row.answer),
+    })),
     sends: sendRows.map((s) => ({
       ...s,
       createdAt: iso(s.createdAt),

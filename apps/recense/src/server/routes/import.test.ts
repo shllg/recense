@@ -472,6 +472,57 @@ test("a review copied before projects were stored falls back to its repository n
   const inbox = InboxList.parse(await inboxResponse.json());
   expect(inbox.items.find((item) => item.id === reviewId)).toMatchObject(expected);
 });
+test("import requires a contributor in the same bundle and keeps only its display identity", async () => {
+  const input = ImportBundle.parse(await bundle(f));
+  const reviewId = input.review.id;
+  const contributor = {
+    id: randomUUID(),
+    reviewId,
+    name: "Synthetic tablet",
+    label: "Garden",
+    createdAt: input.review.createdAt,
+  };
+  const thread = { ...required(input.threads[0]), id: randomUUID(), state: "open" as const };
+  input.threads.push(thread);
+  const comment = {
+    ...required(input.comments[0]),
+    id: randomUUID(),
+    threadId: thread.id,
+    author: "contributor" as const,
+    contributorId: contributor.id,
+    sendId: null,
+    body: "Check the soil.",
+  };
+  input.comments.push(comment);
+  const before = await snapshot(f);
+  await error(await f.importRequest("/import", input), 400, "invalid_request");
+  expect(await snapshot(f)).toEqual(before);
+  const collision = { ...contributor, id: f.revisionId };
+  comment.contributorId = collision.id;
+  await error(await f.importRequest("/import", { ...input, contributors: [collision] }), 400, "invalid_request");
+  expect(await snapshot(f)).toEqual(before);
+
+  comment.contributorId = contributor.id;
+  const disguised = { ...contributor, name: "Synthetic\u202etablet" };
+  await error(await f.importRequest("/import", { ...input, contributors: [disguised] }), 400, "invalid_request");
+  expect(await snapshot(f)).toEqual(before);
+  const contributors = [{ ...contributor, grantId: randomUUID(), tokenId: randomUUID() }];
+  expect((await f.importRequest("/import", { ...input, contributors })).status).toBe(201);
+  const rows = await f.db.read((q) =>
+    q
+      .select()
+      .from(tables.contributors)
+      .where(and(eq(tables.contributors.ownerId, f.ownerId), eq(tables.contributors.reviewId, reviewId))),
+  );
+  expect(rows).toEqual([
+    { ...contributor, ownerId: f.ownerId, createdAt: Date.parse(contributor.createdAt), grantId: null, tokenId: null },
+  ]);
+  const view = RevisionView.parse(await (await f.request(`/reviews/${reviewId}/revisions/1`, "GET")).json());
+  expect(view.threads.find((row) => row.id === thread.id)?.comments).toMatchObject([
+    { id: comment.id, author: "contributor", contributor: { name: contributor.name, label: contributor.label } },
+  ]);
+});
+
 test("copies ids and history atomically, releases unconfirmed Sends, rotates content keys and skips retries", async () => {
   const input = await bundle(f);
   const response = await f.importRequest("/import", input);

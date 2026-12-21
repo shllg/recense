@@ -4,6 +4,7 @@ import {
   BUILT_IN_VIEWS,
   type DoneQuery,
   DoneView,
+  GrantList,
   InboxList,
   ItemBranchResult,
   ItemProjectResult,
@@ -68,6 +69,12 @@ export const reviewQuery = (id: string) =>
   queryOptions({
     queryKey: ["review", id],
     queryFn: ({ signal }) => get(`/api/v1/reviews/${encodeURIComponent(id)}`, ReviewView, signal),
+  });
+export const grantsPath = (id: string) => `/api/v1/reviews/${encodeURIComponent(id)}/grants`;
+export const grantsQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["grants", id],
+    queryFn: ({ signal }) => get(grantsPath(id), GrantList, signal),
   });
 export const settingsQuery = () =>
   queryOptions({

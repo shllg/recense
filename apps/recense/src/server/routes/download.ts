@@ -36,9 +36,11 @@ import type { Queries } from "../../db/client.ts";
 import { revisionKind } from "../../db/repo/items.ts";
 import { readHandoffAnswers } from "../../db/repo/questions.ts";
 import { topicView } from "../../db/repo/reviews.ts";
+import { commentContributor, contributorFields } from "../../db/repo/thread-access.ts";
 import {
   blobs,
   comments,
+  contributors,
   docAssets,
   files,
   placements,
@@ -325,6 +327,7 @@ async function revisionDownload(
       .select({
         threadId: comments.threadId,
         author: comments.author,
+        contributor: contributorFields,
         body: comments.body,
         answer: comments.answer,
         questionId: threads.questionId,
@@ -334,6 +337,7 @@ async function revisionDownload(
         createdAt: comments.createdAt,
       })
       .from(comments)
+      .leftJoin(contributors, commentContributor(ownerId, reviewId))
       .leftJoin(sends, and(eq(sends.ownerId, ownerId), eq(sends.reviewId, reviewId), eq(sends.id, comments.sendId)))
       .innerJoin(
         threads,
@@ -352,7 +356,7 @@ async function revisionDownload(
           eq(comments.ownerId, ownerId),
           eq(comments.reviewId, reviewId),
           lte(revisions.seq, seq),
-          or(eq(comments.author, "agent"), isNotNull(comments.sendId)),
+          or(ne(comments.author, "user"), isNotNull(comments.sendId)),
         ),
       )
       .orderBy(sql`${comments}.rowid`)
@@ -376,6 +380,7 @@ async function revisionDownload(
       const list = byThread.get(row.threadId) ?? [];
       list.push({
         author: row.author,
+        ...(row.contributor && { contributor: row.contributor }),
         sent: row.sendId !== null,
         body: row.body,
         choiceLine:

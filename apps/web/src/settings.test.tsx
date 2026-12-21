@@ -894,7 +894,8 @@ test("the bin lists title, machine and deleted time, and Empty bin is disabled w
 });
 test("the bin shows each item and says when it is cut short", async () => {
   setup({}, "/settings", undefined, { items: [binItem], total: 3, more: true, version: binVersion });
-  await screen.findByText("Binned review");
+  const link = await screen.findByRole("link", { name: "Binned review" });
+  expect(link.getAttribute("href")).toBe(`/r/${binId}`);
   expect(screen.getByText(/Workshop · Deleted /)).toBeTruthy();
   expect(screen.getByText("Showing 1 of 3.")).toBeTruthy();
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Empty bin" }).disabled).toBe(false);

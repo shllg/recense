@@ -1408,7 +1408,25 @@ test("the phone menu offers the diff choice with the same download link", async 
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-test("Download hides the comments box without sent comments", async () => {
+test("Download includes second opinions even without reviewer feedback", async () => {
+  const thread = downloadThread(false);
+  thread.comments = thread.comments.map((comment) => ({
+    ...comment,
+    author: "contributor",
+    contributor: { name: "Workshop", label: "Routing" },
+  }));
+  withDownloadDocs(0, { threads: [thread] });
+  mount(`/r/${id}`);
+  await selectDownloadDialog();
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
+  expect(dialog.getByText(/second opinions/i)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("checkbox", { name: /^Comments and replies/ }));
+  expect(dialog.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(
+    reviewDownloadPath(id, 1, [], { comments: true }),
+  );
+});
+
+test("Download hides the comments box with only reviewer drafts", async () => {
   withDownloadDocs(2, { threads: [downloadThread(false)] });
   mount(`/r/${id}`);
   await selectDownloadDialog();
@@ -1428,7 +1446,9 @@ test("sent comments open the Download dialog without docs, unticked, and the box
   const box = dialog.getByRole("checkbox", { name: /Comments and replies/ }) as HTMLInputElement;
   expect(box.checked).toBe(false);
   expect(
-    dialog.getByText("Sent comments and the agent's replies, next to their text. Unsent comments stay out."),
+    dialog.getByText(
+      "Your sent comments, the agent's replies and second opinions appear next to their text. Your unsent comments stay out.",
+    ),
   ).toBeTruthy();
   expect(dialog.getByRole("link", { name: "Download" }).getAttribute("href")).toBe(reviewDownloadPath(id, 1));
   fireEvent.click(box);
@@ -1598,7 +1618,7 @@ test("an HTML pub explains that comments turn the download into a ZIP", async ()
   const dialog = within(await screen.findByRole("alertdialog", { name: "Download" }));
   expect(
     dialog.getByText(
-      "Sent comments and the agent's replies, next to their text. Unsent comments stay out. The comments come as a separate file, so the download is a ZIP file.",
+      "Your sent comments, the agent's replies and second opinions appear next to their text. Your unsent comments stay out. The comments come as a separate file, so the download is a ZIP file.",
     ),
   ).toBeTruthy();
   fireEvent.click(dialog.getByRole("checkbox", { name: /Comments and replies/ }));

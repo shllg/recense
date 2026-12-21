@@ -7,6 +7,7 @@ import {
   ChevronUp,
   EyeOff,
   Link,
+  MessageCircle,
   MessageCircleQuestion,
   Pencil,
   Reply,
@@ -19,6 +20,7 @@ import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { mutationMessage, useReviewMutation } from "../../api/mutations.ts";
 import { AnswerControls, useAnswerLocked, useAnswerWrite } from "../../api/use-answer-write.ts";
 import { useCommentOffers } from "../../lib/comment-offer.tsx";
+import { isUnsentComment } from "../../lib/comments.ts";
 import { claimDraft, useDraftClaim, useEditComposer, useReplyComposer } from "../../lib/composer-owner.ts";
 import { plural } from "../../lib/count.ts";
 import {
@@ -99,7 +101,7 @@ export function threadPlaceLink(
   return `/r/${encodeURIComponent(reviewId)}?${params}#${encodeURIComponent(destination.hash)}`;
 }
 export function canReplyToThread(thread: ThreadView) {
-  return thread.state !== "resolved" && thread.comments.some((comment) => comment.author === "agent" || comment.sent);
+  return thread.state !== "resolved" && thread.comments.some((comment) => !isUnsentComment(comment));
 }
 
 function ThreadActions({
@@ -151,7 +153,7 @@ export function ThreadCard({
   const { openQuestion } = use(AnswerControls);
   const locked = useAnswerLocked(!!question);
   const key = draftKey(reviewId, thread.target, thread.id);
-  const keys = [key, ...thread.comments.map((comment) => editDraftKey(reviewId, comment.id))];
+  const keys = [key, ...thread.comments.filter(isUnsentComment).map((comment) => editDraftKey(reviewId, comment.id))];
   const claim = useDraftClaim(keys, surface);
   const { open: requestedReply, close: closeReply } = useReplyComposer(key, !replyInFooter);
   const replyOpen = !readOnly && requestedReply && !replyInFooter;
@@ -401,15 +403,29 @@ function Comment({
     );
   };
   const agent = comment.author === "agent";
-  const editable = !readOnly && !agent && !comment.sent;
+  const contributor = comment.contributor;
+  const editable = !readOnly && isUnsentComment(comment);
   useThreadComposer(editable && editing);
   return (
     <li className="em-comment" data-agent={agent ? "" : undefined}>
       <span className="em-comment__avatar">
-        <Icon icon={agent ? Bot : User} size={13} />
+        <Icon icon={contributor ? MessageCircle : agent ? Bot : User} size={13} />
       </span>
       <header className="em-comment__head">
-        <span className="em-comment__name">{agent ? "Agent" : "You"}</span>
+        <span
+          className="em-comment__name min-w-0 max-w-full truncate"
+          title={contributor ? `${contributor.name} · ${contributor.label}` : undefined}
+        >
+          {contributor ? (
+            <>
+              <bdi>{contributor.name}</bdi> · <bdi>{contributor.label}</bdi>
+            </>
+          ) : agent ? (
+            "Agent"
+          ) : (
+            "You"
+          )}
+        </span>
         {agent && comment.outcome && <OutcomeBadge outcome={comment.outcome} />}
         {editable && (
           <span className="ml-auto flex gap-0.5">
@@ -462,7 +478,7 @@ function Comment({
         )}
       </header>
       <div>
-        {!agent && comment.answer && (
+        {comment.author === "user" && comment.answer && (
           <>
             {comment.answer.choices.length > 0 && (
               <p>Answer: {comment.answer.choices.map((choice) => choice.label).join(", ")}</p>

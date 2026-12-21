@@ -89,7 +89,7 @@ export function DownloadDialog({
           <Checkbox
             label="Comments and replies"
             description={
-              "Sent comments and the agent's replies, next to their text. Unsent comments stay out." +
+              "Your sent comments, the agent's replies and second opinions appear next to their text. Your unsent comments stay out." +
               (downloadBaseIsHtml(revision)
                 ? " The comments come as a separate file, so the download is a ZIP file."
                 : "")

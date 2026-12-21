@@ -223,6 +223,29 @@ test("comment updatedAt is an optional ISO timestamp", () => {
   for (const value of [null, 123, "yesterday", "2026-03-04"]) expect(schema.safeParse(value).success).toBe(false);
 });
 
+test("only contributor comments carry a contributor and they cannot answer, report an outcome or be sent", () => {
+  const schema = contract.ThreadView.shape.comments.element;
+  const comment = {
+    id: "11111111-1111-4111-8111-111111111111",
+    author: "contributor",
+    contributor: { name: "Synthetic machine", label: "Routing" },
+    body: "Check retries.",
+    sent: false,
+    sentOn: null,
+  };
+  expect(schema.parse(comment)).toEqual(comment);
+  for (const patch of [
+    { contributor: undefined },
+    { author: "user" },
+    { author: "agent" },
+    { answer: { choices: [] } },
+    { outcome: "held" },
+    { sent: true },
+    { sentOn: 1 },
+  ])
+    expect(schema.safeParse({ ...comment, ...patch }).success).toBe(false);
+});
+
 test("comment sentOn is a required nullable positive revision sequence", () => {
   const schema = contract.ThreadView.shape.comments.element;
   const comment = {

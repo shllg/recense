@@ -1,4 +1,5 @@
 import {
+  type ContributionRefusal,
   type DocHeading,
   type DroppedPin,
   type GlossaryTerm,
@@ -20,6 +21,7 @@ import {
   type Block,
   blockHash,
   composeRenames,
+  contributionAnchor,
   DIFF_COUNT_TIMEOUT_MS,
   type DocLinks,
   type DownloadDiffHunk,
@@ -147,6 +149,8 @@ export type Work =
       parsedWriteup?: EncodedPlacementDoc;
       /** Importing a hidden target against the origin's stored rendering. */
       originalVerdict?: true;
+      /** Complete and verify one contributor target on its creation revision. */
+      contribution?: true;
       texts: Map<string, ArrayBuffer>;
       files: Map<string, SharedSides>;
       questions?: PlaceContext["questions"];
@@ -208,7 +212,7 @@ export type WorkResult =
   | { kind: "changed"; bytes: ArrayBuffer }
   | { kind: "comment-md"; html: (string | null)[] }
   | { kind: "code-colours"; colours: HtmlCodeColour[] }
-  | { kind: "place"; placements: { id: string; placement: Placement }[] };
+  | { kind: "place"; anchor?: Target | ContributionRefusal; placements: { id: string; placement: Placement }[] };
 export type RenderedBytes = {
   bytes: ArrayBuffer;
   ids: ArrayBuffer;
@@ -539,8 +543,14 @@ export const executeWork: Executor = async (work) => {
         ? parse(work.texts.get(work.writeup) ?? new ArrayBuffer(0), "writeup")
         : [];
   const files = new Map([...work.files].map(([path, value]) => [path, sides(value)]));
+  const context = { writeup, docs, sources, files, topics: work.topics, topicText: work.topicText };
+  if (work.contribution && work.threads.length !== 1) throw new Error("Expected one contribution target");
+  const first = work.threads[0];
+  const anchor = work.contribution && first ? contributionAnchor(first.target, context) : undefined;
+  if (typeof anchor === "string") return { kind: "place", anchor, placements: [] };
   return {
     kind: "place",
+    ...(anchor && { anchor }),
     placements: work.threads.map((thread) => {
       if (work.originalVerdict && thread.target.kind === "writeup-span") {
         const { target } = thread;
@@ -555,23 +565,19 @@ export const executeWork: Executor = async (work) => {
       if (thread.target.kind !== "question" && "path" in thread.target && thread.carried?.path === null)
         return { id: thread.id, placement: { status: "unplaced" as const, reason: "file-gone" as const } };
       const target =
-        "path" in thread.target && thread.carried?.path
+        anchor ??
+        ("path" in thread.target && thread.carried?.path
           ? { ...thread.target, path: thread.carried.path }
-          : thread.target;
+          : thread.target);
       const location = thread.last?.location;
       const carriedLocation =
         location && "path" in location && thread.carried?.path ? { ...location, path: thread.carried.path } : location;
       return {
         id: thread.id,
         placement: placeThread(target, {
-          writeup,
-          docs,
-          sources,
-          files,
-          topics: work.topics,
+          ...context,
           questions: work.questions,
           pdfs: work.pdfs,
-          topicText: work.topicText,
           topicAnchor: thread.topicAnchor,
           last:
             thread.last && carriedLocation

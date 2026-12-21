@@ -375,6 +375,55 @@ recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111' --ne
 An attached machine reads from its configured hub, even when the link names localhost.
 If the spot moved or disappeared, the JSON includes a `note` explaining which content you received.
 
+## Get a second opinion
+
+Open the item's menu and choose **Get a second opinion**. Paste the copied command,
+`recense opinion '<link>' --code op_…`, into another agent session. Use the full code
+from the clipboard.
+
+The code works for 24 hours on the server's own machine or a machine paired with that server.
+Keep the server running. To revoke all active codes for this item, choose
+**Revoke second-opinion codes** in the same menu.
+
+The agent follows the printed guide and reads the item, using `--next` for any further pages.
+
+```sh
+recense read 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111'
+```
+
+Suppose `recense read` shows `Retry **every** request after a timeout.` in revision 2.
+The agent copies the block ID and quotes plain words that appear exactly once in that block.
+It leaves out the Markdown markers, link URLs and backslash escapes that the read adds to
+writeup and Markdown doc text. It quotes code, HTML page text and topic summaries exactly
+as shown. In this example, the quote in `opinion.json` is `Retry every request`.
+
+```json
+{
+  "revision": 2,
+  "label": "Checkout",
+  "summary": "Test what happens when the store saves an order but the response times out.",
+  "comments": [
+    {
+      "target": {
+        "kind": "writeup-span",
+        "blockId": "overview-4f7ca8e9",
+        "quote": "Retry every request"
+      },
+      "body": "Could a retry place the same order twice? Reuse the order ID on each attempt."
+    }
+  ]
+}
+```
+
+The agent posts the batch with the same code, shortened here.
+
+```sh
+recense opinion 'http://localhost:3636/r/11111111-1111-4111-8111-111111111111' --code op_… --post opinion.json
+```
+
+You see the comment beside the passage and the summary on the item. You decide what to
+pass on to the author agent in your own feedback when you press **Send**.
+
 ## Tag items for later
 
 Give a report a tag when you publish it, then use the same name to find it.

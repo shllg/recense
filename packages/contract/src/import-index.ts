@@ -54,6 +54,7 @@ function buildIndex(bundle: ImportBundle) {
     revisions,
     files: byId(bundle.files),
     threads: byId(bundle.threads),
+    contributors: byId(bundle.contributors ?? []),
     sends: byId(bundle.sends),
     deliveries: byId(bundle.deliveries),
     commentsBySend: group(bundle.comments, (c) => c.sendId),

@@ -2,7 +2,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { Principal } from "../../server/auth/principal.ts";
 import { ApiError } from "../../server/http/errors.ts";
 import type { Queries } from "../client.ts";
-import { comments, reviews, revisions, threads } from "../schema.ts";
+import { comments, contributors, reviews, revisions, threads } from "../schema.ts";
 
 export async function requireReview(
   ownerId: string,
@@ -11,7 +11,7 @@ export async function requireReview(
   principal?: Principal,
   mutation = true,
   nested = false,
-  /** Only restore, delete for good and the settling of an already-claimed delivery reach a binned review. */
+  /** Restore, delete for good, grant listing and revocation, and settling an already-claimed delivery. */
   allowBinned = false,
 ) {
   const review = await q
@@ -71,3 +71,12 @@ export async function eventInfo(ownerId: string, q: Queries, reviewId: string, t
 
 // Durable insertion order is independent of wall-clock adjustments.
 export const commentOrder = sql<number>`comments.rowid`;
+
+export const contributorFields = { name: contributors.name, label: contributors.label };
+export function commentContributor(ownerId: string, reviewId: string) {
+  return and(
+    eq(contributors.ownerId, ownerId),
+    eq(contributors.reviewId, reviewId),
+    eq(contributors.id, comments.contributorId),
+  );
+}

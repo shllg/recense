@@ -56,6 +56,7 @@ interface ReviewActionsOptions {
   reviewId: string;
   lifecycle: ReviewLifecycle;
   unsentCount: number;
+  revokeItem?: MenuItem;
   howToResume?: { disabled: boolean; onSelect: (origin?: MenuOrigin) => void };
 }
 
@@ -63,6 +64,7 @@ export function useReviewActions({
   reviewId,
   lifecycle,
   unsentCount,
+  revokeItem,
   howToResume,
   keyLabels,
 }: ReviewActionsOptions & {
@@ -254,6 +256,7 @@ export function useReviewActions({
   });
   items.push({ label: "Edit tags…", icon: Tag, opensDialog: true, onSelect: (origin) => open("tags", origin) });
   items.push({ separator: true });
+  if (revokeItem) items.push(revokeItem);
   items.push({
     label: "Delete",
     icon: Trash2,
@@ -498,11 +501,13 @@ export function ReviewActionDialogs({
 export function ReviewActions({
   phone,
   leadingItems,
+  onOpenChange,
   triggerRef,
   ...options
 }: ReviewActionsOptions & {
   phone: boolean;
   leadingItems?: MenuItem[];
+  onOpenChange?: (open: boolean) => void;
   triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const hint = useShortcutHints();
@@ -536,6 +541,7 @@ export function ReviewActions({
     <>
       <Menu
         label="More review actions"
+        onOpenChange={onOpenChange}
         size={phone ? "lg" : "md"}
         triggerRef={trigger}
         trigger={

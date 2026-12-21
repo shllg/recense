@@ -12,6 +12,7 @@ export const Scope = z.enum([
   "take",
   "reply",
   "links:read",
+  "contribute",
   "read",
   "comment",
   "send",
@@ -20,6 +21,6 @@ export type Scope = z.infer<typeof Scope>;
 
 export const SCOPES_BY_KIND = {
   admin: ["pairings:create", "devices:manage", "server:stop"],
-  agent: ["publish", "take", "reply", "links:read"],
+  agent: ["publish", "take", "reply", "links:read", "contribute"],
   reviewer: ["read", "comment", "send", "pairings:create", "devices:manage", "settings:manage"],
 } as const satisfies Record<TokenKind, readonly Scope[]>;

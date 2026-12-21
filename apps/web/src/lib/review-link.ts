@@ -17,6 +17,11 @@ import { copyText } from "./clipboard.ts";
 export const PublicOrigin = createContext<(() => string | undefined) | null>(null);
 export const absoluteReviewLink = (href: string, publicOrigin?: string) => (publicOrigin ?? location.origin) + href;
 
+export function itemLink(router: RegisteredRouter, reviewId: string, publicOrigin?: string) {
+  const { pathname } = router.buildLocation({ to: "/r/$reviewId", params: { reviewId } });
+  return absoluteReviewLink(pathname, publicOrigin);
+}
+
 export function leaveReviewSpot({ from: _from, span: _span, ...search }: ReviewSearch) {
   return search;
 }

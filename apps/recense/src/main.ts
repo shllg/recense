@@ -49,6 +49,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   recense look <file.html>... [--theme <name> | --no-theme]  Give HTML files recense's look
   recense wait <review> [--timeout <seconds>] [--save <folder>]
   recense read <link> [--next <cursor>]
+  recense opinion <link> --code <code> [--post <file | ->]
   recense feedback <review> [--save <folder>]
   recense reply <comment> --status <outcome> (--body <text> | --body-file <path | ->)
   recense ls [--json] [--head <sha>] [--tag NAME]
@@ -87,6 +88,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       "prepare",
       "feedback",
       "read",
+      "opinion",
       "reply",
       "ls",
       "tags",
@@ -114,6 +116,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         devices: () => import("./cli/commands/devices.ts").then((m) => m.devicesCommand),
         wait: () => import("./cli/commands/wait.ts").then((m) => m.waitCommand),
         read: () => import("./cli/commands/read.ts").then((m) => m.readCommand),
+        opinion: () => import("./cli/commands/opinion.ts").then((m) => m.opinionCommand),
         feedback: () => import("./cli/commands/feedback.ts").then((m) => m.feedbackCommand),
         reply: () => import("./cli/commands/reply.ts").then((m) => m.replyCommand),
         tags: () => import("./cli/commands/tags.ts").then((m) => m.tagsCommand),

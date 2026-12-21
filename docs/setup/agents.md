@@ -106,7 +106,8 @@ After my yes, run recense skills install. Skip this if I use only Claude Code.
 ## 3. Register the MCP server (optional)
 
 `recense mcp` runs recense's MCP server over stdio. An agent that speaks MCP can use
-`wait_for_review`, `get_feedback`, `reply`, `read_link`, `list_items` and `update_item_tags`.
+`wait_for_review`, `get_feedback`, `reply`, `read_link`, `post_second_opinion`, `list_items` and
+`update_item_tags`.
 Publishing uses the CLI. On an attached machine the server uses the hub.
 
 **Read this closely.** An agent starts the MCP server and keeps it for the whole session. It runs
@@ -158,11 +159,11 @@ stores) or recense's state folder; never open ~/.codex/config.toml or ~/.claude/
 dotfiles tool manages a file or link you would change (a symlink into a dotfiles repository,
 stow, chezmoi, home-manager or similar), change its source and tell me how to apply it.
 Register recense's MCP server (the command is recense mcp; its tools are wait_for_review,
-get_feedback, reply, read_link, list_items and update_item_tags, and it runs with my full rights
-for the whole session). First run command -v recense and tell me where it lives; if it is inside a
-git checkout, stop. Warn me about mise: a project's mise.toml or .tool-versions can change which
-recense runs. For Claude Code, show me claude mcp add --scope user recense -- recense mcp and run
-it after my yes. For Codex, show me codex mcp add recense -- recense mcp and run it after my yes.
+get_feedback, reply, read_link, post_second_opinion, list_items and update_item_tags, and it runs
+with my full rights for the whole session). First run command -v recense and tell me where it lives; if
+it is inside a git checkout, stop. Warn me about mise: a project's mise.toml or .tool-versions can
+change which recense runs. For Claude Code, show me claude mcp add --scope user recense -- recense mcp
+and run it after my yes. For Codex, show me codex mcp add recense -- recense mcp and run it after my yes.
 Skip this if I do not want the MCP server.
 ```
 
