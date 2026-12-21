@@ -77,10 +77,11 @@ known exceptions, not to copy.
   - Known exceptions, not to copy: the Send bar's "1 unsaved comment" notice shows while the
     reviewer types (section 3), and Send and Approve grey out while a draft exists (section 2,
     rule 9). The notice is still needed for a kept draft out of view (#484).
-- **A saved comment stays where it was written.**
+- **A saved comment stays where it was written.** **Planned (#552).**
   - Rule: saving turns the composer into the comment's card in the same place. The reading
     position stays.
   - Check: save a comment; its card shows under its anchor and the passage does not move.
+  - Today: the writeup also folds a saved comment into a numbered chip.
   - Known exceptions, not to copy: a Markdown pub folds a saved comment into a numbered chip, and
     HTML and PDF pubs keep a modal sheet open.
 - **A fix the reviewer asked for reads as done.** **Planned (#553).**
@@ -108,7 +109,7 @@ known exceptions, not to copy.
 3. **Colour never works alone.** Every state also shows a word, an icon or a dot shape.
 4. **One card for written words.** Composer, comment, agent reply and agent note share `.em-card`.
    **Planned (#552).** A new comment's composer under its anchor uses the bare variant of the card
-   (section 5, Cards). Today: every composer uses the full card.
+   (section 5, Cards). Today: a new comment's composer uses the full card.
 5. **The frame stays put; panes scroll.** On the inbox, review, Settings and Devices pages
    `document.scrollingElement.scrollHeight <= innerHeight`; the top bar never moves.
 6. **The page never moves under the reader.** No live update switches the revision, takes focus
@@ -190,8 +191,8 @@ known exceptions, not to copy.
    - Only the reviewer resolves or reopens a thread; an agent reply shows an outcome badge.
    - **Planned (#553).** **Resolve** moves to the next open thread, in the order the next-thread
      key uses. After the last open thread, the thread view closes. A toast offers **Reopen**. The
-     `r` key resolves the open thread (section 7). Today: **Resolve** leaves the resolved thread
-     in view, with no toast and no key.
+     `r` key resolves the open thread (section 7). Today: **Resolve** does not move on and shows
+     no toast, and no key resolves a thread.
    - A file's role is the one the agent set; the UI never infers it from the file type.
    - An empty tab (Writeup, Files, Docs, Diff) is hidden. Comments always shows.
 
@@ -360,11 +361,12 @@ included, needs the owner's approval.
   revision in a dismissible note, which also explains a fallback or a missing spot.
   The composer has an `--accent` edge. A card with focus inside has a `--border-focus` edge and a 3 px `--accent-tint-2` ring.
   A card fills its column and never widens it; Split stays 50/50.
-- **Planned (#552).** A new comment's composer under its anchor is the bare variant of the card:
-  no head, no state pill and no repeated quote, because the anchor sits right above it. Its field
-  grows with the text. A composer in a sheet, in the Comments tab, or for a reply or an edit keeps
-  the full card. Today: every composer has the full card, and its field keeps a fixed height
-  until the reader drags it.
+- **Planned (#552).** A new comment's composer under its anchor is the bare variant of the card
+  (`.em-composer--inline`): no head, no state pill and no repeated quote, because the anchor sits
+  right above it. Its field grows with the text. A composer in a sheet, in the Comments tab, or
+  for a reply or an edit keeps today's card. Today: a new comment's composer has the full card; a
+  reply or an edit inside a thread card is already bare unless it opens in a phone sheet. The
+  field does not grow.
 - The inbox field combines a view button with a chevron, Search items, Clear search while typing,
   and Open items. One small field border and focus ring surround the group. The view name
   ellipsizes within 40 % of the field. Its menu lists the views as radio choices, then Open items.
@@ -566,7 +568,8 @@ to the page and closes the sheet on a phone.
   When none of these is open, Escape also reaches the app layer beneath the Tooltip.
   On close focus returns to the opener or a named fallback, never to `<body>`.
 - **Planned (#552).** A Tooltip opens on hover and on keyboard focus. It never opens when the app
-  moves focus itself, such as back to the opener after a close. Today: any focus opens it.
+  moves focus itself, such as back to the opener after a close. Today: focus the app moves itself
+  opens it too.
 - ⌘↵ or Ctrl+↵ saves a comment, and sends from the instructions field.
 - A command shortcut needs a default in `SHORTCUT_DEFAULTS` (`packages/contract/src/settings.ts`),
   a label in `shortcutLabels` (`lib/shortcuts.ts`) and a handler through `useShortcut`.
