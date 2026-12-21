@@ -19,6 +19,17 @@ export type GrantScope = z.infer<typeof GrantScope>;
 export const GrantCode = z.string().regex(/^op_[A-Za-z0-9_-]{43}$/);
 export type GrantCode = z.infer<typeof GrantCode>;
 
+// Unlike terminal escaping in apps/recense/src/cli/escape.ts, keep U+200C and U+200D for
+// script shaping and emoji sequences, and U+FE00–U+FE0F for presentation variants.
+// Bodies and summaries allow tabs and line breaks. Labels reject all controls below.
+export const HIDDEN_CONTRIBUTOR_CHAR =
+  /(?![\t\n\r])\p{Cc}|[\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]|[\u{e0100}-\u{e01ef}]/u;
+
+const ContributorBody = CommentBody.refine(
+  (body) => !HIDDEN_CONTRIBUTOR_CHAR.test(body),
+  "comment body must not contain hidden characters",
+);
+
 export const ContributorLabel = z
   .string()
   .min(1)
@@ -26,7 +37,7 @@ export const ContributorLabel = z
   .refine((label) => label.isWellFormed(), "label must be well-formed UTF-16")
   .refine((label) => label === label.trim(), "label must be trimmed")
   .refine((label) => !/[\p{Cc}\u2028\u2029]/u.test(label), "label must be single-line text")
-  .refine((label) => !/[\u202a-\u202e\u2066-\u2069]/u.test(label), "label must not contain bidi controls");
+  .refine((label) => !HIDDEN_CONTRIBUTOR_CHAR.test(label), "label must not contain hidden characters");
 export type ContributorLabel = z.infer<typeof ContributorLabel>;
 export const Contributor = z.object({
   name: MachineName,
@@ -54,13 +65,13 @@ export const ContributorTarget = z.discriminatedUnion("kind", [
 ]);
 export type ContributorTarget = z.infer<typeof ContributorTarget>;
 
-export const ContributorComment = z.strictObject({ target: ContributorTarget, body: CommentBody });
+export const ContributorComment = z.strictObject({ target: ContributorTarget, body: ContributorBody });
 export type ContributorComment = z.infer<typeof ContributorComment>;
 export const ContributionBatch = z
   .strictObject({
     revision: z.int().positive(),
     label: ContributorLabel,
-    summary: CommentBody.optional(),
+    summary: ContributorBody.optional(),
     comments: z.array(ContributorComment).max(LIMITS.contributionComments),
   })
   .refine(({ summary, comments }) => summary !== undefined || comments.length > 0, "include a summary or a comment")

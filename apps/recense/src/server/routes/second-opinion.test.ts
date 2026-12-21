@@ -620,6 +620,7 @@ test("scope, size and strict request validation run before contribution work", a
   for (const body of [
     { ...input, label: `Team ${code} A` },
     { ...input, threadId: randomUUID() },
+    { ...input, comments: [{ target: file, body: "Check\u{e0061} roots." }] },
     { ...input, comments: [{ target: file, body: "note", threadId: randomUUID() }] },
     { ...input, comments: notes([{ ...html, prefix: "Use " }]) },
     { ...input, comments: notes([{ kind: "review" }]) },
@@ -627,7 +628,7 @@ test("scope, size and strict request validation run before contribution work", a
     { ...input, comments: notes([{ kind: "pdf-page", path: "page.pdf", page: 1 }]) },
   ])
     await error(await post(body), 400, "invalid_request");
-  expect(await counts()).toMatchObject({ contributors: 0, threads: 0, comments: 0, grants: 1 });
+  expect(await counts()).toEqual({ contributors: 0, threads: 0, comments: 0, placements: 0, grants: 1 });
 });
 
 test("each endpoint checks ownership and rejects moved items before checking the code", async () => {

@@ -69,7 +69,9 @@ test("labels keep well-formed, trimmed text and names follow machine registratio
     expect(ContributorLabel.safeParse(label).success).toBe(false);
   for (const control of [
     "\0",
+    "\t",
     "\n",
+    "\r",
     "\u001f",
     "\u007f",
     "\u0085",
@@ -150,6 +152,38 @@ test("a strict batch needs a summary or a comment on a positive revision", () =>
     { summary: "x".repeat(20001) },
   ])
     expect(ContributionRequest.safeParse({ ...batch, ...patch }).success).toBe(false);
+});
+
+test.each([
+  [0x0000, 0x0008],
+  [0x000b, 0x000c],
+  [0x000e, 0x001f],
+  [0x007f, 0x009f],
+  [0x061c, 0x061c],
+  [0x180e, 0x180e],
+  [0x200b, 0x200b],
+  [0x200e, 0x200f],
+  [0x202a, 0x202e],
+  [0x2060, 0x206f],
+  [0xfeff, 0xfeff],
+  [0xfff9, 0xfffb],
+  [0xe0000, 0xe007f],
+  [0xe0100, 0xe01ef],
+])("rejects hidden characters in contributor bodies, summaries and labels (code points %i–%i)", (first, last) => {
+  for (let point = first; point <= last; point++) {
+    const text = `Check${String.fromCodePoint(point)}retries.`;
+    const comments = [comment, { ...comment, body: text }];
+    expect(ContributionRequest.safeParse({ ...batch, comments }).success).toBe(false);
+    expect(ContributionRequest.safeParse({ ...batch, summary: text }).success).toBe(false);
+    expect(ContributionRequest.safeParse({ ...batch, label: text }).success).toBe(false);
+  }
+});
+
+test("keeps script joiners, emoji presentation, tabs and line breaks in contributor text", () => {
+  const label = "👩\u200d💻 ☀\ufe0f می\u200cروم";
+  const body = `${label}\tRetry\r\nNext\nDone`;
+  const input = { ...batch, label, summary: body, comments: [{ ...comment, body }] };
+  expect(ContributionRequest.parse(input)).toEqual(input);
 });
 
 test("a batch allows 30 comments plus one summary and counts their bodies together", () => {

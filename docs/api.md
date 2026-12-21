@@ -4088,9 +4088,16 @@ instance for a local token or the paired device for a remote token. Like machine
 `name` allows only ASCII letters, digits, spaces and `._()/;-` and must have 1–200 characters
 after trimming. An invalid self-instance name becomes `This server`.
 The agent claims the label. It must be 1 to 60 characters of well-formed UTF-16
-with no leading or trailing whitespace, C0 or C1 controls, DEL, line or paragraph separators,
-or bidi controls U+202A–U+202E and U+2066–U+2069. A label containing the batch's code
-gives `400 invalid_request`. The CLI and MCP reject it before contacting the server.
+with no leading or trailing whitespace, line or paragraph separators, or batch code.
+
+The label, comment bodies and summary reject C0 and C1 controls and DEL. Only bodies and
+the summary allow tab, line feed and carriage return. All three reject Unicode tags
+(U+E0000–U+E007F), supplementary variation selectors (U+E0100–U+E01EF) and the format
+characters U+061C, U+180E, U+200B, U+200E–U+200F, U+202A–U+202E, U+2060–U+206F,
+U+FEFF and U+FFF9–U+FFFB. They allow the zero-width non-joiner and joiner (U+200C and
+U+200D) and variation selectors U+FE00–U+FE0F for script shaping and emoji.
+Violating any of these text rules rejects the whole batch with `400 invalid_request`
+and writes nothing. The CLI and MCP reject it before contacting the server.
 
 The server checks `requestJsonBytes` before parsing. A malformed batch returns
 `400 invalid_request`. A missing or foreign item returns `404 unknown_review` before the
